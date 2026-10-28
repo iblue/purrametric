@@ -41,6 +41,7 @@ use crate::boolean::regions::{Class, Classes};
 use crate::boolean::stamp::Stamped;
 use crate::boolean::table::Table;
 use crate::boolean::{BoolOp, BooleanError, Operands, inconsistent};
+use crate::imprint::align_loops;
 
 /// Whether a piece of `side` (0 the target, 1 the tool) with `class` stays for `op`, by the table of the module.
 fn kept(op: BoolOp, side: usize, class: Class) -> bool {
@@ -215,7 +216,18 @@ fn join(world: &mut World, stamped: &Stamped) -> (Vec<[EdgeId; 2]>, BTreeSet<Ver
                 .collect()
         };
         let tol = world.edge(a).tolerance().max(world.edge(b).tolerance());
+        // The curves of a section are fitted in any period of a periodic surface: the loops of the faces of the moved
+        // lanes are aligned again, so that the curve of each lane begins where the one before ends (the half of a
+        // circle of a pin lying on the arc of a slot, whose curve on the mantle of the pin came two periods away).
+        let moved: Vec<FaceId> = if pcurves.is_empty() {
+            Vec::new()
+        } else {
+            world.edge(b).lanes().map(|l| l.face().id()).collect()
+        };
         world.merge_edges(a, b, pair.opposite, pcurves, tol);
+        for face in moved {
+            align_loops(world, face);
+        }
         if pair.tangential {
             world.edge_mut(a).set_smooth(true);
         }

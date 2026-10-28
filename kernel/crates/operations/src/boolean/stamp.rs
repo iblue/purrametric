@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::Contact;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 
@@ -207,12 +208,29 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                     let (partner, opposite) = match ends(world, p, 0) {
                         None => (*edge, !same_direction),
                         Some((a, b)) => {
-                            let found = tool_pieces.iter().find_map(|&q| match ends(world, q, 1) {
-                                Some((x, y)) if (x, y) == (a, b) && a != b => Some((q, false)),
-                                Some((x, y)) if (x, y) == (b, a) && a != b => Some((q, true)),
-                                Some((x, y)) if (x, y) == (a, b) => Some((q, !same_direction)),
-                                _ => None,
-                            });
+                            // Decision: among the pieces of the tool edge between the same groups, the one nearest to
+                            // the middle of the piece of the target. The groups alone are ambiguous where both
+                            // pieces of a split edge join the same two groups (a circle of the tool split in two
+                            // halves, one lying on an arc of the target): taking the first paired the arc with the
+                            // other half, and the half on the arc had no counterpart. Rejected: comparing parameter
+                            // ranges, which the curves of target and tool do not share.
+                            let own = world.edge(p);
+                            let middle = own.curve().eval((own.t0() + own.t1()) / 2.0);
+                            let distance = |q: EdgeId| {
+                                let e = world.edge(q);
+                                e.curve().project(middle, e.t0(), e.t1()).1
+                            };
+                            let found = tool_pieces
+                                .iter()
+                                .filter_map(|&q| match ends(world, q, 1) {
+                                    Some((x, y)) if (x, y) == (a, b) && a != b => Some((q, false)),
+                                    Some((x, y)) if (x, y) == (b, a) && a != b => Some((q, true)),
+                                    Some((x, y)) if (x, y) == (a, b) => Some((q, !same_direction)),
+                                    _ => None,
+                                })
+                                .map(|(q, opposite)| (q, opposite, distance(q)))
+                                .min_by(|x, y| x.2.total_cmp(&y.2))
+                                .map(|(q, opposite, _)| (q, opposite));
                             found.unwrap_or_else(|| {
                                 inconsistent(
                                     names_at(world, *edge),

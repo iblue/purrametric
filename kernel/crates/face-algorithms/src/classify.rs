@@ -7,9 +7,9 @@
 //! boundary is decided before, in space, because the tolerance of an edge is a length in space.
 
 use pm_errors::{Bug, BugKind};
-use pm_geometric_algorithms::Contact;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, SurfaceEval, periods_from, periods_up_to};
+use pm_geometric_algorithms::{Contact, CurvePoint};
+use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_from, periods_up_to};
 use pm_numerics::{Box2, Vec2, atan2, is_tangent_within};
 use pm_topology::LanePos;
 use pm_trace::Module;
@@ -203,19 +203,11 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
         } else {
             base.shifted(shift)
         };
-        if !pcurve.bounding_box(t0, t1).intersects(&reach) {
-            return Some(());
-        }
-        let x = segment
-            .intersect_pcurve(&pcurve, 0.0, length, t0, t1, UV_CROSSING_TOL)
-            .ok()?;
-        if !x.overlaps.is_empty() {
-            return None;
-        }
+        let points = segment_meets(&segment, reach, length, &pcurve, t0, t1)?;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
         let wound = edge.is_ring() && (pcurve.eval(t1) - pcurve.eval(t0)).length() > UV_CROSSING_TOL;
-        for p in &x.points {
+        for p in &points {
             let at = p.position.xy();
             let near = |t: f64| (pcurve.eval(t) - at).length() <= UV_CROSSING_TOL;
             if wound && near(t1) {
@@ -262,6 +254,62 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
     Some(())
 }
 
+/// The meetings of the line `segment` over [0, `length`] with `pcurve` over [t0, t1], ascending: no meeting if the box
+/// of the curve misses `reach` (the box of the segment grown by [`UV_CROSSING_TOL`]); empty if the segment runs along
+/// the curve or the intersection fails.
+fn segment_meets(
+    segment: &PCurve,
+    reach: Box2,
+    length: f64,
+    pcurve: &PCurve,
+    t0: f64,
+    t1: f64,
+) -> Option<Vec<CurvePoint>> {
+    if !pcurve.bounding_box(t0, t1).intersects(&reach) {
+        return Some(Vec::new());
+    }
+    let x = segment
+        .intersect_pcurve(pcurve, 0.0, length, t0, t1, UV_CROSSING_TOL)
+        .ok()?;
+    x.overlaps.is_empty().then_some(x.points)
+}
+
+/// The distance of the first meeting farther than [`UV_CROSSING_TOL`] from `start` of the segment from `start` along
+/// the unit `direction` over `length` with the curves `curves` (each with its range), each shifted by the multiples
+/// of the periods of `surface` at which its box can reach the segment; empty if the segment meets none of them, runs
+/// along one or an intersection fails. The curves need not form loops nor be aligned, e.g. the boundary of the
+/// common region of two faces, made of pieces of the edges of both.
+///
+/// # Cost
+/// An intersection per curve and shift whose box meets the segment; the shifted copies of the curves.
+pub(crate) fn first_crossing<'c>(
+    surface: &Surface,
+    start: Vec2,
+    direction: Vec2,
+    length: f64,
+    curves: impl Iterator<Item = (&'c PCurve, f64, f64)>,
+) -> Option<f64> {
+    let segment = PCurve::Line2(Line2::new(start, direction));
+    let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
+    let (pu, pv) = surface.periods();
+    let mut first: Option<f64> = None;
+    for (curve, t0, t1) in curves {
+        let range = curve.bounding_box(t0, t1);
+        for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
+            for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
+                let shift = Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
+                let shifted = curve.shifted(shift);
+                for p in segment_meets(&segment, reach, length, &shifted, t0, t1)? {
+                    if p.t > UV_CROSSING_TOL && first.is_none_or(|f| p.t < f) {
+                        first = Some(p.t);
+                    }
+                }
+            }
+        }
+    }
+    first
+}
+
 /// The multiples k of the period at which the range [lo, hi] of a loop, shifted by k periods, can meet the range
 /// [from, to] of a segment; without a period 0 if the ranges meet, otherwise none.
 fn shifts(period: Option<f64>, (from, to): (f64, f64), (lo, hi): (f64, f64)) -> std::ops::Range<i64> {
@@ -284,10 +332,16 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
         return centre;
     }
     let width = range.max.x - range.min.x;
-    let levels = std::iter::once(centre.y).chain(source.lanes().map(|lane| {
-        let edge = source.lane_edge(lane);
-        source.lane_pcurve(lane).eval((edge.t0() + edge.t1()) / 2.0).y
-    }));
+    let middles: Vec<f64> = source
+        .lanes()
+        .map(|lane| {
+            let edge = source.lane_edge(lane);
+            source.lane_pcurve(lane).eval((edge.t0() + edge.t1()) / 2.0).y
+        })
+        .collect();
+    let levels = std::iter::once(centre.y)
+        .chain(middles.iter().copied())
+        .chain(std::iter::once_with(|| between_levels(&middles, range)).flatten());
     for v in levels {
         let start = Vec2::new(range.min.x, v);
         let mut cuts: Vec<f64> = vec![0.0, width];
@@ -318,6 +372,31 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
         source,
         "no line of constant v through the middle of a lane meets the face inside".to_string(),
     )
+}
+
+/// The levels of v that [`inner_point`] tries after the middle of the range and the middles of the lanes: the middles
+/// between consecutive ones of those middles and the ends of the range of v, ascending, where they lie farther apart
+/// than [`UV_CROSSING_TOL`].
+///
+/// Deviation: the documentation stops at the middles of the lanes, taking a face that no line through them meets
+/// inside as narrower than the minimum size. A line runs along every lane of constant v through its middle, and
+/// lanes at the middle of the range or at the middles of others leave no level: a side face of a bar notched across
+/// its top down to the middle of its height, with a square pocket centred on it whose sides lie at the middles of the
+/// sides of the notch. Between two consecutive levels no lane of constant v lies (each one's middle is a level), so a
+/// line there runs along no lane, and the middles cover the range of the face. Rejected: lines of constant u as well,
+/// which meet the same coincidences on a face symmetric in u.
+///
+/// # Cost
+/// O(n log n) for n lanes, one allocation for the sorted levels and one for the result; computed only when the levels
+/// before fail.
+fn between_levels(middles: &[f64], range: Box2) -> Vec<f64> {
+    let mut levels: Vec<f64> = middles.iter().copied().chain([range.min.y, range.max.y]).collect();
+    levels.sort_by(f64::total_cmp);
+    levels
+        .windows(2)
+        .filter(|w| w[1] - w[0] > UV_CROSSING_TOL)
+        .map(|w| (w[0] + w[1]) / 2.0)
+        .collect()
 }
 
 /// Raises [`BugKind::Inconsistent`] for the face of `source`.

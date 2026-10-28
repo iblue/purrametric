@@ -1,0 +1,20 @@
+description = "Library part 00573655: a tube on Top (radii 34 and 33.25, 150 high) and a disc of radius 33.3306 on Top, 25 high, added. The bottom of the disc lies on the bottom of the tube in a ring 0.08 wide, which fell between the samples of the common region over the box of its ring: the pieces of the ring had no class."
+
+# Checked by hand: the disc adds to the tube only what lies in its hole, π · 33.25² · 25; its ring from 33.25 to
+# 33.3306 lies in the wall. Volume π · (34² − 33.25²) · 150 + π · 33.25² · 25 = 110 598.788; area the outer cylinder
+# 2π · 34 · 150, the inner one above the disc 2π · 33.25 · 125, the bottom π · 34² (the ring of the tube and the disc
+# merged), the top ring π · (34² − 33.25²) and the top of the disc π · 33.25²: 65 422.096. Centroid on the axis, z =
+# (π · (34² − 33.25²) · 150² / 2 + π · 33.25² · 25² / 2) / volume = 25.93149.
+#
+# Five faces, four ring edges, no vertex.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 110598.78762192446
+area = 65422.09621468065
+centroid = [0.0, 0.0, 25.931494385513304]

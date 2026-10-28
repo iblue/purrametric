@@ -304,6 +304,50 @@ fn faces_lying_partly_on_each_other() {
     );
 }
 
+#[test]
+fn a_pin_on_the_round_end_of_a_slot_shares_half_its_circle_with_the_arc() {
+    // A plate 2 thick whose outline ends in a half circle of radius 1 about (4, 0), and a pin of radius 1 about the
+    // same axis on its top, 3 high, then under its bottom. The circle of the pin splits at (4, ±1) into two halves between the same two
+    // vertices: one lies on the arc of the plate, the other on its top. Each half pairs with its own counterpart, and
+    // the curve of the arc on the mantle of the pin joins the loop there in whatever period it was found.
+    let mut world = World::new();
+    let (length, r, thick, high) = (4.0, 1.0, 2.0, 3.0);
+    let corners = [
+        Vec3::new(0.0, -r, 0.0),
+        Vec3::new(length, -r, 0.0),
+        Vec3::new(length, r, 0.0),
+        Vec3::new(0.0, r, 0.0),
+    ];
+    let arc_frame = Frame::new(Vec3::new(length, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let arc = ProfileSegment {
+        curve: Curve::Circle(Circle::new(arc_frame, r)),
+        t0: -PI / 2.0,
+        t1: PI / 2.0,
+        direction: Direction::Along,
+        name: Name::numbered(None, Token::Arc, 1),
+    };
+    let loops = [ProfileLoop {
+        segments: vec![
+            segment(corners[0], corners[1], 1),
+            arc,
+            segment(corners[2], corners[3], 2),
+            segment(corners[3], corners[0], 3),
+        ],
+        corners: corners.to_vec(),
+    }];
+    let area = 2.0 * r * length + PI * r * r / 2.0;
+    let volume = area * thick + PI * r * r * high;
+    let plate = extruded(&mut world, 1, 0.0, &loops, thick);
+    let pin = column(&mut world, 2, length, 0.0, r, thick, high);
+    run(&mut world, plate, &[pin], BoolOp::Unite, &[volume]);
+    // The same pin under the plate, its axis pointing down.
+    let mut world = World::new();
+    let plate = extruded(&mut world, 1, 0.0, &loops, thick);
+    let down = Frame::new(Vec3::new(length, 0.0, 0.0), -Vec3::Z, Vec3::X).expect("not parallel");
+    let pin = column_on(&mut world, 2, down, r, high);
+    run(&mut world, plate, &[pin], BoolOp::Unite, &[volume]);
+}
+
 /// The touch line is imprinted, because the transversal circles end at it, and the edge would get four lanes.
 #[test]
 fn a_hole_touching_a_wall_fails_because_the_wall_has_no_thickness() {

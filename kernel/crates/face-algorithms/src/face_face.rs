@@ -14,7 +14,7 @@ use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
-use crate::classify::{classify, classify_in};
+use crate::classify::{classify, classify_in, first_crossing};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
 
@@ -99,6 +99,8 @@ pub(crate) fn intersect(
 /// surface over its range) over the points inside it whose projection lies inside the other; if its samples find no
 /// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways,
 /// and classifying the samples in a face with many loops (a plate with thousands of holes) costs as many lanes each.
+/// If the samples of neither face find a common point, the points next to the ring decide ([`beside_ring`]), first
+/// on the smaller face, then on the other.
 ///
 /// The samples cover the box of the ring on the face they are taken on, not the range of the face: the common region
 /// lies inside its boundary, the ring, so no sample outside that box can be a common point. Decision (the samples
@@ -109,6 +111,12 @@ pub(crate) fn intersect(
 /// answered for that case only. Rejected: refining the samples of the range of a face until a common point turns up,
 /// which costs the square of the refinement and still needs a bound; and a point inside the common region from the
 /// loops of both faces, a second algorithm for the inner point of a face.
+///
+/// Decision (the samples alone were the rule before): a common region thinner than the spacing of the samples across
+/// the box of its ring (a ring of 0.08 mm under a disc of 66 mm, the strips 5 mm wide where a rectangular tube 50 mm
+/// across meets a block on its rim) has no sample in it, however the box is chosen, and its pieces had no class. Its
+/// boundary is the ring, so the points next to the ring find it at any width; they come after the samples, which
+/// cost a classification each, while a point next to the ring costs the crossings of a line with every branch.
 pub(crate) fn coincidence(
     a: FaceRef<'_>,
     b: FaceRef<'_>,
@@ -120,35 +128,79 @@ pub(crate) fn coincidence(
         "the common region of two faces is bounded by a ring of edges lying on the other face"
     );
     let tol = tolerance(a, b);
-    let ring_box = |curve: fn(&IntersectionBranch) -> &PCurve| {
+    let ring_box = |curve: RingCurve| {
         ring.iter().fold(Box2::empty(), |all, branch| {
             all.union(&curve(branch).bounding_box(branch.t0, branch.t1))
         })
     };
-    let (ring_a, ring_b) = (ring_box(|branch| &branch.pcurve_a), ring_box(|branch| &branch.pcurve_b));
+    let (on_a, on_b): (RingCurve, RingCurve) = (|branch| &branch.pcurve_a, |branch| &branch.pcurve_b);
+    let (ring_a, ring_b) = (ring_box(on_a), ring_box(on_b));
     if encloses_nothing(ring_a) || encloses_nothing(ring_b) {
         return None;
     }
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
-        ((b, indices[1], ring_b), (a, indices[0], ring_a))
+        ((b, indices[1], ring_b, on_b), (a, indices[0], ring_a, on_a))
     } else {
-        ((a, indices[0], ring_a), (b, indices[1], ring_b))
+        ((a, indices[0], ring_a, on_a), (b, indices[1], ring_b, on_b))
+    };
+    let orientation = |from: FaceRef<'_>, onto: FaceRef<'_>, p: Vec2, q: Vec2| {
+        if from.normal(p).dot(onto.normal(q)) > 0.0 {
+            Orientation::Same
+        } else {
+            Orientation::Opposite
+        }
     };
     for (from, onto) in [(small, large), (large, small)] {
-        match lying_on(from, (onto.0, onto.1), tol) {
+        match lying_on((from.0, from.1, from.2), (onto.0, onto.1), tol) {
             Lying::Apart => return None,
-            Lying::On(p, q) => {
-                return Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
-                    Orientation::Same
-                } else {
-                    Orientation::Opposite
-                });
-            }
+            Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
+            Lying::NoCommonPoint => {}
+        }
+    }
+    for (from, onto) in [(small, large), (large, small)] {
+        let points = beside_ring(from.0, ring, from.3, from.2.diagonal());
+        match lying_on_at((from.0, from.1, &points), (onto.0, onto.1), tol) {
+            Lying::Apart => return None,
+            Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
             Lying::NoCommonPoint => {}
         }
     }
     None
+}
+
+/// The curve of a branch of a ring on one of the two faces (`pcurve_a` or `pcurve_b`).
+type RingCurve = fn(&IntersectionBranch) -> &PCurve;
+
+/// Points next to the ring of two faces in the parameter plane of `face`, whose curves of the branches are `curve`:
+/// from the middle of every branch, to either side along the normal of its curve in the parameter plane, the middle
+/// of the way to the next crossing with a branch within `reach` (the diagonal of the box of the ring there, which
+/// every crossing lies in). Ascending by branch, the left side first; a branch without a tangent at its middle, a
+/// way without a crossing and a way along a branch give none.
+///
+/// The common region lies inside the ring, its boundary: a way from the ring into it runs inside it up to the next
+/// crossing with the ring, so its middle lies inside, as far from the boundary as the region allows along that way,
+/// however thin the region is; a way out of it does not, and the caller tests every point. No distance from the ring
+/// as a constant.
+///
+/// # Cost
+/// Per branch two lines against every branch whose box meets them (see [`first_crossing`]).
+fn beside_ring(face: FaceRef<'_>, ring: &[IntersectionBranch], curve: RingCurve, reach: f64) -> Vec<Vec2> {
+    let mut points = Vec::with_capacity(2 * ring.len());
+    for branch in ring {
+        let middle = (branch.t0 + branch.t1) / 2.0;
+        let start = curve(branch).eval(middle);
+        let Some(tangent) = curve(branch).derivative(middle).normalized() else {
+            continue;
+        };
+        for side in [tangent.perpendicular(), -tangent.perpendicular()] {
+            let curves = ring.iter().map(|b| (curve(b), b.t0, b.t1));
+            if let Some(next) = first_crossing(face.surface(), start, side, reach, curves) {
+                points.push(start + side * (next / 2.0));
+            }
+        }
+    }
+    points
 }
 
 /// True if the box of a ring on a face is a line of constant parameter, within the parameter resolution: the ring
@@ -213,15 +265,13 @@ pub(crate) fn lying_on(
     let uv_onto = uv_box(onto, onto_index);
     let first: Cell<Option<(Vec2, Vec2)>> = Cell::new(None);
     let common = |uv: Vec2| {
-        if classify_in(from, uv, from_index) != Containment::Inside {
-            return false;
-        }
-        let (on, _) = onto.surface().project(from.surface().eval(uv.x, uv.y), uv_onto);
-        let inside = classify_in(onto, on, onto_index) == Containment::Inside;
-        if inside && first.get().is_none() {
+        let on = common_point((from, from_index), (onto, onto_index), uv);
+        if let Some(on) = on
+            && first.get().is_none()
+        {
             first.set(Some((uv, on)));
         }
-        inside
+        on.is_some()
     };
     if let DistanceCheck::Exceeds(..) = from
         .surface()
@@ -233,4 +283,50 @@ pub(crate) fn lying_on(
         Some((p, q)) => Lying::On(p, q),
         None => Lying::NoCommonPoint,
     }
+}
+
+/// As [`lying_on`] over the points `points` in the parameter plane of `from` instead of samples over a box: the
+/// largest distance of the surface of `from` at those inside `from` whose projection lies inside `onto`, by
+/// projection.
+///
+/// # Cost
+/// Per point a classification in `from`, and for one inside a projection and a classification in `onto`.
+pub(crate) fn lying_on_at(
+    (from, from_index, points): (FaceRef<'_>, Option<&LaneIndex>, &[Vec2]),
+    (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
+    tol: f64,
+) -> Lying {
+    let uv_onto = uv_box(onto, onto_index);
+    let mut first = None;
+    for &uv in points {
+        let Some(on) = common_point((from, from_index), (onto, onto_index), uv) else {
+            continue;
+        };
+        let (_, distance) = onto.surface().project(from.surface().eval(uv.x, uv.y), uv_onto);
+        if distance > tol {
+            return Lying::Apart;
+        }
+        first.get_or_insert((uv, on));
+    }
+    match first {
+        Some((p, q)) => Lying::On(p, q),
+        None => Lying::NoCommonPoint,
+    }
+}
+
+/// The projection onto `onto` of the point `uv` of `from`, if `uv` lies inside `from` and its projection inside
+/// `onto`: a point of the region the two faces have in common in the parameter plane of each; each face with its
+/// index, if any.
+fn common_point(
+    (from, from_index): (FaceRef<'_>, Option<&LaneIndex>),
+    (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
+    uv: Vec2,
+) -> Option<Vec2> {
+    if classify_in(from, uv, from_index) != Containment::Inside {
+        return None;
+    }
+    let (on, _) = onto
+        .surface()
+        .project(from.surface().eval(uv.x, uv.y), uv_box(onto, onto_index));
+    (classify_in(onto, on, onto_index) == Containment::Inside).then_some(on)
 }

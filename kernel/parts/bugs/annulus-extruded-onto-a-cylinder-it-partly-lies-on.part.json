@@ -1,0 +1,978 @@
+{
+ "format": "purrametric-part",
+ "version": 1,
+ "names": [
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 1,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 2
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 3
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 4
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 5
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 6
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 7
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 8
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 9
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 10
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 11
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 12
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 13
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 14
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 15
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 16
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 26,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 26,
+   "number": 2
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 2
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 3
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 4
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 5
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 6
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 7
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 8
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 24,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 9
+  },
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 2,
+   "number": 1
+  },
+  {
+   "type": "created",
+   "creator": 0,
+   "role": 36,
+   "sources": []
+  },
+  {
+   "type": "linked",
+   "base": 30,
+   "link": {
+    "kind": "Twin",
+    "feature": 0,
+    "key": {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Right"
+       },
+       {
+        "entity": 20,
+        "side": "Left"
+       },
+       {
+        "entity": 21,
+        "side": "Left"
+       },
+       {
+        "entity": 24,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    "group": 0
+   }
+  },
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 2,
+   "number": 2
+  },
+  {
+   "type": "linked",
+   "base": 30,
+   "link": {
+    "kind": "Twin",
+    "feature": 0,
+    "key": {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Left"
+       },
+       {
+        "entity": 22,
+        "side": "Right"
+       },
+       {
+        "entity": 25,
+        "side": "Left"
+       },
+       {
+        "entity": 28,
+        "side": "Right"
+       },
+       {
+        "entity": 17,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    "group": 0
+   }
+  },
+  {
+   "type": "linked",
+   "base": 30,
+   "link": {
+    "kind": "Twin",
+    "feature": 0,
+    "key": {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Left"
+       },
+       {
+        "entity": 23,
+        "side": "Left"
+       },
+       {
+        "entity": 26,
+        "side": "Right"
+       },
+       {
+        "entity": 17,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    "group": 0
+   }
+  },
+  {
+   "type": "created",
+   "creator": 29,
+   "role": 50,
+   "sources": []
+  },
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 2,
+   "number": 3
+  },
+  {
+   "type": "linked",
+   "base": 30,
+   "link": {
+    "kind": "Twin",
+    "feature": 0,
+    "key": {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Left"
+       },
+       {
+        "entity": 25,
+        "side": "Right"
+       },
+       {
+        "entity": 26,
+        "side": "Left"
+       },
+       {
+        "entity": 28,
+        "side": "Left"
+       },
+       {
+        "entity": 17,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    "group": 0
+   }
+  },
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 2,
+   "number": 4
+  },
+  {
+   "type": "linked",
+   "base": 30,
+   "link": {
+    "kind": "Twin",
+    "feature": 0,
+    "key": {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 17,
+        "side": "Left"
+       },
+       {
+        "entity": 18,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    "group": 0
+   }
+  }
+ ],
+ "groups": [
+  {
+   "keys": [
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 17,
+        "side": "Left"
+       },
+       {
+        "entity": 18,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Left"
+       },
+       {
+        "entity": 22,
+        "side": "Right"
+       },
+       {
+        "entity": 25,
+        "side": "Left"
+       },
+       {
+        "entity": 28,
+        "side": "Right"
+       },
+       {
+        "entity": 17,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Left"
+       },
+       {
+        "entity": 25,
+        "side": "Right"
+       },
+       {
+        "entity": 26,
+        "side": "Left"
+       },
+       {
+        "entity": 28,
+        "side": "Left"
+       },
+       {
+        "entity": 17,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Left"
+       },
+       {
+        "entity": 23,
+        "side": "Left"
+       },
+       {
+        "entity": 26,
+        "side": "Right"
+       },
+       {
+        "entity": 17,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 18,
+        "side": "Left"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 19,
+        "side": "Right"
+       },
+       {
+        "entity": 20,
+        "side": "Left"
+       },
+       {
+        "entity": 21,
+        "side": "Left"
+       },
+       {
+        "entity": 24,
+        "side": "Right"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    }
+   ],
+   "boxes": [
+    [
+     [
+      -76.2,
+      -76.2,
+      0.0
+     ],
+     [
+      76.2,
+      76.2,
+      0.0
+     ]
+    ],
+    [
+     [
+      -152.4,
+      -152.6833173668238,
+      0.0
+     ],
+     [
+      -12.69999999999996,
+      31.35156247578047,
+      0.0
+     ]
+    ],
+    [
+     [
+      -12.700000000000044,
+      -152.7348296153372,
+      0.0
+     ],
+     [
+      12.7,
+      -75.13421324536512,
+      0.0
+     ]
+    ],
+    [
+     [
+      12.699999999999951,
+      -152.91512142580055,
+      0.0
+     ],
+     [
+      101.59947765677924,
+      12.02280181304144,
+      0.0
+     ]
+    ],
+    [
+     [
+      -57.15,
+      -57.15,
+      0.0
+     ],
+     [
+      57.15,
+      57.15,
+      0.0
+     ]
+    ],
+    [
+     [
+      -152.4,
+      -203.71512142580045,
+      0.0
+     ],
+     [
+      101.59947765677936,
+      -152.4,
+      0.0
+     ]
+    ]
+   ]
+  }
+ ],
+ "counters": [
+  {
+   "kind": 1,
+   "next": 2
+  },
+  {
+   "kind": 2,
+   "next": 5
+  }
+ ],
+ "features": [
+  {
+   "type": "sketch",
+   "name": 0,
+   "suppressed": false,
+   "hidden": false,
+   "placement": {
+    "type": "base",
+    "plane": "Front"
+   },
+   "flip": false,
+   "sketch": {
+    "counters": [
+     {
+      "kind": 24,
+      "next": 2
+     },
+     {
+      "kind": 25,
+      "next": 10
+     },
+     {
+      "kind": 26,
+      "next": 3
+     },
+     {
+      "kind": 51,
+      "next": 17
+     }
+    ],
+    "nextPiece": 1,
+    "points": [
+     {
+      "name": 1,
+      "position": [
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "name": 2,
+      "position": [
+       -152.4,
+       -152.4
+      ]
+     },
+     {
+      "name": 3,
+      "position": [
+       101.59947765677924,
+       -152.91512142580046
+      ]
+     },
+     {
+      "name": 4,
+      "position": [
+       -152.4,
+       -203.2
+      ]
+     },
+     {
+      "name": 5,
+      "position": [
+       101.59947765677931,
+       -203.71512142580045
+      ]
+     },
+     {
+      "name": 6,
+      "position": [
+       -69.45156247578043,
+       31.35156247578045
+      ]
+     },
+     {
+      "name": 7,
+      "position": [
+       101.59947765677924,
+       -152.91512142580055
+      ]
+     },
+     {
+      "name": 8,
+      "position": [
+       75.24554629055679,
+       12.022801813041474
+      ]
+     },
+     {
+      "name": 9,
+      "position": [
+       101.59947765677924,
+       -152.91512142580044
+      ]
+     },
+     {
+      "name": 10,
+      "position": [
+       101.59947765677924,
+       -203.71512142580045
+      ]
+     },
+     {
+      "name": 11,
+      "position": [
+       -12.7,
+       -152.4
+      ]
+     },
+     {
+      "name": 12,
+      "position": [
+       -12.7,
+       -75.13421324536512
+      ]
+     },
+     {
+      "name": 13,
+      "position": [
+       12.7,
+       -152.7348296153372
+      ]
+     },
+     {
+      "name": 14,
+      "position": [
+       12.7,
+       -75.13421324536512
+      ]
+     },
+     {
+      "name": 15,
+      "position": [
+       12.7,
+       -152.91512142580044
+      ]
+     },
+     {
+      "name": 16,
+      "position": [
+       -12.7,
+       -152.6833173668238
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "name": 17,
+      "geometry": {
+       "type": "circle",
+       "center": 1,
+       "radius": 76.2
+      },
+      "construction": false
+     },
+     {
+      "name": 18,
+      "geometry": {
+       "type": "circle",
+       "center": 1,
+       "radius": 57.15
+      },
+      "construction": false
+     },
+     {
+      "name": 19,
+      "geometry": {
+       "type": "line",
+       "start": 2,
+       "end": 3
+      },
+      "construction": false
+     },
+     {
+      "name": 20,
+      "geometry": {
+       "type": "line",
+       "start": 2,
+       "end": 4
+      },
+      "construction": false
+     },
+     {
+      "name": 21,
+      "geometry": {
+       "type": "line",
+       "start": 4,
+       "end": 5
+      },
+      "construction": false
+     },
+     {
+      "name": 22,
+      "geometry": {
+       "type": "line",
+       "start": 2,
+       "end": 6
+      },
+      "construction": false
+     },
+     {
+      "name": 23,
+      "geometry": {
+       "type": "line",
+       "start": 7,
+       "end": 8
+      },
+      "construction": false
+     },
+     {
+      "name": 24,
+      "geometry": {
+       "type": "line",
+       "start": 9,
+       "end": 10
+      },
+      "construction": false
+     },
+     {
+      "name": 25,
+      "geometry": {
+       "type": "line",
+       "start": 11,
+       "end": 12
+      },
+      "construction": false
+     },
+     {
+      "name": 26,
+      "geometry": {
+       "type": "line",
+       "start": 13,
+       "end": 14
+      },
+      "construction": false
+     },
+     {
+      "name": 27,
+      "geometry": {
+       "type": "point",
+       "point": 15
+      },
+      "construction": false
+     },
+     {
+      "name": 28,
+      "geometry": {
+       "type": "line",
+       "start": 11,
+       "end": 16
+      },
+      "construction": false
+     }
+    ],
+    "constraints": []
+   }
+  },
+  {
+   "type": "extrude",
+   "name": 29,
+   "suppressed": false,
+   "regions": [
+    {
+     "kind": "Region",
+     "name": 31
+    }
+   ],
+   "extent": {
+    "type": "oneSide",
+    "end": {
+     "type": "blind",
+     "length": 152.4
+    }
+   },
+   "flip": false,
+   "operation": "newBody"
+  },
+  {
+   "type": "extrude",
+   "name": 32,
+   "suppressed": false,
+   "regions": [
+    {
+     "kind": "Region",
+     "name": 33
+    },
+    {
+     "kind": "Region",
+     "name": 34
+    }
+   ],
+   "extent": {
+    "type": "oneSide",
+    "end": {
+     "type": "blind",
+     "length": 25.4
+    }
+   },
+   "flip": false,
+   "operation": {
+    "add": [
+     {
+      "kind": "Body",
+      "name": 35
+     }
+    ]
+   }
+  },
+  {
+   "type": "extrude",
+   "name": 36,
+   "suppressed": false,
+   "regions": [
+    {
+     "kind": "Region",
+     "name": 37
+    }
+   ],
+   "extent": {
+    "type": "oneSide",
+    "end": {
+     "type": "blind",
+     "length": 101.6
+    }
+   },
+   "flip": false,
+   "operation": {
+    "add": [
+     {
+      "kind": "Body",
+      "name": 35
+     }
+    ]
+   }
+  },
+  {
+   "type": "extrude",
+   "name": 38,
+   "suppressed": false,
+   "regions": [
+    {
+     "kind": "Region",
+     "name": 39
+    }
+   ],
+   "extent": {
+    "type": "oneSide",
+    "end": {
+     "type": "blind",
+     "length": 127.0
+    }
+   },
+   "flip": false,
+   "operation": {
+    "add": [
+     {
+      "kind": "Body",
+      "name": 35
+     }
+    ]
+   }
+  }
+ ],
+ "rollback": 5
+}

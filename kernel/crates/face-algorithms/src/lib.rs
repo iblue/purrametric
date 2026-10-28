@@ -246,7 +246,8 @@ pub trait FaceAlgorithmsFaceRef {
 
     /// A point (u, v) surely in the interior of the face, deterministic: the middle of the longest piece inside of a
     /// line of constant v through the face, at the middle of the range of v or else at the v of the middle of each
-    /// lane; without loops the middle of the range of the face.
+    /// lane, or else at the middles between consecutive ones of these levels and the ends of the range of v; without
+    /// loops the middle of the range of the face.
     ///
     /// # Errors
     /// None; a face that no such line meets inside is narrower than the minimum size, a bug
@@ -303,7 +304,9 @@ pub trait FaceAlgorithmsFaceRef {
     /// Whether this face and `other` lie on each other in their common region, which the branches of `ring` bound:
     /// the largest distance of the surface of the smaller face from that of the other, over the points inside it whose
     /// projection lies inside the other, sampled over the box of the curves of `ring` on it, within the tolerance of
-    /// the largest edge of both faces (from the other face if the samples of the smaller find no common point).
+    /// the largest edge of both faces (from the other face if the samples of the smaller find no common point; if
+    /// neither finds one, over the points next to the ring, the middles of the ways from the middle of each branch
+    /// along its normal to the next crossing with the ring, which find a common region of any width).
     /// `Same` if their normals point the same way at the first such point, otherwise `Opposite`; empty if the
     /// distance exceeds the tolerance, if the ring encloses nothing (its curves on either face lie on one line of
     /// constant parameter) or if the faces have no common point. `ring`: the pieces of the edges of either
@@ -320,7 +323,8 @@ pub trait FaceAlgorithmsFaceRef {
     ///
     /// # Cost
     /// Per sample of the largest distance over the box of the ring on the smaller face a classification in both
-    /// faces; a box per branch of the ring.
+    /// faces; a box per branch of the ring. Without a common sample, per branch of the ring two lines against the
+    /// branches and a classification per point next to the ring.
     fn coincidence(
         self,
         other: FaceRef<'_>,

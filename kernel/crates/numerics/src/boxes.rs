@@ -101,6 +101,14 @@ impl Box2 {
         (self.min + self.max) * 0.5
     }
 
+    /// The length of the diagonal, a measure of size. 0 for the empty box.
+    pub fn diagonal(&self) -> f64 {
+        if self.is_empty() {
+            return 0.0;
+        }
+        (self.max - self.min).length()
+    }
+
     /// The smallest box containing both.
     pub fn union(&self, other: &Box2) -> Box2 {
         Box2 {
@@ -541,6 +549,8 @@ mod tests {
         assert_eq!(Box3::new(Vec3::ZERO, Vec3::new(2.0, 3.0, 6.0)).diagonal(), 7.0);
         assert_eq!(unit3().center(), Vec3::new(0.5, 0.5, 0.5));
         assert_eq!(Box3::from_point(Vec3::X).diagonal(), 0.0);
+        assert_eq!(Box2::new(Vec2::new(1.0, -1.0), Vec2::new(4.0, 3.0)).diagonal(), 5.0);
+        assert_eq!(Box2::empty().diagonal(), 0.0);
     }
 
     #[test]

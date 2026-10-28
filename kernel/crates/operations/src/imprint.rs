@@ -486,15 +486,32 @@ struct Departure {
 }
 
 impl Departure {
-    /// The departure of a curve at `uv` on `face` along `tangent` (not normalized) with `curvature`, of an edge with
-    /// the tolerance `tolerance`.
+    /// The departure of a curve at `uv` on `face` along `tangent` (not normalized, as the oriented geometry gives it
+    /// with the face on the left) with `curvature`, of an edge with the tolerance `tolerance`.
+    ///
+    /// The order of the departures at a vertex is that of a plane in which the curves leave the vertex with the face
+    /// on the left of the direction of travel: the parameter plane itself, or its mirror image for a face seen mirrored
+    /// in it ([`OrientedFaceRef::is_uv_mirrored`]), on which the face lies right of the direction of travel. The
+    /// oriented geometry gives the tangent there negated (the face then lies left of it), which turns every curve at
+    /// the vertex by a half turn: their order around the vertex stays that of the parameter plane, where the corners
+    /// of the face run clockwise. Mirroring the negated tangent across the v axis gives the direction of travel
+    /// mirrored across the u axis, and the curvature of the negated tangent is that of the mirrored curve.
+    ///
+    /// Decision (the negated tangent alone was the rule before): a chain at a vertex the loop of a mirrored face passes
+    /// twice (the corner of a hole joined to the boundary by a chain before, under a square that sits on that corner)
+    /// attached at the wrong corner, so that the hole fell into the piece of the square. Rejected: turning the order
+    /// of the corners at every user of the departures for a mirrored face, which repeats the case at each of them.
     fn new(face: FaceRef<'_>, uv: Vec2, tangent: Vec2, curvature: f64, tolerance: f64) -> Departure {
         let unit = tangent.normalized().unwrap_or(tangent);
         let d = face.surface().derivatives(uv.x, uv.y, 1);
-        // The length in space of a unit step across the tangent in the parameter plane.
+        // The length in space of a unit step across the tangent in the parameter plane, before mirroring.
         let step = (d.at(1, 0) * -unit.y + d.at(0, 1) * unit.x).length();
         Departure {
-            tangent: unit,
+            tangent: if face.is_uv_mirrored() {
+                Vec2::new(-unit.x, unit.y)
+            } else {
+                unit
+            },
             curvature,
             across: if step > 0.0 { tolerance / step } else { 0.0 },
         }
@@ -1324,6 +1341,95 @@ mod tests {
                 (stem, Direction::Against),
             ]
         );
+    }
+
+    /// Imprints into the cap of the plate at height `z` a square hole from (1, 0.5) to (3, 1.5), then two chains from
+    /// its corner (1, 0.5) to the boundary, down to (1, 0) and left to (0, 0.5); the piece of the two with fewer lanes,
+    /// which is the corner they cut off.
+    fn corner_under_a_hole(world: &mut World, body: BodyId, z: f64) -> FaceId {
+        let face = world
+            .body(body)
+            .faces()
+            .find(|f| f.lanes().all(|l| l.start_vertex().is_some_and(|v| v.point().z == z)))
+            .expect("a cap")
+            .id();
+        let Surface::Plane(plane) = world.face(face).surface().clone() else {
+            panic!("a planar cap");
+        };
+        let point = |x: f64, y: f64| Vec3::new(x, y, z);
+        let line = |w: &mut World, a: VertexId, b: VertexId| {
+            let (p, q) = (w.vertex(a).point(), w.vertex(b).point());
+            let curve = Curve::Line(Line::new(p, (q - p).normalized().expect("apart")));
+            let edge = w.add_edge(curve.clone(), 0.0, p.dist(q), Some(a), Some(b), None, None);
+            ImprintEdge {
+                edge,
+                pcurve: curve.on_plane(&plane),
+            }
+        };
+        let corners = [(1.0, 0.5), (3.0, 0.5), (3.0, 1.5), (1.0, 1.5)].map(|(x, y)| point(x, y));
+        let hole: Vec<VertexId> = corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+        let square: Vec<ImprintEdge> = (0..4).map(|i| line(world, hole[i], hole[(i + 1) % 4])).collect();
+        let pieces = world.imprint_face(face, &square);
+        assert_eq!(pieces.len(), 2, "the square and the cap with the hole");
+        let face = *pieces
+            .iter()
+            .find(|&&f| world.face(f).loops().count() == 2)
+            .expect("the cap with the hole");
+        let mut splits = Vec::new();
+        let mut on_rim = Vec::new();
+        for p in [point(1.0, 0.0), point(0.0, 0.5)] {
+            let edge = world
+                .face(face)
+                .lanes()
+                .map(|l| l.edge())
+                .find(|e| e.curve().project(p, e.t0(), e.t1()).1 < LINEAR_RESOLUTION)
+                .expect("a side through the point")
+                .id();
+            let vertex = world.add_vertex(p, None, None);
+            let e = world.edge(edge);
+            let t = e.curve().project(p, e.t0(), e.t1()).0;
+            splits.push(EdgeSplit { edge, t, vertex });
+            on_rim.push(vertex);
+        }
+        world.split_edges(&splits);
+        let chains = [line(world, on_rim[0], hole[0]), line(world, on_rim[1], hole[0])];
+        let pieces = world.imprint_face(face, &chains);
+        assert_eq!(pieces.len(), 2, "the corner and the rest of the cap");
+        for chain in &chains {
+            let mut faces: Vec<FaceId> = world.edge(chain.edge).lanes().map(|l| l.face().id()).collect();
+            faces.sort_unstable();
+            assert_eq!(
+                faces,
+                vec![pieces[0], pieces[1]],
+                "a chain between the two pieces, no slit"
+            );
+        }
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        *pieces
+            .iter()
+            .min_by_key(|&&f| world.face(f).lanes().count())
+            .expect("two pieces")
+    }
+
+    #[test]
+    fn chains_from_a_corner_of_a_hole_cut_off_the_corner_of_either_cap() {
+        // The chains attach at the corner of the hole that the first one joined to the boundary, which the loop then
+        // passes twice. The bottom is seen mirrored in its parameter plane, the top is not: the corner pieces are the
+        // same.
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let mut mirrored = Vec::new();
+        for z in [3.0, 0.0] {
+            let corner = corner_under_a_hole(&mut world, body, z);
+            let face = world.face(corner);
+            mirrored.push(face.is_uv_mirrored());
+            assert_eq!(face.lanes().count(), 4, "the corner is a rectangle");
+            for lane in face.lanes() {
+                let p = lane.start_vertex().expect("a corner").point();
+                assert!(p.x <= 1.0 && p.y <= 0.5, "{p:?} lies in the corner");
+            }
+        }
+        assert_eq!(mirrored, vec![false, true]);
     }
 
     /// A cylinder of radius 2 about z from z = 0 to 3: its mantle, with the loops of the bottom and of the top.
