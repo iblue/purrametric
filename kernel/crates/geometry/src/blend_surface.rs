@@ -682,17 +682,22 @@ impl BlendSurface {
 
     /// A fit over [lo, hi] through exact cross sections marched from `start`, the solution at one of its ends,
     /// joined at that end to `join` if given; the start breaks are the spans of the edge. Every exact cross section
-    /// is marched from the nearest one known, in the deterministic order of the fit.
+    /// is marched from the nearest one known, in the deterministic order of the fit; `end`, the solution at the other
+    /// end if it is known, is one of them. E.g. the end where the cross sections end, found by [`Self::last_section`]
+    /// in small steps: marched again from `start` in one step, Newton may land on a solution without a cross section.
     fn fit_over(
         &self,
         lo: f64,
         hi: f64,
         start: Solution,
+        end: Option<Solution>,
         join: Option<(Join<SectionPoint>, bool)>,
         closed: bool,
     ) -> Result<(Nurbs<SectionPoint>, f64), SolveError> {
         let known: RefCell<BTreeMap<u64, Solution>> = RefCell::new(BTreeMap::new());
-        known.borrow_mut().insert(start.u.to_bits(), start);
+        for s in std::iter::once(start).chain(end) {
+            known.borrow_mut().insert(s.u.to_bits(), s);
+        }
         let exact = |u: f64| -> Result<SectionPoint, SolveError> {
             let cached = known.borrow().get(&u.to_bits()).copied();
             let solution = match cached {
@@ -745,7 +750,7 @@ impl BlendSurface {
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
         let closed = self.is_closed();
-        match self.fit_over(self.t0, self.t1, first, None, closed) {
+        match self.fit_over(self.t0, self.t1, first, None, None, closed) {
             Ok((spline, error)) => Ok(SectionFit {
                 index: 0,
                 lo: self.t0,
@@ -839,7 +844,7 @@ impl BlendSurface {
         let join = ([at[0], at[1], at[2]], ahead);
         let range = |o: f64| if ahead { (inner, o) } else { (o, inner) };
         let (a, b) = range(outer);
-        match self.fit_over(a, b, start, Some(join), false) {
+        match self.fit_over(a, b, start, None, Some(join), false) {
             Ok((spline, error)) => Some(SectionFit {
                 index: k,
                 lo: a,
@@ -849,9 +854,9 @@ impl BlendSurface {
                 limit,
             }),
             Err(_) => {
-                let (end, _) = self.last_section(inner, outer, start)?;
+                let (end, at_end) = self.last_section(inner, outer, start)?;
                 let (a, b) = range(end);
-                let (spline, error) = self.fit_over(a, b, start, Some(join), false).ok()?;
+                let (spline, error) = self.fit_over(a, b, start, Some(at_end), Some(join), false).ok()?;
                 Some(SectionFit {
                     index: k,
                     lo: a,

@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-182022: two arcs on Right, each swept along an arc on Top, the second added to the first; their side faces are tori that meet in an intersection curve, rounded with radius 1. Behind the start of the edge the cross sections end inside the first chunk of the extension; the fit up to the last one marched there again from the start of the chunk in one step, landed on a solution without a cross section, and the fillet failed with CannotExtend."
+
+# Not checked by hand: the values are the kernel's. Against the body without the round, the volume grows by
+# r²·(1 − π/4)·L and the area shrinks by (2 − π/2)·r·L for an edge of length L ≈ 110, as for a concave round of
+# radius 1 between curved supports, whose ends run out on the faces at the ends of the edge.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 1073386.8117416482
+area = 156059.11390063746
+centroid = [-336.2977953475634, -60.61316565349066, 9.638370323394383]

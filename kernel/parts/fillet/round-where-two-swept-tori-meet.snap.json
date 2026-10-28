@@ -1,0 +1,101 @@
+{
+  "test": "fillet/round-where-two-swept-tori-meet",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "0be775cbdc5302fe",
+  "bodies": [
+    {
+      "name": "Sweep 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 21,
+      "vertices": 14,
+      "genus": 0,
+      "volume": 1073386.8117416482,
+      "area": 156059.11390063746,
+      "centroid": [
+        -336.2977953475634,
+        -60.61316565349066,
+        9.638370323394383
+      ],
+      "min": [
+        -668.5708832871926,
+        -298.46692201082703,
+        -0.3678902795437497
+      ],
+      "max": [
+        3.1497193901526504e-19,
+        65.11821360860358,
+        25.109790139763394
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Sweep 2 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2), Sweep 3 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 3) ‹Sweep 3: Twin, Around(Sweep 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›))›))",
+        "Merged(Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2), Sweep 3 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 3))",
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Sweep 2 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Sweep 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›)",
+        "Sweep 3 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 3) ‹Sweep 3: Twin, Around(Sweep 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›))›",
+        "Sweep 3 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 3) ‹Sweep 3: Twin, Around(Sweep 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›))›",
+        "Sweep 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 48,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 7,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 3
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 230,
+        "Projections": 8,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "Sweep 3",
+      "counters": {
+        "CurveEvaluations": 15497,
+        "LeafCopies": 8,
+        "NewtonSolves": 1737,
+        "NewtonSteps": 2016,
+        "NotConverged": 36,
+        "Projections": 8084,
+        "QuadratureIntervals": 782,
+        "RootSteps": 4647,
+        "SurfaceEvaluations": 21559
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 740598,
+        "LeafCopies": 22,
+        "NewtonSolves": 47973,
+        "NewtonSteps": 54298,
+        "NotConverged": 8403,
+        "Projections": 18821,
+        "QuadratureIntervals": 2254,
+        "RootSteps": 2662,
+        "SurfaceEvaluations": 1626699
+      }
+    }
+  ]
+}
