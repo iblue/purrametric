@@ -13,6 +13,7 @@ import {
   type FeaturePageProps,
   nameItems,
   openPage,
+  type PickedObject,
   type SelectionField,
   type SpecOf,
   toggled,
@@ -79,18 +80,21 @@ function complete(spec: FilletSpec): boolean {
 }
 
 /**
- * The parameters of a new fillet: one set with the selected edges and faces and the default radius, taking tangent
- * edges along.
+ * The parameters of a new fillet: one set with the default radius, taking tangent edges along, that rounds `on` if it
+ * is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
  *
  * # Preconditions
  * None.
  */
-export function newFillet(state: AppState): FilletSpec {
+export function newFillet(state: AppState, on: PickedObject | null = null): FilletSpec {
   const objects = viewObjects(state.views.Main);
-  const targets = state.selection.filter((name) => {
-    const kind = objects.get(name)?.kind;
-    return kind === 'face' || kind === 'edge';
-  });
+  const targets =
+    on?.kind === 'edge'
+      ? [on.name]
+      : state.selection.filter((name) => {
+          const kind = objects.get(name)?.kind;
+          return kind === 'face' || kind === 'edge';
+        });
   return { type: 'fillet', sets: [{ targets, radius: DEFAULT_FILLET_RADIUS }], propagate: true };
 }
 
@@ -165,11 +169,16 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
       label: 'command.fillet',
       tip: 'tip.fillet',
       enabled: (context) => inModel(context) && hasBody(context.state),
-      run: ({ app, ui, state }) => openPage(app, ui, FILLET_FEATURE, newFillet(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, FILLET_FEATURE, newFillet(state, uiState.menu?.target ?? null), null),
     }),
   ],
   toolbar: ['fillet'],
   treeMenu: [],
-  placement: null,
+  // Placed on an edge only: a face offers a sketch on it, and its edges are rounded by picking it on the page.
+  placement: {
+    command: 'fillet',
+    spec: (state, on) => (on.kind === 'edge' ? newFillet(state, on) : null),
+  },
   open: null,
 };

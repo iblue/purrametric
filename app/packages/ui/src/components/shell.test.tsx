@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import type { Preferences } from '../ui-store';
+import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { keepView, recallView } from '../view-memory';
 import { CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
 
@@ -595,6 +596,23 @@ describe('Viewport', () => {
       type: 'sketch',
       placement: { type: 'onFace', face: 13 },
       flip: false,
+    });
+  });
+
+  it('offers a fillet on an edge from its context menu, which rounds that edge', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    expect(app.store.getState().selection).toEqual([16]);
+    expect(screen.queryByRole('menuitem', { name: (name) => name.startsWith(t('command.sketch')) })).toBeNull();
+    fireEvent.click(menuItem('command.fillet'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'fillet',
+      sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS }],
+      propagate: true,
     });
   });
 

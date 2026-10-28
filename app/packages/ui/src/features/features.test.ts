@@ -416,6 +416,10 @@ describe('newFillet', () => {
       propagate: true,
     });
   });
+
+  it('rounds the edge it is placed on as if it were the only selected object', () => {
+    expect(newFillet(stateWithFaces([1, 6]), { kind: 'edge', name: 5 })).toEqual(newFillet(stateWithFaces([5])));
+  });
 });
 
 describe('the registry of features', () => {
@@ -436,12 +440,13 @@ describe('the registry of features', () => {
     ]);
   });
 
-  it('offers a sketch on a base plane and a planar face, nothing on a curved face or an edge', () => {
+  it('offers a sketch on a base plane and a planar face, a fillet on an edge, nothing on a curved face', () => {
     const state = stateWithFaces([]);
     expect(placementCommands(state, { kind: 'basePlane', plane: 'Top' })).toEqual(['sketch']);
     expect(placementCommands(state, { kind: 'face', name: 1 })).toEqual(['sketch']);
     expect(placementCommands(state, { kind: 'face', name: 2 })).toEqual([]);
-    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual([]);
+    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual(['fillet']);
+    expect(placementCommands(state, { kind: 'vertex', name: 3 })).toEqual([]);
   });
 
   it('shows the base planes among the objects of a draft', () => {
