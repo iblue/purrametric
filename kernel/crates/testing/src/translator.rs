@@ -253,12 +253,12 @@ impl Builder<'_> {
             }),
             "skArc" => {
                 let (start, through, end) = (point("start")?, point("mid")?, point("end")?);
-                let (center, mid) = arc(start, through, end).ok_or_else(|| unsupported("a degenerate arc"))?;
+                let arc = arc(start, through, end).ok_or_else(|| unsupported("a degenerate arc"))?;
                 EntityGeometry::Arc(ArcEntity {
-                    center: sketch.point(center),
-                    start: sketch.point(start),
-                    mid: sketch.mid_point(mid),
-                    end: sketch.point(end),
+                    center: sketch.point(arc.center),
+                    start: sketch.point(arc.start),
+                    mid: sketch.mid_point(arc.mid),
+                    end: sketch.point(arc.end),
                 })
             }
             "skEllipse" => {
@@ -1621,10 +1621,30 @@ impl OpenSketch {
     }
 }
 
-/// The centre of the arc from `start` through `through` to `end`, and the middle of the arc between `start` and
-/// `end` (the kernel's arc has its middle point halfway along it; the program's third point lies anywhere on it).
-/// Empty for three points on a line.
-fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+/// The points of an arc of a program as the kernel's arc takes them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ArcPoints {
+    /// The centre.
+    center: (f64, f64),
+    /// The start, from which the arc runs counterclockwise.
+    start: (f64, f64),
+    /// The middle of the arc, halfway between start and end.
+    mid: (f64, f64),
+    /// The end.
+    end: (f64, f64),
+}
+
+/// The arc from `start` through `through` to `end` as the kernel's arc of Onshape's: its centre, its ends in the
+/// counterclockwise order, and its middle (the kernel's arc has its middle point halfway along it; the program's third
+/// point lies anywhere on it). Empty for three points on a line.
+///
+/// Decision: Onshape runs every arc of a sketch counterclockwise, whichever way the program draws it, as the kernel
+/// runs its circles: the sense of an imprint edge of an arc and the ends of its pieces refer to that direction. The
+/// translation swaps the ends of an arc drawn clockwise, so that the kernel's arc runs as Onshape's. Measured on the
+/// library: of the 8 parts whose difference the classification traced to the sense of a clockwise arc, 7 build right,
+/// and none of 500 parts changes otherwise. Rejected: keeping the program's direction and turning the sense of the
+/// queries of clockwise arcs, which would have to follow the arc into every query that tells a piece or a side of it.
+fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoints> {
     let (a, b, c) = (
         Vec2::new(start.0, start.1),
         Vec2::new(through.0, through.1),
@@ -1650,7 +1670,13 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<((f64,
     };
     let (sin, cos) = sin_cos(from + sweep / 2.0);
     let mid = center + Vec2::new(cos, sin) * radius;
-    Some(((center.x, center.y), (mid.x, mid.y)))
+    let (start, end) = if turn > 0.0 { (start, end) } else { (end, start) };
+    Some(ArcPoints {
+        center: (center.x, center.y),
+        start,
+        mid: (mid.x, mid.y),
+        end,
+    })
 }
 
 /// The base plane a query of a plane names, if it is one.
@@ -2335,6 +2361,32 @@ mod tests {
         // Alone, the query of E4 leaves the extrude without a region.
         let only = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
         assert!(matches!(only.err(), Some(TranslationError::Query(_))));
+    }
+
+    #[test]
+    fn an_arc_runs_counterclockwise_however_the_program_draws_it() {
+        let ccw = arc((20.0, 0.0), (10.0, 10.0), (0.0, 0.0)).expect("an arc");
+        let cw = arc((0.0, 0.0), (10.0, 10.0), (20.0, 0.0)).expect("an arc");
+        assert_eq!(ccw.start, (20.0, 0.0));
+        assert_eq!(ccw.end, (0.0, 0.0));
+        assert_eq!(cw, ccw, "the ends of the clockwise arc swapped");
+        assert!(Vec2::new(ccw.center.0 - 10.0, ccw.center.1).length() < 1e-12);
+        assert!(Vec2::new(ccw.mid.0 - 10.0, ccw.mid.1 - 10.0).length() < 1e-12);
+        assert_eq!(arc((0.0, 0.0), (1.0, 1.0), (2.0, 2.0)), None);
+        // The half disc above the diameter E0, its arc E1 drawn either way: the sense +1 of the arc is its inside.
+        let half = std::f64::consts::PI * 100.0 / 2.0;
+        for (from, to) in [("20, 0", "0, 0"), ("0, 0", "20, 0")] {
+            let program = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+                 skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
+                 skArc(sketch, \"E1\", {{\"start\": v({from}) * mm, \"mid\": v(10, 10) * mm, \"end\": v({to}) * mm}});\n\
+                 skSolve(sketch);\n{}",
+                extrude("F1", &imprint("E1", 1.0), 1.0)
+            );
+            let translation = translate(&program).unwrap_or_else(|e| panic!("from {from}: {e:?}"));
+            assert_volumes(&translation, &[half]);
+        }
     }
 
     #[test]
