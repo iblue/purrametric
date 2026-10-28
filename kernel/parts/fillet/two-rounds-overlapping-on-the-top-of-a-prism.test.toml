@@ -1,0 +1,20 @@
+description = "Bug report 2026-10-28-131155: a quadrilateral on Right with the corners (−17.923, 62.026), (−83.333, −15.945), (93.937, −19.263), (51.516, 62.263) extruded 167, and both edges of its top side (69.439 long, between the corners of 130.19° and 117.29°) rounded with radius 68. The two rounds need 31.573 and 41.430 of the top side, more than it has: their strips overlap, the top face goes, and the rounds cut each other in a ridge. The fillet failed with Unsupported.Strip."
+
+# Checked by hand in the plane of the sketch: each round is the circle of radius 68 tangent to both sides at its corner,
+# at the tangent distance r / tan(θ/2) from it (31.573 at 130.19°, 41.430 at 117.29°). The circles meet above the top
+# side; the profile runs from the foot of the first round on the left side down that side, along the bottom, up the
+# right side to the foot of the second round, along it to where the circles meet and along the first back. Its area
+# 9431.119936 (by the shoelace formula over the arcs sampled in 200 000 steps each) times 167 is 1574997.029278; the
+# perimeter times 167 plus twice the area is 90329.586565; the centroid of the profile is (9.767079, 14.693125) in the
+# sketch, at 83.5 along the extrusion. Seven faces: three sides, two rounds and the caps; fifteen edges.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 1574997.0292804672
+area = 90329.58656515452
+centroid = [83.5, 9.767078845866607, 14.69312470241297]

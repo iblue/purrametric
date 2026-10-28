@@ -1,0 +1,74 @@
+{
+  "test": "fillet/two-rounds-overlapping-on-the-top-of-a-prism",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "70cffc1239350356",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 1574997.0292804672,
+      "area": 90329.58656515452,
+      "centroid": [
+        83.5,
+        9.767078845866607,
+        14.69312470241297
+      ],
+      "min": [
+        0.0,
+        -83.33333333333336,
+        -19.262576229357848
+      ],
+      "max": [
+        167.00000000000006,
+        93.9373843884342,
+        62.10433765073731
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 306,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 2759,
+        "LeafCopies": 10,
+        "NewtonSolves": 45,
+        "NewtonSteps": 26,
+        "NotConverged": 12,
+        "Projections": 196,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 2000
+      }
+    }
+  ]
+}
