@@ -455,9 +455,17 @@ impl Builder<'_> {
 
     /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
     ///
-    /// Decision: `allowEdgeOverflow` is taken as given; the kernel's blend does not overflow, so a fillet that needs
-    /// it fails visibly instead of being refused here. A conic cross section, variable radii, a partial fillet and
-    /// settings per vertex are unsupported, each with its own reason; chamfers are another operation.
+    /// Deviation from Onshape: `allowEdgeOverflow` is read but not translated; the fillet overflows by the kernel's
+    /// default policy. Where a contact curve runs over a sharp edge of its support with the convexity of the blend,
+    /// the kernel notches (the blend runs on along the continuation of the support, and the face beyond shrinks to
+    /// it), while Onshape with `allowEdgeOverflow : false` keeps the edge and rolls the ball along it (a cliff edge).
+    /// Library part 00805167 shows it: four rounds of radius 3 overflowing a convex edge of 6.6° on an extrusion 7 deep
+    /// take 17.887 mm² per corner here, 16.695 mm² in Onshape, the volume 33.4 mm³ below Onshape's. Both are rolling
+    /// balls by their rule; the kernel's is correct by its own. Rejected for now: translating `false` to cliff edges,
+    /// which the kernel's blend does not build yet.
+    ///
+    /// A conic cross section, variable radii, a partial fillet and settings per vertex are unsupported, each with its
+    /// own reason; chamfers are another operation.
     fn fillet(&mut self, args: &[Expr]) -> Step {
         let (id, _) = args
             .get(1)
