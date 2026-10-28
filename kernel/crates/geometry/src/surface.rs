@@ -102,6 +102,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.spans(region))
     }
 
+    fn span_boxes(&self, region: Box2) -> Vec<Box3> {
+        each!(self, s => s.span_boxes(region))
+    }
+
     fn span_widths(&self, u: f64, v: f64) -> Vec2 {
         each!(self, s => s.span_widths(u, v))
     }

@@ -82,6 +82,32 @@ pub trait SurfaceEval {
     /// `region` is bounded in every direction whose spans are angles.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>);
 
+    /// The boxes of the span areas of `region`: per pair of neighbouring boundaries of [`SurfaceEval::spans`] in u, and
+    /// within it in v, the box of that area, as [`SurfaceEval::bounding_box`] gives it; for a range of one value in a
+    /// direction the one area of no width there. For the general projection, which visits the areas nearest first.
+    ///
+    /// # Preconditions
+    /// Those of [`SurfaceEval::spans`].
+    ///
+    /// # Cost
+    /// A box per area; a type that builds its boxes from patches over its spans builds them once.
+    fn span_boxes(&self, region: Box2) -> Vec<Box3> {
+        let (us, vs) = self.spans(region);
+        let pairs = |spans: &[f64]| -> Vec<(f64, f64)> {
+            match spans {
+                [a] => vec![(*a, *a)],
+                _ => spans.windows(2).map(|w| (w[0], w[1])).collect(),
+            }
+        };
+        let (pu, pv) = (pairs(&us), pairs(&vs));
+        pu.iter()
+            .flat_map(|&(u0, u1)| {
+                pv.iter()
+                    .map(move |&(v0, v1)| self.bounding_box(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))))
+            })
+            .collect()
+    }
+
     /// The parameter line through `at`: for `axis` U the u line (v = `at`, parameter u), for V the v line (u = `at`,
     /// parameter v), as a curve with the parameter of the surface: the curve at s is the surface there. Empty where
     /// the line contracts to a point within the linear resolution (a pole). For the rims of pieces of a surface, e.g.

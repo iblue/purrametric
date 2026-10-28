@@ -49,6 +49,7 @@
 //! it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the loops
 //! of its face anyway; clipping a circle in the parameter plane to a rectangle would be a second trimming.
 
+use std::cell::OnceCell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
@@ -64,7 +65,7 @@ use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
-use crate::surface_distance;
+use crate::surface_distance::{self, OntoSurface};
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck,
     GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
@@ -95,6 +96,7 @@ pub(crate) fn intersect_surface(
         t1,
         uv,
         tol,
+        probing: OnceCell::new(),
     };
     match (curve, surface) {
         (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => job.plane(plane),
@@ -119,8 +121,8 @@ pub(crate) fn intersect_surface(
 /// values on a quarter of a circle). Depends on nothing else.
 const FOOT_TURN: f64 = PI / 4.0;
 
-/// A curve over its range against a surface over its range, with the tolerance.
-#[derive(Clone, Copy)]
+/// A curve over its range against a surface over its range, with the tolerance, and the surface over the range of its
+/// probes prepared for them on first use.
 struct Job<'g> {
     curve: &'g Curve,
     surface: &'g Surface,
@@ -128,6 +130,7 @@ struct Job<'g> {
     t1: f64,
     uv: Box2,
     tol: f64,
+    probing: OnceCell<OntoSurface<'g>>,
 }
 
 /// The signed distance of the curve at t from the surface (positive on the side of its normal) with its foot, and
@@ -180,7 +183,10 @@ impl Job<'_> {
     /// The signed distance at t.
     fn probe(&self, t: f64) -> Probe {
         let d = self.curve.derivatives(t, 2);
-        let (uv, distance) = surface_distance::project(self.surface, d.at(0), self.probed());
+        let onto = self
+            .probing
+            .get_or_init(|| OntoSurface::new(self.surface, self.probed()));
+        let (uv, distance) = onto.project(d.at(0));
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
         let offset = d.at(0) - foot;
@@ -1052,6 +1058,7 @@ mod tests {
             t1,
             uv,
             tol: TOL,
+            probing: OnceCell::new(),
         }
         .general()
         .expect("converges")
@@ -1181,6 +1188,7 @@ mod tests {
             t1,
             uv,
             tol: TOL,
+            probing: OnceCell::new(),
         }
     }
 
@@ -1455,6 +1463,7 @@ mod tests {
             t1: range.1,
             uv: around(),
             tol: TOL,
+            probing: OnceCell::new(),
         };
         let Surface::Cylinder(c) = &surface else {
             unreachable!("a cylinder")

@@ -1049,43 +1049,54 @@ impl BlendSurface {
         let vs = angle_spans(v0, v1);
         let mut out = Vec::new();
         for w in us.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            if b < a {
+            let Some(hull) = self.span_hull(w[0], w[1]) else {
                 continue;
-            }
-            let (chunk, reduced) = self.chunk_at((a + b) / 2.0);
-            let shift = (a + b) / 2.0 - reduced;
-            let (ra, rb) = ((a - shift).max(chunk.lo), (b - shift).min(chunk.hi));
-            if rb < ra {
-                continue;
-            }
-            let spline = &chunk.spline;
-            let span = spline.knots().span((ra + rb) / 2.0);
-            let segment =
-                Segment::extracted(spline.knots(), span, |i| spline.point(i), |_| 1.0, false).subdivided(ra, rb);
-            let m: Vec<SectionPoint> = segment.hull().collect();
+            };
             for wv in vs.windows(2) {
-                let (va, vb) = (wv[0], wv[1]);
-                let half = (vb - va) / 2.0;
-                let mid = va + half;
-                let w_mid = cos(half);
-                let mut patch = Patch::new(3, 2, Box2::new(Vec2::new(a, va), Vec2::new(b, vb)), true);
-                for (i, p) in m.iter().enumerate() {
-                    let centre = self.placement.apply_point(p.centre);
-                    let (x, y) = (self.placement.apply_vector(p.x), self.placement.apply_vector(p.y));
-                    let at = |angle: f64| centre + x * cos(angle) + y * sin(angle);
-                    let k0 = patch.index(i, 0);
-                    patch.points[k0] = at(va);
-                    let k1 = patch.index(i, 1);
-                    patch.points[k1] = centre * w_mid + x * cos(mid) + y * sin(mid);
-                    patch.weights[k1] = w_mid;
-                    let k2 = patch.index(i, 2);
-                    patch.points[k2] = at(vb);
-                }
-                out.push(patch);
+                out.push(self.patch(w[0], w[1], wv[0], wv[1], &hull));
             }
         }
         out
+    }
+
+    /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier segment of the chunk
+    /// that holds it, cut to it; empty where the span lies outside the chunk at its middle.
+    fn span_hull(&self, a: f64, b: f64) -> Option<Vec<SectionPoint>> {
+        if b < a {
+            return None;
+        }
+        let (chunk, reduced) = self.chunk_at((a + b) / 2.0);
+        let shift = (a + b) / 2.0 - reduced;
+        let (ra, rb) = ((a - shift).max(chunk.lo), (b - shift).min(chunk.hi));
+        if rb < ra {
+            return None;
+        }
+        let spline = &chunk.spline;
+        let span = spline.knots().span((ra + rb) / 2.0);
+        let segment = Segment::extracted(spline.knots(), span, |i| spline.point(i), |_| 1.0, false).subdivided(ra, rb);
+        Some(segment.hull().collect())
+    }
+
+    /// The patch over [a, b] × [va, vb] from the control points `hull` of the span [a, b] ([`BlendSurface::span_hull`]),
+    /// [va, vb] at most a quarter of the turn.
+    fn patch(&self, a: f64, b: f64, va: f64, vb: f64, hull: &[SectionPoint]) -> Patch {
+        let half = (vb - va) / 2.0;
+        let mid = va + half;
+        let w_mid = cos(half);
+        let mut patch = Patch::new(3, 2, Box2::new(Vec2::new(a, va), Vec2::new(b, vb)), true);
+        for (i, p) in hull.iter().enumerate() {
+            let centre = self.placement.apply_point(p.centre);
+            let (x, y) = (self.placement.apply_vector(p.x), self.placement.apply_vector(p.y));
+            let at = |angle: f64| centre + x * cos(angle) + y * sin(angle);
+            let k0 = patch.index(i, 0);
+            patch.points[k0] = at(va);
+            let k1 = patch.index(i, 1);
+            patch.points[k1] = centre * w_mid + x * cos(mid) + y * sin(mid);
+            patch.weights[k1] = w_mid;
+            let k2 = patch.index(i, 2);
+            patch.points[k2] = at(vb);
+        }
+        patch
     }
 }
 
@@ -1165,6 +1176,23 @@ impl SurfaceEval for BlendSurface {
         self.patches(region)
             .iter()
             .fold(Box3::empty(), |b, p| b.union(&Box3::from_points(p.hull())))
+    }
+
+    /// The boxes of the patches over the span areas of [`SurfaceEval::spans`], the control points of each span of
+    /// the fit in u found once for all its quarters of the turn in v; the empty box for an area outside the fit.
+    fn span_boxes(&self, region: Box2) -> Vec<Box3> {
+        let (us, vs) = self.spans(region);
+        let mut out = Vec::with_capacity(us.len() * vs.len());
+        for w in us.windows(2) {
+            let hull = self.span_hull(w[0], w[1]);
+            for wv in vs.windows(2) {
+                out.push(match &hull {
+                    Some(hull) => Box3::from_points(self.patch(w[0], w[1], wv[0], wv[1], hull).hull()),
+                    None => Box3::empty(),
+                });
+            }
+        }
+        out
     }
 
     /// The union of the cones of the normals of the patches over `region`.
@@ -1376,6 +1404,43 @@ mod tests {
         };
         check_tangent_to_supports(b, &[0.0, 2.5, 5.0]);
         assert_eq!(b.periods(), (None, Some(TAU)));
+    }
+
+    #[test]
+    fn the_boxes_of_the_span_areas_are_those_of_each_area() {
+        // Built once from the patches of each span, the boxes of the areas against the box of each area by itself.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let b = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.0,
+            2.0,
+            seeds(&mantle, &top, &rim, 0.0),
+        )
+        .expect("a cross section everywhere");
+        for region in [
+            Box2::new(Vec2::new(0.3, -3.0), Vec2::new(1.7, 0.5)),
+            Box2::new(Vec2::new(1.0, -1.5), Vec2::new(1.0, 0.0)),
+        ] {
+            let (us, vs) = b.spans(region);
+            let mut each = Vec::new();
+            for w in us.windows(2) {
+                for wv in vs.windows(2) {
+                    each.push(b.bounding_box(Box2::new(Vec2::new(w[0], wv[0]), Vec2::new(w[1], wv[1]))));
+                }
+            }
+            assert_eq!(b.span_boxes(region), each, "over {region:?}");
+        }
     }
 
     #[test]

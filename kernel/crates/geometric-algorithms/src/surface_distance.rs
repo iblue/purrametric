@@ -7,16 +7,17 @@
 //! and every side of the rim is a line or a circle, where the same holds once more. The general way samples and
 //! refines; the closed form is an optimization tested against it.
 
+use std::cell::Cell;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
     AnalyticSurface, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, representative_in,
 };
-use pm_numerics::{Box2, Newton, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, Newton, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::curve_distance::distance_samples;
-use crate::{DistanceCheck, PROJECTION_TARGET};
+use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 ///
@@ -196,8 +197,9 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// direction (a grid with the rim and the corners); along each side of the rim Newton in one unknown from every start
 /// value whose distance is a local minimum along the side (not larger than its neighbours on it), inside Newton in two
 /// unknowns on the gradient of ½·|S − p|², bounded by the range, from every start value whose distance is a local
-/// minimum of the grid (not larger than its eight neighbours, of an inner value the inner ones). A start from which Newton does not converge (also one
-/// that runs into the rim, which the sides cover) contributes only itself.
+/// minimum of the grid (not larger than its eight neighbours, of an inner value the inner ones). A start from which
+/// Newton does not converge (also one that runs into the rim, which the sides cover) contributes only itself. The
+/// smallest distance wins, on equal distances the smallest (u, v).
 ///
 /// Decision (Newton started from every value of the grid before): a basin of the distance holds a local minimum of
 /// the grid wherever the grid is fine enough to hit the basin at all, the assumption of
@@ -206,88 +208,219 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// line with it, which projects at every probe, seconds. An inner value is compared with its inner neighbours only:
 /// where the distance falls towards the rim, a minimum just inside it lies between the rim and the first inner values,
 /// and the rim, lower still, would hide it (a point below a torus, whose foot lies a little above the lower rim of
-/// the range). Rejected: pruning span areas by the distance of their boxes, which still starts Newton from every value
-/// of the areas near the point.
+/// the range).
+///
+/// Decision: the span areas are visited by the distance of their boxes from the point, nearest first, and an area
+/// whose box lies farther than the best candidate so far is left out, as the projection onto a curve leaves out its
+/// spans. Every start value belongs to one area (a value on the side between two to the one before it in u and v,
+/// those on the last side of the range to the last), lies in its box, and so does every candidate it gives that could
+/// win: a value of a left-out area is farther than the best, and a minimum Newton would reach from it is reached from
+/// the area that holds it. The grid is evaluated where an area or the neighbours of its local minima need it, so the
+/// starts are those of the whole grid on the areas visited. On a blend surface over the band of a round (32 spans
+/// along the edge, four quarters of the turn) the grid had 8481 values, and the intersection of a curve with it, which
+/// projects at every probe, took a second; near the surface only the few areas around the foot remain.
 ///
 /// # Preconditions
 /// `uv` is finite.
 ///
 /// # Cost
-/// O(span areas · [`crate::DISTANCE_SAMPLES`]²) evaluations and a Newton solve per local minimum; allocations for the
-/// spans and the grid.
+/// A box per span area, then O([`crate::DISTANCE_SAMPLES`]²) evaluations and a Newton solve per local minimum on
+/// every area whose box comes within the best distance, usually a few; allocations for the spans, the areas and the
+/// grid.
 pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
-    assert!(
-        uv.is_finite(),
-        "the general projection onto a surface needs a finite range, got {uv:?}"
-    );
-    let (us, vs) = s.spans(uv);
-    let starts = [distance_samples(&us), distance_samples(&vs)];
-    let [su, sv] = &starts;
-    let (nu, nv) = (su.len(), sv.len());
-    let grid: Vec<f64> = su
-        .iter()
-        .flat_map(|&u| sv.iter().map(move |&v| p.dist(s.eval(u, v))))
-        .collect();
-    let at = |i: usize, j: usize| grid[i * nv + j];
-    let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nu || j + 1 == nv;
-    // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside, the
-    // rim does not count (see the decision).
-    let lowest = |i: usize, j: usize, steps: &[(isize, isize)]| {
-        steps
-            .iter()
-            .all(|&(di, dj)| match (i.checked_add_signed(di), j.checked_add_signed(dj)) {
-                (Some(k), Some(l)) if k < nu && l < nv && (rim(i, j) || !rim(k, l)) => at(i, j) <= at(k, l),
-                _ => true,
-            })
-    };
-    let mut best = None;
-    for (i, &u) in su.iter().enumerate() {
-        for (j, &v) in sv.iter().enumerate() {
-            better(&mut best, Vec2::new(u, v), at(i, j));
+    General::new(s, uv).project(s, p, uv)
+}
+
+/// What the general projection onto a surface over a range needs of it besides the point: the start values per
+/// direction, the number of spans per direction and the boxes of the span areas, u outer, v inner.
+struct General {
+    starts: [Vec<f64>; 2],
+    spans: [usize; 2],
+    boxes: Vec<Box3>,
+}
+
+impl General {
+    /// The surface `s` over `uv` prepared for [`project_general`].
+    ///
+    /// # Preconditions
+    /// `uv` is finite.
+    ///
+    /// # Cost
+    /// The spans and a box per span area; three allocations.
+    fn new(s: &Surface, uv: Box2) -> General {
+        assert!(
+            uv.is_finite(),
+            "the general projection onto a surface needs a finite range, got {uv:?}"
+        );
+        let (us, vs) = s.spans(uv);
+        let spans = [(us.len() - 1).max(1), (vs.len() - 1).max(1)];
+        let boxes = s.span_boxes(uv);
+        assert_eq!(
+            boxes.len(),
+            spans[0] * spans[1],
+            "a surface has a box per span area of its spans"
+        );
+        General {
+            starts: [distance_samples(&us), distance_samples(&vs)],
+            spans,
+            boxes,
         }
     }
-    let mut consider = |q: Vec2| better(&mut best, q, p.dist(s.eval(q.x, q.y)));
-    // The sides of the rim: the v lines at u0 and u1 (v free), then the u lines at v0 and v1 (u free).
-    for line in [ParameterAxis::V, ParameterAxis::U] {
-        let (axis, fixed) = (line.index(), line.other().index());
-        let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
-        let last = starts[fixed].len() - 1;
-        for (side, index) in [(uv.min.component(fixed), 0), (uv.max.component(fixed), last)] {
-            let point = |x: f64| Vec2::new(side, side).with_component(axis, x);
-            for (k, &start) in starts[axis].iter().enumerate() {
-                let (i, j, steps) = match line {
-                    ParameterAxis::V => (index, k, [(0, -1), (0, 1)]),
-                    ParameterAxis::U => (k, index, [(-1, 0), (1, 0)]),
-                };
-                if !lowest(i, j, &steps) {
-                    continue;
+
+    /// [`project_general`] of `p` onto `s` over `uv`, for which this was prepared.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the walk over the areas with the sides of the rim and the inner minima of each, as one procedure"
+    )]
+    fn project(&self, s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
+        let starts = &self.starts;
+        let [su, sv] = starts;
+        let (nu, nv) = (su.len(), sv.len());
+        // The distances at the start values, evaluated on first use (NaN until then).
+        let grid: Vec<Cell<f64>> = vec![Cell::new(f64::NAN); nu * nv];
+        let at = |i: usize, j: usize| {
+            let cell = &grid[i * nv + j];
+            if cell.get().is_nan() {
+                cell.set(p.dist(s.eval(su[i], sv[j])));
+            }
+            cell.get()
+        };
+        let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nu || j + 1 == nv;
+        // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside, the
+        // rim does not count (see the decision).
+        let lowest = |i: usize, j: usize, steps: &[(isize, isize)]| {
+            steps
+                .iter()
+                .all(|&(di, dj)| match (i.checked_add_signed(di), j.checked_add_signed(dj)) {
+                    (Some(k), Some(l)) if k < nu && l < nv && (rim(i, j) || !rim(k, l)) => at(i, j) <= at(k, l),
+                    _ => true,
+                })
+        };
+        // The span areas by the distance of their boxes, nearest first; per area the start values it owns, by index.
+        let owned = |count: usize, spans: usize, k: usize| {
+            let lo = k * DISTANCE_SAMPLES;
+            let hi = if k + 1 == spans { count } else { lo + DISTANCE_SAMPLES };
+            lo..hi.min(count)
+        };
+        let [spans_u, spans_v] = self.spans;
+        let boxes = &self.boxes;
+        let mut areas: Vec<(f64, usize, usize)> = Vec::with_capacity(spans_u * spans_v);
+        for a in 0..spans_u {
+            for b in 0..spans_v {
+                let bounds = &boxes[a * spans_v + b];
+                let reach = if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) };
+                areas.push((reach, a, b));
+            }
+        }
+        areas.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+        let mut best = None;
+        let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
+        for (reach, a, b) in areas {
+            if best.is_some_and(|(_, d): (Vec2, f64)| reach > d) {
+                break;
+            }
+            let (is, js) = (owned(nu, spans_u, a), owned(nv, spans_v, b));
+            for i in is.clone() {
+                for j in js.clone() {
+                    better(&mut best, Vec2::new(su[i], sv[j]), at(i, j));
                 }
-                let q = point(start);
-                let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(line).at(1).length();
-                let along = |x: &[f64; 1]| {
-                    let q = point(x[0]);
-                    let (slope, curvature) = s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
-                    ([slope], [[curvature]])
+            }
+            let mut consider = |q: Vec2| better(&mut best, q, p.dist(s.eval(q.x, q.y)));
+            // The sides of the rim in the area: the v lines at u0 and u1 (v free), then the u lines at v0 and v1 (u free).
+            for line in [ParameterAxis::V, ParameterAxis::U] {
+                let (axis, fixed) = (line.index(), line.other().index());
+                let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
+                let last = starts[fixed].len() - 1;
+                let (own_fixed, own_axis) = match line {
+                    ParameterAxis::V => (&is, &js),
+                    ParameterAxis::U => (&js, &is),
                 };
-                if target > 0.0
-                    && let Ok([w]) = Newton::solve(along, [start], [lo], [hi], target)
-                {
-                    consider(point(w));
+                for (side, index) in [(uv.min.component(fixed), 0), (uv.max.component(fixed), last)] {
+                    if !own_fixed.contains(&index) {
+                        continue;
+                    }
+                    let point = |x: f64| Vec2::new(side, side).with_component(axis, x);
+                    for k in own_axis.clone() {
+                        let (i, j, steps) = match line {
+                            ParameterAxis::V => (index, k, [(0, -1), (0, 1)]),
+                            ParameterAxis::U => (k, index, [(-1, 0), (1, 0)]),
+                        };
+                        if !lowest(i, j, &steps) {
+                            continue;
+                        }
+                        let start = starts[axis][k];
+                        let q = point(start);
+                        let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(line).at(1).length();
+                        let along = |x: &[f64; 1]| {
+                            let q = point(x[0]);
+                            let (slope, curvature) =
+                                s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
+                            ([slope], [[curvature]])
+                        };
+                        if target > 0.0
+                            && let Ok([w]) = Newton::solve(along, [start], [lo], [hi], target)
+                        {
+                            consider(point(w));
+                        }
+                    }
+                }
+            }
+            for i in is.clone() {
+                for j in js.clone() {
+                    if lowest(i, j, &around)
+                        && let Ok(foot) = s.foot(p, Vec2::new(su[i], sv[j]), uv, PROJECTION_TARGET)
+                    {
+                        consider(foot);
+                    }
                 }
             }
         }
+        best.expect("a finite range has corners")
     }
-    let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
-    for (i, &u) in su.iter().enumerate() {
-        for (j, &v) in sv.iter().enumerate() {
-            if lowest(i, j, &around)
-                && let Ok(foot) = s.foot(p, Vec2::new(u, v), uv, PROJECTION_TARGET)
-            {
-                consider(foot);
+}
+
+/// A surface over a range prepared for many projections, as [`crate::curve_distance::Onto`] prepares a curve: for the
+/// general projection its start values and the boxes of its span areas, computed once, so that the many projections
+/// onto the same range (the probes of the intersection of a curve with the surface) do not compute them again; the
+/// other types need nothing.
+///
+/// # Cost
+/// For a NURBS or a blend surface that of preparing the general projection; nothing otherwise.
+pub(crate) struct OntoSurface<'s> {
+    surface: &'s Surface,
+    uv: Box2,
+    general: Option<General>,
+}
+
+impl<'s> OntoSurface<'s> {
+    /// `surface` over `uv`, prepared.
+    ///
+    /// # Preconditions
+    /// Those of [`project`]; `uv` is finite for a NURBS or a blend surface.
+    pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
+        assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
+        let general = match surface {
+            Surface::Nurbs(_) | Surface::Blend(_) => Some(General::new(surface, uv)),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Extrusion(_) => None,
+        };
+        OntoSurface { surface, uv, general }
+    }
+
+    /// The projection of `point`, as [`project`] gives it.
+    pub(crate) fn project(&self, point: Vec3) -> (Vec2, f64) {
+        match &self.general {
+            Some(general) => {
+                Trace::count(Counter::Projections, 1);
+                general.project(self.surface, point, self.uv)
             }
+            None => project(self.surface, point, self.uv),
         }
     }
-    best.expect("a finite range has corners")
 }
 
 #[cfg(test)]
@@ -428,10 +561,12 @@ mod tests {
         let nurbs = Surface::Nurbs(std::sync::Arc::new(nurbs));
         let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let cylinder = Surface::Cylinder(Cylinder::new(axis, 2.0));
+        let onto = OntoSurface::new(&nurbs, b(0.0, 1.0, 0.0, 1.0));
         for p in points_around() {
             let (uv, d) = project(&nurbs, p, b(0.0, 1.0, 0.0, 1.0));
             let (_, expected) = project(&cylinder, p, b(0.0, FRAC_PI_2, 0.0, 3.0));
             assert!((d - expected).abs() < 1e-9, "{p:?}: {d} at {uv:?} against {expected}");
+            assert_eq!(onto.project(p), (uv, d), "prepared once, the same at {p:?}");
         }
     }
 
