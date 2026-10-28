@@ -4,11 +4,14 @@ import { describe, expect, it } from 'vitest';
 import {
   ARC_TOOL,
   arcThrough,
+  CENTER_RECTANGLE_TOOL,
   CIRCLE_TOOL,
   circleThrough,
   LINE_TOOL,
   POINT_TOOL,
   RECTANGLE_TOOL,
+  SLOT_TOOL,
+  slotLayout,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
@@ -187,6 +190,207 @@ describe('RECTANGLE_TOOL', () => {
 
   it('draws nothing for corners on one horizontal', () => {
     expect(run(RECTANGLE_TOOL, [event('down', free(0, 0)), event('down', free(4, 0))]).effects).toEqual([]);
+  });
+});
+
+describe('CENTER_RECTANGLE_TOOL', () => {
+  it('draws the rectangle of the rectangle tool through the corner and its opposite', () => {
+    const ops = batch(run(CENTER_RECTANGLE_TOOL, [event('down', free(1, 1)), event('down', free(5, 4))]).effects);
+    const general = batch(run(RECTANGLE_TOOL, [event('down', free(-3, -2)), event('down', free(5, 4))]).effects);
+    expect(ops.slice(0, general.length)).toEqual(general);
+  });
+
+  it('adds the diagonals as construction lines and the centre as the midpoint of the first', () => {
+    const ops = batch(run(CENTER_RECTANGLE_TOOL, [event('down', free(0, 0)), event('down', free(4, 3))]).effects);
+    expect(ops.slice(12)).toEqual([
+      { type: 'addEntity', geometry: { type: 'line', start: created(0), end: created(2) }, construction: true },
+      { type: 'addEntity', geometry: { type: 'line', start: created(1), end: created(3) }, construction: true },
+      { type: 'addPoint', position: [0, 0, 0] },
+      { type: 'addConstraint', constraint: { type: 'midpoint', point: created(14), line: created(12) } },
+    ]);
+  });
+
+  it('centres the rectangle on a point it was snapped to', () => {
+    const { effects } = run(CENTER_RECTANGLE_TOOL, [
+      event('down', snapped(0, 0, { kind: 'point', point: 2 })),
+      event('down', free(4, 3)),
+    ]);
+    expect(batch(effects).at(-1)).toEqual({
+      type: 'addConstraint',
+      constraint: { type: 'midpoint', point: name(2), line: created(12) },
+    });
+  });
+
+  it('draws the sides as construction geometry when asked to, the diagonals always', () => {
+    const ops = batch(
+      run(CENTER_RECTANGLE_TOOL, [event('down', free(0, 0)), event('down', free(4, 3))], context(true)).effects,
+    );
+    expect(ops.flatMap((op) => (op.type === 'addEntity' ? [op.construction] : []))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('draws nothing for a corner on the horizontal of the centre', () => {
+    expect(run(CENTER_RECTANGLE_TOOL, [event('down', free(0, 0)), event('down', free(4, 0))]).effects).toEqual([]);
+  });
+
+  it('previews the sides and the diagonals', () => {
+    const { instance } = run(CENTER_RECTANGLE_TOOL, [event('down', free(0, 0))]);
+    expect(instance.preview(free(2, 1)).segments).toEqual([
+      [
+        [-2, -1, 0],
+        [2, -1, 0],
+      ],
+      [
+        [2, -1, 0],
+        [2, 1, 0],
+      ],
+      [
+        [2, 1, 0],
+        [-2, 1, 0],
+      ],
+      [
+        [-2, 1, 0],
+        [-2, -1, 0],
+      ],
+      [
+        [-2, -1, 0],
+        [2, 1, 0],
+      ],
+      [
+        [2, -1, 0],
+        [-2, 1, 0],
+      ],
+    ]);
+  });
+});
+
+/** A position of the sketch's plane that matches up to rounding. */
+function close(x: number, y: number) {
+  return [expect.closeTo(x), expect.closeTo(y), 0];
+}
+
+describe('slotLayout', () => {
+  it('puts the sides at the distance of the width point from the axis, tangent to the arcs', () => {
+    const layout = slotLayout([0, 0, 0], [3, 4, 0], [-4, 3, 0]);
+    expect(layout?.radius).toBeCloseTo(5);
+    expect(layout?.corners).toEqual([close(-4, 3), close(-1, 7), close(7, 1), close(4, -3)]);
+    expect(layout?.mids).toEqual([close(6, 8), close(-3, -4)]);
+    expect(layout?.axis).toBeCloseTo(Math.atan2(4, 3));
+  });
+
+  it('measures the width across the axis, not from a centre', () => {
+    expect(slotLayout([0, 0, 0], [10, 0, 0], [25, -2, 0])?.radius).toBe(2);
+  });
+
+  it('lays out nothing for coinciding centres or a width point on the axis', () => {
+    expect(slotLayout([1, 1, 0], [1, 1, 0], [3, 3, 0])).toBeNull();
+    expect(slotLayout([0, 0, 0], [10, 0, 0], [4, 0, 0])).toBeNull();
+  });
+});
+
+describe('SLOT_TOOL', () => {
+  it('draws two lines and two arcs, tangent at four shared points, with equal radii, in one batch', () => {
+    const ops = batch(
+      run(SLOT_TOOL, [event('down', free(0, 0)), event('down', free(10, 0)), event('down', free(3, 2))]).effects,
+    );
+    expect(ops).toEqual([
+      { type: 'addPoint', position: [0, 0, 0] },
+      { type: 'addPoint', position: [10, 0, 0] },
+      { type: 'addPoint', position: [0, 2, 0] },
+      { type: 'addPoint', position: [10, 2, 0] },
+      { type: 'addPoint', position: [10, -2, 0] },
+      { type: 'addPoint', position: [0, -2, 0] },
+      { type: 'addPoint', position: [12, 0, 0] },
+      { type: 'addPoint', position: [-2, 0, 0] },
+      { type: 'addEntity', geometry: { type: 'line', start: created(2), end: created(3) }, construction: false },
+      {
+        type: 'addEntity',
+        geometry: { type: 'arc', center: created(1), start: created(3), mid: created(6), end: created(4) },
+        construction: false,
+      },
+      { type: 'addEntity', geometry: { type: 'line', start: created(4), end: created(5) }, construction: false },
+      {
+        type: 'addEntity',
+        geometry: { type: 'arc', center: created(0), start: created(5), mid: created(7), end: created(2) },
+        construction: false,
+      },
+      { type: 'addConstraint', constraint: { type: 'tangent', curveA: created(8), curveB: created(9) } },
+      { type: 'addConstraint', constraint: { type: 'tangent', curveA: created(9), curveB: created(10) } },
+      { type: 'addConstraint', constraint: { type: 'tangent', curveA: created(10), curveB: created(11) } },
+      { type: 'addConstraint', constraint: { type: 'tangent', curveA: created(11), curveB: created(8) } },
+      { type: 'addConstraint', constraint: { type: 'equalRadius', a: created(11), b: created(9) } },
+    ]);
+  });
+
+  it('aligns the centres as the second was snapped along the first', () => {
+    const { effects } = run(SLOT_TOOL, [
+      event('down', free(0, 0)),
+      event('down', free(0, 10, 'vertical')),
+      event('down', free(2, 5)),
+    ]);
+    expect(batch(effects)[2]).toEqual({
+      type: 'addConstraint',
+      constraint: { type: 'verticalPoints', a: created(0), b: created(1) },
+    });
+  });
+
+  it('uses the existing points it was snapped to as centres', () => {
+    const { effects } = run(SLOT_TOOL, [
+      event('down', snapped(0, 0, { kind: 'point', point: 2 })),
+      event('down', snapped(10, 0, { kind: 'point', point: 3 })),
+      event('down', free(3, 2)),
+    ]);
+    expect(batch(effects)).toContainEqual({
+      type: 'addEntity',
+      geometry: { type: 'arc', center: name(3), start: created(1), mid: created(4), end: created(2) },
+      construction: false,
+    });
+  });
+
+  it('draws nothing for a second centre on the first or a width point on the axis', () => {
+    expect(run(SLOT_TOOL, [event('down', free(1, 1)), event('down', free(1, 1))]).effects).toEqual([]);
+    const { effects, instance } = run(SLOT_TOOL, [
+      event('down', free(0, 0)),
+      event('down', free(10, 0)),
+      event('down', free(4, 0)),
+    ]);
+    expect(effects).toEqual([]);
+    expect(instance.anchor()).toBeNull();
+  });
+
+  it('aligns the pointer with the first centre while the second is placed', () => {
+    const { instance } = run(SLOT_TOOL, [event('down', free(1, 2))]);
+    expect(instance.anchor()).toEqual([1, 2, 0]);
+  });
+
+  it('previews the axis, then the outline with its half circles', () => {
+    const { instance } = run(SLOT_TOOL, [event('down', free(0, 0))]);
+    expect(instance.preview(free(10, 0)).segments).toEqual([
+      [
+        [0, 0, 0],
+        [10, 0, 0],
+      ],
+    ]);
+    instance.handle(event('down', free(10, 0)), context());
+    const preview = instance.preview(free(5, 2));
+    expect(preview.segments).toHaveLength(2);
+    expect(preview.arcs).toEqual([
+      { center: [10, 0, 0], radius: 2, from: Math.PI / 2, sweep: -Math.PI },
+      { center: [0, 0, 0], radius: 2, from: -Math.PI / 2, sweep: -Math.PI },
+    ]);
+  });
+
+  it('drops the centres on Escape and leaves the tool on a second Escape', () => {
+    const { effects, instance } = run(SLOT_TOOL, [event('down', free(0, 0)), { type: 'escape' }]);
+    expect(effects).toEqual([]);
+    expect(instance.anchor()).toBeNull();
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
   });
 });
 

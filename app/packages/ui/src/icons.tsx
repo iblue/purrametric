@@ -199,6 +199,16 @@ const BODIES = {
     `<path d="M4 6.5h16v11H4z" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="4" cy="6.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="20" cy="17.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  centerRect:
+    `<path d="M4 6.5L20 17.5M20 6.5L4 17.5" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.4 1.4"/><path d="M4 6.5h16v11H4z" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="20" cy="17.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  slot:
+    `<path d="M8 12H16" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<path d="M8 7.5H16A4.5 4.5 0 0 1 16 16.5H8A4.5 4.5 0 0 1 8 7.5Z" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="8" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="16" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   circle:
     `<path d="M12 12L17.66 6.34" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
     `<circle cx="12" cy="12" r="8" stroke="${A}" stroke-width="${ACTION}"/>` +

@@ -13,7 +13,17 @@ import type { Inference, SketchHit, Snap } from './snap';
 
 /** The tools of the sketcher. */
 export type SketchToolId =
-  'select' | 'line' | 'rect' | 'circle' | 'arc' | 'threePointArc' | 'point' | 'dimension' | 'trim';
+  | 'select'
+  | 'line'
+  | 'rect'
+  | 'centerRect'
+  | 'slot'
+  | 'circle'
+  | 'arc'
+  | 'threePointArc'
+  | 'point'
+  | 'dimension'
+  | 'trim';
 
 /** The pointer as a tool sees it. */
 export interface ToolInput {

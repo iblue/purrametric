@@ -1,5 +1,14 @@
 // The sketcher's tools by id.
-import { ARC_TOOL, CIRCLE_TOOL, LINE_TOOL, POINT_TOOL, RECTANGLE_TOOL, THREE_POINT_ARC_TOOL } from './drawing-tools';
+import {
+  ARC_TOOL,
+  CENTER_RECTANGLE_TOOL,
+  CIRCLE_TOOL,
+  LINE_TOOL,
+  POINT_TOOL,
+  RECTANGLE_TOOL,
+  SLOT_TOOL,
+  THREE_POINT_ARC_TOOL,
+} from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
 import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 
@@ -7,6 +16,8 @@ import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'line',
   'rect',
+  'centerRect',
+  'slot',
   'circle',
   'arc',
   'threePointArc',
@@ -27,6 +38,10 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(LINE_TOOL);
     case 'rect':
       return instantiate(RECTANGLE_TOOL);
+    case 'centerRect':
+      return instantiate(CENTER_RECTANGLE_TOOL);
+    case 'slot':
+      return instantiate(SLOT_TOOL);
     case 'circle':
       return instantiate(CIRCLE_TOOL);
     case 'arc':
