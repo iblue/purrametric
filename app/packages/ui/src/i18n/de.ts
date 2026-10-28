@@ -623,7 +623,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',
   'error.Operation.Sweep.TooShort': 'Das Profil bewegt sich eine zu kurze Strecke ({n0} mm).',
-  'error.Operation.Sweep.AxisNotInPlane': 'Die Achse liegt nicht in der Ebene des Profils.',
+  'error.Operation.Sweep.AxisNotInPlane':
+    'Die Drehachse liegt nicht in der Ebene des Profils. Beim Sweep ist das die Achse eines Bogens des Pfads: ' +
+    'Der Pfad muss dort senkrecht zum Profil verlaufen.',
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',
   'error.Operation.Sweep.Unsupported':
     '{o0} lässt sich noch nicht um eine Achse drehen: Nur Linien, Kreise und Kreisbögen werden gedreht.',

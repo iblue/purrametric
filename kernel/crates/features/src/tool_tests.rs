@@ -369,4 +369,36 @@ fn failures_of_the_sweep() {
         }
         other => panic!("{other:?}"),
     }
+    // An arc that leaves the profile at an angle: its center (−3, 4) lies off the plane y = 0 of the profile.
+    let mut edits: Vec<SketchEdit> = [
+        Vec3::ZERO,
+        Vec3::new(-3.0, 4.0, 0.0),
+        Vec3::new(2.0, 4.0, 0.0),
+        Vec3::new(0.0, 8.0, 0.0),
+    ]
+    .into_iter()
+    .map(|position| SketchEdit::AddPoint { position })
+    .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(1),
+            start: created(0),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    let (mut part, names) = swept(&edits, &[4]);
+    let (_, error) = failure(&mut part, 0);
+    match error {
+        FeatureError::Operation(f) => {
+            assert_eq!(f.error, OperationError::Sweep(SweepError::AxisNotInPlane(0)));
+            assert_eq!(
+                f.objects,
+                vec![names[4][0].clone()],
+                "the arc whose axis is off the plane"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }

@@ -294,9 +294,11 @@ pub(crate) fn sweep_failure(
 ) -> FeatureError {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
     let objects: Vec<Name> = match error {
-        SweepError::TooShort(_) | SweepError::AxisNotInPlane(_) | SweepError::CrossesAxis(_) => Vec::new(),
+        SweepError::TooShort(_) | SweepError::CrossesAxis(_) => Vec::new(),
         SweepError::Unsupported(edge, _) => world.edge(edge).name().cloned().into_iter().collect(),
-        SweepError::UnsupportedPath(k) | SweepError::Reverses(k) => segment(k).into_iter().collect(),
+        SweepError::AxisNotInPlane(k) | SweepError::UnsupportedPath(k) | SweepError::Reverses(k) => {
+            segment(k).into_iter().collect()
+        }
         SweepError::PathCorner(joint) => match path {
             Some(p) => {
                 let after = joint as usize;

@@ -601,7 +601,9 @@ export const en = {
   'error.Check.Waist': 'The face {o0} narrows to {n0} mm, below the minimum size.',
   'error.Operation.Profile.GapAtCorner': 'The profile has a gap at a corner.',
   'error.Operation.Sweep.TooShort': 'The profile moves too short a distance ({n0} mm).',
-  'error.Operation.Sweep.AxisNotInPlane': 'The axis does not lie in the plane of the profile.',
+  'error.Operation.Sweep.AxisNotInPlane':
+    'The axis of the turn does not lie in the plane of the profile. In a sweep it is the axis of an arc of the ' +
+    'path: the path must run perpendicular to the profile there.',
   'error.Operation.Sweep.CrossesAxis': 'The profile crosses the axis. Keep it on one side of the axis.',
   'error.Operation.Sweep.Unsupported':
     '{o0} cannot be turned about an axis yet: only lines, circles and arcs of circles are turned.',
