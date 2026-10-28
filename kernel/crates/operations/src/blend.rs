@@ -35,11 +35,10 @@
 //!   piece on the next face ([`BlendUnsupported::Support`]); a cliff edge needs the support by a curve
 //!   ([`BlendUnsupported::Overflow`]). At a joint of tangential edges the support may change across the smooth edge
 //!   through the vertex (the lines and arcs of a rounded rim): the contact curves meet on that edge.
-//! - **Continuation of an edge** (the anchor `Beyond`): an edge of the body that would grow beyond its vertex up to
-//!   the sheet is not extended. A contact curve that stays on its support beyond the end of its chain, where only the
-//!   continuation of an edge at the vertex would end it (the cap that grows at the inner corner of an L), fails with
-//!   [`BlendError::NoCap`], and the wall of a boss in the strip with [`BlendError::Unclosed`]; the closed form builds
-//!   the first.
+//! - **Continuation of an edge** (the anchor `Beyond`): built where a contact curve stays on its support beyond the
+//!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at
+//!   the inner corner of an L, B4). An edge whose vertex lies in the strip is not extended up to the sheet: the wall
+//!   of a boss in the strip fails with [`BlendError::Unclosed`].
 //! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve: the
 //!   closed curve would need splitting at corners around its period ([`BlendUnsupported::Ring`]). A ring edge whose
 //!   contact curves stay inside or outside their supports becomes an annulus.

@@ -1033,21 +1033,14 @@ fn the_general_path_gives_the_closed_form_of_a_convex_and_a_concave_edge() {
 }
 
 #[test]
-fn the_general_path_does_not_grow_a_cap_along_the_continuation_of_an_edge_yet() {
+fn the_general_path_gives_the_closed_form_of_a_cap_growing_along_the_continuation_of_an_edge() {
     // The top edge of the L along y = 4 from x = 4: beyond the vertex the contact curve on the top face stays on it,
-    // and only the continuation of the edge x = 4 of the top face would end it (the closed form builds that edge).
-    let mut world = World::new();
-    let body = l_block(&mut world);
-    let edge = edge_between(&world, body, Vec3::new(4.0, 4.0, 10.0), Vec3::new(10.0, 4.0, 10.0));
-    let error = fillet_by(
-        &mut world,
-        body,
-        &[(vec![edge], 2.0)],
-        BlendOptions::default(),
-        Path::General,
-    )
-    .expect_err("no cap");
-    assert!(matches!(error, BlendError::NoCap(_)), "{error:?}");
+    // and the continuation of the edge x = 4 of the top face ends it; the face x = 4 grows along it.
+    assert_paths_agree(|world| {
+        let body = l_block(world);
+        let edge = edge_between(world, body, Vec3::new(4.0, 4.0, 10.0), Vec3::new(10.0, 4.0, 10.0));
+        (body, vec![(vec![edge], 2.0)])
+    });
 }
 
 #[test]

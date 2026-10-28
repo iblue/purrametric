@@ -20,9 +20,10 @@
 //! Deviation: a piece before C6 is the band of its blend between its contact and cross curves; whether a point lies in
 //! it follows from its place on the blend ([`TracedPiece::contains`]), and the face algorithms are not asked about
 //! planned faces. Splitting a piece in C6 takes paths of cuts from its rim to its rim and rings of cuts inside it;
-//! a cut that ends inside a piece without reaching its rim (a touching point) splits nothing. Edges of the body that
-//! would grow beyond their vertex up to the sheet (the edges between the walls of a boss in the strip) are not
-//! extended: such a face finds no anchor and fails with [`BlendError::Unclosed`].
+//! a cut that ends inside a piece without reaching its rim (a touching point) splits nothing. The continuations of
+//! edges at the ends of chains (from phase B) are imprinted with the contact curves and join the paths of the faces
+//! beyond them; edges of the body that end in a strip are not extended up to the sheet (the edges between the walls
+//! of a boss in the strip): such a face finds no anchor and fails with [`BlendError::Unclosed`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -77,6 +78,35 @@ struct SewCut {
     deviation: f64,
     /// Its edge, once it is one.
     edge: Option<EdgeId>,
+}
+
+/// What the rerouting of the crossing faces (C5) reads.
+#[derive(Clone, Copy)]
+struct RerouteTables<'a> {
+    /// The strips, ascending.
+    strips: &'a [FaceId],
+    /// The edges of the strips, before any of them goes.
+    strip_edges: &'a BTreeSet<EdgeId>,
+    /// The vertices of the points of the table.
+    sheet_vertices: &'a BTreeSet<VertexId>,
+    /// The edges of the curves of the sheet.
+    sheet_edges: &'a BTreeSet<EdgeId>,
+    /// The points of the table.
+    points: &'a [SewPoint],
+    /// The continuations of edges.
+    extensions: &'a [Extension],
+}
+
+/// The continuation of an edge of the body beyond its vertex up to the sheet, as a link of the path of the face
+/// beyond the edge, which grows along it (the anchor `Beyond`).
+#[derive(Clone, Debug)]
+struct Extension {
+    /// The face beyond the edge.
+    face: FaceId,
+    /// The edge of the continuation.
+    edge: EdgeId,
+    /// Its curve on that face: the curve of the lane of the edge there, defined beyond the edge.
+    pcurve: PCurve,
 }
 
 /// A planned lane of a piece.
@@ -231,6 +261,18 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
 
     // C2: cuts.
+    // The points Beyond: the ends of the continuations of edges, on the faces of those edges.
+    let mut beyond: BTreeMap<FaceId, BTreeSet<usize>> = BTreeMap::new();
+    for c in &sheet.curves {
+        if let SheetCurveKind::Extension(e) = c.kind {
+            for l in world.edge(e).lanes() {
+                beyond
+                    .entry(l.face().id())
+                    .or_default()
+                    .extend([c.start, c.end].into_iter().flatten());
+            }
+        }
+    }
     let mut cuts: Vec<SewCut> = Vec::new();
     for (i, piece) in traced.pieces.iter().enumerate() {
         let region = piece_region(piece);
@@ -305,7 +347,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 let on_face = match c.on {
                     CornerOn::Edge(e, _) => face_edges[&f].contains(&e),
                     CornerOn::Vertex(v) => face_vertices[&f].contains(&v),
-                    CornerOn::Nothing => false,
+                    CornerOn::Nothing => beyond.get(&f).is_some_and(|b| b.contains(&k)),
                 };
                 if on_face && own_corners.contains(&k) {
                     through.push((c.position, k));
@@ -510,6 +552,47 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
+    // The continuations of edges: on the support (imprinted with the curve of the edge there, bounding the strip with
+    // the contact curve they end) and on the face beyond the edge (a link of its path in C5).
+    let mut extensions: Vec<Extension> = Vec::new();
+    for (i, c) in sheet.curves.iter().enumerate() {
+        let SheetCurveKind::Extension(e) = c.kind else {
+            continue;
+        };
+        let ends = [c.start, c.end].map(|k| k.expect("a continuation ends at its vertex and at its point"));
+        let Some((support, contact)) = sheet.curves.iter().enumerate().find_map(|(j, d)| match &d.kind {
+            SheetCurveKind::Contact(face, _) if ends.iter().any(|k| [d.start, d.end].contains(&Some(*k))) => {
+                Some((*face, j))
+            }
+            _ => None,
+        }) else {
+            continue;
+        };
+        let lane_on = |f: FaceId| {
+            world
+                .edge(e)
+                .lanes()
+                .find(|l| l.face().id() == f)
+                .map(|l| l.pcurve().clone())
+        };
+        let Some(on_support) = lane_on(support) else {
+            continue;
+        };
+        let Some(beyond) = world.edge(e).lanes().map(|l| l.face().id()).find(|&f| f != support) else {
+            continue;
+        };
+        let on_beyond = lane_on(beyond).expect("the face of a lane of the edge");
+        contact_edges.insert(curve_edges[i], owner[&contact]);
+        imprints.entry(support).or_default().push(ImprintEdge {
+            edge: curve_edges[i],
+            pcurve: on_support,
+        });
+        extensions.push(Extension {
+            face: beyond,
+            edge: curve_edges[i],
+            pcurve: on_beyond,
+        });
+    }
     let mut support_pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     for &face in &sheet.supports {
         let pieces = match imprints.get(&face) {
@@ -539,8 +622,20 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             })
         })
         .collect();
+    let strip_edges: BTreeSet<EdgeId> = strips
+        .iter()
+        .flat_map(|&f| world.face(f).lanes().map(|l| l.edge().id()).collect::<Vec<_>>())
+        .collect();
+    let tables = RerouteTables {
+        strips: &strips,
+        strip_edges: &strip_edges,
+        sheet_vertices: &sheet_vertices,
+        sheet_edges: &sheet_edges,
+        points: &points,
+        extensions: &extensions,
+    };
     for c in crossing {
-        match reroute(world, c, &strips, &sheet_vertices, &sheet_edges, &points, &mut cuts)? {
+        match reroute(world, c, &tables, &mut cuts)? {
             true => {
                 rerouted.insert(c);
             }
@@ -549,7 +644,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let lost = spread_lost(world, lost, &sheet_edges, &cuts, &rerouted)?;
+    let lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &cuts, &rerouted)?;
 
     // C6: the pieces split at their cuts, the regions chosen.
     for cut in cuts.iter_mut() {
@@ -1079,29 +1174,21 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> EdgeId {
 ///
 /// # Errors
 /// [`BlendError::Unclosed`] if a gap has anchors but no single path between them.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the tables of the sewing the step reads and writes"
-)]
-fn reroute(
-    world: &mut World,
-    c: FaceId,
-    strips: &[FaceId],
-    sheet_vertices: &BTreeSet<VertexId>,
-    sheet_edges: &BTreeSet<EdgeId>,
-    points: &[SewPoint],
-    cuts: &mut [SewCut],
-) -> Result<bool, BlendError> {
+fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut [SewCut]) -> Result<bool, BlendError> {
+    let RerouteTables {
+        strips,
+        strip_edges,
+        sheet_vertices,
+        sheet_edges,
+        points,
+        extensions,
+    } = *tables;
     // Every round replaces one gap by a path that is no gap: at most as many rounds as the face has lanes.
     let rounds = world.face(c).lanes().count();
     for _ in 0..=rounds {
         let face = world.face(c);
-        let in_strip = |l: pm_topology::LaneRef<'_>| {
-            !sheet_edges.contains(&l.edge().id())
-                && l.edge()
-                    .lanes()
-                    .any(|o| o.id() != l.id() && strips.binary_search(&o.face().id()).is_ok())
-        };
+        let in_strip =
+            |l: pm_topology::LaneRef<'_>| !sheet_edges.contains(&l.edge().id()) && strip_edges.contains(&l.edge().id());
         let mut gap: Option<(LaneId, LaneId, bool)> = None;
         for lp in face.loops() {
             let lanes: Vec<_> = lp.lanes().collect();
@@ -1146,12 +1233,30 @@ fn reroute(
         };
         let start = world.lane(from).start_vertex().map(|v| v.id());
         let end = world.lane(to).end_vertex().map(|v| v.id());
-        let mine: Vec<usize> = (0..cuts.len())
-            .filter(|&k| cuts[k].other == SewOther::Face(c))
+        // The links of the paths: the cuts of c, then the continuations of its edges (index from the count of cuts).
+        let n = cuts.len();
+        let ext: Vec<(&Extension, [Option<VertexId>; 2])> = extensions
+            .iter()
+            .filter(|x| x.face == c)
+            .map(|x| {
+                let e = world.edge(x.edge);
+                (x, [e.start().map(|v| v.id()), e.end().map(|v| v.id())])
+            })
             .collect();
-        let vertex_of = |k: usize, side: usize| cuts[k].ends.map(|e| points[e[side]].vertex.expect("grouped"));
+        let mine: Vec<usize> = (0..n)
+            .filter(|&k| cuts[k].other == SewOther::Face(c))
+            .chain(n..n + ext.len())
+            .collect();
+        let vertex_of = |k: usize, side: usize| match k.checked_sub(n) {
+            None => cuts[k].ends.map(|e| points[e[side]].vertex.expect("grouped")),
+            Some(j) => ext[j].1[side],
+        };
         let path = if whole {
-            let ring: Vec<usize> = mine.iter().copied().filter(|&k| cuts[k].ends.is_none()).collect();
+            let ring: Vec<usize> = mine
+                .iter()
+                .copied()
+                .filter(|&k| k < n && cuts[k].ends.is_none())
+                .collect();
             match ring[..] {
                 [k] => vec![(k, true)],
                 _ => return Err(BlendError::Unclosed(c)),
@@ -1167,8 +1272,18 @@ fn reroute(
                 _ => return Err(BlendError::Unclosed(c)),
             }
         };
+        let links: Vec<(EdgeId, PCurve)> = ext.iter().map(|(x, _)| (x.edge, x.pcurve.clone())).collect();
         let mut lanes: Vec<PlannedLane> = Vec::with_capacity(path.len());
         for &(k, forward) in &path {
+            let direction = if forward { Direction::Along } else { Direction::Against };
+            if let Some(j) = k.checked_sub(n) {
+                lanes.push(PlannedLane {
+                    edge: links[j].0,
+                    direction,
+                    pcurve: links[j].1.clone(),
+                });
+                continue;
+            }
             let edge = match cuts[k].edge {
                 Some(e) => e,
                 None => {
@@ -1192,6 +1307,21 @@ fn reroute(
         });
         let surface = world.face(c).surface().clone();
         let lanes = align(&surface, &lanes, world, Some(anchor));
+        // A continuation of an edge on a support borders the strip there until the strips go in C7; the strip goes
+        // now, since a path may hold only edges with at most one lane.
+        for l in &lanes {
+            if world.edge(l.edge).lanes().count() > 1 {
+                let beside: Vec<FaceId> = world
+                    .edge(l.edge)
+                    .lanes()
+                    .map(|x| x.face().id())
+                    .filter(|f| strips.binary_search(f).is_ok())
+                    .collect();
+                for f in beside {
+                    world.remove_face(f);
+                }
+            }
+        }
         world.reroute_loop(c, from, to, lanes.iter().map(PlannedLane::spec).collect());
     }
     Err(BlendError::Unclosed(c))
@@ -1231,38 +1361,49 @@ fn paths_between(
     out
 }
 
-/// The lost faces: the strips and the consumed faces, and every face that borders a lost face at an edge that is no
-/// curve of the sheet and no cut, repeated.
+/// The lost faces: the strips (removed already, their edges `strip_edges`) and the consumed faces, and every face
+/// that borders a lost face at an edge that is no curve of the sheet and no cut, repeated.
 ///
 /// # Errors
 /// [`BlendError::Unclosed`] if that reaches a face that was rerouted.
 fn spread_lost(
     world: &World,
     mut lost: BTreeSet<FaceId>,
+    strip_edges: &BTreeSet<EdgeId>,
     sheet_edges: &BTreeSet<EdgeId>,
     cuts: &[SewCut],
     rerouted: &BTreeSet<FaceId>,
 ) -> Result<BTreeSet<FaceId>, BlendError> {
     let cut_edges: BTreeSet<EdgeId> = cuts.iter().filter_map(|c| c.edge).collect();
-    let mut stack: Vec<FaceId> = lost.iter().copied().collect();
-    while let Some(f) = stack.pop() {
-        for l in world.face(f).lanes() {
-            let e = l.edge().id();
-            if sheet_edges.contains(&e) || cut_edges.contains(&e) {
+    let mut edges: Vec<EdgeId> = strip_edges.iter().copied().collect();
+    let mut stack: Vec<FaceId> = lost
+        .iter()
+        .copied()
+        .filter(|&f| world.faces().try_get(f).is_some())
+        .collect();
+    loop {
+        if let Some(f) = stack.pop() {
+            edges.extend(world.face(f).lanes().map(|l| l.edge().id()));
+        }
+        let Some(e) = edges.pop() else {
+            if stack.is_empty() {
+                break;
+            }
+            continue;
+        };
+        if sheet_edges.contains(&e) || cut_edges.contains(&e) || world.edges().try_get(e).is_none() {
+            continue;
+        }
+        for o in world.edge(e).lanes() {
+            let g = o.face().id();
+            if lost.contains(&g) {
                 continue;
             }
-            for o in l.edge().lanes() {
-                let g = o.face().id();
-                if lost.contains(&g) {
-                    continue;
-                }
-                let strip_edge_of_rerouted = rerouted.contains(&g);
-                if strip_edge_of_rerouted {
-                    return Err(BlendError::Unclosed(g));
-                }
-                lost.insert(g);
-                stack.push(g);
+            if rerouted.contains(&g) {
+                return Err(BlendError::Unclosed(g));
             }
+            lost.insert(g);
+            stack.push(g);
         }
     }
     Ok(lost)

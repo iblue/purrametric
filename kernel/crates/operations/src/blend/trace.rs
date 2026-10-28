@@ -418,6 +418,7 @@ struct Builder<'w> {
 }
 
 /// A piece of a contact curve between two places where it meets the boundary of its support.
+#[derive(Clone)]
 struct Segment {
     t0: f64,
     t1: f64,
@@ -702,11 +703,54 @@ impl Builder<'_> {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
             }
         }
-        for (k, end) in [(0, out.first()), (1, out.last())] {
-            if let Some(v) = self.end_kind(piece, k)
-                && end.is_some_and(|s| matches!(s.kind, SheetCurveKind::Contact(..)))
-            {
+        for k in 0..2 {
+            let end = if k == 0 { out.first() } else { out.last() };
+            let Some(v) = self.end_kind(piece, k) else {
+                continue;
+            };
+            if !end.is_some_and(|s| matches!(s.kind, SheetCurveKind::Contact(..))) {
+                continue;
+            }
+            // The contact curve stays on its support beyond the end of the chain: the continuation of the edge of
+            // the support at the vertex ends it there (Beyond), and the face beyond that edge grows up to the sheet.
+            let at = if k == 0 { 0 } else { out.len() - 1 };
+            let Some((t, corner)) = self.continuation(piece, side, v, k, (out[at].t0, out[at].t1))? else {
                 return Err(BlendError::NoCap(v));
+            };
+            let s = out.remove(at);
+            let (inner, outer) = if k == 0 {
+                (
+                    Segment {
+                        t0: t,
+                        start: corner,
+                        ..s.clone()
+                    },
+                    Segment {
+                        t1: t,
+                        end: corner,
+                        kind: SheetCurveKind::Free,
+                        ..s
+                    },
+                )
+            } else {
+                (
+                    Segment {
+                        t1: t,
+                        end: corner,
+                        ..s.clone()
+                    },
+                    Segment {
+                        t0: t,
+                        start: corner,
+                        kind: SheetCurveKind::Free,
+                        ..s
+                    },
+                )
+            };
+            if k == 0 {
+                out.splice(0..0, [outer, inner]);
+            } else {
+                out.extend([inner, outer]);
             }
         }
         Ok(out)
@@ -822,6 +866,100 @@ impl Builder<'_> {
             blend: BlendKind::Section(chain.section_of(self.world, piece.edge)),
             loops,
         })
+    }
+
+    /// The continuation of the edge of the support `side` at the vertex `v` where the chain ends (end `k` of the
+    /// piece), beyond v up to the contact curve: the edge of the loop of the support at v other than the blended one,
+    /// its curve intersected with the contact curve in the extension of the piece, within [`BLEND_EXTENSION_LIMIT`]
+    /// widths of the strip from v. The crossing nearest to the end of the chain becomes a corner (the point `Beyond`),
+    /// and the continuation from v to it a curve of the sheet ([`SheetCurveKind::Extension`]), on the support and on
+    /// the face beyond the edge, which grows along it. Returns the parameter of the crossing on the contact curve and
+    /// its corner; none if the contact curve does not meet the continuation within the reach and inside the segment
+    /// `within` at that end.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if the intersection of the curves fails.
+    fn continuation(
+        &mut self,
+        piece: &TracedPiece,
+        side: usize,
+        v: VertexId,
+        k: usize,
+        within: (f64, f64),
+    ) -> Result<Option<(f64, usize)>, BlendError> {
+        let support = piece.supports[side];
+        let face = self.world.face(support);
+        let Some(lane) = face
+            .lanes()
+            .find(|l| l.edge().id() != piece.edge && l.edge().vertices().any(|x| x.id() == v) && !l.edge().is_ring())
+        else {
+            return Ok(None);
+        };
+        let e = lane.edge();
+        let at_start = e.start().is_some_and(|x| x.id() == v);
+        let s_v = if at_start { e.t0() } else { e.t1() };
+        let reach = param_reach(e.curve(), s_v, BLEND_EXTENSION_LIMIT * piece.width);
+        let (s0, s1) = if at_start {
+            (s_v - reach, s_v)
+        } else {
+            (s_v, s_v + reach)
+        };
+        let edge = self.world.edge(piece.edge);
+        let (c0, c1) = if k == 0 {
+            (within.0, edge.t0().min(within.1))
+        } else {
+            (edge.t1().max(within.0), within.1)
+        };
+        if c0 >= c1 {
+            return Ok(None);
+        }
+        let contact = piece.contact(side);
+        let tol = contact.deviation.max(e.tolerance()).max(LINEAR_RESOLUTION);
+        let x = contact
+            .curve
+            .intersect_curve(e.curve(), c0, c1, s0, s1, tol)
+            .map_err(|why| {
+                BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Edge(e.id()), why)
+            })?;
+        let beyond = |s: f64| if at_start { s < s_v } else { s > s_v } && !same_parameter(s, s_v);
+        // Strictly inside the segment, and in the extension or at the end of the edge (a cap across the edge).
+        let inside = |t: f64| {
+            let (w0, w1) = within;
+            let in_segment = w0 < t && t < w1 && !same_parameter(t, w0) && !same_parameter(t, w1);
+            let beyond_end = if k == 0 {
+                t <= edge.t0() || same_parameter(t, edge.t0())
+            } else {
+                t >= edge.t1() || same_parameter(t, edge.t1())
+            };
+            in_segment && beyond_end
+        };
+        let nearest = x.points.iter().filter(|p| beyond(p.s) && inside(p.t)).min_by(|p, q| {
+            let end = if k == 0 { c1 } else { c0 };
+            (p.t - end).abs().total_cmp(&(q.t - end).abs())
+        });
+        let Some(p) = nearest else {
+            return Ok(None);
+        };
+        let corner = self.corners.add(p.position, tol, CornerOn::Nothing);
+        let vertex = self.world.vertex(v);
+        let at_v = self
+            .corners
+            .add(vertex.point(), vertex.tolerance(), CornerOn::Vertex(v));
+        let (t0, t1, start, end) = if p.s > s_v {
+            (s_v, p.s, at_v, corner)
+        } else {
+            (p.s, s_v, corner, at_v)
+        };
+        self.curves.push(SheetCurve {
+            curve: e.curve().clone(),
+            t0,
+            t1,
+            start: Some(start),
+            end: Some(end),
+            tol: e.tolerance().max(LINEAR_RESOLUTION),
+            kind: SheetCurveKind::Extension(e.id()),
+        });
+        Ok(Some((p.t, corner)))
     }
 
     /// The vertex at the end `k` of a piece if its chain ends there (the piece is extended), empty at a joint.
