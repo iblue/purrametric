@@ -584,7 +584,8 @@ impl Builder<'_> {
         for (k, end) in ends.iter().enumerate() {
             if let PieceEnd::Open(_) = end {
                 let t = if k == 0 { t0 } else { t1 };
-                let reach = param_reach(e.curve(), t, BLEND_EXTENSION_LIMIT * widths[k]);
+                let length = BLEND_EXTENSION_LIMIT * widths[k];
+                let reach = contact_reach(&blend.blended, e.curve(), t, if k == 0 { -1.0 } else { 1.0 }, length);
                 if k == 0 {
                     range.0 = t0 - reach;
                 } else {
@@ -1714,6 +1715,33 @@ fn support_change(world: &World, a: FaceId, b: FaceId, p: Vec3, tol: f64) -> Opt
             None => CornerOn::Edge(e.id(), t),
         })
     })
+}
+
+/// The reach in the parameter of the edge `curve` beyond its end at `t` (in the direction `sign`) over which the edge
+/// and both contact curves of `blended` run at least `length`: on the inner side of a curved edge a contact curve runs slower than the
+/// edge, and a cap at a given angle to the cross section crosses it farther along the edge (a round of radius 4 on an
+/// arc of radius 44 that its cap meets at 57°: 2.0 widths along the edge, where a straight edge needs 1.6). Measured
+/// by the chord of each contact curve over the reach along the edge, scaled once by the length over the shortest chord;
+/// the chord is shorter than the arc, so the reach errs on the long side. Where a contact point beyond the end has no
+/// cross section, that contact curve does not count; the domain of the surface decides about the extension then.
+///
+/// # Cost
+/// Two contact points per side.
+fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f64) -> f64 {
+    let first = param_reach(curve, t, length);
+    let shortest = [SupportSide::Left, SupportSide::Right]
+        .into_iter()
+        .filter_map(|side| {
+            let a = blended.contact_at(side, t).ok()?;
+            let b = blended.contact_at(side, t + sign * first).ok()?;
+            Some(a.dist(b))
+        })
+        .fold(f64::INFINITY, f64::min);
+    if shortest > 0.0 && shortest < length {
+        first * length / shortest
+    } else {
+        first
+    }
 }
 
 /// The vertices where a chain ends, empty for a closed chain.

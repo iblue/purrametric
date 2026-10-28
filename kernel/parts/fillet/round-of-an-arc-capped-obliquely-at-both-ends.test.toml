@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-28-151442: a rectangle 112.809 × 74.653 on Right with a circular segment on its left side (the arc of radius 44.369 about (−20.872, 8.347) through the left corners), extruded 49, and the top edge of the arc rounded with radius 4. At each end of the arc its side meets the long side at 57° from the cross section of the round, and the contact curve on the top, the circle of radius 40.369, crosses the edge of that side 1.82 widths of the strip beyond the end, which along the arc are 2.0015 widths. The extension of the sheet, measured along the edge only, reached 2 widths and stopped short of the crossing; the end was taken as uncapped."
+
+# Checked by hand: the plan, the rectangle and the segment (R² acos(d/R) − d √(R² − d²) with d = 23.986 the distance of
+# the chord from the centre), times 49 is 465208.391421; the round removes, over the annulus 40.369 ≤ ρ ≤ 44.369 left
+# of the centre and between the long sides (it runs on beyond the ends of the arc until its sides cap it), the
+# spandrel 4 − √(8 s − s²) at s = 44.369 − ρ: 308.478006 by adaptive Gauss-Kronrod quadrature over ρ. The volume
+# 464899.913414 agrees with the kernel's to 10⁻⁷. Seven faces: the six of the extrusion and the round.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 464899.91341454064
+area = 37883.55642351131
+centroid = [24.48433290379194, 4.272956731131874, 8.347112665691858]
