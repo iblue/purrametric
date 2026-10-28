@@ -1,0 +1,130 @@
+{
+  "test": "fillet/round-larger-than-the-corner-rounds-of-a-rim",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 7,
+    "name": "Fillet 4",
+    "error": "Operation.Blend.TooBig"
+  },
+  "hash": "a3e2372e950c5720",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 48,
+      "vertices": 32,
+      "genus": 1,
+      "volume": 1872584.3231625266,
+      "area": 205854.17233580988,
+      "centroid": [
+        124.67018970858062,
+        5.1825863610566385,
+        22.354258584950976
+      ],
+      "min": [
+        0.0,
+        -162.0,
+        -58.88567722138452
+      ],
+      "max": [
+        239.41475490669134,
+        162.0,
+        107.58718041325211
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4) ‹Extrude 3: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))›",
+        "Extrude 1 · Side(Sketch 1 / Line 4) ‹Extrude 3: Piece, Around(Extrude 2 · Side(Sketch 5 / Line 1))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 5 / Line 1)",
+        "Extrude 2 · Side(Sketch 5 / Line 2)",
+        "Extrude 2 · Side(Sketch 5 / Line 3)",
+        "Extrude 2 · Side(Sketch 5 / Line 4)",
+        "Extrude 2 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Line 4 Left)›)",
+        "Extrude 3 · Side(Sketch 6 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 306,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 1431,
+        "LeafCopies": 10,
+        "Projections": 88,
+        "SurfaceEvaluations": 700
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 42,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 1703,
+        "LeafCopies": 15,
+        "NewtonSolves": 20,
+        "NewtonSteps": 16,
+        "Projections": 109,
+        "QuadratureIntervals": 3,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 1012
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 9037,
+        "LeafCopies": 26,
+        "NewtonSolves": 826,
+        "NewtonSteps": 898,
+        "NotConverged": 11,
+        "Projections": 2323,
+        "QuadratureIntervals": 77,
+        "RootSteps": 1777,
+        "SurfaceEvaluations": 10065
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "CurveEvaluations": 163
+      }
+    }
+  ]
+}
