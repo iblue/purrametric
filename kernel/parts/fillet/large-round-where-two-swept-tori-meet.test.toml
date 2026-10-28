@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-28-183742: the part of fillet/round-where-two-swept-tori-meet with the arcs of the profile the other way round, rounded with radius 9. The fit of the chunk behind the start of the edge marched to its far end in one step and found the ball there with the parameter on a periodic support a period off; the fit through both sheets met its accuracy, which does not measure the parameters, and the exact cross section near the start, solved from the fitted parameters, had none, so the fillet failed with CannotExtend. Built, the area of the round did not converge: its triangles cross many knots of the fit, across which the rule converges slowly."
+
+# Not checked by hand: the values are the kernel's. Against the body without the round, the volume grows by 1854 and
+# the area shrinks by 196; over the radii from 0.5 to 9 the growth over r² falls steadily from 25.2 to 22.9 and the
+# loss over r from 49.1 to 21.8, near 2/r of the growth for small r as between planar supports, the rest from the
+# curvature of the tori, whose minor radii of 23 and 25 are not large against the radius.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 2603491.4073478514
+area = 244684.1272947406
+centroid = [-344.958574104937, -52.866471649416205, 14.601324871837246]

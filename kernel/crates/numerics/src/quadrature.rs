@@ -282,6 +282,93 @@ impl Quadrature {
             target,
         )
     }
+
+    /// The integral of `f` over the triangle a, b, c, with the sign of its orientation, for an `f` that is smooth
+    /// only within the cells of a grid: the triangle is cut by the lines x = `xs`[i] and y = `ys`[j] into its parts
+    /// in the cells, each fanned into triangles and integrated with [`Quadrature::integrate_triangle`] with its share
+    /// of `target` by area. E.g. the mass properties over a face on a fitted surface, whose derivatives jump at the
+    /// knots: across a knot the rule converges slowly, within a cell in a few pieces.
+    ///
+    /// Lines that do not cross the interior of the triangle cut nothing; without such lines the result is that of
+    /// [`Quadrature::integrate_triangle`], the same bits.
+    ///
+    /// # Preconditions
+    /// The corners are finite; `xs` and `ys` ascend; `target` > 0. A degenerate triangle has the integral 0.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a part needs more than [`QUADRATURE_MAX_INTERVALS`] cells.
+    ///
+    /// # Cost
+    /// As for [`Quadrature::integrate_triangle`] per part; a part per cell the triangle meets, and per triangle the
+    /// polygons of its parts.
+    pub fn integrate_triangle_in_cells<T: Integrand>(
+        mut f: impl FnMut(f64, f64) -> T,
+        a: Vec2,
+        b: Vec2,
+        c: Vec2,
+        xs: &[f64],
+        ys: &[f64],
+        target: f64,
+    ) -> Result<T, SolveError> {
+        assert!(
+            xs.is_sorted() && ys.is_sorted(),
+            "the lines of the cells of an integration ascend"
+        );
+        let double_area = (b - a).cross(c - a);
+        if double_area == 0.0 {
+            return Quadrature::integrate_triangle(f, a, b, c, target);
+        }
+        let mut sum = T::ZERO;
+        for strip in cut_at(vec![a, b, c], xs, |p| p.x) {
+            for part in cut_at(strip, ys, |p| p.y) {
+                for k in 1..part.len() - 1 {
+                    let (p, q, r) = (part[0], part[k], part[k + 1]);
+                    let share = target * ((q - p).cross(r - p) / double_area).abs();
+                    if share > 0.0 {
+                        sum = sum.plus(Quadrature::integrate_triangle(&mut f, p, q, r, share)?);
+                    }
+                }
+            }
+        }
+        Ok(sum)
+    }
+}
+
+/// The parts of the convex polygon `polygon` between the lines `coordinate(p) = k` for the ascending `lines`, in the
+/// order of the lines, each convex and in the orientation of the polygon; a line that does not cross the interior cuts
+/// nothing. E.g. a triangle cut into its parts in the strips between the knots of a spline.
+fn cut_at(polygon: Vec<Vec2>, lines: &[f64], coordinate: impl Fn(Vec2) -> f64) -> Vec<Vec<Vec2>> {
+    let mut parts = Vec::new();
+    let mut rest = polygon;
+    for &k in lines {
+        let (lo, hi) = rest.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &p| {
+            (lo.min(coordinate(p)), hi.max(coordinate(p)))
+        });
+        if k <= lo || k >= hi {
+            continue;
+        }
+        let mut below = Vec::with_capacity(rest.len() + 1);
+        let mut above = Vec::with_capacity(rest.len() + 1);
+        for (i, &p) in rest.iter().enumerate() {
+            let q = rest[(i + 1) % rest.len()];
+            let (cp, cq) = (coordinate(p), coordinate(q));
+            if cp <= k {
+                below.push(p);
+            }
+            if cp >= k {
+                above.push(p);
+            }
+            if (cp < k && cq > k) || (cp > k && cq < k) {
+                let crossing = p + (q - p) * ((k - cp) / (cq - cp));
+                below.push(crossing);
+                above.push(crossing);
+            }
+        }
+        parts.push(below);
+        rest = above;
+    }
+    parts.push(rest);
+    parts
 }
 
 /// Counts one more piece, or fails if that exceeds [`QUADRATURE_MAX_INTERVALS`].
@@ -443,6 +530,66 @@ mod tests {
         assert!([1.0, f64::NAN].magnitude().is_nan() && f64::NAN.magnitude().is_nan());
         assert_eq!([1.0, 2.0].plus([3.0, 4.0]).times(0.5), [2.0, 3.0]);
         assert_eq!(<[f64; 2]>::ZERO, [0.0, 0.0]);
+    }
+
+    /// |x − 1|³ + |y − 1/2|³: smooth but for the third derivative, which jumps on the lines x = 1 and y = 1/2.
+    fn kinked(x: f64, y: f64) -> f64 {
+        let (dx, dy) = ((x - 1.0).abs(), (y - 0.5).abs());
+        dx * dx * dx + dy * dy * dy
+    }
+
+    #[test]
+    fn a_triangle_in_cells_converges_where_its_integrand_has_kinks_on_the_lines() {
+        // Over the triangle (0, 0), (2, 0), (0, 2): ∫ |x − 1|³ (2 − x) dx = 1/2 and ∫ |y − 1/2|³ (2 − y) dy = 131/320.
+        let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0));
+        let exact = 0.5 + 131.0 / 320.0;
+        let target = 1e-13;
+        let cells =
+            Quadrature::integrate_triangle_in_cells(kinked, a, b, c, &[1.0], &[0.5], target).expect("converges");
+        assert!((cells - exact).abs() <= target);
+        assert_eq!(
+            Quadrature::integrate_triangle(kinked, a, b, c, target),
+            Err(SolveError::NotConverged),
+            "across the kinks the rule does not reach the target"
+        );
+        let clockwise =
+            Quadrature::integrate_triangle_in_cells(kinked, a, c, b, &[1.0], &[0.5], target).expect("converges");
+        assert!((clockwise + exact).abs() <= target);
+    }
+
+    #[test]
+    fn the_parts_of_a_triangle_in_cells_sum_to_the_triangle() {
+        // A smooth integrand, cut by many lines in both directions, some through corners and some outside: the same
+        // integral as the triangle in one piece, and the parts cover it exactly once.
+        let (a, b, c) = (Vec2::new(0.2, 0.1), Vec2::new(2.3, 0.7), Vec2::new(0.9, 1.9));
+        let f = |x: f64, y: f64| exp(x) * y + x * x;
+        let xs = [-1.0, 0.2, 0.5, 0.9, 1.0, 1.7, 2.0, 3.0];
+        let ys = [0.0, 0.4, 0.7, 1.0, 1.25, 1.9];
+        let whole = Quadrature::integrate_triangle(f, a, b, c, 1e-12).expect("converges");
+        let cells = Quadrature::integrate_triangle_in_cells(f, a, b, c, &xs, &ys, 1e-12).expect("converges");
+        assert!((cells - whole).abs() <= 2e-12);
+        let area = Quadrature::integrate_triangle_in_cells(|_, _| 1.0, a, b, c, &xs, &ys, 1e-12).expect("converges");
+        assert!((area - 0.5 * (b - a).cross(c - a)).abs() <= 1e-14);
+    }
+
+    #[test]
+    fn a_triangle_without_lines_inside_is_integrated_in_one_piece() {
+        let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
+        let f = |x: f64, y: f64| exp(x) * y + 1.0;
+        let whole = Quadrature::integrate_triangle(f, a, b, c, 1e-12);
+        assert_eq!(
+            Quadrature::integrate_triangle_in_cells(f, a, b, c, &[-1.0, 0.0, 2.0], &[0.0, 1.5, 4.0], 1e-12),
+            whole
+        );
+        assert_eq!(
+            Quadrature::integrate_triangle_in_cells(f, a, b, c, &[], &[], 1e-12),
+            whole
+        );
+        let p = Vec2::new(1.0, 1.0);
+        assert_eq!(
+            Quadrature::integrate_triangle_in_cells(|_, _| 1.0, p, p, Vec2::new(2.0, 2.0), &[1.5], &[1.5], 1e-9),
+            Ok(0.0)
+        );
     }
 
     #[test]

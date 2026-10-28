@@ -680,23 +680,60 @@ impl BlendSurface {
         (f.centre - e.centre).length() + sqrt(dx.dot(dx) + dy.dot(dy))
     }
 
-    /// A fit over [lo, hi] through exact cross sections marched from `start`, the solution at one of its ends,
-    /// joined at that end to `join` if given; the start breaks are the spans of the edge. Every exact cross section
-    /// is marched from the nearest one known, in the deterministic order of the fit; `end`, the solution at the other
-    /// end if it is known, is one of them. E.g. the end where the cross sections end, found by [`Self::last_section`]
-    /// in small steps: marched again from `start` in one step, Newton may land on a solution without a cross section.
+    /// The solutions at `breaks` marched from `start` towards the other end, each from the one before over one span,
+    /// up to the first break without a cross section, which is returned with them; `start` comes first.
+    ///
+    /// A march over one span keeps Newton on the sheet of the periodic parameters of the supports that the solution
+    /// before lies on. A march over a whole chunk may find the same ball with a parameter a period off, or another
+    /// ball without a cross section; a fit through such solutions has no meaning in the parameters, which its
+    /// deviation does not measure.
+    ///
+    /// # Preconditions
+    /// `breaks` ascend (at least two), and `start` is the solution at the first or the last of them.
+    ///
+    /// # Cost
+    /// A march and a cross section per break.
+    fn march_breaks(&self, breaks: &[f64], start: Solution) -> (Vec<Solution>, Option<f64>) {
+        let (first, last) = (breaks[0], breaks[breaks.len() - 1]);
+        assert!(
+            start.u == first || start.u == last,
+            "the start of a march through breaks lies at one of their ends"
+        );
+        let mut order = breaks.to_vec();
+        if start.u == last {
+            order.reverse();
+        }
+        let mut marched = Vec::with_capacity(order.len());
+        marched.push(start);
+        for &b in &order[1..] {
+            let before = marched[marched.len() - 1];
+            match self.march(&before, b, 0) {
+                Ok(s) if self.cross_section(&s).is_ok() => marched.push(s),
+                _ => return (marched, Some(b)),
+            }
+        }
+        (marched, None)
+    }
+
+    /// A fit over [lo, hi] through exact cross sections, joined at the end of `marched[0]` to `join` if given; the
+    /// start breaks are the spans of the edge. Every exact cross section is marched from the nearest one known, in
+    /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
+    /// known from the start, so that no march goes further than to the nearest break.
+    ///
+    /// # Preconditions
+    /// `marched` is a march through breaks within [lo, hi] from the solution at lo or hi; for a closed fit through
+    /// all breaks of [lo, hi], from lo.
     fn fit_over(
         &self,
         lo: f64,
         hi: f64,
-        start: Solution,
-        end: Option<Solution>,
+        marched: &[Solution],
         join: Option<(Join<SectionPoint>, bool)>,
         closed: bool,
     ) -> Result<(Nurbs<SectionPoint>, f64), SolveError> {
         let known: RefCell<BTreeMap<u64, Solution>> = RefCell::new(BTreeMap::new());
-        for s in std::iter::once(start).chain(end) {
-            known.borrow_mut().insert(s.u.to_bits(), s);
+        for s in marched {
+            known.borrow_mut().insert(s.u.to_bits(), *s);
         }
         let exact = |u: f64| -> Result<SectionPoint, SolveError> {
             let cached = known.borrow().get(&u.to_bits()).copied();
@@ -707,7 +744,7 @@ impl BlendSurface {
                         .borrow()
                         .values()
                         .min_by(|a, b| (a.u - u).abs().total_cmp(&(b.u - u).abs()))
-                        .expect("the start is known");
+                        .expect("the march through the breaks starts with a solution");
                     let s = self.march(&nearest, u, 0)?;
                     known.borrow_mut().insert(u.to_bits(), s);
                     s
@@ -717,13 +754,9 @@ impl BlendSurface {
         };
         let breaks = self.edge.spans(lo, hi);
         if closed {
+            // The march once around gives the winding of the parameters on periodic supports.
             let first = exact(lo)?;
-            let mut last_known = start;
-            // March once around to learn the winding of the parameters on periodic supports.
-            for &b in &breaks[1..] {
-                last_known = self.march(&last_known, b, 0)?;
-            }
-            let end = self.fit_point(&last_known)?;
+            let end = self.fit_point(&marched[marched.len() - 1])?;
             let winding = SectionPoint {
                 centre: Vec3::ZERO,
                 x: Vec3::ZERO,
@@ -749,8 +782,13 @@ impl BlendSurface {
         };
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
+        let (marched, stop) = self.march_breaks(&self.edge.spans(self.t0, self.t1), first);
+        if let Some(bad) = stop {
+            let good = marched[marched.len() - 1];
+            return Err(self.last_section(good.u, bad, good).map_or(good.u, |(t, _)| t));
+        }
         let closed = self.is_closed();
-        match self.fit_over(self.t0, self.t1, first, None, None, closed) {
+        match self.fit_over(self.t0, self.t1, &marched, None, closed) {
             Ok((spline, error)) => Ok(SectionFit {
                 index: 0,
                 lo: self.t0,
@@ -844,29 +882,29 @@ impl BlendSurface {
         let join = ([at[0], at[1], at[2]], ahead);
         let range = |o: f64| if ahead { (inner, o) } else { (o, inner) };
         let (a, b) = range(outer);
-        match self.fit_over(a, b, start, None, Some(join), false) {
-            Ok((spline, error)) => Some(SectionFit {
-                index: k,
-                lo: a,
-                hi: b,
-                spline,
-                error,
-                limit,
-            }),
-            Err(_) => {
-                let (end, at_end) = self.last_section(inner, outer, start)?;
-                let (a, b) = range(end);
-                let (spline, error) = self.fit_over(a, b, start, Some(at_end), Some(join), false).ok()?;
-                Some(SectionFit {
-                    index: k,
-                    lo: a,
-                    hi: b,
-                    spline,
-                    error,
-                    limit: Some(DomainLimit::NoSection),
-                })
+        let (mut marched, stop) = self.march_breaks(&self.edge.spans(a, b), start);
+        if let Some(bad) = stop {
+            // The cross sections end in the span before `bad`: the chunk ends at the last of them.
+            let good = marched[marched.len() - 1];
+            if let Some((_, at_end)) = self.last_section(good.u, bad, good) {
+                marched.push(at_end);
+            }
+            outer = marched[marched.len() - 1].u;
+            limit = Some(DomainLimit::NoSection);
+            if outer == inner {
+                return None;
             }
         }
+        let (a, b) = range(outer);
+        let (spline, error) = self.fit_over(a, b, &marched, Some(join), false).ok()?;
+        Some(SectionFit {
+            index: k,
+            lo: a,
+            hi: b,
+            spline,
+            error,
+            limit,
+        })
     }
 
     /// The chunk over [t0, t1], built by the constructor.

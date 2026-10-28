@@ -6,9 +6,10 @@
 //! mirrored, i.e. on an `Inward` face). D is integrated in two parts, on the exact surface, not on flat triangles:
 //!
 //! 1. The triangles of the triangulation of the polygons of its loops ([`PlaneRegion`]: the tessellation without
-//!    its refinement), each adaptive with the rule for triangles. The triangulation is made in a chart of the surface
-//!    and taken straight in (u, v) by its corners, where a thin triangle can run the other way round; each counts
-//!    with the sign of its orientation, so that they sum to the polygons all the same.
+//!    its refinement), each adaptive with the rule for triangles in its parts in the span areas of the surface,
+//!    within which the surface is smooth ([`Quadrature::integrate_triangle_in_cells`]). The triangulation is made in
+//!    a chart of the surface and taken straight in (u, v) by its corners, where a thin triangle can run the other way
+//!    round; each counts with the sign of its orientation, so that they sum to the polygons all the same.
 //! 2. Per side of a triangle on a lane, the region between the side (a chord in the parameter plane) and the curve
 //!    of the lane, with sign: the map H(τ, s) = chord(τ) + s · (curve(τ) − chord(τ)) of the unit square, integrated
 //!    with its Jacobian H_s × H_τ, adaptive with the rule for rectangles. By Green's theorem that is the integral
@@ -273,11 +274,17 @@ fn face_integral<T: Integrand>(
     let share = target / (region.triangle_count() + sides.len()) as f64;
     let mut sum = T::ZERO;
     for [a, b, c] in region.triangles() {
-        sum = sum.plus(Quadrature::integrate_triangle(
+        // A surface is smooth within its span areas, not across them (a fitted one has knots, where a derivative
+        // jumps): each triangle is integrated in its parts in the span areas, on each of which the rule converges,
+        // as the sides below are in the strips between the spans of their curves.
+        let (us, vs) = surface.spans(Box2::from_points([a, b, c]));
+        sum = sum.plus(Quadrature::integrate_triangle_in_cells(
             |u, v| at(Vec2::new(u, v)),
             a,
             b,
             c,
+            &us,
+            &vs,
             share,
         )?);
     }
