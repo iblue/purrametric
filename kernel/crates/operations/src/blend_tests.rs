@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface, SurfaceEval};
+use pm_geometry::{BlendSection, Circle, Curve, CurveEval, DomainLimit, Frame, Law, Line, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos, sin, sin_cos, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
@@ -19,8 +19,8 @@ use crate::boolean_tests::{block, column, column_on, extruded, name_all};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, OverflowPolicy,
-    ProfileLoop, ProfileSegment, SweepCell,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, ExtendTarget,
+    OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell,
 };
 
 /// The relative target of the volumes.
@@ -410,9 +410,11 @@ fn one_edge_of_a_rounded_rim_propagates_around_it() {
 }
 
 #[test]
-fn a_chain_ending_where_its_support_continues_tangentially_is_not_resolved_yet() {
+fn a_chain_ending_where_its_support_continues_tangentially_cannot_extend_its_blend() {
     // The same edge without propagation: at its ends the side face continues tangentially into the faces of the arcs.
-    // The contact curve crosses that smooth edge in the extension, where the blend would change its support.
+    // The contact curve crosses that smooth edge in the extension, and the blend changes its support there to the
+    // arc. Along the straight continuation of the edge the ball touching the top and the arc ends 2 beyond the end of
+    // the edge, where the arc turns away, before its contact curves leave their supports: no face caps the blend.
     let mut world = World::new();
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
@@ -425,12 +427,10 @@ fn a_chain_ending_where_its_support_continues_tangentially_is_not_resolved_yet()
         propagate: false,
         ..BlendOptions::default()
     };
-    let error = world
-        .blend(body, &[spec], options, |_, _| None)
-        .expect_err("not resolved");
-    assert!(
-        matches!(error, BlendError::Unsupported(BlendUnsupported::Support(e, _)) if e == edge),
-        "{error:?}"
+    let error = world.blend(body, &[spec], options, |_, _| None).expect_err("no cap");
+    assert_eq!(
+        error,
+        BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection)
     );
 }
 
@@ -652,6 +652,154 @@ fn a_round_rolls_onto_a_side_and_back_where_a_hole_cuts_deep_into_a_round() {
                     "off the axis: {centre:?} at {from_axis}"
                 );
                 if centre.z < 10.0 - EDGE_ROUND - FIT_MATCH {
+                    on_side += 1;
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > FACE_SAMPLES, "points inside the faces: {checked}");
+    assert!(on_side > 0, "the ball rolls on the side");
+}
+
+/// The height at which the wall of [`wall_on_a_round`] meets the end face of the prism, on its rounds: high enough
+/// that the contact curves of the round along its foot cross the smooth edges below the rounds only beyond the ends of
+/// the chain (at 7.6 they cross before), and low enough that they cross them before the end face (at 8.5 they do not
+/// reach them).
+const WALL_FOOT: f64 = 8.0;
+
+/// The run of the wall of [`wall_on_a_round`] in x per unit of height: it leans over the top at 45°.
+const WALL_LEAN: f64 = 1.0;
+
+/// The cross section of the prism of [`wall_on_a_round`] in (y, z), counterclockwise seen from +x: a trapezoid 10
+/// high, 14 wide at the bottom and 10 at the top, whose sides lean out going down, as below the rounds of the part of
+/// the bug report.
+const FOOT_PROFILE: [(f64, f64); 4] = [(-2.0, 0.0), (12.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+
+/// The trapezoid of [`FOOT_PROFILE`] extruded along x from 0 to 20, its two top edges rounded with [`EDGE_ROUND`],
+/// and a wall united with it whose face towards −x is the plane x = 20 + [`WALL_LEAN`]·([`WALL_FOOT`] − z), leaning
+/// over the top and running down both rounds to the end face x = 20, which it meets on the rounds. With the edge at
+/// the foot of the wall on the top.
+fn wall_on_a_round(world: &mut World) -> (BodyId, EdgeId) {
+    let at = |(y, z): (f64, f64)| Vec3::new(0.0, y, z);
+    let corners: Vec<Vec3> = FOOT_PROFILE.iter().map(|&c| at(c)).collect();
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.clone(),
+    }];
+    let frame = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+    let body = crate::boolean_tests::extruded_from(world, 1, frame, &loops, 20.0);
+    name_all(world);
+    let edges = [corners[2], corners[3]].map(|c| edge_between(world, body, c, c + Vec3::X * 20.0));
+    fillet(world, body, &[(edges.to_vec(), EDGE_ROUND)]).expect("the rounds of the edges");
+    let x = |z: f64| 20.0 + WALL_LEAN * (WALL_FOOT - z);
+    let (low, high) = (4.0, 14.0);
+    // Counterclockwise seen from +y, the direction of the extrusion.
+    let corners = [
+        Vec3::new(x(low), -5.0, low),
+        Vec3::new(x(high), -5.0, high),
+        Vec3::new(x(high) + 10.0, -5.0, high),
+        Vec3::new(x(low) + 10.0, -5.0, low),
+    ];
+    let frame = Frame::new(corners[0], Vec3::Y, Vec3::X).expect("not parallel");
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    }];
+    let wall = crate::boolean_tests::extruded_from(world, 2, frame, &loops, 20.0);
+    world.boolean(body, &[wall], BoolOp::Unite).expect("the wall");
+    name_all(world);
+    let foot = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let m = e.curve().eval((e.t0() + e.t1()) / 2.0);
+            m.dist(Vec3::new(x(10.0), 5.0, 10.0)) < 1e-9
+        })
+        .map(|e| e.id())
+        .expect("the foot of the wall on the top");
+    (body, foot)
+}
+
+/// The signed distance of (y, z) from the rounded cross section of the prism of [`wall_on_a_round`], negative
+/// inside: the trapezoid with its corners rounded by [`EDGE_ROUND`] is the trapezoid of the centres of the corners
+/// grown by it, and near the top, where its bottom corners do not count, that is the rounded prism. With whether the
+/// nearest point lies on a side, not on a round or the top.
+fn from_rounded_top(y: f64, z: f64) -> (f64, bool) {
+    let corner = |i: usize| Vec2::new(FOOT_PROFILE[i % 4].0, FOOT_PROFILE[i % 4].1);
+    let inner: Vec<Vec2> = (0..4)
+        .map(|i| {
+            let (prev, c, next) = (corner(i + 3), corner(i), corner(i + 1));
+            let (a, b) = ((prev - c).normalized(), (next - c).normalized());
+            let (a, b) = (a.expect("a side"), b.expect("a side"));
+            let half = acos(a.dot(b)) / 2.0;
+            c + (a + b).normalized().expect("not straight") * (EDGE_ROUND / sin(half))
+        })
+        .collect();
+    let p = Vec2::new(y, z);
+    let mut inside = f64::NEG_INFINITY;
+    let mut outside = f64::INFINITY;
+    let mut on_side = false;
+    for i in 0..4 {
+        let (a, b) = (inner[i], inner[(i + 1) % 4]);
+        let d = (b - a).normalized().expect("a side");
+        let normal = Vec2::new(d.y, -d.x);
+        inside = inside.max((p - a).dot(normal));
+        let along = (p - a).dot(d);
+        let t = along.clamp(0.0, (b - a).length());
+        let distance = (p - (a + d * t)).length();
+        if distance < outside {
+            outside = distance;
+            // The sides are the second and the fourth edge of the trapezoid.
+            on_side = i % 2 == 1 && t == along;
+        }
+    }
+    (if inside <= 0.0 { inside } else { outside } - EDGE_ROUND, on_side)
+}
+
+#[test]
+fn a_round_changes_its_support_beyond_the_end_of_its_chain_before_the_cap() {
+    // The foot of the wall of `wall_on_a_round` rounded with r = 0.5, by propagation along the top and down both
+    // rounds to the end face of the prism. Near that end the contact curve on a round runs lower than the foot of the
+    // wall, and it crosses the smooth edge to the side only beyond the end of the chain, before the end face caps the
+    // blend: the ball rolls on the side there. Every point of every face of the blend lies at r from the centre of a
+    // ball that touches both: at r outside the rounded prism and at r from the wall; some of those centres lie beside
+    // the sides, below the rounds.
+    let mut world = World::new();
+    let (body, foot) = wall_on_a_round(&mut world);
+    let r = 0.5;
+    let result = fillet(&mut world, body, &[(vec![foot], r)]).expect("the blend succeeds");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let wall_normal = Vec3::new(1.0, 0.0, WALL_LEAN).normalized().expect("not zero");
+    let wall_point = Vec3::new(20.0, 0.0, WALL_FOOT);
+    let mut on_side = 0;
+    let mut checked = 0;
+    for &f in &result.faces {
+        let face = world.face(f);
+        let uv = face.uv_box();
+        for i in 0..=FACE_SAMPLES {
+            for j in 0..=FACE_SAMPLES {
+                let (fu, fv) = (i as f64 / FACE_SAMPLES as f64, j as f64 / FACE_SAMPLES as f64);
+                let at = Vec2::new(
+                    uv.min.x + (uv.max.x - uv.min.x) * fu,
+                    uv.min.y + (uv.max.y - uv.min.y) * fv,
+                );
+                if face.classify(at) != Containment::Inside {
+                    continue;
+                }
+                let centre = face.surface().eval(at.x, at.y) + face.normal(at) * r;
+                let (distance, beside) = from_rounded_top(centre.y, centre.z);
+                assert!((distance - r).abs() < FIT_MATCH, "outside the prism by r: {centre:?}");
+                assert!(
+                    ((wall_point - centre).dot(wall_normal) - r).abs() < FIT_MATCH,
+                    "off the wall by r: {centre:?}"
+                );
+                if beside {
                     on_side += 1;
                 }
                 checked += 1;

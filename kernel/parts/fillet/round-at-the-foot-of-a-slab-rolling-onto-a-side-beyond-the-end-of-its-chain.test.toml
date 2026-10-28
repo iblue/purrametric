@@ -1,0 +1,45 @@
+description = "Bug report 2026-10-28-144901: a quadrilateral on Right with the corners (−17.923, 62.026), (−83.333, −15.945), (93.937, −19.263), (51.516, 62.263) extruded 167, its long edges rounded with radius 20, a slab added across its end whose left side leans over the top at 58° and meets the end face on both upper rounds, and a tilted hole of radius 37.071 through the top; the foot of the slab on the top, propagated down both upper rounds to the end face, rounded with radius 4. Near the end face the contact curve on each upper round runs over the smooth edge onto the side below it, but only in the extension beyond the end of the chain, before the end face caps the round: the change of support was not resolved there, and the fillet failed with Operation.Blend.Unsupported.Support."
+
+# Checked by hand, independently of the kernel, by quadrature in numpy and polygons in shapely. The body before the
+# round as in fillet/round-of-the-rim-of-a-hole-rolling-onto-a-side-and-back: volume 1872584.323126, area
+# 205854.172487, centroid (124.67018971, 5.18258636, 22.35425859).
+#
+# The round: the ball of radius 4 lies in the air below the slab, touching its left side (the plane through Q1 and
+# Q2) and the outside of the rounded prism, one G1 surface whose signed distance in the plane of the profile is that
+# of the inner quadrilateral less 20. Its centre runs on the plane moved by 4 into the air, above the profile grown by
+# 4 (the inner quadrilateral grown by 24: lines and arcs), so the spine is explicit piece by piece; where it runs above
+# a side, the ball rolls on that side. In the plane perpendicular to the spine the round adds what lies between the
+# ball and the body along the rays from the centre between both contact points, only at x <= 167; with the curvature
+# vector k of the spine the volume element is 1 − k·(q − c): 1011.963113 (64 panels per piece of the profile), the
+# moments likewise. The area: the blend at x <= 167, 841.968031, less the strip on the slab (in its plane, the ring
+# between the profile and the profile grown by 4 and moved down by 4·n_z, above the trace of x = 167), 643.608694,
+# less the strip on the prism (on the developed prism, between the contact curve and the edge, at x <= 167),
+# 657.952690, plus the cross sections of the added material in the end face (the air at x = 167 beside the ends of
+# the edge less the discs where the balls cut that plane), 13.092655 and 17.306415, which the derivative of the added
+# volume over the clip at x agrees with (30.39 to 30.41): the area changes by −429.194283, the kernel's by
+# −429.188188. Volume 1873596.286239, area 205424.978204, centroid (124.68977410, 5.18797888, 22.37577282); the
+# kernel's agree to 3.4·10⁻⁵, 6·10⁻³ and 3·10⁻⁹.
+#
+# 18 faces before. The foot is a chain of three edges, on the top and on both upper rounds, with two joints on the
+# smooth edges between them; its round has seven faces. The top is tilted by 0.2° about x, so the contact curve on the
+# prism crosses a smooth edge 0.015 before the first joint (the piece on the top in two) and 0.015 after the second
+# (the piece on the second round starts on the top); near the end face the contact curves on both rounds run over the
+# smooth edges onto the sides (the pieces on the first round in two, on the second in three): 25 faces. Fourteen
+# contact curves, six cross curves, two cuts with the end face and the two continuations of the edge between the slab
+# and the end face beyond the ends of the chain, where the end face grows over the added material, replace the three
+# edges of the chain and the arcs of the end face on both upper rounds, which the added material covers: 67 edges. The
+# twelve corners of the cross curves and the four of the cuts replace the two joints and the two vertices where the
+# smooth edges between the rounds and the sides met the end face; the ends of the chain stay, each between the edge
+# between the slab and the end face and its continuation, which the sewing does not merge: 44 vertices. Genus 1, the
+# hole.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 67
+vertices = 44
+genus = 1
+volume = 1873596.286239
+area = 205424.978204
+centroid = [124.6897741, 5.18797888, 22.37577282]

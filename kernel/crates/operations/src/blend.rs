@@ -31,8 +31,9 @@
 //!   ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
 //! - **Rounds:** chains of different convexity at a vertex need two rounds ([`BlendUnsupported::Vertex`]), and the
 //!   options therefore have no order of rounds.
-//! - **Support:** a contact curve that crosses a smooth edge inside a piece changes its support, which needs a new
-//!   piece on the next face ([`BlendUnsupported::Support`]); a cliff edge needs the support by a curve
+//! - **Support:** a contact curve that crosses a smooth edge changes its support there, on the edge or in the
+//!   extension beyond the end of the chain: the piece goes on on the face beyond. Through a vertex of the support it
+//!   does not ([`BlendUnsupported::Support`]); a cliff edge needs the support by a curve
 //!   ([`BlendUnsupported::Overflow`]). At a joint of tangential edges the support may change across the smooth edge
 //!   through the vertex (the lines and arcs of a rounded rim): the contact curves meet on that edge.
 //! - **Continuation of an edge** (the anchor `Beyond`): built where a contact curve stays on its support beyond the
