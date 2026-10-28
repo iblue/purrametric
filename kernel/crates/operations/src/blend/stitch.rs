@@ -39,12 +39,12 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{CornerOn, SheetCurveKind};
-use super::trace::{Traced, mitre_end};
+use super::trace::{Traced, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, SewPartner};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
@@ -78,6 +78,8 @@ struct SewCut {
     curve: Curve,
     on_piece: PCurve,
     on_other: PCurve,
+    /// The surfaces of the piece and of the other, on which `on_piece` and `on_other` lie.
+    surfaces: [Surface; 2],
     t0: f64,
     t1: f64,
     /// The points at its ends, empty for a closed cut.
@@ -454,6 +456,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     curve: branch.curve,
                     on_piece: branch.pcurve_a,
                     on_other: branch.pcurve_b,
+                    surfaces: [piece.blended.surface.clone(), face.surface().clone()],
                     t0: branch.t0,
                     t1: branch.t1,
                     ends,
@@ -827,7 +830,7 @@ fn failed(edge: EdgeId, partner: SewPartner, why: IntersectionError) -> BlendErr
 
 /// True if t lies inside (t0, t1), beyond the parameter resolution from both ends.
 fn is_interior(t0: f64, t1: f64, t: f64) -> bool {
-    t0 < t && t < t1 && !pm_numerics::same_parameter(t, t0) && !pm_numerics::same_parameter(t, t1)
+    t0 < t && t < t1 && !same_parameter(t, t0) && !same_parameter(t, t1)
 }
 
 /// The range of a piece in the parameters of its blend surface: its range of u and a whole turn about the shoulder.
@@ -1031,19 +1034,31 @@ fn wedged(
     let mut out = BTreeSet::new();
     for (&(i, k), found) in events {
         let c = &sheet.curves[k];
-        // The end of the range of the piece of the curve at a vertex where the chain of piece i ends too.
-        let mitre_end = sheet.pieces[..traced.pieces.len()]
-            .iter()
-            .enumerate()
-            .filter(|(j, p)| *j != i && p.loops.iter().flatten().any(|u| u.curve == k))
-            .find_map(|(j, _)| mitre_end(&traced.ends[j], &traced.ends[i]).map(|(e, _)| e))
-            .filter(|_| matches!(c.kind, SheetCurveKind::Contact(..) | SheetCurveKind::Off(..)));
+        // The ends of the range of the piece of the curve at vertices where the chain of piece i ends too, with the
+        // parameter there.
+        let mitre_ends: Vec<(usize, f64)> = if matches!(c.kind, SheetCurveKind::Contact(..) | SheetCurveKind::Off(..)) {
+            sheet.pieces[..traced.pieces.len()]
+                .iter()
+                .enumerate()
+                .filter(|(j, p)| *j != i && p.loops.iter().flatten().any(|u| u.curve == k))
+                .flat_map(|(j, _)| {
+                    let (a, b) = traced.pieces[j].range;
+                    mitre_ends(&traced.ends[j], &traced.ends[i]).map(move |(e, _)| (e, if e == 0 { a } else { b }))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for &q in found {
             let point = &points[q];
             let (_, t) = point.on_edge.expect("an event lies inside the edge of its curve");
             let v = point.vertex.expect("every point has its vertex after C3");
-            let forward = match mitre_end {
-                Some(e) => e == 1,
+            // At a mitre the end nearest to the event: two edges that close a loop meet in a mitre at either end.
+            let nearest = mitre_ends
+                .iter()
+                .min_by(|p, q| (p.1 - t).abs().total_cmp(&(q.1 - t).abs()));
+            let forward = match nearest {
+                Some(&(e, _)) => e == 1,
                 None => c.curve.derivative(t).dot(side_of_edge(traced, i, point.position)) > 0.0,
             };
             let next = pieces_of(split_pieces, curve_edges[k]).into_iter().find(|&e| {
@@ -1182,6 +1197,7 @@ fn cut_pieces(
                     curve: branch.curve,
                     on_piece: branch.pcurve_a,
                     on_other: branch.pcurve_b,
+                    surfaces: [a.blended.surface.clone(), b.blended.surface.clone()],
                     t0: branch.t0,
                     t1: branch.t1,
                     ends,
@@ -1348,13 +1364,31 @@ fn strips(
     out.into_iter().collect()
 }
 
-/// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once.
+/// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the
+/// deviation of the branch, at least the distance of its curve from its curves on both surfaces as the check of an
+/// edge measures it.
+///
+/// Deviation: the architecture takes the deviation of the branch as the tolerance of the edge. The deviation of a
+/// traced branch is that of its pieces at their middles, which bounds the error of the interpolation away from places
+/// where the surfaces touch; where both sheets of a mitre touch their common support at the meeting of their contact
+/// curves, they touch each other, and their cut ends there with an error larger than at its middles.
+///
+/// # Cost
+/// Per surface one evaluation of the curve and of its curve on the surface per sample of the check.
 fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> EdgeId {
     let (start, end) = match cut.ends {
         Some([a, b]) => (points[a].vertex, points[b].vertex),
         None => (None, None),
     };
-    world.add_edge(cut.curve.clone(), cut.t0, cut.t1, start, end, Some(cut.deviation), None)
+    let lanes = [&cut.on_piece, &cut.on_other];
+    let tol = cut
+        .surfaces
+        .iter()
+        .zip(lanes)
+        .fold(cut.deviation, |tol, (surface, pcurve)| {
+            tol.max(cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1))
+        });
+    world.add_edge(cut.curve.clone(), cut.t0, cut.t1, start, end, Some(tol), None)
 }
 
 /// C5 for the crossing face `c`: every gap in its loops (a maximal run of lanes whose edges have their other lane in

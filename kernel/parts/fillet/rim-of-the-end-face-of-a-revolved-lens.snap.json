@@ -1,0 +1,75 @@
+{
+  "test": "fillet/rim-of-the-end-face-of-a-revolved-lens",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "9247d35e8e4c16e4",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 232968.11576673872,
+      "area": 24378.031427300437,
+      "centroid": [
+        -15.303985069041838,
+        8.342614396367924,
+        -3.839334037887963
+      ],
+      "min": [
+        -54.133438588931874,
+        -53.01460200943245,
+        -32.20425591261596
+      ],
+      "max": [
+        39.70384030829596,
+        55.2522751684313,
+        27.69425489919639
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 314,
+        "Projections": 8,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 260
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 2179144,
+        "LeafCopies": 7,
+        "NewtonSolves": 159276,
+        "NewtonSteps": 265729,
+        "NotConverged": 86069,
+        "Projections": 59963,
+        "QuadratureIntervals": 1621,
+        "RootSteps": 13096,
+        "SurfaceEvaluations": 43090862
+      }
+    }
+  ]
+}

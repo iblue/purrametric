@@ -60,14 +60,14 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 2800,
+        "CurveEvaluations": 3050,
         "LeafCopies": 10,
         "NewtonSolves": 45,
         "NewtonSteps": 26,
         "NotConverged": 12,
-        "Projections": 208,
+        "Projections": 204,
         "RootSteps": 5,
-        "SurfaceEvaluations": 2016
+        "SurfaceEvaluations": 2278
       }
     }
   ]

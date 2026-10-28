@@ -1,0 +1,11 @@
+description = "Bug report 2026-10-28-153032: a lens on Right (the circle of radius 31.758 about (−46.043, −0.064) and the arc about (−15.546, −7.587) from (−29.640, 27.130) through (−51.924, 1.386) to (−44.168, −31.767)) revolved by 232° about the line x = 1.119; both edges of one end face rounded with r = 7. The two edges run between the same two vertices, so their rounds meet in a mitre at both: the end of each nearest to an event decides which side of a rim lies in the wedge of the other, and which meeting begins the mitre. Only the first common end was taken, and the fillet failed with Unclosed after searching for 140 s."
+
+# Not checked by hand: the rounds between the end face and the tori of the lens have no closed form, and the counts are
+# the kernel's. The test pins that the part builds a valid body; the analytic case (the top of a half cylinder rounded
+# with two radii) is checked by hand in the tests of the blend.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+genus = 0

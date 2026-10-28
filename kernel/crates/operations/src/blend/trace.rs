@@ -1073,7 +1073,14 @@ impl Builder<'_> {
                 continue;
             }
             let corner = self.corners.add(c.position, c.tol, CornerOn::Nothing);
-            let mitre = mitre_end(&ends[i], &ends[j]);
+            // The mitre at the end of piece i nearest to the meeting: two edges that close a loop meet in a mitre at
+            // either end.
+            let (a, b) = pieces[i].range;
+            let mitre = mitre_ends(&ends[i], &ends[j]).min_by(|p, q| {
+                (if p.0 == 0 { a } else { b } - t)
+                    .abs()
+                    .total_cmp(&(if q.0 == 0 { a } else { b } - t).abs())
+            });
             out.entry((i, si)).or_default().push(Meeting {
                 t,
                 corner,
@@ -2153,12 +2160,16 @@ fn crosses_within(crossing: &Crossing, (a, b): (f64, f64)) -> bool {
     !(same_parameter(crossing.t0, a) || same_parameter(crossing.t1, b) || crossing.t1 <= a || crossing.t0 >= b)
 }
 
-/// The ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both end
-/// beyond which both reach (`Open`): the two blends meet there in a mitre. None if there is no such vertex.
-pub(super) fn mitre_end(first: &[PieceEnd; 2], second: &[PieceEnd; 2]) -> Option<(usize, usize)> {
+/// The pairs of ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both
+/// end beyond which both reach (`Open`): the two blends meet there in a mitre. None if there is no such vertex, two
+/// where both edges run between the same two vertices (two edges that close a loop, both rounded).
+pub(super) fn mitre_ends<'a>(
+    first: &'a [PieceEnd; 2],
+    second: &'a [PieceEnd; 2],
+) -> impl Iterator<Item = (usize, usize)> + 'a {
     (0..2)
         .flat_map(|k| (0..2).map(move |l| (k, l)))
-        .find(|&(k, l)| matches!((first[k], second[l]), (PieceEnd::Open(v), PieceEnd::Open(w)) if v == w))
+        .filter(|&(k, l)| matches!((first[k], second[l]), (PieceEnd::Open(v), PieceEnd::Open(w)) if v == w))
 }
 
 /// B4 at a mitre: the extension of a piece beyond the end of its chain at a vertex where the chain of another piece
@@ -2189,7 +2200,7 @@ fn mitre_extensions(world: &World, pieces: &mut [TracedPiece], ends: &[[PieceEnd
             let mut crossings: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
             for c in crossed {
                 for (mine, other) in [(c.at[0], c.at[1]), (c.at[1], c.at[0])] {
-                    if mine.0 == i && mitre_end(&ends[i], &ends[other.0]).is_some_and(|(m, _)| m == k) {
+                    if mine.0 == i && mitre_ends(&ends[i], &ends[other.0]).any(|(m, _)| m == k) {
                         crossings.entry((mine.1, other.0)).or_default().push(mine.2);
                     }
                 }

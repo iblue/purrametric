@@ -1181,6 +1181,61 @@ fn a_round_half_as_wide_as_the_other_at_a_mitre_reaches_it_beyond_the_corner() {
     round_the_foot_of_a_convex_corner(1.0);
 }
 
+/// A half cylinder of radius 5, 10 high from z = 0: the half disc x ≥ 0 extruded, its top face bounded by two edges
+/// between the same two vertices, the semicircle and the diameter.
+fn half_cylinder(world: &mut World) -> BodyId {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let loops = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                    5.0,
+                )),
+                t0: -PI / 2.0,
+                t1: PI / 2.0,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            },
+            segment(p(0.0, 5.0), p(0.0, -5.0), 2),
+        ],
+        corners: vec![p(0.0, -5.0), p(0.0, 5.0)],
+    }];
+    let body = extruded(world, 1, 0.0, &loops, 10.0);
+    name_all(world);
+    body
+}
+
+#[test]
+fn both_edges_that_close_the_top_of_a_half_cylinder_meet_in_mitres_at_both_ends() {
+    // The semicircle at the top rounded with r = 1 and the diameter with r = 1.5 meet at (0, ±5, 10) in a mitre each:
+    // the chains of both end at both vertices. The convex rounds take what lies in either wedge: at the height z the
+    // half disc loses the strip x < d = 1.5 − √(2.25 − (z − 8.5)²) and the ring outside ρ₁ = 5 − a with
+    // a = 1 − √(1 − (z − 9)²) above z = 9, together π/2·(25 − ρ₁²) + d·√(ρ₁² − d²) + ρ₁²·asin(d/ρ₁). With z = 10 − w²
+    // the roots are d = 1.5 − w·√(3 − w²) and a = 1 − w·√(2 − w²), and dz = 2w dw.
+    let mut world = World::new();
+    let body = half_cylinder(&mut world);
+    let at = |m: Vec3| {
+        world
+            .body(body)
+            .edges()
+            .find(|e| e.middle().dist(m) < 1e-9)
+            .map(|e| e.id())
+            .expect("the edge")
+    };
+    let (arc, diameter) = (at(Vec3::new(5.0, 0.0, 10.0)), at(Vec3::new(0.0, 0.0, 10.0)));
+    let result = fillet(&mut world, body, &[(vec![arc], 1.0), (vec![diameter], 1.5)]).expect("the mitres");
+    assert_eq!(result.faces.len(), 2);
+    let lost = |w: f64| {
+        let d = 1.5 - w * sqrt(3.0 - w * w);
+        let a = if w < 1.0 { 1.0 - w * sqrt(2.0 - w * w) } else { 0.0 };
+        let rho = 5.0 - a;
+        (PI / 2.0 * (25.0 - rho * rho) + d * sqrt(rho * rho - d * d) + rho * rho * asin(d / rho)) * 2.0 * w
+    };
+    let removed = integral(lost, 0.0, 1.0) + integral(lost, 1.0, sqrt(1.5));
+    assert_valid_with_volume(&mut world, body, 125.0 * PI - removed);
+}
+
 /// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
 /// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
 const FACE_SAMPLES: usize = 16;
