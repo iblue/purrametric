@@ -1139,22 +1139,24 @@ impl BlendSurface {
     /// The patches in Bernstein form of the surface over `region`: per span of the fit in u and quarter of the
     /// circle in v, a rational patch of degree (3, 2) whose control net bounds it (see the module of the geometry: a
     /// circular arc of angle θ ≤ π/2 is the rational quadratic with the weights 1, cos(θ/2), 1). A region without width
-    /// in u (a cross curve) has the patches of its cross section, of no width in u.
-    fn patches(&self, region: Box2) -> Vec<Patch> {
+    /// in u (a cross curve) has the patches of its cross section, of no width in u. Visited in order, u outer.
+    ///
+    /// Decision: visited, not collected. A patch holds the places of the largest NURBS patch (several KB), and the
+    /// subdivision of an intersection asks for the box, the cone and the extents of pieces over a hundred spans of
+    /// the fit and more; collecting them moved megabytes per question.
+    fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch)) {
         let (us, _) = self.spans(region);
         let v0 = region.min.y;
         let v1 = region.max.y.min(v0 + TAU);
-        let vs = angle_spans(v0, v1);
-        let mut out = Vec::new();
+        let vs = quarters(&angle_spans(v0, v1));
         for w in us.windows(2) {
             let Some(hull) = self.span_hull(w[0], w[1]) else {
                 continue;
             };
-            for wv in vs.windows(2) {
-                out.push(self.patch(w[0], w[1], wv[0], wv[1], &hull));
+            for &(va, vb) in &vs {
+                visit(&self.patch(w[0], w[1], va, vb, &hull));
             }
         }
-        out
     }
 
     /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier segment of the chunk
@@ -1195,6 +1197,17 @@ impl BlendSurface {
             patch.points[k2] = at(vb);
         }
         patch
+    }
+}
+
+/// The pieces of v between neighbouring boundaries `vs` of [`angle_spans`]; for a range of one value (a line of
+/// constant v) the one piece of no width there, so that the line has its patches of no width in v, as a cross curve
+/// has them of no width in u. Without it the box of a line of constant v was empty, and every bound built on it
+/// (the box of the line as a curve on the surface) held none of its points.
+fn quarters(vs: &[f64]) -> Vec<(f64, f64)> {
+    match vs {
+        [v] => vec![(*v, *v)],
+        _ => vs.windows(2).map(|w| (w[0], w[1])).collect(),
     }
 }
 
@@ -1271,29 +1284,35 @@ impl SurfaceEval for BlendSurface {
 
     /// The union of the hulls of the patches over `region`: a hard bound, because the patches are the surface.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        self.patches(region)
-            .iter()
-            .fold(Box3::empty(), |b, p| b.union(&Box3::from_points(p.hull())))
+        let mut out = Box3::empty();
+        self.patches(region, |p| out = out.union(&Box3::from_points(p.hull())));
+        out
     }
 
     /// The range of the control points of the patches over `region` along d.
     fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
-        self.patches(region)
-            .iter()
-            .flat_map(|p| p.hull().map(|q| q.dot(d)).collect::<Vec<f64>>())
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)))
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        self.patches(region, |p| {
+            for q in p.hull() {
+                let x = q.dot(d);
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+        });
+        (lo, hi)
     }
 
     /// The boxes of the patches over the span areas of [`SurfaceEval::spans`], the control points of each span of
     /// the fit in u found once for all its quarters of the turn in v; the empty box for an area outside the fit.
     fn span_boxes(&self, region: Box2) -> Vec<Box3> {
         let (us, vs) = self.spans(region);
+        let vs = quarters(&vs);
         let mut out = Vec::with_capacity(us.len() * vs.len());
         for w in us.windows(2) {
             let hull = self.span_hull(w[0], w[1]);
-            for wv in vs.windows(2) {
+            for &(va, vb) in &vs {
                 out.push(match &hull {
-                    Some(hull) => Box3::from_points(self.patch(w[0], w[1], wv[0], wv[1], hull).hull()),
+                    Some(hull) => Box3::from_points(self.patch(w[0], w[1], va, vb, hull).hull()),
                     None => Box3::empty(),
                 });
             }
@@ -1303,12 +1322,12 @@ impl SurfaceEval for BlendSurface {
 
     /// The union of the cones of the normals of the patches over `region`.
     fn normal_cone(&self, region: Box2) -> NormalCone {
-        let mut cones = self
-            .patches(region)
-            .into_iter()
-            .map(|p| p.normal_coefficients([false; 4]).cone());
-        let first = cones.next().unwrap_or_else(NormalCone::all);
-        cones.fold(first, |a, b| a.merged(&b))
+        let mut cone: Option<NormalCone> = None;
+        self.patches(region, |p| {
+            let next = p.normal_coefficients([false; 4]).cone();
+            cone = Some(cone.map_or(next, |c| c.merged(&next)));
+        });
+        cone.unwrap_or_else(NormalCone::all)
     }
 
     /// In u the knots of the chunks of the fit within the region with its bounds; in v the quarters of the period.
@@ -1638,6 +1657,27 @@ mod tests {
                 < b.bounding_box(Box2::new(Vec2::new(0.5, -1.5), Vec2::new(1.5, 0.0)))
                     .diagonal()
         );
+    }
+
+    #[test]
+    fn the_box_of_a_line_of_constant_v_holds_its_points() {
+        // A region of no width in v, the line along the blend at v = -0.5: bounded like any other region, also among
+        // the boxes of the span areas.
+        let b = growing();
+        let region = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(8.0, -0.5));
+        let bounds = b.bounding_box(region);
+        assert!(!bounds.is_empty(), "the box of a line of constant v");
+        let areas = b.span_boxes(region);
+        let (us, _) = b.spans(region);
+        assert_eq!(areas.len(), us.len() - 1);
+        for k in 0..=20 {
+            let p = b.eval(2.0 + 6.0 * f64::from(k) / 20.0, -0.5);
+            assert!(bounds.distance_to(p) < SECTION_MATCH, "{p:?} in {bounds:?}");
+            assert!(
+                areas.iter().any(|a| a.distance_to(p) < SECTION_MATCH),
+                "{p:?} in an area"
+            );
+        }
     }
 
     #[test]
