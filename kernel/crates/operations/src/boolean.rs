@@ -274,7 +274,9 @@ pub(crate) fn boolean(
             &classes,
             boxes.get(batch).unwrap_or_default(),
         ));
-        bodies = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
+        let assembled = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
+        bodies = assembled.bodies;
+        edges.extend(assembled.edges);
         edges.extend(stamped.touched(world));
     }
     let errors = world.check_topology(CheckScope::Operation);

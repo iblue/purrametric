@@ -425,6 +425,149 @@ fn a_pin_on_the_round_end_of_a_slot_shares_half_its_circle_with_the_arc() {
     run(&mut world, plate, &[pin], BoolOp::Unite, &[volume]);
 }
 
+/// Asserts that every body of `bodies` is a cube of edge 10: one shell, 6 faces, 12 edges and 8 vertices of its own.
+fn assert_cubes(world: &World, bodies: &[BodyId]) {
+    let mut vertices = Vec::new();
+    for &b in bodies {
+        assert_eq!(world.body(b).shells().count(), 1);
+        assert_eq!(counts(world, b), (6, 12, 8), "the counts of {b:?}");
+        vertices.extend(world.body(b).vertices().map(|v| v.id()));
+    }
+    let all = vertices.len();
+    vertices.sort_unstable();
+    vertices.dedup();
+    assert_eq!(vertices.len(), all, "no vertex is shared between the bodies");
+}
+
+/// A box of 20 by 20 by 10 with the quarter at x, y ≥ 10 left, after the quarter at x ≥ 10, y ≤ 10 was removed, and
+/// the tool that removes the quarter at x ≤ 10, y ≥ 10, `low` to `high` in z.
+fn ell_and_quarter(world: &mut World, low: f64, high: f64) -> (BodyId, BodyId) {
+    let target = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+    let first = block(world, 2, Vec3::new(10.0, -10.0, -5.0), Vec3::new(30.0, 10.0, 15.0));
+    let ell = run(world, target, &[first], BoolOp::Subtract, &[3000.0]).bodies[0];
+    let second = block(world, 3, Vec3::new(-10.0, 10.0, low), Vec3::new(10.0, 30.0, high));
+    (ell, second)
+}
+
+#[test]
+fn a_subtraction_that_leaves_two_cubes_touching_along_an_edge_gives_two_bodies() {
+    // The second tool leaves [0, 10]² and [10, 20]² (× [0, 10]), which touch along x = y = 10. There each operand has
+    // an edge with a face of either cube; paired by the wedges of material, the cubes part.
+    let mut world = World::new();
+    let (ell, tool) = ell_and_quarter(&mut world, -5.0, 15.0);
+    let r = run(&mut world, ell, &[tool], BoolOp::Subtract, &[1000.0, 1000.0]);
+    assert_eq!(r.bodies.len(), 2);
+    assert_eq!(r.bodies[0], ell, "the target keeps its ID");
+    assert_eq!(r.overlaps, vec![true]);
+    assert_cubes(&world, &r.bodies);
+    for &b in &r.bodies {
+        assert_eq!(
+            world.body(b).name(),
+            &name(Token::Body, 1),
+            "a piece is named after the target"
+        );
+    }
+    let along_line = |b: BodyId| {
+        world
+            .body(b)
+            .edges()
+            .filter(|e| {
+                let m = e.middle();
+                (m.x - 10.0).abs() < 1e-12 && (m.y - 10.0).abs() < 1e-12
+            })
+            .map(|e| e.id())
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (along_line(r.bodies[0]), along_line(r.bodies[1]));
+    assert_eq!((a.len(), b.len()), (1, 1), "each cube has its own edge at the line");
+    assert_ne!(a, b);
+    for &e in r.edges.iter() {
+        assert!(world.edges().try_get(e).is_some(), "the result names live edges only");
+    }
+    assert!(r.edges.contains(&a[0]) && r.edges.contains(&b[0]));
+}
+
+#[test]
+fn a_union_of_two_cubes_touching_along_an_edge_gives_two_bodies_without_pairing_anew() {
+    // The special case against the general one above: united, each operand's edge at the line bounds its own wedge of
+    // material already, and the cubes stay two bodies as they are.
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let tool = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+    let r = run(&mut world, target, &[tool], BoolOp::Unite, &[1000.0, 1000.0]);
+    assert_eq!(r.bodies, vec![target, tool], "each keeps its body");
+    assert_eq!(r.overlaps, vec![false]);
+    assert_cubes(&world, &r.bodies);
+}
+
+#[test]
+fn cubes_touching_along_an_edge_that_hang_together_elsewhere_fail() {
+    // The second tool removes only the lower half of the quarter at x ≤ 10, y ≥ 10: the cubes below z = 5 touch along
+    // x = y = 10 and hang together through the slab above, a wall of no thickness along the line.
+    let mut world = World::new();
+    let (ell, tool) = ell_and_quarter(&mut world, -5.0, 5.0);
+    let error = world
+        .boolean(ell, &[tool], BoolOp::Subtract)
+        .expect_err("one body touching itself along a line");
+    assert!(matches!(error, crate::BooleanError::NotManifold(..)), "{error:?}");
+}
+
+/// The cube of 20 with the octants (x, y, z) ∈ {0, 1}³ of edge 10, of which (0, 0, 0), (1, 0, 0), (1, 1, 0) and
+/// (1, 1, 1) are left: a chain of four octants, each sharing a face with the next, around the centre (10, 10, 10).
+fn chain_of_octants(world: &mut World) -> BodyId {
+    let target = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
+    let column = block(world, 2, Vec3::new(-10.0, 10.0, -10.0), Vec3::new(10.0, 30.0, 30.0));
+    let target = run(world, target, &[column], BoolOp::Subtract, &[6000.0]).bodies[0];
+    let slab = block(world, 3, Vec3::new(-10.0, -10.0, 10.0), Vec3::new(30.0, 10.0, 30.0));
+    run(world, target, &[slab], BoolOp::Subtract, &[4000.0]).bodies[0]
+}
+
+#[test]
+fn a_subtraction_that_leaves_two_cubes_touching_at_a_corner_gives_two_bodies() {
+    // Removing the octants (1, 0, 0) and (1, 1, 0) of the chain leaves (0, 0, 0) and (1, 1, 1), which touch at the
+    // centre; the edges of both operands end there, so the vertices are joined, and separated again by their fans.
+    let mut world = World::new();
+    let chain = chain_of_octants(&mut world);
+    let tool = block(
+        &mut world,
+        4,
+        Vec3::new(10.0, -10.0, -10.0),
+        Vec3::new(30.0, 30.0, 10.0),
+    );
+    let r = run(&mut world, chain, &[tool], BoolOp::Subtract, &[1000.0, 1000.0]);
+    assert_eq!(r.bodies.len(), 2);
+    assert_eq!(r.bodies[0], chain, "the target keeps its ID");
+    assert_cubes(&world, &r.bodies);
+    let centre = Vec3::new(10.0, 10.0, 10.0);
+    let (a, b) = (
+        vertex_at(&world, r.bodies[0], centre),
+        vertex_at(&world, r.bodies[1], centre),
+    );
+    assert_ne!(a, b, "each cube has its own vertex at the centre");
+}
+
+#[test]
+fn cubes_touching_at_a_corner_that_hang_together_elsewhere_fail() {
+    // A bar from the outside of (0, 0, 0) over the top to (1, 1, 1) joins the two cubes of the test above: one body
+    // pinched at the centre.
+    let mut world = World::new();
+    let chain = chain_of_octants(&mut world);
+    let up = block(&mut world, 4, Vec3::new(-5.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 25.0));
+    let over = block(&mut world, 5, Vec3::new(-5.0, 0.0, 20.0), Vec3::new(20.0, 20.0, 25.0));
+    let chain = run(&mut world, chain, &[up], BoolOp::Unite, &[5250.0]).bodies[0];
+    let chain = run(&mut world, chain, &[over], BoolOp::Unite, &[5250.0 + 2500.0 - 250.0]).bodies[0];
+    let tool = block(
+        &mut world,
+        6,
+        Vec3::new(10.0, -10.0, -10.0),
+        Vec3::new(30.0, 30.0, 10.0),
+    );
+    let error = world
+        .boolean(chain, &[tool], BoolOp::Subtract)
+        .expect_err("one body touching itself in a point");
+    assert!(matches!(error, crate::BooleanError::NotManifold(..)), "{error:?}");
+}
+
 /// The touch line is imprinted, because the transversal circles end at it, and the edge would get four lanes.
 #[test]
 fn a_hole_touching_a_wall_fails_because_the_wall_has_no_thickness() {

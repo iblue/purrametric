@@ -1,42 +1,70 @@
 {
   "test": "boolean/crossing/round-in-elliptic-removed",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 3,
-    "name": "Extrude 2",
-    "error": "Operation.Boolean.NotManifold"
+    "type": "built"
   },
-  "hash": "9adae24372e1db0f",
+  "hash": "57d922fbc5e561c7",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
       "faces": 3,
-      "edges": 2,
-      "vertices": 0,
+      "edges": 3,
+      "vertices": 2,
       "genus": 0,
-      "volume": 9047.7868423386,
-      "area": 2777.616915048373,
+      "volume": 3371.893427542102,
+      "area": 1478.063545515491,
       "centroid": [
-        0.0,
-        2.1012124617309784e-16,
-        0.0
+        8.899902263998036e-10,
+        -4.822514682464088e-9,
+        -12.510865823652527
       ],
       "min": [
-        -12.0,
+        -12.000311943438387,
         -6.0,
         -20.0
       ],
       "max": [
-        12.0,
+        12.000073581976551,
+        6.0,
+        0.00002391676186874747
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Ellipse 1) ‹Extrude 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Extrude 1 · Side(Sketch 1 / Ellipse 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 3,
+      "vertices": 2,
+      "genus": 0,
+      "volume": 3371.8934274184962,
+      "area": 1478.0635440104406,
+      "centroid": [
+        8.912240004148309e-10,
+        -4.8289737503474734e-9,
+        12.510865824257095
+      ],
+      "min": [
+        -12.00030898565467,
+        -6.0,
+        2.244796188932696e-6
+      ],
+      "max": [
+        12.000073581976551,
         6.0,
         20.0
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
-        "Extrude 1 · Side(Sketch 1 / Ellipse 1)",
-        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)"
+        "Extrude 1 · Side(Sketch 1 / Ellipse 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›"
       ]
     }
   ],
@@ -64,14 +92,15 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 1748678,
-        "LeafCopies": 2,
-        "NewtonSolves": 153050,
-        "NewtonSteps": 250963,
-        "NotConverged": 2262,
-        "Projections": 35056,
-        "RootSteps": 17315,
-        "SurfaceEvaluations": 1519878
+        "CurveEvaluations": 1806694,
+        "LeafCopies": 5,
+        "NewtonSolves": 154381,
+        "NewtonSteps": 253730,
+        "NotConverged": 2882,
+        "Projections": 37099,
+        "QuadratureIntervals": 347,
+        "RootSteps": 18531,
+        "SurfaceEvaluations": 1571542
       }
     }
   ]
