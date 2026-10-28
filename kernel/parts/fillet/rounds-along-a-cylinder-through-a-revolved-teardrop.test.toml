@@ -1,0 +1,11 @@
+description = "Bug report 2026-10-28-192434: the revolved teardrop of 191843 intersected with a cylinder of radius 78.945 along x about (−297.023, −6.687) on Right, extruded 473; the curve where the cylinder meets the torus rounded with r = 47, then a rim of that round with r = 1. The cuts of the pieces of the sheet with the faces were searched over a whole turn about the spine instead of over the band of each piece; the far side of the tube, which is no part of the sheet, took pairs of the subdivision, and with them the cut of a piece with a torus that lies nearly tangent to it inside its band exceeded the limit and failed with NotConverged."
+
+# Not checked by hand: the round of r = 47 along the curve where the cylinder meets the torus has no closed form, and
+# the volume, faces and edges are the kernel's. The test pins that the part builds a valid body, which the cuts over the
+# band of each piece allow; the cut of the piece next to the torus takes 13 400 of the 16 384 pairs of the subdivision.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 23
+genus = 0

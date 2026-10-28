@@ -278,7 +278,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let mut cuts: Vec<SewCut> = Vec::new();
     for (i, piece) in traced.pieces.iter().enumerate() {
-        let region = piece_region(piece);
+        // The band of the piece (with its margin), as the architecture asks and as for the cuts between pieces:
+        // beyond its contact curves the tube of the ball is no part of the sheet, and its cuts there go anyway, after
+        // costing the subdivision pairs that a cut inside the band may need.
+        let region = piece.band();
         let reach = BLEND_EXTENSION_LIMIT * piece.width;
         let own = piece.blended.surface.bounding_box(region);
         let space = own.expanded(reach);
