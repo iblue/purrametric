@@ -756,7 +756,13 @@ impl BlendSurface {
 
     /// Chunk k ≥ 1 in a direction, joined to `previous` at its inner end; empty where the range ended before it.
     /// The chunk ends early where the edge ends (with its limit) or the cross sections end ([`DomainLimit::NoSection`]),
-    /// and the last chunk ends with [`DomainLimit::ModelExtent`].
+    /// on a periodic edge where the blend has gone once around from the other end of [t0, t1]
+    /// ([`DomainLimit::Loop`]), and the last chunk ends with [`DomainLimit::ModelExtent`].
+    ///
+    /// Addition: the end after a period. The ball on a periodic edge comes back to its cross section at the start
+    /// after a period and would only repeat itself beyond, and it never leaves the model space: without the end, the
+    /// chunks doubled up to [`BLEND_MAX_CHUNKS`], the last some 2¹⁹ ranges of the edge long, and the first question
+    /// for the whole domain (the layout of a face on the blend) fitted it hundreds of thousands of times around.
     fn chunk(&self, ahead: bool, k: usize, previous: &SectionFit) -> Option<SectionFit> {
         if previous.limit.is_some() || k > BLEND_MAX_CHUNKS {
             return None;
@@ -771,6 +777,15 @@ impl BlendSurface {
         } else if !ahead && domain.t0 > lo {
             outer = domain.t0;
             limit = domain.start.or(limit);
+        }
+        if let Some(period) = self.edge.period() {
+            if ahead && outer >= self.t0 + period {
+                outer = self.t0 + period;
+                limit = Some(DomainLimit::Loop);
+            } else if !ahead && outer <= self.t1 - period {
+                outer = self.t1 - period;
+                limit = Some(DomainLimit::Loop);
+            }
         }
         if (outer - inner).abs() <= parameter_resolution_at(inner) {
             return None;
@@ -1404,6 +1419,42 @@ mod tests {
         };
         check_tangent_to_supports(b, &[0.0, 2.5, 5.0]);
         assert_eq!(b.periods(), (None, Some(TAU)));
+    }
+
+    #[test]
+    fn a_blend_on_a_periodic_edge_ends_after_going_once_around() {
+        // The rim of a cylinder rounded over [0.5, 2]: ahead the blend reaches its start once around at 0.5 + 2π,
+        // behind its end at 2 − 2π, and ends there instead of going on around.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let b = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.5,
+            2.0,
+            seeds(&mantle, &top, &rim, 0.5),
+        )
+        .expect("a cross section everywhere");
+        let domain = b.domain(Box2::unbounded());
+        assert_eq!(domain.range.min.x, 2.0 - TAU);
+        assert_eq!(domain.range.max.x, 0.5 + TAU);
+        assert_eq!(domain.limit(SurfaceSide::UMin), Some(DomainLimit::Loop));
+        assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::Loop));
+        let inside = b.domain(Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0)));
+        assert_eq!(
+            inside.limit(SurfaceSide::UMax),
+            None,
+            "a range within the turn has no end"
+        );
     }
 
     #[test]

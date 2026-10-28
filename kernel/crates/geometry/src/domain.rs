@@ -27,8 +27,9 @@ pub enum DomainLimit {
     /// A branch of an intersection curve leaves the model space, in which every body lies; beyond it the branch is
     /// not traced, so that tracing ends on unbounded surfaces too.
     ModelExtent,
-    /// An open branch of an intersection curve came back to its seed: beyond, it would only repeat itself. Its creator
-    /// builds such a branch closed; an open one ends there, so that tracing ends on every branch.
+    /// An open branch of an intersection curve came back to its seed, or a blend surface on a periodic edge went once
+    /// around from the other end of its range: beyond, it would only repeat itself. Its creator builds such a branch
+    /// closed; an open one ends there, so that tracing ends on every branch and every blend.
     Loop,
     /// A blend surface has no cross section beyond: the edge is more tightly curved than the radius, the radius changes
     /// faster than the centre moves, or the radius no longer fits between the supports.
