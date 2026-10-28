@@ -192,54 +192,97 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
     project_general(surface, p, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
 }
 
-/// The general projection over a finite range: the corners; along each side of the rim
-/// [`crate::DISTANCE_SAMPLES`] start values per span and Newton in one unknown; inside [`crate::DISTANCE_SAMPLES`]²
-/// start values per span area and Newton in two unknowns on the gradient of ½·|S − p|², bounded by the range. A start
-/// from which Newton does not converge (also one that runs into the rim, which the sides cover) contributes only
-/// itself.
+/// The general projection over a finite range: the distance at [`crate::DISTANCE_SAMPLES`] start values per span and
+/// direction (a grid with the rim and the corners); along each side of the rim Newton in one unknown from every start
+/// value whose distance is a local minimum along the side (not larger than its neighbours on it), inside Newton in two
+/// unknowns on the gradient of ½·|S − p|², bounded by the range, from every start value whose distance is a local
+/// minimum of the grid (not larger than its eight neighbours, of an inner value the inner ones). A start from which Newton does not converge (also one
+/// that runs into the rim, which the sides cover) contributes only itself.
+///
+/// Decision (Newton started from every value of the grid before): a basin of the distance holds a local minimum of
+/// the grid wherever the grid is fine enough to hit the basin at all, the assumption of
+/// [`crate::DISTANCE_SAMPLES`]; Newton from its other values ends in the same minimum. A projection onto a cubic
+/// periodic NURBS surface with eight spans around took about 15 ms with 585 Newton solves, and the intersection of a
+/// line with it, which projects at every probe, seconds. An inner value is compared with its inner neighbours only:
+/// where the distance falls towards the rim, a minimum just inside it lies between the rim and the first inner values,
+/// and the rim, lower still, would hide it (a point below a torus, whose foot lies a little above the lower rim of
+/// the range). Rejected: pruning span areas by the distance of their boxes, which still starts Newton from every value
+/// of the areas near the point.
 ///
 /// # Preconditions
 /// `uv` is finite.
 ///
 /// # Cost
-/// O(span areas · [`crate::DISTANCE_SAMPLES`]²) Newton solves; allocations for the spans.
+/// O(span areas · [`crate::DISTANCE_SAMPLES`]²) evaluations and a Newton solve per local minimum; allocations for the
+/// spans and the grid.
 pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     assert!(
         uv.is_finite(),
         "the general projection onto a surface needs a finite range, got {uv:?}"
     );
     let (us, vs) = s.spans(uv);
-    let mut best = None;
-    let mut consider = |q: Vec2| better(&mut best, q, p.dist(s.eval(q.x, q.y)));
     let starts = [distance_samples(&us), distance_samples(&vs)];
+    let [su, sv] = &starts;
+    let (nu, nv) = (su.len(), sv.len());
+    let grid: Vec<f64> = su
+        .iter()
+        .flat_map(|&u| sv.iter().map(move |&v| p.dist(s.eval(u, v))))
+        .collect();
+    let at = |i: usize, j: usize| grid[i * nv + j];
+    let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nu || j + 1 == nv;
+    // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside, the
+    // rim does not count (see the decision).
+    let lowest = |i: usize, j: usize, steps: &[(isize, isize)]| {
+        steps
+            .iter()
+            .all(|&(di, dj)| match (i.checked_add_signed(di), j.checked_add_signed(dj)) {
+                (Some(k), Some(l)) if k < nu && l < nv && (rim(i, j) || !rim(k, l)) => at(i, j) <= at(k, l),
+                _ => true,
+            })
+    };
+    let mut best = None;
+    for (i, &u) in su.iter().enumerate() {
+        for (j, &v) in sv.iter().enumerate() {
+            better(&mut best, Vec2::new(u, v), at(i, j));
+        }
+    }
+    let mut consider = |q: Vec2| better(&mut best, q, p.dist(s.eval(q.x, q.y)));
     // The sides of the rim: the v lines at u0 and u1 (v free), then the u lines at v0 and v1 (u free).
     for line in [ParameterAxis::V, ParameterAxis::U] {
         let (axis, fixed) = (line.index(), line.other().index());
         let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
-        for side in [uv.min.component(fixed), uv.max.component(fixed)] {
-            let at = |x: f64| Vec2::new(side, side).with_component(axis, x);
-            for &start in &starts[axis] {
-                let q = at(start);
-                consider(q);
+        let last = starts[fixed].len() - 1;
+        for (side, index) in [(uv.min.component(fixed), 0), (uv.max.component(fixed), last)] {
+            let point = |x: f64| Vec2::new(side, side).with_component(axis, x);
+            for (k, &start) in starts[axis].iter().enumerate() {
+                let (i, j, steps) = match line {
+                    ParameterAxis::V => (index, k, [(0, -1), (0, 1)]),
+                    ParameterAxis::U => (k, index, [(-1, 0), (1, 0)]),
+                };
+                if !lowest(i, j, &steps) {
+                    continue;
+                }
+                let q = point(start);
                 let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(line).at(1).length();
                 let along = |x: &[f64; 1]| {
-                    let q = at(x[0]);
+                    let q = point(x[0]);
                     let (slope, curvature) = s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
                     ([slope], [[curvature]])
                 };
                 if target > 0.0
                     && let Ok([w]) = Newton::solve(along, [start], [lo], [hi], target)
                 {
-                    consider(at(w));
+                    consider(point(w));
                 }
             }
         }
     }
-    let [su, sv] = &starts;
-    for &u in su {
-        for &v in sv {
-            consider(Vec2::new(u, v));
-            if let Ok(foot) = s.foot(p, Vec2::new(u, v), uv, PROJECTION_TARGET) {
+    let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
+    for (i, &u) in su.iter().enumerate() {
+        for (j, &v) in sv.iter().enumerate() {
+            if lowest(i, j, &around)
+                && let Ok(foot) = s.foot(p, Vec2::new(u, v), uv, PROJECTION_TARGET)
+            {
                 consider(foot);
             }
         }
@@ -358,6 +401,53 @@ mod tests {
         assert!((d - 1.5).abs() < 1e-12);
         let (uv, _) = project(&s, p, b(-PI, PI, f64::NEG_INFINITY, 2.0));
         assert_eq!(uv.y, 2.0);
+    }
+
+    #[test]
+    fn a_nurbs_cylinder_projects_as_the_cylinder() {
+        // The general way on a NURBS surface against the closed form of the cylinder it is: a quarter of the cylinder
+        // of radius 2 about z, z from 0 to 3, rational and quadratic in u, and the same quarter of the analytic one.
+        let clamped = |degree: usize| {
+            let mut knots = vec![0.0; degree + 1];
+            knots.extend(std::iter::repeat_n(1.0, degree + 1));
+            std::sync::Arc::new(pm_geometry::KnotVector::new(degree, knots, false).expect("valid knots"))
+        };
+        let arc = [
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ];
+        let (mut points, mut weights) = (Vec::new(), Vec::new());
+        for (i, p) in arc.iter().enumerate() {
+            for z in [0.0, 3.0] {
+                points.push(*p + Vec3::new(0.0, 0.0, z));
+                weights.push(if i == 1 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 });
+            }
+        }
+        let nurbs = pm_geometry::NurbsSurface::new(clamped(2), clamped(1), points, weights).expect("regular");
+        let nurbs = Surface::Nurbs(std::sync::Arc::new(nurbs));
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(axis, 2.0));
+        for p in points_around() {
+            let (uv, d) = project(&nurbs, p, b(0.0, 1.0, 0.0, 1.0));
+            let (_, expected) = project(&cylinder, p, b(0.0, FRAC_PI_2, 0.0, 3.0));
+            assert!((d - expected).abs() < 1e-9, "{p:?}: {d} at {uv:?} against {expected}");
+        }
+    }
+
+    /// Points around the quarter of the cylinder of radius 2 about z between the x and the y axis, z from 0 to 3:
+    /// inside and outside, beyond its ends and its rims.
+    fn points_around() -> Vec<Vec3> {
+        let mut points = Vec::new();
+        for i in -1..=5 {
+            for r in [0.5, 1.9, 2.0, 3.5] {
+                for z in [-1.0, 0.0, 1.3, 3.0, 4.5] {
+                    let (sin, cos) = pm_numerics::sin_cos(i as f64 * 0.4);
+                    points.push(Vec3::new(r * cos, r * sin, z));
+                }
+            }
+        }
+        points
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Creating geometry where deciding the analytic type needs a tolerance: the extrusion and the revolution of a curve,
-//! and the curve of a plane curve in the parameter plane of its plane and back; and the curve in the parameter plane of a curve on an
-//! analytic surface where it has no closed form, fitted (e.g. an ellipse on a cylinder, a wave in (u, v)).
+//! and the curve of a plane curve in the parameter plane of its plane and back; and the curve in the parameter plane of
+//! a curve on an analytic or NURBS surface where it has no closed form, fitted (e.g. an ellipse on a cylinder, a wave
+//! in (u, v)).
 //!
 //! Whoever builds a surface knows its parametrization and therefore the curves of its rims exactly; projecting later
 //! would be slower and only approximate.
@@ -14,9 +15,10 @@ use pm_geometry::{
     Frame2, Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
     SurfaceEval, Torus, representative_from,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
 
-use crate::IntersectionError;
+use crate::surface_distance;
+use crate::{IntersectionError, PROJECTION_TARGET};
 
 /// The largest change of a coordinate between two neighbouring samples of the table that unrolls a curve into the
 /// parameter plane of a surface: an eighth of the period of an angle, well below half of it, so that the
@@ -433,20 +435,46 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
     (d.length() > 0.0).then(|| d.azimuth())
 }
 
-/// (u, v) on an analytic `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along
-/// the curve into the range [t0, t1].
-fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Vec2) -> Vec2 {
+/// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
+/// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the foot of the
+/// point is sought by Newton from `near` ([`Surface::foot`] to [`PROJECTION_TARGET`]), so that it follows the curve as
+/// the table of [`unrolled`] steps along it; without `near` (the start of the table), or where Newton finds no foot
+/// in the domain (the point lies beside a side that the surface does not continue), the nearest point over the range
+/// of the knots.
+///
+/// # Preconditions
+/// The surface is analytic or a NURBS surface.
+fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
     let p = curve.eval(t);
-    let uv = surface
-        .uv_of(p, near)
-        .expect("the curve in the parameter plane is fitted on an analytic surface");
+    let reference = near.unwrap_or(Vec2::ZERO);
+    let uv = match (surface, near) {
+        (Surface::Nurbs(n), None) => surface_distance::project(surface, p, n.knot_range()).0,
+        (Surface::Nurbs(n), Some(near)) => {
+            match surface.foot(p, near, surface.domain(Box2::unbounded()).range, PROJECTION_TARGET) {
+                Ok(uv) => uv,
+                // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
+                // point of the range of the knots, unrolled nearest to `near`.
+                Err(_) => {
+                    let (uv, _) = surface_distance::project(surface, p, n.knot_range());
+                    let (pu, pv) = surface.periods();
+                    let unrolled = |x: f64, near: f64, period: Option<f64>| {
+                        period.map_or(x, |period| pm_geometry::unroll(x, near, period))
+                    };
+                    Vec2::new(unrolled(uv.x, near.x, pu), unrolled(uv.y, near.y, pv))
+                }
+            }
+        }
+        (_, _) => surface
+            .uv_of(p, reference)
+            .expect("the curve in the parameter plane is fitted on an analytic or a NURBS surface"),
+    };
     let inward = if t >= t1 && t > t0 {
         -curve.derivative(t)
     } else {
         curve.derivative(t)
     };
     match pole_azimuth(surface, p, inward) {
-        Some(azimuth) => Vec2::new(pm_geometry::unroll(azimuth, near.x, std::f64::consts::TAU), uv.y),
+        Some(azimuth) => Vec2::new(pm_geometry::unroll(azimuth, reference.x, std::f64::consts::TAU), uv.y),
         None => uv,
     }
 }
@@ -455,7 +483,7 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
 /// coordinate by more than [`UNROLL_MAX_STEP`]: the reference for unrolling every point the fit asks for.
 fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f64, Vec2)>, IntersectionError> {
     let spans = curve.spans(t0, t1);
-    let start = inverse_at(curve, surface, t0, t0, t1, Vec2::ZERO);
+    let start = inverse_at(curve, surface, t0, t0, t1, None);
     let mut table = vec![(t0, start)];
     for w in spans.windows(2) {
         for k in 1..=UNROLL_SAMPLES_PER_SPAN {
@@ -477,7 +505,7 @@ fn step_to(
     depth: usize,
 ) -> Result<(), IntersectionError> {
     let (last_t, last) = *table.last().expect("the table starts with the start");
-    let uv = inverse_at(curve, surface, t, t0, t1, last);
+    let uv = inverse_at(curve, surface, t, t0, t1, Some(last));
     let step = uv - last;
     if step.x.abs().max(step.y.abs()) <= UNROLL_MAX_STEP {
         table.push((t, uv));
@@ -504,6 +532,30 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
     pa + (pb - pa) * ((t - a) / (b - a))
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::uv_box_on`].
+pub(crate) fn uv_box_on(
+    curve: &Curve,
+    surface: &Surface,
+    t0: f64,
+    t1: f64,
+    reach: f64,
+) -> Result<Box2, IntersectionError> {
+    assert!(
+        t0 < t1 && t0.is_finite() && t1.is_finite(),
+        "a curve is followed into the parameter plane over a finite range, got [{t0}, {t1}]"
+    );
+    assert!(reach >= 0.0, "a reach is not negative, got {reach}");
+    let table = unrolled(curve, surface, t0, t1)?;
+    let mut slowest = Vec2::new(f64::INFINITY, f64::INFINITY);
+    for &(_, uv) in &table {
+        let d = surface.derivatives(uv.x, uv.y, 1);
+        slowest = Vec2::new(slowest.x.min(d.at(1, 0).length()), slowest.y.min(d.at(0, 1).length()));
+    }
+    let uv = Box2::from_points(table.into_iter().map(|(_, uv)| uv));
+    let grow = Vec2::new(reach / slowest.x, reach / slowest.y);
+    Ok(Box2::new(uv.min - grow, uv.max + grow))
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::pcurve_on`].
 pub(crate) fn pcurve_on(
     curve: &Curve,
@@ -524,7 +576,7 @@ pub(crate) fn pcurve_on(
     }
     let table = unrolled(curve, surface, t0, t1)?;
     let exact =
-        |t: f64| -> Result<Vec2, SolveError> { Ok(inverse_at(curve, surface, t, t0, t1, reference(&table, t))) };
+        |t: f64| -> Result<Vec2, SolveError> { Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t)))) };
     let deviation =
         |_: f64, fitted: Vec2, exact: Vec2| surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y));
     let breaks = curve.spans(t0, t1);
@@ -819,6 +871,78 @@ mod tests {
         follows(&ellipse, &cylinder, &closed, -1.0, 9.0);
         let (open, _) = ellipse.pcurve_on(&cylinder, 0.5, 2.0, false).expect("a smooth curve");
         follows(&ellipse, &cylinder, &open, 0.5, 2.0);
+    }
+
+    #[test]
+    fn an_ellipse_on_a_nurbs_cylinder_is_fitted_as_on_the_analytic_one() {
+        // The general case (the feet on a NURBS surface) against the special one (the inverse of the cylinder): the
+        // quarter of the cylinder of radius 2 about z between the x and the y axis, z from −3 to 0, as a rational
+        // quadratic NURBS surface, and the arc of the ellipse of the plane y + z = 0 on it.
+        let clamped = |degree: usize| {
+            let mut knots = vec![0.0; degree + 1];
+            knots.extend(std::iter::repeat_n(1.0, degree + 1));
+            Arc::new(pm_geometry::KnotVector::new(degree, knots, false).expect("valid knots"))
+        };
+        let arc = [
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ];
+        let (mut points, mut weights) = (Vec::new(), Vec::new());
+        for (i, p) in arc.iter().enumerate() {
+            for z in [-3.0, 0.0] {
+                points.push(*p + Vec3::new(0.0, 0.0, z));
+                weights.push(if i == 1 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 });
+            }
+        }
+        let nurbs = pm_geometry::NurbsSurface::new(clamped(2), clamped(1), points, weights).expect("a regular surface");
+        let nurbs = Surface::Nurbs(Arc::new(nurbs));
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            2.0,
+        ));
+        let major = Vec3::new(0.0, 1.0, -1.0).normalized().expect("not zero");
+        let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
+        let (t0, t1) = (0.2, 1.3);
+        let (general, error) = ellipse.pcurve_on(&nurbs, t0, t1, false).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        follows(&ellipse, &nurbs, &general, t0, t1);
+        let (special, _) = ellipse.pcurve_on(&cylinder, t0, t1, false).expect("a smooth curve");
+        follows(&ellipse, &cylinder, &special, t0, t1);
+        // The box of the table holds every fitted point within the fit, and is not wider than the curve.
+        let uv = ellipse.uv_box_on(&nurbs, t0, t1, 0.0).expect("a smooth curve");
+        let fitted = general.bounding_box(t0, t1);
+        let grown = uv.expanded(1e-6);
+        assert!(
+            grown.contains(fitted.min) && grown.contains(fitted.max),
+            "{uv:?} against {fitted:?}"
+        );
+        assert!(fitted.expanded(1e-6).contains(uv.min) && fitted.expanded(1e-6).contains(uv.max));
+    }
+
+    #[test]
+    fn the_box_of_a_closed_curve_on_a_cylinder_spans_its_winding_and_grows_by_the_reach() {
+        // A circle about the axis of the cylinder at the height 1.5, once round: u over a whole period, v constant.
+        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(f, 2.0));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 1.5), Vec3::Z, Vec3::X).expect("not parallel"),
+            2.0,
+        ));
+        let uv = circle.uv_box_on(&cylinder, 0.0, TAU, 0.0).expect("a smooth curve");
+        assert!((uv.max.x - uv.min.x - TAU).abs() < 1e-12, "{uv:?}");
+        assert!(
+            (uv.min.y - 1.5).abs() < 1e-12 && (uv.max.y - 1.5).abs() < 1e-12,
+            "{uv:?}"
+        );
+        // A reach of 0.1 is 0.1 along the axis (a unit step in v is 1 long) and 0.05 in the angle (one is 2 long).
+        let near = circle.uv_box_on(&cylinder, 0.0, TAU, 0.1).expect("a smooth curve");
+        assert!(
+            (near.min.y - 1.4).abs() < 1e-12 && (near.max.y - 1.6).abs() < 1e-12,
+            "{near:?}"
+        );
+        assert!((near.max.x - near.min.x - TAU - 0.1).abs() < 1e-12, "{near:?}");
     }
 
     #[test]
