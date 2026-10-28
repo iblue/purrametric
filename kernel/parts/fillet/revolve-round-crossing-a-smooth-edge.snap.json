@@ -6,7 +6,7 @@
     "name": "Fillet 5",
     "error": "Operation.Blend.Unsupported.Support"
   },
-  "hash": "0ba25184b2c27ee6",
+  "hash": "bf1e01cdcabda53b",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -19,9 +19,9 @@
       "volume": 306801.4330271644,
       "area": 28475.7824650105,
       "centroid": [
-        -23.42877903405699,
-        -0.09505549569228516,
-        2.798605806356274
+        -23.428779034056994,
+        -0.09505549569229357,
+        2.798605806356273
       ],
       "min": [
         -53.17459913788649,
@@ -86,12 +86,12 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "CurveEvaluations": 4799,
+        "CurveEvaluations": 4787,
         "LeafCopies": 23,
         "NewtonSolves": 1121,
         "NewtonSteps": 894,
         "NotConverged": 4,
-        "Projections": 1926,
+        "Projections": 1918,
         "QuadratureIntervals": 89,
         "RootSteps": 1130,
         "SurfaceEvaluations": 11245
@@ -100,13 +100,13 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 53877,
-        "NewtonSolves": 9618,
-        "NewtonSteps": 8399,
+        "CurveEvaluations": 51833,
+        "NewtonSolves": 9566,
+        "NewtonSteps": 8347,
         "NotConverged": 61,
-        "Projections": 427,
-        "RootSteps": 260,
-        "SurfaceEvaluations": 80898
+        "Projections": 157,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 79160
       }
     }
   ]

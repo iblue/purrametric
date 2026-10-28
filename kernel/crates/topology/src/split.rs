@@ -337,7 +337,8 @@ impl World {
     }
 
     /// Replaces in the loop K of `from` the run of lanes from `from` to `to` (both included, in the direction of travel,
-    /// cyclic) by `path`, which begins at the start vertex of `from` and ends at the end vertex of `to`; the face grows
+    /// cyclic) by `path`, in its place, which begins at the start vertex of `from` and ends at the end vertex of `to`;
+    /// a run over the end of the list of K is replaced at its end, after the kept lanes. The face grows
     /// or shrinks to the new boundary, which the caller knows. The replaced lanes are removed from their edges; an edge
     /// left without lanes goes with its vertices that have no edges left, as in [`World::remove_face`]. If the run is
     /// the whole loop (`to` is the lane before `from`, or `from` = `to` in a loop of one lane), `path` is a closed chain
@@ -393,7 +394,17 @@ impl World {
             );
         }
         let replaced: Vec<LaneId> = (0..count).map(|m| lanes.get((i + m) % n)).collect();
-        let kept: Vec<LaneId> = (count..n).map(|m| lanes.get((i + m) % n)).collect();
+        // The path takes the place of the run, so that the kept lanes stay in their order and the chain of the pcurves
+        // keeps its jump by a period, if the loop winds about one, where it was: at the end of the list. A run that
+        // wraps over the end of the list holds that end; the path follows the kept lanes then.
+        let (before, after): (Vec<LaneId>, Vec<LaneId>) = if i + count <= n {
+            (
+                (0..i).map(|m| lanes.get(m)).collect(),
+                (i + count..n).map(|m| lanes.get(m)).collect(),
+            )
+        } else {
+            ((j + 1..i).map(|m| lanes.get(m)).collect(), Vec::new())
+        };
         let mut bare = Vec::new();
         for lane in replaced {
             let edge = self.lanes.get(lane).edge;
@@ -403,8 +414,9 @@ impl World {
                 bare.push(edge);
             }
         }
-        let mut list: Vec<LaneId> = path.into_iter().map(|spec| self.create_lane(k, spec)).collect();
-        list.extend(kept);
+        let mut list = before;
+        list.extend(path.into_iter().map(|spec| self.create_lane(k, spec)));
+        list.extend(after);
         self.loops.get_mut(k).lanes = SmallList::from_slice(&list);
         for edge in bare {
             self.remove_edge(edge);

@@ -1172,6 +1172,38 @@ fn rerouting_a_loop_cuts_a_corner_off_and_back_on() {
 }
 
 #[test]
+fn rerouting_puts_the_path_in_the_place_of_the_run() {
+    // The run of the lanes at positions k and k + 1 of the top of a cube, replaced by the chord across their corner:
+    // in the middle of the list the chord takes their place; over the end of the list it follows the kept lanes.
+    for k in [1, 3] {
+        let mut world = World::new();
+        let body = cube(&mut world, 1);
+        let top = face_at_height(&world, body, 1.0);
+        let lanes: Vec<LaneId> = world.face(top).lanes().map(|l| l.id()).collect();
+        let edges: Vec<EdgeId> = lanes.iter().map(|&l| world.lane(l).edge().id()).collect();
+        let (from, to) = (lanes[k], lanes[(k + 1) % 4]);
+        let start = world.lane(from).start_vertex().expect("a vertex");
+        let end = world.lane(to).end_vertex().expect("a vertex");
+        let (a, b, p, q) = (start.id(), end.id(), start.point(), end.point());
+        let line = Curve::Line(Line::new(p, (q - p).normalized().expect("not zero")));
+        let chord = world.add_edge(line, 0.0, p.dist(q), Some(a), Some(b), None, None);
+        let path = vec![LaneSpec {
+            edge: chord,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }];
+        world.reroute_loop(top, from, to, path);
+        let after: Vec<EdgeId> = world.face(top).lanes().map(|l| l.edge().id()).collect();
+        let expected = if k == 1 {
+            vec![edges[0], chord, edges[3]]
+        } else {
+            vec![edges[1], edges[2], chord]
+        };
+        assert_eq!(after, expected, "the run at {k}");
+    }
+}
+
+#[test]
 fn rerouting_a_whole_loop_replaces_it_by_a_closed_chain() {
     let mut world = World::new();
     let body = cylinder(&mut world);

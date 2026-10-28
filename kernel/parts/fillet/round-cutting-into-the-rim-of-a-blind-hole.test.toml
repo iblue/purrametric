@@ -1,0 +1,18 @@
+description = "Kernel bug reports 92 to 103: a block 104.988 × 31.283, extruded 62 symmetric, with a blind hole of radius 9.601 and depth 10 in its top, 17.446 from its long edge on the right, and that edge rounded with radius 19 (the reports run from 19 to 27). The round cuts into the rim of the hole. C5 put the path along the round at the start of the loop of the wall of the hole instead of in the place of the arc it replaced, so the pcurves of the loop jumped by a turn in its middle, and the full check of the result found the loop not chained."
+
+# Checked by hand: the block 104.987876 × 31.283071 × 62 less the wedge of the round, r² (1 − π/4) · 62, less the hole:
+# over its disk the material from the floor of the hole up to the top, which over the strip is the round
+# 13.401897 + √(19² − (y − 38.760148)²). Simpson's rule over y in 400 000 steps gives 2742.919644 for the hole and
+# 196083.138100 for the volume. Nine faces: the six of the block, the wall and the floor of the hole and the round;
+# the contact curve on the top is broken by the hole, which adds an edge and two vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 196083.1380987471
+area = 23342.367562694813
+centroid = [0.03529110026440161, 3.5987796179272484, 16.33552099071972]

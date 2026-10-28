@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Unsupported.Surface"
   },
-  "hash": "fb289a82ba707826",
+  "hash": "a2eeeea5e6acb7fb",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -19,7 +19,7 @@
       "volume": 367087.4432917636,
       "area": 41583.39067900024,
       "centroid": [
-        -1.8865663629289065e-15,
+        -5.76557379133481e-16,
         10.741122842904758,
         -3.85540037905771
       ],
