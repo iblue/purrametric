@@ -1255,3 +1255,55 @@ fn a_column_on_the_round_end_of_a_keyhole_plate_meets_its_rim_on_either_side() {
         &[keyhole * 10.0 + PI * 400.0 * 20.0],
     );
 }
+
+/// How far the tip of [`tab_plate`] lies from the axis, in radii: outside the circle, so that the plate reaches beyond
+/// a column of that radius standing on it.
+const TAB_REACH: f64 = 1.6;
+
+/// A plate of height `height` from z = 0 bounded by an arc of the circle of `radius` about the z axis, from the angle
+/// `start` over `sweep`, and two lines to a tip opposite the middle of the arc, [`TAB_REACH`] radii from the axis. The
+/// arc lies on a circle whose frame starts at `start`, as a sketch makes it. Returns the plate and its area.
+fn tab_plate(world: &mut World, n: u32, radius: f64, start: f64, sweep: f64, height: f64) -> (BodyId, f64) {
+    let (s, c) = sin_cos(start);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::new(c, s, 0.0)).expect("not parallel");
+    let arc = Curve::Circle(Circle::new(frame, radius));
+    let (a, b) = (arc.eval(0.0), arc.eval(sweep));
+    let tip = arc.eval(sweep / 2.0 + PI) * TAB_REACH;
+    let loops = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: arc,
+                t0: 0.0,
+                t1: sweep,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Arc, n),
+            },
+            segment(b, tip, n),
+            segment(tip, a, n + 1),
+        ],
+        corners: vec![a, b, tip],
+    }];
+    // The triangle of the ends and the tip, and the segment of the circle beyond the chord.
+    let triangle = (b - a).cross(tip - a).z / 2.0;
+    let segment = radius * radius / 2.0 * (sweep - sin_cos(sweep).0);
+    (extruded(world, n, 0.0, &loops, height), triangle + segment)
+}
+
+#[test]
+fn a_column_on_a_plate_whose_rim_follows_its_circle_keeps_its_loops_chained() {
+    // The column stands on the plate, whose arc lies on the circle of the column: the lanes of the bottom rim of the
+    // column move to the arc of the plate with curves computed on the arc. The column runs down from its sketch, so its
+    // mantle may span two periods in u, and for some positions of the arc the curve on it lies a period away from the
+    // rest of the rim. The full check in `run` finds a loop that is not chained.
+    const RADIUS: f64 = 5.0;
+    const HEIGHT: f64 = 1.0;
+    const SWEEP: f64 = 2.0;
+    for start in [-2.5, -1.0, 0.5, 2.0, 3.0] {
+        let mut world = World::new();
+        let (plate, area) = tab_plate(&mut world, 1, RADIUS, start, SWEEP, HEIGHT);
+        let down = Frame::new(Vec3::new(0.0, 0.0, 2.0 * HEIGHT), -Vec3::Z, Vec3::X).expect("not parallel");
+        let column = column_on(&mut world, 3, down, RADIUS, HEIGHT);
+        let volume = (area + PI * RADIUS * RADIUS) * HEIGHT;
+        run(&mut world, plate, &[column], BoolOp::Unite, &[volume]);
+    }
+}

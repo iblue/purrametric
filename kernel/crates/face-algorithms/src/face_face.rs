@@ -33,17 +33,20 @@ pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
     a.largest_edge_tolerance().max(b.largest_edge_tolerance()) + LINEAR_RESOLUTION
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::intersect`]. The search space is where the boxes of both faces, each grown by
-/// the tolerance, meet: for boxes that meet, the same as their meet grown by the tolerance.
+/// See [`crate::FaceAlgorithmsFaceRef::intersect`].
 ///
-/// Decision (the meet of the boxes was grown, and boxes that did not meet were replaced by the box of the points
-/// `through`): two faces touching within the tolerance can have boxes that miss each other by a rounding, e.g. the
-/// side of a plate whose box ends at y = −3.174999999999999 and the face of a boss lying in the plane y = −3.175 on
-/// it. The box of the points through which the intersection runs, where the edge of the side touched the circle of
-/// the boss in one point, cut the line of the two planes to the tolerance around that point, and the piece, shorter
-/// than twice the tolerance, lay on the boundary of both faces at its middle. Rejected: dropping pieces that short,
-/// which hides a contradiction where a piece lies along an edge; and growing the boxes of the faces themselves,
-/// which every other search reads as well.
+/// The range in space of the search is the common part of the boxes of both faces, each grown by the tolerance; if
+/// that is empty, the box of the points `through` grown by the tolerance. Decision (the boxes were intersected first
+/// and the common part grown after): where the boxes overlap, both give the same range, but two faces that touch
+/// within the tolerance have boxes that miss each other by a rounding where the touch lies in a plane of a box: a
+/// plane at x = −11.5 and a cylinder whose box ends at x = −11.499999999999996 along the circle they share, whose
+/// common part was empty, so that with a known branch and no point the search had no range at all; or the side of a
+/// plate whose box ends at y = −3.174999999999999 and the face of a boss lying in the plane y = −3.175 on it, where the
+/// box of the points through which the intersection runs cut the line of the two planes to a piece shorter than twice
+/// the tolerance, lying on the boundary of both faces. Rejected: growing only the empty case, which still lets the
+/// boxes decide by an ulp whether the faces are searched; dropping pieces that short, which hides a contradiction
+/// where a piece lies along an edge; and growing the boxes of the faces themselves, which every other search reads as
+/// well.
 pub(crate) fn intersect(
     a: FaceRef<'_>,
     b: FaceRef<'_>,

@@ -1075,6 +1075,61 @@ fn a_known_branch_comes_back_as_a_piece_marked_known() {
     assert_eq!(x.pieces[0].known, Some(0));
 }
 
+/// Two faces meeting in an edge whose boxes miss each other by rounding: the mantle of a cylinder that stands a few ulps
+/// above the top of a box (far less than the tolerance) is searched with its known bottom circle and no point, and the
+/// circle comes back as it does where the boxes touch exactly.
+#[test]
+fn faces_whose_boxes_miss_by_rounding_are_searched_along_their_known_edge() {
+    /// How far the cylinder stands above the box: a few ulps of its height, as rounding leaves it.
+    const GAP: f64 = 4e-15;
+    /// The radius of the cylinder, inside the top of the unit cube.
+    const RADIUS: f64 = 0.25;
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cylinder_from(&mut world, Vec3::new(0.5, 0.5, 1.0 + GAP), RADIUS);
+    let top_a = box_face(&world, a, 1);
+    let mantle = world
+        .body(b)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("the mantle")
+        .id();
+    assert!(
+        world
+            .face(top_a)
+            .space_box()
+            .intersection(&world.face(mantle).space_box())
+            .is_empty(),
+        "the boxes miss each other"
+    );
+    let edge = world
+        .face(mantle)
+        .lanes()
+        .find(|l| l.edge().curve().eval(0.0).z == 1.0 + GAP)
+        .expect("the bottom circle")
+        .edge();
+    let curve = edge.curve().clone();
+    let Surface::Plane(pa) = world.face(top_a).surface().clone() else {
+        panic!("a planar top");
+    };
+    let known = pm_geometric_algorithms::IntersectionBranch {
+        pcurve_a: curve.on_plane(&pa),
+        pcurve_b: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+        curve: curve.clone(),
+        t0: edge.t0(),
+        t1: edge.t1(),
+        ends: BranchEnds::Closed,
+        contact: Contact::Transversal,
+        deviation: LINEAR_RESOLUTION,
+    };
+    let x = world
+        .face(top_a)
+        .intersect(world.face(mantle), &[], &[known])
+        .expect("a plane across a cylinder");
+    assert_eq!(x.pieces.len(), 1, "the known circle");
+    assert_eq!(x.pieces[0].known, Some(0));
+}
+
 #[test]
 fn inconsistent_loops_are_a_bug() {
     let mut world = World::new();

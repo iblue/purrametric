@@ -41,6 +41,7 @@ use crate::boolean::regions::{Class, Classes};
 use crate::boolean::stamp::Stamped;
 use crate::boolean::table::Table;
 use crate::boolean::{BoolOp, BooleanError, Operands, inconsistent};
+use crate::imprint::align_loops;
 
 /// Whether a piece of `side` (0 the target, 1 the tool) with `class` stays for `op`, by the table of the module.
 fn kept(op: BoolOp, side: usize, class: Class) -> bool {
@@ -161,9 +162,18 @@ fn body_of_edge(world: &World, edge: EdgeId) -> Option<BodyId> {
 /// Joins every pair whose sides survive with two lanes together: the vertices at its ends (the target's kept, the
 /// tolerance enclosing both points), then the edges. Returns the pairs that would get more than two lanes, and the
 /// kept vertices at the ends of the joined pairs, where the faces of both operands now meet.
+///
+/// A lane that moves to the kept edge with a new curve in the parameter plane gets the representation its pair was
+/// computed in, which on a periodic surface may lie a period away from where its neighbours in the loop continue; the
+/// loops of the faces of such lanes are aligned again after all joins ([`align_loops`]). Decision (the moved lanes
+/// kept the curves of the pair as they were, and a loop on a cylinder whose rim follows arcs of the other operand on
+/// the same circle jumped by 2π between every two lanes): aligning the whole loop is the rule the imprinting and the
+/// merging of faces already follow. Rejected: moving each new curve next to the curve of the lane it replaces, a
+/// second way of aligning curves beside the one of the loops.
 fn join(world: &mut World, stamped: &Stamped) -> (Vec<[EdgeId; 2]>, BTreeSet<VertexId>) {
     let mut unjoined = Vec::new();
     let mut joined_at = BTreeSet::new();
+    let mut moved: BTreeSet<FaceId> = BTreeSet::new();
     for pair in &stamped.pairs {
         let [a, b] = pair.edges;
         if world.edges().try_get(a).is_none() || world.edges().try_get(b).is_none() {
@@ -214,10 +224,18 @@ fn join(world: &mut World, stamped: &Stamped) -> (Vec<[EdgeId; 2]>, BTreeSet<Ver
                 })
                 .collect()
         };
+        if !pcurves.is_empty() {
+            moved.extend(world.edge(b).lanes().map(|lane| lane.face().id()));
+        }
         let tol = world.edge(a).tolerance().max(world.edge(b).tolerance());
         world.merge_edges(a, b, pair.opposite, pcurves, tol);
         if pair.tangential {
             world.edge_mut(a).set_smooth(true);
+        }
+    }
+    for face in moved {
+        if world.faces().try_get(face).is_some() {
+            align_loops(world, face);
         }
     }
     (unjoined, joined_at)

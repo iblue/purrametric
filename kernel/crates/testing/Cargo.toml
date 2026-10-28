@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 pm-analysis = { path = "../analysis" }
 pm-api = { path = "../api" }
+pm-errors = { path = "../errors" }
 pm-exchange = { path = "../exchange" }
 pm-face-algorithms = { path = "../face-algorithms" }
 pm-features = { path = "../features" }
@@ -24,9 +25,6 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 zip.workspace = true
-
-[dev-dependencies]
-pm-errors = { path = "../errors" }
 
 [lints]
 workspace = true

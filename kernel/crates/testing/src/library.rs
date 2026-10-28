@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use crate::runner::{BugFiles, FailedFeature, figures, violation};
+use crate::runner::{AREA_TOLERANCE, BugFiles, FailedFeature, figures, violation};
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, TranslationError};
 
@@ -354,12 +354,18 @@ pub fn build(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryR
 /// Milliseconds per second. A unit conversion.
 const MILLIS_PER_SECOND: f64 = 1e3;
 
-/// The text of a panic, if it carries one.
+/// The text of a panic, if it carries one: the message of an abort of the language, or of a bug raised outside the
+/// boundary of a feature (e.g. while the reference is read or a body measured) its kind, the first line of its detail
+/// and the place where it was raised.
 pub fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
-    match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
-        (Some(s), _) => s.to_string(),
-        (_, Some(s)) => s.clone(),
-        _ => "without a message".to_string(),
+    if let Some(bug) = panic.downcast_ref::<pm_errors::BugPayload>() {
+        let mut lines = bug.detail.lines();
+        let (what, place) = (lines.next().unwrap_or_default(), lines.next().unwrap_or_default());
+        return format!("bug {}: {what} {place}", bug.kind.name());
+    }
+    match pm_errors::Bug::message(panic) {
+        Some(s) => s.to_string(),
+        None => "without a message".to_string(),
     }
 }
 
@@ -384,9 +390,16 @@ fn outcome(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryOut
                 reason: format!("{}: {error:?}", body.name().to_text()),
             };
         }
-        match figures(body) {
-            Ok(figures) => ours.push(figures),
-            Err(f) => return LibraryOutcome::Invalid { reason: f.reason },
+        // A body that passes the full check can still abort its measuring, e.g. a shell facing inwards, whose volume
+        // is negative: the part is invalid, not the run crashed.
+        match catch_unwind(AssertUnwindSafe(|| figures(body))) {
+            Ok(Ok(figures)) => ours.push(figures),
+            Ok(Err(f)) => return LibraryOutcome::Invalid { reason: f.reason },
+            Err(panic) => {
+                return LibraryOutcome::Invalid {
+                    reason: format!("{}: {}", body.name().to_text(), panic_text(panic.as_ref())),
+                };
+            }
         }
     }
     let theirs = match catch_unwind(AssertUnwindSafe(|| reference_figures(reference))) {
@@ -465,10 +478,18 @@ fn reference_name(cell: ImportCell) -> Option<Name> {
 }
 
 /// The first difference between our solids and those of the reference: their number, then per solid of the
-/// reference, paired with the nearest of ours by centroid, its volume, area and centroid as expectations on ours,
-/// with the tolerances of the part tests. Empty if there is none.
+/// reference its volume, area and centroid as expectations on one of ours, with the tolerances of the part tests.
+/// Empty if there is none. Each solid of the reference is paired with the first free one of ours that has its
+/// figures, otherwise with the nearest by centroid, whose difference is reported. A reference that repeats all its
+/// solids is taken with the repetition undone (see [`unrepeated`]).
+///
+/// Decision (every solid was paired with the nearest by centroid): solids of nearly the same centroid, e.g. rings
+/// about one axis, were paired crosswise, and a part whose solids all agree counted as different, in 6 of 197 parts
+/// that built but differed in a run of 10,000. Rejected: an optimal assignment, more than a check of figures that
+/// either agree within the tolerances or not needs.
 fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> {
     let solids: Vec<&BodySnapshot> = ours.iter().filter(|b| b.solid).collect();
+    let theirs = unrepeated(theirs, solids.len());
     if solids.len() != theirs.len() || solids.len() != ours.len() {
         return Some(format!(
             "{} bodies ({} solids) instead of {} solids",
@@ -480,33 +501,92 @@ fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> 
     let mut free: Vec<&BodySnapshot> = solids;
     for reference in theirs {
         let at = Vec3::from(reference.centroid);
-        let (index, _) = free
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (i, Vec3::from(b.centroid).dist(at)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))?;
-        let body = free.remove(index);
-        let expectations = [
-            Expectation::Volume {
-                body: body.name.clone(),
-                volume: reference.volume,
-            },
-            Expectation::Area {
-                body: body.name.clone(),
-                area: reference.area,
-            },
-            Expectation::Centroid {
-                body: body.name.clone(),
-                centroid: reference.centroid,
-            },
-        ];
-        for e in &expectations {
-            if let Some(reason) = violation(e, body) {
-                return Some(reason);
+        let matching = free.iter().position(|b| figure_difference(b, reference).is_none());
+        let index = match matching {
+            Some(i) => i,
+            None => {
+                free.iter()
+                    .enumerate()
+                    .map(|(i, b)| (i, Vec3::from(b.centroid).dist(at)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))?
+                    .0
             }
+        };
+        let body = free.remove(index);
+        if let Some(reason) = figure_difference(body, reference) {
+            return Some(reason);
         }
     }
     None
+}
+
+/// The first of the volume, the area and the centroid of `reference` that `body` misses, as the expectations of the
+/// part tests on `body` with their tolerances; none if `body` has the figures of `reference`.
+fn figure_difference(body: &BodySnapshot, reference: &BodySnapshot) -> Option<String> {
+    let expectations = [
+        Expectation::Volume {
+            body: body.name.clone(),
+            volume: reference.volume,
+        },
+        Expectation::Area {
+            body: body.name.clone(),
+            area: reference.area,
+        },
+        Expectation::Centroid {
+            body: body.name.clone(),
+            centroid: reference.centroid,
+        },
+    ];
+    expectations.iter().find_map(|e| violation(e, body))
+}
+
+/// The solids of a reference with a repetition of all of them undone: if the reference has k times as many solids
+/// as `ours` (k > 1), and every solid occurs a multiple of k times in the same place, each occurs a k-th as often;
+/// otherwise the solids as they are. Solids are the same if they have the same figures ([`figure_difference`]) and
+/// the same box.
+///
+/// Why: in a run of 10,000 parts of the library, 117 references held every solid of the part k times (k from 2 to
+/// 18, the same k for every solid of a part), as exact copies in the same place, while the program builds each solid
+/// once: the export of the data set repeated them. A program can build a solid twice in the same place, e.g. with
+/// two extrudes `NEW` of the same region; our part then has it twice too, which the k-th keeps.
+///
+/// Rejected: keeping every solid once (would hide a part that builds a solid twice where the program builds it
+/// once), and comparing the volume of the union (would hide parts that unite what the program keeps apart).
+///
+/// # Cost
+/// O(n²) comparisons of figures for n solids of the reference; references have at most a few hundred.
+fn unrepeated(theirs: &[BodySnapshot], ours: usize) -> Vec<&BodySnapshot> {
+    let all = || theirs.iter().collect();
+    if ours == 0 || theirs.len() <= ours || !theirs.len().is_multiple_of(ours) {
+        return all();
+    }
+    let k = theirs.len() / ours;
+    let same = |a: &BodySnapshot, b: &BodySnapshot| {
+        figure_difference(a, b).is_none()
+            && Vec3::from(a.min).dist(Vec3::from(b.min)) <= box_tolerance(a)
+            && Vec3::from(a.max).dist(Vec3::from(b.max)) <= box_tolerance(a)
+    };
+    let mut classes: Vec<(&BodySnapshot, usize)> = Vec::new();
+    for t in theirs {
+        match classes.iter_mut().find(|(first, _)| same(first, t)) {
+            Some((_, count)) => *count += 1,
+            None => classes.push((t, 1)),
+        }
+    }
+    if classes.iter().any(|&(_, count)| count % k != 0) {
+        return all();
+    }
+    classes
+        .into_iter()
+        .flat_map(|(first, count)| std::iter::repeat_n(first, count / k))
+        .collect()
+}
+
+/// How far the corners of the boxes of two copies of a solid may lie apart: the relative tolerance of the area times
+/// the diagonal of the box, the same relative accuracy the comparison asks of the area. The boxes are conservative
+/// and computed from the same geometry, so copies agree far closer.
+fn box_tolerance(b: &BodySnapshot) -> f64 {
+    AREA_TOLERANCE * Vec3::from(b.max).dist(Vec3::from(b.min))
 }
 
 /// The number of entries in each list of the report: the most frequent reasons, the slowest parts.
@@ -814,13 +894,72 @@ mod tests {
     }
 
     #[test]
+    fn solids_about_one_centroid_pair_by_their_figures() {
+        // Two rings about one axis: the centroids differ by less than the distance that would pair them crosswise.
+        let inner = body("inner", 100.0, 200.0, [0.0, 0.0, 1e-3]);
+        let outer = body("outer", 900.0, 800.0, [0.0, 0.0, 0.0]);
+        let mut reference_inner = inner.clone();
+        reference_inner.centroid = [0.0, 0.0, 0.0];
+        let mut reference_outer = outer.clone();
+        reference_outer.centroid = [0.0, 0.0, 1e-3];
+        assert_eq!(
+            difference(&[inner.clone(), outer.clone()], &[reference_inner, reference_outer]),
+            None
+        );
+        // Without a match the nearest by centroid reports its difference.
+        let mut bigger = outer.clone();
+        bigger.volume = 1000.0;
+        let reason = difference(&[inner.clone(), outer], &[inner, bigger]).expect("differs");
+        assert!(reason.starts_with("volume 900"), "{reason}");
+    }
+
+    #[test]
     fn a_volume_or_a_count_out_of_tolerance_is_a_difference() {
         let a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
         let mut bigger = a.clone();
         bigger.volume = 1010.0;
         let reason = difference(std::slice::from_ref(&a), &[bigger]).expect("differs");
         assert!(reason.starts_with("volume 1000"), "{reason}");
-        let reason = difference(std::slice::from_ref(&a), &[a.clone(), a.clone()]).expect("differs");
+        let b = body("b", 8.0, 24.0, [20.0, 0.0, 0.0]);
+        let reason = difference(std::slice::from_ref(&a), &[a.clone(), b]).expect("differs");
+        assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
+    }
+
+    #[test]
+    fn the_text_of_a_panic_is_its_message_or_the_kind_and_place_of_its_bug() {
+        assert_eq!(panic_text(&"fixed"), "fixed");
+        assert_eq!(panic_text(&"formatted".to_string()), "formatted");
+        let bug = pm_errors::BugPayload {
+            kind: pm_errors::BugKind::Inconsistent,
+            module: None,
+            objects: vec![],
+            detail: "a valid solid has a positive volume\nat crates/analysis/src/mass.rs:93:13\n0: stack".to_string(),
+        };
+        assert_eq!(
+            panic_text(&bug),
+            "bug Inconsistent: a valid solid has a positive volume at crates/analysis/src/mass.rs:93:13"
+        );
+        assert_eq!(panic_text(&1_u8), "without a message");
+    }
+
+    #[test]
+    fn a_reference_that_repeats_all_its_solids_counts_each_once() {
+        let a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
+        let b = body("b", 8.0, 24.0, [20.0, 0.0, 0.0]);
+        let ours = [a.clone(), b.clone()];
+        let thrice = [a.clone(), b.clone(), a.clone(), b.clone(), a.clone(), b.clone()];
+        assert_eq!(difference(&ours, &thrice), None);
+        // A solid the part builds twice stays twice: half of its four copies.
+        let twice = [a.clone(), a.clone()];
+        assert_eq!(difference(&twice, &[a.clone(), a.clone(), a.clone(), a.clone()]), None);
+        assert_eq!(unrepeated(&[a.clone(), a.clone(), a.clone(), a.clone()], 2).len(), 2);
+        // Not every solid repeated as often: the count differs.
+        let reason = difference(&ours, &[a.clone(), a.clone(), b.clone(), a.clone()]).expect("differs");
+        assert_eq!(reason, "2 bodies (2 solids) instead of 4 solids");
+        // Copies in different places are no repetition.
+        let mut moved = a.clone();
+        moved.min = [1.0; 3];
+        let reason = difference(std::slice::from_ref(&a), &[a.clone(), moved]).expect("differs");
         assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
     }
 

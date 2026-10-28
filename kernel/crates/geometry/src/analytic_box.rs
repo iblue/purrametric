@@ -60,8 +60,8 @@ pub(crate) fn scaled(a: f64, b: f64, factor: f64) -> Range {
     }
 }
 
-/// The values of c + p·cos t + q·sin t for t in [t0, t1], exact: the ends and, where the range contains them, the
-/// extremes c ± √(p² + q²) at t = atan2(q, p) and t + π. A range of a full period or more, also an unbounded one,
+/// The values of c + p·cos t + q·sin t for t in [t0, t1], exact up to rounding: the ends and, where the range contains
+/// them, the extremes c ± √(p² + q²) at t = atan2(q, p) and t + π; the range contains the rounded values of both. A range of a full period or more, also an unbounded one,
 /// gives both extremes.
 ///
 /// # Preconditions
@@ -86,11 +86,13 @@ pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
     };
     let mut range = Range::point(value(t0)).union(Range::point(value(t1)));
     let top = atan2(q, p);
+    // The extremes widen the range of the ends, never narrow it: near an extreme the rounded value at an end may lie
+    // an ulp beyond the rounded extreme, and the range must contain both.
     if contains_angle(t0, t1, top) {
-        range.hi = c + amplitude;
+        range.hi = range.hi.max(c + amplitude);
     }
     if contains_angle(t0, t1, top + PI) {
-        range.lo = c - amplitude;
+        range.lo = range.lo.min(c - amplitude);
     }
     range
 }
@@ -201,6 +203,37 @@ mod tests {
             let value = c + p * co + q * s;
             assert!(range.lo <= value + 1e-15 && value <= range.hi + 1e-15);
         }
+    }
+
+    /// A short arc around an extreme: its ends, rounded, may lie beyond the extreme c ± √(p² + q²), rounded the other
+    /// way. The range still contains them, so it is never inverted.
+    #[test]
+    fn conic_range_around_an_extreme_contains_its_rounded_ends() {
+        /// The half width of the arcs around the extremes: so short that the ends round to the extreme itself.
+        const HALF_WIDTH: f64 = 1e-9;
+        /// How many directions (p, q) the test tries around the circle.
+        const DIRECTIONS: u32 = 2000;
+        let mut beyond = 0;
+        for i in 0..DIRECTIONS {
+            let (s, co) = sin_cos(TAU * f64::from(i) / f64::from(DIRECTIONS));
+            // The centre of an arc of a part of the library whose box came out inverted.
+            let (c, p, q) = (62.49878635493967, 3.1 * co, 3.1 * s);
+            let top = atan2(q, p);
+            for t in [top, top + PI] {
+                let range = conic_range(c, p, q, t - HALF_WIDTH, t + HALF_WIDTH);
+                assert!(range.lo <= range.hi, "{range:?}");
+                for end in [t - HALF_WIDTH, t + HALF_WIDTH] {
+                    let (s, co) = sin_cos(end);
+                    let value = c + p * co + q * s;
+                    assert!(range.lo <= value && value <= range.hi, "{value} outside {range:?}");
+                    beyond += usize::from(value > c + Vec2::new(p, q).length());
+                }
+            }
+        }
+        assert!(
+            beyond > 0,
+            "an end rounds beyond the extreme, the case the test is about"
+        );
     }
 
     #[test]
