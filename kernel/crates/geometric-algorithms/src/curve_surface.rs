@@ -57,12 +57,13 @@ use pm_geometry::{
     Surface, SurfaceEval, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, same_parameter, sqrt,
+    Box2, Box3, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, same_parameter,
+    sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, line_on_plane, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
-use crate::curve_distance::{is_longer_than, project, samples};
+use crate::curve_distance::{distance_samples, is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
 use crate::surface_distance::{self, OntoSurface};
@@ -199,9 +200,62 @@ impl Job<'_> {
         }
     }
 
-    /// The start values of the general way and their probes: those of the curve ([`samples`]), with the gap between
-    /// two neighbours halved while the normals at their feet differ by more than [`FOOT_TURN`] and the curve between
-    /// them is longer than the tolerance.
+    /// The runs of neighbouring spans of the curve over [t0, t1] on which the general way probes, each as its span
+    /// boundaries: all spans as one run, except on a surface without an inverse (a procedural one), where a span whose
+    /// box lies farther than the tolerance (and the target of the projection) from every box of the span areas of the
+    /// surface over `uv` is left out. Every point the general way finds lies within that distance of the surface over
+    /// `uv` ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the
+    /// brackets between neighbouring start values lie in one span, the one that begins at the left of them), so leaving
+    /// out such a span changes no point. The second value is true if a span was left out: then some start value lay
+    /// beyond the tolerance, and the curve does not lie on the surface over the whole range ([`Job::check_whole`]).
+    ///
+    /// Decision: only without an inverse. On an analytic or a NURBS surface a curve that lies on the surface outside
+    /// `uv` is a section all the same (sections are not clipped, see the module), which [`Job::lying_on`] finds from
+    /// the probes at every start value; and the probes of an analytic surface cost little. On a blend surface the
+    /// probes are general projections, and the parameter lines of a face beside a blend that the subdivision of an
+    /// intersection intersects with it run mostly far from the band of the blend: in a revolved part with a round
+    /// along its profile, a circle of its torus over 232° against a round of ten millimetres, five of six spans fell
+    /// away.
+    ///
+    /// # Cost
+    /// A box per span of the curve; on a surface without an inverse a box per span area of the surface and a test of
+    /// every span against every area.
+    fn probed_runs(&self) -> (Vec<Vec<f64>>, bool) {
+        let spans = self.curve.spans(self.t0, self.t1);
+        if has_inverse(self.surface) {
+            return (vec![spans], false);
+        }
+        let reach = self.tol + PROJECTION_TARGET;
+        let areas: Vec<Box3> = self
+            .surface
+            .span_boxes(self.uv)
+            .into_iter()
+            .filter(|b| !b.is_empty())
+            .map(|b| b.expanded(reach))
+            .collect();
+        let mut runs: Vec<Vec<f64>> = Vec::new();
+        let mut open = false;
+        for w in spans.windows(2) {
+            let piece = self.curve.bounding_box(w[0], w[1]);
+            if !areas.iter().any(|a| a.intersects(&piece)) {
+                open = false;
+                continue;
+            }
+            match runs.last_mut() {
+                Some(run) if open => run.push(w[1]),
+                _ => runs.push(vec![w[0], w[1]]),
+            }
+            open = true;
+        }
+        let kept: usize = runs.iter().map(|r| r.len() - 1).sum();
+        let pruned = kept + 1 < spans.len();
+        (runs, pruned)
+    }
+
+    /// The start values of the general way on the spans `spans` (neighbouring boundaries of the spans of the curve)
+    /// and their probes: [`distance_samples`] of the spans, with the gap between two neighbours halved while the
+    /// normals at their feet differ by more than [`FOOT_TURN`] and the curve between them is longer than the
+    /// tolerance.
     ///
     /// The start values of the curve know nothing of the surface: a line through a torus dips into its tube and rises
     /// to the middle of its hole between two of them, two extrema of the signed distance whose rates at the start
@@ -211,9 +265,9 @@ impl Job<'_> {
     /// torus) the normal turns at once, and the halving stops at the tolerance.
     ///
     /// # Cost
-    /// [`samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps.
-    fn start_values(&self) -> (Vec<f64>, Vec<Probe>) {
-        let base = samples(self.curve, self.t0, self.t1);
+    /// [`distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps.
+    fn start_values(&self, spans: &[f64]) -> (Vec<f64>, Vec<Probe>) {
+        let base = distance_samples(spans);
         let mut ts = vec![base[0]];
         let mut probes = vec![self.probe(base[0])];
         for &b in &base[1..] {
@@ -767,18 +821,52 @@ impl Job<'_> {
     /// ([`Job::off_surface`]). Taken as an end of a bracket, it would itself be the root the search returns, and a
     /// piercing inside the gap would be lost: e.g. a segment ending on a torus whose tube it enters a little before,
     /// the segment of the classification of a point towards the inner point of a face of a fillet.
+    ///
+    /// The start values lie on the spans of [`Job::probed_runs`] only.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
-        let (ts, probes) = self.start_values();
-        let n = ts.len();
-        let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
+        let (runs, pruned) = self.probed_runs();
+        self.general_over(&runs, pruned)
+    }
+
+    /// [`Job::general`] with the start values on the runs of spans `runs`, `pruned` if they leave out a span of the
+    /// curve.
+    ///
+    /// # Preconditions
+    /// Every span left out lies farther than the tolerance from the surface over `uv` (see [`Job::probed_runs`]);
+    /// on a surface with an inverse nothing is left out.
+    fn general_over(&self, runs: &[Vec<f64>], pruned: bool) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        let runs: Vec<(Vec<f64>, Vec<Probe>)> = runs.iter().map(|spans| self.start_values(spans)).collect();
         if has_inverse(self.surface) {
-            if let Some(section) = self.lying_on(&ts, &probes)? {
+            let (ts, probes) = &runs[0];
+            if let Some(section) = self.lying_on(ts, probes)? {
                 return Ok(self.finish(Vec::new(), vec![section]));
             }
-        } else {
-            self.check_whole(&probes)?;
+        } else if !pruned {
+            for (_, probes) in &runs {
+                self.check_whole(probes)?;
+            }
         }
         let mut points: Vec<CurveSurfacePoint> = Vec::new();
+        for (ts, probes) in &runs {
+            self.run_points(ts, probes, &mut points)?;
+        }
+        let points = self.join_shallow(points);
+        Ok(self.finish(points, Vec::new()))
+    }
+
+    /// The points of the general way on one run of start values `ts` with their probes `probes` (see
+    /// [`Job::general`]), added to `points`.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] where a root search fails.
+    fn run_points(
+        &self,
+        ts: &[f64],
+        probes: &[Probe],
+        points: &mut Vec<CurveSurfacePoint>,
+    ) -> Result<(), IntersectionError> {
+        let n = ts.len();
+        let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
         let mut add = |t: f64, contact: Contact| {
             if let Some(p) = self.located(t, contact) {
                 points.push(p);
@@ -837,8 +925,7 @@ impl Job<'_> {
                 }
             }
         }
-        let points = self.join_shallow(points);
-        Ok(self.finish(points, Vec::new()))
+        Ok(())
     }
 
     /// Where the curve, from the start value t on the surface towards the start value `toward`, has left the surface:
@@ -998,7 +1085,10 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
-    use pm_geometry::{Cone, Ellipse, PCurveEval, Sphere, Torus};
+    use pm_geometry::{
+        BlendSection, BlendStart, BlendSupport, BlendSurface, Cone, Ellipse, Law, NormalSide, PCurveEval, Sample,
+        Sphere, Torus,
+    };
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
@@ -1277,7 +1367,7 @@ mod tests {
             .find(|&t| standing.eval(t).z.abs() < 1e-12)
             .expect("the circle reaches the plane at a quarter");
         let range = (touch - 0.005, touch);
-        let (ts, probes) = job(&standing, &ground(), range, region()).start_values();
+        let (ts, probes) = job(&standing, &ground(), range, region()).start_values(&standing.spans(range.0, range.1));
         let near = ts.iter().zip(&probes).filter(|(_, p)| p.signed.abs() <= TOL).count();
         assert!(
             near >= 2 && near < ts.len(),
@@ -1727,5 +1817,54 @@ mod tests {
         assert!((x.points[0].t - 238.0787).abs() < 1e-3, "{x:?}");
         assert!((x.points[1].t - length).abs() < TOL);
         assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
+    }
+
+    /// A blend surface between a front and a top plane along the edge x in [0, 10] at height 10, its radius growing
+    /// from 1 to 3: procedural, it does not fold.
+    fn growing_blend() -> Surface {
+        let plane = |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(frame(origin, normal)));
+        let (top, front) = (plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z), plane(Vec3::ZERO, -Vec3::Y));
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let at = |s: &Surface| s.uv_of(edge.eval(0.0), Vec2::ZERO).expect("an analytic support");
+        let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+        let blend = BlendSurface::new(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            Arc::new(BlendSection::Circular(law)),
+            edge.clone(),
+            0.0,
+            10.0,
+            BlendStart::Edge([at(&front), at(&top)]),
+        )
+        .expect("a growing radius fits");
+        Surface::Blend(Arc::new(blend))
+    }
+
+    #[test]
+    fn spans_far_from_a_procedural_surface_are_left_out_and_the_points_stay_the_same() {
+        let blend = growing_blend();
+        let uv = Box2::new(Vec2::new(0.0, -PI), Vec2::new(10.0, PI));
+        // A circle of radius 30 across the edge through the centre of the ball at x = 5, (5, 2, 8): it pierces the tube
+        // of the blend twice there, and only one of its four spans comes near.
+        let c = circle(Vec3::new(5.0, 32.0, 8.0), Vec3::X, 30.0);
+        let job = job(&c, &blend, (0.0, TAU), uv);
+        let (runs, pruned) = job.probed_runs();
+        assert!(pruned, "{runs:?}");
+        let left_out = job.general_over(&runs, pruned).expect("converges");
+        let all = job.general_over(&[c.spans(0.0, TAU)], false).expect("converges");
+        assert!(all.points.len() == 2 && all.sections.is_empty(), "{all:?}");
+        assert_eq!(left_out.points.len(), all.points.len());
+        for (p, q) in left_out.points.iter().zip(&all.points) {
+            assert_eq!(p.t.to_bits(), q.t.to_bits());
+            assert_eq!(
+                (p.uv.x.to_bits(), p.uv.y.to_bits()),
+                (q.uv.x.to_bits(), q.uv.y.to_bits())
+            );
+            assert_eq!(p.contact, q.contact);
+        }
+        // A curve that comes near nowhere probes nowhere and meets nothing.
+        let far = circle(Vec3::new(5.0, -30.0, -50.0), Vec3::Z, 10.0);
+        let x = intersect(&far, &blend, (0.0, TAU), uv);
+        assert!(x.points.is_empty() && x.sections.is_empty());
     }
 }
