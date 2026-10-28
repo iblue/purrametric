@@ -5,13 +5,13 @@ use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
-use pm_numerics::LINEAR_RESOLUTION;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 
 use crate::prelude::*;
 use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet, OperationError,
-    ParameterError, Part, ReferenceError, SketchPlacement,
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
+    OperationError, ParameterError, ParameterGeometry, Part, ReferenceError, SketchPlacement,
 };
 
 /// The area (1 − π/4)·r² a blend of radius `r` takes from the cross section of a right-angled edge.
@@ -199,4 +199,54 @@ fn a_face_with_only_smooth_edges_has_nothing_to_round() {
         matches!(&error, FeatureError::Operation(failure) if matches!(&failure.error, OperationError::Blend(e) if matches!(**e, pm_operations::BlendError::SmoothEdge(_)))),
         "{error:?}"
     );
+}
+
+#[test]
+fn the_radius_of_a_set_lies_from_the_middle_of_its_first_edge_away_from_the_material() {
+    // The block is 20 × 10 × 5 from the origin; every edge of its lid is convex with the lid's normal +z and a side's
+    // normal horizontal and outwards, so the direction between them leans up and out at 45°.
+    let block = block();
+    let edge = edge_reference(&block.part, 1, Token::Side, Token::End);
+    let lid = face_reference(&block.part, 1, Token::End);
+    let name = Name::numbered(None, Token::Fillet, 1);
+    let sets = vec![
+        FilletSet {
+            targets: vec![edge],
+            radius: 1.0,
+        },
+        FilletSet {
+            targets: Vec::new(),
+            radius: 2.0,
+        },
+        FilletSet {
+            targets: vec![lid],
+            radius: 3.0,
+        },
+    ];
+    let feature = Feature::Fillet(FilletFeature::new(name, sets, true));
+    let input = block.part.state_after(1).expect("computed");
+    let locations = feature.parameter_locations(input).expect("the targets resolve");
+    let parameters: Vec<FeatureParameter> = locations.iter().map(|l| l.parameter).collect();
+    assert_eq!(
+        parameters,
+        [FeatureParameter::Radius(0), FeatureParameter::Radius(2)],
+        "a set without targets has no location"
+    );
+    let middle = Vec3::new(10.0, 5.0, 5.0);
+    for location in &locations {
+        let ParameterGeometry::Linear { frame, rate } = location.geometry else {
+            panic!("a radius lies on a line");
+        };
+        let (origin, direction) = (frame.origin(), frame.x());
+        assert_eq!(rate, 1.0);
+        assert!((origin.z - 5.0).abs() < LINEAR_RESOLUTION, "on the rim of the lid");
+        let outwards = origin - middle;
+        let edge_middle = origin.x == 10.0 || origin.y == 5.0;
+        assert!(edge_middle, "the middle of an edge of the lid: {origin:?}");
+        let half = 1.0 / sqrt(2.0);
+        assert!((direction.z - half).abs() < LINEAR_RESOLUTION, "{direction:?}");
+        let horizontal = Vec3::new(direction.x, direction.y, 0.0);
+        assert!((horizontal.length() - half).abs() < LINEAR_RESOLUTION);
+        assert!(horizontal.dot(outwards) > 0.0, "away from the material");
+    }
 }

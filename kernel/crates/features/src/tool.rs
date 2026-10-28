@@ -7,9 +7,9 @@
 //! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
 //! become Cut 1. The same holds for a revolved cut.
 
-use pm_geometry::{CurveEval, Plane};
+use pm_geometry::{CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Transform;
+use pm_numerics::{Box3, Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
 use pm_sketch::{SketchLoop, SketchProfile};
@@ -18,6 +18,7 @@ use pm_topology::{BodyId, BodyKind, Direction, World};
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
+use crate::state::State;
 
 /// What happens to the tool bodies of a feature. The scope is explicit: which bodies are affected stands in it, and
 /// nothing is united by itself.
@@ -182,6 +183,27 @@ pub(crate) fn resolve_in_sketches(
         }
     }
     Ok((sketches, names))
+}
+
+/// The middle of the profile of the regions `regions` (named in `state`) of the sketch in `frame`, in space: the centre
+/// of the box of their outer loops in the plane of the sketch. Where the length or the angle of a feature that sweeps
+/// the regions is measured from ([`crate::ParameterLocation`]). It need not lie inside a region (e.g. a ring), only
+/// within the profile's extent.
+///
+/// # Preconditions
+/// At least one region; every name is that of a region of the sketch in `frame`.
+///
+/// # Cost
+/// A lookup per region and a box per segment of its outer loop.
+pub(crate) fn profile_center(state: &State, frame: &Frame, regions: &[Name]) -> Vec3 {
+    let into = frame.to_world().inverse();
+    let bounds = regions.iter().fold(Box3::empty(), |b, name| {
+        let region = state.locate(name).expect("a resolved region is in the state");
+        b.union(&state.box_of(region, &into).expect("a region has a box"))
+    });
+    assert!(!bounds.is_empty(), "a profile has at least one region");
+    let center = bounds.center();
+    frame.to_world().apply_point(Vec3::new(center.x, center.y, 0.0))
 }
 
 /// The names of the sketches with these indices, sorted.

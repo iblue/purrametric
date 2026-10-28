@@ -1,0 +1,87 @@
+import type { FeatureParameter } from '@purrametric/protocol';
+import { describe, expect, it } from 'vitest';
+
+import { EXTRUDE_MEASURES } from './extrude-feature';
+import type { SpecOf } from './feature-module';
+import { FILLET_MEASURES } from './fillet-feature';
+import { REVOLVE_MEASURES } from './revolve-feature';
+
+const EXTENT: FeatureParameter = { type: 'extent' };
+const FIRST: FeatureParameter = { type: 'first' };
+const SECOND: FeatureParameter = { type: 'second' };
+
+/** An extrusion of region 5 with `extent`. */
+function extrusion(extent: SpecOf<'extrude'>['extent']): SpecOf<'extrude'> {
+  return { type: 'extrude', regions: [5], extent, flip: false, operation: { type: 'newBody' } };
+}
+
+/** A revolution of region 5 about line 6 with `extent`. */
+function revolution(extent: SpecOf<'revolve'>['extent']): SpecOf<'revolve'> {
+  return { type: 'revolve', regions: [5], axis: 6, extent, flip: false, operation: { type: 'newBody' } };
+}
+
+describe('the lengths of an extrusion', () => {
+  it('are the length of a blind end and the total of a symmetric extent', () => {
+    const blind = extrusion({ type: 'oneSide', end: { type: 'blind', length: 10 } });
+    expect(EXTRUDE_MEASURES.value(blind, EXTENT)).toBe(10);
+    expect(EXTRUDE_MEASURES.withValue(blind, EXTENT, 12).extent).toEqual({
+      type: 'oneSide',
+      end: { type: 'blind', length: 12 },
+    });
+    const symmetric = extrusion({ type: 'symmetric', length: 8 });
+    expect(EXTRUDE_MEASURES.value(symmetric, EXTENT)).toBe(8);
+    expect(EXTRUDE_MEASURES.withValue(symmetric, EXTENT, 6).extent).toEqual({ type: 'symmetric', length: 6 });
+  });
+
+  it('are those of each blind side of two, and none of an end up to a vertex', () => {
+    const two = extrusion({
+      type: 'twoSides',
+      first: { type: 'blind', length: 3 },
+      second: { type: 'upToVertex', vertex: 9 },
+    });
+    expect(EXTRUDE_MEASURES.value(two, FIRST)).toBe(3);
+    expect(EXTRUDE_MEASURES.value(two, SECOND)).toBeNull();
+    expect(EXTRUDE_MEASURES.value(two, EXTENT)).toBeNull();
+    expect(EXTRUDE_MEASURES.withValue(two, FIRST, 4).extent).toEqual({
+      type: 'twoSides',
+      first: { type: 'blind', length: 4 },
+      second: { type: 'upToVertex', vertex: 9 },
+    });
+    const upTo = extrusion({ type: 'oneSide', end: { type: 'upToVertex', vertex: 9 } });
+    expect(EXTRUDE_MEASURES.value(upTo, EXTENT)).toBeNull();
+  });
+});
+
+describe('the angles of a revolution', () => {
+  it('are the angle of one side, the total of a symmetric extent, and each of two sides', () => {
+    const one = revolution({ type: 'oneSide', angle: 1 });
+    expect(REVOLVE_MEASURES.value(one, EXTENT)).toBe(1);
+    expect(REVOLVE_MEASURES.withValue(one, EXTENT, 2).extent).toEqual({ type: 'oneSide', angle: 2 });
+    const symmetric = revolution({ type: 'symmetric', angle: 3 });
+    expect(REVOLVE_MEASURES.withValue(symmetric, EXTENT, 2).extent).toEqual({ type: 'symmetric', angle: 2 });
+    const two = revolution({ type: 'twoSides', first: 1, second: 2 });
+    expect([FIRST, SECOND, EXTENT].map((p) => REVOLVE_MEASURES.value(two, p))).toEqual([1, 2, null]);
+    expect(REVOLVE_MEASURES.withValue(two, SECOND, 0.5).extent).toEqual({ type: 'twoSides', first: 1, second: 0.5 });
+    expect(REVOLVE_MEASURES.value(one, FIRST)).toBeNull();
+  });
+});
+
+describe('the radii of a fillet', () => {
+  it('are the radius of each set, by its index', () => {
+    const fillet: SpecOf<'fillet'> = {
+      type: 'fillet',
+      sets: [
+        { targets: [1], radius: 1 },
+        { targets: [2], radius: 2 },
+      ],
+      propagate: true,
+    };
+    expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 1 })).toBe(2);
+    expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 2 })).toBeNull();
+    expect(FILLET_MEASURES.value(fillet, EXTENT)).toBeNull();
+    expect(FILLET_MEASURES.withValue(fillet, { type: 'radius', set: 0 }, 5).sets).toEqual([
+      { targets: [1], radius: 5 },
+      { targets: [2], radius: 2 },
+    ]);
+  });
+});

@@ -1,13 +1,20 @@
 // What the user is doing: looking at the model, editing a sketch, or editing a feature's parameters on its page.
-import type { FeatureSpec, FeatureView, NameId, RequestError, Revived } from '@purrametric/protocol';
+import type { FeatureSpec, FeatureView, NameId, ParameterView, RequestError, Revived } from '@purrametric/protocol';
 
 /** The parameters of a feature as the store holds them: deeply readonly, as received from the kernel. */
 export type Spec = Revived<FeatureSpec>;
 
 /** The kernel's answer to the preview of a draft. */
 export type PreviewAnswer =
-  /** The kernel previewed the draft; `feature` is the previewed feature with its status, if the part lists it. */
-  | { readonly status: 'shown'; readonly feature: Revived<FeatureView> | null }
+  /**
+   * The kernel previewed the draft; `feature` is the previewed feature with its status, if the part lists it, and
+   * `parameters` its lengths and angles with where they lie in the model, for the marks the user drags.
+   */
+  | {
+      readonly status: 'shown';
+      readonly feature: Revived<FeatureView> | null;
+      readonly parameters: readonly Revived<ParameterView>[];
+    }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };
 

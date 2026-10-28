@@ -1,12 +1,13 @@
 // The revolve feature: regions of a sketch turned about an axis (a line of a sketch or a straight edge), with how far
 // (one side, symmetric, or two sides, each by an angle), the direction of the turn, and what happens to the bodies (a
 // new body, added to, removed from or intersected with bodies of a scope).
-import type { NameId, Revived, RevolveExtent } from '@purrametric/protocol';
+import type { FeatureParameter, NameId, Revived, RevolveExtent } from '@purrametric/protocol';
 import { type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
 import {
+  type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
   openPage,
@@ -61,6 +62,42 @@ export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
       return { type: 'twoSides', first: angle / 2, second: angle / 2 };
   }
 }
+
+/**
+ * The extent with the angle a number of the kernel's names stands for set to `angle`: the angle of a one-sided or the
+ * total of a symmetric extent (`extent`), or that of one of two sides; none if the extent has no such angle.
+ */
+function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: number): Extent | null {
+  switch (parameter.type) {
+    case 'extent':
+      return extent.type === 'twoSides' ? null : { type: extent.type, angle };
+    case 'first':
+    case 'second':
+      return extent.type === 'twoSides' ? { ...extent, [parameter.type]: angle } : null;
+    case 'radius':
+      return null;
+  }
+}
+
+/** The angles of a revolution: of one side, the total of a symmetric extent, or each of two sides. */
+export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
+  unit: 'angle',
+  value({ extent }, parameter) {
+    switch (parameter.type) {
+      case 'extent':
+        return extent.type === 'twoSides' ? null : extent.angle;
+      case 'first':
+      case 'second':
+        return extent.type === 'twoSides' ? extent[parameter.type] : null;
+      case 'radius':
+        return null;
+    }
+  },
+  withValue(spec, parameter, angle) {
+    const extent = withAngle(spec.extent, parameter, angle);
+    return extent === null ? spec : { ...spec, extent };
+  },
+};
 
 /** Whether an extent's angles are valid: each greater than 0. The kernel bounds them by a full turn. */
 function validExtent(extent: Extent): boolean {
@@ -191,6 +228,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   previewable: complete,
   complete,
   Page: RevolvePage,
+  measures: REVOLVE_MEASURES,
   commands: [
     command({
       id: 'revolve',

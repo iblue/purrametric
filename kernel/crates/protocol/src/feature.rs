@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::name::NameId;
+use crate::sketch::FrameView;
 
 /// The parameters of a feature.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -267,4 +268,62 @@ mod tests {
         assert!(json.contains(r#""extent":{"type":"symmetric","angle":1.0}"#), "{json}");
         assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
     }
+}
+
+/// Which number of a feature's parameters a [`ParameterView`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum FeatureParameter {
+    /// The one number of the extent: the length of a one-sided blind extrusion or the total length of a symmetric one;
+    /// the angle of a one-sided revolution or the total angle of a symmetric one.
+    Extent,
+    /// The number of the first of two sides: its blind length, or its angle.
+    First,
+    /// The number of the second of two sides.
+    Second,
+    /// The radius of a set of a fillet.
+    Radius {
+        /// The index of the set.
+        set: u32,
+    },
+}
+
+/// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI
+/// draws it and turns the pointer into a value in the plane of that frame, as in the plane of a sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ParameterGeometryView {
+    /// A length along the x axis of `frame`: the value v lies at (rate · v, 0, 0) in the frame, the value 0 at its
+    /// origin; the axes y and z complete it in no particular way.
+    Linear {
+        /// The line: the origin where the value 0 lies, x the direction in which the value grows.
+        frame: FrameView,
+        /// How far the point moves per unit of the value: 1, or 1/2 for a total that spreads to both sides.
+        rate: f64,
+    },
+    /// An angle (radians) about the z axis of `frame`: the value v lies at radius · (cos(rate · v), sin(rate · v), 0)
+    /// in the frame, turned counterclockwise looking against z from x, where the value 0 lies.
+    Angular {
+        /// The circle: the origin its centre on the axis, z the axis, x towards the point at the value 0.
+        frame: FrameView,
+        /// The radius of the circle.
+        radius: f64,
+        /// How far the point turns per unit of the value: 1, or 1/2 for a total that spreads to both sides.
+        rate: f64,
+    },
+}
+
+/// A length or an angle of a feature's parameters with where it lies, so that the UI can draw a mark for it and let
+/// the user drag it: the UI evaluates the line or the circle at the value it shows, and turns a position of the
+/// pointer into a value along it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ParameterView {
+    /// Which number.
+    pub parameter: FeatureParameter,
+    /// Where it lies.
+    pub geometry: ParameterGeometryView,
 }

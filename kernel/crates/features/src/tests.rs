@@ -14,11 +14,14 @@ use pm_sketch::{
 use pm_topology::BodyKind;
 use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
+use pm_geometric_algorithms::prelude::*;
+use pm_oriented_geometry::prelude::*;
+
 use crate::prelude::*;
 use crate::{
     BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FeatureError, Located, Need, ParameterError, Part, ReferenceError, ReorderError, RevolveExtent, RevolveFeature,
-    SketchFeature, SketchPlacement, State, ToolOperation,
+    FeatureError, FeatureParameter, Located, Need, ParameterError, ParameterGeometry, ParameterLocation, Part,
+    ReferenceError, ReorderError, RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_analysis::prelude::*;
 
@@ -777,6 +780,84 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= LINEAR_RESOLUTION
 }
 
+/// The distance of `point` from the nearest face of `state` that `feature` created in the role `role`, each face
+/// within the range of its parameters, so that a point on the plane of a cap but outside of it does not count.
+pub(crate) fn distance_to_role(state: &State, feature: &Name, role: Token, point: Vec3) -> f64 {
+    let world = state.world();
+    world
+        .faces()
+        .iter()
+        .filter(|(_, f)| {
+            matches!(f.name().body(), NameBody::Created { role: r, .. } if *r == role)
+                && f.name().features().contains(feature)
+        })
+        .map(|(id, _)| {
+            let face = world.face(id);
+            face.surface().project(point, face.uv_box()).1
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The locations of the parameters of the feature at `at`, in the state before it.
+pub(crate) fn locations_at(part: &Part, at: usize) -> Vec<ParameterLocation> {
+    let input = part.state_before(at).expect("the input is computed");
+    part.features()[at]
+        .parameter_locations(input)
+        .expect("the references resolve")
+}
+
+#[test]
+fn the_point_at_each_length_lies_on_the_cap_where_its_side_ends() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Top),
+        &rectangle(0.0, 0.0, 4.0, 4.0),
+    );
+    let one = ExtrudeExtent::OneSide(EndCondition::Blind(3.0));
+    let two = ExtrudeExtent::TwoSides {
+        first: EndCondition::Blind(3.0),
+        second: EndCondition::Blind(2.0),
+    };
+    let cases = [
+        (one, vec![(FeatureParameter::Extent, 3.0, Token::End)]),
+        (
+            two,
+            vec![
+                (FeatureParameter::First, 3.0, Token::End),
+                (FeatureParameter::Second, 2.0, Token::Start),
+            ],
+        ),
+        (
+            ExtrudeExtent::Symmetric(6.0),
+            vec![(FeatureParameter::Extent, 6.0, Token::End)],
+        ),
+    ];
+    for (extent, expected) in cases {
+        for flip in [false, true] {
+            part.set_rollback(at + 1);
+            let extruded = extrude_with(&mut part, at, extent.clone(), flip).expect("extrudes");
+            let locations = locations_at(&part, extruded);
+            let state = part.state_after(extruded).expect("computed");
+            let feature = part.features()[extruded].name();
+            assert_eq!(locations.len(), expected.len(), "{extent:?}");
+            for (location, &(parameter, value, role)) in locations.iter().zip(&expected) {
+                assert_eq!(location.parameter, parameter);
+                let ParameterGeometry::Linear { frame, .. } = location.geometry else {
+                    panic!("a length lies on a line");
+                };
+                assert!(
+                    (frame.origin() - Vec3::new(2.0, 2.0, 0.0)).length() < LINEAR_RESOLUTION,
+                    "the middle"
+                );
+                let point = location.geometry.point(value);
+                let distance = distance_to_role(state, feature, role, point);
+                assert!(distance < LINEAR_RESOLUTION, "{extent:?} flip {flip}: {distance}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_sketch_on_a_face_lies_in_its_plane() {
     let mut block = block();
@@ -839,6 +920,10 @@ fn an_extrusion_ends_up_to_a_vertex() {
     let extruded = extrude_with(&mut block.part, at, up.clone(), false).expect("extrudes");
     let (low, high) = heights_of_last(block.part.state_after(extruded).expect("computed"));
     assert!(near(low, 0.0) && near(high, 5.0));
+    assert!(
+        locations_at(&block.part, extruded).is_empty(),
+        "an end up to a vertex has no length"
+    );
 
     block.part.set_rollback(extruded);
     let wrong = extrude_with(&mut block.part, at, up, true).expect_err("the vertex lies behind the sketch");

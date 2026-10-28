@@ -4,6 +4,7 @@ import type { App } from '@purrametric/store';
 import type { OverlayContext, PickHit, PickKind, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { WheelTurn } from '../features/stepping';
 import type { UiState } from '../ui-store';
 
 /** The left mouse button, the one that selects and draws. */
@@ -15,6 +16,11 @@ export interface PointerInput {
   readonly button: number;
   /** Whether a modifier that extends the selection is held (Ctrl, Shift or Cmd). */
   readonly toggle: boolean;
+}
+
+/** A turn of the wheel over the 3D view. */
+export interface WheelInput extends WheelTurn {
+  readonly screen: ScreenPoint;
 }
 
 /** A key pressed while the 3D view or the page has the focus (not a text field). */
@@ -31,6 +37,8 @@ export interface ModeController {
   pointerUp(input: PointerInput): void;
   doubleClick(input: PointerInput): void;
   pointerLeave(): void;
+  /** Handles a turn of the wheel; returns whether it did, so that the view does not zoom meanwhile. */
+  wheel(input: WheelInput): boolean;
   /** Handles a key; returns whether it did. */
   keyDown(input: KeyInput): boolean;
   /** Draws the mode's overlay, or nothing. */

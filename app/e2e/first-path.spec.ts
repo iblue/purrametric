@@ -1,6 +1,6 @@
 // The first path through every layer, as a user takes it: a new part, a sketch on the base plane Top, a rectangle,
-// the sketch closed, its region picked, an extrusion blind by 10 mm, the length changed to 20 mm with a preview, the
-// sketch hidden, the part saved, the page reloaded and the file opened again. Every step is checked against what the
+// the sketch closed, its region picked, an extrusion blind by 10 mm, the length changed to 20 mm with a preview (typed,
+// then stepped by the wheel over its field), the sketch hidden, the part saved, the page reloaded and the file opened again. Every step is checked against what the
 // kernel reported (the part and the model views in the store), never against pixels.
 import { readFile } from 'node:fs/promises';
 
@@ -13,6 +13,9 @@ const FIRST_LENGTH = 10;
 
 /** The length it is changed to, in mm. */
 const SECOND_LENGTH = 20;
+
+/** One notch of a mouse wheel turned away from the user, in pixels of `WheelEvent.deltaY`: a step up. */
+const WHEEL_NOTCH_UP = -100;
 
 /** The faces of a box: the extrusion of a rectangle. */
 const BOX_FACES = 6;
@@ -126,10 +129,15 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await expect(row).toBeVisible();
   await expect(row.locator('.tree-err')).toHaveCount(0);
 
-  // The length changed to 20 on the feature's page: the preview follows, OK applies it.
+  // The length changed to 20 on the feature's page, typed one short and stepped up a millimetre by the wheel over the
+  // field: the preview follows, OK applies it.
   await row.dblclick();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('editFeature');
-  await page.getByLabel('Depth').fill(String(SECOND_LENGTH));
+  const depth = page.getByLabel('Depth');
+  await depth.fill(String(SECOND_LENGTH - 1));
+  await depth.hover();
+  await page.mouse.wheel(0, WHEEL_NOTCH_UP);
+  await expect(depth).toHaveValue(String(SECOND_LENGTH));
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
   const previewed = await settled(page);
   expect(previewed.previewFaces).toBe(BOX_FACES);

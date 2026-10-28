@@ -4,15 +4,15 @@
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, Feature, FeatureFailure, FilletFeature, FilletSet, Part, ReferenceError,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, SketchPlacement as KernelPlacement, State,
-    SweepFeature, ToolOperation as KernelOperation,
+    ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet,
+    ParameterGeometry, ParameterLocation, Part, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    SketchFeature, SketchPlacement as KernelPlacement, State, SweepFeature, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, FilletSet as WireFilletSet, RevolveExtent,
-    SketchPlacement, ToolOperation,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec,
+    FilletSet as WireFilletSet, ParameterGeometryView, ParameterView, RevolveExtent, SketchPlacement, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -462,6 +462,55 @@ pub fn feature_at(part: &Part, id: NameId, names: &NameTable) -> Result<usize, R
     let name = known(id, names)?;
     part.position(&name)
         .ok_or_else(|| Refusal::BadRequest(format!("{} is no feature of the part", name.to_text())))
+}
+
+/// The lengths and angles of the feature that `edit` inserts or replaces in `part` (the part with the edit applied and
+/// regenerated), with where they lie in the state before it ([`Feature::parameter_locations`]), for the reply to a
+/// preview. Empty for other edits, if the state before the feature is not computed (a feature before it fails), and
+/// if the references the locations need do not resolve: the status of the feature tells the user why then.
+///
+/// # Cost
+/// That of [`Feature::parameter_locations`]; finding a replaced feature is O(features).
+pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<ParameterView> {
+    let at = match edit {
+        // The marker moves behind an inserted feature.
+        FeatureEdit::Insert { .. } => part.rollback().checked_sub(1),
+        FeatureEdit::Replace { feature, .. } => feature_at(part, *feature, names).ok(),
+        FeatureEdit::Remove { .. }
+        | FeatureEdit::Move { .. }
+        | FeatureEdit::Suppress { .. }
+        | FeatureEdit::HideSketch { .. }
+        | FeatureEdit::SetRollback { .. } => None,
+    };
+    let locations = at
+        .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
+        .and_then(|(feature, input)| feature.parameter_locations(input).ok())
+        .unwrap_or_default();
+    locations.iter().map(parameter_view).collect()
+}
+
+/// The wire form of where a number of a feature's parameters lies.
+fn parameter_view(location: &ParameterLocation) -> ParameterView {
+    let parameter = match location.parameter {
+        KernelParameter::Extent => FeatureParameter::Extent,
+        KernelParameter::First => FeatureParameter::First,
+        KernelParameter::Second => FeatureParameter::Second,
+        KernelParameter::Radius(set) => FeatureParameter::Radius {
+            set: u32::try_from(set).expect("the sets of a fillet are numbered on the wire"),
+        },
+    };
+    let geometry = match location.geometry {
+        ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {
+            frame: frame_view(&frame),
+            rate,
+        },
+        ParameterGeometry::Angular { frame, radius, rate } => ParameterGeometryView::Angular {
+            frame: frame_view(&frame),
+            radius,
+            rate,
+        },
+    };
+    ParameterView { parameter, geometry }
 }
 
 /// The input of `features[at]` (the empty state for the first), the state its references are made in. Computed when

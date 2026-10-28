@@ -2,7 +2,7 @@
 // symmetric, or two sides), the direction, and what happens to the bodies (a new body, added to, removed from or
 // intersected with bodies of a scope). Cutting is an extrusion that removes; there is no feature of its own, so that
 // references to the extrusion's faces survive switching between adding and removing.
-import type { EndCondition, ExtrudeExtent, Revived } from '@purrametric/protocol';
+import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
@@ -11,6 +11,7 @@ import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
 import {
+  type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
   openPage,
@@ -143,6 +144,42 @@ function withEnd(extent: Extent, slot: EndSlot, end: End): Extent {
   const second = extent.type === 'twoSides' ? extent.second : end;
   return slot === 'first' ? { type: 'twoSides', first: end, second } : { type: 'twoSides', first, second: end };
 }
+
+/**
+ * The end a number of the kernel's names stands for: the one end of a one-sided extent (`extent`), or one of two
+ * sides; none for the total of a symmetric extent, which is no end, and for a radius.
+ */
+function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): EndSlot | null {
+  switch (parameter.type) {
+    case 'extent':
+      return extent.type === 'oneSide' ? 'end' : null;
+    case 'first':
+    case 'second':
+      return parameter.type;
+    case 'radius':
+      return null;
+  }
+}
+
+/** The lengths of an extrusion: of each blind end, or the total of a symmetric extent. */
+export const EXTRUDE_MEASURES: FeatureMeasures<ExtrudeSpec> = {
+  unit: 'length',
+  value({ extent }, parameter) {
+    if (parameter.type === 'extent' && extent.type === 'symmetric') {
+      return extent.length;
+    }
+    const slot = parameterSlot(extent, parameter);
+    const end = slot === null ? null : endAt(extent, slot);
+    return end?.type === 'blind' ? end.length : null;
+  },
+  withValue(spec, parameter, length) {
+    if (parameter.type === 'extent' && spec.extent.type === 'symmetric') {
+      return { ...spec, extent: { type: 'symmetric', length } };
+    }
+    const slot = parameterSlot(spec.extent, parameter);
+    return slot === null ? spec : { ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length }) };
+  },
+};
 
 const REGIONS: SelectionField<'extrude'> = regionsField();
 
@@ -344,6 +381,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   previewable: complete,
   complete,
   Page: ExtrudePage,
+  measures: EXTRUDE_MEASURES,
   commands: [
     command({
       id: 'extrude',

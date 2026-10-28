@@ -98,6 +98,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   previewable: complete,
   complete,
   Page: SweepPage,
+  measures: null,
   commands: [
     command({
       id: 'sweep',

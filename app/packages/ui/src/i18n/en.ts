@@ -282,6 +282,8 @@ export const en = {
 
   'unit.mm': 'mm',
   'unit.deg': '°',
+  'parameterMark.length': '{value} mm',
+  'parameterMark.angle': '{value}°',
 
   'hint.model': 'Pick faces, edges or regions; choose a command. Middle mouse button: rotate, right: pan, wheel: zoom.',
   'hint.feature': 'Pick objects for the active field of the page; OK applies the feature.',

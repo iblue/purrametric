@@ -1,14 +1,15 @@
 // What a feature consists of in the UI: its definition (icon, label, the parameters of a new one), the page of the
-// feature settings, the selection fields that take picks from the 3D view, when it can be previewed, its commands, how
-// it is placed on an object of the model and how an existing one opens. The frame knows no single feature, only the
-// registry.
-import type { BasePlane, NameId } from '@purrametric/protocol';
+// feature settings, the selection fields that take picks from the 3D view, the lengths and angles the 3D view shows as
+// marks to drag, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
+// one opens. The frame knows no single feature, only the registry.
+import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import type { App, AppState, Spec } from '@purrametric/store';
 import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
+import type { ExpressionUnit } from './expression';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import type { UiState } from '../ui-store';
@@ -61,6 +62,24 @@ export interface SpecField<S> {
   renamed(spec: S, rename: (name: NameId) => NameId): S;
 }
 
+/**
+ * The lengths or the angles of parameters of type `S` that the 3D view shows as marks to drag, by the names the kernel
+ * gives them when it tells where they lie (`FeatureParameter`, with the preview).
+ */
+export interface FeatureMeasures<S> {
+  /** Whether they are lengths or angles; every number of a kind is of one unit. */
+  readonly unit: ExpressionUnit;
+  /** The value of a number on the wire, or none if the parameters do not have it now (e.g. an end up to a vertex). */
+  value(spec: S, parameter: Revived<FeatureParameter>): number | null;
+  /**
+   * The parameters with a number set to `value`, on the wire.
+   *
+   * # Preconditions
+   * `value(spec, parameter)` is not none; `value` is greater than 0.
+   */
+  withValue(spec: S, parameter: Revived<FeatureParameter>, value: number): S;
+}
+
 /** A selection field of a page of features of kind `K`. */
 export type SelectionField<K extends FeatureKind> = SpecField<SpecOf<K>>;
 
@@ -92,6 +111,8 @@ export interface FeatureModule<K extends FeatureKind> {
    */
   complete(spec: SpecOf<K>): boolean;
   readonly Page: ComponentType<FeaturePageProps<K>>;
+  /** Its lengths or angles that the 3D view shows as marks to drag, or none if it has no such numbers. */
+  readonly measures: FeatureMeasures<SpecOf<K>> | null;
   /** Its commands: those that create a feature of the kind, and those that act on one (e.g. hide a sketch). */
   readonly commands: readonly Command[];
   /** The ids of its commands on the Features tab of the command toolbar, in order. */

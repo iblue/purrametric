@@ -6,6 +6,7 @@ import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { RequestError } from "./RequestError";
 import type { SketchView } from "./SketchView";
@@ -64,7 +65,21 @@ part: PartView,
 /**
  * The changes of the views.
  */
-views: Array<ModelView>, } | { "type": "sketch", 
+views: Array<ModelView>, } | { "type": "previewed", 
+/**
+ * The part with the change, as the feature tree shows it.
+ */
+part: PartView, 
+/**
+ * The changes of the views: the preview view, and for a change of an existing feature the base view.
+ */
+views: Array<ModelView>, 
+/**
+ * The lengths and angles of the changed or inserted feature with where they lie in the state before it, also
+ * if the feature fails; empty for other changes, for a feature without such numbers, and where the state
+ * before the feature is not computed or the references the locations need do not resolve.
+ */
+parameters: Array<ParameterView>, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

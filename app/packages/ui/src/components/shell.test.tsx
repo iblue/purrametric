@@ -224,6 +224,26 @@ describe('Shell', () => {
     expect(length.classList).toContain('invalid');
   });
 
+  it('steps a length on a feature page by the wheel over its field, a millimetre per notch', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const length = await screen.findByRole('textbox', { name: (name) => name.startsWith(t('extrude.length')) });
+    const lengthOfDraft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' &&
+        mode.draft.spec.type === 'extrude' &&
+        mode.draft.spec.extent.type === 'oneSide'
+        ? mode.draft.spec.extent.end
+        : null;
+    };
+    expect(fireEvent.wheel(length, { deltaY: -100 })).toBe(false);
+    expect(lengthOfDraft()).toEqual({ type: 'blind', length: 6 });
+    expect(length instanceof HTMLInputElement && length.value).toBe('6');
+    fireEvent.wheel(length, { deltaY: 100 });
+    fireEvent.wheel(length, { deltaY: 100 });
+    expect(lengthOfDraft()).toEqual({ type: 'blind', length: 4 });
+  });
+
   it('opens the page of a new revolution, which waits for its axis and takes its angle in degrees', async () => {
     const { app } = renderShell();
     await row(feature('Extrude', 1));
@@ -479,6 +499,44 @@ describe('Viewport', () => {
     await waitFor(() => expect(transport.requestsOf('endSketchPreview')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')).toEqual([]);
     expect(container.querySelector('.pm-title')?.textContent).not.toBe(t('command.offsetEntities'));
+  });
+
+  it('drags a length of the open page by the knob of its mark, and steps it by the wheel over the knob', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const lengthOfDraft = () => {
+      const { mode } = app.store.getState();
+      const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
+      return spec?.type === 'extrude' && spec.extent.type === 'oneSide' && spec.extent.end.type === 'blind'
+        ? spec.extent.end.length
+        : null;
+    };
+    await waitFor(() => {
+      const { mode } = app.store.getState();
+      expect(mode.kind === 'editFeature' && mode.draft.preview.status).toBe('shown');
+    });
+    // The knob of the length 5 along the x axis: at (5, 0) on the screen of the double.
+    const overlay = overlayOf(container);
+    viewer.hit = { kind: 'face', name: 13, point: [5, 0, 0] };
+    // A press on the knob drags it instead of picking the face behind it.
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 6, clientY: 1 });
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 13.4, clientY: 3 });
+    expect(lengthOfDraft()).toBe(12);
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 13.4, clientY: 3 });
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 30, clientY: 3 });
+    expect(lengthOfDraft()).toBe(12);
+    expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 12, clientY: 0 })).toBe(false);
+    expect(lengthOfDraft()).toBe(13);
+    // The knob moves away from the pointer with every step; the wheel stays with it while the pointer stands still.
+    for (let notch = 0; notch < 11; notch++) {
+      fireEvent.wheel(overlay, { deltaY: -100, clientX: 12, clientY: 0 });
+    }
+    expect(lengthOfDraft()).toBe(24);
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 12, clientY: 0 });
+    expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 12, clientY: 0 })).toBe(true);
+    expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 100, clientY: 100 })).toBe(true);
+    expect(lengthOfDraft()).toBe(24);
   });
 
   it('opens the context menu on a right click that does not move', async () => {

@@ -121,6 +121,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   previewable: () => false,
   complete: () => true,
   Page: SketchPage,
+  measures: null,
   commands: [
     command({
       id: 'sketch',

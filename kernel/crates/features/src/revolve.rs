@@ -4,17 +4,19 @@
 
 use std::f64::consts::TAU;
 
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, Plane};
 use pm_naming::{EntityKind, Reference, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, Transform};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Transform};
 use pm_operations::prelude::*;
 use pm_sketch::SketchProfile;
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{Tool, ToolOperation, cell_name, first_face, resolve_regions, sheet, sweep_failure};
+use crate::tool::{Tool, ToolOperation, cell_name, first_face, profile_center, resolve_regions, sheet, sweep_failure};
 
 /// How far a revolution turns, in rad.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +185,48 @@ impl RevolveFeature {
             tools.push(tool(ctx, profile, &place, plane, &axis, angle)?);
         }
         self.operation.apply(ctx, &targets, &tools)
+    }
+
+    /// Where the angles of the extent lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): each on the circle
+    /// that the middle of the profile ([`profile_center`]) runs on about the axis of step 3 of
+    /// [`RevolveFeature::regenerate`], so that the point at an angle lies on the plane where that side ends:
+    /// `OneSide` the angle as [`FeatureParameter::Extent`] about the axis; `TwoSides` the first angle about the axis
+    /// and the second about the reversed axis; `Symmetric` the total angle about the axis at half the rate, the end of
+    /// the side in the direction of the turn. None if the middle of the profile lies on the axis (within the linear
+    /// resolution): it does not move on a circle there.
+    ///
+    /// Each location is the circle of [`ParameterGeometry::angular`].
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a region or the axis; [`ParameterError::RegionsFromDifferentSketches`];
+    /// [`ParameterError::AxisNotStraight`]; [`FeatureError::Sketch`] if the entity of the axis gives no curve.
+    ///
+    /// # Cost
+    /// The resolution of the regions and the axis, and a box per segment of the outer loops of the regions.
+    pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
+        let axis = self.resolve_axis(ctx)?;
+        let frame = *ctx.input().sketch_at(sketch).sketch.frame();
+        let middle = profile_center(ctx.input(), &frame, &regions);
+        let (t, distance) = Curve::Line(axis).project(middle, f64::NEG_INFINITY, f64::INFINITY);
+        if distance <= LINEAR_RESOLUTION {
+            return Ok(Vec::new());
+        }
+        let center = axis.eval(t);
+        let about = |parameter, axis, rate| {
+            ParameterGeometry::angular(center, axis, middle - center, rate)
+                .map(|geometry| ParameterLocation { parameter, geometry })
+        };
+        let direction = axis.direction();
+        let locations = match self.extent {
+            RevolveExtent::OneSide(_) => vec![about(FeatureParameter::Extent, direction, 1.0)],
+            RevolveExtent::TwoSides { .. } => vec![
+                about(FeatureParameter::First, direction, 1.0),
+                about(FeatureParameter::Second, -direction, 1.0),
+            ],
+            RevolveExtent::Symmetric(_) => vec![about(FeatureParameter::Extent, direction, 0.5)],
+        };
+        Ok(locations.into_iter().flatten().collect())
     }
 
     /// The axis in space, along its line, reversed with `flip`.

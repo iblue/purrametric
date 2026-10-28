@@ -8,6 +8,7 @@ import { useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { CheckField, MeasureField, Section, SelectionBox } from './fields';
 import {
+  type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
   nameItems,
@@ -32,6 +33,16 @@ function setFieldId(index: number): string {
 function withSet(spec: FilletSpec, index: number, set: RoundSet): FilletSpec {
   return { ...spec, sets: spec.sets.map((existing, i) => (i === index ? set : existing)) };
 }
+
+/** The radii of a fillet, one per set. */
+export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
+  unit: 'length',
+  value: (spec, parameter) => (parameter.type === 'radius' ? (spec.sets[parameter.set]?.radius ?? null) : null),
+  withValue(spec, parameter, radius) {
+    const set = parameter.type === 'radius' ? spec.sets[parameter.set] : undefined;
+    return parameter.type === 'radius' && set ? withSet(spec, parameter.set, { ...set, radius }) : spec;
+  },
+};
 
 /** The selection field of the set at an index. */
 function setField(index: number): SelectionField<'fillet'> {
@@ -146,6 +157,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   previewable: complete,
   complete,
   Page: FilletPage,
+  measures: FILLET_MEASURES,
   commands: [
     command({
       id: 'fillet',

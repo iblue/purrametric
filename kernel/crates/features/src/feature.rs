@@ -1,14 +1,18 @@
 //! The features of a part: a closed enum of the kinds that exist.
 
+use std::cell::Cell;
+
 use pm_naming::{Name, Reference, Token};
 
 use crate::boolean_feature::BooleanFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
+use crate::parameter::ParameterLocation;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
+use crate::state::State;
 use crate::sweep_feature::SweepFeature;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
@@ -193,6 +197,30 @@ impl Feature {
             Feature::Sweep(f) => f.regenerate(ctx),
             Feature::Boolean(f) => f.regenerate(ctx),
             Feature::Fillet(f) => f.regenerate(ctx),
+        }
+    }
+
+    /// Where the lengths and angles of the parameters lie in `input`, the state before the feature, so that an
+    /// application can draw a mark for each and let the user drag it: the lengths of an extrusion
+    /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution
+    /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]); none
+    /// for the kinds without such a number. The references resolve as in [`Feature::regenerate`], through a context of
+    /// the feature on `input` whose state is never written; the feature's result does not count, so a feature that
+    /// fails (e.g. a radius too large) still tells where its numbers lie.
+    ///
+    /// # Errors
+    /// Those of resolving the references the locations need, as for [`Feature::regenerate`].
+    ///
+    /// # Cost
+    /// The resolution of those references and a few evaluations per number; the context clones `input` in O(1).
+    pub fn parameter_locations(&self, input: &State) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &operation);
+        match self {
+            Feature::Extrude(f) => f.parameter_locations(&mut ctx),
+            Feature::Revolve(f) => f.parameter_locations(&mut ctx),
+            Feature::Fillet(f) => f.parameter_locations(&mut ctx),
+            Feature::Sketch(_) | Feature::Sweep(_) | Feature::Boolean(_) => Ok(Vec::new()),
         }
     }
 }

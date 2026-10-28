@@ -102,7 +102,7 @@ describe('activeView', () => {
     preview: { status: 'none' },
   };
   const editing = (preview: PreviewState): Mode => ({ kind: 'editFeature', draft: { ...draft, preview } });
-  const shown: PreviewAnswer = { status: 'shown', feature: null };
+  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [] };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('shows the applied part in the model', () => {
@@ -126,7 +126,7 @@ describe('activeView', () => {
 });
 
 describe('shownAnswer', () => {
-  const shown: PreviewAnswer = { status: 'shown', feature: null };
+  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [] };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('is the current answer', () => {

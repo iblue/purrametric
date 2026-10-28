@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
-use crate::feature::{BasePlane, FeatureSpec};
+use crate::feature::{BasePlane, FeatureSpec, ParameterView};
 use crate::model::ModelView;
 use crate::name::{NameId, NameNode};
 use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView};
@@ -49,7 +49,7 @@ pub enum RequestBody {
         /// The change.
         edit: FeatureEdit,
     },
-    /// Regenerate the part with a change, without applying it.
+    /// Regenerate the part with a change, without applying it. The reply is [`ReplyBody::Previewed`].
     Preview {
         /// The change.
         edit: FeatureEdit,
@@ -290,6 +290,18 @@ pub enum ReplyBody {
         part: PartView,
         /// The changes of the views.
         views: Vec<ModelView>,
+    },
+    /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
+    /// changed or inserted feature lie.
+    Previewed {
+        /// The part with the change, as the feature tree shows it.
+        part: PartView,
+        /// The changes of the views: the preview view, and for a change of an existing feature the base view.
+        views: Vec<ModelView>,
+        /// The lengths and angles of the changed or inserted feature with where they lie in the state before it, also
+        /// if the feature fails; empty for other changes, for a feature without such numbers, and where the state
+        /// before the feature is not computed or the references the locations need do not resolve.
+        parameters: Vec<ParameterView>,
     },
     /// The open sketch changed.
     Sketch {
