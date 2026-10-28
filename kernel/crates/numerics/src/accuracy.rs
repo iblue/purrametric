@@ -98,6 +98,17 @@ pub fn same_parameter(a: f64, b: f64) -> bool {
     (a - b).abs() <= parameter_resolution_at(a.abs().max(b.abs()))
 }
 
+/// The key of a parameter whose order as an integer is that of [`f64::total_cmp`]: ordered maps of parameters (e.g.
+/// the cross sections a march has found, by their parameter) find the neighbours of a parameter by it. Its bits
+/// themselves order the negative numbers backwards and after the positive ones.
+///
+/// # Cost
+/// O(1).
+pub fn total_order_key(x: f64) -> i64 {
+    let bits = x.to_bits() as i64;
+    bits ^ ((((bits >> 63) as u64) >> 1) as i64)
+}
+
 /// True if two curves that leave a common point at the angle `angle` to each other, with curvatures (in the plane
 /// they lie in, signed alike) that differ by `curvature_difference`, leave along the same tangent within the tolerance
 /// `tol`. Two directions are equal in the tolerance model if they part by at most the tolerance over the length that
@@ -123,6 +134,30 @@ pub fn is_tangent_within(angle: f64, curvature_difference: f64, tol: f64) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_order_of_the_keys_is_the_total_order_of_the_numbers() {
+        let xs = [
+            f64::NEG_INFINITY,
+            -3.5,
+            -1e-300,
+            -0.0,
+            0.0,
+            1e-300,
+            2.0,
+            7.25,
+            f64::INFINITY,
+        ];
+        for x in xs {
+            for y in xs {
+                assert_eq!(
+                    total_order_key(x).cmp(&total_order_key(y)),
+                    x.total_cmp(&y),
+                    "{x} against {y}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn curves_are_tangent_within_the_angle_their_curvatures_leave_open() {

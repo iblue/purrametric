@@ -36,7 +36,7 @@ use std::sync::Arc;
 use pm_cache::ChainCache;
 use pm_numerics::{
     BitHash, Box2, Box3, InnerProductSpace, Newton, SolveError, Transform, Vec2, Vec3, VectorSpace, atan2, cos,
-    cos_sin_derivative, parameter_resolution_at, sin, solve_small, sqrt,
+    cos_sin_derivative, parameter_resolution_at, sin, solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -731,22 +731,18 @@ impl BlendSurface {
         join: Option<(Join<SectionPoint>, bool)>,
         closed: bool,
     ) -> Result<(Nurbs<SectionPoint>, f64), SolveError> {
-        let known: RefCell<BTreeMap<u64, Solution>> = RefCell::new(BTreeMap::new());
+        let known: RefCell<BTreeMap<i64, Solution>> = RefCell::new(BTreeMap::new());
         for s in marched {
-            known.borrow_mut().insert(s.u.to_bits(), *s);
+            known.borrow_mut().insert(total_order_key(s.u), *s);
         }
         let exact = |u: f64| -> Result<SectionPoint, SolveError> {
-            let cached = known.borrow().get(&u.to_bits()).copied();
+            let cached = known.borrow().get(&total_order_key(u)).copied();
             let solution = match cached {
                 Some(s) => s,
                 None => {
-                    let nearest = *known
-                        .borrow()
-                        .values()
-                        .min_by(|a, b| (a.u - u).abs().total_cmp(&(b.u - u).abs()))
-                        .expect("the march through the breaks starts with a solution");
+                    let nearest = nearest_solution(&known.borrow(), u);
                     let s = self.march(&nearest, u, 0)?;
-                    known.borrow_mut().insert(u.to_bits(), s);
+                    known.borrow_mut().insert(total_order_key(u), s);
                     s
                 }
             };
@@ -1198,6 +1194,37 @@ impl BlendSurface {
         }
         patch
     }
+}
+
+/// The solution of `known` (keyed by [`total_order_key`] of their parameter) nearest to u; of several equally near the
+/// one whose parameter has the smallest bits, the first a walk over all of them by the bits of their parameter meets.
+/// Found from the neighbours of u in the map and those beside them at the same distance, not by that walk.
+///
+/// Decision: a fit asks for an exact cross section at every sample, marched from the nearest one known; the walk over
+/// all known ones made the fit quadratic in its samples, a sixth of the time of a round on a revolved part.
+///
+/// # Preconditions
+/// `known` is not empty.
+fn nearest_solution(known: &BTreeMap<i64, Solution>, u: f64) -> Solution {
+    let key = total_order_key(u);
+    let distance = |s: &Solution| (s.u - u).abs();
+    let below = known.range(..key).next_back().map(|(_, s)| distance(s));
+    let above = known.range(key..).next().map(|(_, s)| distance(s));
+    let least = match (below, above) {
+        (Some(b), Some(a)) => b.min(a),
+        (Some(d), None) | (None, Some(d)) => d,
+        (None, None) => panic!("the march through the breaks starts with a solution"),
+    };
+    // Every solution at the least distance: on each side a run next to u, as the distance grows away from u.
+    let tied = known
+        .range(..key)
+        .rev()
+        .take_while(|(_, s)| distance(s) == least)
+        .chain(known.range(key..).take_while(|(_, s)| distance(s) == least));
+    *tied
+        .min_by_key(|(_, s)| s.u.to_bits())
+        .map(|(_, s)| s)
+        .expect("the nearest solution lies next to u")
 }
 
 /// The pieces of v between neighbouring boundaries `vs` of [`angle_spans`]; for a range of one value (a line of
@@ -1665,6 +1692,32 @@ mod tests {
                 < b.bounding_box(Box2::new(Vec2::new(0.5, -1.5), Vec2::new(1.5, 0.0)))
                     .diagonal()
         );
+    }
+
+    #[test]
+    fn the_nearest_known_solution_is_that_of_a_walk_over_all() {
+        let at = |u: f64| Solution {
+            u,
+            x: [0.0; 4],
+            rate: [0.0; 4],
+            ball: Vec3::ZERO,
+            ball_rate: Vec3::ZERO,
+            radius: 1.0,
+            radius_rate: 0.0,
+            contacts: [Vec3::ZERO; 2],
+            contact_rates: [Vec3::ZERO; 2],
+        };
+        // Negative and positive parameters, and places halfway between two, where both are equally near.
+        let us = [-4.0, -2.0, -1.0, -0.0, 0.5, 1.0, 3.0, 3.0 + 1e-12];
+        let known: BTreeMap<i64, Solution> = us.iter().map(|&u| (total_order_key(u), at(u))).collect();
+        let by_bits: BTreeMap<u64, Solution> = us.iter().map(|&u| (u.to_bits(), at(u))).collect();
+        for u in [-5.0, -3.0, -1.5, -0.5, -1e-9, 0.25, 0.75, 2.0, 3.0 + 5e-13, 3.5, 9.0] {
+            let walk = by_bits
+                .values()
+                .min_by(|a, b| (a.u - u).abs().total_cmp(&(b.u - u).abs()))
+                .expect("not empty");
+            assert_eq!(nearest_solution(&known, u).u.to_bits(), walk.u.to_bits(), "at {u}");
+        }
     }
 
     #[test]
