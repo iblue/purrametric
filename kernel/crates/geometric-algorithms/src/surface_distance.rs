@@ -13,7 +13,7 @@ use std::f64::consts::TAU;
 use pm_geometry::{
     AnalyticSurface, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, representative_in,
 };
-use pm_numerics::{Box2, Box3, Newton, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, BoxTree, Newton, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::curve_distance::distance_samples;
@@ -241,10 +241,22 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
 /// visits. Each is the same evaluation as before, so every distance has the same bits. Rejected: one array over the
 /// whole grid, which a single projection onto a blend surface (over a thousand by thirty start values) would allocate
 /// and fill in full.
+///
+/// Decision: the areas are ordered for each point by a walk over a tree of their boxes ([`BoxTree::nearest_first`]),
+/// which yields them in the order of a sort by (distance, index) and stops where the projection stops, instead of
+/// sorting all of them for every point: on a blend surface over a thousand areas, of which a projection visits a few.
+/// The areas the tree cannot hold (an empty box, outside the fit of a blend, or an unbounded one) are merged in at the
+/// place the sort gave them.
 struct General {
     starts: [Vec<f64>; 2],
     spans: [usize; 2],
     boxes: Vec<Box3>,
+    /// The boxes of the areas with a finite, non-empty box, in the order of their areas.
+    tree: BoxTree,
+    /// Per box of `tree` its area.
+    tree_areas: Vec<usize>,
+    /// The other areas, ascending.
+    loose: Vec<usize>,
     /// Per span area (u outer, v inner) the points at the start values it owns (see [`General::owned`]), u outer,
     /// each NaN until evaluated; the area unallocated until touched.
     points: Vec<OnceCell<Box<[Cell<Vec3>]>>>,
@@ -257,7 +269,7 @@ impl General {
     /// `uv` is finite.
     ///
     /// # Cost
-    /// The spans and a box per span area; four allocations.
+    /// The spans, a box per span area and the tree of the boxes; seven allocations.
     fn new(s: &Surface, uv: Box2) -> General {
         assert!(
             uv.is_finite(),
@@ -271,10 +283,15 @@ impl General {
             spans[0] * spans[1],
             "a surface has a box per span area of its spans"
         );
+        let (tree_areas, loose): (Vec<usize>, Vec<usize>) =
+            (0..boxes.len()).partition(|&k| !boxes[k].is_empty() && boxes[k].is_finite());
         General {
             starts: [distance_samples(&us), distance_samples(&vs)],
             spans,
             points: (0..boxes.len()).map(|_| OnceCell::new()).collect(),
+            tree: BoxTree::new(tree_areas.iter().map(|&k| boxes[k]).collect()),
+            tree_areas,
+            loose,
             boxes,
         }
     }
@@ -330,18 +347,32 @@ impl General {
                     _ => true,
                 })
         };
-        // The span areas by the distance of their boxes, nearest first.
-        let [spans_u, spans_v] = self.spans;
-        let boxes = &self.boxes;
-        let mut areas: Vec<(f64, usize, usize)> = Vec::with_capacity(spans_u * spans_v);
-        for a in 0..spans_u {
-            for b in 0..spans_v {
-                let bounds = &boxes[a * spans_v + b];
-                let reach = if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) };
-                areas.push((reach, a, b));
-            }
-        }
-        areas.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+        // The span areas by the distance of their boxes, nearest first, on equal distances by index.
+        let spans_v = self.spans[1];
+        let reach = |k: usize| {
+            let bounds = &self.boxes[k];
+            if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
+        };
+        let mut loose: Vec<(f64, usize)> = self.loose.iter().map(|&k| (reach(k), k)).collect();
+        loose.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut loose = loose.into_iter().peekable();
+        let mut near = self
+            .tree
+            .nearest_first(p)
+            .map(|i| {
+                let k = self.tree_areas[i];
+                (reach(k), k)
+            })
+            .peekable();
+        let areas = std::iter::from_fn(|| {
+            let take_loose = match (loose.peek(), near.peek()) {
+                (Some(x), Some(y)) => x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).is_lt(),
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            let (r, k) = if take_loose { loose.next() } else { near.next() }?;
+            Some((r, k / spans_v, k % spans_v))
+        });
         let mut best = None;
         let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
         for (reach, a, b) in areas {
