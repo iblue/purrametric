@@ -991,10 +991,11 @@ impl Builder<'_> {
     /// Decision for entities lying on each other where the region is bounded: the kernel's region names the piece
     /// they share by one of them (the entity of the smallest name, see the arrangement of the sketch), and a query
     /// of another of them names no face, as Onshape derives the edge of the shared piece from one entity only and
-    /// finds no edge derived from the other. Measured on the library: of the 28 parts such a query decides, 27
-    /// build right, the other wrong by an extrude elsewhere. Rejected: refusing these queries as unsupported, which
-    /// left all 28 unbuilt; and naming no face also for a query of the entity the region keeps, which builds none of
-    /// the 28 right.
+    /// finds no edge derived from the other. Measured on the library: of the 28 parts the classification traced to
+    /// such a query, 27 build right, the other wrong by an extrude elsewhere; of 480 parts that failed or differed
+    /// otherwise, 4 more build right and 1 wrong, where a line lies on two others, one of them a rectangle of no
+    /// height. Rejected: refusing these queries as unsupported, which left all these parts unbuilt; and naming no face
+    /// also for a query of the entity the region keeps, which builds none of the 28 right.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
