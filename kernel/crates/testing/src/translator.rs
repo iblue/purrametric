@@ -23,12 +23,11 @@
 //!   from both, the edges of a boolean faces of two extrudes). `COPY`, `MERGE`, `SPLIT` of a boolean: the edges it
 //!   derives from; `INTERSECT`: the edges between the faces it derives from.
 //!
-//! Decisions for the frame of a sketch: the kernel's rule for the frame of a sketch on a face is taken as Onshape's,
-//! and the coordinates of the program are used as they are. Measured on the frames the library stores with its
-//! sketches, the rules agree for 99.8 % of the sketches; the others lie on tilted planes, whose parts the comparison
-//! with the reference shows as wrong. Rejected: reading the stored frames, because the library stores them by the
-//! original names of the features, which the programs no longer carry, and matching sketches by coordinates is
-//! ambiguous for 8 % of them.
+//! Decisions for the frame of a sketch: the coordinates of the program are those of Onshape's frame, which the
+//! translation turns into the kernel's frame on the same plane ([`onshape_turn`]). Both frames have the projection
+//! of the world origin as their origin and the normal of the face; they differ in the x axis on tilted planes.
+//! Rejected: reading the stored frames, because the library stores them by the original names of the features, which
+//! the programs no longer carry, and matching sketches by coordinates is ambiguous for 8 % of them.
 //!
 //! A query of an object the program does not have (yet) names nothing, as Onshape evaluates it at its feature: an
 //! entity no sketch has, a sketch the program creates later, an intersection of entities that do not meet, a face of
@@ -54,6 +53,7 @@ use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
     FilletFeature, FilletSet, ParameterError, Part, SketchEntry, SketchFeature, SketchPlacement, State, ToolOperation,
 };
+use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2, bridges,
@@ -154,6 +154,8 @@ struct OpenSketch {
     id: String,
     /// Where it lies.
     placement: SketchPlacement,
+    /// From the coordinates of the program to those of the kernel's frame.
+    turn: PlaneTurn,
     /// The edits that create its points and entities.
     edits: Vec<SketchEdit>,
     /// Per point of the program (by its bits) the edit that creates it, so that entities that meet share a point.
@@ -211,13 +213,22 @@ impl Builder<'_> {
             .and_then(|m| m.get("sketchPlane"))
             .and_then(single)
             .ok_or_else(|| syntax("the plane of a sketch"))?;
-        let placement = match base_plane(plane) {
-            Some(base) => SketchPlacement::Base(base),
-            None => SketchPlacement::OnFace(self.face(plane)?),
+        let (placement, turn) = match base_plane(plane) {
+            Some(base) => (SketchPlacement::Base(base), PlaneTurn::NONE),
+            None => {
+                let face = self.face(plane)?;
+                // A face without a frame is no plane: the sketch fails as it regenerates.
+                let turn = match self.face_frame(&face) {
+                    Some(frame) => onshape_turn(&frame),
+                    None => PlaneTurn::NONE,
+                };
+                (SketchPlacement::OnFace(face), turn)
+            }
         };
         self.open = Some(OpenSketch {
             id: id.to_string(),
             placement,
+            turn,
             edits: Vec::new(),
             points: BTreeMap::new(),
             entities: Vec::new(),
@@ -1315,16 +1326,7 @@ impl Builder<'_> {
             .into_iter()
             .map(|n| reference(state, n))
             .collect::<Result<Vec<Reference>, TranslationError>>()?;
-        let frame = |r: &Reference| {
-            // A sketch that is never inserted, to ask the kernel for the frame on the face.
-            let probe = Sketch::new(
-                Name::numbered(None, Token::Sketch, FIRST_NUMBER),
-                BasePlane::Top.frame(false),
-            );
-            SketchFeature::new(probe.name().clone(), SketchPlacement::OnFace(r.clone()), false, probe)
-                .frame(state)
-                .ok()
-        };
+        let frame = |r: &Reference| self.face_frame(r);
         let first = frame(&references[0]);
         let alike = first.as_ref().is_some_and(|f| {
             references[1..].iter().all(|r| {
@@ -1342,6 +1344,27 @@ impl Builder<'_> {
             .into_iter()
             .next()
             .expect("face_names names at least one face"))
+    }
+
+    /// The kernel's frame of a sketch on the face `face` in the current state; empty if the face is no plane or the
+    /// reference does not resolve to one face.
+    ///
+    /// # Cost
+    /// The resolution of the reference and a box of the face.
+    fn face_frame(&self, face: &Reference) -> Option<Frame> {
+        // A sketch that is never inserted, to ask the kernel for the frame on the face.
+        let probe = Sketch::new(
+            Name::numbered(None, Token::Sketch, FIRST_NUMBER),
+            BasePlane::Top.frame(false),
+        );
+        SketchFeature::new(
+            probe.name().clone(),
+            SketchPlacement::OnFace(face.clone()),
+            false,
+            probe,
+        )
+        .frame(self.state())
+        .ok()
     }
 
     /// The names of the faces in the current state that a query of a face names, at least one, sorted, for a sketch
@@ -1617,7 +1640,7 @@ impl OpenSketch {
             None => {
                 let edit = self.edits.len();
                 self.edits.push(SketchEdit::AddPoint {
-                    position: Vec3::new(p.0, p.1, 0.0),
+                    position: self.turn.apply(p),
                 });
                 self.points.insert(key, edit);
                 edit
@@ -1658,9 +1681,80 @@ impl OpenSketch {
     fn mid_point(&mut self, p: (f64, f64)) -> SketchRef {
         let edit = self.edits.len();
         self.edits.push(SketchEdit::AddPoint {
-            position: Vec3::new(p.0, p.1, 0.0),
+            position: self.turn.apply(p),
         });
         SketchRef::Created { edit, index: 0 }
+    }
+}
+
+/// A turn about the normal of a sketch plane, from the coordinates of Onshape's frame to those of the kernel's.
+///
+/// Invariant: cos² + sin² = 1 within the rounding of a unit vector. Established by [`onshape_turn`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlaneTurn {
+    /// The cosine of the angle from the kernel's x axis to Onshape's.
+    cos: f64,
+    /// Its sine, towards the kernel's y axis.
+    sin: f64,
+}
+
+impl PlaneTurn {
+    /// No turn: the frames agree, as on the base planes.
+    const NONE: PlaneTurn = PlaneTurn { cos: 1.0, sin: 0.0 };
+
+    /// The point (u, v) of Onshape's frame in the kernel's frame, on the plane (z = 0).
+    fn apply(self, (u, v): (f64, f64)) -> Vec3 {
+        if self == PlaneTurn::NONE {
+            return Vec3::new(u, v, 0.0);
+        }
+        Vec3::new(self.cos * u - self.sin * v, self.sin * u + self.cos * v, 0.0)
+    }
+}
+
+/// The turn from Onshape's frame of a sketch on a face to the kernel's frame `frame` on the same plane.
+///
+/// Onshape's frame, reconstructed from the frames the library stores with its sketches: the base plane whose normal
+/// lies nearest to the normal of the face (Top, Front or Right, either way) gives its x axis of a sketch on it with
+/// that orientation, and the projection of that axis onto the plane is the x axis. Where the normal lies equally near
+/// to two base planes, within the angular resolution, Front goes before Right and Right before Top. The origin is the
+/// projection of the world origin, as the kernel's. On a plane parallel to a base plane the frames agree, and on one
+/// parallel to Z as well.
+///
+/// Decision, measured on the library: of the 2768 sketches on tilted planes among 40,000 parts, the rule gives the
+/// stored x axis of 2689 and the kernel's rule (the horizontal direction Z × n) of 1974; the others lie at the same
+/// angle to two base planes, where Onshape follows the last bits of its normal, which the program does not carry and
+/// the kernel's normal does not reproduce. For exactly equal components Onshape takes the base planes in the order of
+/// the rule, as the kernel's rule does. On 300 parts with sketches at such angles the order builds the 19 parts right
+/// that the kernel's rule builds right, the strict comparison of the kernel's components 11; on 300 parts with other
+/// tilted sketches the rule builds 17 right and none wrong, the kernel's rule 14 right and 3 wrong. Rejected: the
+/// kernel's rule for Onshape's, which built 6 parts of the library wrong; refusing the ties as unsupported, which
+/// left those 19 parts unbuilt; and changing the kernel's rule, whose frame depends only on the plane as Onshape's
+/// does and serves the kernel's own sketches.
+fn onshape_turn(frame: &Frame) -> PlaneTurn {
+    let normal = frame.z();
+    let planes: Vec<(f64, BasePlane)> = [BasePlane::Front, BasePlane::Right, BasePlane::Top]
+        .into_iter()
+        .map(|plane| (normal.dot(plane.normal()).abs(), plane))
+        .collect();
+    let nearest = planes.iter().map(|p| p.0).fold(0.0, f64::max);
+    let plane = planes
+        .iter()
+        .find(|p| nearest - p.0 <= ANGULAR_RESOLUTION)
+        .expect("one is nearest")
+        .1;
+    let x = Frame::new(
+        frame.origin(),
+        normal,
+        plane.frame(normal.dot(plane.normal()) < 0.0).x(),
+    )
+    .expect("the x axis of the nearest base plane is not parallel to the normal")
+    .x();
+    if x.dist(frame.x()) <= ANGULAR_RESOLUTION {
+        return PlaneTurn::NONE;
+    }
+    PlaneTurn {
+        cos: x.dot(frame.x()),
+        sin: x.dot(frame.y()),
     }
 }
 
@@ -2538,6 +2632,77 @@ mod tests {
         }
         let unknown = on("CAP_FACE", ", \"isStart\" : true").replace("\"E0\")])]", "\"E9\")])]");
         assert!(matches!(translate(&unknown).err(), Some(TranslationError::Query(_))));
+    }
+
+    /// The kernel's frame of a sketch on the plane with the normal `normal`: its x axis the horizontal Z × n.
+    fn kernel_frame(normal: Vec3) -> Frame {
+        Frame::new(Vec3::ZERO, normal, Vec3::Z.cross(normal)).expect("a plane not parallel to Top")
+    }
+
+    #[test]
+    fn onshape_turns_the_frame_on_a_plane_nearer_to_top_than_to_the_others() {
+        // Nearer to Top: Onshape's x axis is the projection of X, (2, 0, −1) / √5, which is −y of the kernel's frame
+        // with x = Y.
+        let tilted = kernel_frame(Vec3::new(1.0, 0.0, 2.0).normalized().expect("not zero"));
+        let turn = onshape_turn(&tilted);
+        assert!((turn.cos).abs() < 1e-12 && (turn.sin + 1.0).abs() < 1e-12, "{turn:?}");
+        let onshape_x = Vec3::new(2.0, 0.0, -1.0).normalized().expect("not zero");
+        let mapped = turn.apply((1.0, 0.0));
+        let world = tilted.x() * mapped.x + tilted.y() * mapped.y;
+        assert!(world.dist(onshape_x) < 1e-12, "{world:?}");
+        // Parallel to Z, or nearer to Front or Right: the frames agree.
+        for normal in [
+            Vec3::new(0.6, 0.8, 0.0),
+            Vec3::new(2.0, 0.0, 1.0),
+            Vec3::new(0.0, -2.0, 1.0),
+        ] {
+            let frame = kernel_frame(normal.normalized().expect("not zero"));
+            assert_eq!(onshape_turn(&frame), PlaneTurn::NONE, "{normal:?}");
+        }
+        // At the same angle to Right and Top, Right goes first: the frames agree as well.
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(onshape_turn(&kernel_frame(Vec3::new(half, 0.0, half))), PlaneTurn::NONE);
+        assert_eq!(PlaneTurn::NONE.apply((3.0, 4.0)), Vec3::new(3.0, 4.0, 0.0));
+    }
+
+    #[test]
+    fn a_sketch_on_a_face_nearer_to_top_takes_onshapes_frame() {
+        // The triangle (0, 0), (20, 0), (0, 10) on Front extruded by 5 along −Y; on the side of its hypotenuse E1,
+        // with the outer normal (1, 0, 2) / √5, the disc of radius 1 about (5, −2.5) in Onshape's frame: the origin
+        // (4, 0, 8), x = (2, 0, −1) / √5 and y = Y. Extruded by 1 along the normal, its centroid lies half of that
+        // above the centre (4 + √20, −2.5, 8 − √5).
+        let program = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Front.planeOp\"), FACE)])}});\n{}skSolve(sketch);\n{}\n\
+             var sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+             \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", \
+             EDGE, \"E1\")])]}})])}});\n\
+             skCircle(sketch, \"E3\", {{\"center\": v(5, -2.5) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);\n{}",
+            lines(&[
+                ("E0", (0.0, 0.0), (20.0, 0.0)),
+                ("E1", (20.0, 0.0), (0.0, 10.0)),
+                ("E2", (0.0, 10.0), (0.0, 0.0)),
+            ]),
+            extrude("F1", ALL_REGIONS, 5.0),
+            extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 1.0)
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[std::f64::consts::PI, 500.0]);
+        let state = translation.part.current();
+        let disc = state
+            .bodies()
+            .iter()
+            .map(|&b| figures(state.world().body(b)).expect("measurable"))
+            .find(|f| f.volume < 500.0)
+            .expect("the disc");
+        let normal = Vec3::new(1.0, 0.0, 2.0) * (1.0 / sqrt(5.0));
+        let expected = Vec3::new(4.0 + sqrt(20.0), -2.5, 8.0 - sqrt(5.0)) + normal * 0.5;
+        assert!(Vec3::from(disc.centroid).dist(expected) < 1e-6, "{:?}", disc.centroid);
     }
 
     /// A fillet `F2` of the extrude `F1` from the sketch `F0` with radius `radius` on the queries `queries`, with
