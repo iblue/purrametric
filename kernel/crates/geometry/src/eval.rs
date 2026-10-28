@@ -93,6 +93,20 @@ pub trait SurfaceEval {
         self.bounding_box(region).extent_along(d)
     }
 
+    /// [`SurfaceEval::extent_along`] for each of `ds`, in their order, the same values: a type whose extents come from
+    /// its hull builds the hull once for all directions. For the separating directions of the subdivision of an
+    /// intersection, which tries six of them per pair of pieces.
+    ///
+    /// # Preconditions
+    /// `region` is not empty.
+    ///
+    /// # Cost
+    /// As [`SurfaceEval::extent_along`] per direction; for a type with a hull that of one, plus a scalar product per
+    /// point of the hull and direction.
+    fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
+        ds.iter().map(|&d| self.extent_along(region, d)).collect()
+    }
+
     /// The boundaries of the spans in u and in v that meet `region`, ascending, with the edges of `region`.
     ///
     /// # Preconditions

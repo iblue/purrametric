@@ -513,7 +513,7 @@ impl<'s> Search<'s> {
     /// than the tolerance (see the module): no point of the one lies within the tolerance of the other.
     ///
     /// # Cost
-    /// Up to six directions, per direction the extent of both pieces ([`SurfaceEval::extent_along`]).
+    /// Up to six directions, the extents of both pieces along all of them ([`SurfaceEval::extents_along`]).
     fn parted(&self, p: &Pieces) -> bool {
         let mut directions = Vec::with_capacity(6);
         for (surface, piece) in [(self.a, p.a), (self.b, p.b)] {
@@ -528,11 +528,14 @@ impl<'s> Search<'s> {
                     .filter_map(Vec3::normalized),
             );
         }
-        directions.into_iter().any(|d| {
-            let (a0, a1) = self.a.extent_along(p.a, d);
-            let (b0, b1) = self.b.extent_along(p.b, d);
-            a0 > b1 + self.tol || b0 > a1 + self.tol
-        })
+        let (along_a, along_b) = (
+            self.a.extents_along(p.a, &directions),
+            self.b.extents_along(p.b, &directions),
+        );
+        along_a
+            .into_iter()
+            .zip(along_b)
+            .any(|((a0, a1), (b0, b1))| a0 > b1 + self.tol || b0 > a1 + self.tol)
     }
 
     /// The parameter range of the surface of `side`.

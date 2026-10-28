@@ -102,6 +102,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.extent_along(region, d))
     }
 
+    fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
+        each!(self, s => s.extents_along(region, ds))
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         each!(self, s => s.spans(region))
     }

@@ -92,6 +92,17 @@ pub(crate) fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
         );
         (d, lo - SLACK, hi + SLACK)
     });
+    let directions = extents.map(|(d, _, _)| d);
+    for (&d, (lo, hi)) in directions.iter().zip(s.extents_along(region, &directions)) {
+        assert_eq!(
+            (lo.to_bits(), hi.to_bits()),
+            (
+                s.extent_along(region, d).0.to_bits(),
+                s.extent_along(region, d).1.to_bits()
+            ),
+            "the extents along several directions are those along each"
+        );
+    }
     for u in samples(region.min.x, region.max.x) {
         for v in samples(region.min.y, region.max.y) {
             let p = s.eval(u, v);

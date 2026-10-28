@@ -1291,15 +1291,23 @@ impl SurfaceEval for BlendSurface {
 
     /// The range of the control points of the patches over `region` along d.
     fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        self.extents_along(region, &[d])[0]
+    }
+
+    /// The ranges of the control points of the patches over `region` along each of `ds`, from one pass over the
+    /// patches.
+    fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
+        let mut out = vec![(f64::INFINITY, f64::NEG_INFINITY); ds.len()];
         self.patches(region, |p| {
             for q in p.hull() {
-                let x = q.dot(d);
-                lo = lo.min(x);
-                hi = hi.max(x);
+                for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
+                    let x = q.dot(d);
+                    *lo = lo.min(x);
+                    *hi = hi.max(x);
+                }
             }
         });
-        (lo, hi)
+        out
     }
 
     /// The boxes of the patches over the span areas of [`SurfaceEval::spans`], the control points of each span of

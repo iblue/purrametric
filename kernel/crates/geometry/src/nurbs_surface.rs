@@ -989,8 +989,13 @@ impl SurfaceEval for NurbsSurface {
     /// The range of the hulls of the pieces over `region` along d, grown like the bounding box; unbounded where a ray
     /// reaches to infinity.
     fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        self.extents_along(region, &[d])[0]
+    }
+
+    /// The ranges of the hulls of the pieces over `region` along each of `ds`, from one pass over the pieces.
+    fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
         let [au, av] = self.axes();
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut out = vec![(f64::INFINITY, f64::NEG_INFINITY); ds.len()];
         let mut unbounded = false;
         au.pieces(region.min.x, region.max.x, |pu| {
             av.pieces(region.min.y, region.max.y, |pv| {
@@ -999,16 +1004,23 @@ impl SurfaceEval for NurbsSurface {
                     return;
                 }
                 for q in self.patch(&pu, &pv).hull() {
-                    lo = lo.min(q.dot(d));
-                    hi = hi.max(q.dot(d));
+                    for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
+                        *lo = lo.min(q.dot(d));
+                        *hi = hi.max(q.dot(d));
+                    }
                 }
             });
         });
         if unbounded {
-            return (f64::NEG_INFINITY, f64::INFINITY);
+            return vec![(f64::NEG_INFINITY, f64::INFINITY); ds.len()];
         }
-        let grow = LINEAR_RESOLUTION * d.length();
-        (lo - grow, hi + grow)
+        ds.iter()
+            .zip(out)
+            .map(|(&d, (lo, hi))| {
+                let grow = LINEAR_RESOLUTION * d.length();
+                (lo - grow, hi + grow)
+            })
+            .collect()
     }
 
     /// The cones of the coefficients of the numerator of the normal of every piece, merged in their order; a ray to
