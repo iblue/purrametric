@@ -1,0 +1,21 @@
+description = "Bug report 2026-10-28-125043: a block 70.150 × 60.907 × 43 on Top with a pocket of radius 18.475 and depth 28 from its top whose centre (−65.817, 54.780) lies 8.037 and 9.616 inside two sides, so that the pocket opens through both and takes the corner; the edge at the bottom of the pocket rounded with radius 6 (concave), then the two top edges the pocket cut short and the rim of the pocket rounded together with radius 19 (convex, mitred where the rim meets the sides). The fillets failed before the blend in general, with an intersection of the rounds."
+
+# Checked by hand by nested adaptive Gauss-Kronrod quadrature over the plan, with the kinks as breakpoints: the block
+# 183723.241162 less the pocket inside it 18431.365635 (its area in the block times 28), plus the concave round at the
+# bottom, the spandrel 6 − √(12 s − s²) at the distance s from the wall over the floor inside the block (351.589274),
+# less the convex rounds: over the top outside the pocket the depth r − √(2 r s − s²) at the least distance s from the
+# two sides and the rim, where the mitred rounds remove the most (8892.799347). The volume 156750.665454 agrees with the
+# kernel's to 4·10⁻⁶; with the tolerance of the quadrature a hundred times smaller it does not change. A sweep of the
+# radius from 1 to 22 agrees as well, within 5·10⁻⁶. Twelve faces: the six of the block, the wall and the floor of the
+# pocket and the four rounds.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 28
+vertices = 18
+genus = 0
+volume = 156750.66545060868
+area = 18347.819118514824
+centroid = [-35.670059630835496, 31.432903180274497, 19.63835108705453]
