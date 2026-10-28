@@ -258,18 +258,23 @@ pub trait GeometricAlgorithmsCurve {
     /// a cylinder, and a curve against a cylinder or an extrusion when it lies in a plane perpendicular to their
     /// direction or is a line along it; otherwise the general way by the signed distance at start values. Points
     /// whose foot lies outside `uv` are dropped; sections are not clipped to `uv` (their curve in the parameter plane
-    /// is exact over the whole section, and the caller trims them).
+    /// holds over the whole section, and the caller trims them). A section without a closed form has its curve in the
+    /// parameter plane fitted ([`GeometricAlgorithmsCurve::pcurve_on`]), with the deviation of the fit in its
+    /// deviation; a section of the general way is the whole range.
     ///
     /// # Preconditions
     /// t0 ≤ t1, finite; `uv` is not empty, and bounded in u for an extrusion whose profile is not periodic; `tol` > 0.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers);
-    /// [`IntersectionError::Unsupported`] for a section whose curve in the parameter plane would have to be fitted.
+    /// [`IntersectionError::NotConverged`] also if the fit of a section does not reach its accuracy;
+    /// [`IntersectionError::Unsupported`] for a section without a closed form on an extrusion, which has no inverse
+    /// to fit on.
     ///
     /// # Cost
     /// O(1) for the closed forms (a curve × curve intersection for the cross sections); otherwise
-    /// O(spans · [`DISTANCE_SAMPLES`]) projections onto the surface and a root search per point.
+    /// O(spans · [`DISTANCE_SAMPLES`]) projections onto the surface and a root search per point, and the fit of a
+    /// section.
     fn intersect_surface(
         &self,
         surface: &Surface,

@@ -18,7 +18,7 @@ use pm_geometry::{
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
 
 use crate::surface_distance;
-use crate::{IntersectionError, PROJECTION_TARGET};
+use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 
 /// The largest change of a coordinate between two neighbouring samples of the table that unrolls a curve into the
 /// parameter plane of a surface: an eighth of the period of an angle, well below half of it, so that the
@@ -532,6 +532,62 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
     pa + (pb - pa) * ((t - a) / (b - a))
 }
 
+/// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic or a NURBS surface,
+/// which has an inverse; a procedural surface (an extrusion) has none.
+pub(crate) fn has_inverse(surface: &Surface) -> bool {
+    match surface {
+        Surface::Plane(_)
+        | Surface::Cylinder(_)
+        | Surface::Cone(_)
+        | Surface::Sphere(_)
+        | Surface::Torus(_)
+        | Surface::Nurbs(_) => true,
+        Surface::Extrusion(_) => false,
+    }
+}
+
+/// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole analytic or
+/// NURBS `surface`, unbounded by any range of a face: each point against its foot as [`pcurve_on`] finds it, sought
+/// from the foot of the point before ([`inverse_at`]), the first from `start`. Stops at the first point farther than
+/// `limit`.
+///
+/// # Preconditions
+/// [`has_inverse`] holds for the surface; `ts` is not empty; `start` lies near the foot of the first point (e.g. its
+/// foot over the range of a face).
+///
+/// # Cost
+/// One inverse per parameter up to the first beyond `limit` (on a NURBS surface a Newton solve); no allocation.
+pub(crate) fn distance_along(
+    curve: &Curve,
+    surface: &Surface,
+    ts: &[f64],
+    (t0, t1): (f64, f64),
+    limit: f64,
+    start: Vec2,
+) -> DistanceCheck {
+    assert!(
+        has_inverse(surface),
+        "the distance along a curve is measured on an analytic or a NURBS surface, got {surface}"
+    );
+    assert!(
+        !ts.is_empty(),
+        "the distance along a curve is measured at some parameter"
+    );
+    let mut near = start;
+    let mut largest: f64 = 0.0;
+    for &t in ts {
+        let uv = inverse_at(curve, surface, t, t0, t1, Some(near));
+        let p = curve.eval(t);
+        let d = p.dist(surface.eval(uv.x, uv.y));
+        if d > limit {
+            return DistanceCheck::Exceeds(p, d);
+        }
+        largest = largest.max(d);
+        near = uv;
+    }
+    DistanceCheck::Within(largest)
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::uv_box_on`].
 pub(crate) fn uv_box_on(
     curve: &Curve,
@@ -873,11 +929,10 @@ mod tests {
         follows(&ellipse, &cylinder, &open, 0.5, 2.0);
     }
 
-    #[test]
-    fn an_ellipse_on_a_nurbs_cylinder_is_fitted_as_on_the_analytic_one() {
-        // The general case (the feet on a NURBS surface) against the special one (the inverse of the cylinder): the
-        // quarter of the cylinder of radius 2 about z between the x and the y axis, z from −3 to 0, as a rational
-        // quadratic NURBS surface, and the arc of the ellipse of the plane y + z = 0 on it.
+    /// The quarter of the cylinder of radius 2 about z between the x and the y axis, z from −3 to 0, as a rational
+    /// quadratic NURBS surface; the cylinder itself; and the ellipse of the plane y + z = 0 on both, whose arc over
+    /// [0.2, 1.3] lies on the quarter.
+    fn quarter_cylinder() -> (Surface, Surface, Curve) {
         let clamped = |degree: usize| {
             let mut knots = vec![0.0; degree + 1];
             knots.extend(std::iter::repeat_n(1.0, degree + 1));
@@ -896,7 +951,6 @@ mod tests {
             }
         }
         let nurbs = pm_geometry::NurbsSurface::new(clamped(2), clamped(1), points, weights).expect("a regular surface");
-        let nurbs = Surface::Nurbs(Arc::new(nurbs));
         let cylinder = Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
             2.0,
@@ -904,6 +958,45 @@ mod tests {
         let major = Vec3::new(0.0, 1.0, -1.0).normalized().expect("not zero");
         let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
+        (Surface::Nurbs(Arc::new(nurbs)), cylinder, ellipse)
+    }
+
+    #[test]
+    fn only_an_extrusion_has_no_inverse_to_fit_on() {
+        let (nurbs, cylinder, ellipse) = quarter_cylinder();
+        assert!(has_inverse(&nurbs) && has_inverse(&cylinder));
+        assert!(has_inverse(&Surface::Plane(Plane::new(frame()))));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse, Vec3::Z)));
+        assert!(!has_inverse(&extrusion));
+    }
+
+    #[test]
+    fn the_distance_along_a_curve_is_measured_on_the_whole_surface() {
+        // The arc of the ellipse lies on the cylinder and on its quarter as a NURBS surface, from a start beside the
+        // first foot; moved off by 0.1 across the axis, it lies beyond at its first point already.
+        let (nurbs, cylinder, ellipse) = quarter_cylinder();
+        let ts: Vec<f64> = (0..=10).map(|k| 0.2 + 1.1 * k as f64 / 10.0).collect();
+        let first = ellipse.eval(ts[0]);
+        for surface in [&cylinder, &nurbs] {
+            let foot = match surface {
+                Surface::Nurbs(n) => surface_distance::project(surface, first, n.knot_range()).0,
+                _ => surface.uv_of(first, Vec2::ZERO).expect("analytic"),
+            };
+            let check = distance_along(&ellipse, surface, &ts, (0.2, 1.3), 1e-9, foot + Vec2::new(0.01, 0.01));
+            assert!(matches!(check, DistanceCheck::Within(d) if d < 1e-9), "{check:?}");
+            let moved = ellipse.transformed(&Transform::from_translation(Vec3::new(0.1, 0.0, 0.0)));
+            let check = distance_along(&moved, surface, &ts, (0.2, 1.3), 1e-3, foot);
+            assert!(
+                matches!(check, DistanceCheck::Exceeds(p, d) if p == moved.eval(ts[0]) && d > 1e-3),
+                "{check:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ellipse_on_a_nurbs_cylinder_is_fitted_as_on_the_analytic_one() {
+        // The general case (the feet on a NURBS surface) against the special one (the inverse of the cylinder).
+        let (nurbs, cylinder, ellipse) = quarter_cylinder();
         let (t0, t1) = (0.2, 1.3);
         let (general, error) = ellipse.pcurve_on(&nurbs, t0, t1, false).expect("a smooth curve");
         assert!(error <= FIT_ACCURACY, "{error}");

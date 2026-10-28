@@ -26,7 +26,7 @@ pub enum IntersectionError {
     /// gives.
     Tangential(Vec3),
     /// The intersection near `near` needs what the kernel does not have yet: a curve in the parameter plane fitted
-    /// to a curve on a surface, or branches of an intersection of surfaces that cross. A failure the caller reports
+    /// to a curve on a procedural surface (an extrusion), or branches of an intersection of surfaces that cross. A failure the caller reports
     /// like any other, so that a model with such a pair fails visibly instead of silently.
     Unsupported(Vec3),
 }

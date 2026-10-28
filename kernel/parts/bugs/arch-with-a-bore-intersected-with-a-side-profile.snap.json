@@ -1,5 +1,5 @@
 {
-  "test": "bugs/rounded-plate-intersected-with-a-profile-across-it",
+  "test": "bugs/arch-with-a-bore-intersected-with-a-side-profile",
   "outcome": {
     "type": "built"
   },
@@ -89,15 +89,15 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 37730,
+        "CurveEvaluations": 38246,
         "LeafCopies": 31,
         "NewtonSolves": 5481,
         "NewtonSteps": 5462,
         "NotConverged": 63,
-        "Projections": 17354,
+        "Projections": 18581,
         "QuadratureIntervals": 119,
-        "RootSteps": 7238,
-        "SurfaceEvaluations": 58044
+        "RootSteps": 8164,
+        "SurfaceEvaluations": 59156
       }
     }
   ]
