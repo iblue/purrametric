@@ -1,7 +1,6 @@
 //! Tests of the tessellation on planes, cylinders, spheres and tori built by hand, of the incremental update, the boxes,
 //! the polylines and the full check.
 
-use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
@@ -296,10 +295,11 @@ fn notched_mantle(world: &mut World) -> FaceId {
 }
 
 #[test]
-fn a_notched_cylinder_mantle_needs_no_point_inside() {
-    // Around the axis the chord needs a point every few millimetres, along it none: the lanes sample the rims finely
-    // enough, so long triangles between them meet the quality. Triangulated in the bare parameter plane, where a unit
-    // of the angle is 50 mm long, the notch started a refinement that ended at a grid of 262 144 points.
+fn a_notched_cylinder_mantle_meshes_with_points_as_the_chord_needs_them() {
+    // Around the axis the chord needs a point every h = √(8·chord·r) = 2 mm, and the triangles are as long along it.
+    // Triangulated in the bare parameter plane, where a unit of the angle is 50 mm long, the notch started a
+    // refinement that ended at a grid of 262 144 points; equilateral triangles of side h need a point per two of
+    // them, so one point per such triangle bounds the mesh with room for the grading at the rims.
     let mut world = World::new();
     let face = notched_mantle(&mut world);
     name_all(&mut world);
@@ -308,10 +308,16 @@ fn a_notched_cylinder_mantle_needs_no_point_inside() {
     let radial = |p: Vec3| (pm_numerics::sqrt(p.x * p.x + p.y * p.y) - 50.0).abs();
     assert!(mesh.points.iter().all(|&p| radial(p) < 1e-9));
     assert!(worst_centre(&mesh, radial) <= quality().chord());
-    let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
     assert_eq!(mesh.edges.len(), 5);
-    assert_eq!(mesh.points.len(), boundary.len(), "every point lies on the boundary");
     assert!(mesh.complete);
+    let h = pm_numerics::sqrt(8.0 * quality().chord() * 50.0);
+    let area = TAU * 50.0 * 50.0 - 0.9 * 50.0 * 20.0;
+    let triangle = h * h * pm_numerics::sqrt(3.0) / 4.0;
+    assert!(
+        (mesh.points.len() as f64) < area / triangle,
+        "{} points",
+        mesh.points.len()
+    );
 }
 
 #[test]
@@ -1694,4 +1700,63 @@ fn an_apple_meshes_completely_inside_its_domain() {
         volume <= exact && volume >= (1.0 - short) * exact,
         "{volume} against {exact}"
     );
+}
+
+#[test]
+fn the_two_copies_of_the_seam_get_the_same_points() {
+    // A mantle of radius 2 and height 3: the refinement splits the seam where triangles crowd it, on both copies.
+    let mut world = World::new();
+    let face = mantle(&mut world, 1.0);
+    name_all(&mut world);
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    assert!(mesh.complete);
+    let lowest = mesh.uvs.iter().fold(f64::INFINITY, |m, uv| m.min(uv.x));
+    let heights = |u: f64| {
+        let mut vs: Vec<f64> = mesh
+            .uvs
+            .iter()
+            .filter(|uv| pm_numerics::same_parameter(uv.x, u))
+            .map(|uv| uv.y)
+            .collect();
+        vs.sort_by(f64::total_cmp);
+        vs
+    };
+    let (start, end) = (heights(lowest), heights(lowest + TAU));
+    assert!(start.len() > 2, "the seam is split, got {start:?}");
+    assert_eq!(start.len(), end.len());
+    assert!(
+        start.iter().zip(&end).all(|(a, b)| (a - b).abs() < 1e-12),
+        "{start:?} against {end:?}"
+    );
+}
+
+#[test]
+fn a_sphere_is_not_crowded_at_its_poles() {
+    // A sphere has the same curvature everywhere, and a mesh of it the same density, at the poles too.
+    let radius = 50.0;
+    let mut world = World::new();
+    let shell = sheet(&mut world, 3);
+    let ball = world.add_face(
+        shell,
+        Surface::Sphere(Sphere::new(frame(0.0), radius)),
+        Facing::Outward,
+        name(12),
+        None,
+        vec![],
+    );
+    name_all(&mut world);
+    let q = MeshQuality::new(0.05, 0.2);
+    let mesh = Tessellation::new(&world, q).face(ball).expect("a mesh").clone();
+    assert!(mesh.complete);
+    let h = pm_numerics::sqrt(8.0 * q.chord() * radius);
+    let near = |p: &Vec3| p.z > 0.0 && pm_numerics::sqrt(p.x * p.x + p.y * p.y) < 3.0 * h;
+    let count = mesh.points.iter().filter(|p| near(p)).count() as f64;
+    // A mesh of one density has the share of the area of the cap within 3 steps of the axis among its points; a chart
+    // that shrinks into the pole put rings of points there, ten times as many. Half as many more allows for the fan
+    // at the pole and the grading of a refinement.
+    let rho = 3.0 * h;
+    let cap = TAU * radius * (radius - pm_numerics::sqrt(radius * radius - rho * rho));
+    let share = cap / (2.0 * TAU * radius * radius);
+    let total = mesh.points.len() as f64;
+    assert!(count <= 1.5 * share * total, "{count} of {total} points near the pole");
 }

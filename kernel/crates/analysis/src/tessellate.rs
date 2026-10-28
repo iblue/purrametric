@@ -16,16 +16,15 @@
 //!    another value of the coordinate that contracts than it enters the next; the polygon follows it along the pole
 //!    with a side the refinement may split. A face without a loop that bounds it (a sphere, a torus, a sphere with
 //!    holes) gets the rectangle of the domain as its outer polygon, its sides along a period in quarters.
-//! 3. The constrained Delaunay triangulation of the polygons in the metric plane ([`Metric`]: the parameter plane
-//!    scaled per direction by the step the quality allows there), then refinement: a triangle whose image deviates from
-//!    the surface by more than `chord` (at its centre and at the middles of its splittable sides) or whose normals
-//!    differ by more than `angle` (only if it is at least `chord` long in space) is split, the one with the longest
-//!    side in space first, on equal length the one with the smaller number, so that the mesh is deterministic. Of its
-//!    sides that are no lane, the one that misses the quality most is split at its middle (on a cylinder the side
-//!    across the axis, not a longer one along it, whose middle lies on the surface); a triangle whose sides meet the
-//!    quality gets a point at the centre of its circle in space where that lies inside it, otherwise its longest side
-//!    is split, so that the new triangles are well shaped. Around a new point the sides are flipped by the shape of
-//!    the triangles on the surface ([`SurfaceDelaunay`]).
+//! 3. The constrained Delaunay triangulation of the polygons in the conformal chart of the surface ([`chart_of`]), in
+//!    which the Delaunay criterion and the angles are those of the surface, then refinement ([`refine`]): a triangle
+//!    whose image deviates from the surface by more than `chord` (at its centre and at the middles of its splittable
+//!    sides, measured to the surface) or whose normals differ by more than `angle` (only if it is at least `chord` long
+//!    in space) gets its side that misses the quality most split at its middle, or else a point at the centre of its
+//!    circle in the chart, as a triangle too thin in the chart does (Delaunay refinement): where that centre would
+//!    crowd a side of a polygon, the side is split instead if it may be (a seam, a pole, together with its copy on
+//!    the other side of the seam), and a lane is left as it is. The longest side in space goes first, on equal length
+//!    the triangle with the smaller number, so that the mesh is deterministic.
 //! 4. Every point gets the point and the normal of the face at its (u, v), every lane its polyline with the tangent
 //!    and the curvature of the curve, in the direction of travel of the lane.
 //!
@@ -35,17 +34,20 @@
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{FlipRule, PlaneDelaunay, Polygon, Side, Triangulation, TriangulationError};
+use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError, Walk};
 use pm_geometry::{
-    CurveEval, PCurveEval, ParameterScales, Surface, SurfaceEval, periods_between, periods_from, representative_from,
-    unroll,
+    Chart, CurveEval, PCurveEval, ParameterScales, Surface, SurfaceEval, periods_between, periods_from,
+    representative_from, unroll,
 };
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter, sqrt};
+use pm_numerics::{
+    Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, same_parameter, sqrt,
+};
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexId, VertexRef, World};
@@ -74,84 +76,77 @@ const PERIOD_PIECES: usize = 4;
 /// cross there is not valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
 pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
 
-/// The plane the triangulation runs in: the parameter plane scaled per direction so that a unit in it is the step the
-/// quality allows along that direction on the surface. So the Delaunay criterion makes triangles as long in each
-/// direction as the surface allows there: on a cylinder narrow around the axis, where the chord needs points every few
-/// millimetres, and long along it, where the surface is straight.
+/// The plane the triangulation runs in: the conformal chart of the surface over `region` ([`Chart::conformal`]), in
+/// which a circle on the surface is a circle, so that the Delaunay criterion of the plane is that of the surface and
+/// a triangle well shaped in the chart is well shaped on the surface.
 ///
-/// The step along a direction of normal curvature κ (the largest over the face, [`SurfaceEval::parameter_scales`]) is
-/// the chord whose sagitta h²·κ / 8 is the chord of the quality, and whose ends' normals differ by at most its angle:
-/// h = min(√(8·chord / κ), angle / κ). Along a straight direction (κ = 0, a plane, the axis of a cylinder) the step is
-/// the size of the face, the longest of its sides in space; it bounds every step too, so that a plane is scaled the
-/// same in both directions.
+/// Towards a pole a conformal chart shrinks the surface without end (the Mercator chart of a sphere), and triangles of
+/// one size in the chart become rings that shrink into the pole, a dense spot of points. The chart takes every
+/// parameter line shorter across the region than 2π steps of the quality as that long: around a pole of a whole
+/// turn about six triangles of the size of a step, as around a vertex of a mesh of equilateral triangles, and inside
+/// that circle the chart no longer shrinks, so that the triangles fan into the pole.
 ///
-/// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one scale per
-/// direction and face. In the bare parameter plane a unit of u on a cylinder of radius 50 is 50 mm long and a unit of v
-/// 1 mm: a triangle well shaped in (u, v) is a sliver on the surface, and each split by the refinement made new
-/// slivers, until the mesh was a fine grid in (u, v), hundreds of thousands of points where hundreds suffice. Scaled by
-/// lengths alone, the triangles are well shaped in space but as short along the axis of a cylinder as around it, a grid
-/// of thousands of points. Everything outside the triangulation stays in (u, v): the refinement judges triangles on the
-/// surface as before, and flips sides by the shape of the triangles on the surface ([`SurfaceDelaunay`]), where one
-/// scale per direction does not fit a surface whose lengths vary (a torus).
+/// The step along a direction of normal curvature κ is the chord whose sagitta h²·κ / 8 is the chord of the quality,
+/// and whose ends' normals differ by at most its angle: h = min(√(8·chord / κ), angle / κ), at most the size of the
+/// face (the longest of its sides in space). The curvature is the larger of the two normal curvatures along the
+/// parameter lines at the middle of the region, away from a pole, where the curvature of a cone grows without bound;
+/// where the surface has no normal there, the largest over the region ([`SurfaceEval::parameter_scales`]).
 ///
-/// Invariant: both scales are positive and finite. Established by [`Metric::of`].
-#[derive(Clone, Copy, Debug)]
-struct Metric {
-    scale: Vec2,
+/// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one chart in
+/// which the surface is measured as it is, for the construction and the refinement alike, and triangles of the same
+/// shape in every direction. Rejected: the parameter plane scaled by one factor per direction and face, by the step
+/// the curvature allows there (anisotropic: long triangles along the axis of a cylinder, few points), which fits a
+/// surface whose lengths vary only where they are largest: on the inside of a torus, near the apex of a cone or the
+/// pole of a sphere its triangles were fans of slivers; deciding the flips of the refinement on the surface in space
+/// while the construction stays in that plane, two criteria that disagree, of which neither held for the whole mesh;
+/// a metric that varies from point to point (anisotropic Delaunay), which has no exact predicates and grew triangles
+/// into streaks along lines of curvature 0. The cost: on a cylinder the triangles are as short along the axis as
+/// around it, more points than strips along the axis.
+///
+/// # Preconditions
+/// As for [`SurfaceEval::parameter_scales`]; `region` has an extent in both directions.
+///
+/// # Cost
+/// As [`SurfaceEval::parameter_scales`] and [`SurfaceEval::conformal_chart`], and one evaluation of the second
+/// derivatives.
+fn chart_of(surface: &Surface, region: Box2, quality: MeshQuality) -> Chart {
+    let ParameterScales { lengths, curvatures } = surface.parameter_scales(region);
+    let size = ((region.max.x - region.min.x) * lengths.x).max((region.max.y - region.min.y) * lengths.y);
+    let middle = (region.min + region.max) * 0.5;
+    let curvature = surface
+        .derivatives(middle.x, middle.y, 2)
+        .fundamental_forms()
+        .map_or(curvatures.x.max(curvatures.y), |f| {
+            (f.l.abs() / f.e).max(f.n.abs() / f.g)
+        });
+    let step = if curvature > 0.0 {
+        sqrt(8.0 * quality.chord() / curvature)
+            .min(quality.angle() / curvature)
+            .min(size)
+    } else {
+        size
+    };
+    let shortest = TAU * step;
+    assert!(
+        shortest > 0.0 && shortest.is_finite(),
+        "a region with an extent has a finite step, got {step} over {region:?}"
+    );
+    surface.conformal_chart(region, shortest)
 }
 
-impl Metric {
-    /// The metric plane of `surface` over `region` (e.g. the box of a face in (u, v)) for `quality`.
-    ///
-    /// # Preconditions
-    /// As for [`SurfaceEval::parameter_scales`]; `region` has an extent in both directions.
-    fn of(surface: &Surface, region: Box2, quality: MeshQuality) -> Metric {
-        let ParameterScales { lengths, curvatures } = surface.parameter_scales(region);
-        let size = ((region.max.x - region.min.x) * lengths.x).max((region.max.y - region.min.y) * lengths.y);
-        let step = |curvature: f64| {
-            if curvature > 0.0 {
-                sqrt(8.0 * quality.chord() / curvature)
-                    .min(quality.angle() / curvature)
-                    .min(size)
-            } else {
-                size
-            }
-        };
-        let scale = Vec2::new(lengths.x / step(curvatures.x), lengths.y / step(curvatures.y));
-        assert!(
-            scale.x.is_finite() && scale.y.is_finite() && scale.x > 0.0 && scale.y > 0.0,
-            "a region with an extent has finite scales, got {scale:?} over {region:?}"
-        );
-        Metric { scale }
-    }
-
-    /// The point of the metric plane at (u, v).
-    fn to_plane(self, uv: Vec2) -> Vec2 {
-        Vec2::new(uv.x * self.scale.x, uv.y * self.scale.y)
-    }
-
-    /// The (u, v) of a point of the metric plane.
-    fn to_uv(self, q: Vec2) -> Vec2 {
-        Vec2::new(q.x / self.scale.x, q.y / self.scale.y)
-    }
-
-    /// The polygon in the metric plane.
-    fn polygon(self, polygon: &Polygon) -> Polygon {
-        Polygon {
-            points: polygon.points.iter().map(|&uv| self.to_plane(uv)).collect(),
-            splittable: polygon.splittable.clone(),
-        }
-    }
-}
-
-/// The triangulation of `polygons` (in (u, v)) in the metric plane, and the (u, v) of its vertices: those of the
-/// polygons as given, not taken back from the plane, so that the points on the boundary are exactly those of the
-/// lanes.
+/// The triangulation of `polygons` (in (u, v)) in `chart`, and the (u, v) of its vertices: those of the polygons as
+/// given, not taken back from the chart, so that the points on the boundary are exactly those of the lanes.
 ///
 /// # Errors
 /// As for [`Triangulation::new`].
-fn triangulate(polygons: &[Polygon], metric: Metric) -> Result<(Triangulation, Vec<Vec2>), TriangulationError> {
-    let scaled: Vec<Polygon> = polygons.iter().map(|p| metric.polygon(p)).collect();
+fn triangulate(polygons: &[Polygon], chart: &Chart) -> Result<(Triangulation, Vec<Vec2>), TriangulationError> {
+    let scaled: Vec<Polygon> = polygons
+        .iter()
+        .map(|p| Polygon {
+            points: p.points.iter().map(|&uv| chart.to_plane(uv)).collect(),
+            splittable: p.splittable.clone(),
+        })
+        .collect();
     let tri = Triangulation::new(&scaled)?;
     let mut uvs = vec![Vec2::ZERO; tri.points().len()];
     for (polygon, vertices) in polygons.iter().zip(tri.input_vertices()) {
@@ -168,10 +163,25 @@ fn triangulate(polygons: &[Polygon], metric: Metric) -> Result<(Triangulation, V
 trait Meshed {
     fn point(&self, uv: Vec2) -> Vec3;
     fn normal(&self, uv: Vec2) -> Vec3;
-    /// True if counterclockwise in (u, v) is clockwise seen from the side the normal points to.
-    fn is_mirrored(&self) -> bool;
-    /// True if (u, v) lies on a pole of the surface within the linear resolution ([`Surface::is_pole`]).
-    fn is_pole(&self, uv: Vec2) -> bool;
+    /// The surface.
+    fn surface(&self) -> &Surface;
+}
+
+/// Where (u, v) lies on a pole of `surface` within the linear resolution ([`Surface::is_pole`]): the direction whose
+/// parameter line contracts there (0 for u, 1 for v), the coordinate that says nothing about the point; empty off a
+/// pole.
+///
+/// # Cost
+/// One test of the pole and, on a pole, one evaluation of the first derivatives.
+fn pole_axis(surface: &Surface, uv: Vec2) -> Option<usize> {
+    surface.is_pole(uv, LINEAR_RESOLUTION).then(|| {
+        let d = surface.derivatives(uv.x, uv.y, 1);
+        if d.at(1, 0).length() <= d.at(0, 1).length() {
+            0
+        } else {
+            1
+        }
+    })
 }
 
 impl Meshed for FaceRef<'_> {
@@ -183,12 +193,8 @@ impl Meshed for FaceRef<'_> {
         OrientedFaceRef::normal(*self, uv)
     }
 
-    fn is_mirrored(&self) -> bool {
-        OrientedFaceRef::is_uv_mirrored(self)
-    }
-
-    fn is_pole(&self, uv: Vec2) -> bool {
-        FaceRef::surface(*self).is_pole(uv, LINEAR_RESOLUTION)
+    fn surface(&self) -> &Surface {
+        FaceRef::surface(*self)
     }
 }
 
@@ -201,12 +207,8 @@ impl Meshed for Surface {
         SurfaceEval::normal(self, uv.x, uv.y)
     }
 
-    fn is_mirrored(&self) -> bool {
-        false
-    }
-
-    fn is_pole(&self, uv: Vec2) -> bool {
-        Surface::is_pole(self, uv, LINEAR_RESOLUTION)
+    fn surface(&self) -> &Surface {
+        self
     }
 }
 
@@ -241,12 +243,21 @@ pub(crate) fn mesh_patch(surface: &Surface, uv: Box2, quality: MeshQuality) -> P
         splittable: vec![true; corners.len()],
         points: corners,
     };
-    let metric = Metric::of(surface, uv, quality);
-    let (mut tri, mut uvs) = triangulate(&[rectangle], metric).expect("a rectangle does not cross itself");
+    let chart = chart_of(surface, uv, quality);
+    let (mut tri, mut uvs) = triangulate(&[rectangle], &chart).expect("a rectangle does not cross itself");
     let mut points: Vec<Vec3> = uvs.iter().map(|&p| Meshed::point(surface, p)).collect();
     let mut normals: Vec<Vec3> = uvs.iter().map(|&p| Meshed::normal(surface, p)).collect();
     // A patch is drawn as far as it is refined.
-    refine(surface, quality, metric, &mut tri, &mut uvs, &mut points, &mut normals);
+    refine(
+        surface,
+        quality,
+        &chart,
+        &[],
+        &mut tri,
+        &mut uvs,
+        &mut points,
+        &mut normals,
+    );
     let triangles = tri.triangles().flat_map(|t| tri.corners(t)).collect();
     Patch {
         points,
@@ -352,16 +363,17 @@ impl Chain {
 ///
 /// Invariants: every lane of the face has its parameters in `lanes`, in the order in which the face lies left in
 /// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`; `tri` lies in
-/// the plane of `metric`, and `uvs` holds the (u, v) of each of its vertices; the samples of `request` on the seam are
-/// samples of their lanes. Established by [`PlaneRegion::new`], [`PlaneRegion::own`] and [`PlaneRegion::shared`].
+/// `chart`, and `uvs` holds the (u, v) of each of its vertices; `twins` are sides of `tri`; the samples of `request`
+/// on the seam are samples of their lanes. Established by [`PlaneRegion::new`], [`PlaneRegion::own`] and [`PlaneRegion::shared`].
 pub(crate) struct PlaneRegion<'w> {
     face: FaceRef<'w>,
     lanes: Vec<LanePoints<'w>>,
     chains: Vec<Chain>,
     places: Vec<Vec<(usize, usize)>>,
-    metric: Metric,
+    chart: Chart,
     tri: Triangulation,
     uvs: Vec<Vec2>,
+    twins: Twins,
     request: BoundaryRequest,
 }
 
@@ -568,18 +580,18 @@ impl<'w> PlaneRegion<'w> {
             Sampling::Own(_) => {
                 // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy
                 // of the periodic parameter plane), and runs along no lane.
-                let polylines: Vec<(Vec<Vec2>, bool)> = loops
+                let polylines: Vec<LoopLine> = loops
                     .iter()
                     .zip(&windings)
                     .map(|(l, w)| {
-                        let points = l
+                        let lines = l
                             .iter()
-                            .flat_map(|&i| {
+                            .map(|&i| {
                                 let lane = &lanes[i];
-                                lane.ts.iter().map(move |&t| lane.lane.pcurve().eval(t))
+                                lane.ts.iter().map(|&t| lane.lane.pcurve().eval(t)).collect()
                             })
                             .collect();
-                        (points, *w != (0, 0))
+                        (lines, *w != (0, 0))
                     })
                     .collect();
                 let seam = strip.map(|d| {
@@ -651,17 +663,25 @@ impl<'w> PlaneRegion<'w> {
         let layout = face.uv_layout();
         let outer = face.outer_loop();
         place_chains(&mut chains, &layout.shifts, outer, periods, seam);
-        let (polygons, places) = polygons(face, &chains, outer, seam);
-        let metric = Metric::of(surface, layout.range, quality);
-        let (tri, uvs) = triangulate(&polygons, metric)?;
+        let (polygons, places, copies) = polygons(face, &chains, outer, seam);
+        let chart = chart_of(surface, layout.range, quality);
+        let (tri, uvs) = triangulate(&polygons, &chart)?;
+        let vertex = |(polygon, position): (usize, usize)| tri.input_vertices()[polygon][position];
+        // A side whose ends are one point (a loop touching the seam) is no side of the triangulation.
+        let twins = copies
+            .iter()
+            .map(|&[(p, a, b), (q, c, d)]| [(vertex((p, a)), vertex((p, b))), (vertex((q, c)), vertex((q, d)))])
+            .filter(|[one, other]| one.0 != one.1 && other.0 != other.1)
+            .collect();
         Ok(PlaneRegion {
             face,
             lanes,
             chains,
             places,
-            metric,
+            chart,
             tri,
             uvs,
+            twins,
             request,
         })
     }
@@ -726,17 +746,27 @@ impl<'w> PlaneRegion<'w> {
             lanes,
             chains,
             places,
-            metric,
+            chart,
             tri,
             uvs,
+            twins,
             ..
         } = self;
-        let (face, metric) = (*face, *metric);
+        let face = *face;
         let (mut tri, mut uvs) = (tri.clone(), uvs.clone());
         let mirrored = face.is_uv_mirrored();
         let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
         let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
-        let complete = refine(&face, quality, metric, &mut tri, &mut uvs, &mut points, &mut normals);
+        let complete = refine(
+            &face,
+            quality,
+            chart,
+            twins,
+            &mut tri,
+            &mut uvs,
+            &mut points,
+            &mut normals,
+        );
         let vertex_of = |chain: usize, index: usize| vertex_of(&tri, places, chain, index);
         let mut triangles = Vec::new();
         let mut side_normals = Vec::new();
@@ -818,10 +848,11 @@ fn period(periods: (Option<f64>, Option<f64>), d: usize) -> f64 {
 }
 
 /// How often the polyline `points` of a loop crosses the lines where the coordinate `d` is a + k · p; empty if it
-/// touches one of them at a point without crossing or runs along one. The polyline ends where it began, a whole
-/// number of periods on for a winding loop; it is read as a cycle, its first point continuing its last. A point within
-/// the parameter resolution of a line lies on it; it crosses there if its neighbours lie on both sides.
-fn crossings(points: &[Vec2], d: usize, a: f64, p: f64) -> Option<usize> {
+/// touches one of them at a point without crossing, or runs along one unless `along` allows it (a run along a line
+/// then counts as one point of it). The polyline ends where it began, a whole number of periods on for a winding loop;
+/// it is read as a cycle, its first point continuing its last. A point within the parameter resolution of a line lies
+/// on it; it crosses there if its neighbours lie on both sides.
+fn crossings(points: &[Vec2], d: usize, a: f64, p: f64, along: bool) -> Option<usize> {
     // The coordinates in periods from the line a, snapped onto a line within the parameter resolution, and without
     // repeated points (the shared ends of lanes).
     let snapped = |x: f64| {
@@ -829,11 +860,20 @@ fn crossings(points: &[Vec2], d: usize, a: f64, p: f64) -> Option<usize> {
         if same_parameter(x, a + k * p) { k } else { (x - a) / p }
     };
     let mut ts: Vec<f64> = Vec::with_capacity(points.len());
+    let mut previous: Option<Vec2> = None;
     for q in points {
         let t = snapped(q.component(d));
-        if ts.last() != Some(&t) {
+        if ts.last() == Some(&t) {
+            // Two points apart on one line, beyond the rounding of the ends of two lanes at a vertex: the polyline
+            // runs along it (the step of a notch on the seam).
+            let o = 1 - d;
+            if !along && t == t.round() && previous.is_some_and(|p| !same_parameter(p.component(o), q.component(o))) {
+                return None;
+            }
+        } else {
             ts.push(t);
         }
+        previous = Some(*q);
     }
     let n = ts.len() - 1;
     let shift = (ts[n] - ts[0]).round();
@@ -861,22 +901,41 @@ fn crossings(points: &[Vec2], d: usize, a: f64, p: f64) -> Option<usize> {
     Some(count)
 }
 
+/// The polyline of a loop in the parameter plane, as the polylines of its lanes in its order, and whether it winds.
+type LoopLine = (Vec<Vec<Vec2>>, bool);
+
 /// Where the seam of a strip goes, the line where the coordinate `d` is a (modulo the period `p`): one that crosses
-/// every winding polyline among `polylines` exactly once, no closed one, and runs along none. `preferred` if it does;
-/// otherwise the middle of the widest gap between the coordinates of the points that does, the first on equal gaps.
+/// every winding polyline among `polylines` exactly once, on one of its lanes (so that a lane has a point on the
+/// seam), no closed one, and runs along none. `preferred` if it does; otherwise the middle of the widest gap between
+/// the coordinates of the points that does, the first on equal gaps. Only if no line does, one that may run along a
+/// lane, the first of the same order or else through the first point that serves.
+///
+/// Decision: a seam along a lane only where nothing else crosses. A line through the vertical step of a notch counted
+/// as one crossing, both ends of the step merged into one point, and the seam there ran along the step and on beyond
+/// it, across the region; a lune between two meridians from pole to pole is crossed by every other line only along a
+/// pole, where no lane is to take a point on the seam, and its seam runs along a meridian from pole to pole, a side of
+/// the lune.
 ///
 /// # Preconditions
 /// Such a line exists, as for every face whose loops do not run back and forth across the whole period.
-fn seam_position(preferred: f64, polylines: &[(Vec<Vec2>, bool)], d: usize, p: f64) -> f64 {
-    let valid = |a: f64| {
-        polylines
-            .iter()
-            .all(|(points, winding)| crossings(points, d, a, p) == Some(usize::from(*winding)))
+fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f64 {
+    let points = |lanes: &[Vec<Vec2>]| -> Vec<Vec2> { lanes.iter().flatten().copied().collect() };
+    let joined: Vec<(Vec<Vec2>, bool)> = polylines.iter().map(|(lanes, w)| (points(lanes), *w)).collect();
+    // Whether some lane of the loop reaches the line: a chord of it from one side to the other or onto it.
+    let on_lane = |lanes: &[Vec<Vec2>], a: f64| {
+        lanes.iter().any(|lane| {
+            lane.windows(2).any(|w| {
+                let (x, y) = (w[0].component(d), w[1].component(d));
+                representative_from(a, x.min(y), p) <= x.max(y)
+            })
+        })
     };
-    if valid(preferred) {
-        return preferred;
-    }
-    let mut xs: Vec<f64> = polylines
+    let valid = |a: f64, along: bool| {
+        joined.iter().zip(polylines).all(|((points, winding), (lanes, _))| {
+            crossings(points, d, a, p, along) == Some(usize::from(*winding)) && (!*winding || on_lane(lanes, a))
+        })
+    };
+    let mut xs: Vec<f64> = joined
         .iter()
         .flat_map(|(points, _)| points.iter().map(|q| representative_from(q.component(d), preferred, p)))
         .collect();
@@ -889,9 +948,14 @@ fn seam_position(preferred: f64, polylines: &[(Vec<Vec2>, bool)], d: usize, p: f
         })
         .collect();
     gaps.sort_by(|x, y| y.0.total_cmp(&x.0));
-    gaps.into_iter()
-        .map(|(_, middle)| middle)
-        .find(|&a| valid(a))
+    // After the middles of the gaps the lines through the points, along which a lane may run.
+    let candidates: Vec<f64> = std::iter::once(preferred)
+        .chain(gaps.into_iter().map(|(_, m)| m))
+        .chain(xs.iter().copied())
+        .collect();
+    [false, true]
+        .into_iter()
+        .find_map(|along| candidates.iter().copied().find(|&a| valid(a, along)))
         .expect("a line across the strip crosses every winding loop once and no closed loop")
 }
 
@@ -929,9 +993,9 @@ fn place_chains(
                 let Some(first) = closed.first() else {
                     continue;
                 };
-                let polylines: Vec<(Vec<Vec2>, bool)> = closed
+                let polylines: Vec<LoopLine> = closed
                     .iter()
-                    .map(|c| (c.points.iter().map(|q| q.uv).collect(), false))
+                    .map(|c| (vec![c.points.iter().map(|q| q.uv).collect()], false))
                     .collect();
                 seam_position(lowest(first, d), &polylines, d, p)
             }
@@ -1153,17 +1217,25 @@ fn rotate_to_seam(c: &mut Chain, on_seam: (usize, usize), d: usize, a: f64, p: f
     }
 }
 
-/// The polygons of the face and, per chain and chain index, the polygon and the position of the point. `outer` is the
-/// index of the loop the face lies inside ([`OrientedFaceRef::outer_loop`]); without one the face reaches over
-/// the domain around its holes.
+/// The sides of the polygons that are one line on the surface, in pairs as (polygon, position of the start, position of
+/// the end), the second the copy of the first end to end (see [`Twins`]).
+type PolygonTwins = Vec<[(usize, usize, usize); 2]>;
+
+/// Per chain and chain index the polygon and the position of the point in it.
+type Places = Vec<Vec<(usize, usize)>>;
+
+/// The polygons of the face, per chain and chain index the polygon and the position of the point, and the sides that
+/// are copies of each other. `outer` is the index of the loop the face lies inside ([`OrientedFaceRef::outer_loop`]);
+/// without one the face reaches over the domain around its holes.
 fn polygons(
     face: FaceRef<'_>,
     chains: &[Chain],
     outer: Option<usize>,
     seam: Option<SeamLine>,
-) -> (Vec<Polygon>, Vec<Vec<(usize, usize)>>) {
+) -> (Vec<Polygon>, Places, PolygonTwins) {
     let mut polygons: Vec<Polygon> = Vec::new();
-    let mut places: Vec<Vec<(usize, usize)>> = chains.iter().map(|c| vec![(0, 0); c.points.len()]).collect();
+    let mut twins: PolygonTwins = Vec::new();
+    let mut places: Places = chains.iter().map(|c| vec![(0, 0); c.points.len()]).collect();
     let mut holes = pm_numerics::Box2::empty();
     for (k, c) in chains.iter().enumerate().filter(|(_, c)| c.winding == 0) {
         let n = c.points.len() - 1;
@@ -1263,6 +1335,10 @@ fn polygons(
                     splittable.push(true);
                 }
             }
+            // The seam at a + P, from the end of the lower chain to the start of the upper one, is the copy of the
+            // seam at a, from the start of the lower chain to the end of the upper one, which closes the polygon.
+            let (low, n) = (low_points.len(), pts.len());
+            twins.push([(index, low - 1, low), (index, 0, n - 1)]);
             polygons.push(Polygon {
                 points: pts,
                 splittable,
@@ -1296,12 +1372,26 @@ fn polygons(
         ] {
             points.extend((0..n).map(|k| from + (to - from) * (k as f64 / n as f64)));
         }
+        // The bottom, the right side, the top and the left side, in that order: along a periodic direction the
+        // opposite sides are copies, piece by piece, the second run backwards.
+        let n = points.len();
+        let index = polygons.len();
+        if pv.is_some() {
+            for k in 0..nu {
+                twins.push([(index, k, k + 1), (index, (2 * nu + nv - k) % n, 2 * nu + nv - k - 1)]);
+            }
+        }
+        if pu.is_some() {
+            for m in 0..nv {
+                twins.push([(index, nu + m, nu + m + 1), (index, (n - m) % n, n - m - 1)]);
+            }
+        }
         polygons.push(Polygon {
             splittable: vec![true; points.len()],
             points,
         });
     }
-    (polygons, places)
+    (polygons, places, twins)
 }
 
 /// A triangle waiting in the queue of the refinement: the longest side in space first, then the smaller number.
@@ -1329,280 +1419,400 @@ impl Ord for Queued {
     }
 }
 
-/// The Delaunay rule on the surface for the refinement ([`FlipRule`]): the side from q to r between the triangles
-/// (v, q, r) and (q, s, r) is flipped where s lies inside the ball whose great circle passes through v, q and r (the
-/// ball around their circumcentre in space, [`Vec3::circumcentre`]), and only where both new triangles face the way of
-/// the surface (their normal agrees with the sum of the normals of the surface at their corners).
+/// The square of the largest ratio of the radius of the circle of a triangle to its shortest side that the refinement
+/// leaves: √2, the bound of Delaunay refinement (Ruppert), for which it ends and every triangle it makes has angles of
+/// at least arcsin(1 / (2√2)) ≈ 20.7°. A smaller bound gives better angles but may not end. Depends on nothing else.
+const SHAPE_BOUND_SQUARED: f64 = 2.0;
+
+/// The pairs of sides of the polygons that are one line on the surface (the two copies of the seam of a strip, the
+/// opposite sides of the rectangle of a face around a torus), each as its ends `[from, to]`, the second the copy of
+/// the first end to end. The refinement splits both at once, so that the mesh has the same points on both copies.
+type Twins = Vec<[(u32, u32); 2]>;
+
+/// The refinement of a triangulation in a chart: the triangulation with (u, v), points and normals of its vertices,
+/// which of them lie on a side of a polygon, the twin sides, and the queue of triangles to look at.
 ///
-/// The ball is the circle of the plane carried into space: in a plane the test is that of the plane, and on a sphere
-/// the ball cuts it along the circle through the three points and holds the smaller of the two caps, so that the
-/// flips build its convex hull. The triangles are judged where the mesh lies, not in the metric plane, whose one scale
-/// per direction fits the surface only where its lengths are largest: on the inside of a torus a step in u is shorter
-/// than on the outside by (R − r) / (R + r), and triangles Delaunay in the plane are fans of slivers there. The plane
-/// only keeps a flip from folding the triangles in (u, v); a flip can still fold them in space, which the facing rules
-/// out.
-///
-/// The ball judges only two triangles that stand for the surface: both face its way, neither has a corner on a pole,
-/// and the surface is flat across them within the angle of the quality (the normals at the ends of each of their sides
-/// lie within it), as across every triangle of the finished mesh. Otherwise the plane decides, by its Delaunay
-/// criterion, which lets the refinement end: across a larger quad, early in the refinement, where a triangle spans a
-/// good part of a torus, the flips by the ball kept it from ending (a whole torus at a fine chord filled the limit of
-/// points at two spots); a triangle folded over in space (near a pole, where a side split at its middle in (u, v) runs
-/// round the pole) has no circle on the surface, nor have three corners on a line in space, and the plane flips such
-/// triangles away. So it does where a corner lies on a pole: the surface shrinks a whole line of (u, v) to that point,
-/// a triangle well shaped in space reaches far along that line, and the chords between its corners fold over.
-///
-/// Decision (the documentation leaves the criterion of the refinement open): Delaunay in space by the ball. On a
-/// surface curved more in one direction than in the other it may choose of the two diagonals of four points the one
-/// that lies deeper below the surface, a valley across a convex surface; the refinement still splits every side that
-/// misses the chord, so the mesh keeps its quality. Rejected: the sum of the angles opposite the side in space, which
-/// on a sphere tells the two diagonals of four points near a circle apart no better than the plane does; Delaunay in
-/// the plane of the first fundamental form at the middle of the four points, the same in the limit; Delaunay in the
-/// metric of the step at that point (an anisotropic mesh), whose step along a line of curvature 0 (the top of a
-/// torus) is the whole face, so that the triangles there grew into long streaks around the axis; and refusing a flip
-/// whose new side lies deeper at its middle than the old one, which on a sphere keeps the valley where the
-/// diagonal of the hull is the longer one, and made the triangles worse wherever it applied.
-///
-/// Deviation: the flips of the refinement follow the surface, the construction stays Delaunay in the plane. The
-/// construction decides by the exact predicates and needs them to terminate; the flips around an inserted point end
-/// whatever the rule says ([`FlipRule`]), and the plane still decides whether a flip is possible.
-///
-/// # Cost
-/// Per flip asked for: five angles, one circumcentre, two distances and four cross products, no evaluation of the
-/// surface, no allocation.
-struct SurfaceDelaunay<'a> {
-    /// As [`Meshed::is_mirrored`] of the face.
-    mirrored: bool,
-    /// The angle of the quality.
-    angle: f64,
-    /// The points in space, the normals and whether they lie on a pole, of the vertices so far.
-    points: &'a [Vec3],
-    normals: &'a [Vec3],
-    poles: &'a [bool],
-    /// The same of the vertex being inserted, the one after them.
-    new: (Vec3, Vec3, bool),
+/// Invariant: `uvs`, `points`, `normals` and `rim` have one entry per vertex of `tri`; `twins` maps a split side in
+/// both directions to its copy (the ends in the same order); every triangle changed since it was queued is queued
+/// again. Established by [`refine`].
+struct Refinement<'a, S: Meshed> {
+    face: &'a S,
+    chart: &'a Chart,
+    tri: &'a mut Triangulation,
+    uvs: &'a mut Vec<Vec2>,
+    points: &'a mut Vec<Vec3>,
+    normals: &'a mut Vec<Vec3>,
+    /// Per vertex: a corner of a polygon or a point on one of its sides.
+    rim: Vec<bool>,
+    /// Per vertex on a pole: the coordinate that says nothing there ([`pole_axis`]).
+    poles: Vec<Option<usize>>,
+    twins: BTreeMap<(u32, u32), (u32, u32)>,
+    queue: BinaryHeap<Queued>,
 }
 
-impl FlipRule for SurfaceDelaunay<'_> {
-    fn flips(&mut self, vertices: [u32; 4], plane: [Vec2; 4]) -> bool {
-        let at = |v: u32| {
-            let i = v as usize;
-            if i < self.points.len() {
-                (self.points[i], self.normals[i], self.poles[i])
-            } else {
-                self.new
+impl<S: Meshed> Refinement<'_, S> {
+    /// Takes the vertex `v` just made by the triangulation: its (u, v) from the chart, its point and normal, and
+    /// queues the triangles the insertion changed.
+    fn take(&mut self, v: u32, on_rim: bool) {
+        assert_eq!(
+            v as usize,
+            self.uvs.len(),
+            "the triangulation numbers its vertices in order"
+        );
+        let uv = self.chart.to_uv(self.tri.point(v));
+        self.uvs.push(uv);
+        self.points.push(self.face.point(uv));
+        self.normals.push(self.face.normal(uv));
+        self.rim.push(on_rim);
+        self.poles.push(pole_axis(self.face.surface(), uv));
+        self.queue_changed();
+    }
+
+    /// Queues the triangles of the last insertion that are still there.
+    fn queue_changed(&mut self) {
+        for k in 0..self.tri.changed().len() {
+            let n = self.tri.changed()[k];
+            if self.tri.contains(n) {
+                let length = longest_side(self.tri, self.points, n);
+                self.queue.push(Queued {
+                    length,
+                    triangle: Reverse(n),
+                    version: self.tri.version(n),
+                });
             }
+        }
+    }
+
+    /// Splits side `i` of triangle `t` at its middle in the chart, and a side of a polygon that has a twin with it.
+    fn split(&mut self, t: u32, i: usize) {
+        let on_rim = self.tri.side(t, i) != Side::Interior;
+        let (x, y) = Triangulation::side_ends(self.tri.corners(t), i);
+        let m = self.tri.split_side(t, i);
+        self.take(m, on_rim);
+        let Some((a, b)) = self.twins.get(&(x, y)).copied() else {
+            return;
         };
-        let [v, q, r, s] = vertices.map(at);
-        let faces = |a: (Vec3, Vec3, bool), b: (Vec3, Vec3, bool), c: (Vec3, Vec3, bool)| {
-            facing([(a.0, a.1), (b.0, b.1), (c.0, c.1)], self.mirrored) > 0.0
+        // The copy runs the other way round its own triangle, the region lying on the other side of the seam.
+        let (k, j) = self
+            .tri
+            .side_between(b, a)
+            .or_else(|| self.tri.side_between(a, b))
+            .expect("the twin of a side of a polygon is a side of the region");
+        let n = self.tri.split_side(k, j);
+        self.take(n, true);
+        // The halves pair up by their ends, x with a and y with b, whichever way the copy runs in its triangle.
+        for (from, to) in [((x, y), (a, b)), ((y, x), (b, a)), ((a, b), (x, y)), ((b, a), (y, x))] {
+            self.twins.remove(&from);
+            self.twins.remove(&to);
+        }
+        for (one, other) in [((x, m), (a, n)), ((m, y), (n, b))] {
+            self.twins.insert(one, other);
+            self.twins.insert((one.1, one.0), (other.1, other.0));
+            self.twins.insert(other, one);
+            self.twins.insert((other.1, other.0), (one.1, one.0));
+        }
+    }
+
+    /// Puts a point at the centre of the circle of triangle `t` in the chart (Ruppert): where that lies across a
+    /// side of a polygon or inside the circle over one (it would make a sliver there), that side is split instead if
+    /// it may be, and nothing is done if it is a lane. True if a point was put.
+    fn put_centre(&mut self, t: u32) -> bool {
+        let [a, b, c] = self.tri.corners(t).map(|v| self.tri.point(v));
+        let Some(centre) = Vec2::circumcentre(a, b, c) else {
+            return false;
         };
-        let flat = [(v, q), (q, r), (r, v), (q, s), (s, r)]
-            .iter()
-            .all(|(a, b)| a.1.angle(b.1) <= self.angle);
-        let pole = [v, q, r, s].iter().any(|x| x.2);
-        let delaunay = match Vec3::circumcentre(v.0, q.0, r.0) {
-            Some(centre) if !pole && flat && faces(v, q, r) && faces(q, s, r) => s.0.dist(centre) < v.0.dist(centre),
-            _ => PlaneDelaunay.flips(vertices, plane),
+        let at = match self.tri.walk(t, centre) {
+            Walk::Blocked(k, i) => return self.split_rim(k, i),
+            Walk::Reached(k) => k,
         };
-        delaunay && faces(v, q, s) && faces(v, s, r)
+        let corners = self.tri.corners(at);
+        for i in 0..3 {
+            if self.tri.side(at, i) == Side::Interior {
+                continue;
+            }
+            let (x, y) = Triangulation::side_ends(corners, i);
+            // Inside the circle with the side as its diameter: the side is seen at a right angle or more.
+            if (self.tri.point(x) - centre).dot(self.tri.point(y) - centre) <= 0.0 {
+                return self.split_rim(at, i);
+            }
+        }
+        match self.tri.insert_in(at, centre) {
+            Some(v) => {
+                self.take(v, false);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Splits side `i` of triangle `t`, a side of a polygon, if it may be split and its middle is another point in
+    /// (u, v). True if it was split.
+    fn split_rim(&mut self, t: u32, i: usize) -> bool {
+        let splits = self.tri.side(t, i) == Side::Splittable && self.has_middle(t, i);
+        if splits {
+            self.split(t, i);
+        }
+        splits
+    }
+
+    /// True if the middle of side `i` of triangle `t` is another point than its ends in (u, v), beyond the parameter
+    /// resolution.
+    fn has_middle(&self, t: u32, i: usize) -> bool {
+        let (a, b) = Triangulation::side_ends(self.tri.corners(t), i);
+        let (a, b) = (self.uvs[a as usize], self.uvs[b as usize]);
+        let m = (a + b) * 0.5;
+        !(same_parameter(m.x, a.x) && same_parameter(m.y, a.y))
+    }
+
+    /// Triangle `t` as the quality measures it: the (u, v), points and normals of its corners, a corner on a pole
+    /// moved along the pole to the mean of the coordinate of the others that says nothing there, with the normal
+    /// there. A pole is one point for every value of that coordinate; the triangle at it lies along the others, and
+    /// measured at the value it was made with (the end of a side along the pole), its middle in (u, v) lay far beside
+    /// the triangle in space, which the refinement took for a deviation and split towards the pole without end.
+    fn measure(&self, t: u32) -> Measured {
+        let c = self.tri.corners(t).map(|v| v as usize);
+        let mut uv = c.map(|k| self.uvs[k]);
+        let mut normal = c.map(|k| self.normals[k]);
+        for k in 0..3 {
+            let Some(d) = self.poles[c[k]] else {
+                continue;
+            };
+            let others: Vec<f64> = (0..3)
+                .filter(|&j| self.poles[c[j]].is_none())
+                .map(|j| uv[j].component(d))
+                .collect();
+            if !others.is_empty() {
+                uv[k] = uv[k].with_component(d, others.iter().sum::<f64>() / others.len() as f64);
+                normal[k] = self.face.normal(uv[k]);
+            }
+        }
+        Measured {
+            uv,
+            point: c.map(|k| self.points[k]),
+            normal,
+            fixed: [0, 1, 2].map(|i| self.tri.side(t, i) == Side::Fixed),
+        }
+    }
+
+    /// True if triangle `t` is too thin in the chart (see [`SHAPE_BOUND_SQUARED`]). Not where its shortest side runs
+    /// inside the region between two points on the rim, across from one side of a polygon to another (two lanes that
+    /// meet at a small angle): there the polygons decide the shape, and refining towards their corner would not end
+    /// (Shewchuk's terminator). A shortest side on the rim (two samples of a lane) is refined from: the centre of the
+    /// circle lies away from it.
+    fn is_thin(&self, t: u32) -> bool {
+        let c = self.tri.corners(t);
+        let [a, b, d] = c.map(|v| self.tri.point(v));
+        let Some(centre) = Vec2::circumcentre(a, b, d) else {
+            return false;
+        };
+        let sides = [0, 1, 2].map(|i| {
+            let (x, y) = Triangulation::side_ends(c, i);
+            let e = self.tri.point(y) - self.tri.point(x);
+            (e.dot(e), x, y)
+        });
+        let i = (1..3).fold(0, |m, i| if sides[i].0 < sides[m].0 { i } else { m });
+        let (shortest, x, y) = sides[i];
+        let across = self.rim[x as usize] && self.rim[y as usize] && self.tri.side(t, i) == Side::Interior;
+        let r = centre - a;
+        r.dot(r) > SHAPE_BOUND_SQUARED * shortest && !across
     }
 }
 
-/// How a triangle counterclockwise in the plane, its corners given with the normals of the surface there, faces the
-/// way of the surface in space: positive if its normal agrees with the sum of theirs, negative if it faces against
-/// the surface, zero without area. `mirrored` as [`Meshed::is_mirrored`].
-fn facing(corners: [(Vec3, Vec3); 3], mirrored: bool) -> f64 {
-    let [(a, na), (b, nb), (c, nc)] = corners;
-    let along = (b - a).cross(c - a).dot(na + nb + nc);
-    if mirrored { -along } else { along }
+/// The length in space of the longest side of triangle `t`.
+fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
+    let c = tri.corners(t);
+    (0..3)
+        .map(|i| {
+            let (a, b) = Triangulation::side_ends(c, i);
+            points[a as usize].dist(points[b as usize])
+        })
+        .fold(0.0, f64::max)
 }
 
-/// Refines the triangulation until every triangle meets the quality (or the mesh has [`MESH_MAX_POINTS`] points),
-/// keeping (u, v), points and normals of the new vertices. False if it stopped at the limit with a triangle still too
-/// coarse; true otherwise, also where a triangle too coarse has no point to split it at (sides shorter than the
-/// parameter resolution).
+/// Refines the triangulation in `chart` until every triangle meets the quality and is well shaped in the chart (or
+/// the mesh has [`MESH_MAX_POINTS`] points), keeping (u, v), points and normals of the new vertices; `twins` as
+/// [`Twins`]. False if it stopped at the limit with a triangle still too coarse; true otherwise, also where a
+/// triangle too coarse has no point to split it at (sides shorter than the parameter resolution).
+///
+/// The triangles are taken longest side in space first, on equal length the one with the smaller number, so that the
+/// mesh is deterministic. A triangle too coarse gets its side that misses the quality most split at its middle if a
+/// side misses it, otherwise a point at the centre of its circle, as a thin one does ([`Refinement::put_centre`]);
+/// where that point is refused, a coarse triangle has its longest side that may be split split.
+///
+/// # Cost
+/// O(points · log points); per point a few evaluations of the surface.
+#[allow(clippy::too_many_arguments)]
 fn refine<S: Meshed>(
     face: &S,
     quality: MeshQuality,
-    metric: Metric,
+    chart: &Chart,
+    twins: &[[(u32, u32); 2]],
     tri: &mut Triangulation,
     uvs: &mut Vec<Vec2>,
     points: &mut Vec<Vec3>,
     normals: &mut Vec<Vec3>,
 ) -> bool {
-    // Whether each vertex lies on a pole, for the rule of the flips.
-    let mut poles: Vec<bool> = uvs.iter().map(|&uv| face.is_pole(uv)).collect();
-    let side_length = |points: &[Vec3], c: [u32; 3], i: usize| {
-        let (a, b) = Triangulation::side_ends(c, i);
-        points[a as usize].dist(points[b as usize])
-    };
-    let longest = |tri: &Triangulation, points: &[Vec3], t: u32| {
-        let c = tri.corners(t);
-        (0..3).map(|i| side_length(points, c, i)).fold(0.0, f64::max)
-    };
+    let mut copies = BTreeMap::new();
+    for &[one, other] in twins {
+        copies.insert(one, other);
+        copies.insert((one.1, one.0), (other.1, other.0));
+        copies.insert(other, one);
+        copies.insert((other.1, other.0), (one.1, one.0));
+    }
     let mut queue = BinaryHeap::new();
     for t in tri.triangles() {
         queue.push(Queued {
-            length: longest(tri, points, t),
+            length: longest_side(tri, points, t),
             triangle: Reverse(t),
             version: tri.version(t),
         });
     }
+    let rim = vec![true; uvs.len()];
+    let poles = uvs.iter().map(|&uv| pole_axis(face.surface(), uv)).collect();
+    let mut r = Refinement {
+        face,
+        chart,
+        tri,
+        uvs,
+        points,
+        normals,
+        rim,
+        poles,
+        twins: copies,
+        queue,
+    };
     while let Some(Queued {
         triangle: Reverse(t),
         version,
         ..
-    }) = queue.pop()
+    }) = r.queue.pop()
     {
-        if !tri.contains(t) || tri.version(t) != version || !is_coarse(face, quality, tri, uvs, points, normals, t) {
+        if !r.tri.contains(t) || r.tri.version(t) != version {
             continue;
         }
-        if points.len() >= MESH_MAX_POINTS {
-            return false;
+        let measured = r.measure(t);
+        let coarse = measured.is_coarse(face, quality);
+        if !coarse && !r.is_thin(t) {
+            continue;
         }
-        let c = tri.corners(t);
-        let mut order = [0, 1, 2];
-        order.sort_by(|&x, &y| side_length(points, c, y).total_cmp(&side_length(points, c, x)));
-        let can_split = [0, 1, 2].map(|i| {
-            let (a, b) = Triangulation::side_ends(c, i);
-            let (a, b) = (uvs[a as usize], uvs[b as usize]);
-            let m = (a + b) * 0.5;
-            tri.side(t, i) != Side::Fixed && !(same_parameter(m.x, a.x) && same_parameter(m.y, a.y))
-        });
-        // The splittable side that misses the quality most, the first of equal ones.
-        let errors = [0, 1, 2].map(|i| {
-            if can_split[i] {
-                side_error(face, quality, uvs, points, normals, c, i)
-            } else {
-                0.0
+        if r.points.len() >= MESH_MAX_POINTS {
+            if coarse {
+                return false;
             }
-        });
-        let worst = (1..3).fold(0, |w, i| if errors[i] > errors[w] { i } else { w });
-        // The new point in the metric plane: on the side that misses the quality, otherwise at the centre of the
-        // circle of the triangle in space (by its barycentric weights) where that lies inside it, otherwise on its
-        // longest side that may be split, the one opposite its obtuse angle.
-        let plane = c.map(|v| tri.point(v));
-        let mids = [0, 1, 2].map(|i| {
-            let (a, b) = Triangulation::side_ends([0, 1, 2], i);
-            (plane[a as usize] + plane[b as usize]) * 0.5
-        });
-        let w = Vec3::circumcentre_weights(points[c[0] as usize], points[c[1] as usize], points[c[2] as usize]);
-        let centre = w
-            .iter()
-            .all(|&x| x > 0.0)
-            .then(|| (plane[0] * w[0] + plane[1] * w[1] + plane[2] * w[2]) * (1.0 / (w[0] + w[1] + w[2])));
-        let longest_side = order.iter().copied().find(|&i| can_split[i]);
-        let inserted = {
-            let rule = |p: Vec2| {
-                let uv = metric.to_uv(p);
-                SurfaceDelaunay {
-                    mirrored: face.is_mirrored(),
-                    angle: quality.angle(),
-                    points,
-                    normals,
-                    poles: &poles,
-                    new: (face.point(uv), face.normal(uv), face.is_pole(uv)),
+            continue;
+        }
+        let c = r.tri.corners(t);
+        let can_split = [0, 1, 2].map(|i| r.tri.side(t, i) != Side::Fixed && r.has_middle(t, i));
+        if coarse {
+            // The splittable side that misses the quality most, the first of equal ones.
+            let errors = [0, 1, 2].map(|i| {
+                if can_split[i] {
+                    measured.side_error(face, quality, i)
+                } else {
+                    0.0
                 }
-            };
-            let split = |tri: &mut Triangulation, i: usize| {
-                let mut r = rule(mids[i]);
-                (tri.split_side(t, i, &mut r), r.new)
-            };
+            });
+            let worst = (1..3).fold(0, |w, i| if errors[i] > errors[w] { i } else { w });
             if errors[worst] > 1.0 {
-                Some(split(tri, worst))
-            } else {
-                centre
-                    .and_then(|p| {
-                        let mut r = rule(p);
-                        tri.insert_in(t, p, &mut r).map(|v| (v, r.new))
-                    })
-                    .or_else(|| longest_side.map(|i| split(tri, i)))
+                r.split(t, worst);
+                continue;
             }
-        };
-        let Some((v, (point, normal, pole))) = inserted else {
+        }
+        if r.put_centre(t) || !coarse {
             continue;
+        }
+        let length = |i: usize| {
+            let (a, b) = Triangulation::side_ends(c, i);
+            r.points[a as usize].dist(r.points[b as usize])
         };
-        let uv = metric.to_uv(tri.point(v));
-        assert_eq!(v as usize, uvs.len(), "the triangulation numbers its vertices in order");
-        uvs.push(uv);
-        points.push(point);
-        normals.push(normal);
-        poles.push(pole);
-        for &n in tri.changed() {
-            if tri.contains(n) {
-                queue.push(Queued {
-                    length: longest(tri, points, n),
-                    triangle: Reverse(n),
-                    version: tri.version(n),
-                });
-            }
+        let longest = (0..3)
+            .filter(|&i| can_split[i])
+            .max_by(|&x, &y| length(x).total_cmp(&length(y)).then(y.cmp(&x)));
+        if let Some(i) = longest {
+            r.split(t, i);
         }
     }
     true
 }
 
-/// True if the triangle does not meet the quality: its image deviates from the surface by more than the chord at its
-/// centre or at the middle of a side that may be split, or the normals at its corners and its centre differ by more
-/// than the angle (between corners only across sides that may be split; a lane is already sampled to the quality).
+/// The foot of the point `p` of the mesh on the surface of `face` and its distance from it, sought from `near` (the
+/// middle in (u, v) of the corners whose chord `p` lies on): how far the mesh deviates from the surface there.
 ///
-/// The angle counts only for a triangle or a side at least as long in space as the chord. Where the normal jumps, at
-/// the apex of a cone (whose normal there depends on the direction from which it is approached), no triangle at the
-/// apex meets the angle however small it is, and the refinement would split towards the apex without end; a smaller
-/// triangle deviates from the surface by less than the chord anyway, so that a mesh of the quality needs no more.
-fn is_coarse<S: Meshed>(
-    face: &S,
-    quality: MeshQuality,
-    tri: &Triangulation,
-    uvs: &[Vec2],
-    points: &[Vec3],
-    normals: &[Vec3],
-    t: u32,
-) -> bool {
-    let corners = tri.corners(t);
-    let uv_centre = uv_centre(uvs, corners);
-    let c = corners.map(|v| v as usize);
-    let centre = (points[c[0]] + points[c[1]] + points[c[2]]) * (1.0 / 3.0);
-    if face.point(uv_centre).dist(centre) > quality.chord() {
-        return true;
-    }
-    let n_centre = face.normal(uv_centre);
-    let longest = (0..3)
-        .map(|i| points[c[i]].dist(points[c[(i + 1) % 3]]))
-        .fold(0.0, f64::max);
-    if longest >= quality.chord() && c.iter().any(|&k| normals[k].angle(n_centre) > quality.angle()) {
-        return true;
-    }
-    (0..3).any(|i| tri.side(t, i) != Side::Fixed && side_error(face, quality, uvs, points, normals, corners, i) > 1.0)
+/// Decision: the distance from the surface, not from the point at `near`. Where the parameter lines bend in space
+/// (around a pole, along a parallel of a few millimetres) the middle in (u, v) lies far beside the chord, though the
+/// chord lies within the chord of the surface; measured there, the triangles near a pole seemed coarse however small,
+/// and the refinement filled the pole with points. Where the foot is not found, the point at `near` stands for it.
+///
+/// # Cost
+/// A few evaluations of the second derivatives ([`Surface::foot`]).
+fn foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> (Vec2, f64) {
+    let at = face
+        .surface()
+        .foot(p, near, Box2::unbounded(), quality.chord() / TARGET_DIVISOR)
+        .unwrap_or(near);
+    (at, face.point(at).dist(p))
 }
 
-/// How far the side `i` of the triangle with `corners` misses the quality, as a multiple of it: the larger of the
-/// deviation of the middle of its chord from the surface over the chord, and of the angle between the normals at its
-/// ends over the angle, the angle only for a side at least as long in space as the chord (see [`is_coarse`]). Above 1
-/// the side is too coarse.
-fn side_error<S: Meshed>(
-    face: &S,
-    quality: MeshQuality,
-    uvs: &[Vec2],
-    points: &[Vec3],
-    normals: &[Vec3],
-    corners: [u32; 3],
-    i: usize,
-) -> f64 {
-    let (x, y) = Triangulation::side_ends(corners, i);
-    let (x, y) = (x as usize, y as usize);
-    let mid = face.point((uvs[x] + uvs[y]) * 0.5);
-    let deviation = mid.dist((points[x] + points[y]) * 0.5) / quality.chord();
-    if points[x].dist(points[y]) < quality.chord() {
-        return deviation;
-    }
-    deviation.max(normals[x].angle(normals[y]) / quality.angle())
+/// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, and per side
+/// whether it lies on a lane.
+struct Measured {
+    uv: [Vec2; 3],
+    point: [Vec3; 3],
+    normal: [Vec3; 3],
+    fixed: [bool; 3],
 }
 
-/// The centre of a triangle in the parameter plane: the mean of the (u, v) of its corners.
-fn uv_centre(uvs: &[Vec2], corners: [u32; 3]) -> Vec2 {
-    let [a, b, c] = corners.map(|v| uvs[v as usize]);
-    (a + b + c) * (1.0 / 3.0)
+impl Measured {
+    /// True if the triangle does not meet the quality: its image deviates from the surface by more than the chord at
+    /// its centre or at the middle of a side that may be split, or the normals at its corners and its centre differ
+    /// by more than the angle (between corners only across sides that may be split; a lane is already sampled to the
+    /// quality).
+    ///
+    /// The angle counts only for a triangle or a side at least as long in space as the chord. Where the normal jumps,
+    /// at the apex of a cone (whose normal there depends on the direction from which it is approached), no triangle at
+    /// the apex meets the angle however small it is, and the refinement would split towards the apex without end; a
+    /// smaller triangle deviates from the surface by less than the chord anyway, so that a mesh of the quality needs
+    /// no more.
+    ///
+    /// # Cost
+    /// Two feet on the surface ([`foot`]), and one per side that may be split.
+    fn is_coarse<S: Meshed>(&self, face: &S, quality: MeshQuality) -> bool {
+        let centre = (self.point[0] + self.point[1] + self.point[2]) * (1.0 / 3.0);
+        let (foot, deviation) = foot(
+            face,
+            quality,
+            centre,
+            (self.uv[0] + self.uv[1] + self.uv[2]) * (1.0 / 3.0),
+        );
+        if deviation > quality.chord() {
+            return true;
+        }
+        let n_centre = face.normal(foot);
+        let longest = (0..3)
+            .map(|i| self.point[i].dist(self.point[(i + 1) % 3]))
+            .fold(0.0, f64::max);
+        if longest >= quality.chord() && self.normal.iter().any(|n| n.angle(n_centre) > quality.angle()) {
+            return true;
+        }
+        (0..3).any(|i| !self.fixed[i] && self.side_error(face, quality, i) > 1.0)
+    }
+
+    /// How far side `i` (opposite corner i) misses the quality, as a multiple of it: the larger of the deviation of
+    /// the middle of its chord from the surface over the chord, and of the angle between the normals at its ends over
+    /// the angle, the angle only for a side at least as long in space as the chord (see [`Measured::is_coarse`]).
+    /// Above 1 the side is too coarse.
+    ///
+    /// # Cost
+    /// One foot on the surface ([`foot`]).
+    fn side_error<S: Meshed>(&self, face: &S, quality: MeshQuality, i: usize) -> f64 {
+        let (x, y) = ((i + 1) % 3, (i + 2) % 3);
+        let middle = (self.point[x] + self.point[y]) * 0.5;
+        let deviation = foot(face, quality, middle, (self.uv[x] + self.uv[y]) * 0.5).1 / quality.chord();
+        if self.point[x].dist(self.point[y]) < quality.chord() {
+            return deviation;
+        }
+        deviation.max(self.normal[x].angle(self.normal[y]) / quality.angle())
+    }
 }
 
 /// The polyline of a lane from its points (mesh index and parameter) in the direction of travel.
@@ -1627,94 +1837,7 @@ fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
 mod tests {
     use std::f64::consts::TAU;
 
-    use pm_geometry::{Frame, Plane, Sphere};
-
     use super::*;
-
-    /// Whether the rule of the refinement for `quality` flips the side from `uvs[1]` to `uvs[2]` on `surface`, between
-    /// the triangle of the first three points, counterclockwise in (u, v), and the last point beyond that side; and
-    /// whether the rule of the metric plane does.
-    fn flips(surface: &Surface, uvs: [Vec2; 4], quality: MeshQuality) -> (bool, bool) {
-        let region = uvs.iter().fold(Box2::empty(), |b, &uv| b.union(&Box2::new(uv, uv)));
-        let metric = Metric::of(surface, region, quality);
-        let points = uvs.map(|uv| Meshed::point(surface, uv));
-        let normals = uvs.map(|uv| Meshed::normal(surface, uv));
-        let mut rule = SurfaceDelaunay {
-            mirrored: false,
-            angle: quality.angle(),
-            points: &points,
-            normals: &normals,
-            poles: &[false; 4],
-            new: (points[3], normals[3], false),
-        };
-        let plane = uvs.map(|uv| metric.to_plane(uv));
-        (
-            rule.flips([0, 1, 2, 3], plane),
-            PlaneDelaunay.flips([0, 1, 2, 3], plane),
-        )
-    }
-
-    /// The quads of the tests of the rule: the triangle (0, 0), (2, −1), (2, 1) and a fourth point beyond its side at
-    /// u = 2, inside its circle (centre (1.25, 0), radius 1.25) or outside it, none on it, all scaled by `scale`
-    /// (per direction) about `at`.
-    fn quads(at: Vec2, scale: Vec2) -> Vec<[Vec2; 4]> {
-        let mut quads = vec![];
-        for x in [0.1, 0.3, 0.7, 2.0] {
-            for y in [-0.4, 0.2] {
-                quads.push(
-                    [(0.0, 0.0), (2.0, -1.0), (2.0, 1.0), (2.0 + x, y)]
-                        .map(|(u, v)| at + Vec2::new(u * scale.x, v * scale.y)),
-                );
-            }
-        }
-        quads
-    }
-
-    #[test]
-    fn in_a_plane_the_rule_of_the_refinement_is_delaunay_in_the_plane() {
-        let plane = Surface::Plane(Plane::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
-        ));
-        let mut flipped = 0;
-        for uvs in quads(Vec2::new(3.0, -2.0), Vec2::new(1.0, 1.0)) {
-            let (surface, expected) = flips(&plane, uvs, MeshQuality::new(0.05, 0.2));
-            assert_eq!(surface, expected, "{uvs:?}");
-            flipped += usize::from(expected);
-        }
-        assert!(
-            flipped > 0 && flipped < quads(Vec2::ZERO, Vec2::new(1.0, 1.0)).len(),
-            "both cases occur"
-        );
-    }
-
-    #[test]
-    fn on_a_sphere_the_rule_of_the_refinement_builds_the_convex_hull() {
-        // Far from the equator, where a step in u is shorter than one in v by the cosine of the latitude (0.45 at
-        // 1.1) and the metric plane (one scale per direction over the region) does not fit the surface; stretched
-        // along u, so that the quads are not much thinner in space than in the plane.
-        let sphere = Surface::Sphere(Sphere::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
-            50.0,
-        ));
-        let (mut flipped, mut planar) = (0, 0);
-        let quads = quads(Vec2::new(0.3, 1.1), Vec2::new(0.25, 0.1));
-        // The normals turn by 0.27 along the side from the first corner to the second: an angle of 0.5 lets the
-        // surface decide, one of 0.2 the plane.
-        let (coarse, fine) = (MeshQuality::new(0.05, 0.5), MeshQuality::new(0.05, 0.2));
-        for &uvs in &quads {
-            // The side from q to r lies on the hull where s lies below the plane of v, q and r.
-            let [v, q, r, s] = uvs.map(|uv| Meshed::point(&sphere, uv));
-            let hull = (s - v).dot((q - v).cross(r - v)) > 0.0;
-            let (surface, plane) = flips(&sphere, uvs, coarse);
-            assert_eq!(surface, hull, "{uvs:?}");
-            flipped += usize::from(hull);
-            planar += usize::from(plane != hull);
-            let (surface, plane) = flips(&sphere, uvs, fine);
-            assert_eq!(surface, plane, "{uvs:?}");
-        }
-        assert!(flipped > 0 && flipped < quads.len(), "both cases occur");
-        assert!(planar > 0, "the plane decides some quad otherwise");
-    }
 
     /// A winding loop along u from 1 to 1 + 2π with a notch between u = 2 and u = 3 that runs back: up at u = 3, to
     /// the left to u = 2 and down again.
@@ -1734,13 +1857,32 @@ mod tests {
     #[test]
     fn a_line_crosses_a_winding_loop_once_beside_its_notch_and_thrice_through_it() {
         let loop_ = notched();
-        assert_eq!(crossings(&loop_, 0, 5.0, TAU), Some(1));
-        assert_eq!(crossings(&loop_, 0, 2.7, TAU), Some(3));
+        assert_eq!(crossings(&loop_, 0, 5.0, TAU, false), Some(1));
+        assert_eq!(crossings(&loop_, 0, 2.7, TAU, false), Some(3));
         // Along the lane at u = 3, and through the corner at u = 2 where the loop turns back: neither is a seam.
-        assert_eq!(crossings(&loop_, 0, 3.0, TAU), None);
-        assert_eq!(crossings(&loop_, 0, 2.0, TAU), None);
+        assert_eq!(crossings(&loop_, 0, 3.0, TAU, false), None);
+        assert_eq!(crossings(&loop_, 0, 2.0, TAU, false), None);
         // At the start, where the loop crosses the line.
-        assert_eq!(crossings(&loop_, 0, 1.0, TAU), Some(1));
+        assert_eq!(crossings(&loop_, 0, 1.0, TAU, false), Some(1));
+    }
+
+    #[test]
+    fn a_step_along_the_line_at_the_end_of_the_cycle_is_no_crossing_unless_allowed() {
+        // Along the rim from u = 0.9 to 2π + 0.9 and down a step at its end: the step lies on the line u = 0.9, its
+        // two ends merge into one coordinate.
+        let stepped: Vec<Vec2> = [
+            (0.9, 0.0),
+            (3.0, 0.0),
+            (TAU, 0.0),
+            (TAU, 20.0),
+            (TAU + 0.9, 20.0),
+            (TAU + 0.9, 0.0),
+        ]
+        .map(|(u, v)| Vec2::new(u, v))
+        .to_vec();
+        assert_eq!(crossings(&stepped, 0, 0.9, TAU, false), None);
+        assert_eq!(crossings(&stepped, 0, 0.9, TAU, true), Some(1));
+        assert_eq!(crossings(&stepped, 0, 2.0, TAU, false), Some(1));
     }
 
     #[test]
@@ -1748,7 +1890,7 @@ mod tests {
         let hole: Vec<Vec2> = [(4.0, 1.0), (4.5, 1.0), (4.5, 2.0), (4.0, 2.0), (4.0, 1.0)]
             .map(|(u, v)| Vec2::new(u, v))
             .to_vec();
-        let polylines = [(notched(), true), (hole, false)];
+        let polylines: [LoopLine; 2] = [(vec![notched()], true), (vec![hole], false)];
         assert_eq!(
             seam_position(1.0, &polylines, 0, TAU),
             1.0,
@@ -1758,9 +1900,25 @@ mod tests {
         assert!(
             polylines
                 .iter()
-                .all(|(p, w)| crossings(p, 0, a, TAU) == Some(usize::from(*w))),
+                .all(|(p, w)| crossings(&p[0], 0, a, TAU, false) == Some(usize::from(*w))),
             "{a}"
         );
         assert!(!(2.0..=3.0).contains(&a) && !(4.0..=4.5).contains(&a));
+    }
+
+    #[test]
+    fn a_lune_crossed_only_along_its_poles_has_its_seam_along_a_meridian() {
+        // Down the meridian u = 0 and up u = 4, joined along the poles: every line between crosses it only along a
+        // pole, where no lane is.
+        let half = std::f64::consts::FRAC_PI_2;
+        let down = vec![Vec2::new(0.0, half), Vec2::new(0.0, 0.0), Vec2::new(0.0, -half)];
+        let up = vec![Vec2::new(4.0, -half), Vec2::new(4.0, 0.0), Vec2::new(4.0, half)];
+        let polylines: [LoopLine; 1] = [(vec![down, up], true)];
+        let a = seam_position(2.0, &polylines, 0, TAU);
+        let line = a.rem_euclid(TAU);
+        assert!(
+            same_parameter(line, 0.0) || same_parameter(line, TAU) || line == 4.0,
+            "{a}"
+        );
     }
 }

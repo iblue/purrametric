@@ -45,6 +45,7 @@
 
 mod analytic_box;
 mod bernstein;
+mod chart;
 mod circle;
 mod circle2;
 mod cone;
@@ -84,6 +85,7 @@ mod torus;
 mod test_support;
 
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, SEGMENT_CAPACITY};
+pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;
 pub use cone::Cone;

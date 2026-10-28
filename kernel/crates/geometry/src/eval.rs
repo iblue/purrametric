@@ -6,6 +6,7 @@
 
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
 
+use crate::chart::Chart;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
@@ -151,6 +152,22 @@ pub trait SurfaceEval {
             "the surface is regular somewhere in {region:?}, got the lengths {lengths:?}"
         );
         ParameterScales { lengths, curvatures }
+    }
+
+    /// The conformal chart of the surface over `region` (see [`Chart::conformal`]), every parameter line taken at
+    /// least `shortest` long across the region: e.g. for a triangulation whose triangles shall be shaped as on the
+    /// surface.
+    ///
+    /// # Preconditions
+    /// As for [`Chart::conformal`]; `region` lies in the domain.
+    ///
+    /// # Cost
+    /// ([`CHART_PIECES`](crate::CHART_PIECES) + 1)² evaluations of the first derivatives.
+    fn conformal_chart(&self, region: Box2, shortest: f64) -> Chart {
+        Chart::conformal(region, shortest, |u, v| {
+            let d = self.derivatives(u, v, 1);
+            (d.at(1, 0).length(), d.at(0, 1).length())
+        })
     }
 
     /// The region in which the whole surface appears once: per periodic direction one period [0, P], in the others
@@ -631,5 +648,24 @@ mod tests {
         feet_agree_with_uv_of(&Cone::new(f, 1.0, 0.5), p);
         feet_agree_with_uv_of(&Sphere::new(f, 2.0), p);
         feet_agree_with_uv_of(&Torus::new(f, 3.0, 1.0), p);
+    }
+
+    #[test]
+    fn the_conformal_chart_of_a_cylinder_is_the_affine_one_of_its_lengths() {
+        // The general fit for the special case of a surface whose lengths are constant: an unrolled mantle.
+        let radius = 2.5;
+        let cylinder = Surface::Cylinder(crate::Cylinder::new(
+            crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            radius,
+        ));
+        let region = Box2::new(Vec2::new(0.0, -3.0), Vec2::new(4.0, 5.0));
+        let chart = cylinder.conformal_chart(region, 0.1);
+        let affine = crate::Chart::affine(Vec2::new(radius, 1.0));
+        let origin = region.min;
+        for uv in [Vec2::new(1.0, 0.0), Vec2::new(3.5, 4.0), Vec2::new(-1.0, 6.0)] {
+            let a = chart.to_plane(uv) - chart.to_plane(origin);
+            let b = affine.to_plane(uv) - affine.to_plane(origin);
+            assert!((a - b).length() < 1e-9, "{uv:?}: {a:?} against {b:?}");
+        }
     }
 }

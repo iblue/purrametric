@@ -1,0 +1,21 @@
+description = "Bug report 2026-10-28-005730: the circle of radius 45.733 about the origin on Top swept along a line up to z = 79.693 and on along an arc of radius 75.411 turning by 110.54°, and a box on Top, 10 high, from x = −62.49 to −5.30 across y, added. The side of the box cuts the cylinder of the sweep along a line of constant u up to the top of the box, and the seam of its band in the mesh was put on that line: its polyline steps along the line, which the count of crossings took for one crossing, because it merged the two ends of the step as one point, and the mesh failed with loops that cross, a bug."
+
+# Checked by hand: the sweep is a cylinder πr²·79.693 and a sector of a torus πr²·R·θ (θ = 1.92935), 1 479 631.667,
+# with its centroid (R + r²/(4R))·sin(θ/2)/(θ/2) from the axis of the arc along its bisector. The box cuts the
+# cylinder in the segment beyond x = −5.299, r²·acos(d/r) − d·√(r² − d²), whose first moment in x is
+# −(2/3)·(r² − d²)^1.5; the torus lies above it.
+# Added: the sweep, the box 57.192 · 209.790 · 10, less 10 segments: 1 571 597.763; the area takes the band of
+# the cylinder inside the box and the segment twice from both and adds the faces of the box outside the cylinder,
+# 99 342.500; the centroid (−2.1901, 24.2741, 97.1184). Ten faces (the side of the box at x = −5.30 in two), twenty
+# edges, twelve vertices.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 1571597.762695173
+area = 99342.50011250563
+centroid = [-2.190119345971236, 24.274077154086136, 97.11836523791239]

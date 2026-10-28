@@ -60,7 +60,7 @@ pub use result::{
 };
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve};
-pub use triangulation::{FlipRule, PlaneDelaunay, Polygon, Side, Triangulation, TriangulationError};
+pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
