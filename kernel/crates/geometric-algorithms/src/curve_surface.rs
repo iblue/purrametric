@@ -213,9 +213,9 @@ impl Job<'_> {
     /// `uv` is a section all the same (sections are not clipped, see the module), which [`Job::lying_on`] finds from
     /// the probes at every start value; and the probes of an analytic surface cost little. On a blend surface the
     /// probes are general projections, and the parameter lines of a face beside a blend that the subdivision of an
-    /// intersection intersects with it run mostly far from the band of the blend: in a revolved part with a round
-    /// along its profile, a circle of its torus over 232° against a round of ten millimetres, five of six spans fell
-    /// away.
+    /// intersection intersects with it run mostly far from the band of the blend: in a part revolved by 232° with a
+    /// round of ten millimetres along its profile, leaving those spans out took the evaluations of the blend surface
+    /// from 9.3 to 5.1 million.
     ///
     /// # Cost
     /// A box per span of the curve; on a surface without an inverse a box per span area of the surface and a test of
