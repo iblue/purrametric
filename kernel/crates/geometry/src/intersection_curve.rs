@@ -1081,11 +1081,11 @@ struct Piece<'b> {
 }
 
 impl TracedBranch {
-    /// Ends the nodes of the last chunk in `direction` (`sign`) at `end`, the point fixed for its zone of touch: the
-    /// nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] of their tangent give way, except the first
-    /// of the chunk, which it shares with the chunk before, so that the last piece runs into the end along the tangent
-    /// of its node; the end gets the tangent and the curvature of the node before it, its (u, v) unrolled next to that
-    /// node.
+    /// Ends the nodes of the last chunk in `direction` (`sign`) at the end of `zone`, the point fixed for it: the nodes
+    /// it does not lie ahead of give way, and within the zone (nearer to the end than its length) also those from which
+    /// it does not lie ahead within [`MARCH_MAX_ANGLE`] of their tangent, so that the last piece runs into the end
+    /// along the tangent of its node; except the first of the chunk, which it shares with the chunk before. The end
+    /// gets the tangent and the curvature of the node before it, its (u, v) unrolled next to that node.
     ///
     /// Decision: within the angle of a step, not only ahead. A guide that follows an arm of the hyperbola around a
     /// crossing (see [`TouchZone::end`]) turns before it stops, as it passes the end or as its steps fall below
@@ -1093,11 +1093,18 @@ impl TracedBranch {
     /// a node into the end, with the tangent of the node at both, left both surfaces: by 8·10⁻³ mm on the cut of two
     /// blends at the corner of the round of three edges at r = 13, more than an edge may deviate
     /// ([`pm_numerics::MAX_LOCAL_TOL`]). Rejected: only where tracing passes the end, which left the guide that stops
-    /// near the vertex as it was.
-    fn end_at(&self, nodes: &mut Vec<GuideNode>, end: GuidePoint, sign: f64) {
+    /// near the vertex as it was. Within the zone only: the node at its border ([`TracedBranch::step`]) ends the
+    /// zone, and the arm of a hyperbola there need not point at the end yet.
+    fn end_at(&self, nodes: &mut Vec<GuideNode>, zone: TouchZone, sign: f64) {
+        let end = zone
+            .end
+            .expect("a guide ends at the end of a zone only where it is fixed");
         while nodes.len() > 1 {
             let last = nodes[nodes.len() - 1];
-            if (last.tangent * sign).angle(end.position - last.position) < MARCH_MAX_ANGLE {
+            let towards = end.position - last.position;
+            let ahead = towards.dot(last.tangent) * sign > 0.0;
+            let within = towards.length() < zone.length;
+            if ahead && !(within && (last.tangent * sign).angle(towards) >= MARCH_MAX_ANGLE) {
                 break;
             }
             nodes.pop();
@@ -1156,7 +1163,7 @@ impl TracedBranch {
         let (mut limit, mut closes) = (None, false);
         for _ in 0..GUIDE_CHUNK_STEPS {
             let node = *nodes.last().expect("a chunk has a node");
-            let next = match pair.step(&node, sign, pair.step_width(&node)) {
+            let next = match self.step(&node, direction, sign) {
                 Step::Node(next) => next,
                 Step::Bound(next, reason) => {
                     nodes.push(next);
@@ -1165,19 +1172,17 @@ impl TracedBranch {
                 }
                 Step::Singular(next) => {
                     nodes.extend(next);
-                    if let Some(end) = self.zones[direction.index()].and_then(|z| z.end) {
-                        self.end_at(&mut nodes, end, sign);
+                    if let Some(zone) = self.zones[direction.index()].filter(|z| z.end.is_some()) {
+                        self.end_at(&mut nodes, zone, sign);
                     }
                     limit = Some(DomainLimit::Singular);
                     break;
                 }
             };
             if self.passes_end(direction, &node, &next, sign) {
-                let end = self.zones[direction.index()]
-                    .and_then(|z| z.end)
-                    .expect("a guide passes only an end that is fixed");
+                let zone = self.zones[direction.index()].expect("a guide passes only the end of its zone");
                 nodes.push(next);
-                self.end_at(&mut nodes, end, sign);
+                self.end_at(&mut nodes, zone, sign);
                 limit = Some(DomainLimit::Singular);
                 break;
             }
@@ -1217,6 +1222,69 @@ impl TracedBranch {
             closes,
             away,
         })
+    }
+
+    /// The step of tracing in `direction` (`sign`) from `node` ([`SurfacePair::step`] with the width of the pair),
+    /// but one that runs from outside the zone of the end fixed for that direction into it gives way to the longest
+    /// step, within [`MARCH_MIN_STEP`], that ends at least [`MARCH_MIN_STEP`] outside the border of the zone (its
+    /// length from the end): the step as wide as the distance to the border if it ends outside, else one found by
+    /// halving that width. The step that runs in stays where none is found.
+    ///
+    /// Decision: a step does not jump into the zone of a fixed end. Within the zone the foot of the guide counts as the
+    /// exact point, and the zone ends at the first node at least its length from the end
+    /// ([`TracedBranch::zone_ranges`]); a step that runs from far outside into the zone took all of it into the zone.
+    /// On the cut of two blends at the corner of the round of three edges at r = 16, one step of 0.74 mm ran into the
+    /// zone of 0.017 mm, and there the foot of the guide on a lay 1.4·10⁻³ mm off b, more than an edge may deviate.
+    /// The node at the border comes from the corrector of tracing, as every node. By halving, since where a step
+    /// overshoots the crossing the corrector pulls its end back towards it: a width cut to the distance from the
+    /// border, or by how far the step ran in, still ran in (the round of two edges at r = 4.9). Rejected: a node put at
+    /// the border after tracing, pulled onto both surfaces from the guide of the long step, whose pieces then needed
+    /// exact points at 1.6 lengths of a zone from a crossing, where the corrector failed; and a zone that ends at its
+    /// length between two nodes, where the exact points jump by the deviation of the guide there.
+    ///
+    /// # Cost
+    /// Where a step runs into the zone, one more step, or up to log₂(width / [`MARCH_MIN_STEP`]) more where the
+    /// branch bends: once per fixed end.
+    fn step(&self, node: &GuideNode, direction: Direction, sign: f64) -> Step {
+        let width = self.pair.step_width(node);
+        let step = self.pair.step(node, sign, width);
+        let Step::Node(next) = &step else {
+            return step;
+        };
+        let Some(zone) = self.zones[direction.index()] else {
+            return step;
+        };
+        let Some(end) = zone.end else {
+            return step;
+        };
+        let border = zone.length + MARCH_MIN_STEP;
+        if next.position.dist(end.position) >= zone.length || node.position.dist(end.position) <= border {
+            return step;
+        }
+        // First the width that ends at the border where the branch runs straight at the end, then halving below it.
+        let chord = (node.position.dist(end.position) - border).min(width);
+        if chord >= MARCH_MIN_STEP
+            && let Step::Node(n) = self.pair.step(node, sign, chord)
+            && n.position.dist(end.position) >= border
+        {
+            return Step::Node(n);
+        }
+        let (mut short, mut long) = (0.0, chord);
+        let mut outside = None;
+        while long - short > MARCH_MIN_STEP {
+            let middle = (short + long) / 2.0;
+            if middle < MARCH_MIN_STEP {
+                break;
+            }
+            match self.pair.step(node, sign, middle) {
+                Step::Node(n) if n.position.dist(end.position) >= border => {
+                    outside = Some(n);
+                    short = middle;
+                }
+                _ => long = middle,
+            }
+        }
+        outside.map_or(step, Step::Node)
     }
 
     /// The point of the guide at t between two of `nodes` (in the order of tracing, either way): the quintic piece of

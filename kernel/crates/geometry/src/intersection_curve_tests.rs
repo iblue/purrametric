@@ -280,6 +280,12 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
 /// parallel axis through (2, 0, 0), traced from a point on it with both ends fixed at the crossing (4, 0, 0), where
 /// the cylinder touches the outside of the tube for `gap` = 0; with the domain of the curve.
 fn lobe_to_the_crossing(gap: f64) -> (IntersectionCurve, CurveDomain) {
+    // The reach of the crossing, beyond the vertex √(2 · gap / |λ|) ≈ 2·10⁻³ of the hyperbola for |gap| = 10⁻⁶.
+    lobe_with_zone(gap, 0.05)
+}
+
+/// [`lobe_to_the_crossing`] with zones of the length `length`.
+fn lobe_with_zone(gap: f64, length: f64) -> (IntersectionCurve, CurveDomain) {
     let axis = |origin: Vec3| Frame::new(origin, Vec3::Z, Vec3::X).expect("not parallel");
     let torus = Surface::Torus(Torus::new(axis(Vec3::ZERO), 3.0, 1.0));
     let cylinder = Surface::Cylinder(Cylinder::new(axis(Vec3::new(2.0, 0.0, 0.0)), 2.0 + gap));
@@ -293,11 +299,7 @@ fn lobe_to_the_crossing(gap: f64) -> (IntersectionCurve, CurveDomain) {
     let pair = SurfacePair::new(cylinder, torus, Some(Side::A));
     // On the lobe at the angle 0.5 about the axis of the cylinder.
     let start = seed(&pair, Vec3::new(3.755, 0.959, 0.483));
-    // The reach of the crossing, beyond the vertex √(2 · gap / |λ|) ≈ 2·10⁻³ of the hyperbola for |gap| = 10⁻⁶.
-    let zone = Some(TouchZone {
-        length: 0.05,
-        end: Some(end),
-    });
+    let zone = Some(TouchZone { length, end: Some(end) });
     let curve = IntersectionCurve::new(pair, start, false).with_touch_zones([zone, zone]);
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     (curve, d)
@@ -340,6 +342,38 @@ fn a_guide_ends_at_the_fixed_end_of_its_zone_also_where_it_passes_it() {
             curve.deviation(d.t0, d.t1)
         );
     }
+}
+
+#[test]
+fn a_step_of_tracing_does_not_jump_into_the_zone_of_a_fixed_end() {
+    // A zone far shorter than the steps towards the crossing: the guide reaches it with a node just outside its
+    // border, from which the zone begins, not with a step from far outside that would take all of it into the zone.
+    let length = 1e-3;
+    let (curve, d) = lobe_with_zone(0.0, length);
+    let crossing = Vec3::new(4.0, 0.0, 0.0);
+    for direction in [Direction::Behind, Direction::Ahead] {
+        let mut nodes = Vec::new();
+        for k in 0.. {
+            let Some(chunk) = curve.guide_chunk(direction, k) else {
+                break;
+            };
+            nodes.extend(chunk.nodes().iter().map(|n| n.position.dist(crossing)));
+        }
+        let border = nodes
+            .iter()
+            .rev()
+            .copied()
+            .find(|&x| x >= length)
+            .expect("the guide comes from outside the zone");
+        assert!(
+            border < 2.0 * length,
+            "{direction:?}: the zone begins {border} from the end"
+        );
+    }
+    for t in [d.t0, d.t1] {
+        assert!(curve.eval(t).dist(crossing) <= LINEAR_RESOLUTION);
+    }
+    assert!(curve.deviation(d.t0, d.t1) <= 1e-5, "{}", curve.deviation(d.t0, d.t1));
 }
 
 #[test]

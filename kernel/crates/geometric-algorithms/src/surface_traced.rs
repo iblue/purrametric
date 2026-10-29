@@ -1733,7 +1733,7 @@ impl<'s> Search<'s> {
             merge(&mut queue, c, self.tol);
         }
         let half = self.region.space.diagonal() / 2.0;
-        let mut points = Vec::new();
+        let mut points: Vec<IntersectionPoint> = Vec::new();
         // The crossings resolved: their point, the radius of their zone and the index of their point.
         let mut crossings: Vec<(Vec3, f64, usize)> = Vec::new();
         // The branches that go, removed once every candidate is resolved: the candidates refer to branches by index.
@@ -1746,9 +1746,16 @@ impl<'s> Search<'s> {
                 .iter()
                 .find(|(x, radius, _)| x.dist(c.point.position) <= *radius)
             {
-                // Within the zone of a crossing already resolved: one of its half branches ends here.
+                // Within the zone of a crossing already resolved: one of its half branches ends here, as the ends
+                // resolved with it do.
+                let x = &points[junction];
+                let p = GuidePoint {
+                    position: x.position,
+                    uv_a: x.uv_a,
+                    uv_b: x.uv_b,
+                };
                 for &(b, end) in &c.ends {
-                    branches[b].ends[end] = Some(junction);
+                    end_at_junction(&mut branches[b], end, junction, p);
                 }
                 continue;
             }
@@ -2098,30 +2105,8 @@ impl<'s> Search<'s> {
                 }
             }
         }
-        // Every end at the crossing ends in the point Junction; a traced end exactly there, the end of its zone of
-        // touch, so that the curves of all branches meet in the parameter planes too.
         for (b, end) in ending {
-            let r = &mut branches[b];
-            r.ends[end] = Some(junction);
-            let Curve::Intersection(curve) = &r.curve else {
-                continue;
-            };
-            let mut zones = curve.touch_zones();
-            let Some(zone) = zones[end] else {
-                // A piece of a branch that passes the crossing within the tolerance: it ends there already.
-                continue;
-            };
-            if zone.end == Some(p) {
-                // Traced towards the crossing with its end fixed there.
-                continue;
-            }
-            zones[end] = Some(TouchZone { end: Some(p), ..zone });
-            let zoned = Arc::new(curve.with_touch_zones(zones));
-            let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
-            let (t0, t1) = if end == 0 { (d.t0, r.t1) } else { (r.t0, d.t1) };
-            let ends = r.ends;
-            *r = raw(&zoned, t0, t1, false, r.limits);
-            r.ends = ends;
+            end_at_junction(&mut branches[b], end, junction, p);
         }
         Ok(out)
     }
@@ -2477,6 +2462,32 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
         Some(m) => m.ends.extend(c.ends),
         None => queue.push(c),
     }
+}
+
+/// Ends the end `end` (0 its start, 1 its end) of the branch `r` in the point `Junction` with the index `junction` at
+/// `p`, the point of a crossing: a traced end exactly there, the end of its zone of touch fixed at `p`, so that the
+/// curves of all branches meet in the parameter planes too. A traced end without a zone (a piece of a branch that
+/// passes the crossing within the tolerance) ends there already.
+fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
+    r.ends[end] = Some(junction);
+    let Curve::Intersection(curve) = &r.curve else {
+        return;
+    };
+    let mut zones = curve.touch_zones();
+    let Some(zone) = zones[end] else {
+        return;
+    };
+    if zone.end == Some(p) {
+        // Traced towards the crossing with its end fixed there.
+        return;
+    }
+    zones[end] = Some(TouchZone { end: Some(p), ..zone });
+    let zoned = Arc::new(curve.with_touch_zones(zones));
+    let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
+    let (t0, t1) = if end == 0 { (d.t0, r.t1) } else { (r.t0, d.t1) };
+    let ends = r.ends;
+    *r = raw(&zoned, t0, t1, false, r.limits);
+    r.ends = ends;
 }
 
 /// Splits the branch `b` at t, where it passes a crossing within the tolerance: a closed one opens there, an open
