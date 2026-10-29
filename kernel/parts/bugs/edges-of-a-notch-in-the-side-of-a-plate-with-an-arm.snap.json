@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "6a3bfb1ad25a7906",
+  "hash": "8cc57389a0753e24",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,15 +13,15 @@
       "edges": 240,
       "vertices": 132,
       "genus": 8,
-      "volume": 97106.16410249831,
+      "volume": 97106.16410249828,
       "area": 29436.057656040724,
       "centroid": [
-        29.154307791493853,
-        -1.6023815680871396,
-        5.9061791200701315e-9
+        29.15430779149382,
+        -1.6023815680871365,
+        5.906177339321358e-9
       ],
       "min": [
-        -0.7523457880361851,
+        -0.752345788036085,
         -45.00000000000001,
         -29.99999999857547
       ],
@@ -217,16 +217,15 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 37,
-        "CurveEvaluations": 5056,
-        "CurveSurfaceIntersections": 24,
+        "CurveEvaluations": 4800,
+        "CurveSurfaceIntersections": 34,
         "LeafCopies": 24,
         "MarchingSteps": 256,
         "NewtonSolves": 804,
         "NewtonSteps": 540,
         "NotConverged": 6,
-        "Projections": 146,
+        "Projections": 152,
         "QuadratureIntervals": 66,
-        "RootSteps": 12,
         "SubdivisionPairs": 18,
         "SurfaceEvaluations": 9035,
         "SurfaceIntersections": 4
@@ -407,18 +406,18 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 88,
-        "CurveEvaluations": 33607,
-        "CurveSurfaceIntersections": 62,
+        "CurveEvaluations": 31723,
+        "CurveSurfaceIntersections": 91,
         "LeafCopies": 25,
         "MarchingSteps": 1874,
         "NewtonSolves": 7233,
         "NewtonSteps": 6510,
         "NotConverged": 119,
-        "Projections": 2277,
+        "Projections": 2149,
         "QuadratureIntervals": 1499,
-        "RootSteps": 613,
+        "RootSteps": 546,
         "SubdivisionPairs": 144,
-        "SurfaceEvaluations": 82463,
+        "SurfaceEvaluations": 82326,
         "SurfaceIntersections": 10
       }
     }

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "3c8a442a4d373b84",
+  "hash": "5c4fbbfd23b20f39",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,15 +13,15 @@
       "edges": 3,
       "vertices": 2,
       "genus": 0,
-      "volume": 3371.89342756164,
-      "area": 1478.0635455170773,
+      "volume": 3371.8934275616407,
+      "area": 1478.0635455170957,
       "centroid": [
-        9.184821611363551e-10,
-        -4.8438434584443436e-9,
-        -12.51086582363904
+        9.184812999816746e-10,
+        -4.84384276517384e-9,
+        -12.510865823639037
       ],
       "min": [
-        -12.00028746080671,
+        -12.00028746081217,
         -6.0,
         -20.0
       ],
@@ -44,15 +44,15 @@
       "edges": 3,
       "vertices": 2,
       "genus": 0,
-      "volume": 3371.893427561638,
-      "area": 1478.063545517075,
+      "volume": 3371.8934275616384,
+      "area": 1478.0635455170939,
       "centroid": [
-        9.184811069259252e-10,
-        -4.843843406378454e-9,
+        9.184823429299544e-10,
+        -4.843842874857942e-9,
         12.510865823639039
       ],
       "min": [
-        -12.00028746080671,
+        -12.00028746081217,
         -6.0,
         -6.405228280367342e-6
       ],
@@ -94,19 +94,19 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 21,
-        "CurveEvaluations": 188798,
-        "CurveSurfaceIntersections": 4,
+        "CurveEvaluations": 156236,
+        "CurveSurfaceIntersections": 90,
         "FaceIntersections": 1,
         "LeafCopies": 5,
         "MarchingSteps": 936,
-        "NewtonSolves": 6298,
+        "NewtonSolves": 6294,
         "NewtonSteps": 8549,
-        "NotConverged": 365,
-        "Projections": 2706,
+        "NotConverged": 363,
+        "Projections": 2703,
         "QuadratureIntervals": 292,
-        "RootSteps": 4218,
+        "RootSteps": 4025,
         "SubdivisionPairs": 879,
-        "SurfaceEvaluations": 68324,
+        "SurfaceEvaluations": 68133,
         "SurfaceIntersections": 1
       }
     }

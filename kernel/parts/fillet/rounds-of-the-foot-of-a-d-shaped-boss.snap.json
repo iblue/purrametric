@@ -88,18 +88,18 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 58,
-        "CurveEvaluations": 34564,
-        "CurveSurfaceIntersections": 176,
+        "CurveEvaluations": 32052,
+        "CurveSurfaceIntersections": 216,
         "LeafCopies": 10,
-        "MarchingSteps": 2116,
-        "NewtonSolves": 8476,
-        "NewtonSteps": 11551,
+        "MarchingSteps": 2119,
+        "NewtonSolves": 8501,
+        "NewtonSteps": 11569,
         "NotConverged": 52,
-        "Projections": 5984,
+        "Projections": 5996,
         "QuadratureIntervals": 244,
-        "RootSteps": 1709,
+        "RootSteps": 1544,
         "SubdivisionPairs": 961,
-        "SurfaceEvaluations": 75360,
+        "SurfaceEvaluations": 75550,
         "SurfaceIntersections": 26
       }
     }

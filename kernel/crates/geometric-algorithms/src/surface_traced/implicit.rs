@@ -1,6 +1,7 @@
 //! The search for start points of a pair in which one side enters by its signed distance d, the implicit way (see the
 //! deviations of the module above): only the other side P is subdivided, and the start points are the zeros of
-//! f = d ∘ S_P along the rims of the leaves of P, isolated by a Lipschitz constant.
+//! f = d ∘ S_P along the rims of the leaves of P, isolated by a Lipschitz constant, or in closed form where a rim line
+//! has one against the implicit surface.
 
 use pm_geometry::{Curve, CurveEval, GuidePoint, Implicit, NormalCone, Side, Surface, SurfaceEval};
 use pm_numerics::{
@@ -8,8 +9,9 @@ use pm_numerics::{
 };
 
 use super::{Ball, Candidate, Rim, SUBDIVISION_MAX_PAIRS, Search, Strip, halves, rims_on, swapped};
+use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
-use crate::{IntersectionError, PROJECTION_TARGET, surface_distance};
+use crate::{Contact, IntersectionError, PROJECTION_TARGET, surface_distance};
 
 /// A Lipschitz constant in space of the signed distance of an implicit side: a distance from a set changes by at most
 /// as much as the point moves (the triangle inequality), and the closed form of the cone, which is a distance only
@@ -165,9 +167,10 @@ impl Search<'_> {
 
     /// The start points on the rims `rims` of leaves of P, which lie on one parameter line C of P, ascending: the
     /// intervals of the rims merged (a rim that two leaves share, or that continues along the line, is searched
-    /// once), and over each interval the zeros of f(t) = d(C(t)) isolated by [`Lipschitz::isolate`], with the bound of
-    /// the speed of C over the interval as the Lipschitz constant (d is 1-Lipschitz in space). A root is a start point
-    /// ([`Search::push_start`]); a place where f may touch zero gives those of [`touch_crossings`].
+    /// once), and over each interval the zeros of f(t) = d(C(t)): by the closed form of C against the implicit surface
+    /// where it has one ([`closed_roots`]), otherwise isolated by [`Lipschitz::isolate`] ([`isolated_roots`]), with
+    /// the bound of the speed of C over the interval as the Lipschitz constant (d is 1-Lipschitz in space). A root is
+    /// a start point ([`Search::push_start`]); a place where f may touch zero gives those of [`touch_crossings`].
     ///
     /// The leaves of the isolation are at most the minimum size long in space: their width in t is the minimum size
     /// over the bound of the speed. Decision: from that bound, not from the lengths of a unit step of the surface
@@ -185,11 +188,12 @@ impl Search<'_> {
     /// `rims` is not empty, lies on one line of P, and is sorted by its start.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] where the refinement of a root fails; those of [`Search::line_starts`].
+    /// [`IntersectionError::NotConverged`] where the refinement of a root fails; those of [`Search::line_starts`] and
+    /// of the closed form.
     ///
     /// # Cost
-    /// Per interval the evaluations of the isolation, about log₂(length / minimum size) per zero; a projection onto
-    /// the implicit side per start point.
+    /// Per interval the closed form, O(1), or the evaluations of the isolation, about log₂(length / minimum size) per
+    /// zero; a projection onto the implicit side per start point.
     fn isolated_starts(
         &self,
         distance: Implicit<'_>,
@@ -201,24 +205,23 @@ impl Search<'_> {
         let Some(curve) = self.pair.surface(line.side).parameter_line(line.axis, line.at) else {
             return Ok(());
         };
+        let implicit = (self.pair.surface(line.side.other()), self.uv(line.side.other()));
         let own = self.uv(line.side);
         let axis = line.axis.index();
         let (t0, t1) = (own.min.component(axis), own.max.component(axis));
-        let f = |t: f64| {
-            let d = curve.derivatives(t, 1);
-            let (value, gradient) = distance.signed_distance(d.at(0));
-            (value, gradient.dot(d.at(1)))
-        };
+        let (f, bend) = distance_along(&curve, distance);
         if [t0, (t0 + t1) / 2.0, t1].iter().all(|&t| f(t).0.abs() <= self.tol) {
             return self.line_starts(line, rims, self.uv(line.side.other()), starts, touches);
         }
-        let bend = |t: f64| {
-            let d = curve.derivatives(t, 2);
-            distance.signed_distance(d.at(0)).1.dot(d.at(2))
-        };
         let min_size = MIN_FEATURE_FACTOR * self.tol;
         let mut general: Vec<Rim> = Vec::new();
         for (lo, hi) in merged(rims) {
+            if let Some(roots) = closed_roots(&curve, implicit, (lo, hi), &f, &bend, self.tol) {
+                for t in roots? {
+                    self.push_start(&curve, rims[0], t, starts);
+                }
+                continue;
+            }
             let bound = curve.derivative_bound(lo, hi).filter(|b| b.is_finite());
             let width = bound.map(|b| min_size / b);
             let (Some(constant), Some(width)) = (bound, width) else {
@@ -238,14 +241,7 @@ impl Search<'_> {
                 continue;
             }
             let failed = |_| IntersectionError::NotConverged(curve.eval(lo));
-            let mut points = Vec::new();
-            for place in Lipschitz::isolate(f, lo, hi, constant, width, PROJECTION_TARGET).map_err(failed)? {
-                match place {
-                    Isolated::Root { t, .. } => points.push(t),
-                    Isolated::Touch(e) => points.extend(touch_crossings(f, bend, &e).map_err(failed)?),
-                }
-            }
-            for t in joined(&points, f, bend, self.tol).map_err(failed)? {
+            for t in isolated_roots(&f, &bend, (lo, hi), constant, width, self.tol).map_err(failed)? {
                 self.push_start(&curve, rims[0], t, starts);
             }
         }
@@ -334,6 +330,101 @@ impl Search<'_> {
         }
         Ok(())
     }
+}
+
+/// f(t) = d(C(t)) along the curve `curve` C for the signed distance `distance` d, with its slope ∇d · C′; and its bend
+/// ∇d · C″, the slope of the slope without the curvature of d, which the refinements of an extremum need only
+/// approximately ([`Roots::find_in`] is safeguarded).
+fn distance_along<'c>(
+    curve: &'c Curve,
+    distance: Implicit<'c>,
+) -> (impl Fn(f64) -> (f64, f64) + 'c, impl Fn(f64) -> f64 + 'c) {
+    let f = move |t: f64| {
+        let d = curve.derivatives(t, 1);
+        let (value, gradient) = distance.signed_distance(d.at(0));
+        (value, gradient.dot(d.at(1)))
+    };
+    let bend = move |t: f64| {
+        let d = curve.derivatives(t, 2);
+        distance.signed_distance(d.at(0)).1.dot(d.at(2))
+    };
+    (f, bend)
+}
+
+/// The zeros of f (with its slope; `bend` the slope of the slope or an approximation of it) over [lo, hi], ascending,
+/// isolated by [`Lipschitz::isolate`] with the Lipschitz constant `constant` in leaves `width` wide: the roots, and at
+/// a place where f may touch zero those of [`touch_crossings`], then those between which f stays within `tol` joined
+/// ([`joined`]). The general way of [`Search::isolated_starts`].
+///
+/// # Preconditions
+/// lo < hi; `constant` bounds |f′| over [lo, hi]; `width` > 0.
+///
+/// # Errors
+/// [`SolveError`] if the isolation or a refinement fails.
+///
+/// # Cost
+/// The evaluations of the isolation, about log₂((hi − lo) / width) per zero, and the refinements.
+fn isolated_roots(
+    f: &impl Fn(f64) -> (f64, f64),
+    bend: &impl Fn(f64) -> f64,
+    (lo, hi): (f64, f64),
+    constant: f64,
+    width: f64,
+    tol: f64,
+) -> Result<Vec<f64>, SolveError> {
+    let mut points = Vec::new();
+    for place in Lipschitz::isolate(f, lo, hi, constant, width, PROJECTION_TARGET)? {
+        match place {
+            Isolated::Root { t, .. } => points.push(t),
+            Isolated::Touch(e) => points.extend(touch_crossings(f, bend, &e)?),
+        }
+    }
+    joined(&points, f, bend, tol)
+}
+
+/// The zeros of f = d ∘ C over [lo, hi] as [`isolated_roots`] gives them, from the closed form of the line `curve`
+/// against the implicit surface over its range (`implicit`, see [`closed_form`]): its points, all crossings, joined as
+/// the isolated roots are ([`joined`]). Empty where the pair has no closed form in its position, and where the closed
+/// form reports a touch (a point `Tangential`) or a section: the special case of [`isolated_roots`].
+///
+/// Decision: the isolation decides a touch and a section. The closed forms decide by depth, a curve that cuts the
+/// surface less deeply than the tolerance touches it once where it comes closest, whether or not it reaches it, while
+/// the isolation keeps a start only where f changes its sign ([`touch_crossings`]); the side of zero on which the
+/// extremum lies needs the second order of d along the curve, which the closed forms do not give. A section, where f
+/// stays within the tolerance over the interval, is rarer still. Both are what the isolation is for; the crossings
+/// are what a rim of a leaf has almost always. Rejected: taking the touch as a start point, the start of a branch
+/// that grazes the rim (see [`touch_crossings`]); and the sign of the extremum from `bend`, which lacks the curvature
+/// of the implicit surface (a line touching a cylinder has none).
+///
+/// Decision: per interval of the rims, not over the whole line as the general way of a line
+/// ([`Search::line_starts`]), so that its roots are those of the isolation over the same interval, and its points
+/// pass the same tests ([`Search::push_start`]). Rejected: [`Search::line_starts`] for every line with a closed form,
+/// which reports the touches as start points.
+///
+/// # Errors
+/// Those of the closed form; [`IntersectionError::NotConverged`] where the refinement of an extremum between two
+/// points fails ([`joined`]).
+///
+/// # Cost
+/// The closed form, O(1) (a curve × curve intersection for a cross section or a profile), and two evaluations of f
+/// per pair of neighbouring points.
+fn closed_roots(
+    curve: &Curve,
+    (surface, uv): (&Surface, Box2),
+    (lo, hi): (f64, f64),
+    f: &impl Fn(f64) -> (f64, f64),
+    bend: &impl Fn(f64) -> f64,
+    tol: f64,
+) -> Option<Result<Vec<f64>, IntersectionError>> {
+    let x = match closed_form(curve, surface, lo, hi, uv, tol)? {
+        Ok(x) => x,
+        Err(e) => return Some(Err(e)),
+    };
+    if !x.sections.is_empty() || x.points.iter().any(|p| p.contact == Contact::Tangential) {
+        return None;
+    }
+    let points: Vec<f64> = x.points.iter().map(|p| p.t).collect();
+    Some(joined(&points, f, bend, tol).map_err(|_| IntersectionError::NotConverged(curve.eval(lo))))
 }
 
 /// The intervals of `rims`, sorted by their start, with those that overlap or meet merged.
@@ -444,10 +535,89 @@ fn touch_crossings(
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::ParameterAxis;
+    use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+
+    use pm_geometry::{Circle, Cylinder, Line, ParameterAxis, Plane, Sphere, Torus};
+    use pm_numerics::Vec3;
 
     use super::*;
+    use crate::surface_test_support::{TOL, frame, region};
     use crate::surface_traced::RimLine;
+
+    /// The roots of f = d ∘ C over the range `range` of `curve` against the implicit surface `surface` over its whole
+    /// range: by the closed form ([`closed_roots`]) and by the isolation ([`isolated_roots`]), with the constant and
+    /// the width of the leaves as [`Search::isolated_starts`] takes them.
+    fn both_roots(curve: &Curve, surface: &Surface, range: (f64, f64)) -> (Option<Vec<f64>>, Vec<f64>) {
+        let distance = surface.implicit().expect("an implicit surface");
+        let (f, bend) = distance_along(curve, distance);
+        let uv = region(surface, surface).uv_a;
+        let closed = closed_roots(curve, (surface, uv), range, &f, &bend, TOL).map(|r| r.expect("closed form"));
+        let constant = curve
+            .derivative_bound(range.0, range.1)
+            .expect("a line or a conic has a bound");
+        let width = MIN_FEATURE_FACTOR * TOL / constant;
+        let isolated = isolated_roots(&f, &bend, range, constant, width, TOL).expect("the isolation converges");
+        (closed, isolated)
+    }
+
+    #[test]
+    fn the_closed_form_of_a_rim_gives_the_roots_of_the_isolation() {
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.0));
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let oblique = Vec3::new(FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2);
+        let line = |origin: Vec3, direction: Vec3| Curve::Line(Line::new(origin, direction));
+        let circle = |centre: Vec3, axis: Vec3, radius: f64| Curve::Circle(Circle::new(frame(centre, axis), radius));
+        let turn = (0.0, TAU);
+        // Per case the curve over its range, the surface and how many times the curve crosses it.
+        let cases = [
+            (line(Vec3::new(0.0, 0.0, -1.0), oblique), (-3.0, 3.0), &plane, 1),
+            (circle(Vec3::new(0.0, 0.0, 0.5), oblique, 2.0), turn, &plane, 2),
+            (circle(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, 1.0), turn, &plane, 0),
+            (line(Vec3::new(-5.0, 0.5, 0.0), Vec3::X), (0.0, 10.0), &cylinder, 2),
+            (circle(Vec3::new(2.0, 0.0, 1.0), Vec3::Z, 1.5), turn, &cylinder, 2),
+            (line(Vec3::new(-5.0, 0.0, 0.5), Vec3::X), (0.0, 10.0), &torus, 4),
+            (circle(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, 2.0), turn, &sphere, 2),
+        ];
+        for (curve, range, surface, crossings) in cases {
+            let (closed, isolated) = both_roots(&curve, surface, range);
+            let closed = closed.expect("a closed form");
+            assert_eq!(
+                (closed.len(), isolated.len()),
+                (crossings, crossings),
+                "{curve:?} on {surface:?}"
+            );
+            let (f, _) = distance_along(&curve, surface.implicit().expect("an implicit surface"));
+            for (&c, &i) in closed.iter().zip(&isolated) {
+                assert!(f(c).0.abs() <= PROJECTION_TARGET && f(i).0.abs() <= PROJECTION_TARGET);
+                // Each root within the target of f, so within the target over the rate of f along the curve apart.
+                let apart = 2.0 * PROJECTION_TARGET * curve.derivative(c).length() / f(c).1.abs();
+                assert!(
+                    curve.eval(c).dist(curve.eval(i)) <= apart,
+                    "{c} against {i} on {surface:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_touch_and_a_position_without_a_closed_form_are_isolated() {
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        // A circle whose lowest point lies half the tolerance above the plane: the closed form reports a touch, the
+        // isolation no root, since f does not change its sign.
+        let touching = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 2.0 + TOL / 2.0), Vec3::X), 2.0));
+        let (closed, isolated) = both_roots(&touching, &plane, (0.0, TAU));
+        assert!(closed.is_none());
+        assert!(isolated.is_empty());
+        // A circle tilted against the axis of a cylinder: no closed form.
+        let tilted = Vec3::new(1.0, 1.0, 1.0).normalized().expect("not zero");
+        let oblique = Curve::Circle(Circle::new(frame(Vec3::new(2.0, 0.0, 0.0), tilted), 1.0));
+        let (closed, isolated) = both_roots(&oblique, &cylinder, (0.0, TAU));
+        assert!(closed.is_none());
+        assert_eq!(isolated.len(), 2);
+    }
 
     /// The parabola (t − at)² + lift with its slope, and its bend, the constant 2.
     fn parabola(at: f64, lift: f64) -> (impl Fn(f64) -> (f64, f64), impl Fn(f64) -> f64) {

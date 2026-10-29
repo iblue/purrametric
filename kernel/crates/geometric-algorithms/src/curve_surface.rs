@@ -72,7 +72,8 @@ use crate::{
     GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
 };
 
-/// See [`crate::GeometricAlgorithmsCurve::intersect_surface`]. Every pair of types written out.
+/// See [`crate::GeometricAlgorithmsCurve::intersect_surface`]: the closed form of the pair ([`Job::closed_form`]),
+/// otherwise the general way.
 pub(crate) fn intersect_surface(
     curve: &Curve,
     surface: &Surface,
@@ -81,40 +82,36 @@ pub(crate) fn intersect_surface(
     uv: Box2,
     tol: f64,
 ) -> Result<CurveSurfaceIntersection, IntersectionError> {
-    assert!(
-        is_finite_range(t0, t1),
-        "an intersection of a curve with a surface needs a finite range, got [{t0}, {t1}]"
-    );
-    assert!(
-        !uv.is_empty(),
-        "an intersection with a surface needs a parameter range, got the empty box"
-    );
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
     pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
-    let job = Job {
-        curve,
-        surface,
-        t0,
-        t1,
-        uv,
-        tol,
-        probing: OnceCell::new(),
-    };
-    match (curve, surface) {
-        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => job.plane(plane),
-        (Curve::Line(line), Surface::Cylinder(cylinder)) => job.line_cylinder(line, cylinder),
-        (Curve::Circle(_) | Curve::Ellipse(_), Surface::Cylinder(cylinder)) => job.conic_cylinder(cylinder),
-        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Extrusion(extrusion)) => {
-            job.extrusion(extrusion)
-        }
-        (
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
-            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
-        ) => job.revolution(),
-        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Nurbs(_) | Surface::Blend(_))
-        | (Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_), _) => job.general(),
-    }
+    let job = Job::new(curve, surface, t0, t1, uv, tol);
+    job.closed_form().unwrap_or_else(|| job.general())
 }
+
+/// [`crate::GeometricAlgorithmsCurve::intersect_surface`] where the pair has a closed form in its position, the same
+/// result; empty where it would take the general way. For a caller with a general way of its own, e.g. the zeros of
+/// the signed distance of a surface along a parameter line of another isolated by a Lipschitz constant, which the
+/// closed form replaces where it exists.
+///
+/// # Preconditions
+/// As for [`intersect_surface`].
+///
+/// # Errors
+/// As for [`intersect_surface`], from the closed form.
+///
+/// # Cost
+/// That of the closed form; where there is none, the tests of the position that rule it out (at most the samples of a
+/// circle about an axis it does not keep its distance from).
+pub(crate) fn closed_form(curve: &Curve, surface: &Surface, t0: f64, t1: f64, uv: Box2, tol: f64) -> Closed {
+    let closed = Job::new(curve, surface, t0, t1, uv, tol).closed_form();
+    if closed.is_some() {
+        pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
+    }
+    closed
+}
+
+/// The result of a closed form of a curve against a surface; empty where the position of the pair has none, which
+/// the general way then decides.
+pub(crate) type Closed = Option<Result<CurveSurfaceIntersection, IntersectionError>>;
 
 /// The largest angle between the normals at the feet of two neighbouring start values of the general way (see
 /// [`Job::start_values`]). An eighth of a turn: an extremum of the signed distance is where the normal at the foot is
@@ -152,7 +149,51 @@ struct Probe {
     foot: Vec2,
 }
 
-impl Job<'_> {
+impl<'g> Job<'g> {
+    /// The job of `curve` over [t0, t1] against `surface` over `uv` with the tolerance `tol`.
+    ///
+    /// # Preconditions
+    /// As for [`intersect_surface`].
+    fn new(curve: &'g Curve, surface: &'g Surface, t0: f64, t1: f64, uv: Box2, tol: f64) -> Job<'g> {
+        assert!(
+            is_finite_range(t0, t1),
+            "an intersection of a curve with a surface needs a finite range, got [{t0}, {t1}]"
+        );
+        assert!(
+            !uv.is_empty(),
+            "an intersection with a surface needs a parameter range, got the empty box"
+        );
+        assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+        Job {
+            curve,
+            surface,
+            t0,
+            t1,
+            uv,
+            tol,
+            probing: OnceCell::new(),
+        }
+    }
+
+    /// The closed form of the pair in its position, see the module; empty where the general way decides. Every pair
+    /// of types written out.
+    fn closed_form(&self) -> Closed {
+        match (self.curve, self.surface) {
+            (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => Some(self.plane(plane)),
+            (Curve::Line(line), Surface::Cylinder(cylinder)) => Some(self.line_cylinder(line, cylinder)),
+            (Curve::Circle(_) | Curve::Ellipse(_), Surface::Cylinder(cylinder)) => self.conic_cylinder(cylinder),
+            (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Extrusion(extrusion)) => {
+                self.extrusion(extrusion)
+            }
+            (
+                Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
+                Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
+            ) => self.revolution(),
+            (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Nurbs(_) | Surface::Blend(_))
+            | (Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_), _) => None,
+        }
+    }
+
     /// The range of the surface over which the general way measures the signed distance: the whole domain of an
     /// analytic surface, whose projection is in closed form; the range `uv` of the face on a NURBS or a procedural
     /// surface, whose general projection samples a finite range. Points whose foot lies outside `uv` are dropped all
@@ -485,15 +526,15 @@ impl Job<'_> {
     /// clipped (see the module) and covers the whole range. Rejected: the cross section over a whole turn, which
     /// splits a section that crosses the seam of the turn into two overlaps, joined again only where their ends meet
     /// exactly.
-    fn conic_cylinder(&self, cylinder: &Cylinder) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    fn conic_cylinder(&self, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
         if let Curve::Circle(circle) = self.curve
             && let Some(found) = self.about_axis(circle, f)
         {
-            return Ok(found);
+            return Some(Ok(found));
         }
         if let Some(pcurve) = on_cylinder(self.curve, cylinder) {
-            return Ok(self.finish(Vec::new(), vec![self.whole(pcurve, LINEAR_RESOLUTION)]));
+            return Some(Ok(self.finish(Vec::new(), vec![self.whole(pcurve, LINEAR_RESOLUTION)])));
         }
         self.cross_section(cylinder)
     }
@@ -501,13 +542,11 @@ impl Job<'_> {
     /// A conic against a cylinder by the circle the cylinder cuts out of the plane of the conic, over the range of u
     /// of the face, if the plane is perpendicular to the axis (rule for directions); otherwise the general way. The
     /// general case of [`Job::conic_cylinder`].
-    fn cross_section(&self, cylinder: &Cylinder) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    fn cross_section(&self, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
-        let Some(plane) = conic_frame(self.curve) else {
-            return self.general();
-        };
+        let plane = conic_frame(self.curve)?;
         if !plane.z().is_parallel_within(f.z(), self.size(), self.tol) {
-            return self.general();
+            return None;
         }
         let v = f.local(plane.origin()).z;
         let section = Circle::new(
@@ -515,14 +554,14 @@ impl Job<'_> {
             cylinder.radius(),
         );
         let (s0, s1) = self.u_range(Some(TAU));
-        self.along_line(&Curve::Circle(section), (s0, s1), ParameterAxis::U, v)
+        Some(self.along_line(&Curve::Circle(section), (s0, s1), ParameterAxis::U, v))
     }
 
     /// A curve against an extrusion whose profile lies in a plane perpendicular to its direction (as every extrusion
     /// of a sketch does): a line along the direction by the foot of the line in the plane of the profile; a curve in a
     /// plane perpendicular to the direction against the profile moved into that plane. Every other position by the
     /// general way.
-    fn extrusion(&self, extrusion: &ExtrusionSurface) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    fn extrusion(&self, extrusion: &ExtrusionSurface) -> Closed {
         let d = extrusion.direction();
         let profile = extrusion.profile();
         let size = self.size();
@@ -535,20 +574,20 @@ impl Job<'_> {
             Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
         };
         if !self.uv.min.x.is_finite() || !self.uv.max.x.is_finite() || !perpendicular(profile, profile_size) {
-            return self.general();
+            return None;
         }
         let base = profile.eval(self.uv.min.x);
         if let Curve::Line(line) = self.curve
             && line.direction().is_parallel_within(d, size, self.tol)
         {
-            return Ok(self.along_extrusion(line, profile, d, base));
+            return Some(Ok(self.along_extrusion(line, profile, d, base)));
         }
         if !perpendicular(self.curve, size) {
-            return self.general();
+            return None;
         }
         let v = (self.curve.eval(self.t0) - base).dot(d);
         let section = profile.transformed(&Transform::from_translation(d * v));
-        self.along_line(&section, (self.uv.min.x, self.uv.max.x), ParameterAxis::U, v)
+        Some(self.along_line(&section, (self.uv.min.x, self.uv.max.x), ParameterAxis::U, v))
     }
 
     /// A line along the direction of an extrusion: a section on the line of constant u through the foot of the line on
@@ -628,7 +667,7 @@ impl Job<'_> {
     ///   meets the two profiles, the parameter lines of constant u in both halves (the circles of the tube of a torus,
     ///   the halves of the meridian of a sphere, the generators of a cone), each over its range on the surface. A
     ///   curve of the same type as a profile that lies on it is a section on its line of constant u.
-    fn revolution(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    fn revolution(&self) -> Closed {
         let frame = match self.surface {
             Surface::Cone(c) => c.frame(),
             Surface::Sphere(s) => s.frame(),
@@ -644,12 +683,9 @@ impl Job<'_> {
         if let Curve::Circle(circle) = self.curve
             && let Some(found) = self.about_axis(circle, frame)
         {
-            return Ok(found);
+            return Some(Ok(found));
         }
-        match self.meridian(frame) {
-            Some(u) => self.meridians(u),
-            None => self.general(),
-        }
+        self.meridian(frame).map(|u| self.meridians(u))
     }
 
     /// A circle about the axis of the surface of revolution (a cylinder, a cone, a sphere or a torus) with the frame
@@ -1486,6 +1522,35 @@ mod tests {
     }
 
     #[test]
+    fn the_closed_form_alone_is_the_intersection_where_the_pair_has_one() {
+        let closed = |c: &Curve, s: &Surface, uv: Box2| closed_form(c, s, 0.0, 10.0, uv, TOL);
+        // A line across a cylinder, a circle about its axis, a circle across a plane, a line in a plane through the
+        // axis of a torus: the same as the intersection.
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.0));
+        let whole_torus = Box2::new(Vec2::new(0.0, -PI), Vec2::new(TAU, PI));
+        let cases = [
+            (
+                line(Vec3::new(-5.0, 1.0, 0.5), Vec3::new(1.0, 0.0, 0.2)),
+                cylinder(),
+                around(),
+            ),
+            (circle(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, 2.0), cylinder(), around()),
+            (circle(Vec3::new(0.0, 0.0, 0.5), Vec3::X, 2.0), ground(), region()),
+            (line(Vec3::new(-5.0, 0.0, 0.5), Vec3::X), torus.clone(), whole_torus),
+        ];
+        for (c, s, uv) in cases {
+            let x = closed(&c, &s, uv).expect("a closed form").expect("converges");
+            assert_eq!(x, intersect(&c, &s, (0.0, 10.0), uv), "{c:?} on {s:?}");
+        }
+        // A circle tilted against the axis of a cylinder, and a line off every plane through the axis of a torus:
+        // none, the general way decides.
+        let tilted = circle(Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0), 1.0);
+        assert!(closed(&tilted, &cylinder(), around()).is_none());
+        let skew = line(Vec3::new(-5.0, 0.5, 0.5), Vec3::X);
+        assert!(closed(&skew, &torus, whole_torus).is_none());
+    }
+
+    #[test]
     fn a_line_pierces_touches_or_runs_along_a_cylinder() {
         let across = line(Vec3::new(-5.0, 1.0, 0.5), Vec3::new(1.0, 0.0, 0.2));
         let x = agree(&across, &cylinder(), (0.0, 10.0), around());
@@ -1563,8 +1628,8 @@ mod tests {
             unreachable!("a cylinder")
         };
         for range in [far, (0.5, 2.5)] {
-            let special = job(range).conic_cylinder(c).expect("closed form");
-            let general = job(range).cross_section(c).expect("closed form");
+            let special = job(range).conic_cylinder(c).expect("closed form").expect("converges");
+            let general = job(range).cross_section(c).expect("closed form").expect("converges");
             assert_eq!(special.sections.len(), 1);
             assert_eq!(general.sections.len(), 1);
             let (s, g) = (&special.sections[0], &general.sections[0]);

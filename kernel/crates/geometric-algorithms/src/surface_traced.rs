@@ -101,8 +101,10 @@
 //!   ∇f vanishes only where the normal of P is parallel to the gradient of d, so f has no critical point over a leaf,
 //!   the guarantee of Sederberg and Meyers with that cone for the other side. The rims of the leaves, merged per
 //!   line, are searched along f by its Lipschitz constant ([`pm_numerics::Lipschitz::isolate`], the bound of the speed
-//!   of the line) instead of intersecting them with the other surface; a line that may lie on the implicit surface,
-//!   and the bounds of the range of the implicit side near a leaf, are intersected as in the general way. Strips,
+//!   of the line) instead of intersecting them with the other surface, or where the line (a line, a circle or an
+//!   ellipse) has a closed form against the implicit surface and crosses it, by that closed form, the special case;
+//!   a line that may lie on the implicit surface, and the bounds of the range of the implicit side near a leaf, are
+//!   intersected as in the general way. Strips,
 //!   balls, suspicious leaves, tracing and singular points are those of the general way, which stays for pairs without
 //!   an implicit side and is the general case the implicit way is tested against. Cost: about log₂(size / piece)
 //!   levels of pieces in one parameter plane instead of 2 · log₂ levels of pairs in two, per piece a projection onto

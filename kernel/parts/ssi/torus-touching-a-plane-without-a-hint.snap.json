@@ -91,67 +91,23 @@
           0.00006103515615526097
         ],
         "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999997206032,
-          -0.0001831054687215783,
-          0.0
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999992549419,
-          0.0,
-          -0.0001220703121968351
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999992549419,
-          0.0,
-          0.0001220703121968351
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999997206032,
-          0.0001831054687215783,
-          0.0
-        ],
-        "hint": null
       }
     ]
   },
-  "hash": "a4d2e56947cef78f",
+  "hash": "122df41fd8fdf709",
   "counters": [
     {
       "feature": "Intersect",
       "counters": {
-        "CurveEvaluations": 8756,
+        "CurveEvaluations": 6130,
+        "CurveSurfaceIntersections": 46,
         "FaceIntersections": 1,
-        "NewtonSolves": 12,
-        "NewtonSteps": 28,
-        "Projections": 339,
+        "NewtonSolves": 8,
+        "Projections": 373,
         "QuadratureIntervals": 8,
-        "RootSteps": 1512,
+        "RootSteps": 1356,
         "SubdivisionPairs": 327,
-        "SurfaceEvaluations": 327,
+        "SurfaceEvaluations": 259,
         "SurfaceIntersections": 1
       }
     }

@@ -1,6 +1,6 @@
 description = """
 A torus (R = 5, r = 1, axis z) over a patch about its outer equator (u and v in [−0.5, 0.5]) against the plane x = 6,
-which touches it in the one point (6, 0, 0): no curve, an isolated point. Without a hint the search itself has to find the touch: no piece, and points `Touching` all within the zone of touch (√(2 · tol · 6) ≈ 0.011 about it), 12 of them, one per suspicious piece of the subdivision of the torus (the plane enters by its distance) that ends there, where 1 would do.
+which touches it in the one point (6, 0, 0): no curve, an isolated point. Without a hint the search itself has to find the touch: no piece, and points `Touching` all within the zone of touch (√(2 · tol · 6) ≈ 0.011 about it), 8 of them, from the suspicious pieces of the subdivision of the torus (the plane enters by its distance) that end there and the start points on their rims beside it, where 1 would do.
 """
 
 [a]
@@ -27,7 +27,7 @@ axis = [1.0, 0.0, 0.0]
 pieces = 0
 
 [budget]
-surface_evaluations = 330
+surface_evaluations = 260
 subdivision_pairs = 330
-newton_solves = 12
+newton_solves = 8
 time_ms = 10.0
