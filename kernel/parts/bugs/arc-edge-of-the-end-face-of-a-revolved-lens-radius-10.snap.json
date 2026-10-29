@@ -13,10 +13,10 @@
       "edges": 9,
       "vertices": 6,
       "genus": 0,
-      "volume": 232377.69937701366,
-      "area": 24383.448600640935,
+      "volume": 232377.69937701363,
+      "area": 24383.44860064094,
       "centroid": [
-        -15.459821617002772,
+        -15.45982161700277,
         8.251677811769655,
         -3.860392233865459
       ],
@@ -60,19 +60,19 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 19,
-        "CurveEvaluations": 87412,
+        "CurveEvaluations": 86947,
         "CurveSurfaceIntersections": 18,
         "Fits": 7,
         "LeafCopies": 7,
         "MarchingSteps": 512,
-        "NewtonSolves": 9932,
-        "NewtonSteps": 10299,
-        "NotConverged": 499,
-        "Projections": 7059,
-        "QuadratureIntervals": 1070,
+        "NewtonSolves": 9927,
+        "NewtonSteps": 10294,
+        "NotConverged": 494,
+        "Projections": 6890,
+        "QuadratureIntervals": 1068,
         "RootSteps": 580,
         "SubdivisionPairs": 84,
-        "SurfaceEvaluations": 143496,
+        "SurfaceEvaluations": 142814,
         "SurfaceIntersections": 2
       }
     }

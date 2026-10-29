@@ -36,8 +36,8 @@ use std::sync::Arc;
 use pm_cache::ChainCache;
 use pm_numerics::{
     BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, Newton, SolveError, SymmetricEigen2, Transform, Vec2,
-    Vec3, VectorSpace, atan2, cos, cos_sin_derivative, parameter_resolution_at, same_parameter, sin, sin_cos,
-    solve_small, sqrt, total_order_key,
+    Vec3, VectorSpace, atan2, cos, cos_sin_derivative, is_sliver, parameter_resolution_at, same_parameter, sin,
+    sin_cos, solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -1539,10 +1539,19 @@ impl SurfaceEval for BlendSurface {
         Some(Vec2::new(patches.x, patches.y.min(circle)))
     }
 
-    /// In u the knots of the chunks of the fit within the region with its bounds; in v the quarters of the period.
+    /// In u the knots of the chunks of the fit within the region with its bounds, but no knot within the parameter
+    /// resolution of a bound; in v the quarters of the period.
+    ///
+    /// Decision: a knot that leaves a sliver to a bound is no boundary ([`is_sliver`]). The box of a curve on the blend
+    /// in its parameter plane reaches a rounding beyond the knot at which the curve begins (its fit has its knots
+    /// there), and the sliver became a span of its own, whose patch carries no derivative in u (∞, see
+    /// [`Patch::derivative_bounds`]): a tenth of the spans of the contact curves of a round had no bound of their
+    /// speed, and their scans fell back to every start value. Rejected: leaving the slivers out in
+    /// [`BlendSurface::knots`], which are the breaks of the fits of the contact curves too, whose fits would change.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (u0, u1) = (region.min.x, region.max.x);
-        let us = if u1 > u0 { self.knots(u0, u1) } else { vec![u0, u1] };
+        let mut us = if u1 > u0 { self.knots(u0, u1) } else { vec![u0, u1] };
+        us.retain(|&k| k == u0 || k == u1 || !(is_sliver(u0, k) || is_sliver(k, u1)));
         (us, angle_spans(region.min.y, region.max.y))
     }
 
@@ -1833,6 +1842,43 @@ mod tests {
             }
             assert_eq!(b.span_boxes(region), each, "over {region:?}");
         }
+    }
+
+    /// How far the bounds over a region a rounding wider than its knots may lie from those over the knots, relative:
+    /// the bound of a patch is its differences over its width, and the width grows by the parameter resolution (10⁻¹²
+    /// relative) while the hull of its span stays; a thousandfold of that for the rounding of the subdivision.
+    const SLIVER_WIDTH_CHANGE: f64 = 1e-9;
+
+    #[test]
+    fn a_region_a_rounding_beside_a_knot_has_no_sliver_span_and_a_finite_bound() {
+        // A region in u from a rounding below a knot of the fit (as the box of a contact curve reaches beyond the
+        // knot it begins at) to a rounding above another: the same inner spans and, within the rounding of the width,
+        // the same bounds as the region from knot to knot, the general case.
+        let b = rim_round();
+        let knots = b.knots(0.0, 2.0);
+        assert!(knots.len() > 3, "{knots:?}");
+        let (k0, k1) = (knots[1], knots[knots.len() - 2]);
+        let exact = Box2::new(Vec2::new(k0, -1.5), Vec2::new(k1, -0.5));
+        let (lo, hi) = (
+            k0 - parameter_resolution_at(k0) / 2.0,
+            k1 + parameter_resolution_at(k1) / 2.0,
+        );
+        let rounded = Box2::new(Vec2::new(lo, -1.5), Vec2::new(hi, -0.5));
+        let (us, _) = b.spans(rounded);
+        let (inner, _) = b.spans(exact);
+        assert_eq!((us[0], us[us.len() - 1]), (lo, hi));
+        assert_eq!(
+            us[1..us.len() - 1],
+            inner[1..inner.len() - 1],
+            "{us:?} against {inner:?}"
+        );
+        let bound = b.derivative_bounds(rounded).expect("a bound");
+        let general = b.derivative_bounds(exact).expect("a bound");
+        assert!(bound.x.is_finite() && bound.y.is_finite(), "{bound:?}");
+        assert!(
+            (bound - general).length() <= SLIVER_WIDTH_CHANGE * general.length(),
+            "{bound:?} against {general:?}"
+        );
     }
 
     #[test]
@@ -2168,6 +2214,30 @@ mod tests {
             BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
         )
         .expect("a growing radius fits")
+    }
+
+    /// The round of radius 1 of the rim of radius 5 of a cylinder over the first two radians, not folded: a fit of
+    /// several knots in u.
+    fn rim_round() -> BlendSurface {
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.0,
+            2.0,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+        )
+        .expect("a cross section everywhere")
     }
 
     /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.

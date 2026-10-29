@@ -3,7 +3,7 @@
 //! into spans (the knot intervals divided into equal parts, each transition and each ray one span). The curve and the
 //! surface divide their directions with the same code, so that both have the same pieces and spans for the same knots.
 
-use pm_numerics::same_parameter;
+use pm_numerics::is_sliver;
 
 use crate::knots::KnotVector;
 use crate::periodic::{periods_between, periods_up_to};
@@ -159,15 +159,14 @@ impl Axis<'_> {
 
     /// Visits the pieces over [t0, t1] in the order of t: periodic the knot intervals of each period the range
     /// meets; open the ray and the transition at the start, the knot intervals, the transition and the ray at the
-    /// end, each where the end is continued. A piece not longer than the parameter resolution is left out unless the
-    /// range is that short itself: its points lie within the resolution of the end of the piece next to it.
+    /// end, each where the end is continued. A sliver ([`is_sliver`]) is left out unless the range is that short itself:
+    /// its points lie within the resolution of the end of the piece next to it.
     ///
     /// Decision (every piece the range met was visited): where an end of the range lay a rounding beside a knot (a
     /// periodic surface from a file whose knots begin at 2.7 · 10⁻¹⁷, a range from 0), the sliver beyond the knot
     /// became a piece of its own, extracted by de Casteljau at a local parameter of nearly one: its coefficients
     /// rounding over rounding, its normal cone the whole sphere, so that an intersection never separated it. The
-    /// same rule as for the spans of the analytic types, where a quarter within the parameter resolution of an end
-    /// is no span.
+    /// same rule as for the spans of the angles and of a blend surface.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
@@ -176,9 +175,9 @@ impl Axis<'_> {
     /// O(1) per piece, no allocation.
     pub(crate) fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(Piece)) {
         assert!(t0 <= t1, "a range runs upwards, got [{t0}, {t1}]");
-        let short = same_parameter(t0, t1);
+        let short = is_sliver(t0, t1);
         let mut visit = |p: Piece| {
-            if short || !same_parameter(p.lo, p.hi) {
+            if short || !is_sliver(p.lo, p.hi) {
                 visit(p);
             }
         };

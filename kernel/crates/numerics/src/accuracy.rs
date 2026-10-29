@@ -98,6 +98,20 @@ pub fn same_parameter(a: f64, b: f64) -> bool {
     (a - b).abs() <= parameter_resolution_at(a.abs().max(b.abs()))
 }
 
+/// True if the piece [lo, hi] of a range is a sliver: not longer than the parameter resolution ([`same_parameter`]),
+/// so no span of its own unless the range is that short itself. Where a boundary of the spans of a curve or a surface
+/// (a knot, a quarter of an angle) lies a rounding beside an end of the range, the piece between them is a sliver and
+/// that boundary none: the points of the sliver lie within the resolution of the span beside it, and as a span of its
+/// own it carries no derivative (its coefficients are rounding over rounding, its bound of the speed degree / width
+/// times their differences, ∞ over a width below the resolution, its normal cone the whole sphere). The one place of
+/// this rule, for every type that divides a range into spans.
+///
+/// # Cost
+/// O(1).
+pub fn is_sliver(lo: f64, hi: f64) -> bool {
+    same_parameter(lo, hi)
+}
+
 /// The key of a parameter whose order as an integer is that of [`f64::total_cmp`]: ordered maps of parameters (e.g.
 /// the cross sections a march has found, by their parameter) find the neighbours of a parameter by it. Its bits
 /// themselves order the negative numbers backwards and after the positive ones.
@@ -197,6 +211,15 @@ mod tests {
         // same_parameter is the resolution at the larger magnitude: just inside and just outside it.
         let (a, step) = (-50.0, parameter_resolution_at(50.0));
         assert!(same_parameter(a, a + 0.5 * step) && !same_parameter(a, a + 2.0 * step));
+    }
+
+    #[test]
+    fn a_sliver_is_a_piece_not_longer_than_the_parameter_resolution() {
+        // A piece a rounding long at 17 (the end of a range beside a knot) against one just longer than the resolution.
+        let (k, step) = (17.144_656_888_967_273, parameter_resolution_at(17.2));
+        assert!(is_sliver(k, k + 1.8e-11) && is_sliver(k - 0.5 * step, k));
+        assert!(!is_sliver(k, k + 2.0 * step));
+        assert_eq!(is_sliver(k, k + step), same_parameter(k, k + step));
     }
 
     #[test]

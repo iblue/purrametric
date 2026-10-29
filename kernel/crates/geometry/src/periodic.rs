@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_numerics::{is_finite_range, same_parameter};
+use pm_numerics::{is_finite_range, is_sliver};
 
 /// The representative of `value` modulo `period` that lies nearest to `near`: `value + k · period` with the integer
 /// k that minimizes the distance (ties rounded away from zero).
@@ -179,7 +179,7 @@ pub(crate) fn angle_spans(t0: f64, t1: f64) -> Vec<f64> {
         if boundary >= t1 {
             break;
         }
-        if boundary > t0 && !same_parameter(boundary, t0) && !same_parameter(boundary, t1) {
+        if boundary > t0 && !is_sliver(t0, boundary) && !is_sliver(boundary, t1) {
             spans.push(boundary);
         }
         k += 1.0;
