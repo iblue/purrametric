@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Unsupported.Surface"
   },
-  "hash": "a2eeeea5e6acb7fb",
+  "hash": "702ee01180be740e",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -21,7 +21,7 @@
       "centroid": [
         -5.76557379133481e-16,
         10.741122842904758,
-        -3.85540037905771
+        -3.855400379057712
       ],
       "min": [
         -25.0,
@@ -66,16 +66,16 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 904,
+        "CurveEvaluations": 1111,
         "LeafCopies": 14,
-        "Projections": 40,
-        "SurfaceEvaluations": 612
+        "Projections": 47,
+        "SurfaceEvaluations": 804
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 83
+        "CurveEvaluations": 77
       }
     }
   ]

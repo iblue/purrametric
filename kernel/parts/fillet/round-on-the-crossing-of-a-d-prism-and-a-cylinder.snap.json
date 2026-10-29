@@ -84,25 +84,25 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 2104,
+        "CurveEvaluations": 2102,
         "LeafCopies": 8,
-        "Projections": 8,
-        "QuadratureIntervals": 98,
-        "SurfaceEvaluations": 2038
+        "Projections": 10,
+        "QuadratureIntervals": 122,
+        "SurfaceEvaluations": 2226
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 561243,
+        "CurveEvaluations": 542159,
         "LeafCopies": 7,
-        "NewtonSolves": 33490,
-        "NewtonSteps": 31179,
+        "NewtonSolves": 29804,
+        "NewtonSteps": 27225,
         "NotConverged": 7655,
         "Projections": 1303,
         "QuadratureIntervals": 1111,
         "RootSteps": 150,
-        "SurfaceEvaluations": 593042
+        "SurfaceEvaluations": 563062
       }
     }
   ]

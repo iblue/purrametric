@@ -315,7 +315,7 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendError::LaminarEdge(e) | BlendError::SlitEdge(e) | BlendError::SmoothEdge(e) | BlendError::TooSmall(e) => {
             (vec![edge(*e)], None)
         }
-        BlendError::ChainConflict(v) | BlendError::NoCap(v) => (vec![vertex(*v)], None),
+        BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => (vec![vertex(*v)], None),
         BlendError::TooBig(e, t) => (
             vec![edge(*e)],
             world.edges().try_get(*e).map(|_| world.edge(*e).curve().eval(*t)),

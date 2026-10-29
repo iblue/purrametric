@@ -14,7 +14,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec2, Vec3, acos, asin, atan2, 
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, World};
 
-use crate::blend::{Path, blend_by};
+use crate::blend::blend;
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
@@ -55,17 +55,6 @@ fn fillet_with(
     chains: &[(Vec<EdgeId>, f64)],
     options: BlendOptions,
 ) -> Result<BlendResult, BlendError> {
-    fillet_by(world, body, chains, options, Path::Any)
-}
-
-/// [`fillet_with`] along `path`.
-fn fillet_by(
-    world: &mut World,
-    body: BodyId,
-    chains: &[(Vec<EdgeId>, f64)],
-    options: BlendOptions,
-    path: Path,
-) -> Result<BlendResult, BlendError> {
     let feature = Name::numbered(None, Token::Fillet, 1);
     let specs: Vec<BlendChainSpec> = chains
         .iter()
@@ -75,30 +64,23 @@ fn fillet_by(
             skip_unblendable: false,
         })
         .collect();
-    blend_by(
-        world,
-        body,
-        &specs,
-        options,
-        |w: &World, cell| {
-            let source: Vec<Name> = match cell {
-                BlendCell::Blend(e) => w.edge(e).name().cloned().into_iter().collect(),
-                BlendCell::Corner(v) => w.vertex(v).name().cloned().into_iter().collect(),
-                BlendCell::End(e, v) => [w.edge(e).name(), w.vertex(v).name()]
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-                    .collect(),
-            };
-            let token = match cell {
-                BlendCell::Blend(_) => Token::Blend,
-                BlendCell::Corner(_) => Token::Corner,
-                BlendCell::End(..) => Token::End,
-            };
-            Some(Name::created(feature.clone(), token, source))
-        },
-        path,
-    )
+    blend(world, body, &specs, options, |w: &World, cell| {
+        let source: Vec<Name> = match cell {
+            BlendCell::Blend(e) => w.edge(e).name().cloned().into_iter().collect(),
+            BlendCell::Corner(v) => w.vertex(v).name().cloned().into_iter().collect(),
+            BlendCell::End(e, v) => [w.edge(e).name(), w.vertex(v).name()]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+        };
+        let token = match cell {
+            BlendCell::Blend(_) => Token::Blend,
+            BlendCell::Corner(_) => Token::Corner,
+            BlendCell::End(..) => Token::End,
+        };
+        Some(Name::created(feature.clone(), token, source))
+    })
 }
 
 /// Checks the body after a blend: valid topology and geometry, and its volume against `volume`.
@@ -894,15 +876,17 @@ fn rounds_of_the_foot_of_a_d_shaped_boss_meet_in_mitres_on_the_floor() {
     // on its extension and comes back to the line y = ±(s + 5) at 111°. At the height z = 5 − 5 · cos t the blends
     // add the outline of the D moved by d = 5 − 5 · sin t with sharp corners (the mitres) less the D, dz = 5 · sin t dt.
     let r = 5.0;
-    assert_paths_agree(|world| {
-        let (body, foot) = d_boss(world);
-        (body, vec![(foot, r)])
-    });
     let mut world = World::new();
     let (body, foot) = d_boss(&mut world);
     assert_eq!(foot.len(), 4);
+    let faces = world.body(body).faces().count();
     let result = fillet(&mut world, body, &[(foot, r)]).expect("the mitres");
     assert_eq!(result.faces.len(), 4);
+    assert_eq!(
+        world.body(body).faces().count(),
+        faces + 4,
+        "every face stays, the four blends join them"
+    );
     let d0 = d_area_moved(0.0);
     let added = integral(|t| (d_area_moved(r - r * sin(t)) - d0) * r * sin(t), 0.0, PI / 2.0);
     let floor = 4.0 * D_FLOOR_HALF * D_FLOOR_HALF * 5.0;
@@ -982,14 +966,7 @@ fn a_wall_flush_with_the_cross_section_at_the_end_grows_over_the_end_face() {
             .expect("the face of the wall at y = 10")
     };
     let before = flush(&world);
-    let result = fillet_by(
-        &mut world,
-        body,
-        &[(vec![edge], 2.0)],
-        BlendOptions::default(),
-        Path::General,
-    )
-    .expect("the blend succeeds");
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
     assert_eq!(result.faces.len(), 1, "the blend only: the wall takes the end face");
     assert_eq!(flush(&world), before, "the face of the wall keeps its ID and name");
     assert_valid_with_volume(&mut world, body, 4000.0 - spandrel(2.0) * 10.0);
@@ -1633,102 +1610,131 @@ fn an_edge_cut_back_at_one_end_grows_at_the_other() {
     assert_valid_with_volume(&mut world, body, 1890.0 - spandrel(5.0) * 7.5);
 }
 
-/// The relative target of the comparison of the closed form with the general path: the volumes and the centroids of
-/// both bodies, which the general path reaches through fitted blend surfaces and intersections within the linear
-/// resolution, far below this.
-const PATHS_MATCH: f64 = 1e-6;
+/// The relative target of the volumes and centroids of [`assert_builds_as`]: the values of the bodies built from their
+/// analytic pieces (folded blends, cuts in closed form, measured before the operation had one pipeline), which the
+/// operation reaches through fitted curves and intersections within the linear resolution, far below this.
+const EXACT_MATCH: f64 = 1e-6;
 
-/// Builds a body with its chains by `build` twice, blends one by the closed form alone and the other by the general
-/// path alone, and compares them: both valid, with the same number of new faces and of faces of the body, and the
-/// same volume and centroid within [`PATHS_MATCH`]. A special case is an optimisation and gives what the general case
-/// gives.
-fn assert_paths_agree(build: impl Fn(&mut World) -> (BodyId, Vec<(Vec<EdgeId>, f64)>)) {
-    let mut out = Vec::new();
-    for path in [Path::Closed, Path::General] {
-        let mut world = World::new();
-        let (body, chains) = build(&mut world);
-        let result = fillet_by(&mut world, body, &chains, BlendOptions::default(), path)
-            .unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
-        name_all(&mut world);
-        assert_eq!(
-            world.deep_check(Some(body)),
-            vec![],
-            "{path:?}: the full check of the body"
-        );
-        let mass = world
-            .body(body)
-            .mass_properties(VOLUME_TARGET * 1000.0)
-            .expect("converges");
-        out.push((
-            result.faces.len(),
-            world.body(body).faces().count(),
-            mass.volume,
-            mass.centroid,
-        ));
-    }
-    let (closed, general) = (out[0], out[1]);
+/// What a blend of one of the bodies of [`assert_builds_as`] gives.
+struct Built {
+    /// The new faces of the blend.
+    new_faces: usize,
+    /// The faces of the body after it.
+    faces: usize,
+    /// The volume of the body.
+    volume: f64,
+    /// Its centroid.
+    centroid: Vec3,
+}
+
+/// Builds a body with its chains by `build`, blends it, and checks the result: valid, with the numbers of new faces and
+/// of faces of the body of `expected`, and its volume and centroid within [`EXACT_MATCH`].
+fn assert_builds_as(build: impl Fn(&mut World) -> (BodyId, Vec<(Vec<EdgeId>, f64)>), expected: Built) {
+    let mut world = World::new();
+    let (body, chains) = build(&mut world);
+    let result = fillet(&mut world, body, &chains).unwrap_or_else(|e| panic!("the blend fails: {e:?}"));
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let mass = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges");
     assert_eq!(
-        (closed.0, closed.1),
-        (general.0, general.1),
+        (result.faces.len(), world.body(body).faces().count()),
+        (expected.new_faces, expected.faces),
         "new faces and faces of the body"
     );
     assert!(
-        (closed.2 - general.2).abs() <= PATHS_MATCH * closed.2,
-        "volume {} by the closed form against {} by the general path",
-        closed.2,
-        general.2
+        (mass.volume - expected.volume).abs() <= EXACT_MATCH * expected.volume,
+        "volume {} against {}",
+        mass.volume,
+        expected.volume
     );
-    let size = cbrt(closed.2);
+    let size = cbrt(expected.volume);
     assert!(
-        closed.3.dist(general.3) <= PATHS_MATCH * size,
+        mass.centroid.dist(expected.centroid) <= EXACT_MATCH * size,
         "centroid {:?} against {:?}",
-        closed.3,
-        general.3
+        mass.centroid,
+        expected.centroid
     );
 }
 
 #[test]
-fn the_general_path_gives_the_closed_form_of_a_convex_and_a_concave_edge() {
-    assert_paths_agree(|world| {
-        let body = cube(world);
-        let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
-        (body, vec![(vec![edge], 2.0)])
-    });
-    assert_paths_agree(|world| {
-        let body = l_block(world);
-        let edge = edge_between(world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
-        (body, vec![(vec![edge], 2.0)])
-    });
+fn a_convex_and_a_concave_edge_give_the_bodies_of_their_closed_form() {
+    // The volumes are those of the hand calculations above: 1000 − (1 − π/4)·4·10 and 640 + (1 − π/4)·4·10.
+    assert_builds_as(
+        |world| {
+            let body = cube(world);
+            let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+            (body, vec![(vec![edge], 2.0)])
+        },
+        Built {
+            new_faces: 1,
+            faces: 7,
+            volume: 1000.0 - spandrel(2.0) * 10.0,
+            centroid: Vec3::new(5.0, 5.039423971997513, 4.960576028002487),
+        },
+    );
+    assert_builds_as(
+        |world| {
+            let body = l_block(world);
+            let edge = edge_between(world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
+            (body, vec![(vec![edge], 2.0)])
+        },
+        Built {
+            new_faces: 1,
+            faces: 9,
+            volume: 640.0 + spandrel(2.0) * 10.0,
+            centroid: Vec3::new(3.882566980101239, 3.882566980101239, 5.0),
+        },
+    );
 }
 
 #[test]
-fn the_general_path_gives_the_closed_form_of_a_cap_growing_along_the_continuation_of_an_edge() {
+fn a_cap_growing_along_the_continuation_of_an_edge_gives_the_body_of_its_closed_form() {
     // The top edge of the L along y = 4 from x = 4: beyond the vertex the contact curve on the top face stays on it,
     // and the continuation of the edge x = 4 of the top face ends it; the face x = 4 grows along it.
-    assert_paths_agree(|world| {
-        let body = l_block(world);
-        let edge = edge_between(world, body, Vec3::new(4.0, 4.0, 10.0), Vec3::new(10.0, 4.0, 10.0));
-        (body, vec![(vec![edge], 2.0)])
-    });
+    assert_builds_as(
+        |world| {
+            let body = l_block(world);
+            let edge = edge_between(world, body, Vec3::new(4.0, 4.0, 10.0), Vec3::new(10.0, 4.0, 10.0));
+            (body, vec![(vec![edge], 2.0)])
+        },
+        Built {
+            new_faces: 1,
+            faces: 9,
+            volume: 640.0 - spandrel(2.0) * 6.0,
+            centroid: Vec3::new(3.849647319833392, 3.877610197379297, 4.963060016319391),
+        },
+    );
 }
 
 #[test]
-fn the_general_path_gives_the_closed_form_of_mitres() {
-    assert_paths_agree(|world| {
-        let body = cube(world);
-        let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
-        let edges = vec![
-            edge_between(world, body, p(0.0, 0.0), p(10.0, 0.0)),
-            edge_between(world, body, p(10.0, 0.0), p(10.0, 10.0)),
-            edge_between(world, body, p(10.0, 10.0), p(0.0, 10.0)),
-            edge_between(world, body, p(0.0, 10.0), p(0.0, 0.0)),
-        ];
-        (body, vec![(edges, 2.0)])
-    });
+fn mitres_give_the_body_of_their_closed_form() {
+    let r: f64 = 2.0;
+    assert_builds_as(
+        |world| {
+            let body = cube(world);
+            let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
+            let edges = vec![
+                edge_between(world, body, p(0.0, 0.0), p(10.0, 0.0)),
+                edge_between(world, body, p(10.0, 0.0), p(10.0, 10.0)),
+                edge_between(world, body, p(10.0, 10.0), p(0.0, 10.0)),
+                edge_between(world, body, p(0.0, 10.0), p(0.0, 0.0)),
+            ];
+            (body, vec![(edges, r)])
+        },
+        Built {
+            new_faces: 4,
+            faces: 10,
+            volume: 1000.0 - 4.0 * spandrel(r) * 10.0 + 4.0 * r * r * r * (5.0 / 3.0 - PI / 2.0),
+            centroid: Vec3::new(5.0, 5.0, 4.85361751879145),
+        },
+    );
 }
 
 #[test]
-fn the_general_path_gives_the_closed_form_of_rims() {
+fn rims_give_the_bodies_of_their_closed_form() {
     let ring = |world: &World, body: BodyId, z: f64| {
         world
             .body(body)
@@ -1737,56 +1743,69 @@ fn the_general_path_gives_the_closed_form_of_rims() {
             .map(|e| e.id())
             .expect("the rim")
     };
-    assert_paths_agree(|world| {
-        let body = column(world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
-        name_all(world);
-        (body, vec![(vec![ring(world, body, 10.0)], 2.0)])
-    });
-    assert_paths_agree(|world| {
-        let body = cube(world);
-        let tool = column(world, 2, 5.0, 5.0, 3.0, -1.0, 12.0);
-        world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
-        name_all(world);
-        (body, vec![(vec![ring(world, body, 10.0)], 1.0)])
-    });
-    assert_paths_agree(|world| {
-        let body = cube(world);
-        let tool = column(world, 2, 5.0, 5.0, 3.0, 10.0, 5.0);
-        world.boolean(body, &[tool], BoolOp::Unite).expect("the boss");
-        name_all(world);
-        (body, vec![(vec![ring(world, body, 10.0)], 1.0)])
-    });
+    // The volumes by Pappus as in the tests of the rims above.
+    let torus = |at: f64, r: f64| 2.0 * PI * at * spandrel(r);
+    assert_builds_as(
+        |world| {
+            let body = column(world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+            name_all(world);
+            (body, vec![(vec![ring(world, body, 10.0)], 2.0)])
+        },
+        Built {
+            new_faces: 1,
+            faces: 4,
+            volume: PI * 1000.0 - torus(10.0 - 2.0 + spandrel_centroid(2.0), 2.0),
+            centroid: Vec3::new(0.0, 0.0, 4.924220236173121),
+        },
+    );
+    assert_builds_as(
+        |world| {
+            let body = cube(world);
+            let tool = column(world, 2, 5.0, 5.0, 3.0, -1.0, 12.0);
+            world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+            name_all(world);
+            (body, vec![(vec![ring(world, body, 10.0)], 1.0)])
+        },
+        Built {
+            new_faces: 1,
+            faces: 8,
+            volume: 1000.0 - PI * 90.0 - torus(3.0 + 1.0 - spandrel_centroid(1.0), 1.0),
+            centroid: Vec3::new(5.0, 5.0, 4.970839626281458),
+        },
+    );
+    assert_builds_as(
+        |world| {
+            let body = cube(world);
+            let tool = column(world, 2, 5.0, 5.0, 3.0, 10.0, 5.0);
+            world.boolean(body, &[tool], BoolOp::Unite).expect("the boss");
+            name_all(world);
+            (body, vec![(vec![ring(world, body, 10.0)], 1.0)])
+        },
+        Built {
+            new_faces: 1,
+            faces: 9,
+            volume: 1000.0 + PI * 45.0 + torus(3.0 + 1.0 - spandrel_centroid(1.0), 1.0),
+            centroid: Vec3::new(5.0, 5.0, 5.945225730716591),
+        },
+    );
 }
 
 #[test]
-fn the_general_path_gives_the_closed_form_of_a_tangential_chain() {
-    assert_paths_agree(|world| {
-        let body = rounded_block(world);
-        let edge = edge_between(world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
-        (body, vec![(vec![edge], 1.0)])
-    });
-}
-
-#[test]
-fn the_general_path_leaves_the_corner_of_three_blends_to_the_closed_form() {
-    let mut world = World::new();
-    let body = cube(&mut world);
-    let corner = Vec3::new(0.0, 0.0, 10.0);
-    let edges = vec![
-        edge_between(&world, body, corner, Vec3::new(10.0, 0.0, 10.0)),
-        edge_between(&world, body, corner, Vec3::new(0.0, 10.0, 10.0)),
-        edge_between(&world, body, corner, Vec3::new(0.0, 0.0, 0.0)),
-    ];
-    let error = fillet_by(
-        &mut world,
-        body,
-        &[(edges, 2.0)],
-        BlendOptions::default(),
-        Path::General,
-    )
-    .expect_err("the setback patch is missing");
-    assert!(
-        matches!(error, BlendError::Unsupported(BlendUnsupported::Vertex(_))),
-        "{error:?}"
+fn a_tangential_chain_gives_the_body_of_its_closed_form() {
+    let r = 1.0;
+    assert_builds_as(
+        |world| {
+            let body = rounded_block(world);
+            let edge = edge_between(world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+            (body, vec![(vec![edge], r)])
+        },
+        Built {
+            new_faces: 8,
+            faces: 18,
+            volume: rounded_block_volume()
+                - spandrel(r) * 36.0
+                - 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r),
+            centroid: Vec3::new(10.0, 5.0, 4.971349832031768),
+        },
     );
 }

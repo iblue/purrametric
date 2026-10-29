@@ -27,18 +27,18 @@ description = "Bug report 2026-10-28-144901: a quadrilateral on Right with the c
 # smooth edges onto the sides (the pieces on the first round in two, on the second in three): 25 faces. Fourteen
 # contact curves, six cross curves, two cuts with the end face and the two continuations of the edge between the slab
 # and the end face beyond the ends of the chain, where the end face grows over the added material, replace the three
-# edges of the chain and the arcs of the end face on both upper rounds, which the added material covers: 67 edges. The
+# edges of the chain and the arcs of the end face on both upper rounds, which the added material covers; each
+# continuation is merged with the edge it continues, which nothing else meets at the end of the chain: 65 edges. The
 # twelve corners of the cross curves and the four of the cuts replace the two joints and the two vertices where the
-# smooth edges between the rounds and the sides met the end face; the ends of the chain stay, each between the edge
-# between the slab and the end face and its continuation, which the sewing does not merge: 44 vertices. Genus 1, the
-# hole.
+# smooth edges between the rounds and the sides met the end face; the ends of the chain go with the merges: 42
+# vertices. Genus 1, the hole.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 25
-edges = 67
-vertices = 44
+edges = 65
+vertices = 42
 genus = 1
 volume = 1873596.286239
 area = 205424.978204
