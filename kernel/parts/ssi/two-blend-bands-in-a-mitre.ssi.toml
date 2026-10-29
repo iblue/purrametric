@@ -1,0 +1,61 @@
+description = """
+The rounds of radius 2 of two edges of a box that meet at its corner (0, 0, 10): along x between the front and the
+top, and along y between the left side (x = 0) and the top, both reaching 1 beyond the corner. They meet in the mitre,
+the quarter ellipse in the plane x = y from (0, 0, 8) to (2, 2, 10); the band along y is narrower (v in ±0.7) so that
+the mitre ends on its rim and not on the corner where the other branch, x + y = 4, touches it. 1 transversal piece
+with 2 points.
+"""
+
+[a]
+facing = "outward"
+polygon = [[-1.0, -0.7853981633974483], [10.0, -0.7853981633974483], [10.0, 0.7853981633974483], [-1.0, 0.7853981633974483]]
+
+[a.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [0.0, -1.0, 0.0] }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [1.0, 0.0, 0.0]
+
+[b]
+facing = "outward"
+polygon = [[-1.0, -0.7], [10.0, -0.7], [10.0, 0.7], [-1.0, 0.7]]
+
+[b.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[b.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[b.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [-1.0, 0.0, 0.0] }
+
+[b.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [0.0, 1.0, 0.0]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+surface_evaluations = 40000
+subdivision_pairs = 83
+newton_solves = 6500
+time_ms = 10.0

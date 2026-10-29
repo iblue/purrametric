@@ -1,0 +1,50 @@
+description = """
+The round of `blend-band-and-end-plane` against the upper half of the tube of a torus lying under it (axis z through
+(5, 1, 9), R = 1.5, r = 0.5), over the quarter of its ring nearest the front: the ring passes under the band at
+y ≈ 0.27, where the band is at z = 9, and the band cuts the upper half of the tube from its outer to its inner equator,
+1 transversal piece with 2 points on the rim of the torus.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, -0.7853981633974483], [10.0, -0.7853981633974483], [10.0, 0.7853981633974483], [0.0, 0.7853981633974483]]
+
+[a.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [0.0, -1.0, 0.0] }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [1.0, 0.0, 0.0]
+
+[b]
+facing = "outward"
+polygon = [[-1.2, 0.0], [0.2, 0.0], [0.2, 3.141592653589793], [-1.2, 3.141592653589793]]
+
+[b.surface]
+type = "torus"
+origin = [5.0, 1.0, 9.0]
+axis = [0.0, 0.0, 1.0]
+x = [1.0, 0.0, 0.0]
+major = 1.5
+minor = 0.5
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+surface_evaluations = 23000
+subdivision_pairs = 110
+newton_solves = 3400
+time_ms = 10.0

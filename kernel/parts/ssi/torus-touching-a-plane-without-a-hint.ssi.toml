@@ -1,0 +1,33 @@
+description = """
+A torus (R = 5, r = 1, axis z) over a patch about its outer equator (u and v in [−0.5, 0.5]) against the plane x = 6,
+which touches it in the one point (6, 0, 0): no curve, an isolated point. Without a hint the search itself has to find the touch: no piece, and points `Touching` all within the zone of touch (√(2 · tol · 6) ≈ 0.011 about it), 78 of them, one per leaf of the subdivision that ends there, where 1 would do.
+"""
+
+[a]
+facing = "outward"
+polygon = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+
+[a.surface]
+type = "torus"
+origin = [0.0, 0.0, 0.0]
+axis = [0.0, 0.0, 1.0]
+major = 5.0
+minor = 1.0
+
+[b]
+facing = "outward"
+polygon = [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
+
+[b.surface]
+type = "plane"
+origin = [6.0, 0.0, 0.0]
+axis = [1.0, 0.0, 0.0]
+
+[expect]
+pieces = 0
+
+[budget]
+surface_evaluations = 8800
+subdivision_pairs = 4600
+newton_solves = 98
+time_ms = 10.0

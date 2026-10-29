@@ -1,0 +1,39 @@
+description = """
+Two cylinders of radius 2, one about x and one about y, both over their upper halves (the one about x from 0.3 to
+π − 0.3 around it, so that the curves end on its rim): they meet in the two ellipses in the planes x = y and x = −y,
+which cross at (0, 0, 2), where the cylinders touch. With that point as a hint, a junction, the halves of the
+ellipses that lie in both faces are 4 transversal pieces from the junction to the rim of the first face. Points: the
+junction with the hint 0, 4 on the rim, and two more where 5 would do: the junction again without the hint, and the
+crossing of the ellipses at (0, 0, −2), which lies outside both faces.
+"""
+through = [[0.0, 0.0, 2.0]]
+
+[a]
+facing = "outward"
+polygon = [[0.3, -3.0], [2.8415926535897933, -3.0], [2.8415926535897933, 3.0], [0.3, 3.0]]
+
+[a.surface]
+type = "cylinder"
+origin = [0.0, 0.0, 0.0]
+axis = [1.0, 0.0, 0.0]
+x = [0.0, 1.0, 0.0]
+radius = 2.0
+
+[b]
+facing = "outward"
+polygon = [[-3.141592653589793, -3.0], [0.0, -3.0], [0.0, 3.0], [-3.141592653589793, 3.0]]
+
+[b.surface]
+type = "cylinder"
+origin = [0.0, 0.0, 0.0]
+axis = [0.0, 1.0, 0.0]
+x = [1.0, 0.0, 0.0]
+radius = 2.0
+
+[expect]
+pieces = 4
+
+[budget]
+surface_evaluations = 16
+newton_solves = 4
+time_ms = 10.0

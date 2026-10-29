@@ -1,0 +1,46 @@
+description = """
+The round of `blend-band-and-end-plane` against a plane through (5, 1, 9) tilted against the edge (normal
+(1, 0.5, 0.5)): it crosses the band once from contact to contact, 1 transversal piece with 2 points on its rim, a curve
+of neither a closed form nor a parameter line of either surface.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, -0.7853981633974483], [10.0, -0.7853981633974483], [10.0, 0.7853981633974483], [0.0, 0.7853981633974483]]
+
+[a.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [0.0, -1.0, 0.0] }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [1.0, 0.0, 0.0]
+
+[b]
+facing = "outward"
+polygon = [[-6.0, -6.0], [6.0, -6.0], [6.0, 6.0], [-6.0, 6.0]]
+
+[b.surface]
+type = "plane"
+origin = [5.0, 1.0, 9.0]
+axis = [1.0, 0.5, 0.5]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+surface_evaluations = 20000
+subdivision_pairs = 1
+newton_solves = 3300
+time_ms = 10.0

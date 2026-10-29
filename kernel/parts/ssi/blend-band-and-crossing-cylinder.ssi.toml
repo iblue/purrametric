@@ -1,0 +1,49 @@
+description = """
+The round of `blend-band-and-end-plane` (over the edge only) against the upper half of a cylinder of radius 1.5 whose
+axis runs along y through (5, ·, 9), across the round: on either side of x = 5 one curve runs from the rim of the
+cylinder at z = 9 (where the round is at y ≈ 0.27) up to the contact of the round with the top (z = 10, x = 5 ± 1.12),
+2 transversal pieces with 4 points, 2 on the rim of each face.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, -0.7853981633974483], [10.0, -0.7853981633974483], [10.0, 0.7853981633974483], [0.0, 0.7853981633974483]]
+
+[a.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [0.0, -1.0, 0.0] }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [1.0, 0.0, 0.0]
+
+[b]
+facing = "outward"
+polygon = [[-3.141592653589793, -1.0], [0.0, -1.0], [0.0, 4.0], [-3.141592653589793, 4.0]]
+
+[b.surface]
+type = "cylinder"
+origin = [5.0, 0.0, 9.0]
+axis = [0.0, 1.0, 0.0]
+x = [1.0, 0.0, 0.0]
+radius = 1.5
+
+[expect]
+pieces = 2
+points = 4
+
+[budget]
+surface_evaluations = 24000
+subdivision_pairs = 95
+newton_solves = 3700
+time_ms = 10.0

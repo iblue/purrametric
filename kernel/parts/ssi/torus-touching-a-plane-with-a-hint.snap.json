@@ -1,0 +1,46 @@
+{
+  "test": "ssi/torus-touching-a-plane-with-a-hint",
+  "outcome": {
+    "type": "intersected",
+    "pieces": [],
+    "points": [
+      {
+        "kind": {
+          "type": "touching"
+        },
+        "position": [
+          6.0,
+          0.0,
+          0.0
+        ],
+        "hint": 0
+      },
+      {
+        "kind": {
+          "type": "touching"
+        },
+        "position": [
+          6.0,
+          0.0,
+          0.0
+        ],
+        "hint": null
+      }
+    ]
+  },
+  "hash": "68b4100918d22c1f",
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "FaceIntersections": 1,
+        "NewtonSolves": 1,
+        "Projections": 6,
+        "QuadratureIntervals": 8,
+        "SubdivisionPairs": 95,
+        "SurfaceEvaluations": 161,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

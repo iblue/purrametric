@@ -1,0 +1,49 @@
+description = """
+A round of radius 1 along the rim of a cylinder of radius 5 about z with its top at z = 3, over the angles [0.5, 2]
+of the rim, against the plane through the axis at the angle 1.25, the end face of a revolve: the cross section of the
+round there, a quarter circle, in 1 transversal piece with 2 points on the rim of the band. The blend surface is
+curved along u, so its fit has more spans than that of a straight edge.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.5, -0.7853981633974483], [2.0, -0.7853981633974483], [2.0, 0.7853981633974483], [0.5, 0.7853981633974483]]
+
+[a.surface]
+type = "blend"
+range = [0.5, 2.0]
+radius = 1.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "cylinder", origin = [0.0, 0.0, 0.0], axis = [0.0, 0.0, 1.0], radius = 5.0 }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 3.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "circle"
+origin = [0.0, 0.0, 3.0]
+axis = [0.0, 0.0, 1.0]
+radius = 5.0
+
+[b]
+facing = "outward"
+polygon = [[2.0, -6.0], [8.0, -6.0], [8.0, 1.0], [2.0, 1.0]]
+
+[b.surface]
+type = "plane"
+origin = [0.0, 0.0, 0.0]
+axis = [-0.9489846193555862, 0.3153223623952687, 0.0]
+x = [0.3153223623952687, 0.9489846193555862, 0.0]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+surface_evaluations = 25000
+subdivision_pairs = 1
+newton_solves = 3000
+time_ms = 10.0

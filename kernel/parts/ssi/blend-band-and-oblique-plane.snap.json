@@ -1,0 +1,114 @@
+{
+  "test": "ssi/blend-band-and-oblique-plane",
+  "outcome": {
+    "type": "intersected",
+    "pieces": [
+      {
+        "contact": "transversal",
+        "t0": -3.727905671526522,
+        "t1": 0.0,
+        "ends": {
+          "type": "open",
+          "start": 0,
+          "end": 1
+        },
+        "deviation": 0.00001,
+        "samples": [
+          [
+            6.0000000003585505,
+            -2.0292719219404398e-11,
+            8.000000000023586
+          ],
+          [
+            5.776283298036264,
+            0.04160662211193968,
+            8.405826782625164
+          ],
+          [
+            5.529210790017995,
+            0.15932592829260625,
+            8.78225249235386
+          ],
+          [
+            5.267949933926314,
+            0.3434526325164512,
+            9.120647500012714
+          ],
+          [
+            4.999999920838502,
+            0.5857865169579286,
+            9.414213641705388
+          ],
+          [
+            4.732049961619819,
+            0.8793526213961158,
+            9.656547450803448
+          ],
+          [
+            4.470789148134496,
+            1.2177475945656384,
+            9.840674109165374
+          ],
+          [
+            4.223716680134376,
+            1.5941732542204186,
+            9.95839338551083
+          ],
+          [
+            4.0000000000000036,
+            2.0,
+            10.000000000000002
+          ]
+        ]
+      }
+    ],
+    "points": [
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          6.0000000003585505,
+          -2.0292719219404398e-11,
+          8.000000000023586
+        ],
+        "hint": null
+      },
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          4.0000000000000036,
+          2.0,
+          10.000000000000002
+        ],
+        "hint": null
+      }
+    ]
+  },
+  "hash": "98e1556cd31f9e21",
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 11543,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 1,
+        "Fits": 40,
+        "MarchingSteps": 128,
+        "NewtonSolves": 3249,
+        "NewtonSteps": 421,
+        "Projections": 136,
+        "QuadratureIntervals": 8,
+        "RootSteps": 84,
+        "SubdivisionPairs": 1,
+        "SurfaceEvaluations": 19855,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

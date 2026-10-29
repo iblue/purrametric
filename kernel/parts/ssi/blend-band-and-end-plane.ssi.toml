@@ -1,0 +1,50 @@
+description = """
+A round of radius 2 along the edge x in [0, 10] of a box (front y = 0, top z = 10), as the procedural blend surface,
+its band between the contacts reaching 1 beyond both ends of the edge, against the end face of the extrude at x = 10,
+perpendicular to the edge: the cross section of the round, a quarter circle from the front (z = 8) to the top (y = 2),
+in 1 transversal piece with 2 points on the rim of the band. The band reaches beyond the range of the fit, as every
+round reaches beyond its edge before the end face cuts it, so the intersection fits chunks beyond the edge: 38 fits,
+every chunk up to the extent of the model in both directions, where the first one would do (a finding for the work on
+the intersection).
+"""
+
+[a]
+facing = "outward"
+polygon = [[-1.0, -0.7853981633974483], [11.0, -0.7853981633974483], [11.0, 0.7853981633974483], [-1.0, 0.7853981633974483]]
+
+[a.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [0.0, -1.0, 0.0] }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [1.0, 0.0, 0.0]
+
+[b]
+facing = "outward"
+polygon = [[-5.0, 5.0], [5.0, 5.0], [5.0, 15.0], [-5.0, 15.0]]
+
+[b.surface]
+type = "plane"
+origin = [10.0, 0.0, 0.0]
+axis = [1.0, 0.0, 0.0]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+surface_evaluations = 20000
+subdivision_pairs = 1
+newton_solves = 3200
+time_ms = 10.0
