@@ -91,6 +91,11 @@ impl Newton {
     /// an iterate there points across it by a rounding, and shortened in its direction it would not move at all:
     /// Newton stopped without converging although the other unknowns had their way to go.
     ///
+    /// Decision: where every unknown is held (the root lies beyond the box across each bound the iterate is on), the
+    /// solve stops at once. The step is zero, so no shrinking of it can improve, and the solve failed after
+    /// [`GN_MAX_SHRINKS`] + 1 evaluations of `f` at the same iterate, with the same error: the projection of a point
+    /// onto a span of a curve whose foot lies in the span beside it did so thousands of times in a round.
+    ///
     /// # Preconditions
     /// 1 ≤ N ≤ [`SMALL_SYSTEM`]; `lower` ≤ `start` ≤ `upper` componentwise; `target` > 0.
     ///
@@ -99,7 +104,8 @@ impl Newton {
     /// [`NEWTON_MAX_STEPS`] steps or when no shrunk step improves.
     ///
     /// # Cost
-    /// One evaluation of `f` per step and per shrinking, O(N³) per step, no allocation.
+    /// One evaluation of `f` per step and per shrinking, O(N³) per step, no allocation; none beyond the iterate where
+    /// every unknown is held.
     pub fn solve<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         start: [f64; N],
@@ -138,6 +144,9 @@ impl Newton {
                 } else if end < lower[i] {
                     fraction = fraction.min((lower[i] - x[i]) / step[i]);
                 }
+            }
+            if step.iter().all(|&s| s == 0.0) {
+                break;
             }
             step = step.map(|s| s * fraction);
             let mut improved = false;
@@ -547,6 +556,43 @@ mod tests {
             1e-12,
         );
         assert_eq!(inside, Ok([1.0, 0.5]));
+    }
+
+    #[test]
+    fn newton_held_on_its_bounds_in_every_unknown_stops_at_once_with_the_same_error() {
+        // The root 3 lies beyond the bound 2, the start on it: the step points across the bound and is held. The
+        // general case, a start inside the box, ends on the bound with the same error after its shrinks; held from
+        // the start, the solve evaluates f once.
+        let solve = |start: f64| {
+            let mut evaluations = 0;
+            let result = Newton::solve(
+                |x: &[f64; 1]| {
+                    evaluations += 1;
+                    ([x[0] - 3.0], [[1.0]])
+                },
+                [start],
+                [0.0],
+                [2.0],
+                1e-12,
+            );
+            (result, evaluations)
+        };
+        let (general, _) = solve(1.0);
+        let (held, evaluations) = solve(2.0);
+        assert_eq!(
+            (general, held),
+            (Err(SolveError::NotConverged), Err(SolveError::NotConverged))
+        );
+        assert_eq!(evaluations, 1);
+        // Held in one unknown only, the other still moves, and the solve runs on as before.
+        let partly = Newton::solve(
+            |x: &[f64; 2]| ([x[0] - 3.0, x[1] - 1.0], [[1.0, 0.0], [0.0, 1.0]]),
+            [2.0, 0.0],
+            [0.0, 0.0],
+            [2.0, 2.0],
+            1e-12,
+        );
+        assert_eq!(partly, Err(SolveError::NotConverged));
     }
 
     #[test]
