@@ -3,7 +3,9 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2, cos_sin_derivative, sin_cos};
+use pm_numerics::{
+    BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, asin, atan2, cos_sin_derivative, sin_cos,
+};
 
 use crate::analytic_box::{Range, box3, conic_box, conic_range, union3};
 use crate::circle::Circle;
@@ -251,6 +253,22 @@ impl AnalyticSurface for Sphere {
     /// The angle of `p` about the axis.
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).azimuth()
+    }
+
+    /// The directions σ·(p − o) / |p − o| from the centre to the points of the box: about the direction to the centre
+    /// of the box, within the angle asin(h / D) under which the ball of radius h (half the diagonal of the box) about
+    /// that centre appears from the distance D. No statement where the ball reaches the centre of the sphere.
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        assert!(
+            bounds.is_finite() && !bounds.is_empty(),
+            "the gradient cone of a sphere is taken over a finite box, got {bounds:?}"
+        );
+        let towards = bounds.center() - self.frame.origin();
+        let (distance, half) = (towards.length(), bounds.diagonal() / 2.0);
+        if half >= distance {
+            return NormalCone::all();
+        }
+        NormalCone::rounded(towards * (self.frame.sigma() / distance), asin(half / distance))
     }
 }
 

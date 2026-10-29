@@ -177,6 +177,19 @@ impl AnalyticSurface for Cylinder {
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).azimuth()
     }
+
+    /// The radial directions σ·r(u) over the angles about the axis within which the box lies ([`Frame::spread_of`]):
+    /// the normal cone over that range of u. No statement where the box may reach the axis.
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        let spread = self.frame.spread_of(bounds);
+        let Some(half) = spread.half_angle() else {
+            return NormalCone::all();
+        };
+        self.normal_cone(Box2::new(
+            Vec2::new(spread.azimuth - half, 0.0),
+            Vec2::new(spread.azimuth + half, 0.0),
+        ))
+    }
 }
 
 impl BitHash for Cylinder {

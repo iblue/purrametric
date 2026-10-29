@@ -255,6 +255,20 @@ impl AnalyticSurface for Cone {
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).azimuth()
     }
+
+    /// The gradient σ·(cos α·r̂ − sin α·z) depends on the angle of the point about the axis only: the normal cone over
+    /// the angles within which the box lies ([`Frame::spread_of`]). No statement where the box may reach the axis
+    /// (the apex lies on it).
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        let spread = self.frame.spread_of(bounds);
+        let Some(half) = spread.half_angle() else {
+            return NormalCone::all();
+        };
+        self.normal_cone(Box2::new(
+            Vec2::new(spread.azimuth - half, 0.0),
+            Vec2::new(spread.azimuth + half, 0.0),
+        ))
+    }
 }
 
 impl BitHash for Cone {

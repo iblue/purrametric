@@ -546,11 +546,34 @@ pub trait AnalyticSurface {
     /// The parameter u of the nearest point to `p` on the whole line v = `v`, in closed form (any representative on a
     /// circle).
     fn foot_on_v_line(&self, p: Vec3, v: f64) -> f64;
+
+    /// A cone that surely contains the gradient of the signed distance at every point of `bounds`. The gradient at a
+    /// point is the normal at its nearest point on the surface, so the cone holds every normal at the points of the
+    /// surface in the box, and the normal at the foot of every point of the box off it. No statement (every
+    /// direction) where the box may hold a point at which the signed distance is not smooth (the axis of a cylinder or
+    /// a cone, the centre of a sphere, the axis and the middle circle of the tube of a torus). Conservative and
+    /// deterministic, grown by the angular resolution like [`SurfaceEval::normal_cone`]. For the start points of an
+    /// intersection in which this surface enters by its distance: where the cone over the box of a piece of the other
+    /// surface is separated from the normal cone of that piece, the distance has no critical point over the piece.
+    ///
+    /// Decision: the gradient over the whole box, not only the normals at the points of the surface in it. A closed
+    /// branch over the piece encloses an extremum of the distance, at a point of the box that lies off the surface,
+    /// where the gradient is the normal at a foot that may lie outside the box. Rejected: the normals of the surface
+    /// over the part of its parameter range inside the box, which miss those feet.
+    ///
+    /// # Preconditions
+    /// [`AnalyticSurface::is_implicit`]; `bounds` is finite and not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone;
 }
 
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
+
+    use pm_numerics::ANGULAR_RESOLUTION;
 
     use super::*;
     use crate::{
@@ -787,6 +810,108 @@ mod tests {
         feet_agree_with_uv_of(&Cone::new(f, 1.0, 0.5), p);
         feet_agree_with_uv_of(&Sphere::new(f, 2.0), p);
         feet_agree_with_uv_of(&Torus::new(f, 3.0, 1.0), p);
+    }
+
+    /// The points of a grid of `n` per direction over the box, its corners included.
+    fn grid(b: &Box3, n: usize) -> Vec<Vec3> {
+        let at = |i: usize, lo: f64, hi: f64| lo + (hi - lo) * i as f64 / (n - 1) as f64;
+        (0..n * n * n)
+            .map(|k| {
+                Vec3::new(
+                    at(k % n, b.min.x, b.max.x),
+                    at(k / n % n, b.min.y, b.max.y),
+                    at(k / (n * n), b.min.z, b.max.z),
+                )
+            })
+            .collect()
+    }
+
+    /// The gradient cone over `b` holds the gradient of the signed distance at every point of a grid over the box;
+    /// returns its half angle and the largest angle of a gradient on the grid from that at the centre of the box.
+    fn gradients_in_cone(s: &impl AnalyticSurface, b: Box3) -> (f64, f64) {
+        let cone = s.gradient_cone(&b);
+        let centre = s.signed_distance(b.center()).1;
+        let mut spread: f64 = 0.0;
+        for p in grid(&b, 9) {
+            let g = s.signed_distance(p).1;
+            assert!(cone.contains(g), "{g:?} at {p:?} outside {cone:?}");
+            spread = spread.max(centre.angle(g));
+        }
+        (cone.half_angle(), spread)
+    }
+
+    /// The cube of half the side `half` about `centre`.
+    fn cube(centre: Vec3, half: f64) -> Box3 {
+        Box3::new(
+            centre - Vec3::new(half, half, half),
+            centre + Vec3::new(half, half, half),
+        )
+    }
+
+    #[test]
+    fn the_gradient_cone_holds_the_gradient_at_every_point_of_the_box() {
+        let f = Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel");
+        let plane = Plane::new(f);
+        gradients_in_cone(&plane, cube(Vec3::new(3.0, -1.0, 2.0), 1.5));
+        // Each surface: a box across the surface, a box beside it, and one that reaches the place where the distance
+        // is not smooth, over which nothing is said.
+        let cylinder = Cylinder::new(f, 2.5);
+        let at = cylinder.eval(0.7, 0.4);
+        gradients_in_cone(&cylinder, cube(at, 0.4));
+        gradients_in_cone(&cylinder, cube(at + cylinder.normal(0.7, 0.4) * 1.5, 0.6));
+        assert!(cylinder.gradient_cone(&cube(f.origin() + f.z() * 3.0, 0.1)).is_all());
+        let cone = Cone::new(f, 1.0, 0.5);
+        let at = cone.eval(0.7, 0.4);
+        gradients_in_cone(&cone, cube(at, 0.3));
+        gradients_in_cone(&cone, cube(at - cone.normal(0.7, 0.4) * 0.5, 0.2));
+        assert!(cone.gradient_cone(&cube(f.origin(), 0.1)).is_all());
+        let sphere = Sphere::new(f, 2.0);
+        let at = sphere.eval(0.7, 0.4);
+        gradients_in_cone(&sphere, cube(at, 0.5));
+        gradients_in_cone(&sphere, cube(at * 0.5 + f.origin() * 0.5, 0.3));
+        assert!(sphere.gradient_cone(&cube(f.origin() + Vec3::X * 0.1, 0.2)).is_all());
+        let torus = Torus::new(f, 3.0, 1.0);
+        for (u, v) in [(0.7, 0.4), (2.0, 2.5), (-1.0, -2.0)] {
+            let at = torus.eval(u, v);
+            gradients_in_cone(&torus, cube(at, 0.4));
+            // Between the tube and the middle circle, and in the hole.
+            gradients_in_cone(&torus, cube(at - torus.normal(u, v) * 0.6, 0.2));
+        }
+        gradients_in_cone(&torus, cube(f.origin() + f.radial(0.3) * 1.2, 0.3));
+        assert!(
+            torus
+                .gradient_cone(&cube(f.origin() + f.radial(0.3) * 3.0, 0.1))
+                .is_all()
+        );
+        assert!(torus.gradient_cone(&cube(f.origin(), 0.1)).is_all());
+    }
+
+    #[test]
+    fn the_gradient_cone_of_a_small_box_far_from_the_axis_is_narrow() {
+        // A cube of 0.2 on a surface about 50 from its axis (and 10 from the middle circle of the torus): the gradients
+        // over it turn by about the size of the cube over those distances. The cone may be wider than their spread by
+        // the disk about the projection of the cube (up to √2, for a square seen along the axis); on a torus also by
+        // the rectangle of the profile, which takes its distances from the axis from that disk, and by the sum of the
+        // half widths in u and in v, which the normal cone takes instead of their root of squares (up to √2 each):
+        // 1.5 and 2.5 times the spread leave room above the factors measured, 1.15 and 2.04.
+        let f = Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel");
+        let (u, v) = (0.7, 0.4);
+        let cylinder = Cylinder::new(f, 50.0);
+        let cone = Cone::new(f, 50.0, 0.5);
+        let sphere = Sphere::new(f, 50.0);
+        let torus = Torus::new(f, 40.0, 10.0);
+        let cases = [
+            (gradients_in_cone(&cylinder, cube(cylinder.eval(u, v), 0.1)), 1.5),
+            (gradients_in_cone(&cone, cube(cone.eval(u, v), 0.1)), 1.5),
+            (gradients_in_cone(&sphere, cube(sphere.eval(u, v), 0.1)), 1.5),
+            (gradients_in_cone(&torus, cube(torus.eval(u, v), 0.1)), 2.5),
+        ];
+        for ((half, spread), factor) in cases {
+            assert!(
+                half <= factor * spread + ANGULAR_RESOLUTION,
+                "{half} against the spread {spread}"
+            );
+        }
     }
 
     #[test]

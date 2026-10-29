@@ -268,6 +268,34 @@ impl AnalyticSurface for Torus {
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).azimuth()
     }
+
+    /// The directions σ·(cos v·r(u) + sin v·z) from the middle circle of the tube to the points of the box: u over the
+    /// angles about the axis within which the box lies ([`Frame::spread_of`]), and v over the angles under which the
+    /// rectangle of the box in the half plane of the profile, its distances from the axis less R by its heights,
+    /// appears from the middle circle (a rectangle that does not hold the circle lies within half a turn of the
+    /// direction to its centre, and its extreme angles lie at its corners); then the normal cone over that range of
+    /// (u, v). No statement where the box may reach the axis or the rectangle holds the middle circle.
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        assert!(self.is_implicit(), "the gradient cone of a torus needs R > r");
+        let spread = self.frame.spread_of(bounds);
+        let Some(half) = spread.half_angle() else {
+            return NormalCone::all();
+        };
+        let (near, far) = spread.distances();
+        let (across, (low, high)) = ((near - self.major, far - self.major), spread.heights);
+        if across.0 <= 0.0 && 0.0 <= across.1 && low <= 0.0 && 0.0 <= high {
+            return NormalCone::all();
+        }
+        let middle = atan2((low + high) / 2.0, (across.0 + across.1) / 2.0);
+        let (lo, hi) = [(across.0, low), (across.0, high), (across.1, low), (across.1, high)]
+            .iter()
+            .map(|&(a, h)| unroll(atan2(h, a), middle, TAU) - middle)
+            .fold((0.0, 0.0), |(lo, hi): (f64, f64), x| (lo.min(x), hi.max(x)));
+        self.normal_cone(Box2::new(
+            Vec2::new(spread.azimuth - half, middle + lo),
+            Vec2::new(spread.azimuth + half, middle + hi),
+        ))
+    }
 }
 
 impl BitHash for Torus {

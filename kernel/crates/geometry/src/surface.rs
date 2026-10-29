@@ -279,6 +279,11 @@ impl Implicit<'_> {
     pub fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         each_implicit!(self, s => s.uv_of(p, near))
     }
+
+    /// See [`AnalyticSurface::gradient_cone`].
+    pub fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        each_implicit!(self, s => s.gradient_cone(bounds))
+    }
 }
 
 /// A short description for developers (logs, traces, debuggers), e.g. `torus R=20 r=2`. Never shown to the user of

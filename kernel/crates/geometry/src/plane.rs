@@ -121,6 +121,11 @@ impl AnalyticSurface for Plane {
         true
     }
 
+    /// The normal σ·z, the gradient everywhere.
+    fn gradient_cone(&self, _bounds: &Box3) -> NormalCone {
+        NormalCone::rounded(self.normal(0.0, 0.0), 0.0)
+    }
+
     /// σ·h with (a, b, h) the local coordinates of `p`, gradient σ·z. Smooth everywhere.
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
         let sigma = self.frame.sigma();

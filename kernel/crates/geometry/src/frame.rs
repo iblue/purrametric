@@ -6,7 +6,7 @@
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3,
+    ANGULAR_RESOLUTION, BitHash, Box3, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, asin,
     cos_sin_derivative, sin_cos,
 };
 
@@ -206,6 +206,37 @@ impl Frame {
         Vec2::new(d.dot(self.radial(angle)), d.dot(self.z))
     }
 
+    /// How the box `b` lies about the axis, see [`AxialSpread`]: the centre of the box in the coordinates of the
+    /// frame, the largest distance of a corner from the line through the centre along z (the distance from a line is
+    /// convex, so over the box it is largest at a corner), and the extent of the box along z.
+    ///
+    /// # Preconditions
+    /// `b` is finite and not empty.
+    ///
+    /// # Cost
+    /// O(1): eight corners.
+    pub fn spread_of(&self, b: &Box3) -> AxialSpread {
+        assert!(
+            b.is_finite() && !b.is_empty(),
+            "a box spreads about an axis if it is finite and not empty, got {b:?}"
+        );
+        let centre = b.center();
+        let local = self.local(centre);
+        let radius = b
+            .corners()
+            .iter()
+            .map(|&k| (k - centre).perpendicular_to(self.z).length())
+            .fold(0.0, f64::max);
+        let (lo, hi) = b.extent_along(self.z);
+        let base = self.origin.dot(self.z);
+        AxialSpread {
+            azimuth: local.azimuth(),
+            distance: local.radial_distance(),
+            radius,
+            heights: (lo - base, hi - base),
+        }
+    }
+
     /// True if `other` is the same coordinate system within the resolutions: the origins at most
     /// [`LINEAR_RESOLUTION`] apart, every axis within [`ANGULAR_RESOLUTION`] of the other's (the distance of unit
     /// vectors, the angle between them for small angles), and both mirrored or both not. E.g. a placement that maps
@@ -219,6 +250,55 @@ impl Frame {
             && self.y.dist(other.y) <= ANGULAR_RESOLUTION
             && self.z.dist(other.z) <= ANGULAR_RESOLUTION
             && self.mirrored == other.mirrored
+    }
+}
+
+/// How a box lies about the axis of a frame (the line through its origin along z), seen along the axis: its
+/// projection onto the plane of x and y lies in the disk of radius `radius` about the projection of its centre, which
+/// lies at the distance `distance` from the axis at the angle `azimuth` (from x towards y); along the axis the box
+/// spans the local heights `heights`. For the directions that a surface of revolution takes over a box, e.g. the
+/// gradient of its signed distance, which turns about the axis with the point.
+///
+/// Decision: a disk about the projected centre, not the exact angles of the projected corners. The disk runs through
+/// the farthest projected corner, so for a small box its half angle exceeds the spread of the corners by at most the
+/// ratio of the circumradius of the projection to its inradius (√2 for a square seen along the axis), and its half
+/// angle asin(radius / distance) needs no case for the corners that bound the angle. Rejected: the convex hull of the
+/// eight projected corners and its tangents from the axis, exact but several times the code for that factor.
+///
+/// Invariant: `distance` ≥ 0, `radius` ≥ 0, `heights.0` ≤ `heights.1`. Established by [`Frame::spread_of`].
+///
+/// # Cost
+/// 40 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxialSpread {
+    /// The angle about the axis of the centre of the box, in (−π, π]; 0 on the axis.
+    pub azimuth: f64,
+    /// The distance of the centre of the box from the axis.
+    pub distance: f64,
+    /// The radius of the disk about the projected centre that holds the projection of the box.
+    pub radius: f64,
+    /// The smallest and the largest local z of the points of the box.
+    pub heights: (f64, f64),
+}
+
+impl AxialSpread {
+    /// The half angle about the axis within which every point of the box lies from the azimuth of its centre:
+    /// asin(radius / distance), the angle under which the disk appears from the axis. Empty where the disk reaches
+    /// the axis (radius ≥ distance), whose points take every angle.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn half_angle(&self) -> Option<f64> {
+        (self.radius < self.distance).then(|| asin(self.radius / self.distance))
+    }
+
+    /// The range of the distances from the axis of the points of the box: [max(distance − radius, 0), distance +
+    /// radius], by the triangle inequality in the plane of the disk.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn distances(&self) -> (f64, f64) {
+        ((self.distance - self.radius).max(0.0), self.distance + self.radius)
     }
 }
 
@@ -497,6 +577,64 @@ mod tests {
         assert!((h.x - 2.5).abs() <= 1e-12 && (h.y + 1.25).abs() <= 1e-12);
         let opposite = f.in_half_plane(p, 0.6 + std::f64::consts::PI);
         assert!((opposite.x + 2.5).abs() <= 1e-12 && (opposite.y + 1.25).abs() <= 1e-12);
+    }
+
+    /// The points of a grid of `n` per direction over the box, its corners included.
+    fn grid(b: &Box3, n: usize) -> Vec<Vec3> {
+        let at = |i: usize, lo: f64, hi: f64| lo + (hi - lo) * i as f64 / (n - 1) as f64;
+        let mut points = Vec::with_capacity(n * n * n);
+        for i in 0..n {
+            for j in 0..n {
+                for k in 0..n {
+                    points.push(Vec3::new(
+                        at(i, b.min.x, b.max.x),
+                        at(j, b.min.y, b.max.y),
+                        at(k, b.min.z, b.max.z),
+                    ));
+                }
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn the_spread_of_a_box_about_the_axis_holds_every_point_of_the_box() {
+        let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.3, 1.0, 0.2), Vec3::X).expect("not parallel");
+        let off_axis = Box3::new(Vec3::new(4.0, 1.0, -1.0), Vec3::new(5.0, 1.5, 0.5));
+        let s = f.spread_of(&off_axis);
+        let angle = s.half_angle().expect("the box lies off the axis");
+        let (near, far) = s.distances();
+        for p in grid(&off_axis, 7) {
+            let l = f.local(p);
+            let turn = crate::unroll(l.azimuth(), s.azimuth, std::f64::consts::TAU) - s.azimuth;
+            assert!(turn.abs() <= angle + 1e-12, "{turn} beyond {angle}");
+            let rho = l.radial_distance();
+            assert!(
+                near - 1e-12 <= rho && rho <= far + 1e-12,
+                "{rho} outside [{near}, {far}]"
+            );
+            assert!(s.heights.0 - 1e-12 <= l.z && l.z <= s.heights.1 + 1e-12);
+        }
+        // A cube about the axis: every angle, and the distances start at the axis.
+        let around = Box3::new(
+            f.origin() - Vec3::new(1.0, 1.0, 1.0),
+            f.origin() + Vec3::new(1.0, 1.0, 1.0),
+        );
+        let s = f.spread_of(&around);
+        assert_eq!(s.half_angle(), None);
+        assert_eq!(s.distances().0, 0.0);
+    }
+
+    #[test]
+    fn the_spread_of_a_box_seen_along_its_edges_is_its_half_diagonal_across() {
+        // A frame along z and a box of 2 × 4 × 10 at the distance 10 along x: the disk runs through the corners of the
+        // rectangle of 2 × 4, the height does not count.
+        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let b = Box3::new(Vec3::new(9.0, -2.0, 3.0), Vec3::new(11.0, 2.0, 13.0));
+        let s = f.spread_of(&b);
+        assert_eq!((s.azimuth, s.distance, s.heights), (0.0, 10.0, (3.0, 13.0)));
+        assert!((s.radius - pm_numerics::sqrt(5.0)).abs() <= 1e-15);
+        assert!((s.half_angle().expect("off the axis") - asin(pm_numerics::sqrt(5.0) / 10.0)).abs() <= 1e-15);
     }
 
     #[test]
