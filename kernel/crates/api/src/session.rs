@@ -627,6 +627,13 @@ impl SessionState {
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
     /// change of an existing feature also the state before it in the base view. Both views at `quality`.
+    ///
+    /// # Cost
+    /// The regeneration of the edit and the updates of the views ([`ViewCache::update`]). The base view does not
+    /// change while the user drags a value of the feature, but it changes its quality with the preview: the first
+    /// coarse step of a drag tessellates it at the coarse quality and sends all its faces, and the fine preview after
+    /// the drag sends all its faces again from the fine tessellation the view keeps, without tessellating them.
+    /// Rejected: a quality per view in the request, a larger contract for the faces of one view sent twice per drag.
     fn preview(
         &mut self,
         edit: &FeatureEdit,

@@ -1,10 +1,13 @@
 //! The model views: what the UI shows of a state, sent per [`ViewKind`] as a change against the view sent last for
 //! the same kind. The one place where meshes and states become [`ModelView`]s.
 //!
-//! Per kind the session keeps the world of the last state it sent, its tessellation and the meshes the UI holds by
-//! the names of their faces. The next state of the same family is tessellated incrementally from it
-//! ([`Tessellation::updated`]), so only faces whose meshes can have changed are tessellated; a face is sent when its
-//! mesh or its body differs from what the UI holds, and the faces the UI holds that the state lacks are removed.
+//! Per kind the session keeps the meshes the UI holds by the names of their faces, and per quality the UI asked for
+//! recently the world of the last state it sent at that quality with its tessellation. The next state of the same
+//! family at a quality kept is tessellated incrementally from it ([`Tessellation::updated`]), so only faces whose
+//! meshes can have changed are tessellated; a face is sent when its mesh or its body differs from what the UI holds,
+//! and the faces the UI holds that the state lacks are removed. So the UI can switch between a coarse quality (while
+//! the user drags a value) and a fine one (when the pointer rests), or zoom in and back out, without a tessellation
+//! of every face at each switch.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,47 +27,70 @@ use crate::names::NameTable;
 use crate::sketch::{curve_kind, flat, frame_view, sketch_display};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
-/// What the UI holds of a view: the world of the state sent last, its tessellation, and per face the mesh and the
-/// body it was sent with.
+/// How many qualities a view keeps a tessellation of: the two used last. Two is what the UI switches between, a coarse
+/// quality while a value is dragged and a fine one when it rests, or the steps of its ladder of qualities before and
+/// after a zoom across one, and each kept quality costs the meshes of every face of the state. More would let the
+/// memory grow with every step of a zoom for switches that are rare; one would tessellate every face at each switch.
+pub const MESH_LEVELS_PER_VIEW: usize = 2;
+
+/// A quality a view keeps: the world of the state sent last at it, and the tessellation of that world.
 ///
-/// Invariant: `tessellation` was made for `world`; `faces` holds exactly the faces of `world`, by name. Established
-/// by [`ViewCache::update`].
-#[derive(Clone, Debug)]
-struct Sent {
+/// Invariant: `tessellation` was made for `world`. Established by [`ViewCache::update`].
+#[derive(Debug)]
+struct Level {
     world: World,
     tessellation: Tessellation,
-    faces: BTreeMap<NameId, (Arc<KernelMesh>, NameId)>,
 }
 
-/// The views of one kind as the UI last received them.
+/// The meshes the UI holds of a view, per face by name: the mesh and the body it was sent with.
+type Held = BTreeMap<NameId, (Arc<KernelMesh>, NameId)>;
+
+/// The views of one kind as the UI last received them, and the tessellations of the qualities used last.
+///
+/// Invariants: `levels` holds at most [`MESH_LEVELS_PER_VIEW`] levels of different qualities, the one used last first,
+/// then the others in the order of their last use, the empty slots last; `held` holds exactly the faces of the world
+/// of the first level, by name, each with the mesh of the first level's tessellation and the body it was sent with: the
+/// UI holds one version of a view, the one sent last, whatever its quality. `held` is none exactly when nothing was
+/// sent. Established by [`ViewCache::update`].
 ///
 /// # Cost
-/// A pointer; the sent view is shared between clones of the session until one of them sends the next view. A view
-/// holds the meshes of its state (shared with the tessellation) and an entry of 40 bytes per face.
+/// A pointer per level and one for what the UI holds, cloned without allocation; the levels are shared between clones
+/// of the session until one of them sends the next view. A level holds the meshes of its state (shared with the next
+/// tessellation at its quality where unchanged), what the UI holds an entry of 40 bytes per face.
 #[derive(Clone, Debug)]
 pub struct ViewCache {
     kind: ViewKind,
-    sent: Option<Arc<Sent>>,
+    held: Option<Arc<Held>>,
+    levels: [Option<Arc<Level>>; MESH_LEVELS_PER_VIEW],
 }
 
 impl ViewCache {
     /// The cache of a kind before anything was sent.
     pub fn new(kind: ViewKind) -> ViewCache {
-        ViewCache { kind, sent: None }
+        ViewCache {
+            kind,
+            held: None,
+            levels: Default::default(),
+        }
     }
 
     /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
     /// first change resets the view. The sketches and construction planes of the features named in `hidden` are left
     /// out.
     ///
+    /// The state is tessellated incrementally from the state sent last at the same quality, if the view keeps that
+    /// quality and the state is of the same family; else anew. The quality becomes the one used last; a quality not
+    /// kept takes the place of the one used longest ago. After a switch of the quality every face is sent: the UI
+    /// holds the meshes of the other quality.
+    ///
     /// # Preconditions
     /// `state` is the state after a feature: every edge and vertex has a name.
     ///
     /// # Cost
-    /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at another
-    /// quality than the view sent last), O(faces · log
-    /// faces) for the comparison, the sampling of every shown sketch of the state, O((sketches + planes) · hidden) to
-    /// leave out the hidden ones, and the copy of the changed meshes into the envelope.
+    /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at a quality the
+    /// view does not keep), O(faces · log faces) for the comparison, the sampling of every shown sketch of the state,
+    /// O((sketches + planes) · hidden) to leave out the hidden ones, and the copy of the changed meshes into the
+    /// envelope; O([`MESH_LEVELS_PER_VIEW`]) to find the quality.
     pub fn update(
         &mut self,
         state: &State,
@@ -74,14 +100,19 @@ impl ViewCache {
         writer: &mut EnvelopeWriter,
     ) -> ModelView {
         let world = state.world();
-        let tessellation = match &self.sent {
-            Some(sent) if sent.world.faces().same_family(world.faces()) => {
-                sent.tessellation.updated(&sent.world, world, quality)
+        // A quality is positive and finite, so `==` is the equality of its bits.
+        let kept = self
+            .levels
+            .iter()
+            .position(|l| l.as_ref().is_some_and(|l| l.tessellation.quality() == quality));
+        let tessellation = match kept.and_then(|i| self.levels[i].as_deref()) {
+            Some(level) if level.world.faces().same_family(world.faces()) => {
+                level.tessellation.updated(&level.world, world, quality)
             }
             _ => Tessellation::new(world, quality),
         };
         let mut bodies = Vec::with_capacity(state.bodies().len());
-        let mut faces = BTreeMap::new();
+        let mut faces = Held::new();
         let mut changed = Vec::new();
         for &b in state.bodies() {
             let body = world.body(b);
@@ -93,7 +124,7 @@ impl ViewCache {
                     .expect("the tessellation has a mesh of every face of its world");
                 let face_id = names.id(face.name());
                 face_ids.push(face_id);
-                let held = self.sent.as_ref().and_then(|s| s.faces.get(&face_id));
+                let held = self.held.as_ref().and_then(|h| h.get(&face_id));
                 if !held.is_some_and(|(m, held_body)| Arc::ptr_eq(m, mesh) && *held_body == body_id) {
                     changed.push(face_mesh(mesh, world, body_id, names, writer));
                 }
@@ -105,8 +136,8 @@ impl ViewCache {
                 faces: face_ids,
             });
         }
-        let removed_faces = self.sent.as_ref().map_or_else(Vec::new, |s| {
-            s.faces.keys().filter(|f| !faces.contains_key(f)).copied().collect()
+        let removed_faces = self.held.as_ref().map_or_else(Vec::new, |h| {
+            h.keys().filter(|f| !faces.contains_key(f)).copied().collect()
         });
         let sketches = state
             .sketches()
@@ -121,12 +152,15 @@ impl ViewCache {
                 frame: frame_view(&p.frame),
             })
             .collect();
-        let reset = self.sent.is_none();
-        self.sent = Some(Arc::new(Sent {
+        let reset = self.held.is_none();
+        // The level used moves to the front; a new one takes the place of the last.
+        let used = kept.unwrap_or(MESH_LEVELS_PER_VIEW - 1);
+        self.levels[..=used].rotate_right(1);
+        self.levels[0] = Some(Arc::new(Level {
             world: world.clone(),
             tessellation,
-            faces,
         }));
+        self.held = Some(Arc::new(faces));
         ModelView {
             kind: self.kind,
             reset,

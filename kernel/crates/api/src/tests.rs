@@ -16,8 +16,9 @@ use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchPointView, SketchRef, SketchView};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
+use pm_trace::{Counter, Span, Trace, TraceItem};
 
-use crate::{BugFile, BugId, BugSink, Session, SessionConfig};
+use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 
 /// Counts the reproduction files.
 #[derive(Default)]
@@ -1998,7 +1999,7 @@ fn full_turn(region: NameId, axis: Option<NameId>) -> FeatureSpec {
 }
 
 /// A session with the 20 × 10 rectangle of `rectangle_on_top` turned about its side at x = 0 at the default quality:
-/// a cylinder of radius 20 and height 10, whose mantle is its only curved face. Returns the revolution.
+/// a cylinder of radius 20 and height 10, whose mantle is its only curved face. Returns the region.
 fn cylinder(ui: &mut Ui) -> NameId {
     let (region, drawn) = rectangle_on_top(ui);
     let (revolved, _) = part(ui.send(RequestBody::Edit {
@@ -2008,7 +2009,7 @@ fn cylinder(ui: &mut Ui) -> NameId {
         quality: None,
     }));
     assert_eq!(revolved.features[1].status, FeatureStatus::Ok);
-    revolved.features[1].name
+    region
 }
 
 /// A quality much coarser than the default ([`crate::DISPLAY_CHORD`]), at the same angle.
@@ -2089,6 +2090,112 @@ fn a_refresh_sends_the_views_at_another_quality_and_a_curved_face_takes_fewer_tr
         coarse.iter().zip(&fine).all(|(c, f)| c < f),
         "the mantle and the caps, bounded by circles, have fewer triangles: {coarse:?} against {fine:?}"
     );
+}
+
+/// The default quality of the kernel, as a request names it.
+const DEFAULT: MeshQualityView = MeshQualityView {
+    chord: crate::DISPLAY_CHORD,
+    angle: crate::DISPLAY_ANGLE,
+};
+
+/// A quality between [`DEFAULT`] and [`COARSE`].
+const MIDDLE: MeshQualityView = MeshQualityView {
+    chord: 0.1,
+    angle: crate::DISPLAY_ANGLE,
+};
+
+/// Sends a request in a recording of its spans: the header of the reply, and for every tessellation the request made,
+/// in order, the evaluations of surfaces it took. A tessellation that takes none tessellated no face anew.
+fn tessellations(ui: &mut Ui, body: RequestBody) -> (serde_json::Value, Vec<u64>) {
+    let ((_, header, _), record) = Trace::record(TraceLevel::Spans, "request".to_string(), monotonic_clock, || {
+        ui.send_raw(body)
+    });
+    let record = record.expect("a recording at the level of spans");
+    let evaluations = record
+        .entries
+        .iter()
+        .filter_map(|e| match &e.item {
+            TraceItem::End(Span::Tessellation, counters) => Some(counters.get(Counter::SurfaceEvaluations)),
+            _ => None,
+        })
+        .collect();
+    (header, evaluations)
+}
+
+#[test]
+fn two_qualities_of_one_state_are_two_tessellations_and_switching_back_tessellates_nothing() {
+    let mut ui = Ui::new();
+    cylinder(&mut ui);
+    let (coarse, made) = tessellations(&mut ui, RequestBody::Refresh { quality: COARSE });
+    assert_eq!(made.len(), 1);
+    assert!(made[0] > 0, "the first coarse view is a tessellation of its own");
+    assert_eq!(triangle_counts(&coarse).len(), 3);
+    for quality in [DEFAULT, COARSE] {
+        let (back, made) = tessellations(&mut ui, RequestBody::Refresh { quality });
+        assert_eq!(made, [0], "the view keeps both qualities: {quality:?}");
+        assert_eq!(
+            triangle_counts(&back).len(),
+            3,
+            "every face, since the UI holds the meshes of the other quality"
+        );
+    }
+    let (same, made) = tessellations(&mut ui, RequestBody::Refresh { quality: COARSE });
+    assert_eq!(made, [0]);
+    assert!(
+        triangle_counts(&same).is_empty(),
+        "the UI holds every mesh of this quality"
+    );
+}
+
+#[test]
+fn a_third_quality_pushes_out_the_one_used_longest_ago() {
+    let mut ui = Ui::new();
+    cylinder(&mut ui);
+    // Used last first: the default.
+    let made = |ui: &mut Ui, quality| tessellations(ui, RequestBody::Refresh { quality }).1[0];
+    assert!(made(&mut ui, COARSE) > 0, "coarse, default");
+    assert!(made(&mut ui, MIDDLE) > 0, "middle, coarse; the default is pushed out");
+    assert_eq!(
+        made(&mut ui, COARSE),
+        0,
+        "coarse, middle: switching between the two used last"
+    );
+    assert_eq!(made(&mut ui, MIDDLE), 0, "middle, coarse");
+    assert!(
+        made(&mut ui, DEFAULT) > 0,
+        "default, middle: the default was pushed out"
+    );
+    assert!(
+        made(&mut ui, COARSE) > 0,
+        "coarse, default: the coarse quality was pushed out"
+    );
+}
+
+#[test]
+fn the_next_state_at_a_kept_quality_is_tessellated_from_the_last_state_at_it() {
+    let mut ui = Ui::new();
+    let region = cylinder(&mut ui);
+    tessellations(&mut ui, RequestBody::Refresh { quality: COARSE });
+    // A block beside the cylinder, as a body of its own: only its faces are new.
+    let (added, made) = tessellations(
+        &mut ui,
+        RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: blind(vec![region], 5.0),
+            },
+            quality: Some(COARSE),
+        },
+    );
+    assert_eq!(made.len(), 1);
+    assert_eq!(
+        triangle_counts(&added).len(),
+        6,
+        "the faces of the block, not those of the cylinder"
+    );
+    // The default quality was used before the coarse one: the block is new to it, the cylinder is not.
+    let (fine, made) = tessellations(&mut ui, RequestBody::Undo { quality: None });
+    assert_eq!(made, [0], "the cylinder at the default quality, as kept");
+    assert_eq!(triangle_counts(&fine).len(), 3, "the UI held the coarse meshes");
 }
 
 #[test]
