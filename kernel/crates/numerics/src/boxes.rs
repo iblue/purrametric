@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 
+use crate::accuracy::MODEL_SPACING;
 use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
 
@@ -365,6 +366,25 @@ impl Box3 {
         }
     }
 
+    /// This box cut by `other`, two boxes of the same set computed in different ways (e.g. from the points of a curve
+    /// and from the surface it lies on): their intersection, with `other` grown by the spacing of coordinates at the
+    /// edge of the model space ([`MODEL_SPACING`]). Each holds the set only up to the rounding of the coordinates it
+    /// is computed from, so where the set is flat in a coordinate the plain intersection may miss it by that rounding
+    /// and come out empty; grown, it holds the set wherever both do up to the rounding.
+    ///
+    /// # Preconditions
+    /// Neither box is empty.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn common(&self, other: &Box3) -> Box3 {
+        assert!(
+            !self.is_empty() && !other.is_empty(),
+            "two boxes of the same set are not empty, got {self:?} and {other:?}"
+        );
+        self.intersection(&other.expanded(MODEL_SPACING))
+    }
+
     /// The distance of `p` from the box: 0 inside or on it, otherwise to the nearest point of the box.
     ///
     /// # Preconditions
@@ -450,6 +470,24 @@ fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<(f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_common_box_of_two_boxes_of_a_flat_set_is_not_lost_to_rounding() {
+        // A set flat in z, whose two boxes miss each other there by a rounding: the plain intersection is empty, the
+        // common box holds the set; elsewhere it is the intersection, the general case, within the spacing.
+        let flat = 30.000_000_008_519_308;
+        let points = Box3::new(Vec3::new(13.0, 4.9, flat), Vec3::new(13.1, 5.2, flat));
+        let surface = Box3::new(Vec3::new(12.9, 5.0, flat - 2e-14), Vec3::new(13.2, 5.1, flat - 4e-15));
+        assert!(points.intersection(&surface).is_empty());
+        let common = points.common(&surface);
+        assert_eq!((common.min.z, common.max.z), (flat, flat));
+        let exact = points
+            .intersection(&surface.expanded(1.0))
+            .intersection(&surface.expanded(MODEL_SPACING));
+        assert_eq!(common, exact);
+        assert!(common.min.dist(Vec3::new(13.0, 5.0, flat)) <= 2.0 * MODEL_SPACING);
+        assert!(common.max.dist(Vec3::new(13.1, 5.1, flat)) <= 2.0 * MODEL_SPACING);
+    }
 
     fn unit2() -> Box2 {
         Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))

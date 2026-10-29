@@ -9,7 +9,8 @@ use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec2, Vec3};
+use pm_cache::{Cache, KeyedCache};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec2, Vec3, is_sliver, total_order_key};
 
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
@@ -22,15 +23,59 @@ use crate::surface::Surface;
 
 /// The curve surface(pcurve(t)).
 ///
+/// Its spans are the spans of the curve in the parameter plane, each divided into as many equal parts as its box there
+/// meets spans of the surface ([`SurfaceCurve::parts`]): the natural spans of the curve, the same whatever range asks
+/// for them, which a range only cuts at its ends. The division and the boxes of the parts of a span are kept once they
+/// are asked for, so that the many intersections and projections on a long curve (a contact curve of a round) build
+/// them once.
+///
+/// Decision: the boxes kept at the curve, as the boxes of the pieces of an intersection curve are kept at its branch,
+/// not by the caller: the curve knows what it is, and every caller (the intersection of two curves, each projection
+/// onto the curve) gains. Rejected: the caller building the boxes of the spans once and handing them on through its
+/// algorithms, which would change the interfaces of the face algorithms for the one caller that does so and leave the
+/// projections of every other caller to build them again; the boxes of a range kept as a whole, which the next caller
+/// asks for with another range.
+///
 /// Invariant: the curve in the parameter plane lies in the domain of the surface wherever it is evaluated (unrolled on
-/// a periodic surface). Established by the creator, who passes it to [`SurfaceCurve::new`].
+/// a periodic surface). Established by the creator, who passes it to [`SurfaceCurve::new`]. `spans` holds per span of
+/// the curve in the parameter plane, keyed by its bounds, its division and the boxes of its parts as the definition
+/// gives them. Established by [`SurfaceCurve::natural`].
 ///
 /// # Cost
-/// The surface and the curve in the parameter plane, both cheap to clone.
-#[derive(Clone, Debug, PartialEq)]
+/// The surface and the curve in the parameter plane, both cheap to clone. Per span asked for an entry of about 100
+/// bytes and a box (48 bytes) per part once the boxes are asked for.
+#[derive(Clone, Debug)]
 pub struct SurfaceCurve {
     surface: Surface,
     pcurve: PCurve,
+    spans: KeyedCache<(i64, i64), Arc<SpanParts>>,
+}
+
+/// The division of a span of the curve in the parameter plane into parts ([`SurfaceCurve::parts`]) and the boxes of
+/// the curve over these parts.
+///
+/// Invariant: `boxes`, once built, holds `parts` boxes; box k holds the curve over part k of the span
+/// ([`part_bound`]). Established by [`SurfaceCurve::natural`] and [`SurfaceCurve::part_boxes`].
+#[derive(Debug)]
+struct SpanParts {
+    parts: usize,
+    boxes: Cache<Vec<Box3>>,
+}
+
+/// A span of the curve over a range ([`CurveEval::spans`]): its bounds and, in `kept`, the part it lies in of a span
+/// [s0, s1] of the curve in the parameter plane: the division of that span, s0, s1 and the index of the part. Empty
+/// where it lies on a span without bounds, which is divided as the range cuts it.
+struct Piece {
+    lo: f64,
+    hi: f64,
+    kept: Option<(Arc<SpanParts>, f64, f64, usize)>,
+}
+
+/// Two curves are the same if surface and curve in the parameter plane are; what is kept follows from them.
+impl PartialEq for SurfaceCurve {
+    fn eq(&self, o: &SurfaceCurve) -> bool {
+        self.surface == o.surface && self.pcurve == o.pcurve
+    }
 }
 
 impl SurfaceCurve {
@@ -39,7 +84,11 @@ impl SurfaceCurve {
     /// # Preconditions
     /// `pcurve` lies in the domain of `surface` over the range in which the curve is used.
     pub fn new(surface: Surface, pcurve: PCurve) -> SurfaceCurve {
-        SurfaceCurve { surface, pcurve }
+        SurfaceCurve {
+            surface,
+            pcurve,
+            spans: KeyedCache::new(),
+        }
     }
 
     /// The surface.
@@ -61,6 +110,92 @@ impl SurfaceCurve {
         }
         let (us, vs) = self.surface.spans(self.pcurve.bounding_box(s0, s1));
         us.len().max(vs.len()).saturating_sub(1).max(1)
+    }
+
+    /// The division of the span [s0, s1] of the curve in the parameter plane, kept.
+    ///
+    /// # Preconditions
+    /// [s0, s1] is a span of the curve in the parameter plane ([`PCurveEval::span_at`]), finite.
+    ///
+    /// # Cost
+    /// A lookup; on the first ask for the span [`SurfaceCurve::parts`].
+    fn natural(&self, s0: f64, s1: f64) -> Arc<SpanParts> {
+        self.spans.get_or_build((total_order_key(s0), total_order_key(s1)), || {
+            Arc::new(SpanParts {
+                parts: self.parts(s0, s1),
+                boxes: Cache::new(),
+            })
+        })
+    }
+
+    /// The boxes of the parts of the span [s0, s1] of the curve in the parameter plane, divided as `kept` says, kept.
+    ///
+    /// # Cost
+    /// One atomic load; on the first ask a box per part ([`SurfaceCurve::part_box`]).
+    fn part_boxes<'k>(&self, kept: &'k SpanParts, s0: f64, s1: f64) -> &'k [Box3] {
+        let n = kept.parts;
+        kept.boxes.get_or_build(|| {
+            (0..n)
+                .map(|k| self.part_box(part_bound(s0, s1, n, k), part_bound(s0, s1, n, k + 1)))
+                .collect()
+        })
+    }
+
+    /// The box of the curve over the part [t0, t1] of a span.
+    fn part_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.surface.bounding_box(self.pcurve.bounding_box(t0, t1))
+    }
+
+    /// The spans of the curve over [t0, t1] ([`CurveEval::spans`]), each with the part of a span of the curve in the
+    /// parameter plane it lies in: the parts of the spans of the curve in the parameter plane, cut by the range at its
+    /// ends; a span of it without bounds (a ray, a line) divided as the range cuts it. A part that leaves a sliver to
+    /// an end of the range ([`is_sliver`]) is joined with its neighbour, unless the range is that short itself.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; the spans of the curve in the parameter plane over the range lie in the spans it gives at their
+    /// middles ([`PCurveEval::span_at`]).
+    ///
+    /// # Cost
+    /// The spans of the curve in the parameter plane, a span and a lookup per span of it; one allocation.
+    fn pieces(&self, t0: f64, t1: f64) -> Vec<Piece> {
+        let mut out: Vec<Piece> = Vec::new();
+        for w in self.pcurve.spans(t0, t1).windows(2) {
+            let (w0, w1) = (w[0], w[1]);
+            let (s0, s1) = self.pcurve.span_at(w0 + (w1 - w0) / 2.0);
+            let (a, b, kept) = if s0.is_finite() && s1.is_finite() {
+                (s0, s1, Some(self.natural(s0, s1)))
+            } else {
+                (w0, w1, None)
+            };
+            let n = kept.as_ref().map_or_else(|| self.parts(a, b), |k| k.parts);
+            let mut lo = w0;
+            for k in 0..n {
+                let end = part_bound(a, b, n, k + 1);
+                if end <= lo && k + 1 < n {
+                    continue;
+                }
+                let hi = if end >= w1 || k + 1 == n { w1 } else { end };
+                out.push(Piece {
+                    lo,
+                    hi,
+                    kept: kept.as_ref().map(|kept| (Arc::clone(kept), a, b, k)),
+                });
+                lo = hi;
+                if hi == w1 {
+                    break;
+                }
+            }
+        }
+        while out.len() > 1 && is_sliver(t0, out[0].hi) {
+            out.remove(0);
+            out[0].lo = t0;
+        }
+        while out.len() > 1 && is_sliver(out[out.len() - 1].lo, t1) {
+            out.pop();
+            let last = out.len() - 1;
+            out[last].hi = t1;
+        }
+        out
     }
 }
 
@@ -157,19 +292,21 @@ impl CurveEval for SurfaceCurve {
 
     /// The box of the surface over the box of the curve in the parameter plane: conservative.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        self.surface.bounding_box(self.pcurve.bounding_box(t0, t1))
+        self.part_box(t0, t1)
     }
 
     /// The spans of the curve in the parameter plane, each divided into as many equal parts as its box there meets
     /// spans of the surface (the larger number of u and v), so that a curve that crosses many spans of a surface does
-    /// not lie in one span.
+    /// not lie in one span: the natural spans (see [`SurfaceCurve`]), cut by the range at its ends.
+    ///
+    /// Decision: a span cut by the range is divided as the whole span is, not as its cut piece. A division of the
+    /// piece depended on the range, so that the spans of two ranges differed inside both and no box of a span could
+    /// be kept for the next range; and it disagreed with [`CurveEval::span_at`], which divided the whole span already.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        let own = self.pcurve.spans(t0, t1);
-        let mut spans = vec![t0];
-        for w in own.windows(2) {
-            let n = self.parts(w[0], w[1]);
-            spans.extend((1..=n).map(|k| part_bound(w[0], w[1], n, k)));
-        }
+        let pieces = self.pieces(t0, t1);
+        let mut spans = Vec::with_capacity(pieces.len() + 1);
+        spans.push(t0);
+        spans.extend(pieces.iter().map(|p| p.hi));
         spans
     }
 
@@ -180,7 +317,40 @@ impl CurveEval for SurfaceCurve {
         if !s0.is_finite() || !s1.is_finite() {
             return (s0, s1);
         }
-        part_at(s0, s1, self.parts(s0, s1), t)
+        part_at(s0, s1, self.natural(s0, s1).parts, t)
+    }
+
+    /// The boxes of the parts of the natural spans, kept (see [`SurfaceCurve`]); the box of a span cut by the range
+    /// that of its whole part cut by the box of the surface over the cut span ([`Box3::common`]); on a span without
+    /// bounds the box of the span itself.
+    ///
+    /// Decision: the ends cut, not the box of the whole part alone, as [`CurveEval::span_boxes`] would allow. A range
+    /// that cuts a small piece from a long span (a quarter of a circle in the parameter plane, a short edge on it)
+    /// took the box of the whole quarter, which came near curves the piece never comes near: the intersections in
+    /// the booleans of crossing cylinders scanned spans they had left out and solved more. The two boxes of the ends
+    /// cost what every box of a span cost before the boxes were kept.
+    ///
+    /// # Cost
+    /// The spans ([`CurveEval::spans`]) and a lookup per span, the box of the surface over each end; on the first ask
+    /// for a span of the curve in the parameter plane the boxes of its parts.
+    fn span_boxes(&self, t0: f64, t1: f64) -> Vec<Box3> {
+        let pieces = self.pieces(t0, t1);
+        let last = pieces.len().saturating_sub(1);
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match &p.kept {
+                Some((kept, s0, s1, k)) => {
+                    let whole = self.part_boxes(kept, *s0, *s1)[*k];
+                    if i == 0 || i == last {
+                        whole.common(&self.part_box(p.lo, p.hi))
+                    } else {
+                        whole
+                    }
+                }
+                None => self.part_box(p.lo, p.hi),
+            })
+            .collect()
     }
 
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
@@ -189,10 +359,10 @@ impl CurveEval for SurfaceCurve {
 
     /// The same curve in the parameter plane on the transformed surface.
     fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Surface(Arc::new(SurfaceCurve {
-            surface: self.surface.transformed(t),
-            pcurve: self.pcurve.clone(),
-        }))
+        Curve::Surface(Arc::new(SurfaceCurve::new(
+            self.surface.transformed(t),
+            self.pcurve.clone(),
+        )))
     }
 }
 
@@ -248,6 +418,91 @@ mod tests {
         }
         check_curve_bounds(&h, 0.0, 9.0);
         check_curve_transform(&h, &motion(), 2.5);
+    }
+
+    /// A cubic NURBS in the parameter plane of a cylinder of radius 2 that winds once and a half around it in u over
+    /// the knot intervals [0, 1], [1, 2], [2, 3]: a span of the curve meets several quarters of the cylinder.
+    fn winding() -> SurfaceCurve {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let knots = crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0], false)
+            .expect("valid knots");
+        let points = [(0.0, 0.0), (1.5, 0.4), (3.2, -0.3), (5.0, 1.0), (7.1, 0.2), (9.4, 0.8)]
+            .map(|(u, v)| Vec2::new(u, v))
+            .to_vec();
+        let pcurve = crate::NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("a regular curve");
+        SurfaceCurve::new(
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            PCurve::Nurbs2(Arc::new(pcurve)),
+        )
+    }
+
+    /// Ranges that cut the spans of [`winding`] in their middles, at their bounds, a rounding beside a bound and in
+    /// the extension beyond the knots.
+    fn ranges() -> Vec<(f64, f64)> {
+        let rounding = 1e-13;
+        vec![
+            (0.0, 3.0),
+            (0.3, 2.6),
+            (1.0, 2.0),
+            (1.0 - rounding, 2.0 + rounding),
+            (0.45, 0.55),
+            (-0.5, 3.4),
+        ]
+    }
+
+    #[test]
+    fn the_spans_are_the_natural_spans_cut_by_the_range() {
+        // Every span of a range is the span at its middle, cut by the range (the general case of the division of the
+        // whole span); a bound a rounding beside a natural bound leaves no sliver.
+        let c = winding();
+        assert!(
+            c.spans(0.0, 3.0).len() > 4,
+            "the spans of the curve in the parameter plane are divided"
+        );
+        for (t0, t1) in ranges() {
+            let spans = c.spans(t0, t1);
+            assert_eq!((spans[0], spans[spans.len() - 1]), (t0, t1));
+            for w in spans.windows(2) {
+                assert!(
+                    !is_sliver(w[0], w[1]) || is_sliver(t0, t1),
+                    "a sliver {w:?} over [{t0}, {t1}]"
+                );
+                let (s0, s1) = c.span_at(w[0] + (w[1] - w[0]) / 2.0);
+                let cut = (s0.max(t0), s1.min(t1));
+                let joined = is_sliver(w[0], cut.0) && is_sliver(w[1], cut.1);
+                assert!(cut == (w[0], w[1]) || joined, "{w:?} against {cut:?} over [{t0}, {t1}]");
+            }
+        }
+        // A range inside a span of the curve in the parameter plane has the parts of the whole span, not its own.
+        let inner = c.spans(0.45, 0.55);
+        let (s0, s1) = c.pcurve().span_at(0.5);
+        let whole: Vec<f64> = c.spans(s0, s1).into_iter().filter(|&b| 0.45 < b && b < 0.55).collect();
+        assert_eq!(inner[1..inner.len() - 1], whole[..]);
+    }
+
+    #[test]
+    fn the_kept_boxes_of_the_spans_are_those_of_each_span_or_of_the_whole_span_at_the_ends() {
+        // The boxes kept per span against the box of each span by itself, the general case: the same inside the
+        // range, and at its ends the box of the whole span cut by that of the cut one. Asked again, from a clone and
+        // from another range, the same.
+        let c = winding();
+        for (t0, t1) in ranges() {
+            let spans = c.spans(t0, t1);
+            let kept = c.span_boxes(t0, t1);
+            assert_eq!(kept.len() + 1, spans.len());
+            let last = kept.len() - 1;
+            for (i, (w, b)) in spans.windows(2).zip(&kept).enumerate() {
+                let own = c.bounding_box(w[0], w[1]);
+                let (s0, s1) = c.span_at(w[0] + (w[1] - w[0]) / 2.0);
+                if i == 0 || i == last {
+                    assert_eq!(*b, c.bounding_box(s0, s1).common(&own), "{w:?} over [{t0}, {t1}]");
+                } else {
+                    assert_eq!(*b, own, "{w:?} over [{t0}, {t1}]");
+                }
+            }
+            assert_eq!(c.span_boxes(t0, t1), kept);
+            assert_eq!(c.clone().span_boxes(t0, t1), kept);
+        }
     }
 
     #[test]

@@ -17,7 +17,7 @@
       "area": 33669.06288067505,
       "centroid": [
         0.6338632343003896,
-        15.107183425831167,
+        15.107183425831163,
         16.583089874742416
       ],
       "min": [
@@ -88,7 +88,7 @@
       "counters": {
         "CandidatePairs": 20,
         "Classifications": 33,
-        "CurveEvaluations": 234049,
+        "CurveEvaluations": 234025,
         "CurveSurfaceIntersections": 47,
         "FaceIntersections": 6,
         "LeafCopies": 7,
@@ -97,10 +97,10 @@
         "NewtonSteps": 12539,
         "NotConverged": 737,
         "Projections": 38709,
-        "QuadratureIntervals": 1460,
+        "QuadratureIntervals": 1459,
         "RootSteps": 3085,
         "SubdivisionPairs": 158,
-        "SurfaceEvaluations": 313040,
+        "SurfaceEvaluations": 312991,
         "SurfaceIntersections": 6
       }
     }

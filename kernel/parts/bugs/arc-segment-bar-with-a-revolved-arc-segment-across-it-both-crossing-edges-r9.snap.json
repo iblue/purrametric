@@ -16,7 +16,7 @@
       "volume": 6298767.495050494,
       "area": 320857.24841671844,
       "centroid": [
-        1.3721846576028662,
+        1.372184657602865,
         -77.99596245229087,
         30.955329401531927
       ],
@@ -104,11 +104,11 @@
         "NewtonSolves": 35815,
         "NewtonSteps": 36373,
         "NotConverged": 1167,
-        "Projections": 9409,
-        "QuadratureIntervals": 4626,
+        "Projections": 9425,
+        "QuadratureIntervals": 4625,
         "RootSteps": 1691,
         "SubdivisionPairs": 48,
-        "SurfaceEvaluations": 465620,
+        "SurfaceEvaluations": 465603,
         "SurfaceIntersections": 2
       }
     }

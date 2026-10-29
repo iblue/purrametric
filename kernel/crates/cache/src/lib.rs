@@ -1,4 +1,5 @@
-//! Values that are built on first access and kept afterwards, e.g. the fit of an intersection curve.
+//! Values that are built on first access and kept afterwards, e.g. the fit of an intersection curve: a single value
+//! ([`Cache`]), a chain of links ([`ChainCache`]) and a value per key ([`KeyedCache`]).
 //!
 //! A cache is allowed even on immutable objects, because it meets two conditions:
 //!
@@ -11,8 +12,9 @@
 //! The crate is a module of its own below numerics: geometry needs caches, so they must lie in numerics or below, but
 //! they have nothing to do with numerics.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 /// A value built on first access and kept afterwards. Thread-safe: it is built at most once, concurrent first
 /// accesses wait for that build, and afterwards it is only read.
@@ -173,6 +175,104 @@ impl<T> fmt::Debug for ChainCache<T> {
     }
 }
 
+/// Values built on first access per key and kept afterwards, e.g. the boxes of the spans of a curve on a surface: an
+/// entry for every span someone asked for, where the spans are too many or reach too far (a range without end) to
+/// build at once.
+///
+/// Both conditions of a cache hold for every entry: the value of a key depends only on the owning object and the key,
+/// so it changes no result, and whoever builds it first, on whichever thread, builds the same bits.
+///
+/// Thread-safe: lookups share a read lock; a missing value is built outside the lock, so that a build may ask the
+/// cache again (for another key) and a long build blocks no reader, and inserted under the write lock. Where two
+/// threads build the same key at once, both build the same bits and the first inserted stays.
+///
+/// Deterministic: the map is only looked up by its key, never walked. Which keys it holds depends on who asked before,
+/// what a lookup returns does not.
+///
+/// Invariant: an entry never changes once inserted. Established by [`KeyedCache::get_or_build`], which inserts only
+/// where the key is missing.
+///
+/// Rejected: a [`Cache`] per key in a table allocated up front, which needs the keys to be indices known in advance;
+/// a hash map, whose order of iteration is not deterministic (though nothing here walks it).
+///
+/// # Cost
+/// Inline the lock and the empty map, a few words. Per key built its share of a node of the map: the key, the value
+/// and about three words. A lookup takes the read lock and O(log n) comparisons; a miss the build and the write lock.
+pub struct KeyedCache<K, V> {
+    map: RwLock<BTreeMap<K, V>>,
+}
+
+impl<K: Ord + Copy, V: Clone> KeyedCache<K, V> {
+    /// An empty cache.
+    pub const fn new() -> KeyedCache<K, V> {
+        KeyedCache {
+            map: RwLock::new(BTreeMap::new()),
+        }
+    }
+
+    /// The value of `key`, built with `build` on the first call for the key, as a clone (e.g. of an
+    /// [`std::sync::Arc`] to the value).
+    ///
+    /// The lock is taken past a poisoning: the map changes only by the insertion of a finished value, so a panic of
+    /// another thread while it held the lock leaves no entry half written; a panic in a build happens outside the
+    /// lock and inserts nothing.
+    ///
+    /// # Preconditions
+    /// `build` depends only on the object that owns the cache and on `key`, so that every call would build the same
+    /// value.
+    ///
+    /// # Cost
+    /// A read lock and O(log n) when built; otherwise what `build` costs and a write lock.
+    pub fn get_or_build(&self, key: K, build: impl FnOnce() -> V) -> V {
+        if let Some(value) = self.get(key) {
+            return value;
+        }
+        let value = build();
+        self.map
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key)
+            .or_insert(value)
+            .clone()
+    }
+
+    /// The value of `key` if it is built, without building it.
+    ///
+    /// Only to carry built values over to a derived object, never to decide a result: whether a value is built
+    /// depends on who evaluated before.
+    ///
+    /// # Cost
+    /// A read lock and O(log n).
+    pub fn get(&self, key: K) -> Option<V> {
+        self.map
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+    }
+}
+
+impl<K: Ord + Copy, V: Clone> Default for KeyedCache<K, V> {
+    fn default() -> KeyedCache<K, V> {
+        KeyedCache::new()
+    }
+}
+
+/// A clone holds the entries built so far: they depend only on the definition, which the clone shares.
+impl<K: Ord + Copy, V: Clone> Clone for KeyedCache<K, V> {
+    fn clone(&self) -> KeyedCache<K, V> {
+        KeyedCache {
+            map: RwLock::new(self.map.read().unwrap_or_else(PoisonError::into_inner).clone()),
+        }
+    }
+}
+
+impl<K, V> fmt::Debug for KeyedCache<K, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyedCache").finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -278,6 +378,59 @@ mod tests {
         });
         for k in 0..100 {
             assert_eq!(chain.get(k, |_| panic!("all built")), Some(&(k, k * k)));
+        }
+    }
+
+    #[test]
+    fn keyed_cache_builds_each_key_once() {
+        let builds = AtomicUsize::new(0);
+        let cache: KeyedCache<i64, i64> = KeyedCache::new();
+        let square = |k: i64| {
+            builds.fetch_add(1, Ordering::Relaxed);
+            k * k
+        };
+        for _ in 0..3 {
+            for k in [3, -2, 7] {
+                assert_eq!(cache.get_or_build(k, || square(k)), k * k);
+            }
+        }
+        assert_eq!(builds.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn keyed_cache_get_does_not_build() {
+        let cache: KeyedCache<i64, i64> = KeyedCache::default();
+        assert_eq!(cache.get(4), None);
+        cache.get_or_build(4, || 16);
+        assert_eq!((cache.get(4), cache.get(5)), (Some(16), None));
+        assert_eq!(cache.clone().get(4), Some(16), "a clone keeps the built entries");
+    }
+
+    #[test]
+    fn keyed_cache_is_empty_for_a_key_after_an_aborted_build() {
+        let cache: KeyedCache<i64, i64> = KeyedCache::new();
+        let aborted = catch_unwind(AssertUnwindSafe(|| cache.get_or_build(1, || panic!("build aborts"))));
+        assert!(aborted.is_err());
+        assert_eq!(cache.get(1), None);
+        assert_eq!(cache.get_or_build(1, || 9), 9);
+    }
+
+    #[test]
+    fn keyed_cache_gives_threads_asking_for_the_same_key_the_same_value() {
+        // Every thread asks for the same keys at once: each gets the value of the key, and the first value inserted
+        // stays, whoever built it.
+        let cache: KeyedCache<i64, i64> = KeyedCache::new();
+        thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for k in 0..50 {
+                        assert_eq!(cache.get_or_build(k, || k * 3), k * 3);
+                    }
+                });
+            }
+        });
+        for k in 0..50 {
+            assert_eq!(cache.get_or_build(k, || panic!("key {k} is built")), k * 3);
         }
     }
 

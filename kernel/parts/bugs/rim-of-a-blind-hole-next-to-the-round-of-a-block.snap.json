@@ -102,14 +102,14 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 24,
-        "CurveEvaluations": 81122,
-        "Fits": 25,
-        "NewtonSolves": 11399,
-        "NewtonSteps": 10892,
-        "NotConverged": 253,
+        "CurveEvaluations": 79547,
+        "Fits": 26,
+        "NewtonSolves": 11361,
+        "NewtonSteps": 10893,
+        "NotConverged": 236,
         "Projections": 1108,
         "RootSteps": 1045,
-        "SurfaceEvaluations": 114913
+        "SurfaceEvaluations": 113384
       }
     }
   ]

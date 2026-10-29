@@ -356,6 +356,27 @@ pub trait CurveEval {
     /// boundary of two spans the one that begins there.
     fn span_at(&self, t: f64) -> (f64, f64);
 
+    /// A box per span of [`CurveEval::spans`] over [t0, t1], in their order: each holds the curve over its span. The
+    /// box of a span cut from a span of the curve by an end of the range may hold the curve over the whole span it is
+    /// cut from, so that a type can keep the boxes of its spans once for every range. For the general projection,
+    /// which visits the spans nearest first, and the intersection of two curves, which scans only the spans near the
+    /// other; both need boxes that hold the curve, not tight ones at the ends. A type that keeps them should still cut
+    /// the box of a whole span by a box of the cut piece where that is cheap (see [`crate::SurfaceCurve`]): a range
+    /// that cuts a short piece from a long span otherwise takes a box that comes near curves the piece never reaches,
+    /// and the intersections of crossing cylinders solved up to three times as often where it did not.
+    ///
+    /// # Preconditions
+    /// Those of [`CurveEval::spans`]; the range is finite.
+    ///
+    /// # Cost
+    /// A box per span ([`CurveEval::bounding_box`]); a type that keeps the boxes of its spans looks them up.
+    fn span_boxes(&self, t0: f64, t1: f64) -> Vec<Box3> {
+        self.spans(t0, t1)
+            .windows(2)
+            .map(|w| self.bounding_box(w[0], w[1]))
+            .collect()
+    }
+
     /// The arc length over [t0, t1]: in closed form where there is one, otherwise with the quadrature of the numerics
     /// per span, with the target parameter resolution times the length of the chord. Deterministic.
     ///

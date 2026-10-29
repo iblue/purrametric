@@ -22,8 +22,10 @@ pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64
 /// intersection of two curves tells by them which spans of one come near the other.
 ///
 /// Invariant: `bounds` ascend from the start to the end of the range, as [`CurveEval::spans`] delivers them, and hold
-/// one more value than `boxes`; box i holds the curve over [bounds[i], bounds[i + 1]]; `whole` is the union of the
-/// boxes. Established by [`SpanBoxes::new`].
+/// one more value than `boxes`; box i holds the curve over [bounds[i], bounds[i + 1]] (the first and the last may hold
+/// it over the whole span the range cuts them from, see [`CurveEval::span_boxes`]: every use, the order of the general
+/// projection and the spans near another curve, needs boxes that hold the curve, not tight ones); `whole` is the union
+/// of the boxes. Established by [`SpanBoxes::new`].
 ///
 /// # Cost
 /// Per span a box and its bound: 56 bytes; two allocations.
@@ -42,14 +44,19 @@ impl<'c> SpanBoxes<'c> {
     /// t0 <= t1, both finite.
     ///
     /// # Cost
-    /// A box per span ([`CurveEval::bounding_box`]) and two allocations.
+    /// The spans and their boxes ([`CurveEval::span_boxes`], kept by a curve that keeps them), two allocations.
     pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> SpanBoxes<'c> {
         assert!(
             is_finite_range(t0, t1),
             "the boxes of the spans of a curve need a finite range t0 <= t1, got [{t0}, {t1}]"
         );
         let bounds = curve.spans(t0, t1);
-        let boxes: Vec<Box3> = bounds.windows(2).map(|w| curve.bounding_box(w[0], w[1])).collect();
+        let boxes = curve.span_boxes(t0, t1);
+        assert_eq!(
+            boxes.len() + 1,
+            bounds.len().max(1),
+            "a box per span of a curve over [{t0}, {t1}]"
+        );
         let whole = boxes.iter().fold(Box3::empty(), |w, b| w.union(b));
         SpanBoxes {
             curve,
