@@ -17,10 +17,14 @@ const SPINDLE_STEP: f64 = 0.5;
 /// largest radius the reporter swept, 22.
 const SPINDLE_LARGEST: f64 = 22.0;
 
+/// The radii `k · step` for k = 1 ..= `steps`.
+fn radii(step: f64, steps: u32) -> Vec<f64> {
+    (1..=steps).map(|k| f64::from(k) * step).collect()
+}
+
 /// The radii of the sweeps of the rounds on the spindle, from one step up to the largest in steps.
 fn spindle_radii() -> Vec<f64> {
-    let steps = (SPINDLE_LARGEST / SPINDLE_STEP).round() as usize;
-    (1..=steps).map(|k| k as f64 * SPINDLE_STEP).collect()
+    radii(SPINDLE_STEP, (SPINDLE_LARGEST / SPINDLE_STEP).round() as u32)
 }
 
 /// The test of the repository named `name`.
@@ -64,6 +68,21 @@ fn assert_builds_following(points: &[SweepPoint], volume: Volume) {
     }
 }
 
+/// Asserts that the fillet `fillet` fails cleanly at every point of `points`: a failure of the feature, not a bug, with
+/// the valid body before it.
+fn assert_fails_cleanly(points: &[SweepPoint], fillet: &str) {
+    for p in points {
+        assert!(
+            matches!(&p.outcome, TestOutcome::FeatureFailed { name, .. } if name == fillet),
+            "r = {}: {:?}",
+            p.radius,
+            p.outcome
+        );
+        assert!(p.failures.is_empty(), "r = {}: {:?}", p.radius, p.failures);
+        assert_eq!(p.bodies.len(), 1, "r = {}: the body before the fillet", p.radius);
+    }
+}
+
 /// The test of bug report 2026-10-28-151118.
 const FOOT_TEST: &str = "fillet/rounds-of-the-foot-of-a-d-shaped-boss-on-a-rounded-block";
 
@@ -82,13 +101,7 @@ fn a_sweep_reports_a_radius_at_which_the_fillet_fails_with_the_body_before_it() 
     let points = runner
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &[12.0])
         .expect("the part has the fillet");
-    assert!(
-        matches!(&points[0].outcome, TestOutcome::FeatureFailed { name, .. } if name == "Fillet 4"),
-        "{:?}",
-        points[0].outcome
-    );
-    assert!(points[0].failures.is_empty(), "{:?}", points[0].failures);
-    assert_eq!(points[0].bodies.len(), 1, "the body before the fillet");
+    assert_fails_cleanly(&points, "Fillet 4");
 }
 
 #[test]
@@ -152,4 +165,98 @@ fn the_round_of_the_circle_where_the_spheres_of_a_spindle_meet_builds_for_every_
         )
         .expect("the part has the fillet");
     assert_builds_following(&points, Volume::Rises);
+}
+
+/// The test of bug report 2026-10-29-191415: the base edge and the crossing edge of two crossed revolved circular
+/// segments rounded together.
+const CROSSED_TEST: &str = "bugs/crossed-revolved-arc-segments-intersected-base-and-crossing-edges-r8";
+
+/// The fillet of [`CROSSED_TEST`].
+const CROSSED_FILLET: &str = "Fillet 17";
+
+/// The step of the sweep of the crossed rounds, in mm: the step the reporter asked for, at which the rounds built at
+/// some radii and failed at their neighbours.
+const CROSSED_STEP: f64 = 0.1;
+
+/// The number of steps of the sweep of the crossed rounds: up to 26.2, the largest radius before the rounds fail
+/// beyond the geometry they fit in (see [`CROSSED_BEYOND`]).
+const CROSSED_STEPS: u32 = 262;
+
+/// The radius from which the round of the crossing edge has consumed the rest of the arc face between both rounds:
+/// one face less.
+const CROSSED_CONSUMED: f64 = 23.9;
+
+/// The faces of the body with both rounds while the arc face between them is left, and once they consumed it.
+const CROSSED_FACES: (u32, u32) = (7, 6);
+
+/// Radii beyond the sweep, where the rounds no longer fit the body (an intersection that fails from 26.3, no cap from
+/// 28, a surface that cannot grow far enough from 28.3): the fillet fails cleanly there, never as a bug.
+const CROSSED_BEYOND: [f64; 5] = [26.5, 27.5, 28.0, 29.0, 30.0];
+
+/// The test of bug report 2026-10-29-220400: the same body with the three edges at its corner rounded together.
+const CORNER_TEST: &str = "bugs/crossed-revolved-arc-segments-intersected-three-edges-at-a-corner-r16";
+
+/// The fillet of [`CORNER_TEST`].
+const CORNER_FILLET: &str = "Fillet 20";
+
+/// The step of the sweep of the three rounds at the corner, in mm: coarser than that of [`CROSSED_STEP`], since a
+/// point takes up to 1.7 s in the release build there, and fine enough to show a radius that fails between built ones.
+const CORNER_STEP: f64 = 0.5;
+
+/// The number of steps of the sweep of the three rounds at the corner: up to 15, the largest radius at which they
+/// build; from 15.5 on the fillet fails (Operation.Blend.NotManifold), which the bug test at r = 16 keeps.
+const CORNER_STEPS: u32 = 30;
+
+/// The faces of the body with the three rounds: its five, the three rounds and the corner face where they meet.
+const CORNER_FACES: u32 = 8;
+
+/// The radius of bug report 2026-10-29-220400, at which the fillet aborted as a bug.
+const CORNER_REPORTED: f64 = 16.0;
+
+/// Asserts that every point of `points` that built a body has `faces(radius)` faces.
+fn assert_faces(points: &[SweepPoint], faces: impl Fn(f64) -> u32) {
+    for p in points {
+        for body in &p.bodies {
+            assert_eq!(body.faces, faces(p.radius), "r = {}", p.radius);
+        }
+    }
+}
+
+#[test]
+fn the_rounds_of_two_crossed_edges_build_at_every_tenth_of_a_millimetre_up_to_where_they_fit() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(CROSSED_TEST);
+    let points = runner
+        .sweep_fillet(&test, CROSSED_FILLET, &radii(CROSSED_STEP, CROSSED_STEPS))
+        .expect("the part has the fillet");
+    let (kept, consumed) = CROSSED_FACES;
+    assert_builds_following(&points, Volume::Falls);
+    // Half a step below the radius, so that the rounding of k · step does not decide.
+    assert_faces(&points, |r| {
+        if r < CROSSED_CONSUMED - CROSSED_STEP / 2.0 {
+            kept
+        } else {
+            consumed
+        }
+    });
+    let beyond = runner
+        .sweep_fillet(&test, CROSSED_FILLET, &CROSSED_BEYOND)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&beyond, CROSSED_FILLET);
+}
+
+#[test]
+fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_up_to_fifteen() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(CORNER_TEST);
+    let points = runner
+        .sweep_fillet(&test, CORNER_FILLET, &radii(CORNER_STEP, CORNER_STEPS))
+        .expect("the part has the fillet");
+    assert_builds_following(&points, Volume::Falls);
+    assert_faces(&points, |_| CORNER_FACES);
+    // At the radius of the bug report the fillet fails, but no longer as a bug.
+    let reported = runner
+        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_REPORTED])
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&reported, CORNER_FILLET);
 }

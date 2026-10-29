@@ -1,0 +1,14 @@
+description = "Bug report 2026-10-29-191415: two circular segments revolved about distant axes so that they cross, intersected; the edge between the base and the arc face of the first and the edge where the arc faces cross rounded together with r = 8 (Fillet 17). The fillet built at some radii and failed at their neighbours 0.1 mm away (NotManifold, Unclosed, aborts): where the contact curves of both rounds cross on their common support, the two blends meet within their fit, and whether tracing ran into that crossing or turned around it depended on the gap of the fits. The sweep of the radius from 0.1 to 26.2 in sweeps.rs checks the neighbours."
+
+# Checked: the two rounds add two faces to the five of the body (7, one shell, genus 0, V − E + F = 2), and the
+# volume lies 2229 below that of the body before the fillet (658604.34), as rounds of convex edges remove material.
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 656375.041218246
+area = 54863.34476365213
+centroid = [-13.565643877298069, -67.22124091546797, 19.462719500062654]

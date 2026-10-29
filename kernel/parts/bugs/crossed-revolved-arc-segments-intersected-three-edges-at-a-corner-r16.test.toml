@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-29-220400: the crossed revolved circular segments of bug report 2026-10-29-191415, intersected; three edges rounded together with r = 16 (Fillet 20): the edge between the base and the arc face of the first, the edge where the arc faces cross, and the edge between the base and the arc face of the second, which meet in a corner. When reported, the fillet aborted as a bug (Internal.LocalInvariant in World::add_edge: a cut of two blends with a tolerance of 1.47e-3, after one step of tracing of 0.74 mm ran into the zone of touch at the crossing of their contact curves). Since 2026-10-29 that step stops at the border of the zone, and an edge beyond the largest local tolerance fails as Operation.Blend.ToleranceExceeded. Today the fillet fails with Operation.Blend.NotManifold, as from r = 15.5 on; up to r = 15 it builds (sweep in sweeps.rs). Expected: the fillet builds, or fails for a reason of the geometry; not analysed yet."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 20"
+error = "Operation.Blend.NotManifold"
