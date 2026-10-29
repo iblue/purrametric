@@ -90,10 +90,10 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 369,
+        "CurveEvaluations": 380,
         "LeafCopies": 4,
-        "Projections": 4,
-        "SurfaceEvaluations": 334
+        "Projections": 7,
+        "SurfaceEvaluations": 340
       }
     },
     {

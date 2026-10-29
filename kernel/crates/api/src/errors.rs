@@ -344,6 +344,9 @@ impl Coded for BlendError {
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
             }
+            BlendError::CornerFailed(_) => {
+                data.segment("CornerFailed");
+            }
             BlendError::IntersectionFailed(..) => {
                 data.segment("IntersectionFailed");
             }

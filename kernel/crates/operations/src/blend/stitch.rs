@@ -16,8 +16,9 @@
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
 //!   only on them.
 //! - **C6 Choice:** every piece split by its cuts into regions; a region at a free rim (or at a contact curve beyond
-//!   its support that no face grew over) goes, at a cut with another piece the region on the side of the edge of that
-//!   piece goes, and from there every edge asks for exactly two lanes.
+//!   its support that no face grew over) goes, a region inside the ball of a blend it meets in a mitre inside a common
+//!   support goes, at any other cut with another piece the region on the side of the edge of that piece goes, and
+//!   from there every edge asks for exactly two lanes.
 //! - **C7 Assembly:** the lost faces removed, the chosen regions added, the edges nobody uses removed, the tangential
 //!   edges marked smooth.
 //!
@@ -44,8 +45,8 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{CornerOn, SheetCurveKind};
-use super::trace::{Traced, mitre_ends};
-use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, SewPartner};
+use super::trace::{PieceEnd, Traced, mitre_ends};
+use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
 };
@@ -541,18 +542,29 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // to the piece it closes, whose strips they end.
     let mut owner: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate() {
-        let blend = p
-            .checked_sub(traced.pieces.len())
-            .map_or(p, |end| traced.end_faces[end].piece);
+        let Some(blend) = traced.blend_of(p) else {
+            continue;
+        };
         for u in piece.loops.iter().flatten() {
             owner.entry(u.curve).or_insert(blend);
         }
     }
     let mut contact_edges: BTreeMap<EdgeId, usize> = BTreeMap::new();
+    // A contact curve that two blends share (a full round) is not imprinted: its support lies whole in the strips of
+    // both and goes whole, and the curve stays an edge between the two blends alone.
+    let mut uses = vec![0usize; sheet.curves.len()];
+    for u in sheet.pieces.iter().flat_map(|p| p.loops.iter().flatten()) {
+        uses[u.curve] += 1;
+    }
+    let mut whole: BTreeSet<FaceId> = BTreeSet::new();
     for (i, c) in sheet.curves.iter().enumerate() {
         if let SheetCurveKind::Contact(face, pcurve) | SheetCurveKind::EndOn(face, pcurve) = &c.kind {
             for piece in pieces_of(&split_pieces, curve_edges[i]) {
                 contact_edges.insert(piece, owner[&i]);
+                if uses[i] > 1 {
+                    whole.insert(*face);
+                    continue;
+                }
                 imprints.entry(*face).or_default().push(ImprintEdge {
                     edge: piece,
                     pcurve: pcurve.clone(),
@@ -623,6 +635,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut support_pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     for &face in &sheet.supports {
         let pieces = match imprints.get(&face) {
+            // Beside a shared contact curve the support would have to be split by the others and lost whole.
+            Some(_) if whole.contains(&face) => {
+                return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
+            }
             Some(list) => imprint_face(world, face, list),
             None => vec![face],
         };
@@ -740,10 +756,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
             .expect("a chosen region borders a face of the body or a region added before it");
         // An end face over which a face of the body grows becomes part of that face, with its name.
-        let grows = r
-            .piece
-            .checked_sub(traced.pieces.len())
-            .and_then(|end| traced.end_faces[end].grows)
+        let grows = traced
+            .end_face(r.piece)
+            .and_then(|end| end.grows)
             .filter(|&g| world.faces().try_get(g).is_some());
         let name = match grows {
             Some(g) => world.face(g).name().clone(),
@@ -788,11 +803,81 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
+    // The continuations of edges merged back into the pieces of their edges.
+    for (i, c) in sheet.curves.iter().enumerate() {
+        let SheetCurveKind::Extension(x) = c.kind else {
+            continue;
+        };
+        if let [extension] = pieces_of(&split_pieces, curve_edges[i])[..]
+            && world.edges().try_get(extension).is_some()
+        {
+            let owner = traced
+                .sheet
+                .pieces
+                .iter()
+                .position(|p| p.loops.iter().flatten().any(|u| u.curve == i))
+                .and_then(|p| traced.blend_of(p))
+                .unwrap_or(0);
+            merge_extension(world, x, &split_pieces, extension, (c.t0, c.t1))
+                .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(x), why))?;
+        }
+    }
     if world.body(body).shells().count() > 0 {
         world.regroup_shells(body);
     }
     faces.sort_by_key(|&(piece, f)| (piece, f));
     Ok(faces.into_iter().map(|(_, f)| f).collect())
+}
+
+/// Merges the continuation `extension` of the edge `x` over [t0, t1] back into the piece of `x` (after the splits, `x`
+/// may be split at a corner of another blend and that piece may have gone with a strip) that shares a vertex with it,
+/// where nothing else meets them at that vertex: the edge of a face that grew up to the sheet is one edge again. The
+/// curves of the lanes of the piece are continued over the grown range
+/// ([`GeometricAlgorithmsCurve::continued_pcurve`]): a fitted one holds only over the piece.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if the curve of a lane has to be fitted over the grown range and cannot.
+///
+/// # Cost
+/// Per lane of the piece the continued curve of the lane.
+fn merge_extension(
+    world: &mut World,
+    x: EdgeId,
+    splits: &[EdgePieces],
+    extension: EdgeId,
+    (t0, t1): (f64, f64),
+) -> Result<(), IntersectionError> {
+    let pieces = pieces_of(splits, x);
+    let found = world.edge(extension).vertices().find_map(|v| {
+        v.edges()
+            .map(|e| e.id())
+            .find(|&e| e != extension && pieces.contains(&e))
+            .map(|e| (v.id(), e))
+    });
+    let Some((v, piece)) = found else {
+        return Ok(());
+    };
+    if world.vertex(v).edges().count() != 2 {
+        return Ok(());
+    }
+    let edge = world.edge(piece);
+    let at_start = edge.start().map(|s| s.id()) == Some(v);
+    let (far, grown, held) = if at_start {
+        (t0, (t0, edge.t1()), edge.t1())
+    } else {
+        (t1, (edge.t0(), t1), edge.t0())
+    };
+    let mut tol = edge.tolerance().max(world.edge(extension).tolerance());
+    let mut pcurves = Vec::with_capacity(edge.lanes().count());
+    for lane in edge.lanes() {
+        let (pcurve, deviation) =
+            edge.curve()
+                .continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
+        tol = tol.max(deviation);
+        pcurves.push(pcurve);
+    }
+    world.merge_edges_at(v, piece, far, pcurves, tol);
+    Ok(())
 }
 
 /// The supports of the pieces joined to piece `i` at a cross curve, without its own.
@@ -958,7 +1043,9 @@ fn rim_events(
     let mut owners: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); sheet.curves.len()];
     let mut crosses: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blends];
     for (p, piece) in sheet.pieces.iter().enumerate() {
-        let blend = p.checked_sub(blends).map_or(p, |end| traced.end_faces[end].piece);
+        let Some(blend) = traced.blend_of(p) else {
+            continue;
+        };
         for u in piece.loops.iter().flatten() {
             owners[u.curve].insert(blend);
             if p < blends && matches!(sheet.curves[u.curve].kind, SheetCurveKind::Cross) {
@@ -1104,7 +1191,7 @@ fn cut_pieces(
             let shared_cross = ci
                 .intersection(&cj)
                 .any(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Cross));
-            if shared_cross {
+            if shared_cross || touch_only_at_a_corner(traced, i, j, &ci, &cj) {
                 continue;
             }
             let mut through: Vec<(Vec3, usize)> = Vec::new();
@@ -1262,6 +1349,37 @@ fn split_cuts(cuts: &mut Vec<SewCut>, mut splits: Vec<(usize, f64, usize)>) {
     *cuts = out;
 }
 
+/// Whether the blends `i` and `j` (their curves `ci` and `cj`) meet only at the sphere of a corner face where both end:
+/// each ends at its cross section through the centre of the sphere, its band lies on the side of that cross section
+/// away from the sphere, and the two bands touch there only where the sphere touches their common face, a corner of
+/// both already. Not where they meet again: in a mitre at another vertex where both end, or where their contact
+/// curves cross elsewhere (a corner of both that is no touch point of the sphere). Their surfaces touch tangentially at
+/// the touch point, where an intersection would only fail to converge.
+fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usize>, cj: &BTreeSet<usize>) -> bool {
+    let corner_of = |p: usize| -> Vec<usize> {
+        traced.ends[p]
+            .iter()
+            .filter_map(|e| match *e {
+                PieceEnd::Corner(c) => Some(c),
+                PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => None,
+            })
+            .collect()
+    };
+    let shared: Vec<usize> = corner_of(i).into_iter().filter(|c| corner_of(j).contains(c)).collect();
+    if shared.is_empty() || mitre_ends(&traced.ends[i], &traced.ends[j]).next().is_some() {
+        return false;
+    }
+    let sheet = &traced.sheet;
+    let touches: Vec<Vec3> = shared
+        .iter()
+        .flat_map(|&c| traced.corners[c].touches.iter().map(|&(_, p)| p))
+        .collect();
+    shared_corners(sheet, ci, cj).into_iter().all(|k| {
+        let corner = &sheet.corners[k];
+        touches.iter().any(|t| t.dist(corner.position) <= corner.tol)
+    })
+}
+
 /// The corners where curves of both sets end: the crossings of contact curves of two pieces (B6) and the corners of
 /// a mitre at a common vertex.
 fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeSet<usize>) -> Vec<usize> {
@@ -1318,6 +1436,15 @@ fn strips(
     // region, bounded by the contact curve of each up to the meeting, and only both together close it.
     for &[p, q] in &traced.mitres {
         runs.union(p, q);
+    }
+    // The blends at a corner face: their contact curves meet where the sphere touches their common faces and bound
+    // the strips there together, the region of each face at the vertex between two of them.
+    for corner in &traced.corners {
+        for pair in corner.pieces.windows(2) {
+            if pair[1] < traced.pieces.len() {
+                runs.union(pair[0], pair[1]);
+            }
+        }
     }
     let run_of: Vec<usize> = (0..traced.pieces.len()).map(|p| runs.find(p)).collect();
     let mut out = BTreeSet::new();
@@ -1870,9 +1997,11 @@ fn align(surface: &Surface, lanes: &[PlannedLane], world: &World, anchor: Option
 }
 
 /// C6, the choice: which regions stay so that every edge has exactly two lanes. A region at a free curve of the sheet
-/// goes; at a cut between two pieces the region of each on the side of the edge of the other goes; then an edge with
-/// one lane of the body asks for exactly one region running against it, and a region that stays asks the same at
-/// each of its edges; a region at an edge where no partner is possible goes. Repeated until nothing changes.
+/// goes; a region inside the swept ball of a blend it meets in a mitre inside a common support goes
+/// ([`in_another_ball`]); at any other cut between two pieces the region of each on the side of the edge of the other
+/// goes; then an edge with one lane of the body asks for exactly one region running against it, and a region that
+/// stays asks the same at each of its edges; a region at an edge where no partner is possible goes. Repeated until
+/// nothing changes; the rule that every edge has two lanes stays as the check of the result.
 ///
 /// # Errors
 /// [`BlendError::NotManifold`] with the middles of the edges whose lanes do not come out at two.
@@ -1893,15 +2022,18 @@ fn choose(
             state[k] = Some(false);
         }
     }
-    // At a cut between two pieces: the region on the side of the edge of the other piece goes.
-    //
-    // Deviation: not at the cut of a mitre inside a support (two pieces of the mitres of phase B, whose chains end at
-    // the same vertex and whose contact curves stay on their common support beyond their meeting). There the region
-    // of each beyond the cut is the one at the free cross curve that ends its extension, which goes by its free rim;
-    // and the side of the edge would choose wrongly where the edge at the vertex that is not rounded has the other
-    // convexity: the concave rounds at the base of a boss meet at its convex corner, and there the region of each
-    // that stays lies on the side of the edge of the other (the wedge of the other blend, which becomes material, lies
-    // between the wall and the cut, and the floor beyond the meeting of the contact curves lies outside it).
+    // A region of a blend inside the swept ball of a blend it meets in a mitre inside a common support lies beyond the
+    // mitre and goes.
+    for (k, r) in regions.iter().enumerate() {
+        if state[k].is_none() && r.piece < traced.pieces.len() && in_another_ball(world, traced, r) {
+            state[k] = Some(false);
+        }
+    }
+    // At a cut between two pieces that meet in no such mitre: the region on the side of the edge of the other goes, it
+    // lies in its wedge. There the wedges of the blends add up, the boundary that stays lies outside every wedge, and
+    // the side of the edge tells the two regions at the cut apart. The two rules never decide at the same pair of
+    // blends: at a mitre inside a common support the region of each that stays lies on the side of the edge of the
+    // other, in its wedge, where the side of the edge would choose wrongly.
     for cut in cuts {
         let (SewOther::Piece(j), Some(edge)) = (cut.other, cut.edge) else {
             continue;
@@ -2034,6 +2166,81 @@ fn choose(
         return Err(BlendError::NotManifold(wrong));
     }
     Ok(state.into_iter().map(|s| s == Some(true)).collect())
+}
+
+/// Points per lane of the outer loop of a region whose polygon in the parameter plane of its surface gives the point
+/// inside it that [`in_another_ball`] tests: as for [`winds_around`].
+const PROBE_SAMPLES: usize = WINDING_SAMPLES;
+
+/// A point inside the region of a blend: the centroid of the polygon of its outer loop in the parameter plane of its
+/// surface ([`PROBE_SAMPLES`] points per lane), if the loop holds it; empty for a region whose polygon has no area or
+/// whose centroid lies outside it (a crescent).
+fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
+    let mut polygon = Vec::new();
+    for l in &region.loops[0] {
+        let e = world.edge(l.edge);
+        for n in 0..PROBE_SAMPLES {
+            let f = n as f64 / PROBE_SAMPLES as f64;
+            let t = match l.direction {
+                Direction::Along => e.t0() + (e.t1() - e.t0()) * f,
+                Direction::Against => e.t1() - (e.t1() - e.t0()) * f,
+            };
+            polygon.push(l.pcurve.eval(t));
+        }
+    }
+    let (mut area, mut sum) = (0.0, Vec2::ZERO);
+    for (n, &a) in polygon.iter().enumerate() {
+        let b = polygon[(n + 1) % polygon.len()];
+        let w = a.cross(b);
+        area += w;
+        sum = sum + (a + b) * w;
+    }
+    if area == 0.0 {
+        return None;
+    }
+    let centroid = sum * (1.0 / (3.0 * area));
+    holds(world, surface, &region.loops[0], centroid).then_some(centroid)
+}
+
+/// Whether the region `region` of a blend lies inside the swept ball of a blend it meets in a mitre inside a common
+/// support ([`Traced::mitres`]): its point ([`probe`]) is nearer than its radius, less the linear resolution, to the
+/// centre of the cross section of that blend through it ([`pm_geometry::Blended::section_through`]), which lies inside
+/// the range of that piece. Such a region lies beyond the mitre and goes.
+///
+/// Decision: against the blends of such mitres only, not against every blend of the round. There the contact curves
+/// meet beyond the ends of both chains, the sheets are extensions whose wedges overlap, and what stays is bounded by
+/// the sheet that lies outside the ball of the other (the concave rounds at the foot of a boss meet so at its convex
+/// corner). Elsewhere the wedges add up instead, and the region of a sheet that stays holds points inside the ball of
+/// another near their cut: two rounds on a face too narrow for both, the rounds of r = 4 on the four top edges of a
+/// cube of 10, the round of a rim of a pocket where it meets a top edge at an oblique corner. There the side of the
+/// edge at the cut decides (see [`choose`]).
+///
+/// # Cost
+/// Per partner the cross section through the point and its centre and contact point.
+fn in_another_ball(world: &World, traced: &Traced, region: &Region) -> bool {
+    let me = &traced.pieces[region.piece];
+    let Some(uv) = probe(world, &me.blended.surface, region) else {
+        return false;
+    };
+    let x = me.blended.surface.eval(uv.x, uv.y);
+    traced.pieces.iter().enumerate().any(|(j, other)| {
+        let me = region.piece;
+        if j == me || !traced.mitres.contains(&[me.min(j), me.max(j)]) {
+            return false;
+        }
+        let (a, b) = other.range;
+        let Ok(u) = other.blended.section_through(x, (a + b) / 2.0) else {
+            return false;
+        };
+        if !is_interior(a, b, u) {
+            return false;
+        }
+        let centre = other.blended.centre_at(u);
+        let Ok(contact) = other.blended.contact_at(pm_geometry::SupportSide::Left, u) else {
+            return false;
+        };
+        x.dist(centre) < contact.dist(centre) - LINEAR_RESOLUTION
+    })
 }
 
 /// The normal of the face a piece becomes at the point p of its surface: the normal of the surface, against it for

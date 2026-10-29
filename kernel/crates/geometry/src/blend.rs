@@ -9,7 +9,7 @@ use std::f64::consts::TAU;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
+use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2};
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
 use crate::circle::Circle;
@@ -18,6 +18,7 @@ use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::frame::{Frame, Frame2};
+use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line::Line;
 use crate::line2::Line2;
 use crate::pcurve::PCurve;
@@ -281,6 +282,104 @@ impl SupportSide {
             SupportSide::Left => 0,
             SupportSide::Right => 1,
         }
+    }
+}
+
+/// Where a point lies relative to a support of a blend ([`BlendSupport::distance`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SupportFoot {
+    /// The distance of the point from the support, positive on the side of the centre.
+    pub distance: f64,
+    /// The gradient of the distance: the unit normal of the support at the foot, towards the side of the centre.
+    pub towards_centre: Vec3,
+    /// The foot of the point on the support: where a ball about the point touches it.
+    pub point: Vec3,
+    /// The parameters of the foot.
+    pub uv: Vec2,
+}
+
+impl BlendSupport {
+    /// The distance of `p` from the support, measured towards the side of the centre, with its foot: in closed form on
+    /// a surface whose signed distance is a distance ([`Surface::implicit`]), otherwise from the foot by Newton
+    /// ([`Surface::foot`]) from `near` within `region`, to [`CORRECTOR_TARGET`].
+    ///
+    /// Addition: the offset of a support, on which the centre of every ball that touches it lies.
+    ///
+    /// # Preconditions
+    /// `region` is not empty.
+    ///
+    /// # Errors
+    /// Those of [`Surface::foot`].
+    ///
+    /// # Cost
+    /// O(1) on an implicit surface; otherwise a few evaluations of the second derivatives.
+    pub fn distance(&self, p: Vec3, near: Vec2, region: Box2) -> Result<SupportFoot, SolveError> {
+        let BlendSupport::Surface(surface, side) = self;
+        let sign = side.sign();
+        if let Some(implicit) = surface.implicit() {
+            let (d, gradient) = implicit.signed_distance(p);
+            return Ok(SupportFoot {
+                distance: sign * d,
+                towards_centre: gradient * sign,
+                point: p - gradient * d,
+                uv: implicit.uv_of(p, near),
+            });
+        }
+        let uv = surface.foot(p, near, region, CORRECTOR_TARGET)?;
+        let point = surface.eval(uv.x, uv.y);
+        let towards_centre = surface.normal(uv.x, uv.y) * sign;
+        Ok(SupportFoot {
+            distance: (p - point).dot(towards_centre),
+            towards_centre,
+            point,
+            uv,
+        })
+    }
+
+    /// The centre of the ball of radius `radius` that touches the three supports, each on the side of its centre: the
+    /// point at distance `radius` from all three ([`BlendSupport::distance`]), by Newton from `start` (three equations
+    /// in three unknowns, the Jacobian the gradients of the distances), each foot sought from its `near` within its
+    /// `region`, to [`CORRECTOR_TARGET`]. E.g. the centre of the sphere at a corner where three blends of one radius
+    /// meet.
+    ///
+    /// # Preconditions
+    /// `radius` > 0; every region is not empty.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the normals of the supports at the feet are linearly dependent (two supports
+    /// parallel, or three through one line); [`SolveError::NotConverged`] if Newton does not converge from `start`,
+    /// e.g. where no such ball exists near it.
+    ///
+    /// # Cost
+    /// Per step of Newton one distance per support; quadratic convergence, a single step for three planes.
+    pub fn centre_touching(
+        supports: [(&BlendSupport, Vec2, Box2); 3],
+        radius: f64,
+        start: Vec3,
+    ) -> Result<Vec3, SolveError> {
+        assert!(radius > 0.0, "the radius of a ball is positive, got {radius}");
+        let x = Newton::solve(
+            |x: &[f64; 3]| {
+                let p = Vec3::new(x[0], x[1], x[2]);
+                let mut value = [0.0; 3];
+                let mut jacobian = [[0.0; 3]; 3];
+                for (i, (support, near, region)) in supports.iter().enumerate() {
+                    match support.distance(p, *near, *region) {
+                        Ok(foot) => {
+                            value[i] = foot.distance - radius;
+                            jacobian[i] = [foot.towards_centre.x, foot.towards_centre.y, foot.towards_centre.z];
+                        }
+                        Err(_) => value[i] = f64::NAN,
+                    }
+                }
+                (value, jacobian)
+            },
+            [start.x, start.y, start.z],
+            [f64::NEG_INFINITY; 3],
+            [f64::INFINITY; 3],
+            CORRECTOR_TARGET,
+        )?;
+        Ok(Vec3::new(x[0], x[1], x[2]))
     }
 }
 
@@ -888,14 +987,56 @@ impl Blended {
     /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
     /// perpendicular to the edge, or the half plane through the axis; unrolled next to `near_u` for a rotation.
     ///
-    /// Addition: whether a point of a support lies in the strip of the blend, between the edge and the contact curve
-    /// of the same cross section.
-    pub fn section_through(&self, p: Vec3, near_u: f64) -> f64 {
+    /// Addition: where a point lies relative to the ball of the blend, e.g. whether a point of another sheet lies in
+    /// it, and where the blend ends at the sphere of a corner.
+    ///
+    /// For a blend surface the cross section lies in the plane perpendicular to the edge at u: the foot of `p` on the
+    /// edge, by Newton from `near_u` to [`CORRECTOR_TARGET`] along the edge, within the range of the blend grown by its
+    /// length on both sides (its continuation, as far as the edge is defined there). In closed
+    /// form for a folded blend, where that plane is the plane or half plane of the symmetry.
+    ///
+    /// # Errors
+    /// For a blend surface [`SolveError::Singular`] where the edge has no tangent at `near_u` or at an iterate, and
+    /// [`SolveError::NotConverged`] if Newton does not converge from `near_u` to a foot, e.g. at a point nearer to
+    /// the centre of curvature of the edge than to the edge, or from a start so far off that it finds the farthest
+    /// point of a closed edge.
+    ///
+    /// # Cost
+    /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge.
+    pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SolveError> {
+        if let Some(b) = self.procedural() {
+            let q = b.placement().inverse().apply_point(p);
+            let edge = b.edge();
+            let (t0, t1) = b.range();
+            let reach = edge.domain(t0 - (t1 - t0), t1 + (t1 - t0));
+            let start = near_u.clamp(reach.t0, reach.t1);
+            let speed = edge.derivative(start).length();
+            if speed == 0.0 {
+                return Err(SolveError::Singular);
+            }
+            let x = Newton::solve(
+                |x: &[f64; 1]| {
+                    let d = edge.derivatives(x[0], 2);
+                    let off = q - d.at(0);
+                    ([off.dot(d.at(1))], [[off.dot(d.at(2)) - d.at(1).dot(d.at(1))]])
+                },
+                [start],
+                [reach.t0],
+                [reach.t1],
+                CORRECTOR_TARGET * speed,
+            )?;
+            // A foot, not the farthest point: the distance has a minimum there.
+            let d = edge.derivatives(x[0], 2);
+            if (q - d.at(0)).dot(d.at(2)) >= d.at(1).dot(d.at(1)) {
+                return Err(SolveError::NotConverged);
+            }
+            return Ok(x[0]);
+        }
         let u = self.t_ref + self.folded().shift(self.contact_ref[0].position, p);
-        match self.folded() {
+        Ok(match self.folded() {
             Symmetry::Translation(_) => u,
             Symmetry::Rotation(_) => unroll(u, near_u, TAU),
-        }
+        })
     }
 
     /// The centre of the cross section at u.
@@ -1098,7 +1239,7 @@ impl Blended {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
-    use pm_numerics::sqrt;
+    use pm_numerics::{cos, sin, sqrt};
 
     use super::*;
     use crate::cone::Cone;
@@ -1175,7 +1316,7 @@ mod tests {
                 "the normal leaves the centre"
             );
             for p in [shoulder, shoulder + (shoulder - m) * 2.0] {
-                let section = b.section_through(p, u);
+                let section = b.section_through(p, u).expect("folded in closed form");
                 assert!(
                     (section - u).abs() < tol,
                     "the cross section through a point of it: {section} for {u}"
@@ -1531,6 +1672,128 @@ mod tests {
             assert!(a.dist(b) < 1e-9, "{side:?}: {a:?} against {b:?}");
             assert!((a.x - 0.25).abs() < 1e-12, "in the plane of the cross section");
         }
+        // The cross section through a point, the special case of the folded blend against the general one, also
+        // beyond the edge (within the range grown by its length) and off the ball.
+        for p in [
+            Vec3::new(0.25, 1.0, -0.5),
+            Vec3::new(-0.8, 5.0, 3.0),
+            Vec3::new(1.5, R, -R),
+        ] {
+            let a = folded.section_through(p, 0.5).expect("folded in closed form");
+            let b = procedural.section_through(p, 0.5).expect("Newton converges");
+            assert!((a - p.x).abs() < 1e-12 && (b - p.x).abs() < 1e-12, "{p:?}: {a} and {b}");
+        }
+    }
+
+    #[test]
+    fn the_cross_section_through_a_point_of_a_procedural_blend_along_an_arc_lies_in_its_radial_plane() {
+        // The rim of a disc of radius 5 at the height 3 with its procedural blend: the cross section through a point
+        // lies in the half plane through the axis, at its angle about the axis.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let b = Surface::blend(
+            &support(&mantle, NormalSide::Negative),
+            &support(&top, NormalSide::Negative),
+            &section(1.0),
+            &rim,
+            0.0,
+            PI,
+            false,
+            BlendStart::Edge([Vec2::new(0.0, 3.0), Vec2::new(5.0, 0.0)]),
+        )
+        .expect("builds");
+        assert!(b.symmetry.is_none());
+        for angle in [0.3, 1.2, 2.9] {
+            let p = Vec3::new(4.0 * cos(angle), 4.0 * sin(angle), 2.5);
+            let u = b.section_through(p, angle + 0.2).expect("Newton converges");
+            assert!((u - angle).abs() < 1e-9, "{angle}: {u}");
+        }
+        // From the far side of the circle Newton finds the farthest point of the edge, which is no foot.
+        let p = Vec3::new(4.0, 0.0, 2.5);
+        assert_eq!(b.section_through(p, PI - 1e-3), Err(SolveError::NotConverged));
+    }
+
+    #[test]
+    fn the_ball_at_the_corner_of_a_box_touches_its_three_faces() {
+        // Three planes of the corner (0, 0, 10) of a box: the special case of three planes in one step against the
+        // general one, the faces at their offsets.
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let left = plane(Vec3::ZERO, -Vec3::X);
+        let supports = [&top, &front, &left].map(|s| support(s, NormalSide::Negative));
+        let region = Box2::unbounded();
+        let centre = BlendSupport::centre_touching(
+            [
+                (&supports[0], Vec2::ZERO, region),
+                (&supports[1], Vec2::ZERO, region),
+                (&supports[2], Vec2::ZERO, region),
+            ],
+            R,
+            Vec3::new(1.0, 3.0, 9.0),
+        )
+        .expect("Newton converges");
+        assert!(centre.dist(Vec3::new(R, R, 10.0 - R)) < 1e-12, "{centre:?}");
+        let foot = supports[0].distance(centre, Vec2::ZERO, region).expect("closed form");
+        assert!((foot.distance - R).abs() < 1e-12);
+        assert!(
+            foot.point.dist(Vec3::new(R, R, 10.0)) < 1e-12,
+            "the touch point on the top"
+        );
+        assert!(foot.towards_centre.dist(-Vec3::Z) < 1e-12);
+    }
+
+    #[test]
+    fn the_ball_between_a_cylinder_and_two_planes_touches_all_three() {
+        // A rod of radius 5 standing on the floor, cut by the plane y = 0: the ball of radius 1 in the corner of the
+        // rod, the floor and the cut, inside the material; a fourth support, a cylinder given as a NURBS-free
+        // surface only by its foot, would give the same point, which the distance checks.
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let floor = plane(Vec3::ZERO, -Vec3::Z);
+        let cut = plane(Vec3::ZERO, -Vec3::Y);
+        let supports = [&mantle, &floor, &cut].map(|s| support(s, NormalSide::Negative));
+        let region = Box2::unbounded();
+        let centre = BlendSupport::centre_touching(
+            [
+                (&supports[0], Vec2::ZERO, region),
+                (&supports[1], Vec2::ZERO, region),
+                (&supports[2], Vec2::ZERO, region),
+            ],
+            1.0,
+            Vec3::new(3.0, 0.5, 0.5),
+        )
+        .expect("Newton converges");
+        let expected = Vec3::new(sqrt(16.0 - 1.0), 1.0, 1.0);
+        assert!(centre.dist(expected) < 1e-12, "{centre:?} against {expected:?}");
+        for s in &supports {
+            let foot = s.distance(centre, Vec2::ZERO, region).expect("closed form");
+            assert!((foot.distance - 1.0).abs() < 1e-12, "at the radius from every support");
+        }
+    }
+
+    #[test]
+    fn no_ball_touches_three_parallel_planes() {
+        let supports = [0.0, 1.0, 2.0].map(|z| support(&plane(Vec3::new(0.0, 0.0, z), Vec3::Z), NormalSide::Negative));
+        let region = Box2::unbounded();
+        let result = BlendSupport::centre_touching(
+            [
+                (&supports[0], Vec2::ZERO, region),
+                (&supports[1], Vec2::ZERO, region),
+                (&supports[2], Vec2::ZERO, region),
+            ],
+            1.0,
+            Vec3::ZERO,
+        );
+        assert_eq!(result, Err(SolveError::Singular));
     }
 
     #[test]

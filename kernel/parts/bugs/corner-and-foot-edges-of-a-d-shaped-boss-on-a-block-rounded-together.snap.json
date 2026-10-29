@@ -81,8 +81,7 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 150,
-        "Projections": 14
+        "CurveEvaluations": 78
       }
     }
   ]

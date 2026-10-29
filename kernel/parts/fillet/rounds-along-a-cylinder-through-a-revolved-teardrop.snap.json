@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "6a3c12f1e0edc580",
+  "hash": "2ebe00981d1979ae",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,16 +13,16 @@
       "edges": 53,
       "vertices": 32,
       "genus": 0,
-      "volume": 3931348.7109228163,
-      "area": 135209.07400060946,
+      "volume": 3931348.7109225322,
+      "area": 135209.07400061435,
       "centroid": [
-        296.1538555216015,
-        -296.8122379785354,
-        -6.0712239333639095
+        296.15385552155686,
+        -296.81223797855256,
+        -6.07122393336823
       ],
       "min": [
-        161.45494757319995,
-        -382.6888449837554,
+        161.45494759399585,
+        -382.68884498376224,
         -85.6409880492321
       ],
       "max": [
@@ -97,29 +97,29 @@
     {
       "feature": "Fillet 7",
       "counters": {
-        "CurveEvaluations": 47743,
+        "CurveEvaluations": 80787,
         "LeafCopies": 16,
-        "NewtonSolves": 2831,
-        "NewtonSteps": 3911,
-        "NotConverged": 543,
-        "Projections": 5528,
-        "QuadratureIntervals": 358,
-        "RootSteps": 3837,
-        "SurfaceEvaluations": 24318
+        "NewtonSolves": 3639,
+        "NewtonSteps": 4407,
+        "NotConverged": 681,
+        "Projections": 5812,
+        "QuadratureIntervals": 570,
+        "RootSteps": 3994,
+        "SurfaceEvaluations": 48218
       }
     },
     {
       "feature": "Fillet 8",
       "counters": {
-        "CurveEvaluations": 4330817,
-        "LeafCopies": 31,
-        "NewtonSolves": 503579,
-        "NewtonSteps": 812112,
-        "NotConverged": 92344,
-        "Projections": 269268,
-        "QuadratureIntervals": 7692,
-        "RootSteps": 122860,
-        "SurfaceEvaluations": 6638779
+        "CurveEvaluations": 4324762,
+        "LeafCopies": 32,
+        "NewtonSolves": 555641,
+        "NewtonSteps": 889322,
+        "NotConverged": 139137,
+        "Projections": 280683,
+        "QuadratureIntervals": 7618,
+        "RootSteps": 123891,
+        "SurfaceEvaluations": 22288749
       }
     }
   ]

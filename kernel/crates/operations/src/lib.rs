@@ -28,7 +28,7 @@ mod sweep;
 
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
-    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, OverflowPolicy, STRIP_SAMPLES, SewPartner,
+    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, OverflowPolicy, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
@@ -387,13 +387,13 @@ pub trait OperationsWorld {
     /// otherwise [`pm_errors::BugKind::Unnamed`], raised before anything is changed.
     ///
     /// # Errors
-    /// See [`BlendError`]; the body is then unchanged, except after [`BlendUnsupported::Strip`] for something inside a
-    /// strip, which only the sewing finds (see the module of the blend).
+    /// See [`BlendError`]; a failure found while sewing leaves parts of the body written, on the working copy of the
+    /// feature, which the failed feature discards (see the module of the blend).
     ///
     /// # Cost
-    /// Per edge a closed form for its blend surface and its contact curves and [`CONVEXITY_SAMPLES`] evaluations of
-    /// its opening; per vertex a closed form for the end of the sheet; per support an imprint, O(lanes of the face).
-    /// No pass over the body beyond the faces touched, no intersection with a search.
+    /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
+    /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece of
+    /// the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
     fn blend(
         &mut self,
         body: BodyId,

@@ -79,13 +79,13 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 5367,
+        "CurveEvaluations": 5356,
         "LeafCopies": 22,
         "NewtonSolves": 158,
         "NewtonSteps": 88,
-        "Projections": 498,
+        "Projections": 496,
         "RootSteps": 59,
-        "SurfaceEvaluations": 4433
+        "SurfaceEvaluations": 4429
       }
     }
   ]

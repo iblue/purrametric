@@ -85,13 +85,13 @@
     {
       "feature": "Fillet 7",
       "counters": {
-        "CurveEvaluations": 819665,
-        "NewtonSolves": 40024,
-        "NewtonSteps": 43816,
+        "CurveEvaluations": 806645,
+        "NewtonSolves": 37511,
+        "NewtonSteps": 41041,
         "NotConverged": 11703,
         "Projections": 4874,
         "RootSteps": 845,
-        "SurfaceEvaluations": 547611
+        "SurfaceEvaluations": 527027
       }
     }
   ]

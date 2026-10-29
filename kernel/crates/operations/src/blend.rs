@@ -5,30 +5,25 @@
 //! | Phase | What | Module |
 //! |---|---|---|
 //! | A Definition | edges checked, their opening, chains along tangential edges | `definition` |
-//! | B Geometry | per edge the blend surface and its contact curves traced against the supports, the sheet | `trace` |
-//! | C Sewing | the rim of the sheet as edges, cuts, groups, supports imprinted, faces rerouted, pieces chosen | `sew` |
+//! | B Geometry | per edge the blend surface, its contact curves traced, the corner spheres, the sheet | `trace` |
+//! | C Sewing | the rim of the sheet as edges, cuts, groups, supports imprinted, faces rerouted, pieces chosen | `stitch` |
 //! | D Check | `check_topology` | here |
 //!
-//! **Closed form as a shortcut.** Where every blend folds to an analytic type and every vertex where a chain ends is
-//! one of the configurations of extruded and revolved parts (a cap at a vertex of three edges, a mitre of two chains
-//! of the same radius, a sphere where three meet, a joint of tangential edges), the module `sheet` computes where the
-//! sheet ends at each vertex in closed form, and `sew` (its first half) sews it with the cuts known. That is an
-//! optimization: it gives the same body within the tolerance as the general path (tested against it), which needs
-//! the extension of the sheet beyond its ends, the table of cuts and the combinatorial choice of its pieces. Where the
-//! shortcut does not apply, or fails, the general path decides: the shortcut runs on a copy of the world (O(1), the
-//! world is persistent), and only its success is kept.
+//! One pipeline for every blend: a folded blend surface (a cylinder, torus or sphere where the edge and its supports
+//! keep their shape along it) differs from a procedural one only in its geometry, which makes its intersections
+//! cheaper; the topology does not know the difference.
 //!
-//! The body keeps its ID and name. A failure leaves the world as it was, or (in the general path) is found after
-//! parts of the body were written, on the working copy of the feature, which the failed feature discards.
+//! The body keeps its ID and name. A failure is found after parts of the body were written, on the working copy of
+//! the feature, which the failed feature discards.
 //!
 //! # Deviations
 //!
-//! What the general path does not resolve yet fails with [`BlendError::Unsupported`] naming what is missing, never
-//! with a wrong body:
+//! What the operation does not resolve yet fails with [`BlendError::Unsupported`] naming what is missing, never with
+//! a wrong body:
 //!
-//! - **Corner faces** only in closed form: a sphere where three blends of the same convexity and radius meet at a
-//!   vertex of three edges. A corner the closed form does not take needs the setback patch
-//!   ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
+//! - **Corner faces** only where a sphere fits: three or more blends of the same convexity and one constant radius at a
+//!   vertex whose sharp edges are all blended, the point at the radius from all its faces. Where none fits the corner
+//!   needs the setback patch ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
 //! - **Rounds:** chains of different convexity at a vertex need two rounds ([`BlendUnsupported::Vertex`]), and the
 //!   options therefore have no order of rounds.
 //! - **Support:** a contact curve that crosses a smooth edge changes its support there, on the edge or in the
@@ -44,6 +39,9 @@
 //!   the end of its chain and nothing ends it there (the arc of a D-shaped boss whose lines meet it at a corner), the
 //!   blend ends at its cross section, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
 //!   face that lies flush with the cross section there, which grows over it.
+//! - **Full rounds** only for folded blends: two contact curves that lie on each other share one curve where their
+//!   parameters are related affinely; elsewhere, or where they lie on each other along a part only,
+//!   [`BlendUnsupported::Strip`].
 //! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve: the
 //!   closed curve would need splitting at corners around its period ([`BlendUnsupported::Ring`]). A ring edge whose
 //!   contact curves stay inside or outside their supports becomes an annulus.
@@ -53,7 +51,6 @@
 //!   the setback patch.
 
 mod definition;
-mod sew;
 mod sheet;
 mod stitch;
 mod trace;
@@ -77,16 +74,6 @@ use pm_trace::{Module, Span, Trace};
 /// more oblique one stands almost parallel to the sheet, where its cut is ill-conditioned and the next edge belongs
 /// into the chain.
 pub const BLEND_EXTENSION_LIMIT: f64 = 2.0;
-
-/// Points of a contact curve, its ends excluded, at which it is tested whether it runs inside the strip of another
-/// blend on the same support.
-///
-/// The strips of two folded blends are bounded by lines and circles; where one contact curve enters the strip of the
-/// other without crossing its contact curve, it stays inside over a part of its length: two rounds side by side on a
-/// face too narrow for both, or a round along the rim of the strip of another. Three points at the quarters find
-/// every such part longer than a quarter of the curve; a shorter one crosses the contact curve of the other blend,
-/// which the intersection of the two finds.
-pub const STRIP_SAMPLES: usize = 3;
 
 /// Samples per edge for its opening, the ends included.
 ///
@@ -252,6 +239,8 @@ pub enum BlendError {
     /// The contact curve does not reach the rim of its support near the vertex, where the face that caps the blend
     /// would cut it.
     NoCap(VertexId),
+    /// The corner face at the vertex cannot be built: a blend there would end beyond the far end of its edge.
+    CornerFailed(VertexId),
     /// The contact curve of the blend along the edge overflows the other edge, and the options allow no resolution.
     Overflow(EdgeId, EdgeId),
     /// A surface or curve would have to grow beyond the end of its range: what, and why the range ends there.
@@ -271,39 +260,13 @@ pub enum BlendError {
     Unsupported(BlendUnsupported),
 }
 
-/// Which way phase B and C go: the closed form where it applies with the general path where it does not (the
-/// operation), or one of them alone (the tests, which compare the two).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Path {
-    /// The closed form, on a copy of the world; where it does not apply or fails, the general path.
-    Any,
-    /// The closed form alone.
-    Closed,
-    /// The general path alone.
-    General,
-}
-
 /// See [`crate::OperationsWorld::blend`].
 pub(crate) fn blend(
     world: &mut World,
     body: BodyId,
     chains: &[BlendChainSpec],
     options: BlendOptions,
-    name: impl FnMut(&World, BlendCell) -> Option<Name>,
-) -> Result<BlendResult, BlendError> {
-    blend_by(world, body, chains, options, name, Path::Any)
-}
-
-/// The blend along `path`, see [`Path`]. The closed form writes into a copy of the world (O(1), the world is
-/// persistent), which replaces the world only when it succeeds: its failure is not that of the operation, which
-/// the general path decides.
-pub(crate) fn blend_by(
-    world: &mut World,
-    body: BodyId,
-    chains: &[BlendChainSpec],
-    options: BlendOptions,
     mut name: impl FnMut(&World, BlendCell) -> Option<Name>,
-    path: Path,
 ) -> Result<BlendResult, BlendError> {
     Trace::span(Span::Blend, Module::Operations, || {
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
@@ -312,37 +275,15 @@ pub(crate) fn blend_by(
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
         }
-        let mut names = |world: &World, cells: Vec<BlendCell>| -> Vec<Name> {
-            cells
-                .into_iter()
-                .map(|cell| name(world, cell).unwrap_or_else(|| crate::unnamed(cell)))
-                .collect()
-        };
-        if path != Path::General {
-            let mut copy = world.clone();
-            let closed = Trace::span(Span::BlendGeometry, Module::Operations, || sheet::build(&copy, &chains))
-                .and_then(|sheet| {
-                    let cells = sheet.pieces.iter().map(|p| p.cell).collect();
-                    let names = names(&copy, cells);
-                    Trace::span(Span::BlendSew, Module::Operations, || {
-                        sew::sew(&mut copy, &sheet, names)
-                    })
-                });
-            match closed {
-                Ok(faces) => {
-                    *world = copy;
-                    check(world, body);
-                    return Ok(BlendResult { faces });
-                }
-                Err(error) if path == Path::Closed => return Err(error),
-                Err(_) => {}
-            }
-        }
         let traced = Trace::span(Span::BlendGeometry, Module::Operations, || {
             trace::trace(world, &chains, &options)
         })?;
-        let cells = traced.sheet.pieces.iter().map(|p| p.cell).collect();
-        let names = names(world, cells);
+        let names: Vec<Name> = traced
+            .sheet
+            .pieces
+            .iter()
+            .map(|p| name(world, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
+            .collect();
         let faces = Trace::span(Span::BlendSew, Module::Operations, || {
             stitch::sew(world, &traced, names)
         })?;

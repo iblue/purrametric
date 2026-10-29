@@ -88,7 +88,8 @@ mod test_support;
 
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, SEGMENT_CAPACITY};
 pub use blend::{
-    BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample, SupportSide, Symmetry,
+    BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample, SupportFoot, SupportSide,
+    Symmetry,
 };
 pub use blend_surface::{
     BLEND_MARCH_HALVINGS, BLEND_MAX_CHUNKS, BlendStart, BlendSurface, BlendSurfaceError, CrossSection, SectionFit,
