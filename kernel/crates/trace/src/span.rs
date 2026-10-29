@@ -14,6 +14,8 @@ pub enum Span {
     Naming,
     /// Operations: a planar sheet from a profile.
     PlanarSheet,
+    /// Operations: a sheet from a polygon in the parameter plane of a surface.
+    SurfaceSheet,
     /// Operations: an extrusion.
     Extrude,
     /// Operations: a revolution.
@@ -72,6 +74,7 @@ impl Span {
             Span::Feature => "Feature",
             Span::Naming => "Naming",
             Span::PlanarSheet => "PlanarSheet",
+            Span::SurfaceSheet => "SurfaceSheet",
             Span::Extrude => "Extrude",
             Span::Revolve => "Revolve",
             Span::Sweep => "Sweep",

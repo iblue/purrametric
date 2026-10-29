@@ -15,7 +15,8 @@
 //! [`OperationsWorld::sweep`] sweep it into a solid, and the boolean unites, subtracts and intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
-//! boolean leaves side by side on one surface. Blends join with their feature.
+//! boolean leaves side by side on one surface. Blends join with their feature. [`OperationsWorld::surface_sheet`] builds
+//! a sheet of one face from a polygon in the parameter plane of any surface, for tests and tools.
 
 mod align;
 mod blend;
@@ -24,6 +25,7 @@ mod import;
 mod imprint;
 mod merge;
 mod profile;
+mod sheet;
 mod sweep;
 
 pub use blend::{
@@ -34,15 +36,16 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
+pub use sheet::SheetError;
 pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 
 use std::fmt::Debug;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{Line, Plane};
+use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::Vec3;
-use pm_topology::{BodyId, EdgeId, FaceId, World};
+use pm_numerics::{Vec2, Vec3};
+use pm_topology::{BodyId, EdgeId, FaceId, Facing, World};
 use pm_trace::Module;
 
 /// The operations of this layer as methods of the world.
@@ -78,6 +81,45 @@ pub trait OperationsWorld {
         face: Name,
         body: Name,
     ) -> Result<BodyId, ProfileError>;
+
+    /// A sheet body of one face on `surface`, `facing` as given, bounded by the polygons `loops` in its parameter
+    /// plane, with the names `face` and `body`; returns its ID. The first loop is the outer boundary, counterclockwise
+    /// in (u, v); every further one a hole, clockwise. Fills a gap: the profile of a feature is planar, while a test
+    /// or a tool needs a bounded piece of any surface, e.g. to intersect two faces as the kernel does inside a boolean
+    /// or a blend.
+    ///
+    /// 1. Checks the corners: each lies in the domain of the surface and on no pole (preconditions), and no two lie
+    ///    within the linear resolution of each other in space ([`SheetError::CornersCoincide`]), before anything is
+    ///    created.
+    /// 2. One body (a sheet named `body`), one shell, one vertex per corner at the point of the surface there, unnamed
+    ///    (implicit, as the feature layer names them from their faces).
+    /// 3. One edge per side, unnamed as well: a side of constant v or u is the parameter line of the surface through
+    ///    it (a line or a circle on the analytic surfaces), over the range of the side in its parameter; every other
+    ///    side the line in (u, v) with its arc length there as parameter, in space a line on a plane and a curve on
+    ///    the surface otherwise. The curve of every lane in the parameter plane is the line of its side, so the lanes
+    ///    form a chain in (u, v) also across the seam of a periodic surface.
+    /// 4. The face on `surface`, named `face`. A face `Inward` runs its loops against the polygons, so that it lies
+    ///    left of them seen from its normal; the region is the same.
+    ///
+    /// # Preconditions
+    /// At least one loop, each of at least three corners; every corner finite, in the domain of the surface and on no
+    /// pole; every polygon simple, the holes inside the outer one and apart from each other, in (u, v) and in space
+    /// (a polygon less than a period wide on a periodic surface); no side runs through a pole. Only the corners are
+    /// checked; the caller guarantees the rest, as for [`OperationsWorld::planar_sheet`].
+    ///
+    /// # Errors
+    /// [`SheetError::CornersCoincide`].
+    ///
+    /// # Cost
+    /// O(corners²) for the check of the corners in space; a vertex, an edge and a lane per corner.
+    fn surface_sheet(
+        &mut self,
+        surface: Surface,
+        loops: &[Vec<Vec2>],
+        facing: Facing,
+        face: Name,
+        body: Name,
+    ) -> Result<BodyId, SheetError>;
 
     /// A new solid in the same world, named `body`: the profile swept along `vector`. The profile is a sheet of one
     /// face on a plane, e.g. from [`OperationsWorld::planar_sheet`], and stays unchanged; `name` gives the names of
@@ -419,6 +461,17 @@ impl OperationsWorld for World {
         body: Name,
     ) -> Result<BodyId, ProfileError> {
         profile::planar_sheet(self, plane, loops, face, body)
+    }
+
+    fn surface_sheet(
+        &mut self,
+        surface: Surface,
+        loops: &[Vec<Vec2>],
+        facing: Facing,
+        face: Name,
+        body: Name,
+    ) -> Result<BodyId, SheetError> {
+        sheet::surface_sheet(self, surface, loops, facing, face, body)
     }
 
     fn extrude(
