@@ -156,6 +156,26 @@ pub fn covers_period(lo: f64, hi: f64, period: f64) -> bool {
     hi >= end || same_parameter(end, hi)
 }
 
+/// The part of one period that the range [lo, hi] of a periodic parameter leaves free: lo + period − hi, none where
+/// the range covers the period ([`covers_period`]). E.g. the gap of a closed curve between the ends of an edge on it,
+/// which the extensions beyond both ends share.
+///
+/// # Preconditions
+/// `period` > 0; lo ≤ hi, both finite.
+///
+/// # Cost
+/// O(1).
+pub fn rest_of_period(lo: f64, hi: f64, period: f64) -> f64 {
+    assert!(
+        lo <= hi && is_finite_range(lo, hi),
+        "a range runs upwards and is finite, got [{lo}, {hi}]"
+    );
+    if covers_period(lo, hi, period) {
+        return 0.0;
+    }
+    lo + period - hi
+}
+
 /// True if some representative `angle + 2π·k` lies in [t0, t1].
 ///
 /// # Preconditions
@@ -255,6 +275,21 @@ mod tests {
         assert!(!covers_period(lo, lo + TAU - 1e-9, TAU));
         assert!(!covers_period(0.0, PI, TAU));
         assert!(!covers_period(1.0, 1.0, TAU));
+    }
+
+    #[test]
+    fn the_rest_of_a_period_is_what_a_range_leaves_free() {
+        assert!((rest_of_period(1.0, 4.0, TAU) - (TAU - 3.0)).abs() < 1e-15);
+        assert!((rest_of_period(-2.0, 2.0, TAU) - (TAU - 4.0)).abs() < 1e-15, "across 0");
+        assert_eq!(
+            rest_of_period(0.0, 0.0, TAU),
+            TAU,
+            "a range without length leaves the whole period"
+        );
+        // A whole period leaves nothing, also where its width rounds below the period, and more than one too.
+        let lo = 5.542037194078969;
+        assert_eq!(rest_of_period(lo, lo + TAU, TAU), 0.0);
+        assert_eq!(rest_of_period(-1.0, 2.0 * TAU, TAU), 0.0);
     }
 
     #[test]

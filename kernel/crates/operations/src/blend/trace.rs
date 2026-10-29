@@ -35,9 +35,11 @@ use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion
 use pm_geometry::{
     BLEND_MARCH_HALVINGS, BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval,
     DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve,
-    SurfaceEval, SurfaceSide,
+    SurfaceEval, SurfaceSide, rest_of_period,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, same_parameter};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, same_parameter,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
 
@@ -407,7 +409,8 @@ fn section_rim(
 pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
 
 /// How far the sheet of `edge` reaches beyond the end `k` of its chain (0 at t0, 1 at t1) at its vertex v, as a length
-/// along the edge (B4): from the geometry at v, not a fixed multiple of the width.
+/// along the edge (B4): from the geometry at v, not a fixed multiple of the width. As (need, reach): the farthest place
+/// where a face caps the blend, and the reach of the sheet one width beyond it, at least the least reach.
 ///
 /// Derivation: the face that caps the blend is the one that crosses the band of the sheet between both contact curves
 /// completely; its cut ends on each contact curve where that curve leaves its support across an edge x of the support
@@ -422,7 +425,7 @@ pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
 /// contact curve. Beyond the farthest of these places the sheet reaches one more width (of the widest strip at v,
 /// `widest`, for a mitre): everything a sheet meets lies within one width of the strip from it, so the cut across the
 /// band lies inside the sheet and not on its rim. At least [`BLEND_EXTENSION_LIMIT`] widths, the reach of a cap
-/// across the edge.
+/// across the edge. On a closed edge the piece bounds both by the rest of the period ([`Builder::piece`]).
 ///
 /// The estimate is that of planes; a support or an edge that curves away from the contact curve may never meet it
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
@@ -441,14 +444,14 @@ fn cap_reach<'w>(
     k: usize,
     blend: &EdgeBlended,
     widest: f64,
-) -> Result<f64, BlendError> {
+) -> Result<(f64, f64), BlendError> {
     let e = world.edge(edge);
     let v = if k == 0 { e.start() } else { e.end() }
         .expect("an open end of a chain lies at a vertex")
         .id();
     let (t, into) = e.leaving(v);
     let Some(d) = (-into).normalized() else {
-        return Ok(BLEND_EXTENSION_LIMIT * widest);
+        return Ok((0.0, BLEND_EXTENSION_LIMIT * widest));
     };
     let origin = world.vertex(v).point();
     let mut need: f64 = 0.0;
@@ -530,7 +533,7 @@ fn cap_reach<'w>(
         }
         need = need.max(found);
     }
-    Ok((BLEND_EXTENSION_LIMIT * widest).max(need + widest))
+    Ok((need, (BLEND_EXTENSION_LIMIT * widest).max(need + widest)))
 }
 
 /// What lies at an end of a piece.
@@ -911,7 +914,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     for (i, &(c, edge)) in edges.iter().enumerate() {
         // The extension beyond a vertex where several chains end (a mitre) is measured by the widest strip of the
         // blends there: the strip of the other blend is what the sheet meets beyond the vertex.
-        let mut reach = [0.0; 2];
+        let (mut need, mut reach) = ([0.0; 2], [0.0; 2]);
         for k in 0..2 {
             let PieceEnd::Open(v) = ends[i][k] else {
                 continue;
@@ -923,17 +926,17 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .fold(widths[i][k], f64::max);
             // A next edge almost tangent to the chain caps nothing; the end at the cross section may still close the
             // blend there, and only if it cannot does the blend fail with `NoCap` (the fallback below).
-            reach[k] = match cap_reach(world, edge, k, &blends[i], widest) {
+            (need[k], reach[k]) = match cap_reach(world, edge, k, &blends[i], widest) {
                 Err(BlendError::NoCap(_)) => {
                     builder.tangent_ends.insert((edge, k));
-                    BLEND_EXTENSION_LIMIT * widest
+                    (0.0, BLEND_EXTENSION_LIMIT * widest)
                 }
                 reach => reach?,
             };
             builder.reaches.insert((edge, k), reach[k]);
         }
         let at_corner = [0, 1].map(|k| corner_at.get(&(i, k)).copied());
-        traced.push(builder.piece(edge, c, &blends[i], ends[i], widths[i], reach, at_corner)?);
+        traced.push(builder.piece(edge, c, &blends[i], ends[i], widths[i], [need, reach], at_corner)?);
     }
     change_supports(
         world,
@@ -1783,12 +1786,26 @@ struct Continued {
 
 impl<'w> Builder<'w> {
     /// The piece of edge `edge` of chain `c` with its blend: its range, extended beyond every open end k by the length
-    /// `reach[k]` ([`cap_reach`]), or as far as the range of the blend surface reaches if it ends before (kept in
-    /// [`Builder::bounded`]), and cut back to `at_corner[k]` at an end at a corner, and its contact curves over it;
-    /// `widths` the widths of its strip at the ends of the edge ([`end_widths`]).
+    /// `reach[k]` of `[need, reach]` ([`cap_reach`]), or as far as the range of the blend surface reaches if it ends
+    /// before (kept in [`Builder::bounded`]), and cut back to `at_corner[k]` at an end at a corner, and its contact
+    /// curves over it; `widths` the widths of its strip at the ends of the edge ([`end_widths`]). On a closed edge the
+    /// extensions share the rest of the period of its curve beyond the edge ([`rest_of_period`]): each open end reaches
+    /// at most to the middle of that rest, less half the least distance between the two free ends.
+    ///
+    /// Decision: the range of a piece on a closed edge stays short of a period. Beyond, the sheet lay twice in space,
+    /// at u and at u minus the period, and every question to it was asked on both layers: the round of the edge
+    /// between the arc cut of a spindle and its smaller sphere covers its closed curve but for the short gap where the
+    /// larger sphere caps it at both ends, and with r = 22 the reaches of both ends ran through the gap past each
+    /// other. The larger sphere then met the sheet in the same cut twice, at t and at t − 61 on the curve of their
+    /// intersection, split on one layer at the hints of the other, and found two paths between the anchors of its gap.
+    /// Where the farthest place a face caps the blend (`need[k]`) lies beyond the share of an end, the sheet cannot
+    /// reach it without lying twice. The least distance between the free ends is the least size of a distance,
+    /// [`MIN_FEATURE_FACTOR`] times the linear resolution, so that no point of one is taken for a point of the other.
+    /// Rejected: telling the double cuts apart in C2, which would answer the question on both layers and pick one.
     ///
     /// # Errors
-    /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range;
+    /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range, and with
+    /// [`DomainLimit::Loop`] where an end needs more than its share of the rest of the period of a closed edge;
     /// [`BlendUnsupported::Surface`] for a pole at an open end.
     #[allow(
         clippy::too_many_arguments,
@@ -1801,12 +1818,13 @@ impl<'w> Builder<'w> {
         blend: &EdgeBlended,
         ends: [PieceEnd; 2],
         widths: [f64; 2],
-        reach: [f64; 2],
+        [need, reach]: [[f64; 2]; 2],
         at_corner: [Option<f64>; 2],
     ) -> Result<TracedPiece, BlendError> {
         let e = self.world.edge(edge);
         let (t0, t1) = (e.t0(), e.t1());
         let mut range = (t0, t1);
+        let open = ends.iter().filter(|end| matches!(end, PieceEnd::Open(_))).count();
         for (k, end) in ends.iter().enumerate() {
             if let Some(u) = at_corner[k] {
                 if k == 0 {
@@ -1816,8 +1834,16 @@ impl<'w> Builder<'w> {
                 }
             }
             if let PieceEnd::Open(_) = end {
-                let t = if k == 0 { t0 } else { t1 };
-                let reach = contact_reach(&blend.blended, e.curve(), t, if k == 0 { -1.0 } else { 1.0 }, reach[k]);
+                let (t, sign) = if k == 0 { (t0, -1.0) } else { (t1, 1.0) };
+                let mut reach = contact_reach(&blend.blended, e.curve(), t, sign, reach[k]);
+                if let Some(period) = e.curve().period() {
+                    let apart = param_reach(e.curve(), t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
+                    let share = (rest_of_period(t0, t1, period) - apart) / open as f64;
+                    if contact_reach(&blend.blended, e.curve(), t, sign, need[k]) > share {
+                        return Err(BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::Loop));
+                    }
+                    reach = reach.min(share);
+                }
                 if k == 0 {
                     range.0 = t0 - reach;
                 } else {

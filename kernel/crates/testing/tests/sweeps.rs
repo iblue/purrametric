@@ -102,6 +102,20 @@ fn a_sweep_of_a_fillet_the_part_does_not_have_is_refused() {
 }
 
 #[test]
+fn the_round_of_the_edge_of_an_arc_prism_on_the_smaller_sphere_of_a_spindle_builds_for_every_radius() {
+    // Bug report 2026-10-29-225916: it failed or aborted at 9 of the 22 whole radii, at 22 by reaches beyond both ends
+    // of its closed curve that ran past each other.
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(
+            &part_test("fillet/spindle/round-of-the-edge-of-an-arc-prism-on-the-smaller-sphere"),
+            "Fillet 2",
+            &spindle_radii(),
+        )
+        .expect("the part has the fillet");
+    assert_builds_following(&points, Volume::Falls);
+}
+
+#[test]
 fn the_round_of_the_edge_of_an_arc_prism_on_the_larger_sphere_of_a_spindle_builds_for_every_radius() {
     // Bug report 2026-10-29-225916: it failed or aborted at 13 of the 22 whole radii.
     let points = TestRunner::new(repository_parts(), Timing::Reported)
