@@ -236,9 +236,10 @@ export function pickDebug(
 
 /**
  * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a vertex, a
- * sketch curve, an edge (each within its radius, vertices and edges only where no face hides them), then the nearest of
- * region, face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction
- * plane, each pickable as its kind says) wins over a face only near its border, else only where nothing else is hit.
+ * sketch curve, an edge (each within its radius, vertices and edges only where no face hides them if `facesHide`), then
+ * the nearest of region, face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or
+ * a construction plane, each pickable as its kind says) wins over a face only near its border, else only where nothing
+ * else is hit. Without `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken.
  *
  * # Cost
  * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
@@ -251,6 +252,7 @@ export function pick(
   kinds: ReadonlySet<PickKind>,
   camera: PickCamera,
   at: ScreenPoint,
+  facesHide: boolean,
 ): PickHit | null {
   const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
   const pixel = pixelSize(camera.pose, camera.viewport);
@@ -264,7 +266,7 @@ export function pick(
   const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces) : null;
   const tolerance = Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
   const visible = (point: Vec3): boolean =>
-    faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance;
+    !facesHide || faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance;
 
   if (geometry !== null) {
     if (kinds.has('vertex')) {

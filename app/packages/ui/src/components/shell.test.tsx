@@ -357,6 +357,21 @@ describe('Viewport', () => {
     await waitFor(() => expect(viewer.originShown).toBe(true));
   });
 
+  it('draws the model in the display style chosen in the HUD, shaded with edges until chosen', async () => {
+    const viewer = new ViewerDouble();
+    renderShell({ viewer });
+    const menu = await screen.findByRole('button', { name: t('view.displayStyle') });
+    expect(viewer.displayStyle).toBe('shadedWithEdges');
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('button', { name: t('command.displayWireframe') }));
+    await waitFor(() => expect(viewer.displayStyle).toBe('wireframe'));
+    // The menu closes on the choice and opens again for the next.
+    expect(screen.queryByRole('button', { name: t('command.displayShaded') })).toBeNull();
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('button', { name: t('command.displayShaded') }));
+    await waitFor(() => expect(viewer.displayStyle).toBe('shaded'));
+  });
+
   it('selects what the viewer picks under a click', async () => {
     const viewer = new ViewerDouble();
     const { app, container } = renderShell({ viewer });
@@ -1140,6 +1155,7 @@ describe('Shell after a reload', () => {
       camera,
       basePlanesShown: false,
       originShown: false,
+      displayStyle: 'wireframe',
       commandTab: 'features',
       debugColumn: 'debugger',
       xrayOpen: false,
@@ -1175,6 +1191,7 @@ describe('Shell after a reload', () => {
     expect(viewer.cameraState).toEqual(camera);
     expect(viewer.calls).not.toContain('showStandardView isometric');
     expect(viewer.originShown).toBe(false);
+    expect(viewer.displayStyle).toBe('wireframe');
 
     // Leaving the page keeps where it is now, with the nodes of the names it holds.
     viewer.cameraState = { orientation: [0, 0, 0, 1], target: [5, 5, 5], height: 9 };
@@ -1195,6 +1212,7 @@ describe('Shell after a reload', () => {
       camera,
       basePlanesShown: true,
       originShown: true,
+      displayStyle: 'shadedWithEdges',
       commandTab: 'sketch',
       debugColumn: 'debugger',
       xrayOpen: false,
@@ -1218,6 +1236,7 @@ describe('Shell after a reload', () => {
       camera: null,
       basePlanesShown: true,
       originShown: true,
+      displayStyle: 'shadedWithEdges',
       commandTab: 'evaluate',
       debugColumn: 'debugger',
       xrayOpen: false,
@@ -1235,6 +1254,7 @@ describe('Shell after a reload', () => {
       camera: null,
       basePlanesShown: true,
       originShown: true,
+      displayStyle: 'shadedWithEdges',
       commandTab: 'debug',
       debugColumn: 'debugger',
       xrayOpen: false,

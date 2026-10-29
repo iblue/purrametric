@@ -16,9 +16,17 @@ import {
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { SEPARATOR } from '../commands/command';
-import { PLANE_MENU, STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
+import {
+  DISPLAY_STYLE_COMMANDS,
+  displayStyleIcon,
+  PLANE_MENU,
+  STANDARD_VIEW_COMMANDS,
+  VIEW_MENU,
+} from '../commands/registry';
+import type { CommandContext } from '../commands/command';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
-import { Icon } from '../icons';
+import type { MessageKey } from '../i18n/i18n';
+import { Icon, type IconName } from '../icons';
 import { fieldBasePlanes, placementCommands } from '../features/registry';
 import { MODES } from '../modes/registry';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
@@ -150,6 +158,10 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setOriginShown(originShown && mode.kind !== 'sketch');
   }, [viewer, originShown, mode.kind]);
+  const displayStyle = useUi((state) => state.displayStyle);
+  useEffect(() => {
+    viewer?.setDisplayStyle(displayStyle);
+  }, [viewer, displayStyle]);
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
     const frame = app.store.getState().sketch?.frame;
@@ -309,30 +321,53 @@ function Confirm() {
   );
 }
 
-/** The buttons of the view. */
+/** Properties of a menu of the HUD. */
+interface HudMenuProps {
+  readonly context: CommandContext;
+  readonly label: MessageKey;
+  readonly icon: IconName;
+  readonly commands: readonly string[];
+}
+
+/** A button of the HUD that opens its commands beside it; choosing one closes them. */
+function HudMenu({ context, label, icon, commands }: HudMenuProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        className={`hud-btn${open ? ' active' : ''}`}
+        title={context.t(label)}
+        aria-label={context.t(label)}
+        aria-expanded={open}
+        disabled={context.viewer === null}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name={icon} />
+      </button>
+      {open &&
+        commands.map((id) => (
+          <span key={id} onClick={() => setOpen(false)}>
+            <CommandButton id={id} context={context} look="hud" />
+          </span>
+        ))}
+    </>
+  );
+}
+
+/** The buttons of the view. The menu of the display styles shows the chosen one. */
 function Hud() {
   const context = useCommandContext();
-  const [views, setViews] = useState(false);
   return (
     <div className="hud">
       <CommandButton id="fit" context={context} look="hud" />
       <CommandButton id="normalTo" context={context} look="hud" />
-      <button
-        className={`hud-btn${views ? ' active' : ''}`}
-        title={context.t('view.orientation')}
-        aria-label={context.t('view.orientation')}
-        aria-expanded={views}
-        disabled={context.viewer === null}
-        onClick={() => setViews(!views)}
-      >
-        <Icon name="views" />
-      </button>
-      {views &&
-        STANDARD_VIEW_COMMANDS.map((id) => (
-          <span key={id} onClick={() => setViews(false)}>
-            <CommandButton id={id} context={context} look="hud" />
-          </span>
-        ))}
+      <HudMenu context={context} label="view.orientation" icon="views" commands={STANDARD_VIEW_COMMANDS} />
+      <HudMenu
+        context={context}
+        label="view.displayStyle"
+        icon={displayStyleIcon(context.uiState.displayStyle)}
+        commands={DISPLAY_STYLE_COMMANDS}
+      />
       <CommandButton id="basePlanes" context={context} look="hud" />
       <CommandButton id="origin" context={context} look="hud" />
     </div>

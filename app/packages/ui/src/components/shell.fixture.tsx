@@ -17,6 +17,7 @@ import {
 import { type App, type BugReporter, createApp, type Debugger, type PartTests } from '@purrametric/store';
 import type {
   CameraState,
+  DisplayStyle,
   EmphasisSet,
   OverlayContext,
   OverlayPainter,
@@ -254,6 +255,8 @@ export class ViewerDouble implements Viewer {
   modelShown = true;
   /** Whether the origin is shown, as the last call of `setOriginShown` left it. */
   originShown = true;
+  /** How the model is drawn, as the last call of `setDisplayStyle` left it. */
+  displayStyle: DisplayStyle = 'shadedWithEdges';
   pickable: readonly string[] = [];
   readonly #painters = new Set<OverlayPainter>();
   readonly #overlay: OverlayContext = {
@@ -271,6 +274,10 @@ export class ViewerDouble implements Viewer {
 
   setOriginShown(shown: boolean): void {
     this.originShown = shown;
+  }
+
+  setDisplayStyle(style: DisplayStyle): void {
+    this.displayStyle = style;
   }
 
   setModelShown(shown: boolean): void {

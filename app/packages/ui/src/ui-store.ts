@@ -2,7 +2,7 @@
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
 import type { Held, SafeStorage } from '@purrametric/store';
-import type { CameraState, DebugHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
@@ -53,6 +53,8 @@ export interface UiState {
   readonly basePlanesShown: boolean;
   /** Whether the origin is shown: that of the world in the model, that of the open sketch in the sketcher. */
   readonly originShown: boolean;
+  /** How the 3D view draws the model's faces and edges. */
+  readonly displayStyle: DisplayStyle;
   /** Whether the request log is open. */
   readonly logOpen: boolean;
   /** Whether the Debug tab hides the model, so that the drawn variables are seen without the part. */
@@ -88,6 +90,7 @@ export interface ViewMemory {
   readonly camera: CameraState | null;
   readonly basePlanesShown: boolean;
   readonly originShown: boolean;
+  readonly displayStyle: DisplayStyle;
   readonly commandTab: CommandTab;
   readonly debugColumn: DebugColumn;
   readonly xrayOpen: boolean;
@@ -189,6 +192,7 @@ export function createUiStore(
     activeField: null,
     basePlanesShown: recalled?.basePlanesShown ?? true,
     originShown: recalled?.originShown ?? true,
+    displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',
     logOpen: false,
     debugModelHidden: false,
     debugColumn: recalled?.debugColumn ?? 'debugger',

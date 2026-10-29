@@ -361,6 +361,20 @@ const BODIES = {
     `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>` +
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  displayShadedWithEdges:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
+  displayShaded:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>`,
+  displayWireframe:
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3.34 17L12 12L20.66 17M12 12L12 2" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
   origin:
     `<path d="M6.5 15.2L14.47 19.8" stroke="${A}" stroke-width="1.7"/>` +
     `<path d="M17.07 21.3L12.33 21.11L14.53 17.29Z" fill="${A}" stroke="none"/>` +

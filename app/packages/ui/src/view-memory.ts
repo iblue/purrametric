@@ -84,22 +84,26 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
   }
   const view = parsed.view;
   if (
-    !('camera' in view && 'basePlanesShown' in view && 'originShown' in view && 'commandTab' in view) ||
-    !('debugColumn' in view && 'xrayOpen' in view && 'activeField' in view && 'held' in view)
+    !('camera' in view && 'basePlanesShown' in view && 'originShown' in view && 'displayStyle' in view) ||
+    !('commandTab' in view && 'debugColumn' in view && 'xrayOpen' in view && 'activeField' in view && 'held' in view)
   ) {
     return null;
   }
-  const { camera, basePlanesShown, originShown, commandTab, debugColumn, xrayOpen, activeField, held } = view;
+  const { camera, basePlanesShown, originShown, displayStyle, commandTab, debugColumn, xrayOpen, activeField, held } =
+    view;
   const valid =
     (camera === null || isCamera(camera)) &&
     typeof basePlanesShown === 'boolean' &&
     typeof originShown === 'boolean' &&
+    (displayStyle === 'shadedWithEdges' || displayStyle === 'shaded' || displayStyle === 'wireframe') &&
     (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'evaluate' || commandTab === 'debug') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&
     typeof xrayOpen === 'boolean' &&
     (activeField === null || typeof activeField === 'string') &&
     (held === null || isHeld(held));
-  return valid ? { camera, basePlanesShown, originShown, commandTab, debugColumn, xrayOpen, activeField, held } : null;
+  return valid
+    ? { camera, basePlanesShown, originShown, displayStyle, commandTab, debugColumn, xrayOpen, activeField, held }
+    : null;
 }
 
 /** Where the user is now. */
@@ -108,6 +112,7 @@ export function currentView(ui: UiState, app: App): ViewMemory {
     camera: ui.viewer?.camera() ?? null,
     basePlanesShown: ui.basePlanesShown,
     originShown: ui.originShown,
+    displayStyle: ui.displayStyle,
     commandTab: ui.commandTab,
     debugColumn: ui.debugColumn,
     xrayOpen: ui.xrayOpen,

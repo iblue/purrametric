@@ -14,6 +14,8 @@ import {
   debugColor,
   EDGE_FULL_WIDTH_SHARE,
   EDGE_MIN_WIDTH_SCALE,
+  EDGE_WIDTHS,
+  edgeWidths,
   edgeWidthScale,
   opaque,
 } from './palette';
@@ -45,6 +47,14 @@ describe('palette', () => {
     expect(debugColor(0)).toBe(DEBUG_COLORS[0]);
     expect(debugColor(1)).toBe(DEBUG_COLORS[1]);
     expect(debugColor(DEBUG_COLORS.length)).toBe(DEBUG_COLORS[0]);
+  });
+
+  it('draws the plain edges in every display style but the shaded one, and the emphasized ones in all', () => {
+    expect(edgeWidths('shadedWithEdges')).toEqual(EDGE_WIDTHS);
+    expect(edgeWidths('wireframe')).toEqual(EDGE_WIDTHS);
+    const [plain, ...emphasized] = edgeWidths('shaded');
+    expect(plain).toBe(0);
+    expect(emphasized).toEqual(EDGE_WIDTHS.slice(1));
   });
 
   it('writes CSS colours', () => {

@@ -1,6 +1,7 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
 // view's faces, its shaded faces, the base planes, its regions, its edges, the debug values, and the sketch curves on
-// top.
+// top. The display style decides about faces and edges: shaded with edges draws both, shaded only the emphasized edges,
+// a wireframe no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
@@ -12,7 +13,7 @@
 // The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. There
 // is one shading, the physically based one: its single shader variant compiles quickly, so a plainer shading for the
 // time it compiles is not needed.
-import type { Vec3 } from '../api';
+import type { DisplayStyle, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { cameraBasis, pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -43,6 +44,7 @@ import {
   DEBUG_STROKE_WIDTH,
   EDGE_COLORS,
   EDGE_WIDTHS,
+  edgeWidths,
   edgeWidthScale,
   FACE_TINT,
   FACE_TINT_GRAZING,
@@ -103,6 +105,8 @@ export interface FrameInput {
   readonly height: number;
   /** The depth reach, see `depthReach`. */
   readonly reach: number;
+  /** How the active view's faces and edges are drawn. */
+  readonly style: DisplayStyle;
   /** The active view, shaded, and the box around its faces. */
   readonly active: { readonly buffers: ViewBuffers; readonly faceBounds: Bounds | null } | null;
   /** The base planes. */
@@ -225,7 +229,10 @@ export class Renderer {
   private readonly translucent: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
   private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors'>;
   private readonly line: Program<LineUniforms>;
-  /** The edges' style; its widths are those of `EDGE_WIDTHS` scaled for the model's size on screen in every frame. */
+  /**
+   * The edges' style; its widths are those of the display style (see `edgeWidths`) scaled for the model's size on
+   * screen in every frame.
+   */
   private readonly edgeStyle = lineStyle(EDGE_COLORS, EDGE_WIDTHS);
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
@@ -264,9 +271,9 @@ export class Renderer {
    * Draws a frame into the default framebuffer.
    *
    * # Cost
-   * Three draws of the active view's faces (shadow, occlusion, shading), one of its edges, regions and sketch curves,
-   * those of the debug values (see `drawDebug`), a few fullscreen passes. A line costs one instance of four vertices
-   * per segment.
+   * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe), one of its edges, regions
+   * and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes. A line costs one instance
+   * of four vertices per segment; the plain edges of a shaded view cost theirs as well, drawn without width.
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
@@ -295,7 +302,8 @@ export class Renderer {
     };
 
     const active = frame.active;
-    if (active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
+    const shaded = frame.style !== 'wireframe';
+    if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       this.drawShaded(frame, active.buffers, active.faceBounds, view, viewProjection);
     }
 
@@ -311,10 +319,20 @@ export class Renderer {
       this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection);
       const scale =
         active.faceBounds === null ? 1 : edgeWidthScale(boundsDiagonal(active.faceBounds), frame.pose.height);
-      for (const [code, width] of EDGE_WIDTHS.entries()) {
+      for (const [code, width] of edgeWidths(frame.style).entries()) {
         this.edgeStyle.widths[code] = width * scale;
       }
-      this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
+      if (shaded) {
+        this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
+      } else {
+        // Over everything, in layers by emphasis, over a depth buffer cleared before and after: nothing of the model
+        // is in it without faces, and what follows meets the depth of no edge.
+        gl.depthMask(true);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'layered');
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.depthMask(false);
+      }
     }
     if (frame.debug !== null) {
       this.drawDebug(frame.debug, view, lines);

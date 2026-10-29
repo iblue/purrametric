@@ -7,6 +7,7 @@ import type {
   AxisLabels,
   CameraState,
   CreateViewer,
+  DisplayStyle,
   EmphasisSet,
   OverlayPainter,
   PickHit,
@@ -101,6 +102,7 @@ class ViewerImpl implements Viewer {
   /** The debug values last uploaded. */
   private debugUploaded: DebugGeometry | null = null;
   private originShown = true;
+  private displayStyle: DisplayStyle = 'shadedWithEdges';
   private axisLabels: AxisLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
   private animation: CameraAnimation | null = null;
@@ -136,6 +138,11 @@ class ViewerImpl implements Viewer {
 
   setAxisLabels(labels: AxisLabels): void {
     this.axisLabels = labels;
+    this.requestRender();
+  }
+
+  setDisplayStyle(style: DisplayStyle): void {
+    this.displayStyle = style;
     this.requestRender();
   }
 
@@ -175,6 +182,7 @@ class ViewerImpl implements Viewer {
       this.pickable,
       { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
       at,
+      this.displayStyle !== 'wireframe',
     );
   }
 
@@ -409,6 +417,7 @@ class ViewerImpl implements Viewer {
       width: this.canvases.model.width,
       height: this.canvases.model.height,
       reach,
+      style: this.displayStyle,
       active: { buffers: this.prepare(activeGeometry, this.scene.activeView), faceBounds: activeGeometry.faceBounds },
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),

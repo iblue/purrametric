@@ -1,7 +1,7 @@
 // The colours of the view (background, edges, base planes, regions, sketches, the tints of emphasis) and the
 // widths of its lines. Colours are sRGB with components in [0, 1]; the four-component ones carry their opacity last.
 // Widths are in CSS pixels.
-import type { ArrowHeadShape, Emphasis, Vec3 } from '../api';
+import type { ArrowHeadShape, DisplayStyle, Emphasis, Vec3 } from '../api';
 import { check } from '../bug';
 import type { EmphasisTable } from '../emphasis';
 import { rgb } from './materials';
@@ -69,6 +69,17 @@ export const EDGE_COLORS: EmphasisTable<Rgba> = opaque([EDGE, HOVER, SELECTED, E
  * solid and not as grey, and a little under a plain sketch curve, which is drawn over the model.
  */
 export const EDGE_WIDTHS: EmphasisTable<number> = [1.25, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+
+/**
+ * The width of the model's edges by emphasis where the faces are shown without edges: none when plain, so that only
+ * the faces show, and that of `EDGE_WIDTHS` when emphasized, so that a hovered or selected edge is still seen.
+ */
+export const SHADED_EDGE_WIDTHS: EmphasisTable<number> = [0, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+
+/** The width of the model's edges by emphasis in a display style: without plain edges where only faces are shown. */
+export function edgeWidths(style: DisplayStyle): EmphasisTable<number> {
+  return style === 'shaded' ? SHADED_EDGE_WIDTHS : EDGE_WIDTHS;
+}
 
 /**
  * The size of the model on screen from which its edges have the full widths of `EDGE_WIDTHS`, as the share of the

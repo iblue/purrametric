@@ -21,6 +21,7 @@ const VIEW: ViewMemory = {
   camera: { orientation: [0, 0, 0.6, 0.8], target: [1, 2, 3], height: 40 },
   basePlanesShown: false,
   originShown: true,
+  displayStyle: 'wireframe',
   commandTab: 'debug',
   debugColumn: 'tests',
   xrayOpen: true,
@@ -50,6 +51,7 @@ describe('view memory', () => {
       'not json',
       '{}',
       JSON.stringify({ protocol: PROTOCOL_VERSION, view: { ...VIEW, commandTab: 'other' } }),
+      JSON.stringify({ protocol: PROTOCOL_VERSION, view: { ...VIEW, displayStyle: 'hiddenLine' } }),
       JSON.stringify({
         protocol: PROTOCOL_VERSION,
         view: { ...VIEW, camera: { orientation: [0, 0, 1], target: [0, 0, 0], height: 1 } },

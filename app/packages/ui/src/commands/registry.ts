@@ -2,6 +2,7 @@
 // application through the store's actions; none talks to the kernel itself.
 import type { DerivationKindSpec, FrameView, Revived } from '@purrametric/protocol';
 import { type AppState, type Op, selectedFeature, viewObjects } from '@purrametric/store';
+import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { draftComplete } from '../features/pages';
 import { FEATURE_COMMANDS, FEATURE_TOOLBAR, FEATURE_TREE_MENU, openFeaturePage } from '../features/registry';
@@ -47,6 +48,30 @@ const STANDARD_VIEW_ICONS: Readonly<Record<(typeof STANDARD_VIEWS)[number], Icon
 
 /** The commands that turn the view to a standard view, in the order of `STANDARD_VIEWS`. */
 export const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
+
+/** The display styles of the HUD, in this order: from the most to the least drawn of the faces. */
+const DISPLAY_STYLES: readonly DisplayStyle[] = ['shadedWithEdges', 'shaded', 'wireframe'];
+
+/** The icon, label and tip of each display style. */
+const DISPLAY_STYLE_TEXTS: Readonly<
+  Record<DisplayStyle, { readonly icon: IconName; readonly label: MessageKey; readonly tip: MessageKey }>
+> = {
+  shadedWithEdges: {
+    icon: 'displayShadedWithEdges',
+    label: 'command.displayShadedWithEdges',
+    tip: 'tip.displayShadedWithEdges',
+  },
+  shaded: { icon: 'displayShaded', label: 'command.displayShaded', tip: 'tip.displayShaded' },
+  wireframe: { icon: 'displayWireframe', label: 'command.displayWireframe', tip: 'tip.displayWireframe' },
+};
+
+/** The icon of a display style, e.g. for the menu of the HUD that shows the chosen one. */
+export function displayStyleIcon(style: DisplayStyle): IconName {
+  return DISPLAY_STYLE_TEXTS[style].icon;
+}
+
+/** The commands that choose a display style, in the order of `DISPLAY_STYLES`. */
+export const DISPLAY_STYLE_COMMANDS: readonly string[] = DISPLAY_STYLES.map((style) => `display.${style}`);
 
 /** Whether a sketch is open. */
 function inSketch({ state }: CommandContext): boolean {
@@ -472,6 +497,14 @@ const VIEW_COMMANDS: readonly Command[] = [
     active: ({ uiState }) => uiState.originShown,
     run: ({ ui, uiState }) => ui.setState({ originShown: !uiState.originShown }),
   }),
+  ...DISPLAY_STYLES.map((style) =>
+    command({
+      id: `display.${style}`,
+      ...DISPLAY_STYLE_TEXTS[style],
+      active: ({ uiState }) => uiState.displayStyle === style,
+      run: ({ ui }) => ui.setState({ displayStyle: style }),
+    }),
+  ),
   ...STANDARD_VIEWS.map((view) =>
     command({
       id: `view.${view}`,

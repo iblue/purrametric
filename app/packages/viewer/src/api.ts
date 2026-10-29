@@ -91,6 +91,13 @@ export interface DebugHit {
 /** The standard directions of view. */
 export type StandardView = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'isometric';
 
+/**
+ * How the model's faces and edges are drawn. `shadedWithEdges`: the faces shaded, the edges on them where no face lies
+ * in front. `shaded`: the faces shaded, only the emphasized edges on them (e.g. the hovered one). `wireframe`: no
+ * faces, every edge, also those at the back; faces still hide nothing from picking then, as they are not seen.
+ */
+export type DisplayStyle = 'shadedWithEdges' | 'shaded' | 'wireframe';
+
 /** How an object is emphasized. */
 export type Emphasis = 'hover' | 'selected' | 'error';
 
@@ -133,6 +140,8 @@ export interface Viewer {
   setModelViews(views: ModelViews): void;
   /** Chooses the view that is drawn shaded and picked; the main view until chosen. */
   setActiveView(kind: ViewKind): void;
+  /** Chooses how the model's faces and edges are drawn; shaded with edges until chosen. */
+  setDisplayStyle(style: DisplayStyle): void;
   /** Shows or hides the origin of the world. Shown until hidden. */
   setOriginShown(shown: boolean): void;
   /** Labels the axes of the triad in the corner of the view, in the UI's language. Unlabelled until labelled. */
