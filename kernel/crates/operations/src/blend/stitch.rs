@@ -585,8 +585,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
+    let wedged = wedged(world, traced, &events, &points, &curve_edges, &split_pieces);
     // The continuations of edges: on the support (imprinted with the curve of the edge there, bounding the strip with
-    // the contact curve they end) and on the face beyond the edge (a link of its path in C5).
+    // the contact curve they end) and on the face beyond the edge (a link of its path in C5). Each with all its pieces,
+    // as the contact curves: an event of another piece splits it in C4 like any curve of the sheet, and the strip and
+    // the path need every piece; the pieces in the wedge of another piece are no links, as those of the contact
+    // curves beyond their supports below.
     let mut links: Vec<Link> = Vec::new();
     for (i, c) in sheet.curves.iter().enumerate() {
         let SheetCurveKind::Extension(e) = c.kind else {
@@ -618,18 +622,21 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             continue;
         };
         let on_beyond = lane_on(beyond)?.expect("the face of a lane of the edge");
-        contact_edges.insert(curve_edges[i], owner[&contact]);
-        imprints.entry(support).or_default().push(ImprintEdge {
-            edge: curve_edges[i],
-            pcurve: on_support,
-        });
-        links.push(Link {
-            face: beyond,
-            edge: curve_edges[i],
-            pcurve: on_beyond,
-        });
+        for piece in pieces_of(&split_pieces, curve_edges[i]) {
+            contact_edges.insert(piece, owner[&contact]);
+            imprints.entry(support).or_default().push(ImprintEdge {
+                edge: piece,
+                pcurve: on_support.clone(),
+            });
+            if !wedged.contains(&piece) {
+                links.push(Link {
+                    face: beyond,
+                    edge: piece,
+                    pcurve: on_beyond.clone(),
+                });
+            }
+        }
     }
-    let wedged = wedged(world, traced, &events, &points, &curve_edges, &split_pieces);
     // The pieces of the contact curves beyond their supports: links of the paths of their supports in C5.
     for (i, c) in sheet.curves.iter().enumerate() {
         if let SheetCurveKind::Off(face, pcurve) = &c.kind {
