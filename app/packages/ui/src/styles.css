@@ -770,6 +770,53 @@ button {
   background: #cfe2fb;
   border-color: #9cc1f2;
 }
+/* A menu of the HUD: its button, and its commands as a list below it with icon and label. */
+.hud-group {
+  position: relative;
+}
+.hud-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #cfd5dd;
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.hud-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  white-space: nowrap;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.hud-item svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.hud-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.hud-item:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.hud-item.active {
+  background: #cfe2fb;
+  border-color: #9cc1f2;
+}
 .confirm {
   position: absolute;
   top: 8px;
@@ -1546,6 +1593,13 @@ button {
     transform: none;
     flex-direction: column;
   }
+  /* The HUD stands at the right edge, so a menu opens to its left. */
+  .hud-menu {
+    top: 50%;
+    left: auto;
+    right: calc(100% + 6px);
+    transform: translateY(-50%);
+  }
   .st-coords,
   .st-units {
     display: none;
@@ -1561,6 +1615,10 @@ button {
   }
   .hud-btn {
     padding: 6px;
+  }
+  .hud-item {
+    padding: 8px 12px 8px 8px;
+    font-size: 14px;
   }
   .cc-btn {
     padding: 8px;

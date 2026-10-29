@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { approveRequest, saveRequest, servedPart } from './part-tests';
+import { approveRequest, saveRequest, servedPart } from './part-tests.ts';
 
 describe('servedPart', () => {
   it('serves the parts of the tests and nothing outside of them', async () => {

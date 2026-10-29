@@ -3,7 +3,7 @@ import { composeView, EMPTY_VIEW, type FaceMesh, type Revived } from '@purrametr
 import { type AppState, createApp, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { matches, shortcutText } from '../commands/command';
+import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
 import { SEPARATOR } from '../commands/command';
 import { COMMAND_TABS, COMMANDS, commandById } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
@@ -175,6 +175,13 @@ describe('the commands', () => {
     expect(shortcutText({ key: 'delete', ctrl: true, shift: true }, t)).toBe(
       `${translate('de', 'key.ctrl')}+${translate('de', 'key.shift')}+${translate('de', 'key.delete')}`,
     );
+  });
+
+  it('name shortcuts for aria-keyshortcuts with the modifiers before the key', () => {
+    expect(ariaKeyShortcuts({ key: 's', ctrl: false, shift: false })).toBe('S');
+    expect(ariaKeyShortcuts({ key: 'z', ctrl: true, shift: false })).toBe('Control+Z');
+    expect(ariaKeyShortcuts({ key: 'f11', ctrl: false, shift: true })).toBe('Shift+F11');
+    expect(ariaKeyShortcuts({ key: 'delete', ctrl: true, shift: true })).toBe('Control+Shift+Delete');
   });
 });
 

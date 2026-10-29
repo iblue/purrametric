@@ -1,6 +1,6 @@
 // The context menu: commands at the pointer in groups, disabled where they do not apply. A click outside closes it.
-import { shortcutText } from '../commands/command';
-import { SEPARATOR } from '../commands/command';
+// An item is named by its label alone; its shortcut stands beside the label and in `aria-keyshortcuts`.
+import { ariaKeyShortcuts, SEPARATOR, shortcutText } from '../commands/command';
 import { commandById } from '../commands/registry';
 import { useUiContext } from '../context';
 import { Icon } from '../icons';
@@ -35,6 +35,7 @@ export function ContextMenu() {
               key={id}
               role="menuitem"
               aria-disabled={!enabled}
+              aria-keyshortcuts={command.shortcut ? ariaKeyShortcuts(command.shortcut) : undefined}
               className={`ctx-item${enabled ? '' : ' disabled'}`}
               onClick={() => {
                 if (enabled) {
@@ -47,7 +48,11 @@ export function ContextMenu() {
                 <Icon name={command.icon} />
               </span>
               {context.t(command.label)}
-              {command.shortcut && <span className="ctx-short">{shortcutText(command.shortcut, context.t)}</span>}
+              {command.shortcut && (
+                <span className="ctx-short" aria-hidden="true">
+                  {shortcutText(command.shortcut, context.t)}
+                </span>
+              )}
             </div>
           );
         })}

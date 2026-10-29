@@ -22,7 +22,7 @@ import {
   saveBreakpoints,
   savedBreakpoints,
   servedSource,
-} from './debug-bridge';
+} from './debug-bridge.ts';
 
 /** Records what the bridge sends. */
 class Recorder implements BridgeOutputs {

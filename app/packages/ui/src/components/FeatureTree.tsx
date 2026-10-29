@@ -239,7 +239,8 @@ export function FeatureTree() {
                 if (modeKind === 'model') {
                   app.actions.select([feature.name]);
                   // A plane feature is also its plane: its menu offers what a plane's does before the feature commands.
-                  const target = feature.spec.type === 'plane' ? ({ kind: 'plane', name: feature.name } as const) : null;
+                  const target =
+                    feature.spec.type === 'plane' ? ({ kind: 'plane', name: feature.name } as const) : null;
                   const placed = target === null ? [] : placementCommands(app.store.getState(), target);
                   const commands =
                     target === null ? FEATURE_MENU : [...placed, SEPARATOR, ...PLANE_MENU, SEPARATOR, ...FEATURE_MENU];

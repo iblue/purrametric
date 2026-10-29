@@ -40,7 +40,7 @@ import {
 import type { DebugProtocol } from '@purrametric/kernel-client';
 import type { Plugin, ViteDevServer } from 'vite';
 
-import { fileInside, serveFile } from './http';
+import { fileInside, serveFile } from './http.ts';
 
 /** The extension of the files the bridge serves: the kernel's Rust sources, nothing else of the machine. */
 const SOURCE_EXTENSION = '.rs';

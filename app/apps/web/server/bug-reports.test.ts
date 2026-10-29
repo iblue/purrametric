@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { bugReportRequest, reportName, writeReport } from './bug-reports';
+import { bugReportRequest, reportName, writeReport } from './bug-reports.ts';
 
 describe('bug reports', () => {
   it('names a report by the local time it was made', () => {

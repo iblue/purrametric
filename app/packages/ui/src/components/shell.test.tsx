@@ -81,9 +81,9 @@ function offsetDistances(ops: readonly { readonly ops: readonly unknown[] }[]): 
   );
 }
 
-/** The item of the open context menu with a label, followed by its shortcut if it has one. */
+/** The item of the open context menu with a label. */
 function menuItem(key: MessageKey): HTMLElement {
-  return screen.getByRole('menuitem', { name: (name) => name.startsWith(t(key)) });
+  return screen.getByRole('menuitem', { name: t(key) });
 }
 
 describe('Shell', () => {
@@ -262,7 +262,7 @@ describe('Shell', () => {
     expect(mode.kind === 'editFeature' && mode.draft.target).toBe(17);
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'plane',
-      definition: { type: 'offset', base: { type: 'base', plane: 'Top' }, distance: 12 },
+      definition: { type: 'offset', base: { type: 'base', plane: 'Top' }, distance: 12, reverse: false },
       flip: true,
     });
   });
@@ -383,6 +383,31 @@ describe('Viewport', () => {
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole('button', { name: t('command.displayShadedWithEdgesAndTriangles') }));
     await waitFor(() => expect(viewer.displayStyle).toBe('shadedWithEdgesAndTriangles'));
+  });
+
+  it('lists the standard views below their HUD button with their labels, until a press outside or Escape', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    const menu = screen.getByRole('button', { name: t('view.orientation') });
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    const front = screen.getByRole('button', { name: t('view.front') });
+    expect(front.textContent).toBe(t('view.front'));
+    expect(front.parentElement?.classList).toContain('hud-menu');
+    // A press on the model closes the list without selecting what lies under the pointer.
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    fireEvent.pointerDown(overlayOf(container), { button: 0, clientX: 300, clientY: 300 });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: t('view.front') })).toBeNull();
+    expect(app.store.getState().selection).toEqual([]);
+    fireEvent.click(menu);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('button', { name: t('view.front') }));
+    expect(viewer.calls).toContain('showStandardView front');
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('selects what the viewer picks under a click', async () => {
@@ -678,7 +703,12 @@ describe('Viewport', () => {
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'plane',
-      definition: { type: 'offset', base: { type: 'on', reference: 13 }, distance: DEFAULT_PLANE_DISTANCE },
+      definition: {
+        type: 'offset',
+        base: { type: 'on', reference: 13 },
+        distance: DEFAULT_PLANE_DISTANCE,
+        reverse: false,
+      },
       flip: false,
     });
     expect(await screen.findByText(t('plane.distance'))).toBeDefined();
@@ -712,7 +742,7 @@ describe('Viewport', () => {
     viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
     rightClick(overlayOf(container));
     expect(app.store.getState().selection).toEqual([16]);
-    expect(screen.queryByRole('menuitem', { name: (name) => name.startsWith(t('command.sketch')) })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: t('command.sketch') })).toBeNull();
     fireEvent.click(menuItem('command.fillet'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
@@ -781,7 +811,7 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     viewer.hit = { kind: 'face', name: 15, point: [0, 0, 0] };
     rightClick(overlayOf(container));
-    expect(screen.queryByRole('menuitem', { name: (name) => name.startsWith(t('command.sketch')) })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: t('command.sketch') })).toBeNull();
     expect(menuItem('command.fit')).toBeDefined();
   });
 

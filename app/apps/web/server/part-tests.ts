@@ -31,7 +31,7 @@ import {
   serveFile,
   STATUS_FAILED,
   STATUS_REFUSED,
-} from './http';
+} from './http.ts';
 
 /** The extension of the part file of a test, as the runner names it. */
 const PART_EXTENSION = '.part.json';

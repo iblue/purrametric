@@ -332,11 +332,40 @@ interface HudMenuProps {
   readonly commands: readonly string[];
 }
 
-/** A button of the HUD that opens its commands beside it; choosing one closes them. */
+/**
+ * A button of the HUD that opens its commands as a list below it, each with its icon and its label. Choosing one
+ * closes the list, as does a press outside of it or Escape; a press outside only closes it and does nothing else.
+ */
 function HudMenu({ context, label, icon, commands }: HudMenuProps) {
   const [open, setOpen] = useState(false);
+  const group = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const pressed = (event: PointerEvent) => {
+      if (event.target instanceof Node && !group.current?.contains(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const keyed = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    // In the capture phase, so that the press closes the menu before anything under the pointer sees it.
+    window.addEventListener('pointerdown', pressed, true);
+    window.addEventListener('keydown', keyed, true);
+    return () => {
+      window.removeEventListener('pointerdown', pressed, true);
+      window.removeEventListener('keydown', keyed, true);
+    };
+  }, [open]);
   return (
-    <>
+    <div className="hud-group" ref={group}>
       <button
         className={`hud-btn${open ? ' active' : ''}`}
         title={context.t(label)}
@@ -347,13 +376,14 @@ function HudMenu({ context, label, icon, commands }: HudMenuProps) {
       >
         <Icon name={icon} />
       </button>
-      {open &&
-        commands.map((id) => (
-          <span key={id} onClick={() => setOpen(false)}>
-            <CommandButton id={id} context={context} look="hud" />
-          </span>
-        ))}
-    </>
+      {open && (
+        <div className="hud-menu" onClick={() => setOpen(false)}>
+          {commands.map((id) => (
+            <CommandButton key={id} id={id} context={context} look="menu" />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -1,11 +1,11 @@
 // A command as a button: its icon, label and tooltip with the shortcut, disabled when the command is, pressed when
-// it is active.
+// it is active. The bars show the icon alone; the command toolbar and the menus show the label beside it.
 import { type CommandContext, shortcutText } from '../commands/command';
 import { commandById } from '../commands/registry';
 import { Icon } from '../icons';
 
-/** The looks of command buttons in the different bars. */
-export type CommandButtonStyle = 'manager' | 'title' | 'hud';
+/** The looks of command buttons: in the command toolbar, the title bar, the HUD of the view, and in a menu of the HUD. */
+export type CommandButtonStyle = 'manager' | 'title' | 'hud' | 'menu';
 
 /** Properties of a command button. */
 export interface CommandButtonProps {
@@ -14,7 +14,13 @@ export interface CommandButtonProps {
   readonly look: CommandButtonStyle;
 }
 
-const CLASS: Readonly<Record<CommandButtonStyle, string>> = { manager: 'cm-btn', title: 'tb-btn', hud: 'hud-btn' };
+/** The class of each look, and whether it shows the label beside the icon. */
+const LOOKS: Readonly<Record<CommandButtonStyle, { readonly className: string; readonly labelled: boolean }>> = {
+  manager: { className: 'cm-btn', labelled: true },
+  title: { className: 'tb-btn', labelled: false },
+  hud: { className: 'hud-btn', labelled: false },
+  menu: { className: 'hud-item', labelled: true },
+};
 
 /** The button of a command. */
 export function CommandButton({ id, context, look }: CommandButtonProps) {
@@ -27,7 +33,7 @@ export function CommandButton({ id, context, look }: CommandButtonProps) {
     : t('command.tooltip', { label, tip });
   return (
     <button
-      className={`${CLASS[look]}${command.active(context) ? ' active' : ''}`}
+      className={`${LOOKS[look].className}${command.active(context) ? ' active' : ''}`}
       data-command={id}
       disabled={!command.enabled(context)}
       title={title}
@@ -36,7 +42,7 @@ export function CommandButton({ id, context, look }: CommandButtonProps) {
       onClick={() => command.run(context)}
     >
       <Icon name={command.icon} />
-      {look === 'manager' && <span>{label}</span>}
+      {LOOKS[look].labelled && <span>{label}</span>}
     </button>
   );
 }

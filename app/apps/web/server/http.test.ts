@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { fileInside, jsonBody, type Reply, serveFile, STATUS_FAILED, STATUS_NOT_FOUND } from './http';
+import { fileInside, jsonBody, type Reply, serveFile, STATUS_FAILED, STATUS_NOT_FOUND } from './http.ts';
 
 /** A request with a URL and a body in chunks. */
 function request(url: string, ...chunks: string[]) {

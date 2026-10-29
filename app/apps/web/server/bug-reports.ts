@@ -19,7 +19,7 @@ import { join, relative } from 'node:path';
 import { BUG_REPORT_PATH, type BugReportRequest, type ReportedObject } from '@purrametric/kernel-client/debug-server';
 import type { Plugin, ViteDevServer } from 'vite';
 
-import { answerError, errorMessage, isObject, jsonBody, STATUS_FAILED, STATUS_REFUSED } from './http';
+import { answerError, errorMessage, isObject, jsonBody, STATUS_FAILED, STATUS_REFUSED } from './http.ts';
 
 /**
  * The directory the native kernel's debug server writes its reproduction files to unless told otherwise: its default,
