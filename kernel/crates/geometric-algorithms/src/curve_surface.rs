@@ -1085,13 +1085,11 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
-    use pm_geometry::{
-        BlendSection, BlendStart, BlendSupport, BlendSurface, Cone, Ellipse, Law, NormalSide, PCurveEval, Sample,
-        Sphere, Torus,
-    };
+    use pm_geometry::{Cone, Ellipse, PCurveEval, Sphere, Torus};
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
+    use crate::surface_test_support::growing_blend;
 
     const TOL: f64 = LINEAR_RESOLUTION;
 
@@ -1817,27 +1815,6 @@ mod tests {
         assert!((x.points[0].t - 238.0787).abs() < 1e-3, "{x:?}");
         assert!((x.points[1].t - length).abs() < TOL);
         assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
-    }
-
-    /// A blend surface between a front and a top plane along the edge x in [0, 10] at height 10, its radius growing
-    /// from 1 to 3: procedural, it does not fold.
-    fn growing_blend() -> Surface {
-        let plane = |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(frame(origin, normal)));
-        let (top, front) = (plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z), plane(Vec3::ZERO, -Vec3::Y));
-        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-        let at = |s: &Surface| s.uv_of(edge.eval(0.0), Vec2::ZERO).expect("an analytic support");
-        let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
-        let blend = BlendSurface::new(
-            BlendSupport::Surface(front.clone(), NormalSide::Negative),
-            BlendSupport::Surface(top.clone(), NormalSide::Negative),
-            Arc::new(BlendSection::Circular(law)),
-            edge.clone(),
-            0.0,
-            10.0,
-            BlendStart::Edge([at(&front), at(&top)]),
-        )
-        .expect("a growing radius fits");
-        Surface::Blend(Arc::new(blend))
     }
 
     #[test]

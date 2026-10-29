@@ -6,12 +6,16 @@
 //! is convex). So if that point lies in the range it is the answer; otherwise the answer lies on the rim of the range,
 //! and every side of the rim is a line or a circle, where the same holds once more. The general way samples and
 //! refines; the closed form is an optimization tested against it.
+//!
+//! A blend surface is a circle in v at every u: its projection is closed in v and searched in u only
+//! ([`BlendProjection`]), a special case of the general way tested against it.
 
 use std::cell::{Cell, OnceCell};
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    AnalyticSurface, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, representative_in,
+    AnalyticSurface, BlendSurface, CurveEval, ExtrusionSurface, ParameterAxis, SectionCircle, Surface, SurfaceEval,
+    clamp_periodic, representative_in,
 };
 use pm_numerics::{Box2, Box3, BoxTree, Newton, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
@@ -32,7 +36,8 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Cone(s) => project_analytic(s, point, uv),
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
-        Surface::Nurbs(_) | Surface::Blend(_) => project_general(surface, point, uv),
+        Surface::Nurbs(_) => project_general(surface, point, uv),
+        Surface::Blend(b) => BlendProjection::new(surface, b, uv).project(surface, point, uv),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
 }
@@ -250,13 +255,7 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
 struct General {
     starts: [Vec<f64>; 2],
     spans: [usize; 2],
-    boxes: Vec<Box3>,
-    /// The boxes of the areas with a finite, non-empty box, in the order of their areas.
-    tree: BoxTree,
-    /// Per box of `tree` its area.
-    tree_areas: Vec<usize>,
-    /// The other areas, ascending.
-    loose: Vec<usize>,
+    areas: NearestAreas,
     /// Per span area (u outer, v inner) the points at the start values it owns (see [`General::owned`]), u outer,
     /// each NaN until evaluated; the area unallocated until touched.
     points: Vec<OnceCell<Box<[Cell<Vec3>]>>>,
@@ -283,30 +282,17 @@ impl General {
             spans[0] * spans[1],
             "a surface has a box per span area of its spans"
         );
-        let (tree_areas, loose): (Vec<usize>, Vec<usize>) =
-            (0..boxes.len()).partition(|&k| !boxes[k].is_empty() && boxes[k].is_finite());
         General {
             starts: [distance_samples(&us), distance_samples(&vs)],
             spans,
             points: (0..boxes.len()).map(|_| OnceCell::new()).collect(),
-            tree: BoxTree::new(tree_areas.iter().map(|&k| boxes[k]).collect()),
-            tree_areas,
-            loose,
-            boxes,
+            areas: NearestAreas::new(boxes),
         }
     }
 
-    /// The indices of the start values in direction `axis` that span `k` owns: [`DISTANCE_SAMPLES`] from its start,
-    /// the last span also its end.
+    /// The indices of the start values in direction `axis` that span `k` owns ([`owned_starts`]).
     fn owned(&self, axis: usize, k: usize) -> std::ops::Range<usize> {
-        let count = self.starts[axis].len();
-        let lo = k * DISTANCE_SAMPLES;
-        let hi = if k + 1 == self.spans[axis] {
-            count
-        } else {
-            lo + DISTANCE_SAMPLES
-        };
-        lo..hi.min(count)
+        owned_starts(self.starts[axis].len(), self.spans[axis], k)
     }
 
     /// The point of `s` at the start values (i, j), evaluated on first use.
@@ -349,30 +335,7 @@ impl General {
         };
         // The span areas by the distance of their boxes, nearest first, on equal distances by index.
         let spans_v = self.spans[1];
-        let reach = |k: usize| {
-            let bounds = &self.boxes[k];
-            if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
-        };
-        let mut loose: Vec<(f64, usize)> = self.loose.iter().map(|&k| (reach(k), k)).collect();
-        loose.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        let mut loose = loose.into_iter().peekable();
-        let mut near = self
-            .tree
-            .nearest_first(p)
-            .map(|i| {
-                let k = self.tree_areas[i];
-                (reach(k), k)
-            })
-            .peekable();
-        let areas = std::iter::from_fn(|| {
-            let take_loose = match (loose.peek(), near.peek()) {
-                (Some(x), Some(y)) => x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).is_lt(),
-                (Some(_), None) => true,
-                (None, _) => false,
-            };
-            let (r, k) = if take_loose { loose.next() } else { near.next() }?;
-            Some((r, k / spans_v, k % spans_v))
-        });
+        let areas = self.areas.nearest_first(p).map(|(r, k)| (r, k / spans_v, k % spans_v));
         let mut best = None;
         let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
         for (reach, a, b) in areas {
@@ -399,7 +362,6 @@ impl General {
                     if !own_fixed.contains(&index) {
                         continue;
                     }
-                    let point = |x: f64| Vec2::new(side, side).with_component(axis, x);
                     for k in own_axis.clone() {
                         let (i, j, steps) = match line {
                             ParameterAxis::V => (index, k, [(0, -1), (0, 1)]),
@@ -408,19 +370,8 @@ impl General {
                         if !lowest(i, j, &steps) {
                             continue;
                         }
-                        let start = starts[axis][k];
-                        let q = point(start);
-                        let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(line).at(1).length();
-                        let along = |x: &[f64; 1]| {
-                            let q = point(x[0]);
-                            let (slope, curvature) =
-                                s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
-                            ([slope], [[curvature]])
-                        };
-                        if target > 0.0
-                            && let Ok([w]) = Newton::solve(along, [start], [lo], [hi], target)
-                        {
-                            consider(point(w));
+                        if let Some(q) = side_foot(s, p, line, side, starts[axis][k], (lo, hi)) {
+                            consider(q);
                         }
                     }
                 }
@@ -439,17 +390,278 @@ impl General {
     }
 }
 
+/// The indices of the start values of a direction with `count` of them over `spans` spans that span `k` owns:
+/// [`DISTANCE_SAMPLES`] from its start, the last span also its end.
+fn owned_starts(count: usize, spans: usize, k: usize) -> std::ops::Range<usize> {
+    let lo = k * DISTANCE_SAMPLES;
+    let hi = if k + 1 == spans { count } else { lo + DISTANCE_SAMPLES };
+    lo..hi.min(count)
+}
+
+/// The foot of `p` on a side of the rim of a range, the parameter line `line` at `side` (the u line at v = `side`
+/// for [`ParameterAxis::U`]), by Newton in one unknown from `start`, bounded by [lo, hi] (`bounds`); empty where it
+/// does not converge or the line does not move.
+///
+/// # Cost
+/// A Newton solve in one unknown, no allocation.
+fn side_foot(s: &Surface, p: Vec3, line: ParameterAxis, side: f64, start: f64, bounds: (f64, f64)) -> Option<Vec2> {
+    let axis = line.index();
+    let point = |x: f64| Vec2::new(side, side).with_component(axis, x);
+    let q = point(start);
+    let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(line).at(1).length();
+    let along = |x: &[f64; 1]| {
+        let q = point(x[0]);
+        let (slope, curvature) = s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
+        ([slope], [[curvature]])
+    };
+    if target <= 0.0 {
+        return None;
+    }
+    let [w] = Newton::solve(along, [start], [bounds.0], [bounds.1], target).ok()?;
+    Some(point(w))
+}
+
+/// The span areas of a range by the boxes of the surface over them, to visit them nearest to a point first (see the
+/// decisions of [`General`]).
+///
+/// Invariant: `tree` holds the finite, non-empty boxes of `boxes`, `tree_areas` the area of each, `loose` the other
+/// areas ascending. Established by [`NearestAreas::new`].
+struct NearestAreas {
+    boxes: Vec<Box3>,
+    tree: BoxTree,
+    tree_areas: Vec<usize>,
+    loose: Vec<usize>,
+}
+
+impl NearestAreas {
+    /// The areas of the boxes `boxes`, one per area.
+    ///
+    /// # Cost
+    /// The tree of the boxes, O(n log n); three allocations.
+    fn new(boxes: Vec<Box3>) -> NearestAreas {
+        let (tree_areas, loose): (Vec<usize>, Vec<usize>) =
+            (0..boxes.len()).partition(|&k| !boxes[k].is_empty() && boxes[k].is_finite());
+        NearestAreas {
+            tree: BoxTree::new(tree_areas.iter().map(|&k| boxes[k]).collect()),
+            tree_areas,
+            loose,
+            boxes,
+        }
+    }
+
+    /// The areas as (distance of their box from `p`, area), nearest first, on equal distances by index; an empty box
+    /// at distance 0. The areas the tree cannot hold are merged in at the place a sort gives them.
+    ///
+    /// # Cost
+    /// That of [`BoxTree::nearest_first`] for the areas taken, and a sort of the loose areas.
+    fn nearest_first(&self, p: Vec3) -> impl Iterator<Item = (f64, usize)> + '_ {
+        let reach = move |k: usize| {
+            let bounds = &self.boxes[k];
+            if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
+        };
+        let mut loose: Vec<(f64, usize)> = self.loose.iter().map(|&k| (reach(k), k)).collect();
+        loose.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut loose = loose.into_iter().peekable();
+        let mut near = self
+            .tree
+            .nearest_first(p)
+            .map(move |i| {
+                let k = self.tree_areas[i];
+                (reach(k), k)
+            })
+            .peekable();
+        std::iter::from_fn(move || {
+            let take_loose = match (loose.peek(), near.peek()) {
+                (Some(x), Some(y)) => x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).is_lt(),
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if take_loose { loose.next() } else { near.next() }
+        })
+    }
+}
+
+/// The projection onto a blend surface over a range, closed in v: the line of constant u is a circle
+/// ([`SectionCircle`]), whose point nearest to p over the range of v is the nearest place of the circle or, outside the
+/// range, the end of it nearer in angle. What is left is the distance g(u) from the circle at u, sampled at
+/// [`DISTANCE_SAMPLES`] start values per span of the fit in u (the ends included), a special case of the general way
+/// ([`General`]) with the grid in v replaced by the closed form. From every inner sample that is a local minimum of g
+/// (not larger than its inner neighbours, as the general way compares inner values), Newton refines: in two unknowns
+/// on the gradient of ½·|S − p|², bounded by the range, from the place on the circle; where that place is an end of
+/// the range of v, in one unknown along the side of the rim there ([`side_foot`]). A sample at an end of the range in u
+/// is exact on its circle, the side of the rim there. The samples are candidates, a start from which Newton does not
+/// converge contributes only itself, the smallest distance wins, on equal distances the smallest (u, v); the distance
+/// returned is measured on the surface at the winner.
+///
+/// The spans of u are visited by the distance of the box of the surface over them from the point, nearest first, and
+/// one farther than the best candidate so far is left out, as the general way leaves out its areas.
+///
+/// Decision: closed in v instead of the general way. The general way samples [`DISTANCE_SAMPLES`]² start values on
+/// each quarter of the turn of a span and starts Newton in two unknowns from the minima of the grid; on the rounds of
+/// revolved parts the projections onto the blend surface (the probes of the intersection of a curve with it) were
+/// two thirds of the time of the fillet. Closed in v the samples are a circle each, [`DISTANCE_SAMPLES`] per span, and
+/// Newton starts on the circle, the foot in v already found. The circles at the samples do not depend on the point and
+/// are kept for every later projection, per span allocated when the span is first touched, as the general way keeps
+/// its points.
+///
+/// Rejected: Newton in u alone on g. Off the closed form by the accuracy of the fit (whose X and Y are perpendicular
+/// and equally long only within it), it would need the same refinement on the surface at the end, and its derivative
+/// jumps where the place on the circle reaches an end of the range of v.
+///
+/// Invariant: `circles` holds a cell per span of u, each with a cell per start value the span owns
+/// ([`owned_starts`]); `areas` has a box per span of u, the union of the boxes of its areas over the range of v.
+/// Established by [`BlendProjection::new`].
+struct BlendProjection<'s> {
+    blend: &'s BlendSurface,
+    starts: Vec<f64>,
+    spans: usize,
+    areas: NearestAreas,
+    circles: Vec<OnceCell<Box<[OnceCell<SectionCircle>]>>>,
+}
+
+/// A sample of the projection onto a blend surface: its place v on the circle within the range of v, whether that is
+/// the nearest place of the circle (and not an end of the range nearer to it), and its distance from the point.
+#[derive(Clone, Copy)]
+struct CircleSample {
+    v: f64,
+    free: bool,
+    distance: f64,
+}
+
+impl<'s> BlendProjection<'s> {
+    /// The blend surface `blend` (which `surface` is) over `uv`, prepared for [`BlendProjection::project`].
+    ///
+    /// # Preconditions
+    /// `uv` is finite.
+    ///
+    /// # Cost
+    /// The spans, the boxes of the span areas ([`SurfaceEval::span_boxes`]) and the tree of a box per span of u; a
+    /// few allocations.
+    fn new(surface: &Surface, blend: &'s BlendSurface, uv: Box2) -> BlendProjection<'s> {
+        assert!(
+            uv.is_finite(),
+            "the projection onto a blend surface needs a finite range, got {uv:?}"
+        );
+        let (us, vs) = surface.spans(uv);
+        let (spans, spans_v) = ((us.len() - 1).max(1), (vs.len() - 1).max(1));
+        let boxes = surface.span_boxes(uv);
+        assert_eq!(
+            boxes.len(),
+            spans * spans_v,
+            "a surface has a box per span area of its spans"
+        );
+        let boxes = boxes
+            .chunks(spans_v)
+            .map(|row| row.iter().fold(Box3::empty(), |b, r| b.union(r)))
+            .collect();
+        let starts = distance_samples(&us);
+        let circles = (0..spans).map(|_| OnceCell::new()).collect();
+        BlendProjection {
+            blend,
+            starts,
+            spans,
+            areas: NearestAreas::new(boxes),
+            circles,
+        }
+    }
+
+    /// The circle at start value i, evaluated on first use.
+    fn circle(&self, i: usize) -> SectionCircle {
+        let k = (i / DISTANCE_SAMPLES).min(self.spans - 1);
+        let owned = owned_starts(self.starts.len(), self.spans, k);
+        let span = self.circles[k].get_or_init(|| (0..owned.len()).map(|_| OnceCell::new()).collect());
+        *span[i - owned.start].get_or_init(|| self.blend.circle(self.starts[i]))
+    }
+
+    /// The sample of `p` at start value i over the range [v0, v1] of v.
+    fn sample(&self, i: usize, p: Vec3, (v0, v1): (f64, f64)) -> CircleSample {
+        let circle = self.circle(i);
+        let nearest = circle.nearest_place(p);
+        let free = representative_in(nearest, v0, v1, Some(TAU));
+        let v = free.unwrap_or_else(|| clamp_periodic(nearest, v0, v1, Some(TAU)));
+        CircleSample {
+            v,
+            free: free.is_some(),
+            distance: p.dist(circle.at(v)),
+        }
+    }
+
+    /// The projection of `p` onto the blend surface `s` over `uv`, for which this was prepared: see the type.
+    ///
+    /// # Cost
+    /// Per span of u whose box comes within the best distance (usually a few): [`DISTANCE_SAMPLES`] samples and two
+    /// beside them (an arc tangent and a sine and cosine each), and a Newton solve per local minimum; the circles of a
+    /// span evaluated once for all projections. No allocation but the circles of a span touched first and the order
+    /// of the spans.
+    fn project(&self, s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
+        let n = self.starts.len();
+        let range_v = (uv.min.y, uv.max.y);
+        let rim = |i: usize| i == 0 || i + 1 == n;
+        let mut best = None;
+        for (reach, k) in self.areas.nearest_first(p) {
+            if best.is_some_and(|(_, d): (Vec2, f64)| reach > d) {
+                break;
+            }
+            let owned = owned_starts(n, self.spans, k);
+            // The samples the span owns and their neighbours on both sides, which decide its local minima.
+            let first = owned.start.saturating_sub(1);
+            let last = (owned.end + 1).min(n);
+            let mut samples = [CircleSample {
+                v: 0.0,
+                free: false,
+                distance: 0.0,
+            }; DISTANCE_SAMPLES + 3];
+            for i in first..last {
+                samples[i - first] = self.sample(i, p, range_v);
+            }
+            let at = |i: usize| samples[i - first];
+            for i in owned.clone() {
+                better(&mut best, Vec2::new(self.starts[i], at(i).v), at(i).distance);
+            }
+            for i in owned {
+                let neighbours = [i.checked_sub(1), (i + 1 < n).then_some(i + 1)];
+                let lowest = neighbours
+                    .into_iter()
+                    .flatten()
+                    .all(|j| rim(j) || at(i).distance <= at(j).distance);
+                if rim(i) || !lowest {
+                    continue;
+                }
+                let start = Vec2::new(self.starts[i], at(i).v);
+                let foot = if at(i).free {
+                    s.foot(p, start, uv, PROJECTION_TARGET).ok()
+                } else {
+                    side_foot(s, p, ParameterAxis::U, start.y, start.x, (uv.min.x, uv.max.x))
+                };
+                if let Some(q) = foot {
+                    better(&mut best, q, p.dist(s.eval(q.x, q.y)));
+                }
+            }
+        }
+        let (at, _) = best.expect("a range has a span of u with its samples");
+        (at, p.dist(s.eval(at.x, at.y)))
+    }
+}
+
 /// A surface over a range prepared for many projections, as [`crate::curve_distance::Onto`] prepares a curve: for the
 /// general projection its start values and the boxes of its span areas, computed once, so that the many projections
 /// onto the same range (the probes of the intersection of a curve with the surface) do not compute them again; the
 /// other types need nothing.
 ///
 /// # Cost
-/// For a NURBS or a blend surface that of preparing the general projection; nothing otherwise.
+/// For a NURBS surface that of preparing the general projection, for a blend surface that of its projection
+/// ([`BlendProjection::new`]); nothing otherwise.
 pub(crate) struct OntoSurface<'s> {
     surface: &'s Surface,
     uv: Box2,
-    general: Option<General>,
+    prepared: Prepared<'s>,
+}
+
+/// What [`OntoSurface`] prepared: the general projection, that onto a blend surface, or nothing.
+enum Prepared<'s> {
+    General(General),
+    Blend(BlendProjection<'s>),
+    Nothing,
 }
 
 impl<'s> OntoSurface<'s> {
@@ -459,26 +671,31 @@ impl<'s> OntoSurface<'s> {
     /// Those of [`project`]; `uv` is finite for a NURBS or a blend surface.
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
-        let general = match surface {
-            Surface::Nurbs(_) | Surface::Blend(_) => Some(General::new(surface, uv)),
+        let prepared = match surface {
+            Surface::Nurbs(_) => Prepared::General(General::new(surface, uv)),
+            Surface::Blend(b) => Prepared::Blend(BlendProjection::new(surface, b, uv)),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
-            | Surface::Extrusion(_) => None,
+            | Surface::Extrusion(_) => Prepared::Nothing,
         };
-        OntoSurface { surface, uv, general }
+        OntoSurface { surface, uv, prepared }
     }
 
     /// The projection of `point`, as [`project`] gives it.
     pub(crate) fn project(&self, point: Vec3) -> (Vec2, f64) {
-        match &self.general {
-            Some(general) => {
+        match &self.prepared {
+            Prepared::General(general) => {
                 Trace::count(Counter::Projections, 1);
                 general.project(self.surface, point, self.uv)
             }
-            None => project(self.surface, point, self.uv),
+            Prepared::Blend(blend) => {
+                Trace::count(Counter::Projections, 1);
+                blend.project(self.surface, point, self.uv)
+            }
+            Prepared::Nothing => project(self.surface, point, self.uv),
         }
     }
 }
@@ -490,6 +707,7 @@ mod tests {
     use pm_geometry::{Cone, Curve, Cylinder, Ellipse, Frame, Plane, Sphere, Torus};
 
     use super::*;
+    use crate::surface_test_support::{growing_blend, rim_blend};
 
     fn frame() -> Frame {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
@@ -643,6 +861,65 @@ mod tests {
             }
         }
         points
+    }
+
+    /// The points of the tests of a blend surface: around and on its band at u, near its supports and far off.
+    fn points_near_a_blend(blend: &Surface, us: &[f64]) -> Vec<Vec3> {
+        let mut points = Vec::new();
+        for &u in us {
+            for v in [-2.8, -1.0, 0.0, 0.6, 2.0] {
+                let on = blend.eval(u, v);
+                let n = blend.normal(u, v);
+                for offset in [0.0, 0.3, -0.7, 2.5, -6.0] {
+                    points.push(on + n * offset + Vec3::new(0.4, -0.2, 0.1) * offset.abs());
+                }
+            }
+        }
+        points.push(Vec3::new(40.0, -30.0, 25.0));
+        points
+    }
+
+    #[test]
+    fn a_blend_surface_closed_in_v_projects_as_the_general_way() {
+        // Closed in v and searched in u against the grid in u and v of the general way: the same distance, the foot in
+        // the range; prepared once, the same bits. The ranges: the band, beyond the edge into the continuation, a part
+        // of the turn (the foot often at its rim), a little patch, and more than a turn in v.
+        let cases = [
+            (
+                growing_blend(),
+                vec![
+                    b(0.0, 10.0, -PI, PI),
+                    b(-3.0, 13.0, -PI, PI),
+                    b(2.0, 6.0, -0.5, 0.8),
+                    b(4.0, 4.5, 0.0, 0.3),
+                ],
+                vec![-2.0, 0.0, 3.3, 7.9, 10.0, 12.5],
+            ),
+            (
+                rim_blend(),
+                vec![b(0.5, 2.0, -PI, PI), b(0.0, 2.6, -4.0, 4.0), b(0.9, 1.4, -1.5, -0.2)],
+                vec![0.2, 0.5, 1.1, 2.0, 2.4],
+            ),
+        ];
+        for (blend, regions, us) in cases {
+            for region in regions {
+                let onto = OntoSurface::new(&blend, region);
+                for p in points_near_a_blend(&blend, &us) {
+                    let (uv, d) = project(&blend, p, region);
+                    let (uvg, dg) = project_general(&blend, p, region);
+                    assert!(region.contains(uv), "{uv:?} lies outside {region:?}");
+                    assert!(
+                        (p.dist(blend.eval(uv.x, uv.y)) - d).abs() < 1e-12,
+                        "the distance at the foot"
+                    );
+                    assert!(
+                        (d - dg).abs() < 1e-7,
+                        "{p:?} over {region:?}: {d} at {uv:?} against {dg} at {uvg:?}"
+                    );
+                    assert_eq!(onto.project(p), (uv, d), "prepared once, the same at {p:?}");
+                }
+            }
+        }
     }
 
     #[test]

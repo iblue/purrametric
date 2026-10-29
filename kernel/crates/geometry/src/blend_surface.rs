@@ -36,7 +36,7 @@ use std::sync::Arc;
 use pm_cache::ChainCache;
 use pm_numerics::{
     BitHash, Box2, Box3, InnerProductSpace, Newton, SolveError, Transform, Vec2, Vec3, VectorSpace, atan2, cos,
-    cos_sin_derivative, parameter_resolution_at, same_parameter, sin, solve_small, sqrt, total_order_key,
+    cos_sin_derivative, parameter_resolution_at, same_parameter, sin, sin_cos, solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -88,6 +88,48 @@ pub struct CrossSection {
     pub contacts: [ContactPoint; 2],
     /// The derivative of each contact point by u: whether a contact curve runs backwards.
     pub contact_rates: [Vec3; 2],
+}
+
+/// The fitted cross section of a blend surface at one u in the world, the line u = const of the surface: S(u, v) =
+/// centre + cos v · x + sin v · y.
+///
+/// Invariant: `x` and `y` are perpendicular and of the same length within the accuracy of the fit, as the exact cross
+/// section has them ([`CrossSection`]). Established by [`BlendSurface::circle`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionCircle {
+    /// The centre M of the circle.
+    pub centre: Vec3,
+    /// The radius vector X at v = 0.
+    pub x: Vec3,
+    /// The radius vector Y at v = π/2.
+    pub y: Vec3,
+}
+
+impl SectionCircle {
+    /// The point at the place v: centre + cos v · x + sin v · y.
+    ///
+    /// # Cost
+    /// O(1): a sine and a cosine.
+    pub fn at(&self, v: f64) -> Vec3 {
+        let (s, c) = sin_cos(v);
+        self.centre + self.x * c + self.y * s
+    }
+
+    /// The place v in (−π, π] of the point of the circle nearest to `p`: atan2((p − M) · Y, (p − M) · X). The distance
+    /// from p falls monotonically towards it along the circle in both directions (|p − S(v)|² = |p − M|² + ρ² −
+    /// 2·ρ·d·cos(v − v*), with d the distance of p from the axis in the plane of the circle), so it is also the
+    /// nearest place of every arc that holds it, and the end of an arc nearer in angle is its nearest point otherwise.
+    /// 0 for a point on the axis, from which every place lies equally far.
+    ///
+    /// Exact for a circle; on the fit, whose `x` and `y` are perpendicular and equally long only within its accuracy,
+    /// the nearest point lies off by the relative error of the fit times the radius at most.
+    ///
+    /// # Cost
+    /// O(1): an arc tangent.
+    pub fn nearest_place(&self, p: Vec3) -> f64 {
+        let d = p - self.centre;
+        atan2(d.dot(self.y), d.dot(self.x))
+    }
 }
 
 /// A point of the fit of a blend surface: the curves of its cross section and the parameters of its contact points
@@ -1030,6 +1072,21 @@ impl BlendSurface {
             reduced.clamp(chunk.lo, chunk.hi)
         };
         chunk.spline.derivatives_at(u, order)
+    }
+
+    /// The fitted cross section at u as a circle in the world, the line u = const of the surface: [`SurfaceEval::eval`]
+    /// at (u, v) is its point at v. Outside the range of u the cross section at its nearest end, as for the
+    /// evaluation.
+    ///
+    /// # Cost
+    /// One evaluation of the fit, its chunk built on first use.
+    pub fn circle(&self, u: f64) -> SectionCircle {
+        let p = self.fitted(u, 0)[0];
+        SectionCircle {
+            centre: self.placement.apply_point(p.centre),
+            x: self.placement.apply_vector(p.x),
+            y: self.placement.apply_vector(p.y),
+        }
     }
 
     /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points.
@@ -2067,6 +2124,38 @@ mod tests {
                 let q = on_support.eval(u);
                 assert!(b.eval(p.x, p.y).dist(exact) < FIT_MATCH, "on the blend at {u}");
                 assert!(s.eval(q.x, q.y).dist(exact) < FIT_MATCH, "on the support at {u}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_circle_at_u_is_the_line_of_constant_u_and_its_nearest_place_that_of_a_dense_walk() {
+        // Placed by a motion and a mirror, inside the range and beyond it: the circle gives the points of the surface,
+        // and its nearest place to a point is where the distance along a dense walk around it is least.
+        let b = growing();
+        for surface in [
+            Surface::Blend(Arc::new(b.clone())),
+            b.transformed(&motion()),
+            b.transformed(&reflection()),
+        ] {
+            let Surface::Blend(s) = &surface else {
+                unreachable!("transformed blends stay blends")
+            };
+            for u in [0.0, 3.7, 10.0, 13.0, -2.0] {
+                let circle = s.circle(u);
+                for v in [-3.0, -0.4, 0.0, 1.2, 2.9] {
+                    assert!(circle.at(v).dist(s.eval(u, v)) < 1e-12, "the point at ({u}, {v})");
+                }
+                let on = s.eval(u, 0.7);
+                for offset in [Vec3::ZERO, Vec3::new(0.0, 4.0, -1.5), Vec3::new(1.0, -2.0, 5.0)] {
+                    let p = on + offset;
+                    let nearest = circle.nearest_place(p);
+                    let walk = 4000;
+                    let least = (0..walk)
+                        .map(|k| p.dist(circle.at(TAU * k as f64 / walk as f64)))
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(p.dist(circle.at(nearest)) <= least + 1e-9, "{p:?} at {u}");
+                }
             }
         }
     }

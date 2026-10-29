@@ -1,9 +1,14 @@
 //! Checks shared by the tests of the closed forms of the intersection of two surfaces: a search region for a pair,
-//! that every branch lies on both surfaces, and the closed form against tracing, the general way.
+//! that every branch lies on both surfaces, and the closed form against tracing, the general way; and the blend
+//! surfaces the tests of the procedural ways share.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 
-use pm_geometry::{Curve, CurveEval, FIT_ACCURACY, Frame, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, FIT_ACCURACY, Frame, Law,
+    Line, NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
+};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::surface_traced::traced;
@@ -103,4 +108,43 @@ pub(crate) fn same_as_traced(a: &Surface, b: &Surface) -> SurfaceIntersection {
         }
     }
     closed
+}
+
+/// A plane through `origin` with the normal `normal`.
+fn plane(origin: Vec3, normal: Vec3) -> Surface {
+    Surface::Plane(Plane::new(frame(origin, normal)))
+}
+
+/// The blend surface between `left` and `right` along `edge` over [t0, t1], started at the edge.
+fn blend(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1): (f64, f64)) -> Surface {
+    let at = |s: &Surface| s.uv_of(edge.eval(t0), Vec2::ZERO).expect("an analytic support");
+    let blend = BlendSurface::new(
+        BlendSupport::Surface(left.clone(), NormalSide::Negative),
+        BlendSupport::Surface(right.clone(), NormalSide::Negative),
+        Arc::new(BlendSection::Circular(law)),
+        edge.clone(),
+        t0,
+        t1,
+        BlendStart::Edge([at(left), at(right)]),
+    )
+    .expect("a cross section everywhere");
+    Surface::Blend(Arc::new(blend))
+}
+
+/// A blend surface between a front and a top plane along the edge x in [0, 10] at height 10, its radius growing
+/// from 1 to 3: procedural, it does not fold.
+pub(crate) fn growing_blend() -> Surface {
+    let (top, front) = (plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z), plane(Vec3::ZERO, -Vec3::Y));
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    blend(&front, &top, law, &edge, (0.0, 10.0))
+}
+
+/// The procedural blend surface of radius 1 along the rim of a cylinder of radius 5 about z with its top plane at
+/// height 3, over [0.5, 2] of the rim: a part of a torus as a fit, curved in u.
+pub(crate) fn rim_blend() -> Surface {
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+    let rim = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 5.0));
+    blend(&mantle, &top, Law::Constant(1.0), &rim, (0.5, 2.0))
 }
