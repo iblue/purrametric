@@ -8,10 +8,13 @@
 //! [`FIT_MAX_SPANS`] spans fail.
 //!
 //! Decision: the least squares are solved by the normal equations with the Cholesky decomposition. A row of the
-//! collocation matrix of a B-spline has only degree + 1 entries, so AᵀA costs O(rows · (degree + 1)²) and its
-//! decomposition O(n³ / 3) for n control points, where the QR decomposition would cost O(rows · n²), about thirty
-//! times more for the 9 rows per span of a fit. The collocation matrix with several samples in every span is well
-//! conditioned, so squaring its condition loses no accuracy that matters against [`FIT_ACCURACY`].
+//! collocation matrix of a B-spline has only degree + 1 entries, so AᵀA costs O(rows · (degree + 1)²) and is banded
+//! (half bandwidth the degree, plus the corners that couple the ends of a closed curve): built and decomposed within
+//! its envelope it costs O(n · (degree + 1)²) for n control points, where the QR decomposition would cost
+//! O(rows · n²). The collocation matrix with several samples in every span is well conditioned, so squaring its
+//! condition loses no accuracy that matters against [`FIT_ACCURACY`]. Rejected: the dense normal equations, whose n²
+//! entries and back substitution over all rows cost a round of a fit of a hundred spans about as much as measuring
+//! it, every round again, although only a band of them is not zero.
 //!
 //! A closed curve gets a periodic B-spline: its control points run around, each one past the period the same as one
 //! within it moved by the winding, so that the least squares run over the control points of one period.
@@ -19,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pm_numerics::{InnerProductSpace, LINEAR_RESOLUTION, Matrix, SolveError, TENTH, Vec2, Vec3, Vector};
+use pm_numerics::{InnerProductSpace, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, TENTH, Vec2, Vec3, Vector};
 
 use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
@@ -168,8 +171,33 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// The control points of the free part by least squares on the exact points `samples` (parameter and point), with the
 /// normal equations, see the module. The control point of index i is `points[i + offset]`.
 ///
+/// The normal equations are built within their envelope ([`SymmetricEnvelope`]): a row of the collocation matrix
+/// couples only the free points of the degree + 1 control points of its span, so row i of AᵀA reaches left only to
+/// the first free point that shares a sample with point i; on a closed curve the last points also reach the first
+/// ones, which the envelope holds as well. The rows are collected once, the envelope found from them, then summed.
+///
+/// Decision: every exact point has the same weight, so every span the same total weight whatever its length. This
+/// acts like an iteratively reweighted least squares: where a round halves spans, their points count twice per length
+/// in the next, so the refinement carries the fit where it is hard, at a singular end of a blend (a ball running off
+/// to infinity) and beside a jump in the lengths of the start spans. The price is a wave in the tail of a fit: a
+/// halved span takes weight from its neighbour, whose error rises by a factor of 1.3 to 1.45, and where many spans lie
+/// just below [`FIT_ACCURACY`] the bad spans move on by one interval per round (the round of a crossing edge of two
+/// tori with r = 1: the core in 10 rounds, the last six with one or two bad spans and 1 % less error each). Rejected:
+/// weights by the length of the span, the discrete projection in L², whose error in the maximum norm is bounded
+/// independently of the knots (Shadrin's proof of de Boor's conjecture): it took the wave away (the core in 4 rounds,
+/// 96 spans instead of 106), but over the part tests the round of the rim of a revolved teardrop failed (CannotExtend)
+/// and a round rolling onto a side beyond its chain aborted with a bug, because the error at the end of a long span
+/// beside a short one lies between its eight places of measurement and only the short span was halved, round after
+/// round; measured at the knots as well, the fits at the singular end of the round of a D-shaped boss stagnated at
+/// 1.9 · 10⁻⁶ over 25 rounds (59,000 to 183,000 Newton solves) and the rounds of a ridge needed 14 % more spans.
+///
 /// # Errors
 /// [`SolveError::Singular`] if the normal equations are singular.
+///
+/// # Cost
+/// O(samples · (degree + 1)²) for the rows and the sums, the decomposition within the envelope, O(n · (degree + 1)²)
+/// for n free points of an open fit; a solve of O(n · (degree + 1)) per coordinate; allocations of the rows, the
+/// envelope and the right-hand sides, none per sample.
 fn least_squares<P: FitPoint>(
     knots: &KnotVector,
     points: &[Affine<P>],
@@ -180,32 +208,49 @@ fn least_squares<P: FitPoint>(
     if free == 0 {
         return Ok(Vec::new());
     }
-    let mut normal = Matrix::zeros(free, free);
-    let mut rhs = vec![Vector::zeros(free); P::COORDINATES];
-    let mut row: Vec<(usize, f64)> = Vec::new();
+    let mut entries: Vec<(usize, f64)> = Vec::with_capacity(samples.len() * (knots.degree() + 1));
+    let mut ends: Vec<usize> = Vec::with_capacity(samples.len());
+    let mut targets: Vec<P> = Vec::with_capacity(samples.len());
+    let mut first: Vec<usize> = (0..free).collect();
     for &(t, exact) in samples {
         let basis = knots.basis(t, 0);
         let mut target = exact;
-        row.clear();
+        let begin = entries.len();
         for r in 0..=knots.degree() {
             let n = basis.at(0, r);
             let point = &points[(basis.first() + r as isize + offset) as usize];
             target = target - point.constant * n;
             for &(i, c) in &point.terms {
-                match row.iter_mut().find(|(j, _)| *j == i) {
+                match entries[begin..].iter_mut().find(|(j, _)| *j == i) {
                     Some(e) => e.1 += n * c,
-                    None => row.push((i, n * c)),
+                    None => entries.push((i, n * c)),
                 }
             }
         }
-        for &(i, ci) in &row {
-            for &(j, cj) in &row {
-                normal[(i, j)] += ci * cj;
+        let row = &entries[begin..];
+        let lowest = row.iter().fold(free, |m, &(i, _)| m.min(i));
+        for &(i, _) in row {
+            first[i] = first[i].min(lowest);
+        }
+        ends.push(entries.len());
+        targets.push(target);
+    }
+    let mut normal = SymmetricEnvelope::zeros(first);
+    let mut rhs = vec![Vector::zeros(free); P::COORDINATES];
+    let mut begin = 0;
+    for (&end, target) in ends.iter().zip(&targets) {
+        let row = &entries[begin..end];
+        for &(i, ci) in row {
+            for &(j, cj) in row {
+                if j <= i {
+                    normal.add(i, j, ci * cj);
+                }
             }
             for (k, side) in rhs.iter_mut().enumerate() {
                 side[i] += ci * target.coordinate(k);
             }
         }
+        begin = end;
     }
     let cholesky = normal.cholesky()?;
     let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();

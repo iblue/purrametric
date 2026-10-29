@@ -1,9 +1,10 @@
-//! Dense linear algebra of any size: vectors, matrices, the Cholesky and the QR decomposition; and the
+//! Linear algebra of any size: vectors, matrices, the Cholesky and the QR decomposition; and the
 //! eigen-decomposition of a symmetric 2×2 matrix in closed form.
 //!
 //! Every loop runs in a fixed order and every sum is accumulated in index order, so that the bits do not depend on
-//! the platform. There is no sparse matrix yet: systems are solved densely (see [`crate::GaussNewton`]), and a matrix
-//! whose rows and columns fall apart into blocks ([`Matrix::blocks`]) can be decomposed block by block.
+//! the platform. The one sparse matrix is the symmetric one within its envelope ([`SymmetricEnvelope`]), e.g. the
+//! normal equations of a fit with B-splines; other systems are solved densely (see [`crate::GaussNewton`]), and a
+//! matrix whose rows and columns fall apart into blocks ([`Matrix::blocks`]) can be decomposed block by block.
 
 use std::ops::{Index, IndexMut};
 
@@ -183,57 +184,34 @@ impl Matrix {
     /// of A that is not zero, because the decomposition fills nothing outside that envelope. A banded matrix, e.g. the
     /// normal equations of a fit with B-splines, so costs O(n · b²) for the half bandwidth b instead of O(n³ / 3); the
     /// entries computed are the same, sum by sum, as for the dense decomposition, because every term left out is a
-    /// product with zero.
+    /// product with zero. The decomposition is that of [`SymmetricEnvelope::cholesky`], to which the envelope of the
+    /// matrix is copied; who builds a sparse matrix builds it there and saves the n² entries of the dense one.
     ///
     /// # Preconditions
     /// The matrix is square and symmetric (only the lower triangle is read).
     ///
     /// # Errors
-    /// [`SolveError::Singular`] if a pivot is not above [`SINGULAR_PIVOT`] times the largest diagonal entry: the
-    /// matrix is not positive definite within rounding.
+    /// As for [`SymmetricEnvelope::cholesky`].
     ///
     /// # Cost
-    /// O(Σ (envelope of row i)²), at most O(n³ / 3); one allocation of the envelope, at most n² / 2 entries.
+    /// O(n²) to find the envelope, then as for [`SymmetricEnvelope::cholesky`]; one allocation of the envelope, at
+    /// most n² / 2 entries.
     pub fn cholesky(&self) -> Result<Cholesky, SolveError> {
         assert_eq!(
             self.rows, self.columns,
             "the Cholesky decomposition needs a square matrix"
         );
         let n = self.rows;
-        let largest = (0..n).fold(0.0, |m: f64, i| m.max(self[(i, i)].abs()));
         let first: Vec<usize> = (0..n)
             .map(|i| (0..i).find(|&k| self[(i, k)] != 0.0).unwrap_or(i))
             .collect();
-        let mut start = Vec::with_capacity(n + 1);
-        start.push(0);
+        let mut envelope = SymmetricEnvelope::zeros(first);
         for i in 0..n {
-            start.push(start[i] + i + 1 - first[i]);
+            for j in envelope.first[i]..=i {
+                envelope.add(i, j, self[(i, j)]);
+            }
         }
-        let size = start[n];
-        let mut l = Cholesky {
-            first,
-            start,
-            values: vec![0.0; size],
-        };
-        for i in 0..n {
-            for j in l.first[i]..i {
-                let mut s = self[(i, j)];
-                for k in l.first[i].max(l.first[j])..j {
-                    s -= l.at(i, k) * l.at(j, k);
-                }
-                let v = s / l.at(j, j);
-                l.set(i, j, v);
-            }
-            let mut d = self[(i, i)];
-            for k in l.first[i]..i {
-                d -= l.at(i, k) * l.at(i, k);
-            }
-            if d.is_nan() || d <= SINGULAR_PIVOT * largest {
-                return Err(SolveError::Singular);
-            }
-            l.set(i, i, sqrt(d));
-        }
-        Ok(l)
+        envelope.cholesky()
     }
 
     /// The QR decomposition with column pivoting, A·P = Q·R, by Householder reflections. At every step the column
@@ -485,12 +463,147 @@ fn apply_reflection(r: &mut Matrix, k: usize, column: usize, tau: f64, target: u
     }
 }
 
+/// A symmetric matrix stored by the lower triangle within its envelope: row i from its first column `first[i]` to the
+/// diagonal, every entry left of it zero. E.g. the normal equations of a fit with B-splines, whose row i couples
+/// control point i only with the degree points beside it (and, on a closed curve, with the first ones).
+///
+/// Invariant: for an n×n matrix, `first` has n entries with `first[i]` ≤ i, `start` n + 1 with `start[0]` = 0 and
+/// `start[i + 1]` − `start[i]` = i + 1 − `first[i]`, and `values` has `start[n]` entries. Established by
+/// [`SymmetricEnvelope::zeros`].
+///
+/// # Cost
+/// 8 bytes per entry of the envelope and 16 bytes per row; for a banded matrix of half bandwidth b, O(n · b).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SymmetricEnvelope {
+    /// Per row the first column of the envelope.
+    first: Vec<usize>,
+    /// Per row the index of its first entry in `values`, and the number of entries at the end.
+    start: Vec<usize>,
+    /// The rows of the lower triangle within the envelope, from `first[i]` to the diagonal.
+    values: Vec<f64>,
+}
+
+impl SymmetricEnvelope {
+    /// The zero matrix with the envelope `first`: row i holds the columns from `first[i]` to i.
+    ///
+    /// # Preconditions
+    /// `first[i]` ≤ i for every row.
+    ///
+    /// # Cost
+    /// One allocation of the envelope and two of n + 1 entries.
+    pub fn zeros(first: Vec<usize>) -> SymmetricEnvelope {
+        let n = first.len();
+        let mut start = Vec::with_capacity(n + 1);
+        start.push(0);
+        for (i, &f) in first.iter().enumerate() {
+            assert!(
+                f <= i,
+                "the envelope of row {i} begins at column {f}, right of the diagonal"
+            );
+            start.push(start[i] + i + 1 - f);
+        }
+        let size = start[n];
+        SymmetricEnvelope {
+            first,
+            start,
+            values: vec![0.0; size],
+        }
+    }
+
+    /// The number of rows (and columns).
+    pub fn size(&self) -> usize {
+        self.first.len()
+    }
+
+    /// The first column of the envelope of row i.
+    ///
+    /// # Preconditions
+    /// i is below the size.
+    pub fn first(&self, i: usize) -> usize {
+        self.first[i]
+    }
+
+    /// The entry (i, j) of the lower triangle, j ≤ i, and with it (j, i); zero outside the envelope.
+    ///
+    /// # Preconditions
+    /// j ≤ i < size.
+    pub fn at(&self, i: usize, j: usize) -> f64 {
+        assert!(j <= i, "the lower triangle holds ({i}, {j}) only for j ≤ i");
+        if j < self.first[i] {
+            0.0
+        } else {
+            self.values[self.start[i] + j - self.first[i]]
+        }
+    }
+
+    /// Adds `value` to the entry (i, j) of the lower triangle, j ≤ i, and so to (j, i).
+    ///
+    /// # Preconditions
+    /// j ≤ i < size, and (i, j) lies in the envelope: `first[i]` ≤ j.
+    pub fn add(&mut self, i: usize, j: usize, value: f64) {
+        assert!(
+            self.first[i] <= j && j <= i,
+            "({i}, {j}) lies outside the envelope of the lower triangle, which begins at column {}",
+            self.first[i]
+        );
+        self.values[self.start[i] + j - self.first[i]] += value;
+    }
+
+    /// The Cholesky decomposition A = L·Lᵀ within the envelope, in place: L fills nothing outside it, so its rows
+    /// take the places of those of A. Every entry of L is a sum in the order of its columns, the same as for the dense
+    /// decomposition, because every term left out is a product with zero.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if a pivot is not above [`SINGULAR_PIVOT`] times the largest diagonal entry: the
+    /// matrix is not positive definite within rounding.
+    ///
+    /// # Cost
+    /// O(Σ (envelope of row i)²), for a banded matrix O(n · b²) and at most O(n³ / 3); no allocation but the last
+    /// row of each column (n entries) for the back substitution of [`Cholesky::solve`].
+    pub fn cholesky(self) -> Result<Cholesky, SolveError> {
+        let n = self.size();
+        let largest = (0..n).fold(0.0, |m: f64, i| m.max(self.at(i, i).abs()));
+        let mut last: Vec<usize> = (0..n).collect();
+        for (k, &f) in self.first.iter().enumerate() {
+            for l in &mut last[f..k] {
+                *l = k;
+            }
+        }
+        let mut l = Cholesky {
+            first: self.first,
+            start: self.start,
+            values: self.values,
+            last,
+        };
+        for i in 0..n {
+            for j in l.first[i]..i {
+                let mut s = l.at(i, j);
+                for k in l.first[i].max(l.first[j])..j {
+                    s -= l.at(i, k) * l.at(j, k);
+                }
+                let v = s / l.at(j, j);
+                l.set(i, j, v);
+            }
+            let mut d = l.at(i, i);
+            for k in l.first[i]..i {
+                d -= l.at(i, k) * l.at(i, k);
+            }
+            if d.is_nan() || d <= SINGULAR_PIVOT * largest {
+                return Err(SolveError::Singular);
+            }
+            l.set(i, i, sqrt(d));
+        }
+        Ok(l)
+    }
+}
+
 /// The Cholesky decomposition A = L·Lᵀ, with L lower triangular and stored within the envelope of A: row i of L from
 /// its first nonzero column of A to the diagonal, where alone L can be nonzero.
 ///
 /// Invariant: for an n×n matrix A, `first` has n entries and `start` n + 1; per row i, `first[i]` ≤ i, `start[0]` = 0
 /// and `start[i + 1]` − `start[i]` = i + 1 − `first[i]` (the entries of row i from column `first[i]` to the diagonal),
-/// `values` has `start[n]` entries, and the diagonal entry L(i, i) is positive. Established by [`Matrix::cholesky`].
+/// `values` has `start[n]` entries, and the diagonal entry L(i, i) is positive; `last[j]` is the last row whose
+/// envelope holds column j (at least j). Established by [`SymmetricEnvelope::cholesky`].
 #[derive(Clone, Debug)]
 pub struct Cholesky {
     /// Per row the first column of the envelope.
@@ -499,6 +612,8 @@ pub struct Cholesky {
     start: Vec<usize>,
     /// The rows of L within the envelope, from `first[i]` to the diagonal.
     values: Vec<f64>,
+    /// Per column the last row whose envelope holds it: below it the column of L is zero.
+    last: Vec<usize>,
 }
 
 impl Cholesky {
@@ -518,9 +633,13 @@ impl Cholesky {
     /// # Preconditions
     /// `b.len()` is the size of A.
     ///
+    /// The back substitution runs down column i of L only to its last row in the envelope (`last`), with the rows
+    /// between that do not reach column i skipped: the same sums in the same order as over all rows below, because
+    /// every term left out is a product with zero.
+    ///
     /// # Cost
-    /// O(entries of the envelope + n²) comparisons and as many multiplications as the envelope has entries; one
-    /// allocation.
+    /// As many multiplications as the envelope has entries, and as many comparisons as the columns of L span rows;
+    /// for a banded matrix of half bandwidth b, O(n · b); one allocation.
     pub fn solve(&self, b: &Vector) -> Vector {
         let n = self.first.len();
         assert_eq!(b.len(), n, "the right-hand side has the size of the matrix");
@@ -534,7 +653,7 @@ impl Cholesky {
         }
         for i in (0..n).rev() {
             let mut s = y[i];
-            for k in i + 1..n {
+            for k in i + 1..=self.last[i] {
                 if self.first[k] <= i {
                     s -= self.at(k, i) * y[k];
                 }
@@ -1001,5 +1120,81 @@ mod tests {
         for i in 0..n {
             assert!((x[i] - y[i]).abs() < 1e-13, "{i}: {} against {}", x[i], y[i]);
         }
+    }
+
+    /// The matrix of the banded test with its coupling of the last row to the first, as an envelope and dense.
+    fn wrapped_band(n: usize) -> (SymmetricEnvelope, Matrix) {
+        let mut first: Vec<usize> = (0..n).map(|i| i.saturating_sub(2)).collect();
+        first[n - 1] = 0;
+        let mut envelope = SymmetricEnvelope::zeros(first);
+        let mut dense = Matrix::zeros(n, n);
+        let mut put = |i: usize, j: usize, v: f64| {
+            envelope.add(i, j, v);
+            dense[(i, j)] += v;
+            if i != j {
+                dense[(j, i)] += v;
+            }
+        };
+        for i in 0..n {
+            put(i, i, 6.0 + i as f64 * 0.1);
+            if i >= 1 {
+                put(i, i - 1, 1.5 - i as f64 * 0.01);
+            }
+            if i >= 2 {
+                put(i, i - 2, 0.25);
+            }
+        }
+        put(n - 1, 0, 0.5);
+        (envelope, dense)
+    }
+
+    #[test]
+    fn the_envelope_holds_its_entries_and_zeros_outside() {
+        let (envelope, dense) = wrapped_band(7);
+        assert_eq!(envelope.size(), 7);
+        assert_eq!(envelope.first(4), 2);
+        assert_eq!(envelope.first(6), 0);
+        for i in 0..7 {
+            for j in 0..=i {
+                assert_eq!(envelope.at(i, j), dense[(i, j)], "({i}, {j})");
+            }
+        }
+    }
+
+    #[test]
+    fn the_decomposition_of_an_envelope_is_that_of_the_dense_matrix_bit_for_bit() {
+        // The special case, built without the dense matrix, against the general one; and both against the QR
+        // decomposition.
+        let n = 12;
+        let (envelope, dense) = wrapped_band(n);
+        let b = Vector::from_values((0..n).map(|i| 1.0 - (i * i) as f64 * 0.125).collect());
+        let x = envelope.cholesky().expect("positive definite").solve(&b);
+        let y = dense.cholesky().expect("positive definite").solve(&b);
+        assert_eq!(x, y);
+        let z = dense.qr().solve(&b);
+        for i in 0..n {
+            assert!((x[i] - z[i]).abs() < 1e-13, "{i}: {} against {}", x[i], z[i]);
+        }
+    }
+
+    #[test]
+    fn a_singular_envelope_has_no_decomposition() {
+        let mut envelope = SymmetricEnvelope::zeros(vec![0, 0]);
+        for (i, j) in [(0, 0), (1, 0), (1, 1)] {
+            envelope.add(i, j, 1.0);
+        }
+        assert_eq!(envelope.cholesky().err(), Some(SolveError::Singular));
+    }
+
+    #[test]
+    #[should_panic(expected = "outside the envelope")]
+    fn an_entry_outside_the_envelope_is_a_bug() {
+        SymmetricEnvelope::zeros(vec![0, 1, 1]).add(2, 0, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "right of the diagonal")]
+    fn an_envelope_beginning_right_of_the_diagonal_is_a_bug() {
+        SymmetricEnvelope::zeros(vec![0, 2]);
     }
 }

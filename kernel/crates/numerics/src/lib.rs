@@ -67,7 +67,9 @@ pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use graphs::bridges;
 pub use hasher::StableHasher;
-pub use linalg::{Cholesky, Matrix, MatrixBlock, QR, SINGULAR_PIVOT, SymmetricEigen2, Vector, max_abs};
+pub use linalg::{
+    Cholesky, Matrix, MatrixBlock, QR, SINGULAR_PIVOT, SymmetricEigen2, SymmetricEnvelope, Vector, max_abs,
+};
 pub use lipschitz::{Enclosure, Isolated, Lipschitz};
 pub use math::{
     acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
