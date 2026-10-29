@@ -95,11 +95,11 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 621,
+        "CurveEvaluations": 600,
         "CurveSurfaceIntersections": 8,
         "FaceIntersections": 1,
         "MarchingSteps": 37,
-        "NewtonSolves": 34668,
+        "NewtonSolves": 34667,
         "NewtonSteps": 38717,
         "NotConverged": 198,
         "Projections": 550,

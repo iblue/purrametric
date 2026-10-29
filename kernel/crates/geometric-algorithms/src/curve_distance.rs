@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::f64::consts::TAU;
 
-use pm_geometry::{Circle, Curve, CurveEval, Line, representative_from};
+use pm_geometry::{Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
 use pm_numerics::{Box3, Newton, Roots, Vec3, is_finite_range};
 use pm_trace::{Counter, Trace};
 
@@ -243,10 +243,17 @@ pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
 impl Onto<'_> {
     /// The general projection: per span the distance at its start values and its end; from every one of them where
     /// that distance is a local minimum among them (not larger than the one before, smaller than the one after, the
-    /// ends of the span towards its inside) Newton
-    /// on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″, bounded by the span; the ends and the start values
-    /// themselves are candidates too. A start from which Newton does not converge contributes only itself. The
-    /// smallest distance wins, on equal distances the smallest parameter.
+    /// ends of the span towards its inside) Newton on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″, bounded
+    /// by the span, but from an end only where the distance falls into the span (f < 0 at its start, f > 0 at its
+    /// end); the ends and the start values themselves are candidates too. A start from which Newton does not converge
+    /// contributes only itself. The smallest distance wins, on equal distances the smallest parameter.
+    ///
+    /// Decision: no Newton from an end where the distance grows into the span. Its minimum over the span lies at that
+    /// end, and the root of f, if any, beyond it in the span next to it: Newton steps across the bound, is held there
+    /// and shrinks its step until it gives up, a failure that contributed only the end, which is a candidate anyway.
+    /// On the contact curves of a round these were all but six of eighteen thousand failed projections, each some
+    /// thirty evaluations. The slope comes with the distance from the same evaluation of the end. Rejected: leaving
+    /// it to Newton to fail faster, which still costs the evaluations of its first step and its shrinks.
     ///
     /// Deviation: the documentation starts Newton from every start value. Newton from a start value on the falling or
     /// rising flank of a basin converges to the minimum of that basin, which the start value at the bottom of the
@@ -260,8 +267,9 @@ impl Onto<'_> {
     /// few spans near the point, not on all.
     ///
     /// # Cost
-    /// [`DISTANCE_SAMPLES`] + 1 evaluations and Newton from the local minima among them, usually one, on every span
-    /// whose box comes within the best distance; one allocation for the order of the spans.
+    /// [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends) and Newton from the local minima
+    /// among them, usually one, on every span whose box comes within the best distance; one allocation for the order
+    /// of the spans.
     fn project_general(&self, point: Vec3) -> (f64, f64) {
         let curve = self.curve;
         let spans = self
@@ -281,8 +289,7 @@ impl Onto<'_> {
                 break;
             }
             let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
-            let mut consider = |t: f64| {
-                let d = point.dist(curve.eval(t));
+            let mut consider = |t: f64, d: f64| {
                 if d < best.1 || (d == best.1 && t < best.0) {
                     best = (t, d);
                 }
@@ -295,26 +302,49 @@ impl Onto<'_> {
                 }
             };
             let mut distances = [0.0; DISTANCE_SAMPLES + 1];
+            // Whether the distance falls into the span at its start and at its end.
+            let mut inwards = [false; 2];
             for (j, d) in distances.iter_mut().enumerate() {
-                *d = point.dist(curve.eval(at(j)));
+                if j == 0 || j == DISTANCE_SAMPLES {
+                    let c = curve.derivatives(at(j), 1);
+                    *d = point.dist(c.at(0));
+                    inwards[usize::from(j > 0)] = falls_into(&c, point, j == 0);
+                } else {
+                    *d = point.dist(curve.eval(at(j)));
+                }
             }
             for j in 0..=DISTANCE_SAMPLES {
                 let start = at(j);
-                consider(start);
+                consider(start, distances[j]);
                 // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
                 // neighbouring span.
                 let falling = j == 0 || distances[j] <= distances[j - 1];
                 let rising = j == DISTANCE_SAMPLES || distances[j] < distances[j + 1];
+                let into = match j {
+                    0 => inwards[0],
+                    DISTANCE_SAMPLES => inwards[1],
+                    _ => true,
+                };
                 if falling
+                    && into
                     && rising
                     && let Some(t) = newton_foot(curve, point, start, w0, w1)
                 {
-                    consider(t);
+                    consider(t, point.dist(curve.eval(t)));
                 }
             }
         }
         best
     }
+}
+
+/// True if the distance from `point` falls into a range at its end where the curve has the derivatives `at` (at least
+/// of order 1): D′ = (C − p) · C′ of D = ½·distance² is negative at its start (`start`), positive at its end. Where it
+/// grows into the range instead, the end is the foot over the range near it, and Newton from it would step across the
+/// end and stay held there ([`Newton::solve`]).
+fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
+    let slope = (at.at(0) - point).dot(at.at(1));
+    if start { slope < 0.0 } else { slope > 0.0 }
 }
 
 /// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
@@ -351,11 +381,7 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
     );
     if start == t0 || start == t1 {
         let d = curve.derivatives(start, 1);
-        // D′ = (C − p) · C′ of D = ½·distance²: at the start of the range it grows inwards where D′ ≥ 0, at the end
-        // where D′ ≤ 0.
-        let slope = (d.at(0) - point).dot(d.at(1));
-        let inwards = if start == t0 { slope } else { -slope };
-        if inwards >= 0.0 {
+        if !falls_into(&d, point, start == t0) {
             return (start, point.dist(d.at(0)));
         }
     }
@@ -518,8 +544,11 @@ const PARAMETER_MAP_CHECKS: usize = 4;
 mod tests {
     use std::f64::consts::PI;
 
-    use pm_geometry::{Ellipse, Frame};
+    use std::sync::Arc;
+
+    use pm_geometry::{Ellipse, Frame, KnotVector, NurbsCurve};
     use pm_numerics::{LINEAR_RESOLUTION, cos, sin};
+    use pm_trace::{TraceLevel, monotonic_clock};
 
     use super::*;
 
@@ -645,6 +674,107 @@ mod tests {
         let (t, d) = project_circle(&c, frame().global(Vec3::new(0.0, 0.0, 1.5)), 0.5, 2.0);
         assert_eq!(t, 0.5);
         assert!((d - 2.5).abs() < 1e-14);
+    }
+
+    /// A cubic NURBS through the plane of `frame()` over the knot intervals of `knots`, with `points` in that plane.
+    fn planar_nurbs(knots: Vec<f64>, points: &[(f64, f64)]) -> Curve {
+        let knots = KnotVector::new(3, knots, false).expect("valid knots");
+        let points = points
+            .iter()
+            .map(|&(a, b)| frame().global(Vec3::new(a, b, 0.0)))
+            .collect();
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    /// The general projection as the documentation gives it, the general case of [`Onto::project_general`]: Newton
+    /// from every start value of every span, the ends of the spans included, and every start value a candidate; the
+    /// smallest distance wins, on equal distances the smallest parameter.
+    fn project_from_every_start(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
+        let mut best = nearer_end(curve, point, t0, t1);
+        let mut consider = |t: f64| {
+            let d = point.dist(curve.eval(t));
+            if d < best.1 || (d == best.1 && t < best.0) {
+                best = (t, d);
+            }
+        };
+        for w in curve.spans(t0, t1).windows(2) {
+            for start in distance_samples(w) {
+                consider(start);
+                if let Some(t) = newton_foot(curve, point, start, w[0], w[1]) {
+                    consider(t);
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn the_projection_is_that_from_every_start_with_fewer_solves() {
+        // An ellipse, a hairpin (a tight turn between two long legs) and a wave over seven knot intervals, with
+        // points around them and near their turns: the same foot as Newton from every start value, the documented
+        // way, within the target of the projection; with fewer Newton solves, and none that fails at an end of a span
+        // where the distance grows into it.
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let hairpin = planar_nurbs(
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0],
+            &[
+                (-3.0, 0.2),
+                (2.0, 0.2),
+                (3.0, 0.1),
+                (3.0, -0.1),
+                (2.0, -0.2),
+                (-3.0, -0.2),
+            ],
+        );
+        let wave = planar_nurbs(
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0],
+            &[
+                (-3.0, 0.0),
+                (-2.0, 1.0),
+                (-1.0, -1.0),
+                (0.0, 1.0),
+                (1.0, -1.0),
+                (2.0, 1.0),
+                (3.0, -1.0),
+                (4.0, 1.0),
+                (5.0, 0.0),
+                (6.0, 0.5),
+            ],
+        );
+        for (curve, (t0, t1)) in [(&ellipse, (0.0, TAU)), (&hairpin, (0.0, 3.0)), (&wave, (0.0, 7.0))] {
+            let near = (0..=12).map(|k| {
+                let t = t0 + (t1 - t0) * f64::from(k) / 12.0;
+                curve.eval(t) + frame().z() * 0.05 + frame().y() * 0.03
+            });
+            let counted = |f: &dyn Fn()| {
+                let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+                let counters = record.expect("recorded").counters;
+                (counters.get(Counter::NewtonSolves), counters.get(Counter::NotConverged))
+            };
+            let points: Vec<Vec3> = points().into_iter().chain(near).collect();
+            for &p in &points {
+                let (t, d) = project(curve, p, t0, t1);
+                let (tg, dg) = project_from_every_start(curve, p, t0, t1);
+                assert!((d - dg).abs() <= PROJECTION_TARGET, "{p:?}: {d} against {dg}");
+                assert!(curve.eval(t).dist(curve.eval(tg)) <= 1e-6, "{p:?}: {t} against {tg}");
+            }
+            let (solves, failed) = counted(&|| {
+                for &p in &points {
+                    project(curve, p, t0, t1);
+                }
+            });
+            let (solves_every, failed_every) = counted(&|| {
+                for &p in &points {
+                    project_from_every_start(curve, p, t0, t1);
+                }
+            });
+            assert!(
+                solves < solves_every && failed <= failed_every,
+                "{solves} {failed} {solves_every} {failed_every}"
+            );
+        }
     }
 
     #[test]
