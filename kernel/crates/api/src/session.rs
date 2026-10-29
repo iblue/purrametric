@@ -543,7 +543,8 @@ impl SessionState {
         }
     }
 
-    /// What the kernel knows about a face, an edge or a vertex of the state the main view shows.
+    /// What the kernel knows about a face, an edge or a vertex of the state the main view shows, with the meshes the
+    /// main view holds of it.
     fn inspect(&self, object: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let name = known(object, &self.names)?;
         let state = self.history.current().part.current();
@@ -554,8 +555,9 @@ impl SessionState {
             )));
         }
         let traced = traced_object(state, &name).ok_or(Refusal::Unsupported("Inspect.Kind"))?;
-        let inspection =
-            inspection(state.world(), traced, writer).expect("an object the state locates is an object of its world");
+        let shown = self.main.held(state.world());
+        let inspection = inspection(state.world(), shown, traced, writer)
+            .expect("an object the state locates is an object of its world");
         Ok(ReplyBody::Inspection { inspection })
     }
 

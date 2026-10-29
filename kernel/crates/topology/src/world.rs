@@ -109,6 +109,22 @@ impl World {
         &self.vertices
     }
 
+    /// True if `other` is an unchanged clone of this world: every arena is the same version of the same family
+    /// ([`Arena::same_version`]). A world changed and changed back is another version, so false answers "maybe
+    /// equal", true "certainly equal".
+    ///
+    /// # Cost
+    /// O(1): a comparison of pointers per arena.
+    pub fn same_version(&self, other: &World) -> bool {
+        self.bodies.same_version(&other.bodies)
+            && self.shells.same_version(&other.shells)
+            && self.faces.same_version(&other.faces)
+            && self.loops.same_version(&other.loops)
+            && self.lanes.same_version(&other.lanes)
+            && self.edges.same_version(&other.edges)
+            && self.vertices.same_version(&other.vertices)
+    }
+
     /// The reading handle of a body. Every access looks the body up; one of a removed body raises
     /// [`BugKind::InvalidId`].
     pub fn body(&self, id: BodyId) -> BodyRef<'_> {

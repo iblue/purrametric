@@ -180,6 +180,24 @@ impl<I: pm_arena::Id> IndexValue for I {
 }
 
 #[test]
+fn a_world_is_the_same_version_as_its_unchanged_clone_only() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let clone = world.clone();
+    assert!(world.same_version(&clone) && clone.same_version(&world));
+    // A change of any one arena makes another version, even of the same family.
+    let mut changed = world.clone();
+    let vertex = changed.body(body).vertices().next().expect("a cube has vertices").id();
+    changed.vertex_mut(vertex).set_tol(2.0 * LINEAR_RESOLUTION);
+    assert!(!changed.same_version(&world));
+    assert!(changed.faces().same_version(world.faces()), "only the vertices changed");
+    // A world of another family is never the same version, though built alike.
+    let mut other = World::new();
+    cube(&mut other, 1);
+    assert!(!other.same_version(&world));
+}
+
+#[test]
 fn the_faces_of_many_bodies_in_one_pass_are_those_of_each_body() {
     // The special case (one pass for all bodies) against the general one (a pass per body).
     let mut world = World::new();

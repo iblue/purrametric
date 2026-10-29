@@ -19,7 +19,7 @@ pub use pm_trace::{TopologyKind, TraceObject};
 use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
-use pm_analysis::{TracedSurface, TracedTessellation, TracedWorld};
+use pm_analysis::{FaceMesh, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld};
 use pm_arena::Id;
 use pm_geometric_algorithms::{TracedCurve, TracedPCurve};
 use pm_geometry::{CurveEval, Frame, PCurveEval, Plane, SurfaceEval};
@@ -249,51 +249,89 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
 }
 
 /// What the kernel knows about a face, an edge or a vertex of `world`, for the inspector: its fields as the kernel
-/// writes them (see [`inspection_fields`]) with the tessellation at the quality of the display, and the object drawn
-/// as the model view tessellates it, the buffers pushed to `writer`: a face as its mesh (triangles, their sides and
-/// their points), an edge as the polyline through the samples its faces mesh it with, a vertex as its point. None for
-/// another kind of object or an ID without an object in the world.
+/// writes them (see [`inspection_fields`]) with the mesh the display shows of it, and the object drawn as the display
+/// meshes it, the buffers pushed to `writer`: a face as its mesh (triangles, their sides and their points), an edge as
+/// the polyline through the samples its faces mesh it with, a vertex as its point. None for another kind of object or
+/// an ID without an object in the world.
+///
+/// `shown` is the tessellation of `world` whose meshes the display holds, if it holds one. A face takes its mesh from
+/// it, an edge its samples, and the field `mesh quality` names its quality. An object `shown` has no mesh of (nothing
+/// was sent yet, or an edge without faces) is tessellated anew at the default quality ([`default_quality`]), and the
+/// field says so.
+///
+/// Decision: the inspector shows the mesh the display holds, not a tessellation of its own. The display asks for the
+/// quality of its zoom, so a tessellation at a fixed quality would show other triangles than the ones on the screen,
+/// and the inspector is there to explain those. Rejected: tessellating anew at the quality of the display, passed
+/// with the request; the mesh would equal the shown one only as long as both tessellations decide alike (shared
+/// samples, incremental updates), and it costs a tessellation per inspection where the shown one is at hand.
+///
+/// The trace debugger does not inspect through this function: it draws values of an operation in progress
+/// ([`DebugTarget`]), worlds no display has meshes of, so a tessellation of their own is the only one it has and
+/// stays right there.
 ///
 /// # Preconditions
-/// A face of `world` satisfies what the tessellation needs (closed loops), as in every finished state.
+/// A face of `world` satisfies what the tessellation needs (closed loops), as in every finished state. `shown` was
+/// made for `world`.
 ///
 /// # Cost
-/// The tessellation of a face, or the sampling of an edge, at the quality of the display; O(lanes) of a face, O(edges)
-/// at a vertex for the fields.
-pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWriter) -> Option<DebugInspection> {
+/// The copy of the mesh of a face, or of the samples of an edge, from `shown`; without it their tessellation at the
+/// default quality. O(lanes) of a face, O(edges) at a vertex for the fields.
+pub fn inspection(
+    world: &World,
+    shown: Option<&Tessellation>,
+    object: TraceObject,
+    writer: &mut EnvelopeWriter,
+) -> Option<DebugInspection> {
     let mut fields = Fields(inspection_fields(world, object)?);
-    let quality = default_quality();
-    fields.add(
-        "mesh quality",
-        format!("chord {} mm, angle {} rad", quality.chord(), quality.angle()),
-    );
-    let drawing: Box<dyn TraceValue> = match object.kind {
+    // The quality of the meshes shown, or the default for an object shown without one.
+    let quality = |held: bool| match (held, shown) {
+        (true, Some(shown)) => (shown.quality(), true),
+        _ => (default_quality(), false),
+    };
+    let (drawing, mesh): (Box<dyn TraceValue>, Fields) = match object.kind {
         TopologyKind::Face => {
-            let mesh = world.face(FaceId::from_index(object.index)).mesh(quality);
+            let id = FaceId::from_index(object.index);
+            let held = shown.and_then(|s| s.face(id));
+            let mut mesh_fields = Fields::default();
+            mesh_fields.add_quality(quality(held.is_some()));
+            let mesh = match held {
+                Some(mesh) => FaceMesh::clone(mesh),
+                None => world.face(id).mesh(default_quality()),
+            };
             let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
-            fields.add("mesh points", mesh.points.len().to_string());
-            fields.add("mesh points on the boundary", boundary.len().to_string());
-            fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
-            fields.add("mesh complete", mesh.complete.to_string());
+            mesh_fields.add("mesh points", mesh.points.len().to_string());
+            mesh_fields.add("mesh points on the boundary", boundary.len().to_string());
+            mesh_fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
+            mesh_fields.add("mesh complete", mesh.complete.to_string());
             let uv = Box2::from_points(mesh.uvs.iter().copied());
-            fields.add(
+            mesh_fields.add(
                 "mesh uv",
                 format!("[{}, {}] x [{}, {}]", uv.min.x, uv.max.x, uv.min.y, uv.max.y),
             );
-            Box::new(TracedTessellation::new(mesh))
+            (Box::new(TracedTessellation::new(mesh)), mesh_fields)
         }
         TopologyKind::Edge => {
             let edge = world.edge(EdgeId::from_index(object.index));
-            let samples = edge.samples(quality);
-            fields.add("mesh samples", samples.len().to_string());
+            let held = shown.and_then(|s| s.samples(edge.id()));
+            let mut mesh_fields = Fields::default();
+            mesh_fields.add_quality(quality(held.is_some()));
+            let samples = match held {
+                Some(samples) => samples.to_vec(),
+                None => edge.samples(default_quality()),
+            };
+            mesh_fields.add("mesh samples", samples.len().to_string());
             let points = samples.iter().map(|&t| edge.curve().eval(t)).collect();
-            Box::new(TracedPolyline::new(points))
+            (Box::new(TracedPolyline::new(points)), mesh_fields)
         }
-        TopologyKind::Vertex => Box::new(TracedPoints::new(vec![
-            world.vertex(VertexId::from_index(object.index)).point(),
-        ])),
+        TopologyKind::Vertex => {
+            let mut mesh_fields = Fields::default();
+            mesh_fields.add_quality(quality(true));
+            let point = world.vertex(VertexId::from_index(object.index)).point();
+            (Box::new(TracedPoints::new(vec![point])), mesh_fields)
+        }
         TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
     };
+    fields.0.extend(mesh.0);
     Some(DebugInspection {
         object: debug_object(object),
         fields: fields.0,
@@ -393,6 +431,18 @@ impl Fields {
             label: label.to_string(),
             value,
         });
+    }
+
+    /// The field `mesh quality`: the chord and the angle of `quality`, and whether the display holds the mesh (`true`
+    /// in the pair) or the object was tessellated at the default because it holds none.
+    fn add_quality(&mut self, (quality, held): (MeshQuality, bool)) {
+        let value = format!("chord {} mm, angle {} rad", quality.chord(), quality.angle());
+        let value = if held {
+            value
+        } else {
+            format!("{value} (default: the display holds no mesh of it)")
+        };
+        self.add("mesh quality", value);
     }
 }
 
@@ -792,6 +842,50 @@ mod tests {
         let plane = parameter_plane();
         let p = plane.eval(0.25, -3.0);
         assert_eq!((p.x, p.y, p.z), (0.25, -3.0, 0.0));
+    }
+
+    #[test]
+    fn an_inspection_shows_the_meshes_shown_and_without_them_tessellates_at_the_default_and_says_so() {
+        let (world, body) = square();
+        let face = world.body(body).faces().next().expect("a face");
+        let edge = face.lanes().next().expect("a lane").edge();
+        let vertex = edge.start().expect("a vertex");
+        let coarse = MeshQuality::new(1.0, DISPLAY_ANGLE);
+        let shown = Tessellation::new(&world, coarse);
+        let field = |shown: Option<&Tessellation>, object: TraceObject, label: &str| -> String {
+            let inspected = inspection(&world, shown, object, &mut EnvelopeWriter::new()).expect("an object");
+            let field = inspected.fields.iter().find(|f| f.label == label).expect("the field");
+            field.value.clone()
+        };
+        let objects = [
+            TraceObject::from(face.id()),
+            TraceObject::from(edge.id()),
+            TraceObject::from(vertex.id()),
+        ];
+        for object in objects {
+            assert_eq!(
+                field(Some(&shown), object, "mesh quality"),
+                format!("chord 1 mm, angle {DISPLAY_ANGLE} rad")
+            );
+            assert_eq!(
+                field(None, object, "mesh quality"),
+                format!(
+                    "chord {DISPLAY_CHORD} mm, angle {DISPLAY_ANGLE} rad (default: the display holds no mesh of it)"
+                )
+            );
+        }
+        let mesh = shown.face(face.id()).expect("the mesh of the face");
+        let face = objects[0];
+        assert_eq!(field(Some(&shown), face, "mesh points"), mesh.points.len().to_string());
+        assert_eq!(
+            field(None, face, "mesh points"),
+            world.face(mesh.face).mesh(default_quality()).points.len().to_string()
+        );
+        let samples = shown.samples(edge.id()).expect("the samples of the edge");
+        assert_eq!(
+            field(Some(&shown), objects[1], "mesh samples"),
+            samples.len().to_string()
+        );
     }
 
     #[test]

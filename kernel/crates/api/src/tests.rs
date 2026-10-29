@@ -945,24 +945,30 @@ fn a_configuration_reports_the_build_of_the_kernel() {
     assert_eq!(config.build, crate::KERNEL_VERSION);
 }
 
+/// The inspection of an object.
+fn inspected(ui: &mut Ui, object: NameId) -> DebugInspection {
+    match ui.send(RequestBody::Inspect { object }) {
+        ReplyBody::Inspection { inspection } => inspection,
+        other => panic!("not an inspection: {other:?}"),
+    }
+}
+
+/// The value of the field `label` of an inspection.
+fn field(inspection: &DebugInspection, label: &str) -> String {
+    inspection
+        .fields
+        .iter()
+        .find(|f| f.label == label)
+        .unwrap_or_else(|| panic!("a field {label}"))
+        .value
+        .clone()
+}
+
 #[test]
 fn an_object_of_the_main_view_is_inspected_with_its_fields_and_its_tessellation() {
     let mut ui = Ui::new();
     let (region, _, views) = block(&mut ui, 10.0);
     let face = &views[0].faces[0];
-    let inspected = |ui: &mut Ui, object: NameId| match ui.send(RequestBody::Inspect { object }) {
-        ReplyBody::Inspection { inspection } => inspection,
-        other => panic!("not an inspection: {other:?}"),
-    };
-    let field = |inspection: &DebugInspection, label: &str| -> String {
-        inspection
-            .fields
-            .iter()
-            .find(|f| f.label == label)
-            .unwrap_or_else(|| panic!("a field {label}"))
-            .value
-            .clone()
-    };
     let of_face = inspected(&mut ui, face.face);
     assert_eq!(of_face.object.kind, DebugObjectKind::Face);
     assert_eq!(field(&of_face, "surface"), "plane");
@@ -2089,6 +2095,56 @@ fn a_refresh_sends_the_views_at_another_quality_and_a_curved_face_takes_fewer_tr
     assert!(
         coarse.iter().zip(&fine).all(|(c, f)| c < f),
         "the mantle and the caps, bounded by circles, have fewer triangles: {coarse:?} against {fine:?}"
+    );
+}
+
+/// A face sent in a view: its name, the number of points of its mesh, and per edge the number of its points on it.
+type SentMesh = (NameId, u64, Vec<(NameId, u64)>);
+
+#[test]
+fn an_inspection_shows_the_mesh_the_main_view_holds_and_follows_its_refresh() {
+    let mut ui = Ui::new();
+    cylinder(&mut ui);
+    // Per face the number of points of the mesh sent, and per edge of a face the number of its points on the edge.
+    let sent = |header: &serde_json::Value| -> Vec<SentMesh> {
+        let faces = header["result"]["body"]["views"][0]["faces"].as_array().expect("faces");
+        let id = |v: &serde_json::Value| NameId(v.as_u64().and_then(|n| u32::try_from(n).ok()).expect("an id"));
+        let len = |v: &serde_json::Value| v["len"].as_u64().expect("a buffer");
+        faces
+            .iter()
+            .map(|f| {
+                let edges = f["edges"].as_array().expect("edges");
+                let edges = edges.iter().map(|e| (id(&e["edge"]), len(&e["indices"]))).collect();
+                (id(&f["face"]), len(&f["positions"]) / 3, edges)
+            })
+            .collect()
+    };
+    let count =
+        |inspection: &DebugInspection, label: &str| -> u64 { field(inspection, label).parse().expect("a count") };
+    let mut points_at = Vec::new();
+    for (quality, text) in [(COARSE, "chord 1 mm"), (DEFAULT, "chord 0.01 mm")] {
+        let (_, header, _) = ui.send_raw(RequestBody::Refresh { quality });
+        let faces = sent(&header);
+        assert_eq!(faces.len(), 3, "every face again, at the new quality");
+        for (face, points, edges) in &faces {
+            let of_face = inspected(&mut ui, *face);
+            assert_eq!(count(&of_face, "mesh points"), *points, "the mesh sent");
+            assert!(field(&of_face, "mesh quality").starts_with(text));
+            for (edge, on_edge) in edges {
+                let of_edge = inspected(&mut ui, *edge);
+                assert_eq!(
+                    count(&of_edge, "mesh samples"),
+                    *on_edge,
+                    "the samples the face is meshed with"
+                );
+                assert!(field(&of_edge, "mesh quality").starts_with(text));
+            }
+        }
+        points_at.push(faces.iter().map(|(_, points, _)| *points).sum::<u64>());
+    }
+    assert!(
+        points_at[0] < points_at[1],
+        "the finer refresh has more points: {points_at:?}"
     );
 }
 

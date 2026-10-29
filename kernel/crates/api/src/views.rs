@@ -171,6 +171,18 @@ impl ViewCache {
             planes,
         }
     }
+
+    /// The tessellation whose meshes the UI holds of this view, if it was made for `world`: that of the view sent
+    /// last. None if nothing was sent or the view sent last showed another version of the world (a world changed and
+    /// changed back counts as another, see [`World::same_version`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held(&self, world: &World) -> Option<&Tessellation> {
+        self.held.as_ref()?;
+        let level = self.levels[0].as_deref()?;
+        level.world.same_version(world).then_some(&level.tessellation)
+    }
 }
 
 /// The quality of a request that asks for none: [`DISPLAY_CHORD`] and [`DISPLAY_ANGLE`].
