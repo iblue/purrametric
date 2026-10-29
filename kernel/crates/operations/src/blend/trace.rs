@@ -1093,9 +1093,14 @@ fn replace_piece(traced: &mut Vec<TracedPiece>, ends: &mut Vec<[PieceEnd; 2]>, i
 ///
 /// # Errors
 /// [`BlendError::TooBig`] where a blend has no cross section on the edge and its contact curve does not leave its
-/// support before, or a contact curve runs backwards; [`BlendError::CannotExtend`] where a blend ends likewise in the
-/// extension beyond the end of the chain, before the end of the range; [`BlendError::IntersectionFailed`] where the
-/// crossings of a contact curve fail.
+/// support before, or a contact curve runs backwards; [`BlendError::CannotExtend`] where a blend ends on the edge
+/// beyond the change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a
+/// contact curve fail.
+///
+/// Where a blend ends in the extension beyond the end of the chain before the end of the range, the walk ends there
+/// too, its end kept in `bounded`: the sheet need not reach farther than where its contact curves are ended, which the
+/// segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
+/// [`BlendError::CannotExtend`].
 ///
 /// # Cost
 /// Per piece the fit of a blend surface over its part of the edge; where its cross sections end before the end of the
@@ -1147,8 +1152,34 @@ fn walk_beyond(
         let on_edge = (edge_end > at.t) == upper && !same_parameter(edge_end, at.t);
         let ended = match blend(toward(if on_edge { edge_end } else { range_end })) {
             Ok(blended) => {
-                out.push(rolled_piece(piece, blended, toward(range_end), supports)?);
-                return Ok(out);
+                // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
+                // does, and the segments decide whether the faces at the vertex cap it before.
+                let domain = blended.surface.domain(Box2::new(
+                    Vec2::new(range_end.min(at.t), -PI),
+                    Vec2::new(range_end.max(at.t), PI),
+                ));
+                let side = if upper { SurfaceSide::UMax } else { SurfaceSide::UMin };
+                let Some(limit) = domain.limit(side) else {
+                    out.push(rolled_piece(piece, blended, toward(range_end), supports)?);
+                    return Ok(out);
+                };
+                if (range_end > edge_end) != upper || same_parameter(range_end, edge_end) {
+                    return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
+                }
+                let ended = if upper { domain.range.max.x } else { domain.range.min.x };
+                let mut last = None;
+                for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
+                    let end = ended + (at.t - ended) / f64::from(1u32 << depth);
+                    match rolled_piece(piece, blended.clone(), toward(end), supports) {
+                        Ok(rolled) => {
+                            bounded.insert((piece.edge, usize::from(upper)), limit);
+                            out.push(rolled);
+                            return Ok(out);
+                        }
+                        Err(e) => last = Some(e),
+                    }
+                }
+                return Err(last.expect("the halvings tried at least one end"));
             }
             Err(BlendSurfaceError::NoSection(t)) => t,
         };
@@ -1449,9 +1480,8 @@ impl Builder<'_> {
                 self.bounded.insert((edge, k), limit);
             }
         }
-        range = (domain.range.min.x, domain.range.max.x);
         let ring = matches!(ends[0], PieceEnd::Around);
-        let contact = |side| {
+        let contact = |side, (u0, u1): (f64, f64)| {
             if blend.blended.pole(side).is_some() {
                 // A pole only closes a ring piece; at an open end it would be a corner of the cross curves.
                 return if ring {
@@ -1462,9 +1492,45 @@ impl Builder<'_> {
             }
             blend
                 .blended
-                .contact(side, range.0, range.1)
+                .contact(side, u0, u1)
                 .map(Some)
                 .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection))
+        };
+        // Where the range ends with the cross sections, the fit of a contact curve up to that end may fail where the
+        // surface degenerates: the end is moved back towards the edge in steps that double, from the depth of the
+        // bisection that found it to half the way, as for a blend after a change of support ([`walk_beyond`]).
+        let ended = (domain.range.min.x, domain.range.max.x);
+        let mut contacts = None;
+        let mut failure = None;
+        for depth in (0..=BLEND_MARCH_HALVINGS).rev() {
+            let back = |end: f64, at: f64, clamped: bool| {
+                if clamped && depth < BLEND_MARCH_HALVINGS {
+                    end + (at - end) / f64::from(1u32 << (depth + 1))
+                } else {
+                    end
+                }
+            };
+            range = (
+                back(ended.0, t0, self.bounded.contains_key(&(edge, 0))),
+                back(ended.1, t1, self.bounded.contains_key(&(edge, 1))),
+            );
+            match (contact(SupportSide::Left, range), contact(SupportSide::Right, range)) {
+                (Ok(left), Ok(right)) => {
+                    contacts = Some([left, right]);
+                    break;
+                }
+                (Err(e), _) | (_, Err(e)) => {
+                    let retry = matches!(e, BlendError::CannotExtend(..))
+                        && (self.bounded.contains_key(&(edge, 0)) || self.bounded.contains_key(&(edge, 1)));
+                    failure = Some(e);
+                    if !retry {
+                        break;
+                    }
+                }
+            }
+        }
+        let Some(contacts) = contacts else {
+            return Err(failure.expect("a failed fit of a contact curve has its error"));
         };
         Ok(TracedPiece {
             edge,
@@ -1474,7 +1540,7 @@ impl Builder<'_> {
             supports: blend.faces,
             width: widths[0].max(widths[1]),
             convex: self.chains[c].convex,
-            contacts: [contact(SupportSide::Left)?, contact(SupportSide::Right)?],
+            contacts,
         })
     }
 

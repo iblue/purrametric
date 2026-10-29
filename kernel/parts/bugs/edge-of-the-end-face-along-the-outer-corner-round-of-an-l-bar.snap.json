@@ -75,7 +75,8 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 82
+        "CurveEvaluations": 82,
+        "SurfaceEvaluations": 1
       }
     }
   ]

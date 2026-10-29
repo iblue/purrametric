@@ -1,8 +1,5 @@
-description = "Bug report 2026-10-28-151855: a D-shaped profile on Right (a rectangle 113 × 75 with an arc of radius 44 on one side) extruded by 49, the edges where the arc meets the straight sides rounded with r = 29, the edge between the end face and one of these rounds with r = 18, a cut with an arc of radius 82 into the opposite side, its edges rounded with r = 5 and r = 24; then the edge between that side and the start face rounded with r = 14 (Fillet 6), which runs over the earlier rounds. When reported, Fillet 6 failed with Operation.Blend.Unsupported.Support; today it fails with Operation.Blend.CannotExtend. Expected: the fillet builds; the failure is the bug."
+description = "Bug report 2026-10-28-151855: a D-shaped profile on Right (a rectangle 113 × 75 with an arc of radius 44 on one side) extruded by 49, the edges where the arc meets the straight sides rounded with r = 29, the edge between the end face and one of these rounds with r = 18, a cut with an arc of radius 82 into the opposite side, its edges rounded with r = 5 and r = 24; then the edge between that side and the start face rounded with r = 14 (Fillet 6), which runs over the earlier rounds. When reported, Fillet 6 failed with Operation.Blend.Unsupported.Support, later with Operation.Blend.CannotExtend: beyond the end of its chain its contact curve rolls over a smooth edge onto an earlier round, where the blend has no cross sections up to the reach of the sheet. The faces at the vertex end its contact curves before, so the sheet reaches as far as the blend does, and the fillet builds: 21 faces, 51 edges, 32 vertices, the volume 390281.149 without the round less 3292.83 for the convex round, which runs over the earlier round of r = 5 and splits the side it leaves."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Fillet 6"
-error = "Operation.Blend.CannotExtend"
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test. Checked for plausibility: V − E + F = 2 with genus 0, and
+# the volume against that without the fillet (see the description).
