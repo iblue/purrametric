@@ -124,6 +124,11 @@ pub enum BooleanError {
     SheetOperands(BodyId),
     /// The sheet tool does not divide the target: its rim lies in the target, so the target has no side there.
     NotDividing(BodyId),
+    /// A ring edge of an operand that the other operand cuts has a curve that does not repeat over its range
+    /// ([`pm_topology::EdgeRef::repeats_over_range`]): a seam at the start of its range, across which its pieces
+    /// cannot run. A topology without seams needs a ring edge on a curve that runs on; the creator of the edge broke
+    /// that. Addition to the documentation, which assumes it.
+    SeamedRing(EdgeId),
 }
 
 /// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and the

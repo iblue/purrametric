@@ -212,7 +212,8 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// Every place lies in the range of its edge (t0 < t < t1; for a ring edge anywhere, moved into the range by the
-    /// period); two places of an edge with different vertices have different t.
+    /// period); two places of an edge with different vertices have different t; the curve of a ring edge repeats over
+    /// its range ([`pm_topology::EdgeRef::repeats_over_range`]).
     ///
     /// # Cost
     /// O(s log s) for sorting the s places, a `split_edge` per place.

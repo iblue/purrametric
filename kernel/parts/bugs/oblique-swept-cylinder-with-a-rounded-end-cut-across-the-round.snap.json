@@ -1,0 +1,95 @@
+{
+  "test": "bugs/oblique-swept-cylinder-with-a-rounded-end-cut-across-the-round",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Extrude 1",
+    "error": "Operation.Boolean.SeamedRing"
+  },
+  "hash": "2b7197b3d859693c",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 341060.9448535653,
+      "area": 31954.941763707273,
+      "centroid": [
+        6.403843352538648e-11,
+        14.757232099728435,
+        16.635365235377673
+      ],
+      "min": [
+        -61.89143546973732,
+        -58.15061367515821,
+        0.0
+      ],
+      "max": [
+        61.891435469744046,
+        94.32857222203577,
+        39.5561722715839
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 208,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 576158,
+        "LeafCopies": 4,
+        "NewtonSolves": 38973,
+        "NewtonSteps": 38663,
+        "NotConverged": 364,
+        "Projections": 5955,
+        "QuadratureIntervals": 1451,
+        "RootSteps": 100,
+        "SurfaceEvaluations": 422786
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 339336,
+        "NewtonSolves": 13111,
+        "NewtonSteps": 25551,
+        "NotConverged": 2955,
+        "Projections": 72368,
+        "RootSteps": 6398,
+        "SurfaceEvaluations": 2450617
+      }
+    }
+  ]
+}

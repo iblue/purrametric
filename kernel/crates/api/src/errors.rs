@@ -303,6 +303,9 @@ impl Coded for BooleanError {
             BooleanError::NotDividing(_) => {
                 data.segment("NotDividing");
             }
+            BooleanError::SeamedRing(_) => {
+                data.segment("SeamedRing");
+            }
             BooleanError::IntersectionFailed(_, why) => {
                 data.segment("IntersectionFailed");
                 data.segment(match why {

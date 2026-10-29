@@ -4,13 +4,18 @@
 use std::f64::consts::{PI, TAU};
 
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Plane};
+use std::sync::Arc;
+
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{
+    Circle, Curve, CurveEval, ExtrusionSurface, Frame, KnotVector, Line, Line2, Nurbs, PCurve, Plane, Surface,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, asin, sin_cos, sqrt};
-use pm_topology::{BodyId, CheckScope, Direction, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
-use crate::{BoolOp, BooleanResult, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+use crate::{BoolOp, BooleanError, BooleanResult, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
 
 /// The relative target of the volumes.
 const VOLUME_TARGET: f64 = 1e-9;
@@ -1570,4 +1575,103 @@ fn a_column_on_a_plate_whose_rim_follows_its_circle_keeps_its_loops_chained() {
         let volume = (area + PI * RADIUS * RADIUS) * HEIGHT;
         run(&mut world, plate, &[column], BoolOp::Unite, &[volume]);
     }
+}
+
+/// A column of height `height` over the closed curve `curve` in z = 0, which runs counterclockwise about z over
+/// [t0, t1], built face by face: its side on the extrusion of the curve and its ends on planes, bounded by two ring
+/// edges on the curve and on the curve moved up, without the checks of a profile, which takes a ring only over a whole
+/// period of its curve.
+fn column_on_curve(world: &mut World, curve: Curve, (t0, t1): (f64, f64), height: f64) -> BodyId {
+    let body = world.add_body(BodyKind::Solid, name(Token::Body, 1));
+    let shell = world.add_shell(body);
+    let up = Vec3::new(0.0, 0.0, height);
+    let raised = curve.transformed(&pm_numerics::Transform::from_translation(up));
+    let bottom = world.add_edge(curve.clone(), t0, t1, None, None, None, None);
+    let top = world.add_edge(raised.clone(), t0, t1, None, None, None, None);
+    let plane = |z: f64| Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"));
+    let lane = |edge, direction, pcurve| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        }],
+    };
+    let side = Surface::Extrusion(std::sync::Arc::new(ExtrusionSurface::new(curve.clone(), Vec3::Z)));
+    let along = |v: f64| PCurve::Line2(Line2::new(pm_numerics::Vec2::new(0.0, v), pm_numerics::Vec2::X));
+    let loops = vec![
+        lane(bottom, Direction::Along, along(0.0)),
+        lane(top, Direction::Against, along(height)),
+    ];
+    world.add_face(shell, side, Facing::Outward, name(Token::Side, 1), None, loops);
+    let (low, high) = (plane(0.0), plane(height));
+    let loops = vec![lane(bottom, Direction::Against, curve.on_plane(&low))];
+    world.add_face(
+        shell,
+        Surface::Plane(low),
+        Facing::Inward,
+        name(Token::Start, 1),
+        None,
+        loops,
+    );
+    let loops = vec![lane(top, Direction::Along, raised.on_plane(&high))];
+    world.add_face(
+        shell,
+        Surface::Plane(high),
+        Facing::Outward,
+        name(Token::End, 1),
+        None,
+        loops,
+    );
+    body
+}
+
+#[test]
+fn a_ring_edge_on_a_curve_closed_only_over_its_range_fails_where_it_is_cut() {
+    // A smooth closed cubic around the z axis, clamped over [0, 5]: its first and last control points meet at (5, 0)
+    // and the tangents there agree, but beyond its range it runs on along the tangent of its end, so the rings of a
+    // column on it have a seam at their start. A block across the rim of the top cuts the ring there; closed at the
+    // first cut over [t, t + 5], it would run beyond the range.
+    let r = 5.0;
+    let around = |degrees: f64| {
+        let (s, c) = sin_cos(degrees * PI / 180.0);
+        Vec3::new(6.0 * c, 6.0 * s, 0.0)
+    };
+    let points = vec![
+        Vec3::new(r, 0.0, 0.0),
+        Vec3::new(r, 3.0, 0.0),
+        around(70.0),
+        around(140.0),
+        around(220.0),
+        around(290.0),
+        Vec3::new(r, -3.0, 0.0),
+        Vec3::new(r, 0.0, 0.0),
+    ];
+    let knots = KnotVector::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0],
+        false,
+    )
+    .expect("clamped knots");
+    let seamed = Curve::Nurbs(Arc::new(
+        Nurbs::new(Arc::new(knots), points, Vec::new()).expect("a closed cubic"),
+    ));
+    let mut world = World::new();
+    let column = column_on_curve(&mut world, seamed, (0.0, 5.0), 10.0);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let ring = world
+        .body(column)
+        .edges()
+        .find(|e| e.is_ring() && e.middle().z > 5.0)
+        .expect("the ring of the top")
+        .id();
+    assert!(!world.edge(ring).repeats_over_range());
+    let tool = block(&mut world, 2, Vec3::new(3.0, -1.0, 8.0), Vec3::new(8.0, 1.0, 12.0));
+    let failed = world.boolean(column, &[tool], BoolOp::Subtract);
+    assert_eq!(failed, Err(BooleanError::SeamedRing(ring)));
+    // The general case: on the circle, which repeats, the same cut succeeds.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let column = column_on_curve(&mut world, Curve::Circle(Circle::new(frame, r)), (0.0, TAU), 10.0);
+    let tool = block(&mut world, 2, Vec3::new(3.0, -1.0, 8.0), Vec3::new(8.0, 1.0, 12.0));
+    assert!(world.boolean(column, &[tool], BoolOp::Subtract).is_ok());
 }
