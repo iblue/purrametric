@@ -394,6 +394,113 @@ fn one_edge_of_a_rounded_rim_propagates_around_it() {
     assert_valid_with_volume(&mut world, body, rounded_block_volume() - removed);
 }
 
+/// The rim round of [`rounded_block`] for [`segment_boss_on_a_rounded_rim`]: its top face keeps the rounded rectangle
+/// moved inwards by it, whose corner arcs of radius 3 − r meet the straight contact edges at vertices where every edge
+/// is smooth.
+const RIM_ROUND: f64 = 1.0;
+
+/// The centre of the arc of the boss of [`segment_boss_on_a_rounded_rim`] on the top face.
+const SEGMENT_CENTRE: (f64, f64) = (4.5, 3.0);
+
+/// The radius of that arc.
+const SEGMENT_RADIUS: f64 = 1.5;
+
+/// The radius of the round of its foot: the contact curve on the top face is the circle of radius
+/// [`SEGMENT_RADIUS`] + it = 2.5 about [`SEGMENT_CENTRE`], which runs through (3, 1), where the corner arc of the top
+/// face meets its straight front edge: (−1.5, −2) from the centre.
+const SEGMENT_FOOT_ROUND: f64 = 1.0;
+
+/// The rounded block with its rim rounded by [`RIM_ROUND`] and on its top a boss 3 high whose outline is the arc of
+/// [`SEGMENT_RADIUS`] about [`SEGMENT_CENTRE`] from 200° to 340° through its lowest point and the chord between its
+/// ends. With the edge of the foot of the arc.
+fn segment_boss_on_a_rounded_rim(world: &mut World) -> (BodyId, EdgeId) {
+    let body = rounded_block(world);
+    let edge = edge_between(world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+    fillet(world, body, &[(vec![edge], RIM_ROUND)]).expect("the rim round");
+    let (cx, cy) = SEGMENT_CENTRE;
+    let (from, to) = (200.0_f64.to_radians(), 340.0_f64.to_radians());
+    let at = |angle: f64| {
+        let (s, c) = sin_cos(angle);
+        Vec3::new(cx + SEGMENT_RADIUS * c, cy + SEGMENT_RADIUS * s, 10.0)
+    };
+    let loops = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::new(cx, cy, 10.0), Vec3::Z, Vec3::X).expect("not parallel"),
+                    SEGMENT_RADIUS,
+                )),
+                t0: from,
+                t1: to,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            },
+            segment(at(to), at(from), 2),
+        ],
+        corners: vec![at(from), at(to)],
+    }];
+    let boss = extruded(world, 2, 10.0, &loops, 3.0);
+    world.boolean(body, &[boss], BoolOp::Unite).expect("the boss");
+    name_all(world);
+    let foot = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let m = e.middle();
+            matches!(e.curve(), Curve::Circle(_)) && (m.z - 10.0).abs() < 1e-9 && m.dist(at(1.5 * PI)) < 1e-9
+        })
+        .map(|e| e.id())
+        .expect("the foot of the arc");
+    (body, foot)
+}
+
+#[test]
+fn a_contact_curve_through_a_vertex_of_smooth_edges_changes_its_support_there() {
+    // The contact curve of the round of the arc foot leaves the top face through the vertex (3, 1, 10), where the
+    // corner arc of the top face meets its straight front edge, both smooth: the ball rolls on onto the round of the
+    // straight front edge, the face its continuation enters, and comes back onto the top face across the straight
+    // contact edge at (6, 1, 10).
+    let mut world = World::new();
+    let (body, foot) = segment_boss_on_a_rounded_rim(&mut world);
+    let faces_before = world.body(body).faces().count();
+    let result = fillet(&mut world, body, &[(vec![foot], SEGMENT_FOOT_ROUND)]).expect("the change of support");
+    assert_eq!(
+        result.faces.len(),
+        3,
+        "on the top face, on the round of the front edge, on the top face again"
+    );
+    assert_eq!(world.body(body).faces().count(), faces_before + 3);
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    // The cross curve between the first two pieces ends at the vertex: their contact curves meet there.
+    let joint = Vec3::new(3.0, 1.0, 10.0);
+    let at_joint = |f: pm_topology::FaceId| {
+        world
+            .face(f)
+            .lanes()
+            .filter_map(|l| l.start_vertex())
+            .any(|v| v.point().dist(joint) < 1e-6)
+    };
+    assert!(
+        at_joint(result.faces[0]) && at_joint(result.faces[1]),
+        "both pieces end at the vertex"
+    );
+    let supports = |f: pm_topology::FaceId| -> Vec<Surface> {
+        world
+            .face(f)
+            .lanes()
+            .filter_map(|l| l.partner())
+            .map(|o| o.face().surface().clone())
+            .collect()
+    };
+    assert!(
+        supports(result.faces[1])
+            .iter()
+            .any(|s| matches!(s, Surface::Cylinder(_))),
+        "the middle piece rolls on the round of the front edge"
+    );
+}
+
 #[test]
 fn a_chain_ending_where_the_next_edge_continues_it_tangentially_has_no_cap() {
     // The same edge without propagation: at its ends the edge of the arc on the top face continues it tangentially,

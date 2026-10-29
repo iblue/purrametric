@@ -14,10 +14,11 @@
 //! A vertex where three or more chains of one convexity and one constant radius end and every sharp edge is blended
 //! gets a piece of a sphere (B5, [`SphereCorner`]); the blends there end at their cross sections through its centre.
 //!
-//! Deviation: a corner where no sphere fits (the setback patch), a change of support through a vertex of the support,
-//! a cliff edge and a ring edge whose contact curve crosses the boundary of its support or the contact curve of
-//! another piece fail here with [`BlendError::Unsupported`]. A contact curve that crosses a smooth edge, on the edge or
-//! beyond the end of the chain, changes the support of its piece there ([`change_supports`]). At a joint the support
+//! Deviation: a corner where no sphere fits (the setback patch), a cliff edge and a ring edge whose contact curve
+//! crosses the boundary of its support or the contact curve of another piece fail here with
+//! [`BlendError::Unsupported`]. A contact curve that crosses a smooth edge, on the edge or beyond the end of the chain,
+//! changes the support of its piece there ([`change_supports`]), and so does one that crosses the loop of its support
+//! in a vertex whose edges on its way are smooth ([`through_vertex`]). At a joint the support
 //! may change across the smooth edge through the vertex; the corners of the shared cross curve then lie on that edge.
 //! The piece of a ring edge is an annulus between its two closed contact curves. The overflow over a sharp edge
 //! resolved by a notch needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind
@@ -1073,8 +1074,9 @@ fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Ove
 /// the smooth edge below a round onto the side before the end face of the prism caps the blend, and that face cuts
 /// the parts on both sides of the change.
 ///
-/// Deviation: a crossing through a vertex of the support stays a change of support the sheet does not resolve
-/// ([`BlendUnsupported::Support`], from the segments). The end of a chain is decided per piece (the crossings and
+/// A crossing through a vertex of the support changes the support onto the face its continuation enters there if every
+/// edge crossed on the way is smooth ([`through_vertex`]); otherwise the segments resolve it as an overflow over the
+/// first sharp one. The end of a chain is decided per piece (the crossings and
 /// the continuation of an edge, [`Builder::continuation`]): where the other contact curve meets the continuation of
 /// the edge of its support at the vertex before the change of support in the extension, the piece beyond the change
 /// sees that contact curve stay on its support and fails with [`BlendError::NoCap`] (the side below the round
@@ -1491,30 +1493,170 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<(Vec<Change>, [Vec<Cros
             c.t1 > c.t0 || ends.iter().all(|end| end.dist(p) > tol)
         });
         for crossing in &crossings {
-            let ([span], Transition::Entering | Transition::Leaving) = (&crossing.lanes[..], crossing.kind) else {
-                continue;
-            };
-            if crossing.t1 > crossing.t0 || !crosses_within(crossing, piece.range) {
-                continue;
-            }
-            let edge = face.lane_at(span.lane).edge();
-            if !edge.is_smooth() {
+            if !matches!(crossing.kind, Transition::Entering | Transition::Leaving)
+                || !in_a_point(crossing)
+                || !crosses_within(crossing, piece.range)
+            {
                 continue;
             }
-            let Some(beyond) = edge.lanes().find(|l| l.face().id() != support) else {
-                continue;
+            let (beyond, uv_beyond) = match &crossing.lanes[..] {
+                [span] => {
+                    let edge = face.lane_at(span.lane).edge();
+                    if !edge.is_smooth() {
+                        continue;
+                    }
+                    let Some(beyond) = edge.lanes().find(|l| l.face().id() != support) else {
+                        continue;
+                    };
+                    (beyond.face().id(), beyond.pcurve().eval(span.lane_t0))
+                }
+                _ => {
+                    // Through a vertex of the support: onto the face its continuation enters, if every edge it
+                    // crosses on the way there is smooth; otherwise an overflow, which the segments resolve.
+                    let Some(through) = through_vertex(world, support, contact, crossing, piece.width) else {
+                        continue;
+                    };
+                    let Some((entered, uv)) = through.entered else {
+                        continue;
+                    };
+                    if !through.crossed.iter().all(|&e| world.edge(e).is_smooth()) {
+                        continue;
+                    }
+                    (entered, uv)
+                }
             };
             out.push(Change {
                 side,
                 t: crossing.t0,
                 kind: crossing.kind,
-                beyond: beyond.face().id(),
-                uv_beyond: beyond.pcurve().eval(span.lane_t0),
+                beyond,
+                uv_beyond,
             });
         }
         *slot = crossings;
     }
     Ok((out, all))
+}
+
+/// How far beyond a vertex of its support a contact curve is followed to find the face its continuation enters
+/// ([`through_vertex`]), as a share of the width of the strip. The faces at a vertex that a change of support joins
+/// meet G1, so the continuation of the support deviates from the face it enters by the square of that distance times
+/// the curvature: a hundredth of the width lies far beyond the tolerance of the vertex and so near it that no other
+/// face lies between, for any face at the vertex at least a hundredth of the width wide, far below the minimum size of
+/// a face next to a blend.
+const VERTEX_PROBE_SHARE: f64 = 0.01;
+
+/// A crossing of a contact curve with the loop of its support in a vertex ([`through_vertex`]).
+struct VertexCrossing {
+    /// The face at the vertex the continuation of the contact curve beyond it enters, with the parameters of the vertex
+    /// on it; none if the continuation enters no face at the vertex.
+    entered: Option<(FaceId, Vec2)>,
+    /// The edges at the vertex the contact curve crosses from its support to that face, in the order of the walk
+    /// around the vertex; where no face is entered, the edges of both lanes of the support at the vertex.
+    crossed: Vec<EdgeId>,
+}
+
+/// Where the contact curve `contact` of a piece whose strip is `width` wide crosses the loop of its support `support`
+/// in a vertex v (a crossing in a point that meets two lanes, the ends of their edges at v): the face at v that its
+/// continuation enters, found by the face at v whose surface holds the point [`VERTEX_PROBE_SHARE`] widths beyond v on
+/// the contact curve within the face, and the edges it crosses there: the shorter of the two walks around v from the
+/// support across the edges at v (from one lane to its partner, and on in that face to its other lane at v) that
+/// reaches that face. None if the crossing is not in a vertex.
+///
+/// Decision: the support changes through a vertex as it does across an edge (B2), if every edge crossed on the way is
+/// smooth: the faces there continue each other tangentially, and the ball rolls on onto the face it reaches (the
+/// corner arc and the straight edge of a rounded rim, where the contact curve of another round passes their joint).
+/// Otherwise the first sharp edge on the way is overflowed. Rejected: refusing it (the blend fails on a part whose
+/// faces are all smooth there), and the face of the first lane (the contact curve need not enter it).
+///
+/// # Cost
+/// One point of the contact curve, per face at v a projection and a classification, and the walks around v, each
+/// O(edges at v · lanes of a loop).
+fn through_vertex(
+    world: &World,
+    support: FaceId,
+    contact: &ContactCurve,
+    crossing: &Crossing,
+    width: f64,
+) -> Option<VertexCrossing> {
+    if crossing.lanes.len() < 2 || !in_a_point(crossing) {
+        return None;
+    }
+    let face = world.face(support);
+    let v = crossing.lanes.iter().find_map(|span| {
+        let edge = face.lane_at(span.lane).edge();
+        vertex_at(edge, span.lane_t0)
+    })?;
+    // The lanes of the support at v: the walks around v begin with them.
+    let at_v: Vec<LaneRef<'_>> = crossing
+        .lanes
+        .iter()
+        .map(|span| face.lane_at(span.lane))
+        .filter(|l| l.edge().vertices().any(|x| x.id() == v))
+        .collect();
+    let t = crossing.t0;
+    let speed = contact.curve.derivative(t).length();
+    let step = if speed > 0.0 {
+        VERTEX_PROBE_SHARE * width / speed
+    } else {
+        0.0
+    };
+    let probe = contact.curve.eval(match crossing.kind {
+        Transition::Entering => t - step,
+        Transition::Leaving | Transition::Touching => t + step,
+    });
+    let mut faces: Vec<FaceId> = world
+        .vertex(v)
+        .edges()
+        .flat_map(|e| e.lanes().map(|l| l.face().id()).collect::<Vec<_>>())
+        .filter(|&f| f != support)
+        .collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let entered = faces.into_iter().find_map(|f| {
+        let other = world.face(f);
+        let (uv, _) = other.surface().project(probe, other.uv_box());
+        if other.classify(uv) != Containment::Inside {
+            return None;
+        }
+        let lane = other
+            .lanes()
+            .find(|l| l.edge().vertices().any(|x| x.id() == v))
+            .expect("a face with an edge at the vertex has a lane there");
+        let at_start = lane.start_vertex().is_some_and(|x| x.id() == v);
+        let uv_v = if at_start { lane.start_uv() } else { lane.end_uv() };
+        Some((f, uv_v))
+    });
+    let Some((target, _)) = entered else {
+        return Some(VertexCrossing {
+            entered: None,
+            crossed: at_v.iter().map(|l| l.edge().id()).collect(),
+        });
+    };
+    let limit = world.vertex(v).edges().count();
+    let walk = |from: LaneRef<'_>| -> Option<Vec<EdgeId>> {
+        let mut crossed = Vec::new();
+        let mut lane = from;
+        for _ in 0..limit {
+            crossed.push(lane.edge().id());
+            let partner = lane.partner()?;
+            if partner.face().id() == target {
+                return Some(crossed);
+            }
+            lane = if partner.end_vertex().is_some_and(|x| x.id() == v) {
+                partner.next()
+            } else {
+                partner.previous()
+            };
+        }
+        None
+    };
+    let crossed = at_v
+        .iter()
+        .filter_map(|&l| walk(l))
+        .min_by_key(Vec::len)
+        .unwrap_or_else(|| at_v.iter().map(|l| l.edge().id()).collect());
+    Some(VertexCrossing { entered, crossed })
 }
 
 /// Builds the curves and corners of the sheet.
@@ -1588,7 +1730,7 @@ struct Continued {
     tol: f64,
 }
 
-impl Builder<'_> {
+impl<'w> Builder<'w> {
     /// The piece of edge `edge` of chain `c` with its blend: its range, extended beyond every open end k by the length
     /// `reach[k]` ([`cap_reach`]), or as far as the range of the blend surface reaches if it ends before (kept in
     /// [`Builder::bounded`]), and cut back to `at_corner[k]` at an end at a corner, and its contact curves over it;
@@ -2131,8 +2273,7 @@ impl Builder<'_> {
             if !crosses_within(crossing, (a, b)) || beyond(crossing.t0, crossing.t1) {
                 continue;
             }
-            let lane = face.lane_at(crossing.lanes[0].lane);
-            let crossed = lane.edge();
+            let crossed = self.crossed_edge(support, contact, crossing, piece.width);
             if crossed.is_smooth() {
                 return Err(BlendError::Unsupported(BlendUnsupported::Support(
                     piece.edge,
@@ -2931,6 +3072,26 @@ impl Builder<'_> {
         })
     }
 
+    /// The edge of the support `support` that the contact curve `contact` (of a piece whose strip is `width` wide)
+    /// crosses at `crossing`: the edge of the lane it meets; through a vertex, of the edges it crosses on its way to
+    /// the face its continuation enters ([`through_vertex`]) the first sharp one, or the first one if all are smooth
+    /// (a change of support, resolved before) or the face is not found.
+    fn crossed_edge(&self, support: FaceId, contact: &ContactCurve, crossing: &Crossing, width: f64) -> EdgeRef<'w> {
+        let first = self.world.face(support).lane_at(crossing.lanes[0].lane).edge();
+        if crossing.lanes.len() < 2 || !in_a_point(crossing) {
+            return first;
+        }
+        through_vertex(self.world, support, contact, crossing, width)
+            .and_then(|through| {
+                through
+                    .crossed
+                    .into_iter()
+                    .map(|e| self.world.edge(e))
+                    .find(|e| !e.is_smooth())
+            })
+            .unwrap_or(first)
+    }
+
     /// The resolution of a contact curve that crosses the sharp edge `crossed` of its support, after the table of
     /// overflows: at the end of the chain (the edge meets the vertex where the chain ends, or the crossing lies in the
     /// extension) a notch, which is a cap, unless the edge is a cliff edge; in the middle of the chain a cliff edge if
@@ -3193,6 +3354,12 @@ impl Builder<'_> {
             }
         })
     }
+}
+
+/// Whether a crossing is one in a point: every lane it meets it meets in a point (in a vertex, at the ends of two
+/// lanes, whose hits the crossing joined within the tolerance of the vertex, their parameters a little apart).
+fn in_a_point(crossing: &Crossing) -> bool {
+    crossing.lanes.iter().all(|span| span.t1 <= span.t0)
 }
 
 /// Whether the place of a crossing lies inside the range (a, b) of a piece: not at its ends, which are corners of

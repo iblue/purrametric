@@ -331,7 +331,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .collect();
         // The faces that touch the piece tangentially where it joins its neighbours in the chain: their supports,
         // which continue its own across the smooth edge at the joint. Not cut, like its own supports.
-        let touching: BTreeSet<FaceId> = joined_supports(traced, i);
+        let touching: BTreeSet<FaceId> = joined_supports(world, traced, i);
         // Edges of the body that pierce the piece: of faces that are no supports of it, away from the blended
         // edges, each point inside the edge and inside the piece (the wall of a pocket deeper than the blend).
         let mut pierced: Vec<(EdgeId, Vec3, usize)> = Vec::new();
@@ -897,8 +897,10 @@ fn merge_extension(
     Ok(())
 }
 
-/// The supports of the pieces joined to piece `i` at a cross curve, without its own.
-fn joined_supports(traced: &Traced, i: usize) -> BTreeSet<FaceId> {
+/// The supports of the pieces joined to piece `i` at a cross curve, without its own; and where a cross curve of the
+/// piece ends at a vertex of the body whose edges are all smooth (the support changes through it, B2), every face at
+/// that vertex: they continue the supports tangentially there and touch the piece only in that corner.
+fn joined_supports(world: &World, traced: &Traced, i: usize) -> BTreeSet<FaceId> {
     let sheet = &traced.sheet;
     let crosses: BTreeSet<usize> = sheet.pieces[i]
         .loops
@@ -908,6 +910,24 @@ fn joined_supports(traced: &Traced, i: usize) -> BTreeSet<FaceId> {
         .filter(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Cross))
         .collect();
     let mut out = BTreeSet::new();
+    let own = &traced.pieces[i].supports;
+    for &c in &crosses {
+        for k in [sheet.curves[c].start, sheet.curves[c].end].into_iter().flatten() {
+            let CornerOn::Vertex(v) = sheet.corners[k].on else {
+                continue;
+            };
+            // The edges of the body at the vertex; the curves of the sheet there have no lanes yet.
+            let vertex = world.vertex(v);
+            if vertex.edges().all(|e| e.is_smooth() || e.lanes().next().is_none()) {
+                out.extend(
+                    vertex
+                        .edges()
+                        .flat_map(|e| e.lanes().map(|l| l.face().id()).collect::<Vec<_>>())
+                        .filter(|f| !own.contains(f)),
+                );
+            }
+        }
+    }
     for (j, piece) in traced.pieces.iter().enumerate() {
         let joined = j != i
             && sheet.pieces[j]

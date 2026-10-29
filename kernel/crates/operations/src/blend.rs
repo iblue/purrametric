@@ -32,9 +32,9 @@
 //!   vertex whose sharp edges are all blended, the point at the radius from all its faces. Where none fits the corner
 //!   needs the setback patch ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
 //! - **Support:** a contact curve that crosses a smooth edge changes its support there, on the edge or in the
-//!   extension beyond the end of the chain: the piece goes on on the face beyond. Through a vertex of the support it
-//!   does not ([`BlendUnsupported::Support`]); a cliff edge needs the support by a curve
-//!   ([`BlendUnsupported::Overflow`]). At a joint of tangential edges the support may change across the smooth edge
+//!   extension beyond the end of the chain: the piece goes on on the face beyond; through a vertex of the support on
+//!   the face its continuation enters there, if every edge it crosses on the way is smooth. A cliff edge needs the
+//!   support by a curve ([`BlendUnsupported::Overflow`]). At a joint of tangential edges the support may change across the smooth edge
 //!   through the vertex (the lines and arcs of a rounded rim): the contact curves meet on that edge.
 //! - **Continuation of an edge** (the anchor `Beyond`): built where a contact curve stays on its support beyond the
 //!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at

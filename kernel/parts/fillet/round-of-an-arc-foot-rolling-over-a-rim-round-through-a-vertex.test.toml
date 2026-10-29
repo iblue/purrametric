@@ -1,0 +1,18 @@
+description = "A block 20 × 10 × 10 whose vertical edges are rounded with r = 3 in its sketch, its top rim rounded with r = 1 (Fillet 1, one straight edge propagated around the rim), and on the top a boss 3 high whose outline is the arc of radius 1.5 about (4.5, 3) from 200° to 340° through its lowest point and the chord between its ends; the foot of the arc rounded with r = 1 (Fillet 2). The contact curve on the top face, the circle of radius 2.5 about (4.5, 3), runs through the vertex (3, 1, 10) where the corner arc of the top face meets its straight front edge, both contact edges of the rim round and smooth: the support changes there onto the round of the straight front edge, the face the continuation enters, and back onto the top face across its straight contact edge at (6, 1, 10). The round has three pieces."
+
+# Checked: 24 faces (the 18 of the rim-rounded block, the 3 of the boss and the 3 pieces of the round), 55 edges and
+# 33 vertices give V − E + F = 2, one shell of genus 0. The body before Fillet 2 has 1917.35098; the round adds 0.87246,
+# against 0.90371 for the spandrel (1 − π/4)·r² swept along the arc of the boss over a flat floor at the radius
+# 1.5 + r·(10 − 3π)/(3·(4 − π)) of its centroid (Pappus): over the round of the front edge the ball sits lower, and at
+# the ends of the arc the chord side caps the round. Not computed by hand beyond that.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 55
+vertices = 33
+genus = 0
+volume = 1918.223438848469
+area = 927.6732020856972
+centroid = [9.980073480785284, 4.989255824020011, 4.9944152555811465]
