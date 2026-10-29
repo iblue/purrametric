@@ -1013,7 +1013,8 @@ function partTest(test: string, verdict: PartTestResult['verdict']): PartTestRes
         ? [{ reason: 'Extrude 1 fails with Parameter.LengthNotPositive', position: null, counter: false }]
         : [],
     changes: [],
-    times: [{ feature: 'Extrude 1', time: 0.25 }],
+    times: [{ feature: 'Extrude 1', time: 0.25, budget: null, check: 'unbudgeted' }],
+    counterBudgets: [],
     snapshot: {
       test,
       outcome: { type: 'built' },

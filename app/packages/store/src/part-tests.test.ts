@@ -6,7 +6,16 @@ import { createPartTests } from './part-tests';
 
 /** A result of a test that passed unchanged. */
 function result(test: string): PartTestResult {
-  return { test, description: '', verdict: 'unchanged', failures: [], changes: [], times: [], snapshot: null };
+  return {
+    test,
+    description: '',
+    verdict: 'unchanged',
+    failures: [],
+    changes: [],
+    times: [],
+    counterBudgets: [],
+    snapshot: null,
+  };
 }
 
 /** A report of the tests named. */

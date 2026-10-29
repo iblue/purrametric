@@ -20,6 +20,11 @@
 //!   area = 2800.0
 //!   centroid = [20.0, 10.0, 5.0]
 //!   face_names = ["…"]
+//!
+//!   [budget]                      # the bounds of the work and the time, see the budgets
+//!   surface_evaluations = 20000
+//!   [budget.time_ms]
+//!   "Extrude 1" = 10
 //!   ```
 //!
 //! - `extrude/blind/box.snap.json`: the approved result ([`pm_protocol::testing::Snapshot`]), written only by
@@ -39,6 +44,8 @@ use std::path::{Path, PathBuf};
 
 use pm_protocol::testing::{BodySnapshot, Snapshot, TestOutcome};
 use serde::{Deserialize, Serialize};
+
+use crate::budget::Budget;
 
 /// The extension of the part file of a test.
 pub const PART_EXTENSION: &str = ".part.json";
@@ -63,6 +70,8 @@ pub struct PartTest {
     pub source: PartSource,
     /// What the result must satisfy beyond the validity.
     pub expectations: Vec<Expectation>,
+    /// The bounds of its counters and of the times of its features.
+    pub budget: Budget,
 }
 
 /// Where the part of a test comes from. Only part files exist so far; parts built in code and the reproduction files
@@ -192,6 +201,8 @@ struct TestFile {
     fails: Option<FailsFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<BodyFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget: Option<toml::Table>,
 }
 
 /// An expected failure as written.
@@ -310,11 +321,16 @@ impl PartTest {
             }
             let parsed: TestFile =
                 toml::from_str(&text).map_err(|e| DiscoveryError::Expectations(file.clone(), e.to_string()))?;
+            let budget = match &parsed.budget {
+                Some(table) => Budget::read(table, None).map_err(|e| DiscoveryError::Expectations(file.clone(), e))?,
+                None => Budget::default(),
+            };
             tests.push(PartTest {
                 name: name_below(parts, &file, TEST_EXTENSION),
                 description: parsed.description.clone(),
                 source: PartSource::File(part),
                 expectations: parsed.expectations(),
+                budget,
             });
         }
         tests.sort_by(|a, b| a.name.cmp(&b.name));
@@ -382,6 +398,7 @@ pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<S
         description: description.to_string(),
         fails,
         bodies,
+        budget: None,
     };
     let text = toml::to_string(&file).expect("a file of expectations holds only strings, numbers, arrays and tables");
     Ok(format!("{PROPOSAL_COMMENT}\n{text}"))
@@ -595,6 +612,26 @@ mod tests {
         assert!(matches!(PartTest::discover(&dir), Err(DiscoveryError::NoPart(_))));
         fs::write(dir.join("a.part.json"), "{}").expect("writes");
         fs::write(dir.join("a.test.toml"), "description = \"x\"\nunknown = 1\n").expect("writes");
+        assert!(matches!(
+            PartTest::discover(&dir),
+            Err(DiscoveryError::Expectations(..))
+        ));
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn a_budget_is_read_with_the_expectations_and_refused_where_it_names_no_counter() {
+        let dir = directory("budget");
+        fs::write(dir.join("a.part.json"), "{}").expect("writes");
+        fs::write(
+            dir.join("a.test.toml"),
+            "description = \"x\"\n[budget]\nnewton_steps = 5\n[budget.time_ms]\n\"Fillet 1\" = 30\n",
+        )
+        .expect("writes");
+        let tests = PartTest::discover(&dir).expect("reads");
+        assert_eq!(tests[0].budget.counters, vec![(pm_trace::Counter::NewtonSteps, 5)]);
+        assert_eq!(tests[0].budget.times, vec![("Fillet 1".to_string(), 30.0)]);
+        fs::write(dir.join("a.test.toml"), "description = \"x\"\n[budget]\nnewton = 5\n").expect("writes");
         assert!(matches!(
             PartTest::discover(&dir),
             Err(DiscoveryError::Expectations(..))

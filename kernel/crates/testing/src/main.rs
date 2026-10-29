@@ -19,8 +19,8 @@
 //! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
 //! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
 //! author approves as intended. `translate` builds the part of a program as the library does, to start a test with
-//! `new` from a program written by hand; a feature that fails ends it with the failure instead of a part. `run` writes one line per test with its verdict, name and time, and below it what
-//! failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
+//! `new` from a program written by hand; a feature that fails ends it with the failure instead of a part. `run` writes one line per test with its verdict, name and time, and below it every
+//! time and counter the test has a budget for, with the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
 //! are those of the repository.
 //!
@@ -36,10 +36,10 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use pm_protocol::testing::{PartTestReport, Verdict};
+use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
-    BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner,
-    repository_library, repository_parts,
+    BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryManifest, MANIFEST_FILE, PERF_MIN_TIME,
+    PartTest, TestRunner, repository_library, repository_parts,
 };
 
 mod library_run;
@@ -114,21 +114,35 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
-/// The text of a report, one line per test and its failures and changes below it, the part tests first.
+/// The text of a report, one line per test with its verdict, name and time, and below it every time and counter with
+/// a budget, what failed and what changed; the part tests first.
 fn text(report: &PartTestReport) -> String {
     let mut out = String::new();
     let lines = report
         .tests
         .iter()
-        .map(|t| (&t.test, t.verdict, &t.times, &t.failures, &t.changes))
-        .chain(
-            report
-                .intersections
-                .iter()
-                .map(|t| (&t.test, t.verdict, &t.times, &t.failures, &t.changes)),
-        );
+        .map(|t| {
+            (
+                &t.test,
+                t.verdict,
+                &t.times,
+                &t.counter_budgets,
+                &t.failures,
+                &t.changes,
+            )
+        })
+        .chain(report.intersections.iter().map(|t| {
+            (
+                &t.test,
+                t.verdict,
+                &t.times,
+                &t.counter_budgets,
+                &t.failures,
+                &t.changes,
+            )
+        }));
     let mut counts = [0usize; 3];
-    for (test, verdict, times, failures, changes) in lines {
+    for (test, verdict, times, counter_budgets, failures, changes) in lines {
         let (label, slot) = match verdict {
             Verdict::Unchanged => ("unchanged", 0),
             Verdict::Changed => ("changed  ", 1),
@@ -137,6 +151,24 @@ fn text(report: &PartTestReport) -> String {
         counts[slot] += 1;
         let time: f64 = times.iter().map(|f| f.time).sum();
         out.push_str(&format!("{label} {test} ({time:.1} ms)\n"));
+        for t in times {
+            if let Some(budget) = t.budget {
+                let check = match t.check {
+                    TimeCheck::Unbudgeted => "no budget".to_string(),
+                    TimeCheck::Debug => "not checked (debug)".to_string(),
+                    TimeCheck::Short => format!("not checked (below {PERF_MIN_TIME} ms)"),
+                    TimeCheck::Within => "within".to_string(),
+                    TimeCheck::Exceeded => "EXCEEDED".to_string(),
+                };
+                out.push_str(&format!(
+                    "    time: {} {:.1} ms, budget {budget} ms: {check}\n",
+                    t.feature, t.time
+                ));
+            }
+        }
+        for c in counter_budgets {
+            out.push_str(&format!("    budget: {} {} of {}\n", c.counter, c.count, c.budget));
+        }
         for f in failures {
             out.push_str(&format!("    failed: {}\n", f.reason));
         }

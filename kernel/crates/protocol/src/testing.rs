@@ -49,6 +49,8 @@ pub struct PartTestResult {
     pub changes: Vec<String>,
     /// The time of every computed feature in this run, in ms. Not deterministic, so not part of the snapshot.
     pub times: Vec<FeatureTime>,
+    /// The counters the test gives a budget for, in the order of its file.
+    pub counter_budgets: Vec<CounterBudget>,
     /// The result in the form of a snapshot, which approving the test writes; none if the part could not be read.
     pub snapshot: Option<Snapshot>,
 }
@@ -62,7 +64,7 @@ pub enum Verdict {
     Unchanged,
     /// Every check holds, but the hash or a counter differs from the snapshot, or there is none: to be approved.
     Changed,
-    /// A check fails: the validity, the determinism, an expectation or a counter above its tolerance.
+    /// A check fails: the validity, the determinism, an expectation, a counter above its tolerance or a budget.
     Failed,
 }
 
@@ -80,15 +82,51 @@ pub struct TestFailure {
     pub counter: bool,
 }
 
-/// The time of one feature in a run.
+/// The time of one feature in a run, with its budget.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FeatureTime {
     /// The feature, e.g. `Extrude 1`.
     pub feature: String,
-    /// The time, in ms.
+    /// The time, in ms, of the run with the trace `Off`: the median of several runs where the feature has a budget
+    /// and the build is a release build.
     pub time: f64,
+    /// The budget of the time, in ms, if the test gives one.
+    pub budget: Option<f64>,
+    /// How the time was judged against its budget.
+    pub check: TimeCheck,
+}
+
+/// How a time was judged against its budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TimeCheck {
+    /// The test gives no budget for it.
+    Unbudgeted,
+    /// Not checked: a debug build, whose times say nothing about a release build.
+    Debug,
+    /// Not checked: shorter than the shortest time that is checked, where the scatter of the system is as large as
+    /// the time.
+    Short,
+    /// Within the budget and its tolerance.
+    Within,
+    /// Above the budget by more than its tolerance: the test fails.
+    Exceeded,
+}
+
+/// A counter of a test against its budget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CounterBudget {
+    /// The counter by its identifier, e.g. `SurfaceEvaluations`.
+    pub counter: String,
+    /// Its value over the whole test.
+    pub count: u64,
+    /// Its upper bound; above it the test fails.
+    pub budget: u64,
 }
 
 /// The kept result of a part test.
@@ -204,6 +242,8 @@ pub struct IntersectionTestResult {
     /// The time of the intersection in this run, in ms, as one entry named `Intersect`. Not deterministic, so not
     /// part of the snapshot.
     pub times: Vec<FeatureTime>,
+    /// The counters the test gives a budget for, in the order of its file.
+    pub counter_budgets: Vec<CounterBudget>,
     /// The result in the form of a snapshot, which approving the test writes; none if the faces could not be built.
     pub snapshot: Option<IntersectionSnapshot>,
 }

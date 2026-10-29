@@ -6,6 +6,7 @@
 //!
 //! - [`PartTest`] and its [`Expectation`]s: one test per file of expectations, its part beside it.
 //! - [`IntersectionTest`]: the intersection of two faces of sheets in isolation, measured by its counters and its time.
+//! - [`Budget`]: the bounds of the counters and the times of a test, written in its file.
 //! - [`TestRunner`]: runs a test (validity, determinism, expectations, snapshot, comparison) and approves changes.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
@@ -15,6 +16,7 @@
 //! The verdicts follow the levels of the comparison with a snapshot: `Unchanged` (hash and counters the same),
 //! `Changed` (every check holds, but something differs: to be approved), `Failed` (a check fails; never approved).
 
+mod budget;
 mod featurescript;
 mod intersection;
 mod library;
@@ -24,6 +26,7 @@ mod translator;
 
 use std::path::PathBuf;
 
+pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, median, median_times};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{

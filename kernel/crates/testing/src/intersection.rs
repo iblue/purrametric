@@ -1,7 +1,8 @@
 //! The tests of intersections: two faces intersected in isolation, the second kind of test of the suite besides the
 //! part tests. The intersection of two surfaces is the core of the kernel and of every boolean and blend; a part test
 //! measures it only together with everything else a feature does. A test here measures one call of
-//! [`FaceAlgorithmsFaceRef::intersect`] between two sheets: deterministically by the counters, and by the time.
+//! [`FaceAlgorithmsFaceRef::intersect`] between two sheets: deterministically by the counters, in a release build by
+//! the time, against the budget of the test (see [`crate::Budget`]).
 //!
 //! A test `ssi/torus-touching-a-plane` consists of two files below the directory of the parts:
 //!
@@ -34,6 +35,10 @@
 //!   [expect]                              # hard expectations, optional
 //!   pieces = 1
 //!   points = 2
+//!
+//!   [budget]                              # the bounds of the counters and of the time of the intersection, optional
+//!   surface_evaluations = 20000
+//!   time_ms = 10.0
 //!   ```
 //!
 //! - `ssi/torus-touching-a-plane.snap.json`: the approved result ([`IntersectionSnapshot`]), written only by
@@ -46,6 +51,10 @@
 //! that range, the tracing of the intersection curves and the classification of their pieces against both faces. The
 //! points of the snapshot are evaluated afterwards. Every run builds the surfaces anew, so that no cache of an earlier
 //! run (the chunks of a fit, the nodes of a traced curve) makes a later one cheaper.
+//!
+//! **Budgets.** The budgets of the tests of the repository are the measurements of their first version: a counter
+//! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`]. The
+//! work on the performance of the intersection lowers them step by step, down to the 30 ms a whole round may take.
 //!
 //! **Why sheets.** The kernel never intersects unbounded surfaces: a boolean or a blend intersects faces, whose loops
 //! bound the search in the parameter planes and in space ([`FaceAlgorithmsFaceRef::intersect`]). A test of the
@@ -74,12 +83,13 @@ use pm_numerics::{BitHash, StableHasher, Vec2, Vec3};
 use pm_operations::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
-    PieceSnapshot, PointKindSnapshot, PointSnapshot, TestFailure,
+    PieceSnapshot, PointKindSnapshot, PointSnapshot, TestFailure, TimeCheck,
 };
 use pm_topology::{FaceId, Facing, World};
 use pm_trace::{Trace, TraceLevel, TraceRecord, monotonic_clock};
 use serde::Deserialize;
 
+use crate::budget::{Budget, RELEASE, median};
 use crate::runner::{NANOS_PER_MILLI, TestRunner, compare_counters, counters, failure, verdict};
 use crate::test::{DiscoveryError, collect, name_below, name_matches};
 
@@ -106,6 +116,8 @@ pub struct IntersectionTest {
     pub description: String,
     /// The file the test was read from.
     pub path: PathBuf,
+    /// The bounds of its counters and of the time of the intersection.
+    pub budget: Budget,
     file: IntersectionFile,
 }
 
@@ -136,10 +148,17 @@ impl IntersectionTest {
     fn read(parts: &Path, path: PathBuf, text: &str) -> Result<IntersectionTest, DiscoveryError> {
         let file: IntersectionFile =
             toml::from_str(text).map_err(|e| DiscoveryError::Expectations(path.clone(), e.to_string()))?;
+        let budget = match &file.budget {
+            Some(table) => {
+                Budget::read(table, Some(INTERSECT)).map_err(|e| DiscoveryError::Expectations(path.clone(), e))?
+            }
+            None => Budget::default(),
+        };
         Ok(IntersectionTest {
             name: name_below(parts, &path, INTERSECTION_EXTENSION),
             description: file.description.clone(),
             path,
+            budget,
             file,
         })
     }
@@ -211,10 +230,11 @@ impl TestRunner {
 
     /// Builds the sheets of the test and intersects their faces three times, with the trace at `Spans` (the counters
     /// of the result), at `Off` (the time) and at `Full`, each in a world built anew; checks that the three give the
-    /// same result, checks the expectations, forms the snapshot and compares it with the approved one.
+    /// same result, checks the expectations and the budget, forms the snapshot and compares it with the approved one.
     ///
     /// # Cost
-    /// Three builds of the sheets and three intersections, the third with every event of the trace.
+    /// Three builds of the sheets and three intersections (the one without a trace [`crate::PERF_RUNS`] times in a
+    /// release build where the test has a time budget), the third with every event of the trace.
     pub fn run_intersection(&self, test: &IntersectionTest) -> IntersectionTestResult {
         let failed = |reason: String| IntersectionTestResult {
             test: test.name.clone(),
@@ -223,11 +243,17 @@ impl TestRunner {
             failures: vec![failure(reason)],
             changes: vec![],
             times: vec![],
+            counter_budgets: vec![],
             snapshot: None,
+        };
+        let timed = || -> Result<Vec<Intersected>, String> {
+            (0..test.budget.runs())
+                .map(|_| intersect(test, TraceLevel::Off))
+                .collect()
         };
         let (main, quiet, full) = match (
             intersect(test, TraceLevel::Spans),
-            intersect(test, TraceLevel::Off),
+            timed(),
             intersect(test, TraceLevel::Full),
         ) {
             (Ok(main), Ok(quiet), Ok(full)) => (main, quiet, full),
@@ -241,7 +267,8 @@ impl TestRunner {
         if let Err(bug) = &main.result {
             failures.push(failure(format!("the intersection aborts with the bug {:?}", bug.kind)));
         }
-        for (level, other) in [("Off", &quiet), ("Full", &full)] {
+        let others = quiet.iter().map(|q| ("Off", q)).chain([("Full", &full)]);
+        for (level, other) in others {
             if hash != self::hash(other) || outcome != self::outcome(other) {
                 failures.push(failure(format!("the trace at {level} changes the result")));
             }
@@ -253,10 +280,16 @@ impl TestRunner {
             hash,
             counters: main.record.iter().map(counters).collect(),
         };
-        let times = vec![FeatureTime {
+        let measured = FeatureTime {
             feature: INTERSECT.to_string(),
-            time: quiet.nanos as f64 / NANOS_PER_MILLI,
-        }];
+            time: median(quiet.iter().map(|q| q.nanos as f64 / NANOS_PER_MILLI).collect()),
+            budget: None,
+            check: TimeCheck::Unbudgeted,
+        };
+        let (times, time_failures) = test.budget.check_times(&[measured], RELEASE);
+        let (counter_budgets, budget_failures) = test.budget.check_counters(&snapshot.counters);
+        failures.extend(time_failures);
+        failures.extend(budget_failures);
         let approved = match crate::runner::approved(&test.snapshot_path(self.parts())) {
             Ok(approved) => approved,
             Err(reason) => {
@@ -273,6 +306,7 @@ impl TestRunner {
             failures,
             changes,
             times,
+            counter_budgets,
             snapshot: Some(snapshot),
         }
     }
@@ -463,6 +497,7 @@ struct IntersectionFile {
     a: FaceFile,
     b: FaceFile,
     expect: Option<ExpectFile>,
+    budget: Option<toml::Table>,
 }
 
 /// One face as written: its surface, the polygon in its parameter plane with the holes, the facing.
@@ -856,6 +891,32 @@ mod tests {
         assert_eq!(runner.approve(&report, false).expect("writes"), 1);
         let again = runner.run_intersection(&tests[0]);
         assert_eq!(again.verdict, Verdict::Unchanged, "{:?}", again.changes);
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn a_budget_bounds_the_counters_and_the_one_time_of_the_intersection() {
+        let dir = directory("budget");
+        let tests = written(
+            &dir,
+            "cross",
+            &crossing(1.0, "[budget]\nface_intersections = 0\ntime_ms = 1000.0\n"),
+        );
+        assert_eq!(tests[0].budget.times, vec![(INTERSECT.to_string(), 1000.0)]);
+        let result = TestRunner::new(dir.clone()).run_intersection(&tests[0]);
+        assert_eq!(result.verdict, Verdict::Failed);
+        assert_eq!(
+            result.failures[0].reason,
+            "FaceIntersections: 1, more than its budget of 0"
+        );
+        assert_eq!(result.counter_budgets[0].count, 1);
+        assert_eq!(result.times[0].budget, Some(1000.0));
+        let refused = crossing(1.0, "[budget]\n[budget.time_ms]\nIntersect = 1.0\n");
+        fs::write(dir.join("ssi/cross.ssi.toml"), refused).expect("writes");
+        assert!(matches!(
+            IntersectionTest::discover(&dir),
+            Err(DiscoveryError::Expectations(..))
+        ));
         fs::remove_dir_all(&dir).expect("removes");
     }
 

@@ -1,10 +1,11 @@
 //! The runner: builds the part of a test, checks what always holds (validity and determinism) and what the test
 //! expects, forms the snapshot, compares it with the approved one and approves changes.
 //!
-//! A test runs its part three times: with the trace at `Spans` (its counters and times are the result's), at `Off` and
-//! at `Full`. All three must give the same bits, because the trace must not influence a result. The comparison with
-//! one thread against all threads of the machine is missing: the kernel has no setting for the number of its threads
-//! yet. Times are reported but not kept: they are judged only on a reference machine, which does not exist yet.
+//! A test runs its part three times: with the trace at `Spans` (its counters are the result's), at `Off` (its times
+//! are the result's, measured per feature) and at `Full`. All three must give the same bits, because the trace must not
+//! influence a result. The comparison with one thread against all threads of the machine is missing: the kernel has no
+//! setting for the number of its threads yet. Times are not kept in the snapshot, which would change with every run:
+//! they are judged against the budget of the test in a release build, and reported (see [`crate::Budget`]).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,13 +23,14 @@ use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSe
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3};
 use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
-    Verdict,
+    TimeCheck, Verdict,
 };
 use pm_topology::{BodyKind, BodyRef, FaceId};
 use pm_trace::Counter;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::budget::{Budget, RELEASE, median_times};
 use crate::intersection::IntersectionTest;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
@@ -147,11 +149,12 @@ impl TestRunner {
         }
     }
 
-    /// Builds the part of the test, checks validity, determinism and the expectations, forms the snapshot and
-    /// compares it with the approved one.
+    /// Builds the part of the test, checks validity, determinism, the expectations and the budget, forms the snapshot
+    /// and compares it with the approved one.
     ///
     /// # Cost
-    /// Three regenerations of the part, the full check and the mass properties of every body.
+    /// Three regenerations of the part (the one without a trace [`crate::PERF_RUNS`] times in a release build where
+    /// the test has a time budget), the full check and the mass properties of every body.
     pub fn run(&self, test: &PartTest) -> PartTestResult {
         let PartSource::File(path) = &test.source;
         let failed = |reason: String| PartTestResult {
@@ -161,6 +164,7 @@ impl TestRunner {
             failures: vec![failure(reason)],
             changes: vec![],
             times: vec![],
+            counter_budgets: vec![],
             snapshot: None,
         };
         let content = match fs::read_to_string(path) {
@@ -168,11 +172,15 @@ impl TestRunner {
             Err(error) => return failed(format!("cannot read {}: {error}", path.display())),
         };
         let traced = |level| self.regenerate(test, &content, level);
-        let (main, quiet, full) = match (
-            traced(TraceLevel::Spans),
-            traced(TraceLevel::Off),
-            traced(TraceLevel::Full),
-        ) {
+        let timed = || -> Result<Vec<(Regenerated, Vec<FeatureTime>)>, String> {
+            (0..test.budget.runs())
+                .map(|_| {
+                    let opened = read_part(&content).map_err(|r| format!("the part file is refused: {r:?}"))?;
+                    Ok(self.regenerate_timed(test, opened))
+                })
+                .collect()
+        };
+        let (main, quiet, full) = match (traced(TraceLevel::Spans), timed(), traced(TraceLevel::Full)) {
             (Ok(main), Ok(quiet), Ok(full)) => (main, quiet, full),
             (Err(reason), ..) | (_, Err(reason), _) | (.., Err(reason)) => return failed(reason),
         };
@@ -183,7 +191,8 @@ impl TestRunner {
         }
         let state = main.part.current();
         let hash = hash(state);
-        for (level, other) in [("Off", &quiet), ("Full", &full)] {
+        let others = quiet.iter().map(|(q, _)| ("Off", q)).chain([("Full", &full)]);
+        for (level, other) in others {
             if hash != self::hash(other.part.current()) || outcome != self::outcome(&other.result) {
                 failures.push(failure(format!("the trace at {level} changes the result")));
             }
@@ -198,14 +207,12 @@ impl TestRunner {
             bodies,
             counters: main.records.iter().map(counters).collect(),
         };
-        let times = main
-            .records
-            .iter()
-            .map(|r| FeatureTime {
-                feature: r.feature.clone(),
-                time: r.duration() as f64 / NANOS_PER_MILLI,
-            })
-            .collect();
+        let (times, time_failures) = test
+            .budget
+            .check_times(&median_times(quiet.into_iter().map(|(_, t)| t).collect()), RELEASE);
+        let (counter_budgets, budget_failures) = test.budget.check_counters(&snapshot.counters);
+        failures.extend(time_failures);
+        failures.extend(budget_failures);
         let approved = match approved(&test.snapshot_path(&self.parts)) {
             Ok(approved) => approved,
             Err(reason) => {
@@ -222,6 +229,7 @@ impl TestRunner {
             failures,
             changes,
             times,
+            counter_budgets,
             snapshot: Some(snapshot),
         }
     }
@@ -253,6 +261,7 @@ impl TestRunner {
             description: description.to_string(),
             source: PartSource::File(part.clone()),
             expectations: vec![],
+            budget: Budget::default(),
         };
         let io = |e: std::io::Error| format!("cannot write the test {name}: {e}");
         if let Some(directory) = part.parent() {
@@ -280,7 +289,8 @@ impl TestRunner {
 
     /// Writes the snapshot of every result of the report, of both kinds, that changed and passed every check, and with
     /// `named` (the tests were named one by one) also of every result that failed only by counters above their
-    /// tolerance or their budgets: more work that its author approves as intended. Otherwise a failed result is never
+    /// tolerance: more work that its author approves as intended. A budget is never approved; it is changed in the
+    /// file of the test. Otherwise a failed result is never
     /// approved: if a hard expectation is wrong, the test is changed, not the snapshot. Returns the number written.
     ///
     /// # Errors
@@ -372,6 +382,49 @@ impl TestRunner {
     fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
         let opened = read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
         Ok(self.regenerate_opened(test, opened, level))
+    }
+
+    /// Regenerates the part `opened` from the start with the trace off, one feature at a time by moving the rollback
+    /// marker behind it, and returns it with the time of every feature computed, in the order of the part; a
+    /// suppressed feature, which computes nothing and has no recording at the other levels, has no time.
+    ///
+    /// Decision: the times come from the run without a trace, so that they hold what a user waits for, without the
+    /// readings of the clock of the spans. A regeneration of the whole part says nothing about its features, and the
+    /// trace is off; moving the marker computes the same features in the same order, which the comparison of the
+    /// hashes with the other runs checks. Rejected: the durations of the recording at `Spans`, which include the
+    /// trace.
+    ///
+    /// # Cost
+    /// One regeneration of the part, two readings of the clock per feature.
+    fn regenerate_timed(&self, test: &PartTest, opened: OpenedPart) -> (Regenerated, Vec<FeatureTime>) {
+        let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
+        let rollback = opened.rollback;
+        let mut part = Part::restore(sink, opened.features, rollback, opened.counters);
+        let (mut times, mut result) = (Vec::new(), Ok(()));
+        for at in 0..rollback {
+            part.set_rollback(at + 1);
+            let start = monotonic_clock();
+            result = part.regenerate(at);
+            let nanos = monotonic_clock().saturating_sub(start);
+            let feature = &part.features()[at];
+            if !feature.is_suppressed() {
+                times.push(FeatureTime {
+                    feature: feature.name().to_text(),
+                    time: nanos as f64 / NANOS_PER_MILLI,
+                    budget: None,
+                    check: TimeCheck::Unbudgeted,
+                });
+            }
+            if result.is_err() {
+                break;
+            }
+        }
+        let regenerated = Regenerated {
+            part,
+            result,
+            records: Vec::new(),
+        };
+        (regenerated, times)
     }
 
     /// Regenerates the part `opened` from the start with the trace at `level`.
@@ -909,6 +962,7 @@ mod tests {
             failures,
             changes: Vec::new(),
             times: Vec::new(),
+            counter_budgets: Vec::new(),
             snapshot: Some(snapshot()),
         };
         let more_work = result(vec![counter.clone()]);
@@ -927,6 +981,51 @@ mod tests {
         assert_eq!(runner.approve(&report(vec![more_work]), true).expect("writes"), 1);
         assert!(parts.join(format!("t{}", crate::test::SNAPSHOT_EXTENSION)).is_file());
         fs::remove_dir_all(&parts).expect("removed");
+    }
+
+    #[test]
+    fn a_part_test_reports_the_time_of_every_feature_and_fails_on_a_counter_above_its_budget() {
+        let parts = std::env::temp_dir().join(format!("pm-testing-runner-budget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&parts);
+        fs::create_dir_all(parts.join("extrude")).expect("a temporary directory");
+        let content =
+            fs::read_to_string(crate::repository_parts().join("extrude/blind/box.part.json")).expect("a part");
+        fs::write(parts.join("extrude/box.part.json"), content).expect("writes");
+        let budget = |bound: u64| {
+            format!(
+                "description = \"x\"\n[budget]\ncurve_evaluations = {bound}\n[budget.time_ms]\n\"Extrude 1\" = 1000\n"
+            )
+        };
+        fs::write(parts.join("extrude/box.test.toml"), budget(u64::MAX >> 1)).expect("writes");
+        let runner = TestRunner::new(parts.clone());
+        let test = &PartTest::discover(&parts).expect("reads")[0];
+        let result = runner.run(test);
+        assert_eq!(result.verdict, Verdict::Changed, "{:?}", result.failures);
+        let features: Vec<&str> = result.times.iter().map(|t| t.feature.as_str()).collect();
+        let counted: Vec<&str> = result
+            .snapshot
+            .iter()
+            .flat_map(|s| s.counters.iter().map(|c| c.feature.as_str()))
+            .collect();
+        assert_eq!(features, counted, "a time per feature, as the counters");
+        let extrude = result.times.iter().find(|t| t.feature == "Extrude 1").expect("timed");
+        assert_eq!(extrude.budget, Some(1000.0));
+        let expected = if RELEASE { TimeCheck::Short } else { TimeCheck::Debug };
+        assert_eq!(
+            extrude.check, expected,
+            "a box extrudes in well below the shortest time checked"
+        );
+        let count = result.counter_budgets[0].count;
+        assert!(count > 0);
+        fs::write(parts.join("extrude/box.test.toml"), budget(count - 1)).expect("writes");
+        let test = &PartTest::discover(&parts).expect("reads")[0];
+        let result = runner.run(test);
+        assert_eq!(result.verdict, Verdict::Failed);
+        assert_eq!(
+            result.failures[0].reason,
+            format!("CurveEvaluations: {count}, more than its budget of {}", count - 1)
+        );
+        fs::remove_dir_all(&parts).expect("removes");
     }
 
     #[test]
