@@ -45,7 +45,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{CornerOn, SheetCurveKind};
-use super::trace::{Traced, mitre_ends};
+use super::trace::{PieceEnd, Traced, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
@@ -1191,7 +1191,7 @@ fn cut_pieces(
             let shared_cross = ci
                 .intersection(&cj)
                 .any(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Cross));
-            if shared_cross {
+            if shared_cross || touch_only_at_a_corner(traced, i, j, &ci, &cj) {
                 continue;
             }
             let mut through: Vec<(Vec3, usize)> = Vec::new();
@@ -1347,6 +1347,37 @@ fn split_cuts(cuts: &mut Vec<SewCut>, mut splits: Vec<(usize, f64, usize)>) {
         }
     }
     *cuts = out;
+}
+
+/// Whether the blends `i` and `j` (their curves `ci` and `cj`) meet only at the sphere of a corner face where both end:
+/// each ends at its cross section through the centre of the sphere, its band lies on the side of that cross section
+/// away from the sphere, and the two bands touch there only where the sphere touches their common face, a corner of
+/// both already. Not where they meet again: in a mitre at another vertex where both end, or where their contact
+/// curves cross elsewhere (a corner of both that is no touch point of the sphere). Their surfaces touch tangentially at
+/// the touch point, where an intersection would only fail to converge.
+fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usize>, cj: &BTreeSet<usize>) -> bool {
+    let corner_of = |p: usize| -> Vec<usize> {
+        traced.ends[p]
+            .iter()
+            .filter_map(|e| match *e {
+                PieceEnd::Corner(c) => Some(c),
+                PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => None,
+            })
+            .collect()
+    };
+    let shared: Vec<usize> = corner_of(i).into_iter().filter(|c| corner_of(j).contains(c)).collect();
+    if shared.is_empty() || mitre_ends(&traced.ends[i], &traced.ends[j]).next().is_some() {
+        return false;
+    }
+    let sheet = &traced.sheet;
+    let touches: Vec<Vec3> = shared
+        .iter()
+        .flat_map(|&c| traced.corners[c].touches.iter().map(|&(_, p)| p))
+        .collect();
+    shared_corners(sheet, ci, cj).into_iter().all(|k| {
+        let corner = &sheet.corners[k];
+        touches.iter().any(|t| t.dist(corner.position) <= corner.tol)
+    })
 }
 
 /// The corners where curves of both sets end: the crossings of contact curves of two pieces (B6) and the corners of

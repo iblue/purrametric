@@ -1505,6 +1505,19 @@ impl Builder<'_> {
             if !interior(t, pieces[i].range) || !interior(s, pieces[j].range) {
                 continue;
             }
+            // Where the sphere of a corner at which both end touches their common face, their contact curves end, and
+            // a fitted one may meet the other there a little off the end of its range.
+            let at_corner = (0..2).any(|k| {
+                (0..2).any(|l| {
+                    matches!((ends[i][k], ends[j][l]), (PieceEnd::Corner(x), PieceEnd::Corner(y)) if x == y) && {
+                        let u = if k == 0 { pieces[i].range.0 } else { pieces[i].range.1 };
+                        pieces[i].contact(si).curve.eval(u).dist(c.position) <= c.tol + LINEAR_RESOLUTION
+                    }
+                })
+            });
+            if at_corner {
+                continue;
+            }
             let corner = self.corners.add(c.position, c.tol, CornerOn::Nothing);
             // The mitre at the end of piece i nearest to the meeting: two edges that close a loop meet in a mitre at
             // either end.

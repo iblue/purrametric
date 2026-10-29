@@ -1,0 +1,19 @@
+description = "Every edge of the intersection of two revolved domes rounded with r = 3: the arc and the line of a profile on Right revolved about its other line, intersected with the arc and the line of a profile on Front revolved about its other line; 5 faces, 9 edges, 6 vertices of three convex edges each, all chosen through three of the faces. Nine blends end in six corner spheres."
+
+# Checked by hand: the five faces stay, nine blend faces and six spheres join them, 20 faces. Every edge of the body
+# gives way to two contact curves, every vertex to a sphere bounded by three cross curves: 18 contact curves and 18 cross
+# curves, 36 edges; the three corners of each sphere where it touches the faces, 18 vertices. V − E + F = 2, genus 0.
+# The volume and area are those of the kernel, checked only to lie below those of the body without the fillet
+# (658604.33567 and 55458.29131): convex rounds take material away, and their faces are smaller than the corners they
+# replace.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 20
+edges = 36
+vertices = 18
+genus = 0
+volume = 656390.0547757166
+area = 53971.577844462954
+centroid = [-13.438388379716864, -66.9136515756181, 19.47877551378877]
