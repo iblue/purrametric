@@ -646,7 +646,8 @@ export const en = {
   'error.Operation.Blend.CannotRunOut': 'The round cannot run out along {o0}.',
   'error.Operation.Blend.TooSmall': 'The round along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
-  'error.Operation.Blend.Consumed': '{o0} vanished in the first round.',
+  'error.Operation.Blend.Consumed':
+    '{o0} vanishes completely under a round of the other convexity in the same feature; nothing is left to round.',
   'error.Operation.Blend.TooBig': 'The radius is too large along {o0}.',
   'error.Operation.Blend.Overflow': 'The round along {o0} runs over the edge {o1}.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. Choose a smaller radius.',
@@ -667,7 +668,7 @@ export const en = {
   'error.Operation.Blend.Unsupported.Overflow':
     'The round along {o0} would roll along the edge {o1} as a cliff edge; such a round cannot be built yet. Choose a smaller radius.',
   'error.Operation.Blend.Unsupported.Vertex':
-    'The rounds cannot be joined at {o0} yet: a corner where all edges are rounded is built only as a sphere of equal radii, and rounds of convex and concave edges meeting there are not built.',
+    'The rounds cannot be joined at {o0} yet: a corner where all edges are rounded is built only as a sphere of equal radii.',
   'error.Operation.Blend.Unsupported.Support':
     'The round along {o0} would pass from one face to the next across the smooth edge {o1}; such a round cannot be built yet.',
   'error.Operation.Blend.Unsupported.Ring':

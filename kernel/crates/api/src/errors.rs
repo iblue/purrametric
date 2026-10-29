@@ -341,6 +341,9 @@ impl Coded for BlendError {
             BlendError::ChainConflict(_) => {
                 data.segment("ChainConflict");
             }
+            BlendError::Consumed(_) => {
+                data.segment("Consumed");
+            }
             BlendError::TooBig(..) => {
                 data.segment("TooBig");
             }

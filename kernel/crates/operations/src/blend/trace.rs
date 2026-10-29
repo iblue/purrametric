@@ -455,7 +455,7 @@ pub(super) struct SphereCorner {
 /// is a corner (B5): three or more chains of one convexity end there, every sharp edge at it is blended, and the
 /// options do not ask for mitres. With per end of `here` the parameter u of its blend at which it ends: its cross
 /// section through the centre ([`Blended::section_through`]). None if the vertex is no corner; chains of different
-/// convexity there are left to [`check_end`].
+/// convexity never end at a vertex of one round (phase A puts them into two).
 ///
 /// The centre is the point at the radius from all faces at the vertex: from three of them by Newton over their
 /// offsets ([`BlendSupport::centre_touching`]), started at the centre of the first blend at its end, the others
@@ -621,7 +621,16 @@ impl Corners {
     }
 }
 
-/// The phase B of the chains in general, see the module.
+/// What phase B found for the chains of a round.
+pub(super) enum Tracing {
+    /// The sheet, ready to be sewn; boxed, the other variant is two IDs.
+    Traced(Box<Traced>),
+    /// The strips of the blends along the two edges, of different convexity, overlap (B6): the chains need two rounds,
+    /// and nothing of the sheet is kept.
+    Overlap(EdgeId, EdgeId),
+}
+
+/// The phase B of the chains in general, see the module; stops where strips of different convexity overlap.
 ///
 /// # Errors
 /// [`BlendError::TooBig`]; [`BlendError::NoCap`] where a contact curve does not leave its support within the
@@ -631,7 +640,7 @@ impl Corners {
 ///
 /// # Cost
 /// Per edge B1, two contact curves over its piece and their crossings with the loops of their supports.
-pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Traced, BlendError> {
+pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
     let mut edges: Vec<(usize, EdgeId)> = Vec::new();
     for (c, chain) in chains.iter().enumerate() {
         for &edge in &chain.edges {
@@ -665,13 +674,6 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .id()
         };
         ends.push([0, 1].map(|k| at[k].unwrap_or(PieceEnd::Open(vertex(k)))));
-    }
-    for (i, end) in ends.iter().enumerate() {
-        for &k in end {
-            if let PieceEnd::Open(v) = k {
-                check_end(&edges, &ends, i, v, chains)?;
-            }
-        }
     }
     // B5, the corners: per vertex where three or more chains end, a sphere where one fits. The ends there end at
     // the cross sections through its centre instead of reaching beyond the vertex.
@@ -756,6 +758,9 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         &mut builder.bounded,
     )?;
     let (crossed, overlapping) = builder.crossed(&traced)?;
+    if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
+        return Ok(Tracing::Overlap(traced[i].edge, traced[j].edge));
+    }
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let meets = builder.meets(&traced, &ends, &crossed);
     builder.beyond = beyond_mitres(&traced, &ends, &meets);
@@ -866,7 +871,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         let face = builder.corner_face(corner, &arcs, &joints, &pieces)?;
         pieces.push(face);
     }
-    Ok(Traced {
+    Ok(Tracing::Traced(Box::new(Traced {
         sheet: Sheet {
             pieces,
             curves: builder.curves,
@@ -887,7 +892,18 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         ends,
         corners: spheres,
         mitres: builder.free_mitres.into_iter().collect(),
-    })
+    })))
+}
+
+/// The pieces of different convexity whose strips overlap (B6): their contact curves cross on a common support, or
+/// lie on each other there; the first such pair by its indices.
+fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Overlap]) -> Option<(usize, usize)> {
+    crossed
+        .iter()
+        .map(|c| (c.at[0].0, c.at[1].0))
+        .chain(overlapping.iter().map(|&(i, j, _)| (i, j)))
+        .filter(|&(i, j)| pieces[i].convex != pieces[j].convex)
+        .min()
 }
 
 /// B2, the changes of support: every piece whose contact curve crosses a smooth edge of its support inside its range,
@@ -1344,25 +1360,6 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<(Vec<Change>, [Vec<Cros
         *slot = crossings;
     }
     Ok((out, all))
-}
-
-/// Checks the end of piece `i` at the vertex `v` where its chain ends: chains of different convexity at the vertex
-/// need two rounds.
-fn check_end(
-    edges: &[(usize, EdgeId)],
-    ends: &[[PieceEnd; 2]],
-    i: usize,
-    v: VertexId,
-    chains: &[Chain],
-) -> Result<(), BlendError> {
-    let convex = chains[edges[i].0].convex;
-    let mixed = (0..edges.len()).any(|j| {
-        ends[j].iter().any(|e| matches!(e, PieceEnd::Open(x) if *x == v)) && chains[edges[j].0].convex != convex
-    });
-    if mixed {
-        return Err(BlendError::Unsupported(BlendUnsupported::Vertex(v)));
-    }
-    Ok(())
 }
 
 /// Builds the curves and corners of the sheet.

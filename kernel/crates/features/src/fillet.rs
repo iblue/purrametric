@@ -304,9 +304,11 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendCell::Corner(v) => vertex(v),
     };
     let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
-        BlendError::LaminarEdge(e) | BlendError::SlitEdge(e) | BlendError::SmoothEdge(e) | BlendError::TooSmall(e) => {
-            (vec![edge(*e)], None)
-        }
+        BlendError::LaminarEdge(e)
+        | BlendError::SlitEdge(e)
+        | BlendError::SmoothEdge(e)
+        | BlendError::TooSmall(e)
+        | BlendError::Consumed(e) => (vec![edge(*e)], None),
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => (vec![vertex(*v)], None),
         BlendError::TooBig(e, t) => (
             vec![edge(*e)],

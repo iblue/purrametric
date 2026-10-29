@@ -1,6 +1,7 @@
 //! Phase A of the blend, the definition: every edge checked (two lanes in different faces, an opening of one sign
 //! along it, a radius above the minimum size), the chains continued along tangential edges with propagation, and
-//! united where they continue each other.
+//! united where they continue each other; then the rounds: where chains of different convexity end at a vertex,
+//! the chains of one convexity are blended first and those of the other on the result.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use pm_geometry::{BlendSection, CurveEval};
 use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, cos};
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
-use super::{BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, CONVEXITY_SAMPLES};
+use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
 
 /// A chain of edges the blend treats as one: tangential at every vertex inside, of one convexity and one cross
 /// section.
@@ -36,6 +37,28 @@ pub(super) struct Chain {
 }
 
 impl Chain {
+    /// The vertices where the chain ends, one per end: the ends of its edges that continue into no other edge of the
+    /// chain at a joint. None for a closed chain; a chain whose ends meet at one vertex without continuing each other
+    /// lists that vertex twice.
+    ///
+    /// # Cost
+    /// O(edges · joints) of the chain.
+    pub fn end_vertices(&self, world: &World) -> Vec<VertexId> {
+        let mut out = Vec::new();
+        for &e in &self.edges {
+            let edge = world.edge(e);
+            for (at_end, vertex) in [(false, edge.start()), (true, edge.end())] {
+                let joined = self.joints.iter().any(|j| j.ends.contains(&(e, at_end)));
+                if let Some(v) = vertex
+                    && !joined
+                {
+                    out.push(v.id());
+                }
+            }
+        }
+        out
+    }
+
     /// The part of the cross section of the chain over `edge`: every course restricted to the fraction of the arc
     /// length of the chain that the edge covers ([`BlendSection::restricted`]); a constant one stays itself.
     ///
@@ -92,8 +115,8 @@ struct Chosen {
     opening: Opening,
 }
 
-/// The chains of the blend, from the given ones: every edge checked, continued along tangential edges with
-/// `propagate`, and united where chains continue each other.
+/// The chains of the blend, from the given ones: every edge checked, continued along the tangential edges that
+/// `propagate` admits, and united where chains continue each other.
 ///
 /// # Preconditions
 /// Every edge belongs to `body`, and an edge given in two chains has the same cross section in both.
@@ -109,7 +132,7 @@ pub(super) fn chains(
     world: &World,
     body: BodyId,
     specs: &[BlendChainSpec],
-    options: &BlendOptions,
+    propagate: impl Fn(EdgeId) -> bool,
 ) -> Result<Vec<Chain>, BlendError> {
     let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
     for spec in specs {
@@ -145,9 +168,7 @@ pub(super) fn chains(
             );
         }
     }
-    if options.propagate {
-        propagate(world, &mut edges);
-    }
+    grow(world, &mut edges, propagate);
     let links = links(world, &edges)?;
     Ok(order(world, &edges, &links))
 }
@@ -246,9 +267,9 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     })
 }
 
-/// Adds every edge that continues a chain at a vertex where it is the only edge that does, until none is added. An
-/// edge whose own check fails ends the chain there.
-fn propagate(world: &World, edges: &mut BTreeMap<EdgeId, Chosen>) {
+/// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
+/// until none is added. An edge whose own check fails ends the chain there.
+fn grow(world: &World, edges: &mut BTreeMap<EdgeId, Chosen>, admit: impl Fn(EdgeId) -> bool) {
     let mut queue: Vec<EdgeId> = edges.keys().copied().collect();
     while let Some(e) = queue.pop() {
         let blended = edges[&e].clone();
@@ -261,6 +282,7 @@ fn propagate(world: &World, edges: &mut BTreeMap<EdgeId, Chosen>) {
                 .filter(|&f| f != e && !edges.contains_key(&f) && continues(world, e, f, v, blended.radius))
                 .collect();
             if let [f] = candidates[..]
+                && admit(f)
                 && let Ok(opening) = check(world, f, blended.radius, blended.section.min_size())
                 && opening.convex == blended.opening.convex
             {
@@ -397,4 +419,69 @@ fn chain(edges: &BTreeMap<EdgeId, Chosen>, list: Vec<EdgeId>, joints: Vec<Joint>
         joints,
         closed,
     }
+}
+
+/// The number of chain ends at a mixed vertex at which `MixedOrder::MinorityFirst` takes the chain of the other
+/// convexity first: three, the corner of a box or the foot of a web with one convex and two concave edges, where one
+/// convexity stands alone. With more ends a corner has no single deviating chain, and the rule falls back to convex
+/// first.
+pub const MINORITY_ENDS: usize = 3;
+
+/// The rounds of the blend: one with all chains where no chains of different convexity end at a common vertex;
+/// otherwise two, all chains of one convexity in each, the first by `order`. Since every chain of a round has one
+/// convexity, a vertex of a round is then an end, a mitre or a corner.
+///
+/// A vertex is mixed where chains of both convexities end. `MinorityFirst` takes at every mixed vertex with
+/// [`MINORITY_ENDS`] chain ends the convexity of the one chain that deviates there first; where the vertices disagree
+/// or none has a minority, the convex chains go first, as with `ConvexFirst`.
+///
+/// Overlapping strips of different convexity, which only phase B finds, split the chains with [`split_rounds`].
+///
+/// # Cost
+/// O(edges · joints) per chain for its ends, O(ends · log ends) to count them.
+pub(super) fn rounds(world: &World, chains: Vec<Chain>, order: MixedOrder) -> Vec<Vec<Chain>> {
+    // Per vertex the number of chain ends there, concave and convex.
+    let mut ends: BTreeMap<VertexId, [usize; 2]> = BTreeMap::new();
+    for chain in &chains {
+        for v in chain.end_vertices(world) {
+            ends.entry(v).or_default()[usize::from(chain.convex)] += 1;
+        }
+    }
+    let mixed: Vec<[usize; 2]> = ends
+        .into_values()
+        .filter(|&[concave, convex]| concave > 0 && convex > 0)
+        .collect();
+    if mixed.is_empty() {
+        return vec![chains];
+    }
+    let convex_first = match order {
+        MixedOrder::ConvexFirst => true,
+        MixedOrder::ConcaveFirst => false,
+        MixedOrder::MinorityFirst => {
+            let votes: BTreeSet<bool> = mixed
+                .iter()
+                .filter(|&&[concave, convex]| concave + convex == MINORITY_ENDS)
+                .map(|&[concave, convex]| convex < concave)
+                .collect();
+            match votes.into_iter().collect::<Vec<bool>>()[..] {
+                [convex] => convex,
+                _ => order.convex_first(),
+            }
+        }
+    };
+    split_rounds(chains, convex_first)
+}
+
+/// The two rounds of `chains` by their convexity, the convex ones first if `convex_first`, each in the order of
+/// `chains`.
+///
+/// # Preconditions
+/// `chains` has chains of both convexities.
+pub(super) fn split_rounds(chains: Vec<Chain>, convex_first: bool) -> Vec<Vec<Chain>> {
+    let (first, second): (Vec<Chain>, Vec<Chain>) = chains.into_iter().partition(|c| c.convex == convex_first);
+    assert!(
+        !first.is_empty() && !second.is_empty(),
+        "chains split into rounds have both convexities"
+    );
+    vec![first, second]
 }

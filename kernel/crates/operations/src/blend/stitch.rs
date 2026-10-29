@@ -172,7 +172,20 @@ struct Region {
     loops: Vec<Vec<PlannedLane>>,
 }
 
-/// Sews the traced sheet into the body and returns the new faces, in the order of the pieces.
+/// What sewing a sheet into the body did, for the rounds that follow: the new faces and how the edges and faces of
+/// the body before the sewing were split.
+pub(super) struct Sewn {
+    /// The new faces, in the order of the pieces.
+    pub faces: Vec<FaceId>,
+    /// Every split of an edge, in the order the splits happened ([`pieces_of`] follows them); an edge none of whose
+    /// pieces is left was lost with a strip or in the wedge.
+    pub splits: Vec<EdgePieces>,
+    /// Per support the pieces its imprint split it into, the first with its ID; the strips among them are gone.
+    pub supports: BTreeMap<FaceId, Vec<FaceId>>,
+}
+
+/// Sews the traced sheet into the body and returns the new faces, in the order of the pieces, with the splits of the
+/// edges and supports.
 ///
 /// # Preconditions
 /// `traced` comes from phase B on this world, unchanged since; `names` has one name per piece.
@@ -185,7 +198,7 @@ struct Region {
 /// C2 one intersection of surfaces per piece and face near it and per pair of pieces near each other, the rims
 /// against the faces; C3 O(n log n) in the points; C4 an imprint per support; C5 O(lanes) per crossing face and a
 /// search over its cuts; C6 O(regions + edges) for the choice.
-pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Vec<FaceId>, BlendError> {
+pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     let sheet = &traced.sheet;
     let body = world.face(sheet.supports[0]).body().id();
     let body_faces: Vec<FaceId> = {
@@ -812,7 +825,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         world.regroup_shells(body);
     }
     faces.sort_by_key(|&(piece, f)| (piece, f));
-    Ok(faces.into_iter().map(|(_, f)| f).collect())
+    Ok(Sewn {
+        faces: faces.into_iter().map(|(_, f)| f).collect(),
+        splits: split_pieces,
+        supports: support_pieces,
+    })
 }
 
 /// Merges the continuation `extension` of the edge `x` over [t0, t1] back into the piece of `x` (after the splits, `x`
@@ -959,7 +976,7 @@ fn piece_between(
 
 /// The edge itself or the pieces it was split into, in the direction of its curve: the splits in the order they
 /// happened, each replacing its edge (which keeps its ID for the first piece) by its pieces.
-fn pieces_of(splits: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
+pub(super) fn pieces_of(splits: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
     let mut out = vec![edge];
     for split in splits {
         if let Some(at) = out.iter().position(|&e| e == split.edge) {

@@ -671,7 +671,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotRunOut': 'Die Verrundung kann entlang {o0} nicht auslaufen.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung entlang {o0} wird kleiner als die Mindestgröße.',
   'error.Operation.Blend.ChainConflict': 'Zwei Ketten treffen bei {o0} mit verschiedenen Querschnitten aufeinander.',
-  'error.Operation.Blend.Consumed': '{o0} ist in der ersten Runde verschwunden.',
+  'error.Operation.Blend.Consumed':
+    '{o0} verschwindet unter einer Verrundung der anderen Konvexität desselben Features vollständig; es bleibt nichts zu verrunden.',
   'error.Operation.Blend.TooBig': 'Der Radius ist entlang {o0} zu groß.',
   'error.Operation.Blend.Overflow': 'Die Verrundung entlang {o0} läuft über die Kante {o1}.',
   'error.Operation.Blend.CannotExtend':
@@ -693,7 +694,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.Unsupported.Overflow':
     'Die Verrundung entlang {o0} würde als Klippenkante an der Kante {o1} entlangrollen; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
   'error.Operation.Blend.Unsupported.Vertex':
-    'Die Verrundungen lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten verrundet werden, entsteht nur als Kugel bei gleichen Radien, und konvexe und konkave Verrundungen, die sich dort treffen, werden nicht gebaut.',
+    'Die Verrundungen lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten verrundet werden, entsteht nur als Kugel bei gleichen Radien.',
   'error.Operation.Blend.Unsupported.Support':
     'Die Verrundung entlang {o0} würde über die glatte Kante {o1} auf die nächste Fläche wechseln; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Ring':

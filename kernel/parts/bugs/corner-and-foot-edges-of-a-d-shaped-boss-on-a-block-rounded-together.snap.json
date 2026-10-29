@@ -1,27 +1,24 @@
 {
   "test": "bugs/corner-and-foot-edges-of-a-d-shaped-boss-on-a-block-rounded-together",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "Fillet 2",
-    "error": "Operation.Blend.Unsupported.Vertex"
+    "type": "built"
   },
-  "hash": "65d46100134f9fe5",
+  "hash": "cf3dd86c2887da7b",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 11,
-      "edges": 24,
-      "vertices": 16,
+      "faces": 15,
+      "edges": 34,
+      "vertices": 22,
       "genus": 0,
-      "volume": 300197.02943997877,
-      "area": 31544.410927182405,
+      "volume": 300469.583672192,
+      "area": 31384.164417202228,
       "centroid": [
-        42.919451328546145,
-        -8.15215251841684,
-        17.943885679740482
+        42.91324284676038,
+        -8.16329790563015,
+        17.957879493731514
       ],
       "min": [
         -20.21052849986566,
@@ -44,7 +41,11 @@
         "Extrude 2 · Side(Sketch 2 / Arc 1)",
         "Extrude 2 · Side(Sketch 2 / Line 2)",
         "Extrude 2 · Side(Sketch 2 / Line 3)",
-        "Extrude 2 · Side(Sketch 2 / Line 4)"
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3))) ‹Fillet 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Line 3))›",
+        "Fillet 2 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3))) ‹Fillet 2: Twin, Around(Fillet 2 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 4))), Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4))))›",
+        "Fillet 2 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 4)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4)))"
       ]
     }
   ],
@@ -81,7 +82,15 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 78
+        "CurveEvaluations": 3245,
+        "LeafCopies": 11,
+        "NewtonSolves": 367,
+        "NewtonSteps": 236,
+        "NotConverged": 2,
+        "Projections": 447,
+        "QuadratureIntervals": 44,
+        "RootSteps": 132,
+        "SurfaceEvaluations": 4910
       }
     }
   ]

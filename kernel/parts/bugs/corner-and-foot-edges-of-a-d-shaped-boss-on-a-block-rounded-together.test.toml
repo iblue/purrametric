@@ -1,8 +1,24 @@
-description = "Bug report 2026-10-28-210321: a block 126 × 67 × 33 with a D-shaped boss 10 high on its top (a rectangle with a flat arc of radius 97 on one long side); a vertical corner edge of the boss and the two foot edges meeting it rounded together with r = 4 (Fillet 2). Today Fillet 2 fails with Operation.Blend.Unsupported.Vertex at the corner where the three rounds meet. Expected: the fillet builds; the failure is the bug."
+description = "Bug report 2026-10-28-210321: a block 126 × 67 × 33 with a D-shaped boss 10 high on its top (a rectangle with a flat arc of radius 97 on one long side); a vertical corner edge of the boss and the two foot edges meeting it rounded together with r = 4 (Fillet 2). The fillet failed with Operation.Blend.Unsupported.Vertex at the corner where the three rounds meet. Chains of different convexity end there, so the fillet runs in two rounds, the minority first: the convex corner edge, capped by the top of the block below and the top of the boss above; then the two foot edges, cut back by the first round, which the arc where the top of the block caps the corner round joins tangentially into one concave chain around the corner."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+# Checked by hand (numerically, independent of the kernel), from the points of the sketches: the block with the boss
+# (rectangle (14.839, −25.756)…(73.496, 5.570) and the arc through its upper corners about (44.168, −86.796),
+# R = 96.910) is the volume of the snapshot before the fillet, 300197.02944. With r = 4 and the spandrel
+# (1 − π/4)·r² = 3.43363 the first round takes the spandrel over the height 10 of the corner edge, 34.33629. The
+# second round adds the spandrel along the foot of the bottom side from the end of the corner round to the far
+# corner (58.657 − 4, ended there by the perpendicular wall), around the corner the quarter torus about the axis of
+# the corner round, (π/2)·(r + r − r/(6·(1 − π/4)))·spandrel by Pappus, and along the foot of the left side from the
+# end of the corner round up to the arc wall: there the wall of the arc cuts the round obliquely, and the spandrel is
+# integrated over its cross section (d = r·(1 − cos θ) from the wall, height r·(1 − sin θ), Gauss–Legendre in 64
+# points) times the length from y = −25.756 + 4 up to the arc continued, y = −86.796 + √(R² − (x − 44.168)²). The
+# rounds add 272.55423 in all: 300469.58367, which agrees with the kernel to 10⁻¹⁰. 15 faces: the 11 of the block
+# with the boss, the corner round and the three faces of the foot round (line, torus, line); 34 edges and 22
+# vertices, Euler with the inner loop of the top of the block: 22 − 34 + 15 − 1 = 2.
 
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.Vertex"
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 34
+vertices = 22
+genus = 0
+volume = 300469.583672192

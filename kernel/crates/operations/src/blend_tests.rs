@@ -19,8 +19,8 @@ use crate::boolean_tests::{block, column, column_on, extruded, name_all};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, OverflowPolicy,
-    ProfileLoop, ProfileSegment, SweepCell,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, MixedOrder,
+    OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell,
 };
 
 /// The relative target of the volumes.
@@ -1826,5 +1826,165 @@ fn a_tangential_chain_gives_the_body_of_its_closed_form() {
                 - 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r),
             centroid: Vec3::new(10.0, 5.0, 4.971349832031768),
         },
+    );
+}
+
+/// A block from −10 to 10 in x and y, 5 thick under z = 0, and on it a web from `x0` to 0 in x and −5 to 0 in y, 5
+/// high; the vertical edge at its corner at the origin (convex) and the two edges of its foot there (concave), the
+/// one along x and the one along y.
+fn web_foot(world: &mut World, x0: f64) -> (BodyId, [EdgeId; 3]) {
+    let body = block(world, 1, Vec3::new(-10.0, -10.0, -5.0), Vec3::new(10.0, 10.0, 0.0));
+    let web = block(world, 2, Vec3::new(x0, -5.0, 0.0), Vec3::new(0.0, 0.0, 5.0));
+    world.boolean(body, &[web], BoolOp::Unite).expect("the web");
+    name_all(world);
+    let corner = edge_between(world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 5.0));
+    let along_x = edge_between(world, body, Vec3::new(x0, 0.0, 0.0), Vec3::ZERO);
+    let along_y = edge_between(world, body, Vec3::new(0.0, -5.0, 0.0), Vec3::ZERO);
+    (body, [corner, along_x, along_y])
+}
+
+#[test]
+fn the_foot_of_a_web_is_rounded_in_two_rounds_its_convex_edge_first() {
+    // Two concave edges and a convex one at the vertex, all r = 2: the minority first, the convex corner edge,
+    // capped by the floor; it takes the spandrel over the height 5. Then the foot edges, cut back by r at the corner,
+    // and the arc where the floor caps the corner round, which joins them tangentially: one concave chain of a line,
+    // a quarter torus about the axis of the corner round and a line. The lines add the spandrel over 5 − r each, ended
+    // by the walls x = −5 and y = −5 at their cross sections; the torus adds (π/2)·(r + r − r/(6·(1 − π/4)))·spandrel
+    // by Pappus.
+    let mut world = World::new();
+    let (body, [corner, along_x, along_y]) = web_foot(&mut world, -5.0);
+    let faces = world.body(body).faces().count();
+    let blend_of = |e: EdgeId| {
+        Name::created(
+            Name::numbered(None, Token::Fillet, 1),
+            Token::Blend,
+            vec![world.edge(e).name().cloned().expect("named")],
+        )
+    };
+    let expected = [corner, along_x, along_y].map(blend_of);
+    let result = fillet(
+        &mut world,
+        body,
+        &[(vec![corner], 2.0), (vec![along_x], 2.0), (vec![along_y], 2.0)],
+    )
+    .expect("two rounds");
+    assert_eq!(
+        result.faces.len(),
+        4,
+        "the corner round, then the line, the torus and the line of the foot"
+    );
+    assert_eq!(world.body(body).faces().count(), faces + 4);
+    let names: Vec<Name> = result.faces.iter().map(|&f| world.face(f).name().clone()).collect();
+    assert_eq!(names[0], expected[0]);
+    assert!(
+        names[1..].iter().all(|n| *n == expected[1] || *n == expected[2]),
+        "the pieces of the foot are named after the edges of the call, the arc after one it joins: {names:?}"
+    );
+    let r = 2.0;
+    let volume = 2125.0 - spandrel(r) * 5.0
+        + spandrel(r) * 2.0 * (5.0 - r)
+        + PI / 2.0 * (r + r - spandrel_centroid(r)) * spandrel(r);
+    assert_valid_with_volume(&mut world, body, volume);
+}
+
+#[test]
+fn the_foot_of_a_web_rounded_convex_first_is_the_same_as_minority_first() {
+    // At the foot of the web the minority is the convex edge, so the explicit order gives the same body.
+    let build = |order: MixedOrder| {
+        let mut world = World::new();
+        let (body, edges) = web_foot(&mut world, -5.0);
+        let options = BlendOptions {
+            order,
+            ..BlendOptions::default()
+        };
+        let chains: Vec<(Vec<EdgeId>, f64)> = edges.iter().map(|&e| (vec![e], 2.0)).collect();
+        let result = fillet_with(&mut world, body, &chains, options).expect("two rounds");
+        let volume = world.body(body).mass_properties(1e-9).expect("converges").volume;
+        (result.faces.len(), world.body(body).faces().count(), volume)
+    };
+    let (minority, convex) = (build(MixedOrder::MinorityFirst), build(MixedOrder::ConvexFirst));
+    assert_eq!((minority.0, minority.1), (convex.0, convex.1));
+    assert!(
+        (minority.2 - convex.2).abs() <= 1e-9 * minority.2,
+        "{minority:?} against {convex:?}"
+    );
+}
+
+#[test]
+fn an_edge_gone_in_the_first_round_is_consumed() {
+    // The web is 1 wide: the convex corner round of r = 2 runs over its back into a notch, and its foot along x lies
+    // in the wedge of that round completely; the second round has nothing left of it to blend.
+    let mut world = World::new();
+    let (body, [corner, along_x, along_y]) = web_foot(&mut world, -1.0);
+    let error = fillet(
+        &mut world,
+        body,
+        &[(vec![corner], 2.0), (vec![along_x], 2.0), (vec![along_y], 2.0)],
+    )
+    .expect_err("the foot along x is gone");
+    assert_eq!(error, BlendError::Consumed(along_x));
+}
+
+#[test]
+fn the_order_of_rounds_without_a_minority_is_convex_first() {
+    assert!(MixedOrder::MinorityFirst.convex_first());
+    assert!(MixedOrder::ConvexFirst.convex_first());
+    assert!(!MixedOrder::ConcaveFirst.convex_first());
+}
+
+/// A wall from −10 to 10 in x and 0 to 10 in z behind y = 0, 5 thick, and on its face y = 0 a boss from z = 2 to 8:
+/// the trapezoid (−5, 0), (0, 0), (0, 3), (−5, 8) in x and y extruded along z. On the end face z = 8 of the boss its
+/// foot (concave) and its slanted top edge (convex), whose strips of r = 2 overlap there: the contact curves y = 2 and
+/// y = 3 − x − 2·√2 cross at x = 1 − 2·√2.
+fn slanted_boss(world: &mut World) -> (BodyId, EdgeId, EdgeId) {
+    let body = block(world, 1, Vec3::new(-10.0, -5.0, 0.0), Vec3::new(10.0, 0.0, 10.0));
+    let points: Vec<Vec3> = [(-5.0, 0.0), (0.0, 0.0), (0.0, 3.0), (-5.0, 8.0)]
+        .iter()
+        .map(|&(x, y)| Vec3::new(x, y, 2.0))
+        .collect();
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(points[i], points[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: points.clone(),
+    }];
+    let boss = extruded(world, 2, 2.0, &loops, 6.0);
+    world.boolean(body, &[boss], BoolOp::Unite).expect("the boss");
+    name_all(world);
+    let foot = edge_between(world, body, Vec3::new(-5.0, 0.0, 8.0), Vec3::new(0.0, 0.0, 8.0));
+    let top = edge_between(world, body, Vec3::new(0.0, 3.0, 8.0), Vec3::new(-5.0, 8.0, 8.0));
+    (body, foot, top)
+}
+
+#[test]
+fn overlapping_strips_of_different_convexity_take_two_rounds_as_two_blends_one_after_the_other() {
+    // No vertex is mixed, but the strips overlap on the end face: phase B finds it and the blend starts again in two
+    // rounds, the concave foot first as asked. The top edge lies outside the strip of the foot and stays whole, so
+    // the second round blends it as a second blend on the result of the first would.
+    let options = BlendOptions {
+        order: MixedOrder::ConcaveFirst,
+        ..BlendOptions::default()
+    };
+    let mut world = World::new();
+    let (body, foot, top) = slanted_boss(&mut world);
+    let mut by_hand = world.clone();
+    let result = fillet_with(
+        &mut world,
+        body,
+        &[(vec![foot], 2.0), (vec![top], 2.0)],
+        options.clone(),
+    )
+    .expect("two rounds");
+    let first = fillet_with(&mut by_hand, body, &[(vec![foot], 2.0)], options.clone()).expect("the foot");
+    let second = fillet_with(&mut by_hand, body, &[(vec![top], 2.0)], options).expect("the top");
+    assert_eq!(result.faces.len(), first.faces.len() + second.faces.len());
+    assert_eq!(world.body(body).faces().count(), by_hand.body(body).faces().count());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let volume = |w: &World| w.body(body).mass_properties(VOLUME_TARGET).expect("converges").volume;
+    let (got, expected) = (volume(&world), volume(&by_hand));
+    assert!(
+        (got - expected).abs() <= 1e-9 * expected,
+        "volume {got} against {expected}"
     );
 }

@@ -1,0 +1,18 @@
+description = "The part of bug report 2026-10-28-210321 with the boss narrowed to a web 2 wide: a block 126 × 67 × 33 and on its top the rectangle (14.839, −25.756)…(16.839, 5.570) with an arc of radius 1.5 over its short upper side, 10 high; its vertical corner edge at (14.839, −25.756) and the two foot edges meeting it rounded together with r = 4 (Fillet 2). The chains of different convexity at the corner take two rounds, the convex corner edge first. Its round is wider than the web: it runs over the back of the web into a notch, and the foot of the short side 2 long lies completely in its wedge. The second round would have to blend an edge that no longer exists, and the fillet fails with Operation.Blend.Consumed."
+
+# Checked by hand: the block 126.08025 × 67.30599 × 33 and the web of the rectangle 2 × 31.32561 and the circular
+# segment of radius 1.5 over the chord 2 (half angle asin(1 / 1.5), area R²·(α − sin α·cos α) = 0.52385), 10 high, give
+# 280668.30606, as the body before the fillet; 11 faces, 24 edges, 16 vertices.
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Consumed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 280668.3060624032

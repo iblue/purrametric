@@ -28,7 +28,7 @@ mod sweep;
 
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
-    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, OverflowPolicy, SewPartner,
+    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OverflowPolicy, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
@@ -379,8 +379,14 @@ pub trait OperationsWorld {
     ///    the pieces of the sheet are added as faces named by `name`.
     /// 4. **Check:** `check_topology` of what the operation touched.
     ///
-    /// `name` gives the name of every new face from what it arises from ([`BlendCell`]); the world is passed to read
-    /// the names of the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
+    /// Where chains of different convexity end at a vertex or their strips overlap, steps 2 to 4 run in two rounds,
+    /// the convexity of `options.order` first; the second round blends the pieces of its edges that the first left,
+    /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for an edge it left none
+    /// of. The new faces of both rounds are returned, those of the first as far as the second kept them.
+    ///
+    /// `name` gives the name of every new face from what it arises from ([`BlendCell`]), an object of the body
+    /// before the operation also in the second round; the world before the operation is passed to read the names of
+    /// the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
     /// from their faces. The body keeps its ID and name and changes completely or not at all.
     ///
     /// # Preconditions

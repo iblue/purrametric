@@ -4,7 +4,7 @@
 //!
 //! | Phase | What | Module |
 //! |---|---|---|
-//! | A Definition | edges checked, their opening, chains along tangential edges | `definition` |
+//! | A Definition | edges checked, their opening, chains along tangential edges, the rounds | `definition` |
 //! | B Geometry | per edge the blend surface, its contact curves traced, the corner spheres, the sheet | `trace` |
 //! | C Sewing | the rim of the sheet as edges, cuts, groups, supports imprinted, faces rerouted, pieces chosen | `stitch` |
 //! | D Check | `check_topology` | here |
@@ -12,6 +12,13 @@
 //! One pipeline for every blend: a folded blend surface (a cylinder, torus or sphere where the edge and its supports
 //! keep their shape along it) differs from a procedural one only in its geometry, which makes its intersections
 //! cheaper; the topology does not know the difference.
+//!
+//! Where chains of different convexity end at a vertex, or their strips overlap, the operation runs in two rounds:
+//! first the chains of one convexity through B, C and D, then those of the other on the result, which sees the blend
+//! faces of the first as ordinary faces with smooth edges. The first round splits edges of the second and removes
+//! their parts in its strips; the second round builds its chains anew from the surviving pieces, which [`Lineage`]
+//! maps back to the edges of the call, and propagates them over the tangential edges the first round created (the
+//! arc in which the floor caps a convex round at the foot of a web).
 //!
 //! The body keeps its ID and name. A failure is found after parts of the body were written, on the working copy of
 //! the feature, which the failed feature discards.
@@ -24,8 +31,6 @@
 //! - **Corner faces** only where a sphere fits: three or more blends of the same convexity and one constant radius at a
 //!   vertex whose sharp edges are all blended, the point at the radius from all its faces. Where none fits the corner
 //!   needs the setback patch ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
-//! - **Rounds:** chains of different convexity at a vertex need two rounds ([`BlendUnsupported::Vertex`]), and the
-//!   options therefore have no order of rounds.
 //! - **Support:** a contact curve that crosses a smooth edge changes its support there, on the edge or in the
 //!   extension beyond the end of the chain: the piece goes on on the face beyond. Through a vertex of the support it
 //!   does not ([`BlendUnsupported::Support`]); a cliff edge needs the support by a curve
@@ -43,14 +48,18 @@
 //!   contact curves stay inside or outside their supports becomes an annulus.
 //! - **Runouts** ([`BlendUnsupported::RunOut`]): the closed form of the cross section where the supports become
 //!   tangent.
-//! - **Options:** propagation, the style of corners, the policy of overflows and the cliff edges; setbacks join with
-//!   the setback patch.
+//! - **Options:** propagation, the style of corners, the order of rounds, the policy of overflows and the cliff
+//!   edges; setbacks join with the setback patch.
+//! - **Errors of the second round** name the edges and vertices of the call where the second round works on their
+//!   pieces or on vertices that stand for them; an edge or face the first round created is named as it is, and the
+//!   feature finds no name for it.
 
 mod definition;
 mod sheet;
 mod stitch;
 mod trace;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
@@ -59,7 +68,12 @@ use pm_geometry::{BlendSection, DomainLimit};
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, VertexId, World};
+
+use crate::EdgePieces;
+use definition::Chain;
 use pm_trace::{Module, Span, Trace};
+use stitch::Sewn;
+use trace::{Traced, Tracing};
 
 /// The least reach of a sheet beyond the end of its chain and the reach of the search beyond the vertex of an edge
 /// that grows to it, as a multiple of the width of the strip; at a vertex where several chains end (a mitre), of the
@@ -92,13 +106,15 @@ pub struct BlendChainSpec {
 
 /// The options of a blend.
 ///
-/// Deviation: without the order of rounds and the setbacks, which join with the rounds and the setback patch.
+/// Deviation: without the setbacks, which join with the setback patch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendOptions {
     /// Continue chains along tangentially adjoining edges.
     pub propagate: bool,
     /// The treatment of a corner where all edges are blended; empty: a smooth corner for a circular cross section.
     pub corner: Option<CornerStyle>,
+    /// Which convexity goes first where chains of different convexity meet at a vertex or overlap.
+    pub order: MixedOrder,
     /// The allowed resolutions of an overflow over a sharp edge.
     pub overflow: OverflowPolicy,
     /// Edges that stay as cliff edges when a blend overflows them, whatever the policy.
@@ -106,12 +122,13 @@ pub struct BlendOptions {
 }
 
 impl Default for BlendOptions {
-    /// Propagation on, smooth corners, cliff edges and notches allowed, no cliff edge named: the defaults of the
-    /// documentation.
+    /// Propagation on, smooth corners, the minority first, cliff edges and notches allowed, no cliff edge named: the
+    /// defaults of the documentation.
     fn default() -> BlendOptions {
         BlendOptions {
             propagate: true,
             corner: None,
+            order: MixedOrder::MinorityFirst,
             overflow: OverflowPolicy::default(),
             cliff_edges: Vec::new(),
         }
@@ -125,6 +142,29 @@ pub enum CornerStyle {
     Smooth,
     /// The blends cut each other pairwise, the corner stays sharp.
     Mitre,
+}
+
+/// The order of the two rounds where chains of different convexity meet at a vertex or their strips overlap: a corner
+/// of mixed convexity has no unique result, and the order decides it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MixedOrder {
+    /// At a vertex with three blended edges first the one of the deviating convexity (the single concave edge at the
+    /// corner of a box, the single convex edge at the foot of a web); where vertices disagree or none has a
+    /// minority, as [`MixedOrder::ConvexFirst`].
+    #[default]
+    MinorityFirst,
+    /// The convex chains first.
+    ConvexFirst,
+    /// The concave chains first.
+    ConcaveFirst,
+}
+
+impl MixedOrder {
+    /// Whether the convex chains go first where no vertex has a minority: for every order but
+    /// [`MixedOrder::ConcaveFirst`].
+    pub fn convex_first(self) -> bool {
+        self != MixedOrder::ConcaveFirst
+    }
 }
 
 /// The allowed resolutions of an overflow of a contact curve over a sharp edge of its support.
@@ -169,8 +209,9 @@ pub enum BlendCell {
 /// What a blend created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendResult {
-    /// All new faces, in a fixed order: per chain the pieces of its edges, then the corners. Empty if
-    /// every edge was passed over with `skip_unblendable`; the body is unchanged then.
+    /// All new faces, in a fixed order: per round, per chain the pieces of its edges, then the corners; of the first
+    /// round what the second kept, a face it split as its pieces. Empty if every edge was passed over with
+    /// `skip_unblendable`; the body is unchanged then.
     pub faces: Vec<FaceId>,
 }
 
@@ -202,8 +243,9 @@ pub enum BlendUnsupported {
     /// The blend of a ring edge whose closed contact curve crosses the boundary of its support or the contact curve
     /// of another blend.
     Ring(EdgeId),
-    /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different
-    /// convexity or radius, a change of support at an end, or a corner of different radii.
+    /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different radius,
+    /// a change of support at an end, a corner of different radii, or a corner of the second round at a vertex that
+    /// stands for no vertex of the call.
     Vertex(VertexId),
     /// Something lies in the strip the blend removes from the face: a hole, a boss, an edge of another feature, or
     /// the strip of another blend, which meets or overlaps this one and would consume the face.
@@ -212,8 +254,8 @@ pub enum BlendUnsupported {
 
 /// Why a blend failed. All are failures, not bugs: they depend on the model.
 ///
-/// Only the variants the implemented phases can produce are present; those of the rounds, the overflows, the
-/// extension of faces, the corner patches and the combinatorial choice join with them.
+/// Only the variants the implemented phases can produce are present; those of the runouts (`CannotRunOut`) and of
+/// the checks after the choice (`Breakthrough`, `Touching`) join with them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendError {
     /// The edge has one lane: it lies on the rim of a sheet.
@@ -226,6 +268,8 @@ pub enum BlendError {
     TooSmall(EdgeId),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
+    /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
+    Consumed(EdgeId),
     /// No ball of the radius fits at t: the edge is more tightly curved than the radius, or the radius does not fit
     /// between the faces.
     TooBig(EdgeId, f64),
@@ -257,32 +301,315 @@ pub enum BlendError {
 pub(crate) fn blend(
     world: &mut World,
     body: BodyId,
-    chains: &[BlendChainSpec],
+    specs: &[BlendChainSpec],
     options: BlendOptions,
     mut name: impl FnMut(&World, BlendCell) -> Option<Name>,
 ) -> Result<BlendResult, BlendError> {
     Trace::span(Span::Blend, Module::Operations, || {
+        // The body before the operation: the callback names every cell there, and the second round maps its pieces
+        // back to it. A clone of a world is O(1).
+        let input = world.clone();
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-            definition::chains(world, body, chains, &options)
+            definition::chains(world, body, specs, |_| options.propagate)
         })?;
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
         }
-        let traced = Trace::span(Span::BlendGeometry, Module::Operations, || {
-            trace::trace(world, &chains, &options)
-        })?;
+        let mut rounds = definition::rounds(world, chains, options.order);
+        let traced = match phase_b(world, &rounds[0], &options)? {
+            trace::Tracing::Traced(traced) => *traced,
+            trace::Tracing::Overlap(..) => {
+                assert!(
+                    rounds.len() == 1,
+                    "the chains of a round of two have one convexity, their strips cannot overlap with another"
+                );
+                rounds = definition::split_rounds(rounds.remove(0), options.order.convex_first());
+                single_convexity(phase_b(world, &rounds[0], &options)?)
+            }
+        };
         let names: Vec<Name> = traced
             .sheet
             .pieces
             .iter()
-            .map(|p| name(world, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
+            .map(|p| name(&input, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
             .collect();
-        let faces = Trace::span(Span::BlendSew, Module::Operations, || {
-            stitch::sew(world, &traced, names)
-        })?;
+        let first = phase_c(world, &traced, names)?;
         check(world, body);
+        let Some(second) = rounds.get(1) else {
+            return Ok(BlendResult { faces: first.faces });
+        };
+        let lineage = Lineage::new(&input, world, &first.splits);
+        let sewn = second_round(world, body, specs, &options, second, &lineage, &mut name)?;
+        let mut faces = Vec::with_capacity(first.faces.len() + sewn.faces.len());
+        for f in first.faces {
+            let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
+            faces.extend(pieces.into_iter().filter(|&p| world.faces().try_get(p).is_some()));
+        }
+        faces.extend(sewn.faces);
         Ok(BlendResult { faces })
     })
+}
+
+/// Phase B of a round.
+fn phase_b(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
+    Trace::span(Span::BlendGeometry, Module::Operations, || {
+        trace::trace(world, chains, options)
+    })
+}
+
+/// Phase C of a round.
+fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
+    Trace::span(Span::BlendSew, Module::Operations, || stitch::sew(world, traced, names))
+}
+
+/// The traced sheet of a round whose chains have one convexity, where no strips of different convexity can overlap.
+fn single_convexity(tracing: Tracing) -> Traced {
+    match tracing {
+        Tracing::Traced(traced) => *traced,
+        Tracing::Overlap(a, b) => Bug::raise(
+            BugKind::LocalInvariant,
+            Module::Operations,
+            Vec::new(),
+            format!("the strips of {a:?} and {b:?} overlap with different convexities in a round of one"),
+        ),
+    }
+}
+
+/// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and
+/// propagated over the tangential edges of the body if the options ask for it, and in any case over those the first
+/// round created, which the caller could not name; then B, C and D. Its errors name the objects of the call where
+/// the lineage knows them.
+///
+/// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
+/// pieces and of the edges the propagation adds.
+///
+/// # Errors
+/// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
+/// first round; an edge that was propagated or may be passed over goes without a word. The errors of the phases.
+fn second_round(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    options: &BlendOptions,
+    chains: &[Chain],
+    lineage: &Lineage,
+    name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+) -> Result<Sewn, BlendError> {
+    let mut explicit: Vec<EdgeId> = specs
+        .iter()
+        .filter(|s| !s.skip_unblendable)
+        .flat_map(|s| s.edges.iter().copied())
+        .collect();
+    explicit.sort_unstable();
+    let mut pieces = Vec::with_capacity(2 * chains.len());
+    for chain in chains {
+        let mut named = Vec::new();
+        let mut others = Vec::new();
+        for &e in &chain.edges {
+            let alive = lineage.pieces(world, e);
+            let given = explicit.binary_search(&e).is_ok();
+            if alive.is_empty() && given {
+                return Err(BlendError::Consumed(e));
+            }
+            if given { &mut named } else { &mut others }.extend(alive);
+        }
+        for (edges, skip_unblendable) in [(named, false), (others, true)] {
+            pieces.push(BlendChainSpec {
+                edges,
+                section: chain.section.clone(),
+                skip_unblendable,
+            });
+        }
+    }
+    let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
+        definition::chains(world, body, &pieces, |e| options.propagate || lineage.is_new(e))
+    })
+    .map_err(|error| lineage.error(error, &[]))?;
+    if chains.is_empty() {
+        return Ok(Sewn {
+            faces: Vec::new(),
+            splits: Vec::new(),
+            supports: BTreeMap::new(),
+        });
+    }
+    let traced = single_convexity(phase_b(world, &chains, options).map_err(|error| lineage.error(error, &chains))?);
+    let mut names = Vec::with_capacity(traced.sheet.pieces.len());
+    for p in &traced.sheet.pieces {
+        let Some(cell) = lineage.cell(p.cell, &chains) else {
+            let BlendCell::Corner(v) = p.cell else {
+                unreachable!("a blend of the second round lies along a chain with a piece of an edge of the call")
+            };
+            return Err(BlendError::Unsupported(BlendUnsupported::Vertex(v)));
+        };
+        names.push(name(&lineage.input, cell).unwrap_or_else(|| crate::unnamed(cell)));
+    }
+    let sewn = phase_c(world, &traced, names).map_err(|error| lineage.error(error, &chains))?;
+    check(world, body);
+    Ok(sewn)
+}
+
+/// The lineage of the rounds: from the edges and vertices of the body after the first round back to the objects of
+/// the body before the operation that they are pieces of or stand for.
+///
+/// Invariant: every value is an object of the input, every key an object the first round split off or created; an
+/// object of the input not listed maps to itself. Built by [`Lineage::new`] from the splits of the first round.
+struct Lineage {
+    /// The world before the operation.
+    input: World,
+    /// Per piece of an edge of the input that the first round split, that edge.
+    edges: BTreeMap<EdgeId, EdgeId>,
+    /// Per edge of the input that the first round split, all its pieces in the direction of its curve, kept or not.
+    pieces: BTreeMap<EdgeId, Vec<EdgeId>>,
+    /// Per vertex at the outer end of the first or last surviving piece of an edge of the input whose part beyond it
+    /// is gone, the vertex that ended the edge there: the vertex of the input it stands for.
+    vertices: BTreeMap<VertexId, VertexId>,
+}
+
+impl Lineage {
+    /// The lineage after the first round on `world`, from `input`, the world before it, and the splits of the edges
+    /// in the order they happened.
+    ///
+    /// # Cost
+    /// O(splits · pieces) to follow the splits, O(log n) per piece.
+    fn new(input: &World, world: &World, splits: &[EdgePieces]) -> Lineage {
+        let mut edges: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+        for split in splits {
+            let root = edges.get(&split.edge).copied().unwrap_or(split.edge);
+            for &p in &split.pieces {
+                edges.insert(p, root);
+            }
+        }
+        edges.retain(|_, root| input.edges().try_get(*root).is_some());
+        let mut roots: Vec<EdgeId> = edges.values().copied().collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let mut pieces = BTreeMap::new();
+        let mut vertices = BTreeMap::new();
+        for root in roots {
+            let all = stitch::pieces_of(splits, root);
+            let alive: Vec<EdgeId> = all
+                .iter()
+                .copied()
+                .filter(|&p| world.edges().try_get(p).is_some())
+                .collect();
+            let edge = input.edge(root);
+            if let (Some(&first), Some(start)) = (alive.first(), edge.start())
+                && first != all[0]
+                && let Some(at) = world.edge(first).start()
+            {
+                vertices.insert(at.id(), start.id());
+            }
+            if let (Some(&last), Some(end)) = (alive.last(), edge.end())
+                && Some(&last) != all.last()
+                && let Some(at) = world.edge(last).end()
+            {
+                vertices.insert(at.id(), end.id());
+            }
+            pieces.insert(root, all);
+        }
+        Lineage {
+            input: input.clone(),
+            edges,
+            pieces,
+            vertices,
+        }
+    }
+
+    /// The surviving pieces of the edge `e` of the input in `world`, in the direction of its curve: the edge itself
+    /// where the first round left it whole, none where it is gone.
+    fn pieces(&self, world: &World, e: EdgeId) -> Vec<EdgeId> {
+        let alive = |p: &EdgeId| world.edges().try_get(*p).is_some();
+        match self.pieces.get(&e) {
+            Some(all) => all.iter().copied().filter(alive).collect(),
+            None => Some(e).into_iter().filter(alive).collect(),
+        }
+    }
+
+    /// Whether the first round created the edge: it is no edge of the input and no piece of one.
+    fn is_new(&self, e: EdgeId) -> bool {
+        self.edge(e).is_none()
+    }
+
+    /// The edge of the input that `e` is or is a piece of.
+    fn edge(&self, e: EdgeId) -> Option<EdgeId> {
+        self.edges
+            .get(&e)
+            .copied()
+            .or_else(|| self.input.edges().try_get(e).is_some().then_some(e))
+    }
+
+    /// The vertex of the input that `v` is or stands for.
+    fn vertex(&self, v: VertexId) -> Option<VertexId> {
+        self.vertices
+            .get(&v)
+            .copied()
+            .or_else(|| self.input.vertices().try_get(v).is_some().then_some(v))
+    }
+
+    /// The cell of the input for a cell of the second round with the chains `chains`: the blend of a piece is that
+    /// of its edge; that of an edge the first round created is that of the edge of the input it follows in its
+    /// chain, at the start of the chain that of the next one; a corner is that of the vertex it stands for. None for
+    /// a corner at a vertex that stands for none.
+    fn cell(&self, cell: BlendCell, chains: &[Chain]) -> Option<BlendCell> {
+        match cell {
+            BlendCell::Blend(e) => self
+                .edge(e)
+                .or_else(|| {
+                    let chain = chains.iter().find(|c| c.edges.contains(&e))?;
+                    let at = chain.edges.iter().position(|&x| x == e)?;
+                    let before = chain.edges[..at].iter().rev().find_map(|&x| self.edge(x));
+                    before.or_else(|| chain.edges[at + 1..].iter().find_map(|&x| self.edge(x)))
+                })
+                .map(BlendCell::Blend),
+            BlendCell::Corner(v) => self.vertex(v).map(BlendCell::Corner),
+        }
+    }
+
+    /// `error` of the second round with the chains `chains`, its edges, vertices and cells mapped back to the input
+    /// where they have a lineage, the rest as they are.
+    fn error(&self, error: BlendError, chains: &[Chain]) -> BlendError {
+        let e = |x: EdgeId| self.edge(x).unwrap_or(x);
+        let v = |x: VertexId| self.vertex(x).unwrap_or(x);
+        let cell = |c: BlendCell| self.cell(c, chains).unwrap_or(c);
+        match error {
+            BlendError::LaminarEdge(x) => BlendError::LaminarEdge(e(x)),
+            BlendError::SlitEdge(x) => BlendError::SlitEdge(e(x)),
+            BlendError::SmoothEdge(x) => BlendError::SmoothEdge(e(x)),
+            BlendError::TooSmall(x) => BlendError::TooSmall(e(x)),
+            BlendError::ChainConflict(x) => BlendError::ChainConflict(v(x)),
+            BlendError::Consumed(x) => BlendError::Consumed(e(x)),
+            BlendError::TooBig(x, t) => BlendError::TooBig(e(x), t),
+            BlendError::NoCap(x) => BlendError::NoCap(v(x)),
+            BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
+            BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),
+            BlendError::CannotExtend(ExtendTarget::Edge(x), why) => {
+                BlendError::CannotExtend(ExtendTarget::Edge(e(x)), why)
+            }
+            BlendError::BelowMinimumSize(a, b) => BlendError::BelowMinimumSize(v(a), v(b)),
+            BlendError::IntersectionFailed(c, partner, why) => BlendError::IntersectionFailed(
+                cell(c),
+                match partner {
+                    SewPartner::Edge(x) => SewPartner::Edge(e(x)),
+                    SewPartner::Sheet(other) => SewPartner::Sheet(cell(other)),
+                    SewPartner::Face(f) => SewPartner::Face(f),
+                },
+                why,
+            ),
+            BlendError::Unsupported(reason) => BlendError::Unsupported(match reason {
+                BlendUnsupported::RunOut(x) => BlendUnsupported::RunOut(e(x)),
+                BlendUnsupported::Surface(x) => BlendUnsupported::Surface(e(x)),
+                BlendUnsupported::Ring(x) => BlendUnsupported::Ring(e(x)),
+                BlendUnsupported::Overflow(x, y) => BlendUnsupported::Overflow(e(x), e(y)),
+                BlendUnsupported::Support(x, y) => BlendUnsupported::Support(e(x), e(y)),
+                BlendUnsupported::Vertex(x) => BlendUnsupported::Vertex(v(x)),
+                BlendUnsupported::Strip(f) => BlendUnsupported::Strip(f),
+            }),
+            BlendError::CannotExtend(ExtendTarget::Face(_), _)
+            | BlendError::ToleranceExceeded(..)
+            | BlendError::Unclosed(_)
+            | BlendError::NotManifold(_) => error,
+        }
+    }
 }
 
 /// Phase D: the local invariants of the topology after the blend; a violation is a bug of the operation.
