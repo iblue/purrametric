@@ -101,6 +101,19 @@ pub const BLEND_MAX_CHUNKS: usize = 22;
 /// which therefore lies within a thousandth of a chunk.
 pub const BLEND_MARCH_HALVINGS: usize = 10;
 
+/// The largest deviation of a contact curve fitted through the contact points that the fit of the cross sections
+/// carries ([`BlendSurface::contact_pcurves`]), in mm: twice [`crate::FIT_ACCURACY`]. Such a curve has two
+/// approximations in series, the fit of the cross sections that carries the contact points and the fit of the curve
+/// through them, each with the budget of a fit; their sum leaves a factor of 5 to the linear resolution, below which
+/// the deviation does not raise the tolerance of the edge, for the underestimation of a maximum measured at places.
+/// Beyond it the contact curve is fitted through exact contact points.
+///
+/// Decision: the sum. Rejected: [`crate::FIT_ACCURACY`] for the carried contact points alone, which turned the
+/// round of a crossing edge of two tori with r = 1, whose core carries them within 1.1 and 1.4 · 10⁻⁶ mm, to the
+/// exact contact points, 1,761 exact cross sections per side; over the part tests 91 % of the fits carry them within
+/// it and 94.5 % within twice it. Depends on [`crate::FIT_ACCURACY`] and the linear resolution.
+pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * crate::FIT_ACCURACY;
+
 /// The cross section of a blend at u: the circle and the contact points on it.
 ///
 /// Invariant: `x` and `y` are perpendicular, of the same length ρ ≤ r; the contact points lie on the circle, the left
@@ -312,8 +325,9 @@ impl FitPoint for SectionPoint {
 /// A chunk of the fit of a blend surface over [lo, hi] of u.
 ///
 /// Invariant: `spline` is defined over [lo, hi] (periodic over it for a closed edge) and deviates from the exact cross
-/// sections by `error` ≤ [`crate::FIT_ACCURACY`], measured as |ΔM| + √(|ΔX|² + |ΔY|²), a bound over all v. Established by
-/// [`BlendSurface::chunk`].
+/// sections by `error` ≤ [`crate::FIT_ACCURACY`], measured as |ΔM| + √(|ΔX|² + |ΔY|²), a bound over all v; the contact
+/// points it carries ([`BlendSurface::carried_contact`]) lie off the exact ones by `contact_error`, per side, at the
+/// places of its exact cross sections. Established by [`BlendSurface::chunk`].
 #[derive(Debug)]
 pub struct SectionFit {
     /// 0 for the chunk over [t0, t1], k for the k-th chunk beyond it in its direction.
@@ -322,8 +336,18 @@ pub struct SectionFit {
     hi: f64,
     spline: Nurbs<SectionPoint>,
     error: f64,
+    /// Per side (left, right) the largest distance of the contact point the fit carries from the exact one.
+    contact_error: [f64; 2],
     /// Why the range of u ends at the outer side of this chunk; empty if a further chunk may follow.
     limit: Option<DomainLimit>,
+}
+
+/// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
+/// gives: the spline, its largest deviation and that of the contact points it carries, per side.
+struct Fitted {
+    spline: Nurbs<SectionPoint>,
+    error: f64,
+    contact_error: [f64; 2],
 }
 
 /// The chunks of the fit of a blend surface, in the space of its definition.
@@ -861,9 +885,15 @@ impl BlendSurface {
     /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
     /// known from the start, so that no march goes further than to the nearest break.
     ///
+    /// With the fit, the largest distance of the contact points it carries from the exact ones
+    /// ([`Self::contact_error`]), measured at the places of its exact cross sections, which are at hand only here.
+    ///
     /// # Preconditions
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
     /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
+    ///
+    /// # Cost
+    /// The fit; then per exact cross section an evaluation of the spline and of both supports.
     fn fit_over(
         &self,
         lo: f64,
@@ -871,7 +901,7 @@ impl BlendSurface {
         marched: &[Solution],
         join: Option<(Join<SectionPoint>, bool)>,
         closed: bool,
-    ) -> Result<(Nurbs<SectionPoint>, f64), SolveError> {
+    ) -> Result<Fitted, SolveError> {
         let known: RefCell<BTreeMap<i64, Solution>> = RefCell::new(BTreeMap::new());
         for s in marched {
             known.borrow_mut().insert(total_order_key(s.u), *s);
@@ -901,14 +931,62 @@ impl BlendSurface {
                 left: end.left - first.left,
                 right: end.right - first.right,
             };
-            return Nurbs::fit_closed(breaks, winding, exact, BlendSurface::deviation);
+            let (spline, error) = Nurbs::fit_closed(breaks, winding, exact, BlendSurface::deviation)?;
+            let contact_error = self.contact_error(&spline, &known.borrow());
+            return Ok(Fitted {
+                spline,
+                error,
+                contact_error,
+            });
         }
         let (start_join, end_join) = match join {
             Some((j, true)) => (Some(j), None),
             Some((j, false)) => (None, Some(j)),
             None => (None, None),
         };
-        Nurbs::fit_joined(breaks, start_join, end_join, exact, BlendSurface::deviation)
+        let (spline, error) = Nurbs::fit_joined(breaks, start_join, end_join, exact, BlendSurface::deviation)?;
+        let contact_error = self.contact_error(&spline, &known.borrow());
+        Ok(Fitted {
+            spline,
+            error,
+            contact_error,
+        })
+    }
+
+    /// The contact point with the support `side` (0 left, 1 right) that the fitted point `p` carries, in the space of
+    /// the definition: on the support at the parameters of its coordinates `left` or `right`, and on the blend at the
+    /// place of that point on the fitted circle ([`SectionCircle::nearest_place`]); with the point of the circle there.
+    ///
+    /// # Cost
+    /// An evaluation of the support and an arc tangent.
+    fn carried_contact(&self, p: &SectionPoint, side: usize) -> (ContactPoint, Vec3) {
+        let uv = if side == 0 { p.left } else { p.right };
+        let position = self.support_surface(side).eval(uv.x, uv.y);
+        let circle = SectionCircle {
+            centre: p.centre,
+            x: p.x,
+            y: p.y,
+        };
+        let v = circle.nearest_place(position);
+        (ContactPoint { position, uv, v }, circle.at(v))
+    }
+
+    /// Per side the largest distance of the contact point that `spline` carries ([`Self::carried_contact`]) from the
+    /// exact one, on the support and on the blend, over the exact cross sections `known`.
+    ///
+    /// # Cost
+    /// Per solution an evaluation of the spline, and per side one of the support.
+    fn contact_error(&self, spline: &Nurbs<SectionPoint>, known: &BTreeMap<i64, Solution>) -> [f64; 2] {
+        let mut worst = [0.0f64; 2];
+        for s in known.values() {
+            let p = spline.eval(s.u);
+            for (side, w) in worst.iter_mut().enumerate() {
+                let (carried, on_circle) = self.carried_contact(&p, side);
+                let exact = s.contacts[side];
+                *w = w.max(carried.position.dist(exact)).max(on_circle.dist(exact));
+            }
+        }
+        worst
     }
 
     /// The chunk over [t0, t1], or the parameter where it has no cross section.
@@ -926,12 +1004,13 @@ impl BlendSurface {
         }
         let closed = self.is_closed();
         match self.fit_over(self.t0, self.t1, &marched, None, closed) {
-            Ok((spline, error)) => Ok(SectionFit {
+            Ok(fitted) => Ok(SectionFit {
                 index: 0,
                 lo: self.t0,
                 hi: self.t1,
-                spline,
-                error,
+                spline: fitted.spline,
+                error: fitted.error,
+                contact_error: fitted.contact_error,
                 limit: None,
             }),
             Err(_) => {
@@ -1040,12 +1119,13 @@ impl BlendSurface {
         }
         let (a, b) = range(outer);
         match self.fit_over(a, b, &marched, Some(join), false) {
-            Ok((spline, error)) => Some(SectionFit {
+            Ok(fitted) => Some(SectionFit {
                 index: k,
                 lo: a,
                 hi: b,
-                spline,
-                error,
+                spline: fitted.spline,
+                error: fitted.error,
+                contact_error: fitted.contact_error,
                 limit,
             }),
             Err(_) => self.shortened(ahead, k, inner, outer, &marched, join),
@@ -1094,13 +1174,14 @@ impl BlendSurface {
             }
             known.push(at_end);
             let (lo, hi) = if ahead { (inner, end) } else { (end, inner) };
-            if let Ok((spline, error)) = self.fit_over(lo, hi, &known, Some(join), false) {
+            if let Ok(fitted) = self.fit_over(lo, hi, &known, Some(join), false) {
                 return Some(SectionFit {
                     index: k,
                     lo,
                     hi,
-                    spline,
-                    error,
+                    spline: fitted.spline,
+                    error: fitted.error,
+                    contact_error: fitted.contact_error,
                     limit: Some(DomainLimit::Singular),
                 });
             }
@@ -1287,9 +1368,9 @@ impl BlendSurface {
     }
 
     /// The contact curve with a support in the parameter plane of the blend over [u0, u1]: (u, v_side(u)) as a
-    /// fitted `Nurbs2` with the parameter u, its deviation measured in space against the exact contact points; and
-    /// the curve on the support, (u, v) of the contact point on it, fitted the same way, with the largest deviation of
-    /// both. The range is a parameter because the continuation of a fit is no longer the contact curve.
+    /// fitted `Nurbs2` with the parameter u, its deviation measured in space; and the curve on the support, (u, v) of
+    /// the contact point on it, fitted the same way, with the largest deviation of both from the exact contact points.
+    /// The range is a parameter because the continuation of a fit is no longer the contact curve.
     ///
     /// On a closed edge over one period (u1 − u0 the period within the parameter resolution) both fits are periodic
     /// over [u0, u0 + period], so that the contact curve is closed and runs on around the edge without a seam, as the
@@ -1297,31 +1378,105 @@ impl BlendSurface {
     /// the support wound as the contact point of the fit of the cross sections is, whose parameters on a periodic
     /// support move by whole periods once around. Otherwise clamped at u0 and u1.
     ///
-    /// The exact contact point at a place is solved once, from the fitted contact point there ([`Self::section_at`]),
-    /// and serves both fits and the deviation on the blend, which all ask at the same places: the fits start at the
-    /// same breaks and halve them alike, and the deviation measures where the fit computed its exact points.
+    /// Where the fit of the cross sections carries the contact points accurately enough, both curves are fitted
+    /// through the contact points it carries ([`Self::carried_contact`]): on the support the parameters of its
+    /// coordinates `left` or `right`, which the fit of the cross sections fits along with M, X and Y on the same knots,
+    /// so that the fit of them reproduces that spline in one round; on the blend the place of that point on the fitted
+    /// circle. Neither solves an exact cross section. Accurate enough means that the deviation of these curves, that
+    /// of their fits plus the largest `contact_error` of the chunks over [u0, u1], is at most
+    /// [`CARRIED_CONTACT_ACCURACY`]; the contact errors are checked before the fits, the sum after them. Otherwise, or
+    /// where a fit through the carried points does not converge, both are fitted through the exact contact points,
+    /// solved once per place from the fitted contact point there ([`Self::section_at`]), and serving both fits and the
+    /// deviation on the blend, which all ask at the same places.
     ///
-    /// Decision: fitted through exact contact points, not projected from the fit of the cross sections, whose
-    /// coordinates `left` and `right` carry the parameters of the contact points. The fit refines until M, X and Y
-    /// meet the accuracy, not the parameters of the contact points: measured at 33 places per span against exact
-    /// cross sections, over the 732 contact curves the part tests fit, the projection lay within the deviation of
-    /// these fits in 654, but beyond the accuracy of a fit in 39 and beyond the linear resolution in 9 (6·10⁻⁵ mm on
-    /// a support whose parameters were 4·10⁻⁷ off). Rejected as well: refining the fit of the cross sections until
-    /// the parameters of the contact points meet the accuracy too, which would change the surface.
+    /// Deviation: the specification fits the curve on the blend through the v of [`Self::contact`], exact contact
+    /// points. The fit of the cross sections already carries them, with the same knots: the exact solutions of the
+    /// contact curves were 17 % of the round of a crossing edge of two tori (1,761 per side). Measured at the places of
+    /// the exact cross sections of every fit of the part tests, the carried contact points of a side lie within
+    /// [`crate::FIT_ACCURACY`] of the exact ones in 91 % of the fits, within [`CARRIED_CONTACT_ACCURACY`] in 94.5 %,
+    /// beyond the linear resolution in 4 % (up to 2.5 · 10⁻³ mm, where the parameters of the supports change fast
+    /// towards a singular end), which the fit of the cross sections does not measure: it refines until M, X and Y meet
+    /// the accuracy. So the carried points are the special case where measured accurate, the exact points the general
+    /// one. Rejected: refining the fit of the cross sections until the carried contact points meet the accuracy too,
+    /// which would add spans to the surface for its contact curves; the projection of the spline of the cross sections
+    /// on its coordinates `left` or `right` without a fit, which would have to join the splines of several chunks into
+    /// one and cut it at u0 and u1, where the fit through the carried points does that in one round without an exact
+    /// solution.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
     ///
     /// # Cost
-    /// Two fits, an exact cross section per place of either.
+    /// Two fits; through the carried contact points an evaluation of the fit of the cross sections and of the support
+    /// per place, otherwise an exact cross section per place of either.
     pub fn contact_pcurves(
         &self,
         side: SupportSide,
         u0: f64,
         u1: f64,
     ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
-        let failed = BlendSurfaceError::NoSection(u0);
-        let support = self.support_surface(side.index());
+        let carried_error = self.carried_error(side, u0, u1);
+        if carried_error <= CARRIED_CONTACT_ACCURACY
+            && let Ok((on_blend, on_support, deviation)) = self.carried_contact_pcurves(side, u0, u1, carried_error)
+            && deviation <= CARRIED_CONTACT_ACCURACY
+        {
+            return Ok((on_blend, on_support, deviation.max(self.fit_error(u0, u1))));
+        }
+        self.exact_contact_pcurves(side, u0, u1)
+    }
+
+    /// The largest distance of the contact points with the support `side` that the chunks of the fit over [u0, u1]
+    /// carry from the exact ones ([`SectionFit`]).
+    ///
+    /// # Cost
+    /// The chunks over [u0, u1], built on first use.
+    fn carried_error(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
+        self.chunks_over(u0, u1)
+            .iter()
+            .fold(0.0, |e: f64, (c, _)| e.max(c.contact_error[side.index()]))
+    }
+
+    /// The contact curves of [`Self::contact_pcurves`] fitted through the contact points the fit of the cross sections
+    /// carries, which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that
+    /// of the fits plus `carried_error`.
+    ///
+    /// # Errors
+    /// As for [`Self::contact_pcurves`].
+    ///
+    /// # Cost
+    /// Two fits, an evaluation of the fit of the cross sections and of the support per place.
+    fn carried_contact_pcurves(
+        &self,
+        side: SupportSide,
+        u0: f64,
+        u1: f64,
+        carried_error: f64,
+    ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
+        let carried = |u: f64| self.carried_contact(&self.fitted(u, 0)[0], side.index()).0;
+        let (on_blend, on_support, e1, e2) = self.contact_fits(
+            side,
+            u0,
+            u1,
+            |u| Ok(Vec2::new(u, carried(u).v)),
+            |u, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(u, e.y)),
+            |u| Ok(carried(u).uv),
+        )?;
+        Ok((on_blend, on_support, e1.max(e2) + carried_error))
+    }
+
+    /// The contact curves of [`Self::contact_pcurves`] fitted through the exact contact points, each solved once.
+    ///
+    /// # Errors
+    /// As for [`Self::contact_pcurves`].
+    ///
+    /// # Cost
+    /// Two fits, an exact cross section per place of either.
+    fn exact_contact_pcurves(
+        &self,
+        side: SupportSide,
+        u0: f64,
+        u1: f64,
+    ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let known: RefCell<BTreeMap<i64, Result<ContactPoint, SolveError>>> = RefCell::new(BTreeMap::new());
         let exact = |u: f64| -> Result<ContactPoint, SolveError> {
             let key = total_order_key(u);
@@ -1332,15 +1487,44 @@ impl BlendSurface {
             known.borrow_mut().insert(key, c);
             c
         };
-        let on_blend_exact = |u: f64| exact(u).map(|c| Vec2::new(u, c.v));
-        let on_blend_deviation = |u: f64, f: Vec2, _| {
-            let c = exact(u).map(|c| c.position).unwrap_or(Vec3::ZERO);
-            self.eval(f.x, f.y).dist(c)
-        };
-        let on_support_exact = |u: f64| exact(u).map(|c| c.uv);
+        let (on_blend, on_support, e1, e2) = self.contact_fits(
+            side,
+            u0,
+            u1,
+            |u| exact(u).map(|c| Vec2::new(u, c.v)),
+            |u, f: Vec2, _| {
+                let c = exact(u).map(|c| c.position).unwrap_or(Vec3::ZERO);
+                self.eval(f.x, f.y).dist(c)
+            },
+            |u| exact(u).map(|c| c.uv),
+        )?;
+        Ok((on_blend, on_support, e1.max(e2).max(self.fit_error(u0, u1))))
+    }
+
+    /// The fits of the contact curve with the support `side` over [u0, u1] (see [`Self::contact_pcurves`]): on the
+    /// blend through `on_blend` with the deviation `on_blend_deviation`, on the support through `on_support` with the
+    /// distance in space on the support as deviation; periodic over a period of a closed edge, clamped otherwise. With
+    /// the largest deviation of each.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] at u0 where a fit does not converge or a point fails.
+    ///
+    /// # Cost
+    /// Two fits.
+    fn contact_fits(
+        &self,
+        side: SupportSide,
+        u0: f64,
+        u1: f64,
+        on_blend: impl Fn(f64) -> Result<Vec2, SolveError>,
+        on_blend_deviation: impl Fn(f64, Vec2, Vec2) -> f64,
+        on_support: impl Fn(f64) -> Result<Vec2, SolveError>,
+    ) -> Result<(PCurve, PCurve, f64, f64), BlendSurfaceError> {
+        let failed = BlendSurfaceError::NoSection(u0);
+        let support = self.support_surface(side.index());
         let on_support_deviation = |_, f: Vec2, e: Vec2| support.eval(f.x, f.y).dist(support.eval(e.x, e.y));
         let period = self.t1 - self.t0;
-        let ((on_blend, e1), (on_support, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
+        let ((blend_curve, e1), (support_curve, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
             let breaks = self.knots(u0, u0 + period);
             let winding = self.chunk_at(u0).0.spline.winding();
             let on_support_winding = match side {
@@ -1348,27 +1532,22 @@ impl BlendSurface {
                 SupportSide::Right => winding.right,
             };
             (
-                Nurbs::fit_closed(
-                    breaks.clone(),
-                    Vec2::new(period, 0.0),
-                    on_blend_exact,
-                    on_blend_deviation,
-                )
-                .map_err(|_| failed)?,
-                Nurbs::fit_closed(breaks, on_support_winding, on_support_exact, on_support_deviation)
+                Nurbs::fit_closed(breaks.clone(), Vec2::new(period, 0.0), on_blend, on_blend_deviation)
                     .map_err(|_| failed)?,
+                Nurbs::fit_closed(breaks, on_support_winding, on_support, on_support_deviation).map_err(|_| failed)?,
             )
         } else {
             let breaks = self.knots(u0, u1);
             (
-                Nurbs::fit(breaks.clone(), on_blend_exact, on_blend_deviation).map_err(|_| failed)?,
-                Nurbs::fit(breaks, on_support_exact, on_support_deviation).map_err(|_| failed)?,
+                Nurbs::fit(breaks.clone(), on_blend, on_blend_deviation).map_err(|_| failed)?,
+                Nurbs::fit(breaks, on_support, on_support_deviation).map_err(|_| failed)?,
             )
         };
         Ok((
-            PCurve::Nurbs2(Arc::new(on_blend)),
-            PCurve::Nurbs2(Arc::new(on_support)),
-            e1.max(e2).max(self.fit_error(u0, u1)),
+            PCurve::Nurbs2(Arc::new(blend_curve)),
+            PCurve::Nurbs2(Arc::new(support_curve)),
+            e1,
+            e2,
         ))
     }
 
@@ -2495,20 +2674,21 @@ mod tests {
         }
     }
 
+    fn newton_solves(f: &dyn Fn()) -> u64 {
+        let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+        record.expect("recorded").counters.get(Counter::NewtonSolves)
+    }
+
     #[test]
-    fn both_contact_curves_solve_each_exact_contact_point_once() {
+    fn both_exact_contact_curves_solve_each_exact_contact_point_once() {
         // The fit on the support alone solves an exact cross section per place; both curves together, whose fits ask
         // at the same places here, solve no more, though the deviation on the blend measures at them again.
         let b = growing();
-        let newton = |f: &dyn Fn()| {
-            let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
-            record.expect("recorded").counters.get(Counter::NewtonSolves)
-        };
         for side in [SupportSide::Left, SupportSide::Right] {
             // The chunks of the fit beyond the edge are built first, so that both counts are those of the contacts.
             b.contact_pcurves(side, -2.0, 12.0).expect("fits");
             let BlendSupport::Surface(s, _) = b.support(side);
-            let alone = newton(&|| {
+            let alone = newton_solves(&|| {
                 Nurbs::fit(
                     b.knots(-2.0, 12.0),
                     |u| b.contact(u, side).map(|c| c.uv).map_err(|_| SolveError::NotConverged),
@@ -2516,10 +2696,87 @@ mod tests {
                 )
                 .expect("fits");
             });
-            let both = newton(&|| {
-                b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+            let both = newton_solves(&|| {
+                b.exact_contact_pcurves(side, -2.0, 12.0).expect("fits");
             });
             assert_eq!(both, alone, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn the_carried_contact_curves_solve_no_cross_section() {
+        let b = growing();
+        for side in [SupportSide::Left, SupportSide::Right] {
+            b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+            assert!(b.carried_error(side, -2.0, 12.0) <= crate::FIT_ACCURACY, "{side:?}");
+            let solves = newton_solves(&|| {
+                b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+            });
+            assert_eq!(solves, 0, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn the_carried_contact_curves_are_the_exact_ones_within_their_deviation() {
+        // The special case, the curves through the contact points the fit of the cross sections carries, against the
+        // general one through the exact contact points: on a growing radius, the rim of a hole and a box edge, over the
+        // edge and beyond it, and closed around the rim of a cylinder; both against the exact contact points.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let closed = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.5)),
+            rim.clone(),
+            0.0,
+            2.0 * PI,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+        )
+        .expect("a section everywhere");
+        let cases = [
+            (growing(), -2.0, 12.0),
+            (growing(), 1.0, 4.0),
+            (rim_round(), 0.0, 2.0),
+            (rim_round(), -0.5, 2.5),
+            (box_round(), -3.0, 13.0),
+            (closed, 0.0, 2.0 * PI),
+        ];
+        for (b, u0, u1) in &cases {
+            let (u0, u1) = (*u0, *u1);
+            for side in [SupportSide::Left, SupportSide::Right] {
+                let BlendSupport::Surface(s, _) = b.support(side);
+                let (carried_blend, carried_support, carried) = b
+                    .carried_contact_pcurves(side, u0, u1, b.carried_error(side, u0, u1))
+                    .expect("fits");
+                let (exact_blend, exact_support, exact) = b.exact_contact_pcurves(side, u0, u1).expect("fits");
+                assert!(
+                    carried <= 2.0 * crate::FIT_ACCURACY,
+                    "{side:?} over [{u0}, {u1}]: {carried}"
+                );
+                for k in 0..=40 {
+                    let u = u0 + (u1 - u0) * k as f64 / 40.0;
+                    let at = |c: &PCurve, on_blend: bool| {
+                        let p = c.eval(u);
+                        if on_blend { b.eval(p.x, p.y) } else { s.eval(p.x, p.y) }
+                    };
+                    let point = b.contact(u, side).expect("a contact").position;
+                    for (c, e, on_blend) in [
+                        (&carried_blend, &exact_blend, true),
+                        (&carried_support, &exact_support, false),
+                    ] {
+                        let (pc, pe) = (at(c, on_blend), at(e, on_blend));
+                        assert!(pc.dist(pe) <= carried + exact + FIT_MATCH, "{side:?} at {u}");
+                        assert!(pc.dist(point) <= carried + FIT_MATCH, "{side:?} carried at {u}");
+                    }
+                }
+            }
         }
     }
 

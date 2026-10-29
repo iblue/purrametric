@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "8cc57389a0753e24",
+  "hash": "1c3f249598cc5155",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 240,
       "vertices": 132,
       "genus": 8,
-      "volume": 97106.16410249828,
-      "area": 29436.057656040724,
+      "volume": 97106.16410248267,
+      "area": 29436.057656035926,
       "centroid": [
-        29.15430779149382,
-        -1.6023815680871365,
-        5.906180100785381e-9
+        29.15430779148317,
+        -1.6023815680873952,
+        5.89346597482321e-9
       ],
       "min": [
         -0.752345788036085,
@@ -28,7 +28,7 @@
       "max": [
         92.00000000082605,
         45.00056307673133,
-        30.000000009665218
+        30.000000009385182
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Circle 3), Extrude 2 · Side(Sketch 2 / Circle 4), Extrude 3 · Side(Sketch 3 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))›",
@@ -347,18 +347,18 @@
       "feature": "Fillet 7",
       "counters": {
         "Classifications": 151,
-        "CurveEvaluations": 40830,
+        "CurveEvaluations": 30728,
         "CurveSurfaceIntersections": 12,
         "Fits": 14,
         "LeafCopies": 59,
         "MarchingSteps": 240,
-        "NewtonSolves": 5007,
-        "NewtonSteps": 4186,
-        "Projections": 1564,
+        "NewtonSolves": 2855,
+        "NewtonSteps": 2590,
+        "Projections": 1580,
         "QuadratureIntervals": 694,
-        "RootSteps": 320,
+        "RootSteps": 370,
         "SubdivisionPairs": 90,
-        "SurfaceEvaluations": 66402,
+        "SurfaceEvaluations": 58212,
         "SurfaceIntersections": 6
       }
     },
