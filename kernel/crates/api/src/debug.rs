@@ -19,7 +19,7 @@ pub use pm_trace::{TopologyKind, TraceObject};
 use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
-use pm_analysis::{MeshQuality, TracedSurface, TracedTessellation, TracedWorld};
+use pm_analysis::{TracedSurface, TracedTessellation, TracedWorld};
 use pm_arena::Id;
 use pm_geometric_algorithms::{TracedCurve, TracedPCurve};
 use pm_geometry::{CurveEval, Frame, PCurveEval, Plane, SurfaceEval};
@@ -33,6 +33,7 @@ use pm_protocol::sketch::FrameView;
 use pm_trace::{DrawnShape, RenderedValue, TraceCanvas, TraceShape, TraceValue};
 
 use crate::sketch::single;
+use crate::views::default_quality;
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
 /// How far a curve or surface is drawn in a direction in which it does not end and does not repeat (a line, a plane,
@@ -261,7 +262,7 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
 /// at a vertex for the fields.
 pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWriter) -> Option<DebugInspection> {
     let mut fields = Fields(inspection_fields(world, object)?);
-    let quality = MeshQuality::new(DISPLAY_CHORD, DISPLAY_ANGLE);
+    let quality = default_quality();
     fields.add(
         "mesh quality",
         format!("chord {} mm, angle {} rad", quality.chord(), quality.angle()),

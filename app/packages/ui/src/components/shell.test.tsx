@@ -117,7 +117,7 @@ describe('Shell', () => {
     const { transport } = renderShell({ viewer });
     fireEvent.doubleClick(await row(feature('Sketch', 1)));
     await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
-    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10 }]);
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10, quality: null }]);
     expect(screen.getByRole('tab', { name: t('tab.sketch'), selected: true })).toBeDefined();
     expect(viewer.constructionPlanesShown).toBe(false);
     fireEvent.click(screen.getAllByRole('button', { name: t('command.finishSketch') })[0] ?? document.body);
@@ -143,7 +143,7 @@ describe('Shell', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: t('command.suppress') }));
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
-        { type: 'edit', edit: { type: 'suppress', feature: 11, suppressed: true } },
+        { type: 'edit', edit: { type: 'suppress', feature: 11, suppressed: true }, quality: null },
       ]),
     );
   });
@@ -157,7 +157,7 @@ describe('Shell', () => {
     fireEvent.click(menuItem('command.hideSketch'));
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
-        { type: 'edit', edit: { type: 'hide', feature: 10, hidden: true } },
+        { type: 'edit', edit: { type: 'hide', feature: 10, hidden: true }, quality: null },
       ]),
     );
   });
@@ -170,7 +170,7 @@ describe('Shell', () => {
     fireEvent.click(menuItem('command.hidePlane'));
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
-        { type: 'edit', edit: { type: 'hide', feature: 17, hidden: true } },
+        { type: 'edit', edit: { type: 'hide', feature: 17, hidden: true }, quality: null },
       ]),
     );
   });
@@ -1227,7 +1227,7 @@ describe('Shell after a reload', () => {
     const viewer = new ViewerDouble();
     const { app, transport } = renderShell({ viewer, memory });
     await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
-    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10 }]);
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10, quality: null }]);
     expect(viewer.calls).not.toContain('lookAt');
     expect(viewer.cameraState).toEqual(camera);
   });

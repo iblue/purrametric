@@ -45,6 +45,7 @@ export * from './IntersectionSnapshot';
 export * from './IntersectionTestResult';
 export * from './LinkView';
 export * from './MeshEdge';
+export * from './MeshQualityView';
 export * from './MeshVertex';
 export * from './ModelView';
 export * from './NameBody';

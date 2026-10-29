@@ -488,7 +488,7 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   const openSketch = async (feature: NameId): Promise<boolean> => {
-    const outcome = await send({ type: 'openSketch', feature });
+    const outcome = await send({ type: 'openSketch', feature, quality: null });
     if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
       return false;
     }
@@ -517,7 +517,10 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
-    const outcome = await client.request({ type: 'preview', edit: draftEdit(draft) }, { replace: PREVIEW_TAG });
+    const outcome = await client.request(
+      { type: 'preview', edit: draftEdit(draft), quality: null },
+      { replace: PREVIEW_TAG },
+    );
     if (outcome.kind === 'ok') {
       applyViewsOf(outcome.body);
     }
@@ -562,7 +565,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async newPart() {
-      if (await sendPartChange({ type: 'newPart' })) {
+      if (await sendPartChange({ type: 'newPart', quality: null })) {
         store.setState({ selection: [], hover: null, mode: MODEL_MODE });
       }
     },
@@ -584,22 +587,22 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async openPart(content) {
-      if (await sendPartChange({ type: 'openPart', content })) {
+      if (await sendPartChange({ type: 'openPart', content, quality: null })) {
         store.setState({ selection: [], hover: null, mode: MODEL_MODE });
         notify('info', { kind: 'opened' });
       }
     },
 
     edit(edit) {
-      return sendPartChange({ type: 'edit', edit });
+      return sendPartChange({ type: 'edit', edit, quality: null });
     },
 
     async undo() {
-      await sendPartChange({ type: 'undo' });
+      await sendPartChange({ type: 'undo', quality: null });
     },
 
     async redo() {
-      await sendPartChange({ type: 'redo' });
+      await sendPartChange({ type: 'redo', quality: null });
     },
 
     inspect,
@@ -690,7 +693,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (draft.preview.status !== 'none') {
         await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
       }
-      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft) });
+      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: null });
       if (!applied) {
         setDraft({ ...draft, preview: { status: 'none' } });
         return false;
@@ -778,7 +781,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     finishSketch() {
-      return closeSketch({ type: 'finishSketch' });
+      return closeSketch({ type: 'finishSketch', quality: null });
     },
 
     cancelSketch() {

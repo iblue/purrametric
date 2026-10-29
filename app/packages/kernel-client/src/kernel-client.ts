@@ -476,7 +476,8 @@ export class KernelClient {
     const what = this.#restoring === null ? 'autosave' : 'empty';
     this.#restoring = what;
     const content = what === 'autosave' ? this.#autosave : null;
-    const body: RequestBody = content === null ? { type: 'newPart' } : { type: 'openPart', content };
+    const body: RequestBody =
+      content === null ? { type: 'newPart', quality: null } : { type: 'openPart', content, quality: null };
     void this.#enqueue(body, null, 'restore', 'front');
     if (handshake) {
       void this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');

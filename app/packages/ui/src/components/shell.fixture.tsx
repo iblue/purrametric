@@ -211,6 +211,8 @@ export function answer(request: Request): ScriptedAnswer {
     case 'undo':
     case 'redo':
       return { kind: 'ok', body: { type: 'part', part: PART, views: [] } };
+    case 'refresh':
+      return { kind: 'ok', body: { type: 'views', views: [] } };
     case 'previewSketch':
     case 'endSketchPreview':
     case 'undoSketch':

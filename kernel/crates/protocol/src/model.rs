@@ -24,6 +24,23 @@ pub enum ViewKind {
     Base,
 }
 
+/// The quality a request asks the meshes and polylines of the views it changes to have: of the faces, and of the
+/// curves and regions of the sketches in the views. The UI derives it from its view (e.g. half a pixel in model units);
+/// a request without one gets the kernel's default.
+///
+/// Invariant (checked by the kernel, which refuses a request that violates it as a bad request): both positive and
+/// finite.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MeshQualityView {
+    /// The largest deviation of a mesh from its surface and of a polyline from its curve, in mm.
+    pub chord: f64,
+    /// The largest angle between the normals of neighbouring points of a mesh and between the tangents at the ends
+    /// of a segment of a polyline, in rad.
+    pub angle: f64,
+}
+
 /// A change of the view of one kind.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

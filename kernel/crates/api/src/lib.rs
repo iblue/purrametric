@@ -29,19 +29,21 @@ pub use pm_features::{BugFile, BugSink, KERNEL_VERSION};
 pub use pm_trace::{Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 pub use session::{Session, SessionConfig};
 
-/// The largest deviation of what the UI draws from the model, in mm: of the meshes from the surfaces, of the
+/// The default largest deviation of what is drawn from the model, in mm: of the meshes from the surfaces, of the
 /// polylines of edges and sketch curves from the curves, of the triangles of regions from their boundary.
 ///
-/// Half a pixel of a part of about 20 mm shown 1000 pixels wide, the finest of the usual views (larger parts and
-/// views from further away need less), so that facets and chords stay invisible without a request for a finer mesh.
-/// The protocol has no quality per request yet; when it has, the UI derives the chord from its view and this becomes
-/// its default. Depends on the size of typical parts and screens.
+/// For whoever draws without a view of its own: a request of the UI without a quality (the UI derives the chord from
+/// its view, half a pixel, once it has one), the open sketch, the debug tools and the tests. Half a pixel of a part of
+/// about 20 mm shown 1000 pixels wide, the finest of the usual views (larger parts and views from further away need
+/// less), so that facets and chords stay invisible wherever the drawing is looked at. Depends on the size of typical
+/// parts and screens.
 pub const DISPLAY_CHORD: f64 = 0.01;
 
-/// The largest angle between the normals of neighbouring points of a mesh and between the tangents at the ends of a
-/// chord of a polyline, in rad: about 11°, so that a small circle, which the chord alone would draw with a few
-/// segments, is drawn with at least 32. The renderer interpolates normals quadratically within a triangle, so a
-/// coarser angle than a flat-shaded mesh needs shades smoothly.
+/// The default largest angle between the normals of neighbouring points of a mesh and between the tangents at the ends
+/// of a chord of a polyline, in rad, for the same callers as [`DISPLAY_CHORD`]: about 11°, so that a small circle,
+/// which the chord alone would draw with a few segments, is drawn with at least 32. The renderer interpolates normals
+/// quadratically within a triangle, so a coarser angle than a flat-shaded mesh needs shades smoothly. The UI asks for
+/// the same angle with every quality (its own constant, for its renderer); the two change together.
 pub const DISPLAY_ANGLE: f64 = 0.2;
 
 #[cfg(test)]

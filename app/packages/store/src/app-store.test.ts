@@ -114,6 +114,8 @@ class FakeKernel {
       }
       case 'endPreview':
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
+      case 'refresh':
+        return { kind: 'ok', body: { type: 'views', views: [emptyView('Main')] } };
       case 'openSketch':
         this.sketch = {
           feature: body.feature,
@@ -231,7 +233,7 @@ describe('createApp', () => {
     // A feature the store has not heard of yet comes before the marker, so the new sketch is inserted behind it.
     kernel.features = [{ name: 3, spec: extrusion(1), suppressed: false, hidden: false, status: { type: 'ok' } }];
     expect(await app.actions.commitFeature()).toBe(true);
-    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME }]);
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME, quality: null }]);
   });
 
   it('starts with a new part when nothing was autosaved', async () => {
@@ -243,7 +245,7 @@ describe('createApp', () => {
 
   it('starts with the autosaved part', async () => {
     const { app, transport } = await started(new FakeKernel(), 'kept');
-    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
+    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
     expect(app.store.getState().unopened).toBeNull();
     expect(app.store.getState().notices).toEqual([]);
   });
@@ -302,7 +304,7 @@ describe('createApp', () => {
   it('opens the sketch of a new sketch feature after inserting it', async () => {
     const { app, transport } = await started();
     await openNewSketch(app);
-    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME }]);
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME, quality: null }]);
     expect(app.store.getState().mode).toEqual({ kind: 'sketch', feature: SKETCH_NAME });
     expect(app.store.getState().sketch?.feature).toBe(SKETCH_NAME);
   });
@@ -548,7 +550,7 @@ describe('createApp', () => {
     ]);
     expect(state.mode).toEqual(before);
     expect(state.notices.map((notice) => notice.message)).toContainEqual({ kind: 'sessionLost', cause: 'crashed' });
-    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'part with 1' }]);
+    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'part with 1', quality: null }]);
   });
 });
 

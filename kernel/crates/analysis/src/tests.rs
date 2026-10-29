@@ -138,6 +138,28 @@ fn quality() -> MeshQuality {
     MeshQuality::new(0.01, 0.2)
 }
 
+#[test]
+fn a_checked_quality_is_the_one_of_new_and_none_unless_both_numbers_are_positive_and_finite() {
+    assert_eq!(MeshQuality::checked(0.01, 0.2), Some(quality()));
+    for (chord, angle) in [
+        (0.0, 0.2),
+        (-0.01, 0.2),
+        (f64::NAN, 0.2),
+        (f64::INFINITY, 0.2),
+        (0.01, 0.0),
+        (0.01, f64::NAN),
+        (0.01, f64::INFINITY),
+    ] {
+        assert_eq!(MeshQuality::checked(chord, angle), None, "chord {chord}, angle {angle}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "a mesh quality is positive and finite")]
+fn a_quality_that_is_not_positive_is_a_bug() {
+    MeshQuality::new(0.0, 0.2);
+}
+
 /// Every triangle is counterclockwise seen from the normals of its corners, and every index is valid.
 fn check_orientation(mesh: &FaceMesh) {
     assert_eq!(mesh.side_normals.len(), mesh.triangles.len());

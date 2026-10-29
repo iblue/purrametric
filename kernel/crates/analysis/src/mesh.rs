@@ -29,11 +29,15 @@ impl MeshQuality {
     /// # Preconditions
     /// Both positive and finite.
     pub fn new(chord: f64, angle: f64) -> MeshQuality {
-        assert!(
-            chord > 0.0 && angle > 0.0 && chord.is_finite() && angle.is_finite(),
-            "a mesh quality is positive, got chord {chord} and angle {angle}"
-        );
-        MeshQuality { chord, angle }
+        MeshQuality::checked(chord, angle)
+            .unwrap_or_else(|| panic!("a mesh quality is positive and finite, got chord {chord} and angle {angle}"))
+    }
+
+    /// The quality of [`MeshQuality::new`] for numbers from outside the kernel, e.g. a request of the UI; none if
+    /// either is not positive and finite.
+    pub fn checked(chord: f64, angle: f64) -> Option<MeshQuality> {
+        let valid = |x: f64| x > 0.0 && x.is_finite();
+        (valid(chord) && valid(angle)).then_some(MeshQuality { chord, angle })
     }
 
     /// The largest deviation of the mesh from the surface and of the polylines from the curves, in mm.

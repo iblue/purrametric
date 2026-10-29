@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{BasePlane, FeatureSpec, ParameterView};
-use crate::model::ModelView;
+use crate::model::{MeshQualityView, ModelView};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView};
 
@@ -36,34 +36,58 @@ pub enum RequestBody {
         version: u32,
     },
     /// Replace the session's part by an empty one.
-    NewPart,
+    NewPart {
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
     /// Write the session's part in the kernel's file format.
     SavePart,
     /// Replace the session's part by one read from the kernel's file format and regenerate it.
     OpenPart {
         /// The content of a file written by [`RequestBody::SavePart`].
         content: String,
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
     },
     /// Change the part and regenerate.
     Edit {
         /// The change.
         edit: FeatureEdit,
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
     },
     /// Regenerate the part with a change, without applying it. The reply is [`ReplyBody::Previewed`].
     Preview {
         /// The change.
         edit: FeatureEdit,
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
     },
     /// Drop the preview: the UI shows the main view again.
     EndPreview,
     /// Go back one step in the session's history of the part.
-    Undo,
+    Undo {
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
     /// Go forward one step in the session's history of the part.
-    Redo,
+    Redo {
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Send the views the session shows again at another quality of meshes, e.g. after the UI zoomed in: the main
+    /// view, and while a sketch is open the base view. Nothing else changes. The UI asks for the preview of its draft
+    /// again itself: the session does not keep the previewed part. The reply is [`ReplyBody::Views`].
+    Refresh {
+        /// The quality of the meshes.
+        quality: MeshQualityView,
+    },
     /// Open the sketch of a sketch feature for editing. Another open sketch is cancelled.
     OpenSketch {
         /// The sketch feature.
         feature: NameId,
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
     },
     /// Apply a batch of operations to the open sketch, as one step of its history.
     EditSketch {
@@ -105,7 +129,10 @@ pub enum RequestBody {
     /// Go forward one step in the open sketch's history.
     RedoSketch,
     /// Close the open sketch; its feature takes the edited sketch and the part regenerates.
-    FinishSketch,
+    FinishSketch {
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
     /// Close the open sketch and drop its changes.
     CancelSketch,
     /// The dimensions one or two objects of the open sketch allow, measured, for the smart dimension of the UI.
@@ -311,6 +338,11 @@ pub enum ReplyBody {
         /// The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
         views: Vec<ModelView>,
     },
+    /// The answer to [`RequestBody::Refresh`]: the views again, at the quality asked for.
+    Views {
+        /// The changes of the views.
+        views: Vec<ModelView>,
+    },
     /// The answer to [`RequestBody::DimensionCandidates`].
     DimensionCandidates {
         /// The dimensions, in the order the kernel offers them: the first is the one to show first.
@@ -388,4 +420,38 @@ pub struct BasePlaneView {
     pub plane: BasePlane,
     /// Its coordinate system; the plane is z = 0.
     pub frame: FrameView,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_carries_the_quality_of_its_meshes_or_null_for_the_default() {
+        let quality = MeshQualityView {
+            chord: 0.125,
+            angle: 0.2,
+        };
+        let request = Request {
+            id: 7,
+            body: RequestBody::Preview {
+                edit: FeatureEdit::Remove { feature: NameId(3) },
+                quality: Some(quality),
+            },
+        };
+        let json = serde_json::to_string(&request).expect("serializes");
+        assert!(json.contains(r#""quality":{"chord":0.125,"angle":0.2}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Request>(&json).expect("parses"), request);
+        let undo = RequestBody::Undo { quality: None };
+        let json = serde_json::to_string(&undo).expect("serializes");
+        assert_eq!(json, r#"{"type":"undo","quality":null}"#);
+        assert_eq!(serde_json::from_str::<RequestBody>(&json).expect("parses"), undo);
+        let refresh = RequestBody::Refresh { quality };
+        let json = serde_json::to_string(&refresh).expect("serializes");
+        assert_eq!(json, r#"{"type":"refresh","quality":{"chord":0.125,"angle":0.2}}"#);
+        assert_eq!(serde_json::from_str::<RequestBody>(&json).expect("parses"), refresh);
+        let views = ReplyBody::Views { views: Vec::new() };
+        let json = serde_json::to_string(&views).expect("serializes");
+        assert_eq!(json, r#"{"type":"views","views":[]}"#);
+    }
 }

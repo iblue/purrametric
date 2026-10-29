@@ -473,6 +473,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.endPreview': 'Vorschau beenden',
   'log.request.undo': 'Rückgängig',
   'log.request.redo': 'Wiederholen',
+  'log.request.refresh': 'Ansicht neu tessellieren',
   'log.request.openSketch': 'Skizze öffnen',
   'log.request.editSketch': 'Skizze ändern',
   'log.request.previewSketch': 'Skizzen-Vorschau',

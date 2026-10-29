@@ -13,10 +13,13 @@ use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
 use pm_features::State;
 use pm_geometry::Surface;
 use pm_naming::Name;
-use pm_protocol::model::{BodyView, FaceMesh, MeshEdge, MeshVertex, ModelView, PlaneDisplay, ViewKind};
+use pm_protocol::model::{
+    BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ViewKind,
+};
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, World};
 
+use crate::errors::Refusal;
 use crate::names::NameTable;
 use crate::sketch::{curve_kind, flat, frame_view, sketch_display};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
@@ -50,24 +53,26 @@ impl ViewCache {
         ViewCache { kind, sent: None }
     }
 
-    /// The change that brings the UI's view of this kind to `state`, and the state taken as sent. The first change
-    /// resets the view. The sketches and construction planes of the features named in `hidden` are left out.
+    /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
+    /// first change resets the view. The sketches and construction planes of the features named in `hidden` are left
+    /// out.
     ///
     /// # Preconditions
     /// `state` is the state after a feature: every edge and vertex has a name.
     ///
     /// # Cost
-    /// The tessellation of the faces whose meshes can have changed (all of them in a new family), O(faces · log
+    /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at another
+    /// quality than the view sent last), O(faces · log
     /// faces) for the comparison, the sampling of every shown sketch of the state, O((sketches + planes) · hidden) to
     /// leave out the hidden ones, and the copy of the changed meshes into the envelope.
     pub fn update(
         &mut self,
         state: &State,
         hidden: &[&Name],
+        quality: MeshQuality,
         names: &mut NameTable,
         writer: &mut EnvelopeWriter,
     ) -> ModelView {
-        let quality = MeshQuality::new(DISPLAY_CHORD, DISPLAY_ANGLE);
         let world = state.world();
         let tessellation = match &self.sent {
             Some(sent) if sent.world.faces().same_family(world.faces()) => {
@@ -106,7 +111,7 @@ impl ViewCache {
         let sketches = state
             .sketches()
             .filter(|s| !hidden.contains(&&s.name))
-            .map(|s| sketch_display(s, names, writer))
+            .map(|s| sketch_display(s, quality, names, writer))
             .collect();
         let planes = state
             .planes()
@@ -132,6 +137,26 @@ impl ViewCache {
             planes,
         }
     }
+}
+
+/// The quality of a request that asks for none: [`DISPLAY_CHORD`] and [`DISPLAY_ANGLE`].
+pub fn default_quality() -> MeshQuality {
+    MeshQuality::new(DISPLAY_CHORD, DISPLAY_ANGLE)
+}
+
+/// The quality a request asks for, or the default ([`default_quality`]) if it asks for none.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] if the chord or the angle is not positive and finite.
+pub fn mesh_quality(quality: Option<MeshQualityView>) -> Result<MeshQuality, Refusal> {
+    let Some(MeshQualityView { chord, angle }) = quality else {
+        return Ok(default_quality());
+    };
+    MeshQuality::checked(chord, angle).ok_or_else(|| {
+        Refusal::BadRequest(format!(
+            "a mesh quality is positive and finite, got chord {chord} and angle {angle}"
+        ))
+    })
 }
 
 /// The wire form of the mesh of a face of the body `body`, with the names of its face, edges and vertices in `world`,

@@ -2,11 +2,12 @@
 //! where a sketch becomes a [`SketchView`] (the open sketch) or a [`SketchDisplay`] (a solved sketch in a model view).
 //!
 //! Curves are drawn as polylines from the sampling of the geometric algorithms ([`GeometricAlgorithmsCurve::sample`]),
-//! areas as the constrained Delaunay triangulation of those polylines ([`Triangulation`]); both at the display
-//! quality of the session ([`DISPLAY_CHORD`], [`DISPLAY_ANGLE`]).
+//! areas as the constrained Delaunay triangulation of those polylines ([`Triangulation`]); both at a [`MeshQuality`]:
+//! in a model view at the quality its request asks for, in the open sketch at the default ([`default_quality`]).
 
 use std::convert::Infallible;
 
+use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
 use pm_features::{FeatureError, Need, ReferenceError, SketchEntry, State};
 use pm_geometric_algorithms::prelude::*;
@@ -29,7 +30,7 @@ use pm_sketch::{
 
 use crate::errors::Refusal;
 use crate::names::NameTable;
-use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
+use crate::views::default_quality;
 
 /// The edits of a batch of operations on the open sketch, with the names of the request resolved, and how many edits
 /// at their front add implicit derivations.
@@ -845,7 +846,11 @@ pub struct SketchViewParts<'a> {
     pub can_redo: bool,
 }
 
-/// The open sketch as the UI draws it, in the sketch's coordinates.
+/// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality.
+///
+/// Decision: the default, not a quality of the request. The requests on the open sketch are many and small (a drag
+/// sends one per movement of the pointer), a sketch is small, and the UI shows it at the size of a part; a quality per
+/// request would grow every one of them for a view whose cost does not matter.
 ///
 /// # Preconditions
 /// The protocol can express every constraint of the sketch ([`inexpressible`] is empty); the session refuses to open
@@ -876,7 +881,7 @@ pub fn sketch_view(
             geometry: entity_spec(&sketch.named_geometry(id), |p| names.id(p)),
             construction: e.construction,
             defined: analysis.is_determined(&e.name),
-            polyline: writer.push_f32(&flat(&entity_polyline(sketch, id), None)),
+            polyline: writer.push_f32(&flat(&entity_polyline(sketch, id, default_quality()), None)),
             derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
         })
         .collect();
@@ -891,7 +896,10 @@ pub fn sketch_view(
         .collect();
     // Regions that cannot be formed (e.g. curves touching to second order) leave no area a feature could use.
     let regions = match (parts.regions, sketch.regions()) {
-        (true, Ok(regions)) => regions.iter().map(|r| region_view(r, None, names, writer)).collect(),
+        (true, Ok(regions)) => regions
+            .iter()
+            .map(|r| region_view(r, None, default_quality(), names, writer))
+            .collect(),
         _ => Vec::new(),
     };
     SketchView {
@@ -918,11 +926,16 @@ pub fn sketch_view(
 }
 
 /// A solved sketch of a state as a model view shows it, in world coordinates: the entities that are not
-/// construction geometry as polylines, and the regions.
+/// construction geometry as polylines, and the regions, both at `quality`.
 ///
 /// # Cost
 /// The sampling of every entity and the triangulation of every region.
-pub fn sketch_display(entry: &SketchEntry, names: &mut NameTable, writer: &mut EnvelopeWriter) -> SketchDisplay {
+pub fn sketch_display(
+    entry: &SketchEntry,
+    quality: MeshQuality,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> SketchDisplay {
     let sketch = &entry.sketch;
     let frame = sketch.frame();
     let curves = sketch
@@ -931,7 +944,7 @@ pub fn sketch_display(entry: &SketchEntry, names: &mut NameTable, writer: &mut E
         .map(|(id, e)| SketchCurveView {
             entity: names.id(&e.name),
             curve: sketch.entity_curve(id).ok().flatten().map(|c| curve_kind(&c.curve)),
-            polyline: writer.push_f32(&flat(&entity_polyline(sketch, id), Some(frame))),
+            polyline: writer.push_f32(&flat(&entity_polyline(sketch, id, quality), Some(frame))),
         })
         .collect();
     SketchDisplay {
@@ -941,15 +954,15 @@ pub fn sketch_display(entry: &SketchEntry, names: &mut NameTable, writer: &mut E
         regions: entry
             .regions
             .iter()
-            .map(|r| region_view(r, Some(frame), names, writer))
+            .map(|r| region_view(r, Some(frame), quality, names, writer))
             .collect(),
     }
 }
 
-/// Points along an entity in the sketch's coordinates: its curve sampled at the display quality; the point of a
+/// Points along an entity in the sketch's coordinates: its curve sampled at `quality`; the point of a
 /// point entity; for an entity without a valid curve at its solved position (degenerate) its points, which is what
 /// is left of it to see.
-fn entity_polyline(sketch: &Sketch, id: EntityId) -> Vec<Vec3> {
+fn entity_polyline(sketch: &Sketch, id: EntityId, quality: MeshQuality) -> Vec<Vec3> {
     let points = || {
         sketch
             .entity(id)
@@ -960,19 +973,20 @@ fn entity_polyline(sketch: &Sketch, id: EntityId) -> Vec<Vec3> {
             .collect()
     };
     match sketch.entity_curve(id) {
-        Ok(Some(c)) => c.curve.polyline(c.t0, c.t1, DISPLAY_CHORD, Some(DISPLAY_ANGLE)),
+        Ok(Some(c)) => c.curve.polyline(c.t0, c.t1, quality.chord(), Some(quality.angle())),
         Ok(None) | Err(_) => points(),
     }
 }
 
-/// A region as triangles: in world coordinates with `frame`, in the sketch's otherwise.
+/// A region as triangles at `quality`: in world coordinates with `frame`, in the sketch's otherwise.
 fn region_view(
     region: &Region,
     frame: Option<&Frame>,
+    quality: MeshQuality,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> RegionView {
-    let (points, triangles) = region.mesh(DISPLAY_CHORD, DISPLAY_ANGLE);
+    let (points, triangles) = region.mesh(quality.chord(), quality.angle());
     RegionView {
         name: names.id(&region.name),
         positions: writer.push_f32(&flat(&points, frame)),
@@ -1042,7 +1056,7 @@ mod tests {
         let sketch = square(10.0);
         let (line, _) = sketch.entities().next().expect("a line");
         assert_eq!(
-            entity_polyline(&sketch, line),
+            entity_polyline(&sketch, line, default_quality()),
             vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)]
         );
     }

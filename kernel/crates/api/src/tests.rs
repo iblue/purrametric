@@ -11,7 +11,7 @@ use pm_protocol::feature::{
     BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, RevolveExtent, ToolOperation,
 };
-use pm_protocol::model::{ModelView, ViewKind};
+use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchPointView, SketchRef, SketchView};
@@ -217,6 +217,7 @@ fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], length),
         },
+        quality: None,
     }));
     assert_eq!(extruded.features.len(), 2);
     assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
@@ -228,7 +229,7 @@ fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    ui.send(RequestBody::NewPart);
+    ui.send(RequestBody::NewPart { quality: None });
     let (part_view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
@@ -236,10 +237,12 @@ fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
                 flip: false,
             },
         },
+        quality: None,
     }));
     let sketch_feature = part_view.features[0].name;
     let (opened, views) = sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
+        quality: None,
     }));
     assert_eq!(opened.feature, sketch_feature);
     assert_eq!(views.len(), 1);
@@ -260,7 +263,7 @@ fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
     assert_eq!(drawn.regions.len(), 1);
     assert_eq!(drawn.created.len(), 12);
     assert!(drawn.can_undo);
-    let (closed, views) = part(ui.send(RequestBody::FinishSketch));
+    let (closed, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(closed.features[0].status, FeatureStatus::Ok);
     let region = views[0].sketches[0].regions[0].name;
     assert_eq!(region, drawn.regions[0].name);
@@ -329,7 +332,7 @@ fn faces_tell_whether_they_are_planar() {
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    ui.send(RequestBody::NewPart);
+    ui.send(RequestBody::NewPart { quality: None });
     let (part_view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
@@ -337,9 +340,11 @@ fn faces_tell_whether_they_are_planar() {
                 flip: false,
             },
         },
+        quality: None,
     }));
     ui.send(RequestBody::OpenSketch {
         feature: part_view.features[0].name,
+        quality: None,
     });
     ui.send(RequestBody::EditSketch {
         ops: vec![
@@ -355,12 +360,13 @@ fn faces_tell_whether_they_are_planar() {
             },
         ],
     });
-    let (_, views) = part(ui.send(RequestBody::FinishSketch));
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     let region = views[0].sketches[0].regions[0].name;
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
         },
+        quality: None,
     }));
     let planar = views[0].faces.iter().filter(|face| face.planar).count();
     assert_eq!(
@@ -374,7 +380,7 @@ fn faces_tell_whether_they_are_planar() {
 fn every_name_a_reply_refers_to_is_sent_once() {
     let mut ui = Ui::new();
     let mut known = std::collections::BTreeSet::new();
-    ui.send(RequestBody::NewPart);
+    ui.send(RequestBody::NewPart { quality: None });
     let (reply, _, _) = ui.send_raw(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
@@ -382,6 +388,7 @@ fn every_name_a_reply_refers_to_is_sent_once() {
                 flip: false,
             },
         },
+        quality: None,
     });
     for node in &reply.names {
         assert!(known.insert(node.id), "{:?} is sent twice", node.id);
@@ -404,7 +411,10 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
         feature: extrude,
         spec: blind(vec![region], 20.0),
     };
-    let (previewed, views, parameters) = previewed(ui.send(RequestBody::Preview { edit: edit.clone() }));
+    let (previewed, views, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: edit.clone(),
+        quality: None,
+    }));
     assert_eq!(previewed.features[1].spec, blind(vec![region], 20.0));
     assert_eq!(views[0].kind, ViewKind::Preview);
     assert!(views[0].reset);
@@ -427,18 +437,18 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
     let (ended, views) = part(ui.send(RequestBody::EndPreview));
     assert_eq!(ended.features[1].spec, blind(vec![region], 10.0));
     assert!(views.is_empty());
-    let (applied, views) = part(ui.send(RequestBody::Edit { edit }));
+    let (applied, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
     assert_eq!(applied.features[1].spec, blind(vec![region], 20.0));
     assert!(applied.can_undo);
     assert!(!views[0].reset);
     assert_eq!(views[0].bodies[0].faces, faces);
     assert_eq!(views[0].faces.len(), 6, "every face moved or grew");
     assert!(views[0].removed_faces.is_empty());
-    let (undone, views) = part(ui.send(RequestBody::Undo));
+    let (undone, views) = part(ui.send(RequestBody::Undo { quality: None }));
     assert_eq!(undone.features[1].spec, blind(vec![region], 10.0));
     assert!(undone.can_redo);
     assert_eq!(views[0].faces.len(), 6);
-    let (redone, _) = part(ui.send(RequestBody::Redo));
+    let (redone, _) = part(ui.send(RequestBody::Redo { quality: None }));
     assert_eq!(redone.features[1].spec, blind(vec![region], 20.0));
 }
 
@@ -452,6 +462,7 @@ fn a_feature_cannot_move_before_one_it_depends_on_and_the_refusal_names_it() {
     for (feature, to, other) in [(extrude, 0, sketch), (sketch, 1, extrude)] {
         let error = ui.refused(RequestBody::Edit {
             edit: FeatureEdit::Move { feature, to },
+            quality: None,
         });
         let RequestError::Refused { error } = &error else {
             panic!("a refused move, got {error:?}")
@@ -470,12 +481,13 @@ fn a_removed_feature_leaves_the_part_and_its_body_the_view_and_undo_brings_both_
     let faces = views[0].bodies[0].faces.clone();
     let (removed, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Remove { feature: extrude },
+        quality: None,
     }));
     assert_eq!(removed.features.len(), 1);
     assert_ne!(removed.features[0].name, extrude);
     assert!(views[0].bodies.is_empty());
     assert_eq!(views[0].removed_faces.len(), faces.len());
-    let (undone, views) = part(ui.send(RequestBody::Undo));
+    let (undone, views) = part(ui.send(RequestBody::Undo { quality: None }));
     assert_eq!(undone.features.len(), 2);
     assert_eq!(undone.features[1].name, extrude);
     assert_eq!(views[0].bodies[0].faces, faces);
@@ -487,10 +499,12 @@ fn an_unchanged_view_sends_no_mesh_again() {
     let (_, extrude, _) = block(&mut ui, 10.0);
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::SetRollback { position: 2 },
+        quality: None,
     }));
     assert!(views[0].faces.is_empty());
     let (rolled, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::SetRollback { position: 1 },
+        quality: None,
     }));
     assert_eq!(rolled.features[1].status, FeatureStatus::NotComputed);
     assert!(views[0].bodies.is_empty());
@@ -500,6 +514,7 @@ fn an_unchanged_view_sends_no_mesh_again() {
             feature: extrude,
             suppressed: true,
         },
+        quality: None,
     }));
     assert!(suppressed.features[1].suppressed);
 }
@@ -516,6 +531,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
             feature: sketch_feature,
             hidden,
         },
+        quality: None,
     };
 
     let (hidden, views) = part(ui.send(hide(true)));
@@ -533,6 +549,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
             feature: extrude,
             spec: blind(vec![region], 20.0),
         },
+        quality: None,
     }));
     assert_eq!(
         previewed.features[1].status,
@@ -548,8 +565,9 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
 
     sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
+        quality: None,
     }));
-    let (finished, views) = part(ui.send(RequestBody::FinishSketch));
+    let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert!(finished.features[0].hidden, "an edited sketch stays hidden");
     assert!(views[0].sketches.is_empty());
 
@@ -557,16 +575,16 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         panic!("a file")
     };
     let mut fresh = Ui::new();
-    let (opened, views) = part(fresh.send(RequestBody::OpenPart { content }));
+    let (opened, views) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
     assert!(opened.features[0].hidden);
     assert!(views[0].sketches.is_empty());
 
-    let (undone, _) = part(ui.send(RequestBody::Undo));
+    let (undone, _) = part(ui.send(RequestBody::Undo { quality: None }));
     assert!(
         undone.features[0].hidden,
         "undo goes back over the edit of the sketch first"
     );
-    let (undone, views) = part(ui.send(RequestBody::Undo));
+    let (undone, views) = part(ui.send(RequestBody::Undo { quality: None }));
     assert!(!undone.features[0].hidden);
     assert_eq!(views[0].sketches.len(), 1);
     let (_, views) = part(ui.send(hide(false)));
@@ -577,6 +595,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
             feature: extrude,
             hidden: true,
         },
+        quality: None,
     });
     assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
 }
@@ -593,6 +612,7 @@ fn a_file_without_hidden_sketches_shows_them() {
     assert_eq!(sketch_file.remove("hidden"), Some(serde_json::Value::Bool(false)));
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart {
         content: file.to_string(),
+        quality: None,
     }));
     assert!(!opened.features[0].hidden);
     assert_eq!(views[0].sketches.len(), 1);
@@ -608,6 +628,7 @@ fn a_saved_part_opens_with_the_same_features_and_names() {
     let (before, _) = part(ui.send(RequestBody::EndPreview));
     let (opened, opened_views) = part(ui.send(RequestBody::OpenPart {
         content: content.clone(),
+        quality: None,
     }));
     assert_eq!(opened.features, before.features);
     assert!(!opened.can_undo);
@@ -618,7 +639,7 @@ fn a_saved_part_opens_with_the_same_features_and_names() {
     };
     assert_eq!(again, content);
     let mut fresh = Ui::new();
-    let (other, _) = part(fresh.send(RequestBody::OpenPart { content }));
+    let (other, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(other.features.len(), 2);
     assert_eq!(other.features[1].status, FeatureStatus::Ok);
     let (reply, _, _) = fresh.send_raw(RequestBody::Edit {
@@ -630,6 +651,7 @@ fn a_saved_part_opens_with_the_same_features_and_names() {
                 flip: false,
             },
         },
+        quality: None,
     });
     let ReplyResult::Ok { body } = reply.result else {
         panic!("carried out")
@@ -657,6 +679,7 @@ fn a_broken_file_is_a_bad_request_and_changes_nothing() {
     for content in ["{}", "not json", r#"{"format":"other","version":1}"#] {
         let error = ui.refused(RequestBody::OpenPart {
             content: content.to_string(),
+            quality: None,
         });
         assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
     }
@@ -669,7 +692,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     let mut ui = Ui::new();
     let (region, extrude, _) = block(&mut ui, 10.0);
     assert!(matches!(
-        ui.refused(RequestBody::OpenSketch { feature: extrude }),
+        ui.refused(RequestBody::OpenSketch { feature: extrude, quality: None }),
         RequestError::BadRequest { detail } if detail.ends_with("is no sketch feature")
     ));
     assert!(matches!(
@@ -678,6 +701,7 @@ fn unsupported_and_wrong_requests_are_refused() {
                 feature: extrude,
                 hidden: true,
             },
+            quality: None,
         }),
         RequestError::BadRequest { detail } if detail.ends_with("is neither a sketch nor a plane feature")
     ));
@@ -688,7 +712,8 @@ fn unsupported_and_wrong_requests_are_refused() {
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec: fillet }
+            edit: FeatureEdit::Insert { spec: fillet },
+            quality: None,
         }),
         RequestError::BadRequest { detail } if detail == "a fillet has at least one set"
     ));
@@ -699,7 +724,10 @@ fn unsupported_and_wrong_requests_are_refused() {
         }
     );
     assert!(matches!(
-        ui.refused(RequestBody::OpenSketch { feature: NameId(9999) }),
+        ui.refused(RequestBody::OpenSketch {
+            feature: NameId(9999),
+            quality: None
+        }),
         RequestError::BadRequest { .. }
     ));
     let (reply, _, _) = {
@@ -737,6 +765,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: fillet(2.0) },
+        quality: None,
     }));
     assert_eq!(rounded.features[2].status, FeatureStatus::Ok);
     assert_eq!(
@@ -754,7 +783,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         panic!("a file")
     };
     let mut fresh = Ui::new();
-    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content }));
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features.len(), 3);
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
     let (failed, _) = part(ui.send(RequestBody::Edit {
@@ -762,6 +791,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
             feature: rounded.features[2].name,
             spec: fillet(-1.0),
         },
+        quality: None,
     }));
     let FeatureStatus::Failed { error } = &failed.features[2].status else {
         panic!("a radius below zero fails")
@@ -773,6 +803,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
             feature: rounded.features[2].name,
             spec: fillet(20.0),
         },
+        quality: None,
     }));
     assert!(matches!(too_large.features[2].status, FeatureStatus::Failed { .. }));
     assert_eq!(parameters.len(), 1, "a failed fillet still tells where its radius lies");
@@ -782,6 +813,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
             feature: rounded.features[2].name,
             suppressed: true,
         },
+        quality: None,
     }));
     assert!(none.is_empty(), "an edit that changes no parameters has no locations");
 }
@@ -793,10 +825,12 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
     let (view, _) = part(ui.send(RequestBody::EndPreview));
     sketch(ui.send(RequestBody::OpenSketch {
         feature: view.features[0].name,
+        quality: None,
     }));
     assert_eq!(
         ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::SetRollback { position: 0 }
+            edit: FeatureEdit::SetRollback { position: 0 },
+            quality: None,
         }),
         RequestError::WrongState {
             code: "SketchClosed".to_string()
@@ -855,6 +889,7 @@ fn a_bug_in_a_request_is_internal_and_changes_nothing() {
     let (view, _) = part(ui.send(RequestBody::EndPreview));
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: view.features[0].name,
+        quality: None,
     }));
     let line = opened.entities[0].name;
     let error = ui.refused(RequestBody::EditSketch {
@@ -888,7 +923,7 @@ fn a_transport_without_the_session_answers_session_lost() {
     .expect("serializes");
     let other = serde_json::to_vec(&Request {
         id: 4,
-        body: RequestBody::NewPart,
+        body: RequestBody::NewPart { quality: None },
     })
     .expect("serializes");
     assert!(Session::opens_session(&hello));
@@ -984,6 +1019,7 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
     let (view, _) = part(ui.send(RequestBody::EndPreview));
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: view.features[0].name,
+        quality: None,
     }));
     // The bottom side of the rectangle, 20 long, horizontal.
     let line = opened.entities[0].name;
@@ -1026,7 +1062,7 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
     };
     assert_eq!(candidates.len(), 3, "two corners apart in x and y");
     // The label is part of the sketch, and of the file.
-    part(ui.send(RequestBody::FinishSketch));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
@@ -1034,9 +1070,10 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
     fresh.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content }));
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
     let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
         feature: reopened.features[0].name,
+        quality: None,
     }));
     let label = again
         .constraints
@@ -1053,6 +1090,7 @@ fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
     let (view, _) = part(ui.send(RequestBody::EndPreview));
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: view.features[0].name,
+        quality: None,
     }));
     // The bottom side from (0, 0) to (20, 0), pulled down by 3 in two steps of one drag.
     let line = opened.entities[0].name;
@@ -1074,8 +1112,8 @@ fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
 fn meshes_carry_tangents_and_curvatures_per_edge_point() {
     let mut ui = Ui::new();
     block(&mut ui, 10.0);
-    ui.send(RequestBody::Undo);
-    let (_, header, _) = ui.send_raw(RequestBody::Redo);
+    ui.send(RequestBody::Undo { quality: None });
+    let (_, header, _) = ui.send_raw(RequestBody::Redo { quality: None });
     let edge = &header["result"]["body"]["views"][0]["faces"][0]["edges"][0];
     let points = edge["indices"]["len"].as_u64().expect("a buffer");
     assert!(points >= 2);
@@ -1160,6 +1198,7 @@ fn a_bug_capture_holds_the_part_and_the_attempt_and_changes_nothing() {
     let (view, _) = part(ui.send(RequestBody::EndPreview));
     ui.send(RequestBody::OpenSketch {
         feature: view.features[0].name,
+        quality: None,
     });
     ui.send(RequestBody::EditSketch {
         ops: vec![
@@ -1188,7 +1227,7 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    ui.send(RequestBody::NewPart);
+    ui.send(RequestBody::NewPart { quality: None });
     let (view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
@@ -1196,16 +1235,17 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
                 flip: false,
             },
         },
+        quality: None,
     }));
     let feature = view.features[0].name;
-    ui.send(RequestBody::OpenSketch { feature });
+    ui.send(RequestBody::OpenSketch { feature, quality: None });
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: rectangle(20.0, 10.0),
     }));
     // The name of the rectangle's region while it is the only one: the session numbers it now.
     let region = drawn.regions[0].name;
-    ui.send(RequestBody::FinishSketch);
-    ui.send(RequestBody::OpenSketch { feature });
+    ui.send(RequestBody::FinishSketch { quality: None });
+    ui.send(RequestBody::OpenSketch { feature, quality: None });
     let mut square = rectangle(10.0, 10.0);
     for op in &mut square {
         if let SketchOp::AddPoint { position } = op {
@@ -1218,11 +1258,12 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
         drawn.regions.iter().any(|r| r.name == region),
         "the rectangle keeps the number of its name"
     );
-    ui.send(RequestBody::FinishSketch);
+    ui.send(RequestBody::FinishSketch { quality: None });
     let (extruded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 5.0),
         },
+        quality: None,
     }));
     assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
     assert_eq!(views[0].bodies.len(), 1);
@@ -1251,7 +1292,10 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
         feature: extrude,
         spec: two_sides(region, vertex),
     };
-    let error = ui.refused(RequestBody::Preview { edit: edit.clone() });
+    let error = ui.refused(RequestBody::Preview {
+        edit: edit.clone(),
+        quality: None,
+    });
     let RequestError::Refused { error: view } = &error else {
         panic!("a refused choice, got {error:?}")
     };
@@ -1337,7 +1381,7 @@ fn names_held_across_a_new_session_get_the_numbers_it_shows_them_by() {
     fresh.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    let (opened, views) = part(fresh.send(RequestBody::OpenPart { content }));
+    let (opened, views) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
     let ReplyBody::Resynced { names } = fresh.send(RequestBody::Resync {
         nodes,
         names: held.clone(),
@@ -1545,9 +1589,11 @@ fn sketch_beside_a_block(ui: &mut Ui) -> (SketchView, pm_protocol::model::FaceMe
                 flip: false,
             },
         },
+        quality: None,
     }));
     let (opened, views) = sketch(ui.send(RequestBody::OpenSketch {
         feature: inserted.features[2].name,
+        quality: None,
     }));
     let end = views[0]
         .faces
@@ -1713,7 +1759,7 @@ fn converting_a_face_bounds_a_region_until_the_derivation_is_removed() {
         }],
     }));
     assert!(removed.derivations.is_empty() && removed.entities.is_empty());
-    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
 }
 
@@ -1735,7 +1781,7 @@ fn an_offset_of_a_face_closes_its_corners_and_refuses_no_distance() {
     // Four sides and four arcs around the corners, one region.
     assert_eq!(offset.entities.len(), 8);
     assert_eq!(offset.regions.len(), 1);
-    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
 }
 
@@ -1867,6 +1913,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
         edit: FeatureEdit::Insert {
             spec: remove(Vec::new()),
         },
+        quality: None,
     }));
     let FeatureStatus::Failed { error } = &empty.features[2].status else {
         panic!("an empty scope fails: {:?}", empty.features[2].status);
@@ -1876,6 +1923,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
         edit: FeatureEdit::Insert {
             spec: remove(vec![body]),
         },
+        quality: None,
     }));
     assert_eq!(cut.features[2].status, FeatureStatus::Ok);
     let bodies = &views[0].bodies;
@@ -1894,6 +1942,7 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 5.0),
         },
+        quality: None,
     }));
     let bodies: Vec<NameId> = views[0].bodies.iter().map(|b| b.name).collect();
     assert_eq!(bodies.len(), 2);
@@ -1903,6 +1952,7 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
                 operation: BooleanOperation::Unite { bodies },
             },
         },
+        quality: None,
     }));
     assert_eq!(united.features.len(), 4);
     assert_eq!(united.features[3].status, FeatureStatus::Ok);
@@ -1917,7 +1967,7 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content }));
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features.len(), 4);
     assert_eq!(opened.features[3].status, FeatureStatus::Ok);
     assert_eq!(views[0].bodies.len(), 1);
@@ -1934,11 +1984,9 @@ fn line_at_x(drawn: &SketchView, x: f64) -> NameId {
         .name
 }
 
-#[test]
-fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
-    let mut ui = Ui::new();
-    let (region, drawn) = rectangle_on_top(&mut ui);
-    let revolve = |axis: Option<NameId>| FeatureSpec::Revolve {
+/// A full turn of `region` about `axis` into a new body.
+fn full_turn(region: NameId, axis: Option<NameId>) -> FeatureSpec {
+    FeatureSpec::Revolve {
         regions: vec![region],
         axis,
         extent: RevolveExtent::OneSide {
@@ -1946,10 +1994,127 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
         },
         flip: false,
         operation: ToolOperation::NewBody,
+    }
+}
+
+/// A session with the 20 × 10 rectangle of `rectangle_on_top` turned about its side at x = 0 at the default quality:
+/// a cylinder of radius 20 and height 10, whose mantle is its only curved face. Returns the revolution.
+fn cylinder(ui: &mut Ui) -> NameId {
+    let (region, drawn) = rectangle_on_top(ui);
+    let (revolved, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: full_turn(region, Some(line_at_x(&drawn, 0.0))),
+        },
+        quality: None,
+    }));
+    assert_eq!(revolved.features[1].status, FeatureStatus::Ok);
+    revolved.features[1].name
+}
+
+/// A quality much coarser than the default ([`crate::DISPLAY_CHORD`]), at the same angle.
+const COARSE: MeshQualityView = MeshQualityView {
+    chord: 1.0,
+    angle: crate::DISPLAY_ANGLE,
+};
+
+/// The number of triangles of every face a reply sends, in the order of the faces of its first view.
+fn triangle_counts(header: &serde_json::Value) -> Vec<u64> {
+    header["result"]["body"]["views"][0]["faces"]
+        .as_array()
+        .expect("the faces of a view")
+        .iter()
+        .map(|f| f["triangles"]["len"].as_u64().expect("a buffer") / 3)
+        .collect()
+}
+
+#[test]
+fn a_quality_that_is_not_positive_is_a_bad_request_and_changes_nothing() {
+    let mut ui = Ui::new();
+    let (_, extrude, _) = block(&mut ui, 10.0);
+    for (chord, angle) in [(0.0, 0.2), (-0.01, 0.2), (0.01, 0.0), (0.01, -0.2)] {
+        let quality = MeshQualityView { chord, angle };
+        let error = ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Remove { feature: extrude },
+            quality: Some(quality),
+        });
+        assert!(
+            matches!(&error, RequestError::BadRequest { detail } if detail.contains("mesh quality")),
+            "{error:?}"
+        );
+        assert!(matches!(
+            ui.refused(RequestBody::Refresh { quality }),
+            RequestError::BadRequest { .. }
+        ));
+    }
+    let (undone, _) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert_eq!(
+        undone.features.len(),
+        1,
+        "the extrusion was the last step: no refused request took a step"
+    );
+}
+
+#[test]
+fn a_refresh_sends_the_views_at_another_quality_and_a_curved_face_takes_fewer_triangles_when_coarser() {
+    let mut ui = Ui::new();
+    cylinder(&mut ui);
+    let (_, fine, _) = ui.send_raw(RequestBody::Refresh {
+        quality: MeshQualityView {
+            chord: crate::DISPLAY_CHORD,
+            angle: crate::DISPLAY_ANGLE,
+        },
+    });
+    assert!(
+        triangle_counts(&fine).is_empty(),
+        "the default quality again: the UI holds every mesh"
+    );
+    let (reply, coarse, _) = ui.send_raw(RequestBody::Refresh { quality: COARSE });
+    let ReplyResult::Ok {
+        body: ReplyBody::Views { views },
+    } = reply.result
+    else {
+        panic!("views")
     };
+    assert_eq!(views.len(), 1, "the main view; no sketch is open");
+    assert_eq!(views[0].kind, ViewKind::Main);
+    assert!(views[0].removed_faces.is_empty());
+    let (_, header, _) = ui.send_raw(RequestBody::Undo { quality: None });
+    let (_, back, _) = ui.send_raw(RequestBody::Redo { quality: None });
+    assert!(triangle_counts(&header).is_empty(), "no face before the revolution");
+    let coarse = triangle_counts(&coarse);
+    let fine = triangle_counts(&back);
+    assert_eq!(coarse.len(), 3, "every face again, at the new quality");
+    assert_eq!(fine.len(), 3);
+    assert!(
+        coarse.iter().zip(&fine).all(|(c, f)| c < f),
+        "the mantle and the caps, bounded by circles, have fewer triangles: {coarse:?} against {fine:?}"
+    );
+}
+
+#[test]
+fn a_refresh_while_a_sketch_is_open_sends_its_base_view_as_well() {
+    let mut ui = Ui::new();
+    let (_, drawn) = rectangle_on_top(&mut ui);
+    ui.send(RequestBody::OpenSketch {
+        feature: drawn.feature,
+        quality: None,
+    });
+    let ReplyBody::Views { views } = ui.send(RequestBody::Refresh { quality: COARSE }) else {
+        panic!("views")
+    };
+    let kinds: Vec<ViewKind> = views.iter().map(|v| v.kind).collect();
+    assert_eq!(kinds, [ViewKind::Main, ViewKind::Base]);
+}
+
+#[test]
+fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    let revolve = |axis: Option<NameId>| full_turn(region, axis);
     assert!(matches!(
         ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec: revolve(None) }
+            edit: FeatureEdit::Insert { spec: revolve(None) },
+            quality: None,
         }),
         RequestError::BadRequest { detail } if detail == "a revolution turns about an axis"
     ));
@@ -1958,6 +2123,7 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
         edit: FeatureEdit::Insert {
             spec: revolve(Some(axis)),
         },
+        quality: None,
     }));
     assert_eq!(revolved.features[1].status, FeatureStatus::Ok);
     assert_eq!(revolved.features[1].spec, revolve(Some(axis)));
@@ -1969,7 +2135,7 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content }));
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[1].status, FeatureStatus::Ok);
     assert_eq!(views[0].bodies[0].faces.len(), 3);
 }
@@ -1987,9 +2153,11 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
                 flip: false,
             },
         },
+        quality: None,
     }));
     ui.send(RequestBody::OpenSketch {
         feature: with_path.features[1].name,
+        quality: None,
     });
     // A line from the origin, which lies in the plane of the profile, perpendicular to it.
     let (path, _) = sketch(ui.send(RequestBody::EditSketch {
@@ -2009,7 +2177,7 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
             },
         ],
     }));
-    ui.send(RequestBody::FinishSketch);
+    ui.send(RequestBody::FinishSketch { quality: None });
     let sweep = FeatureSpec::Sweep {
         regions: vec![region],
         path: vec![path.entities[0].name],
@@ -2017,6 +2185,7 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
     };
     let (swept, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: sweep.clone() },
+        quality: None,
     }));
     assert_eq!(swept.features[2].status, FeatureStatus::Ok);
     assert_eq!(swept.features[2].spec, sweep);
@@ -2026,7 +2195,7 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content }));
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
     assert_eq!(views[0].bodies[0].faces.len(), 6);
 }
@@ -2109,9 +2278,11 @@ fn arc_ending_at_the_height_of_its_center() -> (Ui, SketchPointView) {
     });
     let (view, _) = part(ui.send(RequestBody::OpenPart {
         content: ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER.to_string(),
+        quality: None,
     }));
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: view.features[0].name,
+        quality: None,
     }));
     assert_eq!(opened.regions.len(), 1, "the profile");
     let center = opened
@@ -2181,6 +2352,7 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                 operation: ToolOperation::NewBody,
             },
         },
+        quality: None,
     }));
     let end = |ui: &Ui, views: &[ModelView], extrude: u32| {
         views[0]
@@ -2200,6 +2372,7 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                 flip: false,
             },
         },
+        quality: None,
     }));
     assert_eq!(inserted.features[3].status, FeatureStatus::Ok);
     (inserted.features[3].name, inserted.features[2].name, ends)
@@ -2219,6 +2392,7 @@ fn a_sketch_whose_derivation_lost_its_source_opens_on_its_face_to_be_repaired() 
     let (sketch_feature, second, ends) = sketch_on_a_stack(&mut ui, 1);
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
+        quality: None,
     }));
     assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
     let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
@@ -2229,16 +2403,18 @@ fn a_sketch_whose_derivation_lost_its_source_opens_on_its_face_to_be_repaired() 
         }],
     }));
     assert_eq!(converted.entities.len(), 4);
-    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(finished.features[3].status, FeatureStatus::Ok);
     // Without the second block the face of the sketch is still there, the source of its derivation is not.
     let (removed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Remove { feature: second },
+        quality: None,
     }));
     assert_eq!(failure(&removed.features[2].status), ("Reference.Lost", &[1.0][..]));
     // It opens as it was stored, in the frame of its face, and the user removes the derivation.
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
+        quality: None,
     }));
     assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
     assert_eq!(opened.frame.x, [1.0, 0.0, 0.0]);
@@ -2252,7 +2428,7 @@ fn a_sketch_whose_derivation_lost_its_source_opens_on_its_face_to_be_repaired() 
         }],
     }));
     assert!(repaired.entities.is_empty());
-    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
 }
 
@@ -2262,11 +2438,13 @@ fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
     let (sketch_feature, second, ends) = sketch_on_a_stack(&mut ui, 2);
     let (removed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Remove { feature: second },
+        quality: None,
     }));
     assert_eq!(failure(&removed.features[2].status), ("Reference.Lost", &[0.0][..]));
     assert_eq!(
         ui.refused(RequestBody::OpenSketch {
             feature: sketch_feature,
+            quality: None,
         }),
         RequestError::WrongState {
             code: "SketchPlaced".to_string(),
@@ -2281,10 +2459,12 @@ fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
                 flip: false,
             },
         },
+        quality: None,
     }));
     assert_eq!(placed.features[2].status, FeatureStatus::Ok);
     let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
+        quality: None,
     }));
     assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
 }
@@ -2307,7 +2487,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    ui.send(RequestBody::NewPart);
+    ui.send(RequestBody::NewPart { quality: None });
     let front = PlaneChoice::Base {
         plane: BasePlane::Front,
     };
@@ -2315,6 +2495,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
         edit: FeatureEdit::Insert {
             spec: offset_plane(front, 10.0, false),
         },
+        quality: None,
     }));
     let plane = inserted.features[0].name;
     assert_eq!(inserted.features[0].spec, offset_plane(front, 10.0, false));
@@ -2330,6 +2511,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
             feature: plane,
             spec: offset_plane(front, 12.0, false),
         },
+        quality: None,
     }));
     assert_eq!(previewed.features[0].status, FeatureStatus::Ok);
     assert_eq!(parameters.len(), 1);
@@ -2344,28 +2526,32 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
                 flip: false,
             },
         },
+        quality: None,
     }));
     let sketch_feature = with_sketch.features[1].name;
     assert_eq!(with_sketch.features[1].status, FeatureStatus::Ok);
     sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
+        quality: None,
     }));
     ui.send(RequestBody::EditSketch {
         ops: rectangle(4.0, 2.0),
     });
-    let (_, views) = part(ui.send(RequestBody::FinishSketch));
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(views[0].sketches[0].frame.origin, [0.0, -10.0, 0.0]);
     let region = views[0].sketches[0].regions[0].name;
     let (extruded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 5.0),
         },
+        quality: None,
     }));
     assert_eq!(extruded.features[2].status, FeatureStatus::Ok);
     assert_eq!(views[0].bodies.len(), 1);
 
     let hide = |hidden| RequestBody::Edit {
         edit: FeatureEdit::Hide { feature: plane, hidden },
+        quality: None,
     };
     let (hidden, views) = part(ui.send(hide(true)));
     assert!(hidden.features[0].hidden && !hidden.features[1].hidden);
@@ -2379,6 +2565,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
     let mut fresh = Ui::new();
     let (opened, views) = part(fresh.send(RequestBody::OpenPart {
         content: content.clone(),
+        quality: None,
     }));
     assert!(opened.features[0].hidden);
     assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
@@ -2411,6 +2598,7 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
     };
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: on_face.clone() },
+        quality: None,
     }));
     assert_eq!(inserted.features[2].status, FeatureStatus::Ok);
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
@@ -2425,6 +2613,7 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
     let mut fresh = Ui::new();
     let (opened, views) = part(fresh.send(RequestBody::OpenPart {
         content: file.to_string(),
+        quality: None,
     }));
     assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     let FeatureSpec::Sketch {

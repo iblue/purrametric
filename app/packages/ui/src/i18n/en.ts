@@ -459,6 +459,7 @@ export const en = {
   'log.request.endPreview': 'End preview',
   'log.request.undo': 'Undo',
   'log.request.redo': 'Redo',
+  'log.request.refresh': 'Tessellate views anew',
   'log.request.openSketch': 'Open sketch',
   'log.request.editSketch': 'Edit sketch',
   'log.request.previewSketch': 'Preview sketch',

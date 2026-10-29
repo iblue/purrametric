@@ -87,6 +87,10 @@ sketch: SketchView,
 /**
  * The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
  */
+views: Array<ModelView>, } | { "type": "views", 
+/**
+ * The changes of the views.
+ */
 views: Array<ModelView>, } | { "type": "dimensionCandidates", 
 /**
  * The dimensions, in the order the kernel offers them: the first is the one to show first.

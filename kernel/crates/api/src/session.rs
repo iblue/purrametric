@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use pm_analysis::MeshQuality;
 use pm_errors::Bug;
 use pm_features::{BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, State};
 use pm_naming::Name;
@@ -27,7 +28,7 @@ use crate::names::NameTable;
 use crate::sketch::{
     SketchScope, SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view,
 };
-use crate::views::ViewCache;
+use crate::views::{ViewCache, mesh_quality};
 
 /// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
 /// answers none of them, and the UI treats the reply as a broken exchange.
@@ -339,18 +340,20 @@ impl SessionState {
                 build: config.build.clone(),
                 base_planes: base_plane_views(),
             }),
-            RequestBody::NewPart => {
+            RequestBody::NewPart { quality } => {
+                let quality = mesh_quality(*quality)?;
                 self.sketch = None;
                 self.history = History::new(Step {
                     part: new_part(config),
                     failure: None,
                 });
-                Ok(self.part_changed(writer))
+                Ok(self.part_changed(quality, writer))
             }
             RequestBody::SavePart => Ok(ReplyBody::PartFile {
                 content: write_part(&self.history.current().part),
             }),
-            RequestBody::OpenPart { content } => {
+            RequestBody::OpenPart { content, quality } => {
+                let quality = mesh_quality(*quality)?;
                 let opened = read_part(content)?;
                 for feature in &opened.features {
                     if let Feature::Sketch(f) = feature
@@ -363,34 +366,45 @@ impl SessionState {
                 let failure = regenerate(&mut part);
                 self.sketch = None;
                 self.history = History::new(Step { part, failure });
-                Ok(self.part_changed(writer))
+                Ok(self.part_changed(quality, writer))
             }
-            RequestBody::Edit { edit } => {
+            RequestBody::Edit { edit, quality } => {
+                let quality = mesh_quality(*quality)?;
                 self.closed()?;
                 let step = self.edited(edit)?;
                 self.history.push(step);
-                Ok(self.part_changed(writer))
+                Ok(self.part_changed(quality, writer))
             }
-            RequestBody::Preview { edit } => {
+            RequestBody::Preview { edit, quality } => {
+                let quality = mesh_quality(*quality)?;
                 self.closed()?;
-                self.preview(edit, writer)
+                self.preview(edit, quality, writer)
             }
             RequestBody::EndPreview => Ok(self.part_body(Vec::new())),
-            RequestBody::Undo => {
+            RequestBody::Undo { quality } => {
+                let quality = mesh_quality(*quality)?;
                 self.closed()?;
                 if !self.history.undo() {
                     return Err(Refusal::WrongState("CanUndo"));
                 }
-                Ok(self.part_changed(writer))
+                Ok(self.part_changed(quality, writer))
             }
-            RequestBody::Redo => {
+            RequestBody::Redo { quality } => {
+                let quality = mesh_quality(*quality)?;
                 self.closed()?;
                 if !self.history.redo() {
                     return Err(Refusal::WrongState("CanRedo"));
                 }
-                Ok(self.part_changed(writer))
+                Ok(self.part_changed(quality, writer))
             }
-            RequestBody::OpenSketch { feature } => self.open_sketch(*feature, writer),
+            RequestBody::Refresh { quality } => {
+                let quality = mesh_quality(Some(*quality))?;
+                Ok(self.refreshed(quality, writer))
+            }
+            RequestBody::OpenSketch { feature, quality } => {
+                let quality = mesh_quality(*quality)?;
+                self.open_sketch(*feature, quality, writer)
+            }
             RequestBody::EditSketch { ops } => {
                 let (sketch, created) = self.edited_sketch(ops)?;
                 let open = self.open()?;
@@ -461,7 +475,10 @@ impl SessionState {
                     .ok_or(Refusal::WrongState("SketchCanRedo"))?;
                 Ok(self.sketch_body(&[], true, Vec::new(), writer))
             }
-            RequestBody::FinishSketch => self.finish_sketch(writer),
+            RequestBody::FinishSketch { quality } => {
+                let quality = mesh_quality(*quality)?;
+                self.finish_sketch(quality, writer)
+            }
             RequestBody::Inspect { object } => self.inspect(*object, writer),
             RequestBody::DimensionCandidates { picks } => {
                 let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
@@ -571,17 +588,28 @@ impl SessionState {
         Ok(Step { part, failure })
     }
 
-    /// The reply after the applied part changed: the part and the change of the main view.
-    fn part_changed(&mut self, writer: &mut EnvelopeWriter) -> ReplyBody {
-        let main = self.main_view(writer);
+    /// The reply after the applied part changed: the part and the change of the main view at `quality`.
+    fn part_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
+        let main = self.main_view(quality, writer);
         self.part_body(vec![main])
     }
 
-    /// The change of the main view to the state the applied part shows.
-    fn main_view(&mut self, writer: &mut EnvelopeWriter) -> ModelView {
+    /// The change of the main view to the state the applied part shows, at `quality`.
+    fn main_view(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ModelView {
         let part = &self.history.current().part;
         self.main
-            .update(part.current(), &part.hidden(), &mut self.names, writer)
+            .update(part.current(), &part.hidden(), quality, &mut self.names, writer)
+    }
+
+    /// The views the session shows at `quality`: the main view, and while a sketch is open the base view, which shows
+    /// what the sketch builds on.
+    fn refreshed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
+        let mut views = vec![self.main_view(quality, writer)];
+        if let Some(open) = &self.sketch {
+            let hidden = self.history.current().part.hidden();
+            views.push(self.base.update(&open.input, &hidden, quality, &mut self.names, writer));
+        }
+        ReplyBody::Views { views }
     }
 
     /// The applied part with the changes of the views.
@@ -598,20 +626,25 @@ impl SessionState {
     }
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
-    /// change of an existing feature also the state before it in the base view.
-    fn preview(&mut self, edit: &FeatureEdit, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+    /// change of an existing feature also the state before it in the base view. Both views at `quality`.
+    fn preview(
+        &mut self,
+        edit: &FeatureEdit,
+        quality: MeshQuality,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
         let step = self.edited(edit)?;
         let hidden = step.part.hidden();
         let mut views = vec![
             self.preview
-                .update(step.part.current(), &hidden, &mut self.names, writer),
+                .update(step.part.current(), &hidden, quality, &mut self.names, writer),
         ];
         if let FeatureEdit::Replace { feature, .. } = edit
             && let Some(base) = feature_at(&step.part, *feature, &self.names)
                 .ok()
                 .and_then(|at| step.part.state_before(at))
         {
-            views.push(self.base.update(base, &hidden, &mut self.names, writer));
+            views.push(self.base.update(base, &hidden, quality, &mut self.names, writer));
         }
         Ok(ReplyBody::Previewed {
             part: step_view(&step, &self.history, &mut self.names),
@@ -620,7 +653,8 @@ impl SessionState {
         })
     }
 
-    /// Opens the sketch of a sketch feature, cancelling an open one; the base view shows what the sketch builds on.
+    /// Opens the sketch of a sketch feature, cancelling an open one; the base view shows what the sketch builds on, at
+    /// `quality`.
     ///
     /// The sketch opens in the frame its last regeneration placed it in. A sketch that was not computed (e.g. because
     /// a derivation lost its source) opens as it was stored, in the frame of its placement on its input
@@ -631,7 +665,12 @@ impl SessionState {
     /// with `SketchPlaced` if the sketch was not computed and its placement fails in the input (its face is lost,
     /// unclear or not planar): no frame places it then, and the user chooses a new placement on the page of the
     /// feature, whose status names the cause.
-    fn open_sketch(&mut self, feature: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+    fn open_sketch(
+        &mut self,
+        feature: NameId,
+        quality: MeshQuality,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
         let part = self.history.current().part.clone();
         let at = feature_at(&part, feature, &self.names)?;
         let f = sketch_feature(&part, at)?;
@@ -653,7 +692,9 @@ impl SessionState {
             previewed: None,
             input: base.clone(),
         });
-        let base = self.base.update(&base, &part.hidden(), &mut self.names, writer);
+        let base = self
+            .base
+            .update(&base, &part.hidden(), quality, &mut self.names, writer);
         Ok(self.sketch_body(&[], true, vec![base], writer))
     }
 
@@ -704,14 +745,14 @@ impl SessionState {
     }
 
     /// Closes the open sketch: its feature takes the edited sketch (a drag in progress or a preview is dropped) and
-    /// the part regenerates as one step of the history.
-    fn finish_sketch(&mut self, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+    /// the part regenerates as one step of the history. The main view changes at `quality`.
+    fn finish_sketch(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let open = self.open()?.clone();
         let mut part = with_open_sketch(&self.history.current().part, &open);
         let failure = regenerate(&mut part);
         self.history.push(Step { part, failure });
         self.sketch = None;
-        let main = self.main_view(writer);
+        let main = self.main_view(quality, writer);
         Ok(ReplyBody::SketchClosed {
             part: Some(self.part_view()),
             views: vec![main],
