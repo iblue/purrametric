@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-29-222218: a spindle of two spheres on Right, each a circle revolved by 360° about its vertical diameter and the two united: radius 71.801 about the origin and 78.127 about (−105.697, 36.516); the circle where they meet rounded with r = 14 (Fillet 1). The blend folds to a torus about the line through the centres, which is not the axis either sphere was revolved about. Its contact curves on the spheres were taken for circles of latitude of their parametrizations, which lay up to 148 from them, and the full check aborted at every radius. On a sphere about another axis the curve of the contact on it is fitted."
+
+# Checked by hand: one shell of the two spheres and the torus between them, joined at its two contact circles, ring
+# edges without a vertex. The union of the
+# spheres, centres 111.826564 apart, has 4/3·π·(R1³ + R2³) less the lens π·(R1 + R2 − d)²·(d² + 2d·(R1 + R2) −
+# 3·(R1 − R2)²)/(12d): 3392015.716353. The concave round adds the region between both circles and the ball of radius
+# 14 (tangent to both from outside) in the half plane through the line of the centres, turned about that line
+# (Pappus, integrated in polar coordinates about the centre of the ball): 10881.678610.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 3402897.394963073

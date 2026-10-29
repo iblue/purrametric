@@ -1522,7 +1522,6 @@ impl BlendSurface {
     ) -> Result<(PCurve, PCurve, f64, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
         let support = self.support_surface(side.index());
-        let on_support_deviation = |_, f: Vec2, e: Vec2| support.eval(f.x, f.y).dist(support.eval(e.x, e.y));
         let period = self.t1 - self.t0;
         let ((blend_curve, e1), (support_curve, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
             let breaks = self.knots(u0, u0 + period);
@@ -1534,21 +1533,18 @@ impl BlendSurface {
             (
                 Nurbs::fit_closed(breaks.clone(), Vec2::new(period, 0.0), on_blend, on_blend_deviation)
                     .map_err(|_| failed)?,
-                Nurbs::fit_closed(breaks, on_support_winding, on_support, on_support_deviation).map_err(|_| failed)?,
+                support
+                    .fit_pcurve(breaks, Some(on_support_winding), on_support)
+                    .map_err(|_| failed)?,
             )
         } else {
             let breaks = self.knots(u0, u1);
             (
                 Nurbs::fit(breaks.clone(), on_blend, on_blend_deviation).map_err(|_| failed)?,
-                Nurbs::fit(breaks, on_support, on_support_deviation).map_err(|_| failed)?,
+                support.fit_pcurve(breaks, None, on_support).map_err(|_| failed)?,
             )
         };
-        Ok((
-            PCurve::Nurbs2(Arc::new(blend_curve)),
-            PCurve::Nurbs2(Arc::new(support_curve)),
-            e1,
-            e2,
-        ))
+        Ok((PCurve::Nurbs2(Arc::new(blend_curve)), support_curve, e1, e2))
     }
 
     /// The knots of the fit within [u0, u1], with u0 and u1: the start breaks of fits along the blend and the spans

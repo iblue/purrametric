@@ -71,6 +71,35 @@ impl Sphere {
         self.radius
     }
 
+    /// The change of u over one turn of `circle`, which lies on the sphere, in the direction of its parameter: ±2π
+    /// where the circle separates the poles, so that its points run once around the axis of the sphere, + where they
+    /// run the way u grows; 0 where both poles lie on one side of its plane.
+    ///
+    /// Addition: the winding of the curve in the parameter plane of a circle on the sphere about an axis other than
+    /// its own, e.g. the contact curve of a ring blend between two spheres along the circle where they meet.
+    ///
+    /// # Preconditions
+    /// The circle lies on the sphere and passes through neither pole.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn winding_of(&self, circle: &Circle) -> f64 {
+        let f = circle.frame();
+        let normal = f.x().cross(f.y());
+        let pole = self.frame.z() * self.radius;
+        let side = |p: Vec3| (p - f.origin()).dot(normal);
+        let (north, south) = (side(self.frame.origin() + pole), side(self.frame.origin() - pole));
+        assert!(
+            north != 0.0 && south != 0.0,
+            "a circle on a sphere whose winding is asked passes through no pole"
+        );
+        if (north > 0.0) == (south > 0.0) {
+            return 0.0;
+        }
+        let about = self.frame.x().cross(self.frame.y());
+        if normal.dot(about) > 0.0 { TAU } else { -TAU }
+    }
+
     /// True if the point o + radius·e lies in the image of `region`, e a unit vector in local coordinates.
     fn reaches(&self, local: Vec3, region: Box2) -> bool {
         let rho = local.radial_distance();
@@ -281,6 +310,8 @@ impl BitHash for Sphere {
 
 #[cfg(test)]
 mod tests {
+    use pm_numerics::{cos, sin, sqrt};
+
     use super::*;
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
@@ -290,6 +321,35 @@ mod tests {
             Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
             1.5,
         )
+    }
+
+    #[test]
+    fn a_circle_runs_once_around_the_axis_where_it_separates_the_poles() {
+        let s = sphere();
+        let (o, z) = (s.frame().origin(), s.frame().z());
+        let r = s.radius();
+        let other = z.any_perpendicular().normalized().expect("a unit vector");
+        // A circle of latitude about the axis runs around once, the way u grows with its frame (x, y) as the sphere's.
+        let latitude = |h: f64, x: Vec3, y: Vec3| {
+            let rho = sqrt(r * r - h * h);
+            Circle::new(Frame::from_axes(o + z * h, x, y, x.cross(y)), rho)
+        };
+        let (x, y) = (s.frame().x(), s.frame().y());
+        assert_eq!(s.winding_of(&latitude(0.4, x, y)), TAU);
+        assert_eq!(s.winding_of(&latitude(-0.4, y, x)), -TAU, "against u");
+        // Tilted by less than its angular radius from the pole it still encloses the pole; by more it does not.
+        let tilted = |angle: f64, alpha: f64| {
+            let axis = z * cos(angle) + other * sin(angle);
+            let x = axis.any_perpendicular().normalized().expect("a unit vector");
+            let y = axis.cross(x);
+            Circle::new(
+                Frame::from_axes(o + axis * (r * cos(alpha)), x, y, axis),
+                r * sin(alpha),
+            )
+        };
+        assert_eq!(s.winding_of(&tilted(0.3, 0.5)).abs(), TAU);
+        assert_eq!(s.winding_of(&tilted(0.7, 0.5)), 0.0);
+        assert_eq!(s.winding_of(&tilted(PI - 0.7, 0.5)), 0.0, "near the other pole");
     }
 
     #[test]

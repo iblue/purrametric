@@ -1,0 +1,86 @@
+{
+  "test": "fillet/spindle/round-of-the-circle-where-the-spheres-meet",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "449ad753f11f4064",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 3402897.3949574814,
+      "area": 122029.84812506082,
+      "centroid": [
+        7.765621025062924e-15,
+        -59.92683654253051,
+        20.70321635632163
+      ],
+      "min": [
+        -78.12709814413807,
+        -183.82380817175402,
+        -71.80119538446195
+      ],
+      "max": [
+        78.12709814413807,
+        71.80119538446195,
+        114.64265581595578
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 1 / Circle 2)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 2 · Side(Sketch 1 / Circle 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 93,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 110,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 2,
+        "CurveEvaluations": 26470,
+        "FaceIntersections": 1,
+        "Fits": 4,
+        "LeafCopies": 3,
+        "Projections": 14,
+        "QuadratureIntervals": 724,
+        "SurfaceEvaluations": 47442,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 22301,
+        "Fits": 4,
+        "LeafCopies": 5,
+        "NewtonSolves": 110,
+        "NewtonSteps": 87,
+        "Projections": 352,
+        "QuadratureIntervals": 964,
+        "RootSteps": 269,
+        "SurfaceEvaluations": 64088
+      }
+    }
+  ]
+}

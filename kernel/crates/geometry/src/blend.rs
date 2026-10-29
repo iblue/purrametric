@@ -473,9 +473,10 @@ pub struct ContactCurve {
     pub curve: Curve,
     /// On the surface of the blend: a line of constant place on the cross section.
     pub on_blend: PCurve,
-    /// On the support: a line of constant parameter, on a plane its line or circle in the coordinates of its frame.
+    /// On the support: a line of constant parameter, on a plane its line or circle in the coordinates of its frame, on
+    /// a sphere about another axis the fit through the parameters of its points.
     pub on_support: PCurve,
-    /// The largest deviation between the three curves: 0, all are exact.
+    /// The largest deviation between the three curves: 0 where all are exact, otherwise that of the fits.
     pub deviation: f64,
 }
 
@@ -1099,7 +1100,18 @@ impl Blended {
     ///
     /// Folded: the path of the contact point under the symmetry, a line or a circle about the axis; on the blend the
     /// line of constant v of the contact point; on the support the line of constant parameter through its (u, v), on a
-    /// plane the line or circle in the coordinates of its frame. Exact and defined beyond [u0, u1].
+    /// plane the line or circle in the coordinates of its frame. Exact and defined beyond [u0, u1]. On a sphere whose
+    /// axis is not that of the symmetry, the fit through the parameters of the points of the circle over the turn from
+    /// u0 ([`Surface::fit_pcurve`]), periodic and so defined beyond [u0, u1] as well, its deviation that of the fit.
+    ///
+    /// Decision: the circle of latitude is the special case of the sphere about the axis of the symmetry, where the
+    /// isoline is exact; about another axis it is no line of constant parameter. A sphere keeps its shape under the
+    /// rotation about every axis through its centre, so the blend folds whatever its axis, and the circle where two
+    /// spheres of a spindle meet runs about the line through their centres, not about the axes they were revolved
+    /// about: the isoline through the contact point lay up to 148 from the contact curve. Whether the axes agree is
+    /// the rule for directions: the angle times the radius of the sphere within the linear resolution. Rejected: not
+    /// folding there, which trades the exact torus for the procedural blend surface of a closed edge; on that spindle
+    /// it built only up to r = 2.
     ///
     /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
     /// ([`BlendSurface::contact_pcurves`]), on the support the fit through the parameters of the contact points; both
@@ -1133,6 +1145,7 @@ impl Blended {
                 .expect("a contact point lies off the axis of a folded blend"),
         };
         let on_blend = self.along(point.v);
+        let mut deviation = 0.0;
         let on_support = match (support, self.folded()) {
             (Surface::Plane(p), Symmetry::Translation(d)) => PCurve::Line2(Line2::new(
                 p.frame().local(point.position - d * self.t_ref).xy(),
@@ -1159,6 +1172,25 @@ impl Blended {
                     Vec2::new(0.0, along),
                 ))
             }
+            (Surface::Sphere(sphere), Symmetry::Rotation(frame))
+                if !sphere
+                    .frame()
+                    .z()
+                    .is_parallel_within(frame.z(), sphere.radius(), LINEAR_RESOLUTION) =>
+            {
+                let Curve::Circle(circle) = &curve else {
+                    unreachable!("a contact curve about an axis is a circle")
+                };
+                // u runs about the axis of the sphere: from the contact point on, by the winding per turn.
+                let winding = sphere.winding_of(circle);
+                let near = |t: f64| Vec2::new(point.uv.x + winding * (t - self.t_ref) / TAU, point.uv.y);
+                let exact = |t: f64| support.uv_of(circle.eval(t), near(t)).ok_or(SolveError::NotConverged);
+                let (pcurve, error) = support
+                    .fit_pcurve(vec![u0, u0 + TAU], Some(Vec2::new(winding, 0.0)), exact)
+                    .map_err(|_| BlendSurfaceError::NoSection(u0))?;
+                deviation = error;
+                pcurve
+            }
             (_, Symmetry::Rotation(frame)) => {
                 let turn = support.derivatives(point.uv.x, point.uv.y, 1).at(1, 0);
                 let k = if turn.dot(frame.z().cross(point.position - frame.origin())) > 0.0 {
@@ -1176,7 +1208,7 @@ impl Blended {
             curve,
             on_blend,
             on_support,
-            deviation: 0.0,
+            deviation,
         })
     }
 
@@ -1370,6 +1402,97 @@ mod tests {
         .expect("folds");
         assert!(b.centre_at(1.0).dist(Vec3::new(R, 1.0, R)) < 1e-14);
         check_against_definition(&b, [&wall, &floor], &[0.0, 1.0, 4.0]);
+    }
+
+    /// The ring between two spheres where they meet, as a spindle unites them: radii 5 about the origin and 4 about
+    /// 6 along `axis`, each parametrized about `pole`, their circle about `axis`; with the blend of radius 1 there.
+    fn spindle_ring(axis: Vec3, pole: Vec3) -> (Blended, [Surface; 2]) {
+        let (ra, rb, d) = (5.0, 4.0, 6.0);
+        let sphere = |centre: Vec3, radius: f64| {
+            Surface::Sphere(Sphere::new(
+                Frame::new(centre, pole, pole.any_perpendicular()).expect("a frame"),
+                radius,
+            ))
+        };
+        let (a, b) = (sphere(Vec3::ZERO, ra), sphere(axis * d, rb));
+        // The circle where the spheres meet: at h along the axis, of radius √(ra² − h²).
+        let h = (d * d + ra * ra - rb * rb) / (2.0 * d);
+        let x = axis.any_perpendicular().normalized().expect("a unit vector");
+        let edge = Curve::Circle(Circle::new(
+            Frame::from_axes(axis * h, x, axis.cross(x), axis),
+            sqrt(ra * ra - h * h),
+        ));
+        let blended = Surface::blend(
+            &support(&b, NormalSide::Positive),
+            &support(&a, NormalSide::Positive),
+            &section(1.0),
+            &edge,
+            0.0,
+            TAU,
+            true,
+            SEEDS,
+        )
+        .expect("folds");
+        (blended, [b, a])
+    }
+
+    #[test]
+    fn the_ring_between_two_spheres_folds_to_a_torus_with_its_contact_curves_on_spheres_about_another_axis() {
+        let axis = Vec3::new(0.0, -0.9, 0.3).normalized().expect("a direction");
+        let (b, supports) = spindle_ring(axis, Vec3::Z);
+        assert!(matches!(b.surface, Surface::Torus(_)), "a torus, got {:?}", b.surface);
+        for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
+            let contact = b.contact(side, 0.0, TAU).expect("fits");
+            assert!(matches!(contact.on_support, PCurve::Nurbs2(_)), "a fit, not an isoline");
+            assert!(contact.deviation <= crate::FIT_ACCURACY, "{}", contact.deviation);
+            for k in 0..=64 {
+                let u = TAU * f64::from(k) / 64.0 - 1.0;
+                let p = contact.curve.eval(u);
+                let on = contact.on_support.eval(u);
+                assert!(
+                    supports[i].eval(on.x, on.y).dist(p) <= crate::FIT_ACCURACY,
+                    "the curve on the support at {u}"
+                );
+                let s = contact.on_blend.eval(u);
+                assert!(b.surface.eval(s.x, s.y).dist(p) < 1e-12, "the curve on the blend");
+            }
+        }
+    }
+
+    #[test]
+    fn the_isoline_on_a_sphere_about_the_axis_of_the_ring_is_its_fit() {
+        // The special case against the general one: about the axis of the ring the contact curve is a circle of
+        // latitude, exact; the fit through the parameters of its points lies on it within the accuracy of fits.
+        let axis = Vec3::new(0.0, -0.9, 0.3).normalized().expect("a direction");
+        let (b, supports) = spindle_ring(axis, axis);
+        for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
+            let contact = b.contact(side, 0.0, TAU).expect("folded");
+            assert!(matches!(contact.on_support, PCurve::Line2(_)), "the isoline");
+            assert_eq!(contact.deviation, 0.0);
+            let Surface::Sphere(sphere) = &supports[i] else {
+                unreachable!("the supports are spheres")
+            };
+            let Curve::Circle(circle) = &contact.curve else {
+                unreachable!("a contact curve about an axis is a circle")
+            };
+            let start = contact.on_support.eval(0.0);
+            let winding = sphere.winding_of(circle);
+            let (fit, error) = supports[i]
+                .fit_pcurve(vec![0.0, TAU], Some(Vec2::new(winding, 0.0)), |t| {
+                    let near = Vec2::new(start.x + winding * t / TAU, start.y);
+                    supports[i]
+                        .uv_of(contact.curve.eval(t), near)
+                        .ok_or(SolveError::NotConverged)
+                })
+                .expect("fits");
+            assert!(error <= crate::FIT_ACCURACY, "{error}");
+            for k in 0..=64 {
+                let u = TAU * f64::from(k) / 64.0;
+                let (a, f) = (contact.on_support.eval(u), fit.eval(u));
+                let gap = supports[i].eval(a.x, a.y).dist(supports[i].eval(f.x, f.y));
+                assert!(gap <= crate::FIT_ACCURACY, "{gap} at {u}");
+            }
+        }
     }
 
     #[test]

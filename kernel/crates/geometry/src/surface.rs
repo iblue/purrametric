@@ -18,7 +18,9 @@ use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::assert_rigid;
 use crate::normal_cone::NormalCone;
+use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
+use crate::pcurve::PCurve;
 use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::torus::Torus;
@@ -135,6 +137,35 @@ impl SurfaceEval for Surface {
 }
 
 impl Surface {
+    /// The curve in the parameter plane of the surface through the parameters `exact(t)` of points on it over the range
+    /// of `breaks`: a cubic B-spline refined until it lies within [`crate::FIT_ACCURACY`] of the exact points, measured
+    /// in space on the surface ([`Nurbs::fit`]); with `winding` periodic over that range, moving by the winding per
+    /// period ([`Nurbs::fit_closed`]). With the largest deviation measured. E.g. the contact curve of a blend on its
+    /// support, where the parameters of its points are known but the curve has no closed form in them.
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::fit`]; with `winding`, exact(t + period) is exact(t) + winding.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::fit`]: [`SolveError::NotConverged`] where the refinement cannot reach the accuracy, e.g. at a
+    /// jump of `exact` or where the curve runs through a pole.
+    ///
+    /// # Cost
+    /// That of the fit, two evaluations of the surface per place of measurement.
+    pub fn fit_pcurve(
+        &self,
+        breaks: Vec<f64>,
+        winding: Option<Vec2>,
+        exact: impl Fn(f64) -> Result<Vec2, SolveError>,
+    ) -> Result<(PCurve, f64), SolveError> {
+        let deviation = |_, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(e.x, e.y));
+        let (curve, error) = match winding {
+            Some(w) => Nurbs::fit_closed(breaks, w, exact, deviation)?,
+            None => Nurbs::fit(breaks, exact, deviation)?,
+        };
+        Ok((PCurve::Nurbs2(Arc::new(curve)), error))
+    }
+
     /// The number of the variant in the order of declaration: an order of the types, e.g. for choosing which of two
     /// surfaces enters an intersection by its distance.
     pub fn variant_index(&self) -> u32 {
@@ -315,6 +346,37 @@ impl BitHash for Surface {
 mod tests {
     use super::*;
     use crate::frame::Frame;
+
+    #[test]
+    fn a_curve_fitted_into_the_parameter_plane_lies_on_its_exact_points_in_space() {
+        use std::f64::consts::TAU;
+
+        use pm_numerics::sin;
+
+        use crate::eval::PCurveEval;
+        use crate::pcurve::PCurve;
+
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let s = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        // A wave around the cylinder: open over a part of a turn, closed over a whole turn with a winding of one turn.
+        let exact = |t: f64| Ok(Vec2::new(t, sin(3.0 * t)));
+        for (breaks, winding) in [(vec![0.0, 2.0], None), (vec![0.0, TAU], Some(Vec2::new(TAU, 0.0)))] {
+            let (pcurve, error) = s.fit_pcurve(breaks.clone(), winding, exact).expect("fits");
+            assert!(matches!(pcurve, PCurve::Nurbs2(_)));
+            assert!(error <= crate::FIT_ACCURACY, "{error}");
+            for k in 0..=50 {
+                let t = breaks[1] * f64::from(k) / 50.0;
+                let (f, e) = (pcurve.eval(t), Vec2::new(t, sin(3.0 * t)));
+                assert!(s.eval(f.x, f.y).dist(s.eval(e.x, e.y)) <= crate::FIT_ACCURACY, "at {t}");
+            }
+            if let Some(w) = winding {
+                assert!(
+                    (pcurve.eval(TAU + 0.5) - pcurve.eval(0.5) - w).length() < 1e-9,
+                    "periodic with the winding"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_enum_forwards_to_the_variant() {

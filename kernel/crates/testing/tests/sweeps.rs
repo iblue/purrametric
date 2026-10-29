@@ -126,3 +126,16 @@ fn the_round_of_the_edge_of_a_revolved_arc_on_the_larger_sphere_of_a_spindle_bui
         .expect("the part has the fillet");
     assert_builds_following(&points, Volume::Falls);
 }
+
+#[test]
+fn the_round_of_the_circle_where_the_spheres_of_a_spindle_meet_builds_for_every_radius() {
+    // Bug report 2026-10-29-222218: the full check aborted at every radius.
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(
+            &part_test("fillet/spindle/round-of-the-circle-where-the-spheres-meet"),
+            "Fillet 1",
+            &spindle_radii(),
+        )
+        .expect("the part has the fillet");
+    assert_builds_following(&points, Volume::Rises);
+}
