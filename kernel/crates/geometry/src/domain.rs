@@ -8,7 +8,20 @@
 //! - **Conservative.** The range may be smaller than where the geometry is truly regular, never larger.
 //! - **Composite types report the bound of their part**, e.g. an extrusion ends where its profile ends.
 
-use pm_numerics::Box2;
+use pm_numerics::{Box2, Vec2};
+
+use crate::eval::SurfaceEval;
+use crate::intersection_curve::MARCH_STEPS_PER_SPAN;
+use crate::surface::Surface;
+
+/// How many spans of a surface ([`SurfaceEval::span_widths`]) the window about the start of a search near it reaches in
+/// each direction, within which the ends of the surface bound the search ([`Surface::search_window`]): as far as a step
+/// of tracing moves the parameters of each surface at most, 1 / [`MARCH_STEPS_PER_SPAN`] of a span. The corrector of a
+/// step moves its point by at most [`crate::MARCH_MAX_ANGLE`] times the step from its start, the predictor, so the
+/// solution lies within a tenth of the window; the rest is room for the path of Newton to it. A larger window would
+/// see no other end for such a search, but on a blend surface fitted in one span over its edge it reaches the chunks of
+/// the fit beyond the edge two edge lengths away. Depends on [`MARCH_STEPS_PER_SPAN`].
+pub const SEARCH_WINDOW_SPANS: f64 = 1.0 / MARCH_STEPS_PER_SPAN;
 
 /// Why the range of a surface or a curve ends at a side.
 ///
@@ -139,6 +152,33 @@ impl Domain {
         self.limits[side.index()]
     }
 
+    /// The bounds the surface puts on a search for a point of it, e.g. a Newton in its parameters: `range` at each side
+    /// where the surface ends (a limit), unbounded at a side where only the request ends and the surface goes on.
+    ///
+    /// # Preconditions
+    /// `range` is not empty.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn bounds(&self) -> Box2 {
+        assert!(
+            !self.range.is_empty(),
+            "the bounds of a search lie around a range that is not empty"
+        );
+        let bound = |side: SurfaceSide, at: f64, open: f64| if self.limit(side).is_some() { at } else { open };
+        let (min, max) = (self.range.min, self.range.max);
+        Box2::new(
+            Vec2::new(
+                bound(SurfaceSide::UMin, min.x, f64::NEG_INFINITY),
+                bound(SurfaceSide::VMin, min.y, f64::NEG_INFINITY),
+            ),
+            Vec2::new(
+                bound(SurfaceSide::UMax, max.x, f64::INFINITY),
+                bound(SurfaceSide::VMax, max.y, f64::INFINITY),
+            ),
+        )
+    }
+
     /// The request cut to the fixed range [v_min, v_max] in v, with `limit` at each side the fixed range cuts.
     /// Unbounded ends of the fixed range are ±∞.
     pub(crate) fn cut_in_v(within: Box2, v_min: f64, v_max: f64, limit: DomainLimit) -> Domain {
@@ -160,6 +200,51 @@ impl Domain {
             Box2::empty()
         };
         Domain { range, limits }
+    }
+}
+
+impl Surface {
+    /// The window about `uv` in which a search that starts there and converges near it may run into an end of the
+    /// surface, e.g. the Newton of a foot or of a corrector: [`SEARCH_WINDOW_SPANS`] spans
+    /// ([`SurfaceEval::span_widths`]) about `uv` in each direction, unbounded where the spans are.
+    ///
+    /// # Cost
+    /// The span widths at `uv`.
+    pub fn search_window(&self, uv: Vec2) -> Box2 {
+        let reach = self.span_widths(uv.x, uv.y) * SEARCH_WINDOW_SPANS;
+        Box2::new(uv - reach, uv + reach)
+    }
+
+    /// The domain over `window`, or over the whole plane where the surface ends before the window begins (the window
+    /// lies beyond an end): never empty. E.g. over [`Surface::search_window`] for the bounds of a search
+    /// ([`Domain::bounds`]).
+    ///
+    /// Within the window its ends and their reasons are those of the whole domain (see the module: canonical); it
+    /// lacks only the ends beyond the window, which bind no search that stays within it.
+    ///
+    /// Decision: a search asks for the domain over its window, not for the whole domain. The whole domain of a blend
+    /// surface costs the fits of all its chunks up to the extent of the model in both directions: 40 fits for the round
+    /// of a straight edge, where a search near the edge needs one or none. Rejected: the window itself as the bounds of
+    /// the search, which would stop it at a side where the surface goes on (a foot followed on a circle growing about a
+    /// point) and give another result than the bounds of the whole domain; the window only finds the ends near the
+    /// start.
+    ///
+    /// # Preconditions
+    /// `window` is not empty.
+    ///
+    /// # Cost
+    /// The domain over the window; for a blend surface the chunks of its fit that the window reaches, built on first
+    /// use. Over the whole plane only for a window beyond an end.
+    pub fn domain_around(&self, window: Box2) -> Domain {
+        assert!(
+            !window.is_empty(),
+            "the window of a domain holds a place, got {window:?}"
+        );
+        let domain = self.domain(window);
+        if domain.range.is_empty() {
+            return self.domain(Box2::unbounded());
+        }
+        domain
     }
 }
 
@@ -196,9 +281,93 @@ impl CurveDomain {
 
 #[cfg(test)]
 mod tests {
-    use pm_numerics::Vec2;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    use pm_numerics::{Vec2, Vec3};
 
     use super::*;
+    use crate::cone::Cone;
+    use crate::frame::Frame;
+    use crate::periodic::ANGLE_SPAN;
+    use crate::plane::Plane;
+    use crate::sphere::Sphere;
+
+    fn axis() -> Frame {
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")
+    }
+
+    #[test]
+    fn the_bounds_of_a_search_are_the_ends_of_the_surface_in_the_range() {
+        let range = Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(3.0, 4.0));
+        let d = Domain {
+            range,
+            limits: [None, Some(DomainLimit::NoSection), Some(DomainLimit::Pole), None],
+        };
+        assert_eq!(
+            d.bounds(),
+            Box2::new(Vec2::new(f64::NEG_INFINITY, -2.0), Vec2::new(3.0, f64::INFINITY))
+        );
+        assert_eq!(Domain::unlimited(range).bounds(), Box2::unbounded());
+    }
+
+    #[test]
+    #[should_panic(expected = "the bounds of a search lie around a range that is not empty")]
+    fn an_empty_range_has_no_bounds() {
+        Domain::unlimited(Box2::empty()).bounds();
+    }
+
+    #[test]
+    fn the_window_of_a_search_reaches_two_spans_about_the_start() {
+        let plane = Surface::Plane(Plane::new(axis()));
+        assert_eq!(plane.search_window(Vec2::new(1.0, 2.0)), Box2::unbounded());
+        let sphere = Surface::Sphere(Sphere::new(axis(), 2.0));
+        let start = Vec2::new(0.5, 1.0);
+        let reach = Vec2::new(ANGLE_SPAN, ANGLE_SPAN) * SEARCH_WINDOW_SPANS;
+        assert_eq!(sphere.search_window(start), Box2::new(start - reach, start + reach));
+    }
+
+    #[test]
+    fn the_domain_about_a_window_has_the_ends_of_the_whole_domain_in_it() {
+        // The window of a search on a sphere about the equator holds no pole; about a pole it holds that pole, with
+        // the bound and the reason of the whole domain.
+        let sphere = Surface::Sphere(Sphere::new(axis(), 2.0));
+        let whole = sphere.domain(Box2::unbounded());
+        let equator = sphere.domain_around(sphere.search_window(Vec2::new(0.3, 0.0)));
+        assert_eq!((equator.bounds(), equator.limits), (Box2::unbounded(), [None; 4]));
+        for (start, side, bound) in [
+            (Vec2::new(-4.0, 1.5), SurfaceSide::VMax, FRAC_PI_2),
+            (Vec2::new(9.0, -FRAC_PI_2), SurfaceSide::VMin, -FRAC_PI_2),
+        ] {
+            let near = sphere.domain_around(sphere.search_window(start));
+            assert_eq!(near.limit(side), whole.limit(side), "from {start:?}");
+            let bounds = near.bounds();
+            assert_eq!(
+                [bounds.min.y, bounds.max.y].iter().filter(|&&v| v == bound).count(),
+                1,
+                "from {start:?}"
+            );
+        }
+        // A cone ends at its apex and is unbounded beyond its other end, which a window along the line sees as well.
+        let cone = Surface::Cone(Cone::new(axis(), 1.0, PI / 6.0));
+        let near = cone.domain_around(cone.search_window(Vec2::new(0.2, 3.0)));
+        assert_eq!(near.bounds(), cone.domain(Box2::unbounded()).bounds());
+    }
+
+    #[test]
+    fn the_domain_about_a_window_beyond_an_end_is_the_whole_domain() {
+        let sphere = Surface::Sphere(Sphere::new(axis(), 2.0));
+        let beyond = Box2::new(Vec2::new(0.0, 2.0), Vec2::new(1.0, 3.0));
+        assert!(sphere.domain(beyond).range.is_empty());
+        assert_eq!(sphere.domain_around(beyond), sphere.domain(Box2::unbounded()));
+        let inside = Box2::new(Vec2::new(0.0, 0.5), Vec2::new(1.0, 1.0));
+        assert_eq!(sphere.domain_around(inside), sphere.domain(inside));
+    }
+
+    #[test]
+    #[should_panic(expected = "the window of a domain holds a place")]
+    fn the_domain_about_an_empty_window_is_a_bug() {
+        Surface::Plane(Plane::new(axis())).domain_around(Box2::empty());
+    }
 
     #[test]
     fn the_axes_index_the_coordinates_of_u_and_v() {

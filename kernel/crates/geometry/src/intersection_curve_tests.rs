@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt, tan};
+use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt, tan};
 
 use crate::test_support::{
     check_curve_derivative_bound, check_curve_derivatives, check_pcurve_derivative_bound, motion, reflection,
@@ -585,7 +585,15 @@ fn the_critical_point_of_a_sphere_on_a_plane_is_where_they_touch() {
         uv_a: Vec2::new(0.2, 0.1),
         uv_b: Vec2::new(FRAC_PI_2 + 0.05, 0.03),
     };
-    let c = pair.critical_point(start).expect("an isolated touch");
+    let c = pair
+        .critical_point(start, [Box2::unbounded(); 2])
+        .expect("an isolated touch");
+    let windows = [Side::A, Side::B].map(|side| pair.surface(side).search_window(start.uv(side)));
+    assert_eq!(
+        pair.critical_point(start, windows),
+        Ok(c),
+        "the windows about the start bound Newton where the whole domains do"
+    );
     let gap = |p: &GuidePoint| {
         let (a, b) = (pair.surface(Side::A), pair.surface(Side::B));
         a.eval(p.uv_a.x, p.uv_a.y).dist(b.eval(p.uv_b.x, p.uv_b.y))

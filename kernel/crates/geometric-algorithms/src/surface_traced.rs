@@ -769,7 +769,10 @@ impl<'s> Search<'s> {
     /// # Cost
     /// One search for a critical point ([`SurfacePair::critical_point`]).
     fn suspicious(&self, start: GuidePoint) -> Option<Candidate> {
-        let c = self.pair.critical_point(start).ok()?;
+        let c = self
+            .pair
+            .critical_point(start, [self.region.uv_a, self.region.uv_b])
+            .ok()?;
         (self.gap(&c) <= self.tol).then(|| Candidate {
             point: c,
             ends: Vec::new(),
@@ -1207,7 +1210,9 @@ impl<'s> Search<'s> {
             uv_a: surface_distance::project(self.a, at, self.region.uv_a).0,
             uv_b: surface_distance::project(self.b, at, self.region.uv_b).0,
         };
-        self.pair.critical_point(start).unwrap_or(start)
+        self.pair
+            .critical_point(start, [self.region.uv_a, self.region.uv_b])
+            .unwrap_or(start)
     }
 
     /// The branch through `seed` within the region: its piece between the points where it leaves the region or ends,

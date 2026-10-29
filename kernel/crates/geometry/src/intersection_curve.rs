@@ -424,16 +424,26 @@ impl SurfacePair {
         self.implicit
     }
 
-    /// The range in which the surface of `side` is defined, unbounded where it does not end.
-    fn range(&self, side: Side) -> Box2 {
-        self.surface(side).domain(Box2::unbounded()).range
+    /// The bounds the surface of `side` puts on a Newton that starts at `uv` and converges near it: where the surface
+    /// ends within the window of the search ([`Surface::search_window`], [`Domain::bounds`]), unbounded elsewhere.
+    ///
+    /// The bounds of the whole domain differ from these only at an end beyond the window, which binds no Newton that
+    /// stays within it: a corrector or a foot that went that far from its start would find no correction of it, which
+    /// its caller rejects by the distance it moved.
+    fn bounds_near(&self, side: Side, uv: Vec2) -> Box2 {
+        let s = self.surface(side);
+        s.domain_around(s.search_window(uv)).bounds()
     }
 
     /// `uv` on the surface of `side`, with the parameter that does not determine the point taken from `guide` where
     /// `uv` lies at a pole (within the parameter resolution of a bound with the reason [`DomainLimit::Pole`]): there
     /// the corrector returns any value, the curve in the parameter plane needs the limit along the branch.
+    ///
+    /// The poles are looked for in the domain over the window of a search about `uv` ([`Surface::search_window`]),
+    /// which holds every bound within the parameter resolution of `uv` with its reason, as the whole domain does.
     fn off_pole(&self, side: Side, uv: Vec2, guide: Vec2) -> Vec2 {
-        let domain = self.surface(side).domain(Box2::unbounded());
+        let s = self.surface(side);
+        let domain = s.domain_around(s.search_window(uv));
         let r = domain.range;
         for s in SurfaceSide::ALL {
             if domain.limit(s) != Some(DomainLimit::Pole) {
@@ -453,8 +463,8 @@ impl SurfacePair {
     }
 
     /// (u, v) of the foot of `q` on the surface of `side` near `near`: in closed form on an analytic surface (unrolled
-    /// next to `near`), otherwise by Newton from `near` ([`Surface::foot`]), to [`CORRECTOR_TARGET`] along the
-    /// surface.
+    /// next to `near`), otherwise by Newton from `near` ([`Surface::foot`]) within the ends of the surface near it,
+    /// to [`CORRECTOR_TARGET`] along the surface.
     ///
     /// # Errors
     /// [`SolveError`] if Newton does not converge.
@@ -463,7 +473,7 @@ impl SurfacePair {
         if let Some(uv) = s.uv_of(q, near) {
             return Ok(uv);
         }
-        s.foot(q, near, self.range(side), CORRECTOR_TARGET)
+        s.foot(q, near, self.bounds_near(side, near), CORRECTOR_TARGET)
     }
 
     /// The corrector: pulls `near` onto both surfaces in the plane through `near` perpendicular to `tangent`, from
@@ -534,7 +544,10 @@ impl SurfacePair {
     /// point is that on a.
     fn full(&self, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
         let target = self.target(start);
-        let (ra, rb) = (self.range(Side::A), self.range(Side::B));
+        let (ra, rb) = (
+            self.bounds_near(Side::A, start.uv_a),
+            self.bounds_near(Side::B, start.uv_b),
+        );
         let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
         let x0: [f64; 4] = std::array::from_fn(|i| {
@@ -588,9 +601,9 @@ impl SurfacePair {
             .expect("the implicit side has a signed distance");
         let side = implicit.other();
         let s = self.surface(side);
-        let r = self.range(side);
-        let (lower, upper) = ([r.min.x, r.min.y], [r.max.x, r.max.y]);
         let uv = start.uv(side);
+        let r = self.bounds_near(side, uv);
+        let (lower, upper) = ([r.min.x, r.min.y], [r.max.x, r.max.y]);
         let x0 = [uv.x.clamp(lower[0], upper[0]), uv.y.clamp(lower[1], upper[1])];
         let x = Newton::solve(
             |x: &[f64; 2]| {
@@ -633,13 +646,32 @@ impl SurfacePair {
     /// they lie about its two-thirds power (10⁻⁶ mm) apart: below the linear resolution, which is what the decisions
     /// about singular points ask, but the place along them is that coarse.
     ///
+    /// Newton is bounded where the surfaces end within `within`, per side (a, b) the window of the parameters where the
+    /// point is looked for ([`Domain::bounds`], [`Surface::domain_around`]): the region of a search for singular
+    /// points, the window of a search about the last node at the end of a branch.
+    ///
+    /// Decision: the window is asked of the caller, not the whole domain taken from the surfaces. Where a search looks
+    /// for singular points in its region, the whole domain of a blend surface costs the fits of all its chunks beyond
+    /// the edge only to bound a Newton that starts and ends in the region. Rejected: giving the pair a region for all
+    /// its solves, which would end every branch at the bound of the region where tracing continues it beyond: the end
+    /// of a branch and the continuation of the curve beyond its edge are defined by the ranges of the surfaces.
+    ///
+    /// # Preconditions
+    /// `within` holds (u, v) of `start` on each side.
+    ///
     /// # Errors
     /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`].
     ///
     /// # Cost
-    /// Newton with four unknowns, both surfaces with their second derivatives per step, no allocation.
-    pub fn critical_point(&self, start: GuidePoint) -> Result<GuidePoint, SolveError> {
-        let (ra, rb) = (self.range(Side::A), self.range(Side::B));
+    /// Newton with four unknowns, both surfaces with their second derivatives per step, no allocation; the domains of
+    /// both surfaces over `within`.
+    pub fn critical_point(&self, start: GuidePoint, within: [Box2; 2]) -> Result<GuidePoint, SolveError> {
+        assert!(
+            within[0].contains(start.uv_a) && within[1].contains(start.uv_b),
+            "the start of a critical point lies in its windows, got {start:?} and {within:?}"
+        );
+        let [ra, rb] = [(Side::A, within[0]), (Side::B, within[1])]
+            .map(|(side, window)| self.surface(side).domain_around(window).bounds());
         let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
         let x0: [f64; 4] = std::array::from_fn(|i| {
@@ -782,15 +814,24 @@ impl SurfacePair {
         start
     }
 
-    /// The first bound of the range of a parametric surface that `start` lies beyond: (side, axis, bound, side of
-    /// the range). The implicit surface has no parameters of its own while tracing.
-    fn crossed_bound(&self, start: &GuidePoint) -> Option<(Side, ParameterAxis, f64, SurfaceSide)> {
+    /// The first bound of the range of a parametric surface that the prediction `start` of a step from `node` lies
+    /// beyond: (side, axis, bound, its reason). The implicit surface has no parameters of its own while tracing.
+    ///
+    /// Asked of the domain over the box of (u, v) of the node and of the prediction, where the step would cross a
+    /// bound, not of the whole domain. The node lies in the range, so a bound the prediction lies beyond lies in the
+    /// box, with the value and the reason it has in the whole domain (see [`Surface::domain_around`]); a bound beyond
+    /// the box is one the prediction does not reach. So the decision is that of the whole domain, without the fits of
+    /// a blend surface up to the extent of the model.
+    fn crossed_bound(&self, node: &GuideNode, start: &GuidePoint) -> Option<(Side, ParameterAxis, f64, DomainLimit)> {
         for side in [Side::A, Side::B] {
             if self.implicit == Some(side) {
                 continue;
             }
-            let r = self.range(side);
             let uv = start.uv(side);
+            let domain = self
+                .surface(side)
+                .domain_around(Box2::from_points([node.point().uv(side), uv]));
+            let r = domain.bounds();
             let sides = [
                 (uv.x < r.min.x, r.min.x, SurfaceSide::UMin),
                 (uv.x > r.max.x, r.max.x, SurfaceSide::UMax),
@@ -798,7 +839,10 @@ impl SurfacePair {
                 (uv.y > r.max.y, r.max.y, SurfaceSide::VMax),
             ];
             if let Some(&(_, bound, s)) = sides.iter().find(|x| x.0) {
-                return Some((side, s.axis(), bound, s));
+                let limit = domain
+                    .limit(s)
+                    .expect("a finite bound of the range of a surface has a reason");
+                return Some((side, s.axis(), bound, limit));
             }
         }
         None
@@ -812,18 +856,13 @@ impl SurfacePair {
         while h >= MARCH_MIN_STEP {
             let p = node.position + direction * h + node.curvature * (h * h / 2.0);
             let start = self.predict(node, p);
-            let next = match self.crossed_bound(&start) {
-                Some((side, axis, value, s)) => {
+            let next = match self.crossed_bound(node, &start) {
+                Some((side, axis, value, limit)) => {
                     let clamped = start.with_uv(side, start.uv(side).with_component(axis.index(), value));
                     let condition = Condition::Parameter { side, axis, value };
                     self.correct_with(clamped, condition).ok().and_then(|q| {
                         let along = (q.position - node.position).dot(direction);
                         let near = q.position.dist(node.position) <= h * (1.0 + MARCH_MAX_ANGLE);
-                        let limit = self
-                            .surface(side)
-                            .domain(Box2::unbounded())
-                            .limit(s)
-                            .expect("a finite bound of the range of a surface has a reason");
                         (along > 0.0 && near).then_some((q, Some((limit, side, axis))))
                     })
                 }
@@ -864,7 +903,8 @@ impl SurfacePair {
     /// of it within the width `h0` of the failed step and at least [`MARCH_MIN_STEP`] away, with the tangent and the
     /// curvature of `node`. Empty otherwise: `node` is the last.
     fn singular_end(&self, node: &GuideNode, sign: f64, h0: f64) -> Option<GuideNode> {
-        let c = self.critical_point(node.point()).ok()?;
+        let within = [Side::A, Side::B].map(|side| self.surface(side).search_window(node.point().uv(side)));
+        let c = self.critical_point(node.point(), within).ok()?;
         let d = c.position.dist(node.position);
         let ahead = (c.position - node.position).dot(node.tangent) * sign > 0.0;
         (ahead && d >= MARCH_MIN_STEP && d <= h0).then_some(GuideNode {

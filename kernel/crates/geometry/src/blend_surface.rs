@@ -597,13 +597,20 @@ impl BlendSurface {
         Some((value, jacobian, partial, ca))
     }
 
-    /// The bounds of the unknowns: the domains of both supports.
-    fn bounds(&self) -> ([f64; 4], [f64; 4]) {
-        let all = Box2::unbounded();
-        let (a, b) = (
-            self.support_surface(0).domain(all).range,
-            self.support_surface(1).domain(all).range,
-        );
+    /// The bounds of the unknowns for a Newton from x: where each support ends near its contact point
+    /// ([`Surface::search_window`], [`crate::Domain::bounds`]), unbounded elsewhere.
+    ///
+    /// A cross section is solved from a neighbouring one, so its contact points lie near the start, and an end of a
+    /// support beyond the window binds no such Newton. Decision: not the whole domains, which for a support that is
+    /// itself a blend surface (a round over an earlier round) cost the fits of all its chunks up to the extent of the
+    /// model.
+    fn bounds(&self, x: &[f64; 4]) -> ([f64; 4], [f64; 4]) {
+        let near = |side: usize| {
+            let s = self.support_surface(side);
+            s.domain_around(s.search_window(Vec2::new(x[2 * side], x[2 * side + 1])))
+                .bounds()
+        };
+        let (a, b) = (near(0), near(1));
         (
             [a.min.x, a.min.y, b.min.x, b.min.y],
             [a.max.x, a.max.y, b.max.x, b.max.y],
@@ -613,7 +620,7 @@ impl BlendSurface {
     /// The cross section at u solved from the start x0, with its derivatives.
     fn solve(&self, u: f64, x0: [f64; 4]) -> Result<Solution, SolveError> {
         let r = self.radius(u)?;
-        let (lower, upper) = self.bounds();
+        let (lower, upper) = self.bounds(&x0);
         let start = std::array::from_fn(|i| x0[i].clamp(lower[i], upper[i]));
         let x = Newton::solve(
             |x: &[f64; 4]| match self.system(u, x, r) {
@@ -669,7 +676,7 @@ impl BlendSurface {
         };
         let r = self.radius(self.t0)?;
         let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
-        let (lower, upper) = self.bounds();
+        let (lower, upper) = self.bounds(&x);
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
             let scale = 1.0 / (1u64 << k) as f64;
             let rk = (r.0 * scale, r.1 * scale);
@@ -1607,6 +1614,7 @@ mod tests {
     use crate::line::Line;
     use crate::plane::Plane;
     use crate::test_support::*;
+    use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     /// How close the procedural surface comes to the folded one: the accuracy of the fit, doubled for the error
     /// between the places of measurement.
@@ -2139,6 +2147,80 @@ mod tests {
             BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
         )
         .expect("a growing radius fits")
+    }
+
+    /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
+    fn box_round() -> BlendSurface {
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        BlendSurface::new(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge.clone(),
+            0.0,
+            10.0,
+            BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+        )
+        .expect("a cross section everywhere")
+    }
+
+    /// The result of `f` and how many fits it built, from the counter of the trace.
+    fn fits_of<T>(f: impl FnOnce() -> T) -> (T, u64) {
+        let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+        (result, record.expect("recorded").counters.get(Counter::Fits))
+    }
+
+    #[test]
+    fn a_search_near_the_edge_fits_only_the_chunks_its_window_reaches() {
+        let b = box_round();
+        let blend = Surface::Blend(Arc::new(b.clone()));
+        // Within [t0, t1] the window of a search reaches no chunk beyond the edge.
+        let (inside, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(5.0, 0.3))));
+        assert_eq!((fits, inside.limits), (0, [None; 4]));
+        // At t1 it reaches the first chunk ahead, where the blend goes on: the window has no end.
+        let (at_end, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(10.0, 0.3))));
+        assert_eq!((fits, at_end.limits), (1, [None; 4]));
+        // The whole domain fits every chunk up to the extent of the model in both directions, the one ahead built.
+        let (whole, fits) = fits_of(|| b.domain(Box2::unbounded()));
+        assert_eq!(fits, 2 * BLEND_MAX_CHUNKS as u64 - 1);
+        assert_eq!(whole.limit(SurfaceSide::UMax), Some(DomainLimit::ModelExtent));
+        assert_eq!(whole.limit(SurfaceSide::UMin), Some(DomainLimit::ModelExtent));
+    }
+
+    #[test]
+    fn tracing_across_the_end_of_the_edge_fits_the_chunks_the_curve_reaches() {
+        // The end plane x = 10 of the edge cuts the round in its cross section there, a circle of radius 2 about
+        // (10, 2, 8) all around v. Traced once around, the curve reaches the first chunk beyond the edge and no other.
+        let blend = Surface::Blend(Arc::new(box_round()));
+        let end = plane(Vec3::new(10.0, 0.0, 0.0), Vec3::X);
+        let (points, fits) = fits_of(|| {
+            let pair = SurfacePair::new(blend.clone(), end.clone(), Some(crate::intersection_curve::Side::B));
+            let p = blend.eval(10.0, 0.0);
+            let on_end = end.uv_of(p, Vec2::ZERO).expect("a plane");
+            let tangent = blend
+                .normal(10.0, 0.0)
+                .cross(end.normal(on_end.x, on_end.y))
+                .normalized()
+                .expect("the surfaces cross");
+            let seed = pair
+                .correct(p, tangent, Vec2::new(10.0, 0.0), on_end)
+                .expect("the corrector converges");
+            let curve = IntersectionCurve::new(pair, seed, true);
+            let period = curve.period().expect("the cross section closes");
+            (0..16)
+                .map(|k| curve.eval(period * f64::from(k) / 16.0))
+                .collect::<Vec<_>>()
+        });
+        for p in points {
+            assert!((p.x - 10.0).abs() < LINEAR_RESOLUTION, "on the end plane, {p:?}");
+            assert!(
+                (p.dist(Vec3::new(10.0, 2.0, 8.0)) - 2.0).abs() < FIT_MATCH,
+                "on the circle, {p:?}"
+            );
+        }
+        assert_eq!(fits, 1, "the chunk beyond the end of the edge only");
     }
 
     /// Whether the plane of the cross section at u is tilted against the plane perpendicular to the edge.
