@@ -4,8 +4,10 @@ its band between the contacts reaching 1 beyond both ends of the edge, against t
 perpendicular to the edge: the cross section of the round, a quarter circle from the front (z = 8) to the top (y = 2),
 in 1 transversal piece with 2 points on the rim of the band. The band reaches beyond the range of the fit, as every
 round reaches beyond its edge before the end face cuts it; the cross section at the end of the edge lies in the range
-of the fit, so the intersection fits no chunk: the sheet built the chunks under the band, and the searches near the
-curve ask for the domain near their start only, not up to the extent of the model (38 fits before).
+of the fit, so the intersection fits one chunk only: the sheet built the chunk under the band (1 beyond the edge, in
+the first chunk, which reaches a quarter of the edge), and the searches near the curve ask for the domain near their
+start only, half a span of the fit (5) beyond it, which reaches the second chunk, not up to the extent of the model
+(38 fits before).
 """
 
 [a]
@@ -44,8 +46,8 @@ pieces = 1
 points = 2
 
 [budget]
-fits = 0
-surface_evaluations = 2700
+fits = 1
+surface_evaluations = 2800
 subdivision_pairs = 1
-newton_solves = 400
+newton_solves = 420
 time_ms = 10.0

@@ -18,9 +18,10 @@
 //!
 //! **Fit.** Evaluation runs on a fit of the curves M, X, Y over u, cubic, on a common knot vector, with the parameters
 //! of the contact points on both supports as start values of later exact sections. The fit is built in chunks: the
-//! first over [t0, t1] (one period for a closed edge), then outwards in both directions chunks of doubling length, each
-//! joined C2 to the one before it ([`Nurbs::fit_joined`]), so that every chunk depends only on the definition and its
-//! predecessor: the same place has the same bits however far somebody evaluated before. In v the circle is exact.
+//! first over [t0, t1] (one period for a closed edge), then outwards in both directions chunks of doubling length, the
+//! first a fraction of [t0, t1] ([`BLEND_FIRST_CHUNK_DIVISOR`]), each joined C2 to the one before it
+//! ([`Nurbs::fit_joined`]), so that every chunk depends only on the definition and its predecessor: the same place has
+//! the same bits however far somebody evaluated before. In v the circle is exact.
 //!
 //! Deviation: the cross sections `Chamfer` and `Conic`, the support by a curve (a cliff edge) and the closed form at a
 //! runout (where the supports become tangent and the system is singular) join with the operations that need them.
@@ -58,13 +59,35 @@ use crate::periodic::{ANGLE_SPAN, angle_spans};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
-/// The most chunks of the fit of a blend surface beyond [t0, t1] in each direction. Chunk k reaches (2ᵏ − 1) times
-/// the length of [t0, t1] beyond it, so 20 chunks reach about a million times the edge: an edge of 1 µm, the smallest
-/// a body can have ([`pm_numerics::MIN_FEATURE_FACTOR`] times the linear resolution), reaches 1 m, two thousand times
-/// the radius of the largest blend in the model space; an operation needs a blend a few widths of its strip beyond its
-/// edge. Beyond the last chunk the range ends with [`DomainLimit::ModelExtent`]. Depends on the ratio of the model
-/// space to the smallest feature.
-pub const BLEND_MAX_CHUNKS: usize = 20;
+/// The divisor of the length L of [t0, t1] for the first chunk of the fit of a blend surface beyond each end: chunk
+/// k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end.
+///
+/// An operation asks a blend beyond the end of its edge for a few widths of its strip (the reach of its sheet and of
+/// its contact curves). Over the part tests, of 621 ends asked beyond, 35 % asked at most L / 16 (the arc of a lens
+/// rounded with radius 1: 0.03 L) and half at most 0.26 L (the bar rounded with radius 9: 0.09 L and 0.26 L); the far
+/// questions, up to 250 L, come from edges shorter than the width of their strip. A first chunk of L fitted a whole
+/// edge length for a question of 3 % of it: on the lens 92 spans and 1,457 exact cross sections per end, because the
+/// extension runs into a region of strongly turning cross sections half an edge length away. A quarter keeps such a
+/// region out of the usual question. The doubling keeps the number of chunks logarithmic in the reach,
+/// log₂(4 · d / L + 1) for a question d beyond the end, and the fitted length below twice the question plus L / 4.
+///
+/// Decision: 4, measured over the 40 part tests that fit chunks. Rejected: 1, the cost above. Rejected: 16, which
+/// holds even the questions of 3 % in one chunk but costs more where an extension is used up to its end: every chunk
+/// refines on its own grid of halvings from its own start and fixes its first three control points by the C2 join,
+/// so a short chunk ends with finer spans than the same stretch of a longer one (the contact curves of the lens rounded
+/// with radius 10, which run to the end of the cross sections, 145 spans instead of 128, the round 15 % slower); 8 and
+/// 32 lie between. Depends on the width of the strip relative to the length of the edge.
+pub const BLEND_FIRST_CHUNK_DIVISOR: f64 = 4.0;
+
+/// The most chunks of the fit of a blend surface beyond [t0, t1] in each direction: 20 doublings beyond the first
+/// chunk, which is L / [`BLEND_FIRST_CHUNK_DIVISOR`] long (two chunks to reach L). Chunk k reaches (2ᵏ − 1) · L / 4
+/// beyond the edge, so 22 chunks reach (2²² − 1) / 4 ≈ 2²⁰, about a million times L. That covers the diagonal of the
+/// model space (2√3 · [`pm_numerics::MODEL_EXTENT`] ≈ 1.7 · 10⁶ mm) only from an edge whose range is about 1.7 mm long
+/// at unit speed; the shortest edge a body can have ([`pm_numerics::MIN_FEATURE_FACTOR`] times the linear resolution,
+/// 10⁻⁴ mm) reaches 100 mm, a hundred widths of a strip of 1 mm on it. An operation needs a blend a few widths of its
+/// strip beyond its edge. Beyond the last chunk the range ends with [`DomainLimit::ModelExtent`]. Depends on the ratio
+/// of the model space to the smallest feature and on [`BLEND_FIRST_CHUNK_DIVISOR`].
+pub const BLEND_MAX_CHUNKS: usize = 22;
 
 /// How often the step from a known cross section to the one wanted is halved at most when Newton does not converge
 /// from the predictor. After 10 halvings the step is a thousandth of the way: so close that the predictor of first
@@ -912,11 +935,12 @@ impl BlendSurface {
         (good.0 != from).then_some(good)
     }
 
-    /// The range of chunk k ≥ 1 ahead of t1 (`ahead`) or behind t0, its inner end first: the chunks double in length,
-    /// chunk k reaching (2ᵏ − 1)·L beyond the core of length L.
+    /// The range of chunk k ≥ 1 ahead of t1 (`ahead`) or behind t0, its inner end first: the chunks double in length
+    /// from L / D, chunk k reaching (2ᵏ − 1)·L / D beyond the core of length L, with D [`BLEND_FIRST_CHUNK_DIVISOR`].
+    /// The ends depend only on the definition, never on how far somebody asked.
     fn chunk_range(&self, ahead: bool, k: usize) -> (f64, f64) {
         let length = self.t1 - self.t0;
-        let reach = |j: usize| ((1u64 << j) - 1) as f64 * length;
+        let reach = |j: usize| ((1u64 << j) - 1) as f64 * length / BLEND_FIRST_CHUNK_DIVISOR;
         if ahead {
             (self.t1 + reach(k - 1), self.t1 + reach(k))
         } else {
@@ -2270,12 +2294,13 @@ mod tests {
         // Within [t0, t1] the window of a search reaches no chunk beyond the edge.
         let (inside, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(5.0, 0.3))));
         assert_eq!((fits, inside.limits), (0, [None; 4]));
-        // At t1 it reaches the first chunk ahead, where the blend goes on: the window has no end.
+        // At t1 it reaches half the span of the core, 5, ahead: the chunks 1 and 2, which reach 3/4 of the range of
+        // 10 beyond it, where the blend goes on: the window has no end.
         let (at_end, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(10.0, 0.3))));
-        assert_eq!((fits, at_end.limits), (1, [None; 4]));
-        // The whole domain fits every chunk up to the extent of the model in both directions, the one ahead built.
+        assert_eq!((fits, at_end.limits), (2, [None; 4]));
+        // The whole domain fits every chunk up to the extent of the model in both directions, the two ahead built.
         let (whole, fits) = fits_of(|| b.domain(Box2::unbounded()));
-        assert_eq!(fits, 2 * BLEND_MAX_CHUNKS as u64 - 1);
+        assert_eq!(fits, 2 * BLEND_MAX_CHUNKS as u64 - 2);
         assert_eq!(whole.limit(SurfaceSide::UMax), Some(DomainLimit::ModelExtent));
         assert_eq!(whole.limit(SurfaceSide::UMin), Some(DomainLimit::ModelExtent));
     }
@@ -2283,7 +2308,8 @@ mod tests {
     #[test]
     fn tracing_across_the_end_of_the_edge_fits_the_chunks_the_curve_reaches() {
         // The end plane x = 10 of the edge cuts the round in its cross section there, a circle of radius 2 about
-        // (10, 2, 8) all around v. Traced once around, the curve reaches the first chunk beyond the edge and no other.
+        // (10, 2, 8) all around v. Traced once around, the curve reaches the chunks within the windows of its searches,
+        // half the span of the core beyond the edge: the first two, which reach 3/4 of the range, and no other.
         let blend = Surface::Blend(Arc::new(box_round()));
         let end = plane(Vec3::new(10.0, 0.0, 0.0), Vec3::X);
         let (points, fits) = fits_of(|| {
@@ -2311,7 +2337,7 @@ mod tests {
                 "on the circle, {p:?}"
             );
         }
-        assert_eq!(fits, 1, "the chunk beyond the end of the edge only");
+        assert_eq!(fits, 2, "the chunks within half a span beyond the end of the edge only");
     }
 
     /// Whether the plane of the cross section at u is tilted against the plane perpendicular to the edge.
@@ -2458,6 +2484,133 @@ mod tests {
             d.range
         );
         assert_eq!(d.limit(SurfaceSide::UMax), None);
+    }
+
+    /// Places in u from t0 − 12 to t1 + 22 of a blend over [0, 10]: in the core and in the chunks beyond each end, on
+    /// both sides of the inner boundaries of the chunks 1 to 5, which lie 0, 2.5, 7.5, 17.5 and 37.5 beyond it.
+    fn places_beyond(b: &BlendSurface) -> Vec<f64> {
+        let mut us = vec![-12.0, -0.3, 0.0, 5.0, 10.0, 10.3, 17.0, 22.0];
+        for k in 1..=5 {
+            for ahead in [false, true] {
+                let (inner, _) = b.chunk_range(ahead, k);
+                us.extend([inner - 0.01, inner, inner + 0.01]);
+            }
+        }
+        us
+    }
+
+    #[test]
+    fn the_chunks_have_the_same_bits_whichever_place_is_asked_first() {
+        let (a, b) = (box_round(), box_round());
+        let us = places_beyond(&a);
+        // Asked from near to far, and from far to near after the whole domain: the same points and derivatives.
+        let near_first: Vec<_> = us.iter().map(|&u| a.derivatives(u, 0.3, 2)).collect();
+        b.domain(Box2::new(Vec2::new(-1e3, -1.0), Vec2::new(1e3, 1.0)));
+        let far_first: Vec<_> = us.iter().rev().map(|&u| b.derivatives(u, 0.3, 2)).collect();
+        for (i, d) in near_first.iter().enumerate() {
+            let other = &far_first[us.len() - 1 - i];
+            for (p, q) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
+                assert_eq!(d.at(p, q), other.at(p, q), "at u = {}, derivative ({p}, {q})", us[i]);
+            }
+        }
+    }
+
+    /// How far the value and the first two derivatives of two chunks may differ at their common boundary: the join
+    /// fixes the first three control points of the outer chunk from them in closed form, which rounds a few ulps of
+    /// the largest coordinate, divided by the square of the first knot interval for the second derivative.
+    const JOIN_ROUNDING: f64 = 1e-9;
+
+    #[test]
+    fn the_fit_is_c2_at_every_boundary_of_its_chunks() {
+        // The growing radius tilts the cross sections, so that all three curves M, X, Y bend; behind t0 the chunks
+        // run up to where the radius ends.
+        let b = growing();
+        b.domain(Box2::new(Vec2::new(-1e3, -1.0), Vec2::new(1e3, 1.0)));
+        for ahead in [false, true] {
+            let mut inner = b.core_fit();
+            for k in 1..=BLEND_MAX_CHUNKS {
+                let Some(outer) = b.fit_chunk(ahead, k) else {
+                    break;
+                };
+                let at = if ahead { inner.hi } else { inner.lo };
+                assert_eq!(
+                    at,
+                    if ahead { outer.lo } else { outer.hi },
+                    "chunk {k} joins the one before"
+                );
+                let (d0, d1) = (inner.spline.derivatives_at(at, 2), outer.spline.derivatives_at(at, 2));
+                for i in 0..=2 {
+                    let (p, q) = (d0[i], d1[i]);
+                    let scale = 1.0 + p.dot(p).max(q.dot(q));
+                    assert!(
+                        (p - q).dot(p - q) <= JOIN_ROUNDING * JOIN_ROUNDING * scale,
+                        "derivative {i} at the boundary {at} of chunk {k} ahead {ahead}: {p:?} against {q:?}"
+                    );
+                }
+                inner = outer;
+            }
+        }
+    }
+
+    #[test]
+    fn the_extension_is_the_exact_surface_within_the_fit() {
+        // The fit beyond the edge against the exact cross sections there, in every chunk up to t1 + 22 and down to
+        // where the radius of the growing blend ends at u = −5.
+        for b in [box_round(), growing()] {
+            let (lo, _) = b.reach(false, -12.0);
+            for u in places_beyond(&b).into_iter().filter(|&u| u > lo) {
+                for v in [-1.0, 0.0, 0.7] {
+                    let exact = b.exact(u, v).expect("a cross section within the domain");
+                    assert!(
+                        b.eval(u, v).dist(exact) <= FIT_MATCH,
+                        "at ({u}, {v}): {:?} against {exact:?}",
+                        b.eval(u, v)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_extension_ends_where_the_edge_ends() {
+        // The round of radius 1/2 between the plane y = 0 and a sphere of radius 3 along the meridian in which they
+        // cut, an intersection curve that ends at the poles of the sphere, a quarter circle from the equator. The
+        // blend over [0, 1] reaches ahead to the end of the edge at the pole, 3π/2 − 1 beyond t1, in its fourth chunk,
+        // which reaches (2⁴ − 1) / 4 beyond.
+        let plane = plane(Vec3::ZERO, Vec3::Y);
+        let sphere = Surface::Sphere(crate::sphere::Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            3.0,
+        ));
+        let pair = SurfacePair::new(plane.clone(), sphere.clone(), Some(crate::intersection_curve::Side::A));
+        let p = Vec3::new(3.0, 0.0, 0.0);
+        let uv_plane = plane.uv_of(p, Vec2::ZERO).expect("a plane");
+        let uv_sphere = sphere.uv_of(p, Vec2::ZERO).expect("a sphere");
+        let tangent = plane
+            .normal(uv_plane.x, uv_plane.y)
+            .cross(sphere.normal(uv_sphere.x, uv_sphere.y))
+            .normalized()
+            .expect("the surfaces cross");
+        let seed = pair
+            .correct(p, tangent, uv_plane, uv_sphere)
+            .expect("the corrector converges");
+        let edge = Curve::Intersection(Arc::new(IntersectionCurve::new(pair, seed, false)));
+        let ends = edge.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(ends.end, Some(DomainLimit::Pole));
+        let b = BlendSurface::new(
+            BlendSupport::Surface(sphere.clone(), NormalSide::Positive),
+            BlendSupport::Surface(plane.clone(), NormalSide::Positive),
+            circular(Law::Constant(0.5)),
+            edge.clone(),
+            0.0,
+            1.0,
+            BlendStart::Edge(seeds(&sphere, &plane, &edge, 0.0)),
+        )
+        .expect("a cross section everywhere");
+        let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
+        assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Pole));
+        assert_eq!(d.range.max.x, ends.t1);
+        assert!(b.chunk_range(true, 4).0 < ends.t1 && ends.t1 < b.chunk_range(true, 4).1);
     }
 
     #[test]
