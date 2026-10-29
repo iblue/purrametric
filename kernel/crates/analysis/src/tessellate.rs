@@ -349,6 +349,27 @@ impl Chain {
         bounds_from_below(d, self.winding)
     }
 
+    /// Where `surface` ends across the strip of this winding chain, in the direction `o` across its seam, below the
+    /// chain if `below`, else above it: the side of a band that no chain closes. ±∞ where the surface goes on.
+    ///
+    /// Asked of the domain over the window from the box of the chain open on that side only, in which the surface
+    /// ends where its whole domain does (the domain is canonical): along the seam the window spans the chain, which
+    /// the band spans as well, and the side away from the band stays closed. A blend surface whose seam runs around
+    /// its cross section thus fits the chunks of its extension on the side of the band only.
+    ///
+    /// # Preconditions
+    /// The chain has points on `surface`.
+    fn surface_end_across(&self, surface: &Surface, o: usize, below: bool) -> f64 {
+        let chain = Box2::from_points(self.points.iter().map(|q| q.uv));
+        let window = if below {
+            Box2::new(chain.min.with_component(o, f64::NEG_INFINITY), chain.max)
+        } else {
+            Box2::new(chain.min, chain.max.with_component(o, f64::INFINITY))
+        };
+        let range = surface.domain_around(window).range;
+        if below { range.min } else { range.max }.component(o)
+    }
+
     /// Moves every point by `by`.
     fn shift(&mut self, by: Vec2) {
         for q in &mut self.points {
@@ -1242,6 +1263,13 @@ type Places = Vec<Vec<(usize, usize)>>;
 /// The polygons of the face, per chain and chain index the polygon and the position of the point, and the sides that
 /// are copies of each other. `outer` is the index of the loop the face lies inside ([`OrientedFaceRef::outer_loop`]);
 /// without one the face reaches over the domain around its holes.
+///
+/// Decision: the domain of the surface is asked only where a polygon reaches an end of it: across the seam of a strip
+/// on the side of a band that no chain closes ([`Chain::surface_end_across`], open on that side only), and for a face
+/// without an outer loop (the whole domain). Every other face lies inside its loops and needs no end of the surface.
+/// Rejected: the whole domain for every face, which cost the round of an edge the fits of all chunks of its extension
+/// up to the extent of the model in both directions (on a round of radius 1 along an edge of 171 mm five chunks to
+/// u = ±1344 mm), though its face lies inside its loop over the edge.
 fn polygons(
     face: FaceRef<'_>,
     chains: &[Chain],
@@ -1268,10 +1296,8 @@ fn polygons(
         });
     }
     let surface = face.surface();
-    let domain = surface.domain(pm_numerics::Box2::unbounded()).range;
     if let Some((d, _, p)) = seam {
         let o = 1 - d;
-        let (lo, hi) = (domain.min.component(o), domain.max.component(o));
         let mut strips: Vec<usize> = (0..chains.len()).filter(|&k| chains[k].winding != 0).collect();
         strips.sort_by(|&x, &y| {
             chains[x].points[0]
@@ -1306,6 +1332,8 @@ fn polygons(
                     chains[k].points.iter().map(|q| q.uv).collect()
                 }
                 None => {
+                    let k = upper.expect("a band has a chain on at least one side");
+                    let lo = chains[k].surface_end_across(surface, o, true);
                     if !lo.is_finite() {
                         invalid_face(face, "it is unbounded below in its strip".to_string());
                     }
@@ -1341,6 +1369,8 @@ fn polygons(
                     }
                 }
                 None => {
+                    let k = lower.expect("a band has a chain on at least one side");
+                    let hi = chains[k].surface_end_across(surface, o, false);
                     if !hi.is_finite() {
                         invalid_face(face, "it is unbounded above in its strip".to_string());
                     }
@@ -1361,6 +1391,9 @@ fn polygons(
             });
         }
     } else if outer.is_none() {
+        // The face reaches over the whole surface around its holes: its rectangle is the whole domain in each
+        // direction that is not periodic, which no window smaller than the plane gives.
+        let domain = surface.domain(Box2::unbounded()).range;
         let (pu, pv) = surface.periods();
         let range = |lo: f64, hi: f64, p: Option<f64>, hole_lo: f64, hole_hi: f64| match p {
             Some(p) if hole_lo <= hole_hi => {
@@ -1935,6 +1968,49 @@ mod tests {
         assert!(
             same_parameter(line, 0.0) || same_parameter(line, TAU) || line == 4.0,
             "{a}"
+        );
+    }
+
+    /// A chain winding once along the direction `d` at the coordinate `at` across it.
+    fn winding_chain(d: usize, at: f64) -> Chain {
+        let point = |s: f64| ChainPoint {
+            uv: Vec2::ZERO.with_component(d, s).with_component(1 - d, at),
+            pole_side: false,
+        };
+        Chain {
+            points: vec![point(0.0), point(TAU / 2.0), point(TAU)],
+            places: Vec::new(),
+            winding: 1,
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_surface_across_a_strip_is_that_of_its_whole_domain() {
+        let frame = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(frame, 2.0));
+        let plane = Surface::Plane(pm_geometry::Plane::new(frame));
+        for surface in [sphere, plane] {
+            let whole = surface.domain(Box2::unbounded()).range;
+            let chain = winding_chain(0, 0.3);
+            assert_eq!(chain.surface_end_across(&surface, 1, true), whole.min.y);
+            assert_eq!(chain.surface_end_across(&surface, 1, false), whole.max.y);
+        }
+    }
+
+    #[test]
+    fn a_band_open_on_one_side_fits_the_chunks_of_a_blend_on_that_side_only() {
+        // A strip around the cross section of the round of a box edge over [0, 10]: the end below the chain at
+        // u = 5 is that of the whole domain, built from the chunks before the edge, and the end above from those after
+        // it; each a part of the chunks of the whole domain, which reach the extent of the model on both sides.
+        use crate::tests::{box_round, fits_of};
+        let (whole, all) = fits_of(|| box_round().domain(Box2::unbounded()).range);
+        let chain = winding_chain(1, 5.0);
+        let (below, before) = fits_of(|| chain.surface_end_across(&box_round(), 0, true));
+        let (above, after) = fits_of(|| chain.surface_end_across(&box_round(), 0, false));
+        assert_eq!((below, above), (whole.min.x, whole.max.x));
+        assert!(
+            0 < before && before < all && 0 < after && after < all,
+            "{before} before the edge and {after} after it of {all}"
         );
     }
 }

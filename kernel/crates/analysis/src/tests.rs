@@ -1,17 +1,21 @@
-//! Tests of the tessellation on planes, cylinders, spheres and tori built by hand, of the incremental update, the boxes,
-//! the polylines and the full check.
+//! Tests of the tessellation on planes, cylinders, spheres, tori and the round of an edge built by hand, of the
+//! incremental update, the boxes, the polylines and the full check.
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval, Torus,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Frame, Law, Line, Line2,
+    NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
-use pm_trace::{DrawnShape, RenderedValue, TopologyKind, TraceShape, TraceValue};
+use pm_trace::{
+    Counter, DrawnShape, RenderedValue, TopologyKind, Trace, TraceLevel, TraceShape, TraceValue, monotonic_clock,
+};
 
 use crate::prelude::*;
 use crate::{DeepCheckError, FaceMesh, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld};
@@ -1774,4 +1778,82 @@ fn a_sphere_is_not_crowded_at_its_poles() {
     let share = cap / (2.0 * TAU * radius * radius);
     let total = mesh.points.len() as f64;
     assert!(count <= 1.5 * share * total, "{count} of {total} points near the pole");
+}
+
+/// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10): a blend surface whose fit
+/// extends beyond the edge in chunks up to the extent of the model.
+pub(crate) fn box_round() -> Surface {
+    let top = Surface::Plane(Plane::new(frame(10.0)));
+    let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));
+    let corner = Vec3::new(0.0, 0.0, 10.0);
+    let seeds = [&front, &top].map(|s| s.uv_of(corner, Vec2::ZERO).expect("a plane"));
+    Surface::Blend(Arc::new(
+        BlendSurface::new(
+            BlendSupport::Surface(front, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
+            Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+            Curve::Line(Line::new(corner, Vec3::X)),
+            0.0,
+            10.0,
+            BlendStart::Edge(seeds),
+        )
+        .expect("a cross section everywhere"),
+    ))
+}
+
+/// The result of `f` and how many fits of blend surfaces it built, from the counter of the trace.
+pub(crate) fn fits_of<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+    (result, record.expect("recorded").counters.get(Counter::Fits))
+}
+
+#[test]
+fn a_face_inside_its_loop_meshes_without_the_ends_of_its_surface() {
+    // The face [2, 8] × [−0.5, 0.5] on the round of a box edge over [0, 10] lies inside its loop and has no seam: its
+    // mesh needs no end of the surface, so the chunks of the fit beyond the edge, which end only at the extent of the
+    // model, are not built.
+    let round = box_round();
+    let line = |axis: ParameterAxis| {
+        let round = round.clone();
+        move |at: f64| round.parameter_line(axis, at).expect("a parameter line")
+    };
+    let (u0, u1, v0, v1) = (2.0, 8.0, -0.5, 0.5);
+    let mut world = World::new();
+    let shell = sheet(&mut world, 4);
+    let corner = |w: &mut World, u: f64, v: f64| w.add_vertex(round.eval(u, v), None, None);
+    let (a, b, c, d) = (
+        corner(&mut world, u0, v0),
+        corner(&mut world, u1, v0),
+        corner(&mut world, u1, v1),
+        corner(&mut world, u0, v1),
+    );
+    let (at_v, at_u) = (line(ParameterAxis::U), line(ParameterAxis::V));
+    let bottom = world.add_edge(at_v(v0), u0, u1, Some(a), Some(b), None, None);
+    let right = world.add_edge(at_u(u1), v0, v1, Some(b), Some(c), None, None);
+    let top = world.add_edge(at_v(v1), u0, u1, Some(d), Some(c), None, None);
+    let left = world.add_edge(at_u(u0), v0, v1, Some(a), Some(d), None, None);
+    let along_u = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let along_v = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let lanes = vec![
+        lane(bottom, Direction::Along, along_u(v0)),
+        lane(right, Direction::Along, along_v(u1)),
+        lane(top, Direction::Against, along_u(v1)),
+        lane(left, Direction::Against, along_v(u0)),
+    ];
+    let face = world.add_face(shell, round, Facing::Outward, name(13), None, vec![LoopSpec { lanes }]);
+    name_all(&mut world);
+    // The layout of the face, which the tessellation asks for its outer loop, may build the chunk next to the face; it
+    // is cached on the surface. Asking the whole domain built all 40 chunks up to the extent of the model.
+    let (outer, _) = fits_of(|| world.face(face).outer_loop());
+    assert_eq!(outer, Some(0));
+    let (tessellation, fits) = fits_of(|| Tessellation::new(&world, quality()));
+    let mesh = tessellation.face(face).expect("a mesh");
+    assert!(mesh.complete);
+    check_orientation(mesh);
+    assert_eq!(fits, 0, "no chunk beyond the edge");
 }
