@@ -374,6 +374,17 @@ pub(crate) struct Separation {
     pub(crate) curvature: f64,
 }
 
+impl Separation {
+    /// The derivative of the distance d itself: D′ / d, since D = ½·d²; 0 where the curves meet, where d has none.
+    pub(crate) fn distance_slope(&self) -> f64 {
+        if self.distance > 0.0 {
+            self.slope / self.distance
+        } else {
+            0.0
+        }
+    }
+}
+
 pub(crate) fn separation(a: &Curve, b: &Onto<'_>, t: f64) -> Separation {
     let (s0, s1) = (b.t0, b.t1);
     let da = a.derivatives(t, 2);
@@ -686,6 +697,19 @@ mod tests {
                     assert!(e.eval(t).dist(e.eval(tg)) < 1e-6);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_slope_of_the_distance_is_its_derivative_and_zero_where_the_curves_meet() {
+        // The line (0, t − 1, 0) against the x axis: d(t) = |t − 1|, with the slope ±1 off the axis.
+        let a = Curve::Line(Line::new(Vec3::new(0.0, -1.0, 0.0), Vec3::Y));
+        let axis = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let onto = Onto::new(&axis, -5.0, 5.0);
+        for (t, distance, slope) in [(3.0, 2.0, 1.0), (-0.5, 1.5, -1.0), (1.0, 0.0, 0.0)] {
+            let s = separation(&a, &onto, t);
+            assert!((s.distance - distance).abs() < 1e-15, "{s:?}");
+            assert_eq!(s.distance_slope(), slope, "{s:?}");
         }
     }
 

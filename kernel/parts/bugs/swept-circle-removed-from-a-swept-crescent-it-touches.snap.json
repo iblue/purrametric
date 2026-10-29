@@ -79,7 +79,7 @@
       "counters": {
         "CandidatePairs": 34,
         "Classifications": 46,
-        "CurveEvaluations": 105670,
+        "CurveEvaluations": 105425,
         "CurveSurfaceIntersections": 51,
         "FaceIntersections": 8,
         "Fits": 25,
@@ -88,11 +88,11 @@
         "NewtonSolves": 4763,
         "NewtonSteps": 5805,
         "NotConverged": 185,
-        "Projections": 8329,
+        "Projections": 8244,
         "QuadratureIntervals": 852,
         "RootSteps": 3119,
         "SubdivisionPairs": 1654,
-        "SurfaceEvaluations": 77974,
+        "SurfaceEvaluations": 77814,
         "SurfaceIntersections": 8
       }
     }

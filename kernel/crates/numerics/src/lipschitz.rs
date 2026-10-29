@@ -8,6 +8,9 @@
 //! Unlike sampling, the isolation proves where no zero lies and refines only where one may lie; it finds a double zero
 //! (a touch, no change of sign) as an interval it cannot exclude, where sampling sees two values of the same sign and
 //! misses it.
+//!
+//! The same rule on one side covers where f may be at most zero ([`Lipschitz::cover`]): a cell holds no point with
+//! f ≤ 0 if f(p) > L · h, and every point of it has f < 0 if f(p) < −L · h.
 
 use crate::accuracy::parameter_resolution_at;
 use crate::roots::Roots;
@@ -204,6 +207,73 @@ impl Lipschitz {
             r.close(&mut found);
         }
         Ok(found)
+    }
+
+    /// The intervals of [a, b] where f may be at most zero, ascending and disjoint, each a union of parts of a halving
+    /// of [a, b]: a part [c, d] falls away where f at its middle exceeds L · (d − c) / 2 (f > 0 throughout, the rule of
+    /// [`Lipschitz::excludes`] on one side); a part that does not fall away is kept whole where f at its middle lies
+    /// below −L · (d − c) / 2 (f < 0 throughout) or where it is not wider than `width`, and halved otherwise. Kept parts
+    /// that share an end are joined. Every point of [a, b] with f ≤ 0 lies in an interval of the cover; a point outside
+    /// every interval has f > 0. Deterministic: the parts are visited in a fixed order.
+    ///
+    /// Decision: one side, and no refinement of the zeros, for a caller that searches the stretches where f ≤ 0 by
+    /// other means and wants only the proof of where f > 0 (e.g. where a curve may come within a tolerance of another,
+    /// f the distance minus the tolerance, the curve then scanned at its start values in the intervals). Where f stays
+    /// slightly below zero over a stretch (two curves within the tolerance of each other, f ≈ −tolerance), the
+    /// isolation of the zeros halves every part until its reach falls below |f| / L, a number of parts that grows with
+    /// the length of the stretch over the tolerance; the cover keeps such a part as soon as it is not wider than
+    /// `width`. And a stretch where f dips below zero and rises again within one leaf beside a zero is an interval of
+    /// the cover, where the isolation reports the zero only and leaves the dip unreported. Rejected: the places of
+    /// [`Lipschitz::isolate`] with the sign of f between them, which loses such a dip (a second crossing of two curves
+    /// close beside the first) unless the leaves are as fine as the dip, and then refines every stretch below zero.
+    ///
+    /// # Preconditions
+    /// a < b, both finite; f is finite on [a, b]; `constant` L ≥ 0 is a Lipschitz constant of f on [a, b] (not
+    /// checked: a violation is a bug of the caller, and points with f ≤ 0 may be lost); `width` is wider than the
+    /// parameter resolution at a and b, so that every middle lies strictly inside its part.
+    ///
+    /// # Cost
+    /// One evaluation per part visited, at its middle; none at a and b. A part at depth j is visited only if its
+    /// parent was not excluded, so a function far above zero costs one evaluation, and k places where f comes near or
+    /// below zero cost O(k · log₂((b − a) / `width`)) evaluations, with a factor that grows with the overestimate of
+    /// L. One allocation each for the stack and the result.
+    pub fn cover(mut f: impl FnMut(f64) -> f64, a: f64, b: f64, constant: f64, width: f64) -> Vec<(f64, f64)> {
+        assert!(
+            a < b && a.is_finite() && b.is_finite(),
+            "a cover is sought in a finite interval a < b, got [{a}, {b}]"
+        );
+        assert!(constant >= 0.0, "a Lipschitz constant is not negative, got {constant}");
+        assert!(
+            width > parameter_resolution_at(a.abs().max(b.abs())),
+            "the width of the leaves of a cover lies above the parameter resolution, got {width} on [{a}, {b}]"
+        );
+        let mut covered: Vec<(f64, f64)> = Vec::new();
+        // The parts still to judge, the leftmost on top, so that the kept parts come in ascending order.
+        let mut stack = vec![(a, b)];
+        while let Some((lo, hi)) = stack.pop() {
+            let half = (hi - lo) / 2.0;
+            let middle = lo + half;
+            let value = f(middle);
+            assert!(
+                value.is_finite(),
+                "the function of a cover is finite, got f({middle}) = {value} in [{lo}, {hi}]"
+            );
+            // Excluded, f keeps the sign of its value over the whole part: above zero it falls away, below it is kept.
+            let excluded = Lipschitz::excludes(value, constant, half);
+            if excluded && value > 0.0 {
+                continue;
+            }
+            if !excluded && hi - lo > width {
+                stack.push((middle, hi));
+                stack.push((lo, middle));
+                continue;
+            }
+            match covered.last_mut() {
+                Some(last) if last.1 == lo => last.1 = hi,
+                _ => covered.push((lo, hi)),
+            }
+        }
+        covered
     }
 }
 
@@ -468,6 +538,80 @@ mod tests {
         let found = Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-6, 0.0).expect("converges");
         assert!(found.is_empty());
         assert_eq!(count.get(), 3, "the ends and the middle");
+    }
+
+    /// True if `t` lies in an interval of `cover`.
+    fn covered(cover: &[(f64, f64)], t: f64) -> bool {
+        cover.iter().any(|&(lo, hi)| lo <= t && t <= hi)
+    }
+
+    #[test]
+    fn a_cover_holds_every_point_at_most_zero_and_leaves_out_only_points_above() {
+        // (x − 0.1)(x − 0.3)(x − 0.7)(x + 2): at most zero on [0.1, 0.3] and [0.7, 1].
+        let c = with_roots(&[0.1, 0.3, 0.7, -2.0]);
+        let cover = Lipschitz::cover(|x| horner(&c, x).0, 0.0, 1.0, lipschitz_of(&c, 1.0), 1e-3);
+        for w in cover.windows(2) {
+            assert!(w[0].1 < w[1].0, "ascending and disjoint: {cover:?}");
+        }
+        // The special case against the general one: every point of a dense sampling at most zero is covered.
+        for i in 0..=20_000 {
+            let x = i as f64 / 20_000.0;
+            if horner(&c, x).0 <= 0.0 {
+                assert!(covered(&cover, x), "{x} with f ≤ 0 lies in no interval of {cover:?}");
+            }
+        }
+        // f ≤ 0 on [0, 0.1] and [0.3, 0.7]: two intervals, each a little wider, as the leaves where f lies within
+        // L · width / 2 above zero cannot be excluded, with the bound L of the triangle inequality, which is loose.
+        assert_eq!(cover.len(), 2, "{cover:?}");
+        assert!(
+            cover[0].0 == 0.0 && cover[0].1 >= 0.1 && cover[1].0 <= 0.3 && cover[1].1 >= 0.7,
+            "{cover:?}"
+        );
+        assert!(cover[0].1 < 0.15 && cover[1].0 > 0.25 && cover[1].1 < 0.75, "{cover:?}");
+    }
+
+    #[test]
+    fn a_dip_below_zero_beside_a_zero_within_one_leaf_is_covered() {
+        // f(x) = x · (x − 0.5) · (x − 0.7) rises through zero at 0 and dips below it on [0.5, 0.7], within the leaf
+        // of width 1 beside the zero: the isolation, which judges a run of leaves as a whole, reports fewer than the
+        // three zeros and no touch.
+        let c = with_roots(&[0.0, 0.5, 0.7]);
+        let width = 1.0;
+        let isolated =
+            Lipschitz::isolate(|x| horner(&c, x), -0.25, 1.75, lipschitz_of(&c, 2.0), width, 1e-15).expect("ok");
+        assert!(
+            touches_of(&isolated).is_empty() && roots_of(&isolated).len() < 3,
+            "the isolation leaves a zero out: {isolated:?}"
+        );
+        let cover = Lipschitz::cover(|x| horner(&c, x).0, -0.25, 1.75, lipschitz_of(&c, 2.0), width);
+        for x in [-0.1, 0.55, 0.6, 0.65] {
+            assert!(covered(&cover, x), "{x} in {cover:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_below_zero_throughout_is_kept_whole() {
+        let count = Cell::new(0usize);
+        let f = |x: f64| {
+            count.set(count.get() + 1);
+            sin(x) - 2.0
+        };
+        assert_eq!(Lipschitz::cover(f, 0.0, 1.0, 1.0, 1e-6), vec![(0.0, 1.0)]);
+        assert_eq!(count.get(), 1, "the middle only");
+        // Slightly below zero, a part is halved down to the width, but no further, and the leaves are joined.
+        let near = Lipschitz::cover(|_| -1e-9, 0.0, 1.0, 1.0, 0.25);
+        assert_eq!(near, vec![(0.0, 1.0)]);
+    }
+
+    #[test]
+    fn a_function_above_zero_is_covered_nowhere_after_one_evaluation() {
+        let count = Cell::new(0usize);
+        let f = |x: f64| {
+            count.set(count.get() + 1);
+            2.0 + sin(x)
+        };
+        assert!(Lipschitz::cover(f, 0.0, 1.0, 1.0, 1e-6).is_empty());
+        assert_eq!(count.get(), 1);
     }
 
     #[test]

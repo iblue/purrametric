@@ -12,6 +12,11 @@
 //! as one tangential point. The closed forms are optimizations that give the same within the tolerance and are tested
 //! against the general way.
 //!
+//! The start values of a curve are taken only where it may come within the tolerance of the other: a cover by the
+//! Lipschitz constant of the distance, the bound of the speed of the curve, proves the rest farther away and leaves
+//! it out (see [`scan`]). The scan of every start value is the general way of which this is an optimization; the
+//! tests compare both.
+//!
 //! **An overlap of the general way ends only where a range ends.** Coincident curves lie on each other beyond their
 //! ranges too, so the run of start values within the tolerance where they overlap reaches an end of the range of one
 //! of them at each of its ends. A run that ends where the curves part inside both ranges is where they pass each other
@@ -39,14 +44,17 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
 };
-use pm_numerics::{Box3, MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, same_parameter, sqrt};
+use pm_numerics::{
+    Box3, Lipschitz, MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, parameter_resolution_at,
+    same_parameter, sqrt,
+};
 
 use crate::curve_distance::{
-    Onto, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation, separation_slope,
+    Onto, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
 use crate::{
-    CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError,
-    PROJECTION_TARGET,
+    CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DISTANCE_SAMPLES, DistanceCheck,
+    IntersectionError, PROJECTION_TARGET,
 };
 
 /// Factor by which the step grows while the contact at a point is probed: doubling reaches the distance of the
@@ -553,29 +561,32 @@ impl Pair<'_> {
             Reach::near(&spans_a, &spans_b, self.tol),
             Reach::near(&spans_b, &spans_a, self.tol),
         ];
-        self.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near)
+        self.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near, Scan::Covered)
     }
 
     /// [`Pair::general`] with each curve prepared and where each lies near the other (`near`, a then b): the scans
-    /// visit only the spans of one curve that meet the reach of the other.
+    /// visit only the spans of one curve that meet the reach of the other, the way `way` chooses.
     fn general_near(
         &self,
         (onto_a, spans_a): (&Onto<'_>, &SpanBoxes<'_>),
         (onto_b, spans_b): (&Onto<'_>, &SpanBoxes<'_>),
         [near_a, near_b]: &[Reach; 2],
+        way: Scan,
     ) -> Result<CurveIntersection, IntersectionError> {
         let mut candidates: Vec<(f64, f64)> = Vec::new();
         let mut runs: Vec<(f64, f64)> = Vec::new();
         match (self.a, self.plane) {
-            (Curve::Line(line), Some(normal)) => {
-                line_scan((line, (self.t0, self.t1), near_a), normal, spans_b, self.tol, |t, s| {
-                    candidates.push((t, s))
-                })?
-            }
+            (Curve::Line(line), Some(normal)) => line_scan(
+                (line, (self.t0, self.t1), near_a),
+                normal,
+                spans_b,
+                (self.tol, way),
+                |t, s| candidates.push((t, s)),
+            )?,
             _ => scan(
                 spans_a,
                 (onto_b, near_b),
-                self.tol,
+                (self.tol, way),
                 |t, s| candidates.push((t, s)),
                 |lo, hi| runs.push((lo, hi)),
             )?,
@@ -584,7 +595,7 @@ impl Pair<'_> {
         scan(
             spans_b,
             (onto_a, near_a),
-            self.tol,
+            (self.tol, way),
             |s, t| candidates.push((t, s)),
             |lo, hi| mapped.push((lo, hi)),
         )?;
@@ -682,31 +693,293 @@ impl Pair<'_> {
     }
 }
 
-/// Scans the curve of `a` over its range against `b`, prepared for the projection onto it: at the start values of
-/// `a` the separation from `b`; every minimum of the distance between start values (D′ from negative to positive,
-/// refined by the safeguarded root search), every start value where D′ vanishes and both ends are candidates (t, s);
-/// every run of at least two start values within the tolerance is a run (lo, hi), its ends refined to where the
-/// distance reaches the tolerance, or the end of the range.
+/// How the general way chooses the stretches of a group of spans it scans at the start values of the sampled scan.
+///
+/// Decision: a switch the tests can turn, not two scans: the sampled scan is the covered one with the whole group as
+/// its one window, so the tests compare the windows with the way they replace through the same code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scan {
+    /// Only the windows where the Lipschitz constant of the distance cannot exclude the tolerance ([`windows`]).
+    Covered,
+    /// The whole group: the sampled scan, of which the windows are an optimization.
+    #[cfg(test)]
+    Sampled,
+}
+
+/// Scans the curve of `a` over its range against `b`, prepared for the projection onto it, for the candidates (t, s)
+/// and the runs (lo, hi) of the general way: the separations at both ends of the range of `a` are candidates; within
+/// every group of spans of `a` near `b` the windows where `a` may come within the tolerance of `b` ([`windows`] with
+/// the distance D(t) of a(t) from `b`) are scanned at their ends and at the start values of the sampled scan in them
+/// ([`scan_values`]). `way` is [`Scan::Covered`] but in the tests.
 ///
 /// Only the spans of `a` whose box, widened by the tolerance, meets `near`, where `b` lies near `a` ([`Reach`]), are
 /// scanned, each group of such spans in a row for itself: a point of `a` within the tolerance of `b` lies in such a
 /// span, and so does every run, because between two groups `a` lies farther from `b` than the tolerance. A long curve
 /// that comes near the other only in a few spans so costs the start values of those.
 ///
+/// Why the windows lose no point and no run of the sampled scan (all start values of the group): D is 1-Lipschitz in
+/// a(t), so over a span the bound of the speed of `a` is a Lipschitz constant of D − tol, and a part of a span left
+/// out of the windows has D > tol throughout ([`Lipschitz::cover`]). Every candidate the general way keeps lies within
+/// the tolerance ([`Pair::general_near`] drops the others), so a minimum of D in such a part, which the sampled scan
+/// finds as well, was never a result; a run is a stretch within the tolerance and lies in a window. A window is a
+/// union of leaves of the halving of a span, whose ends are start values of the sampled scan (up to the rounding of
+/// the halving, where a value of its own takes the place of one), so it holds the start values of the sampled scan
+/// over its stretch, and where it borders a part left out its end lies beyond the tolerance. The brackets of the
+/// minima, and those in which the ends of runs are refined between a start value within and one beyond the tolerance,
+/// are therefore those of the sampled scan: the candidates and the runs are the same within the target of their root
+/// searches, and their treatment after the scan is unchanged.
+///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+///
+/// # Cost
+/// Per group the evaluations of [`windows`] and those of [`scan_values`] in the windows, each a projection onto `b`.
+/// A span that comes no nearer to `b` than about the length of a leaf in space falls away after one projection, where
+/// the sampled scan took [`DISTANCE_SAMPLES`].
 fn scan(
     a: &SpanBoxes<'_>,
     (b, near): (&Onto<'_>, &Reach),
-    tol: f64,
+    (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
     mut run: impl FnMut(f64, f64),
 ) -> Result<(), IntersectionError> {
     let (curve, (t0, t1)) = (a.curve(), a.range());
-    candidate(t0, separation(curve, b, t0).s);
-    candidate(t1, separation(curve, b, t1).s);
+    let separation = |t: f64| separation(curve, b, t);
+    candidate(t0, separation(t0).s);
+    candidate(t1, separation(t1).s);
     for group in near_groups(a, near, tol) {
-        scan_group(curve, b, &group, (t0, t1), tol, &mut candidate, &mut run)?;
+        let mut known = Known::default();
+        let windows = match way {
+            Scan::Covered => windows(curve, &group, |t| {
+                let s = separation(t);
+                known.keep(t, s);
+                s.distance - tol
+            }),
+            #[cfg(test)]
+            Scan::Sampled => vec![(group[0], group[group.len() - 1])],
+        };
+        let known = known.sorted();
+        let samples = known.snapped(distance_samples(&group));
+        let evaluate = |t: f64| known.get(t).unwrap_or_else(|| separation(t));
+        for w in windows {
+            scan_values(
+                curve,
+                (&evaluate, &separation),
+                &window_values(w, &samples),
+                tol,
+                (&mut candidate, &mut run),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The values of a function at the parameters where a cover evaluated it ([`windows`]), so that the scan of its
+/// windows at the start values of the sampled scan evaluates none of them again: the middles of the parts of the
+/// halving of a span are start values up to the rounding of the halving.
+///
+/// Invariant: after [`Known::sorted`], `at` ascends by the parameter. Established by [`Known::sorted`].
+///
+/// # Cost
+/// The parameter and the value per evaluation of the cover; one allocation, growing with them.
+struct Known<T> {
+    at: Vec<(f64, T)>,
+}
+
+impl<T> Default for Known<T> {
+    fn default() -> Known<T> {
+        Known { at: Vec::new() }
+    }
+}
+
+impl<T: Copy> Known<T> {
+    /// Keeps `value` at `t`.
+    fn keep(&mut self, t: f64, value: T) {
+        self.at.push((t, value));
+    }
+
+    /// The same, ascending by the parameter, for the lookups.
+    fn sorted(mut self) -> Known<T> {
+        self.at.sort_by(|x, y| x.0.total_cmp(&y.0));
+        self
+    }
+
+    /// `samples`, ascending, each replaced by a parameter kept within the parameter resolution of it, so that its
+    /// value is found by [`Known::get`].
+    ///
+    /// # Cost
+    /// A binary search per sample.
+    fn snapped(&self, mut samples: Vec<f64>) -> Vec<f64> {
+        for t in &mut samples {
+            let i = self.at.partition_point(|k| k.0 < *t);
+            let near = [i.checked_sub(1), Some(i)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| self.at.get(j));
+            if let Some(&(k, _)) = near.into_iter().find(|k| same_parameter(k.0, *t)) {
+                *t = k;
+            }
+        }
+        samples
+    }
+
+    /// The value kept at exactly `t`.
+    ///
+    /// # Cost
+    /// A binary search.
+    fn get(&self, t: f64) -> Option<T> {
+        let i = self.at.binary_search_by(|k| k.0.total_cmp(&t)).ok()?;
+        Some(self.at[i].1)
+    }
+}
+
+/// The windows of the group of spans `spans` of `curve` where a distance d of the curve from something may come within
+/// the tolerance, ascending and disjoint, from f(t) = d − tol, `excess`: per span the cover of f
+/// ([`Lipschitz::cover`]) with the bound of the speed of the curve over the span as its Lipschitz constant (a distance
+/// from a fixed set is 1-Lipschitz in space, so it changes by at most |C′| per unit of t). A part where f at its middle
+/// exceeds that constant times the reach has d > tol throughout and falls away; the rest are the windows, joined where
+/// they meet at the bound of two spans. A span over which the curve has no finite bound of its speed, or whose leaves
+/// would not be wider than the parameter resolution, is a window as a whole: the sampled scan there.
+///
+/// The leaves of the cover are a span over half of [`DISTANCE_SAMPLES`] wide (grown by the parameter resolution for the
+/// rounding of the halving), so that the middle of every part the cover judges, down to the leaves, is a start value
+/// of the sampled scan, and the ends of the windows are start values: the scan of a window then takes the values of
+/// the cover at its start values ([`Known`]) and evaluates no parameter twice, and the windows together never cost
+/// more evaluations than the sampled scan. Decision: that width, because a window is scanned at the start values in
+/// it anyway: finer leaves would narrow the windows around the places where the curve comes near the tolerance, but
+/// their middles would be evaluations of their own. Rejected: the isolation of the zeros of f ([`Lipschitz::isolate`])
+/// with the sign of f between them. With leaves of this width it reports a crossing of two curves close beside
+/// another only as the one (a run of leaves with a zero hides a dip below zero in a leaf beside it: a line through a
+/// start value of an ellipse that crosses it again before the next); with leaves fine enough for that, the minimum
+/// size over the constant, it refines every stretch where the curves lie on each other (f ≈ −tol) into leaves of a
+/// few tolerances, an overlap of a millimetre into a hundred thousand.
+///
+/// # Cost
+/// Per span the evaluations of the cover, each at a start value of the sampled scan: one at the middle of a span that
+/// falls away at once, at most [`DISTANCE_SAMPLES`] − 1 for a span near the tolerance throughout. One allocation for
+/// the windows and two per span for the cover.
+fn windows(curve: &Curve, spans: &[f64], mut excess: impl FnMut(f64) -> f64) -> Vec<(f64, f64)> {
+    let mut windows: Vec<(f64, f64)> = Vec::new();
+    for w in spans.windows(2) {
+        let (lo, hi) = (w[0], w[1]);
+        let resolution = parameter_resolution_at(lo.abs().max(hi.abs()));
+        let width = (hi - lo) / (DISTANCE_SAMPLES / 2) as f64 + resolution;
+        match curve.derivative_bound(lo, hi).filter(|b| b.is_finite()) {
+            Some(constant) if width > 2.0 * resolution => {
+                for c in Lipschitz::cover(&mut excess, lo, hi, constant, width) {
+                    join(&mut windows, c);
+                }
+            }
+            _ => join(&mut windows, (lo, hi)),
+        }
+    }
+    windows
+}
+
+/// The halving of a span reaches its start values only if their number is a power of two.
+const _: () = assert!(DISTANCE_SAMPLES.is_power_of_two());
+
+/// Adds the window (lo, hi), which starts no earlier than the last of `windows` starts, joined with the last where
+/// they meet.
+fn join(windows: &mut Vec<(f64, f64)>, (lo, hi): (f64, f64)) {
+    match windows.last_mut() {
+        Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+        _ => windows.push((lo, hi)),
+    }
+}
+
+/// The values at which the window (lo, hi) is scanned, ascending: its ends and the start values of the sampled scan
+/// in it (`samples`, ascending), each with whether it is a start value. An end within the parameter resolution of a
+/// start value gives way to it, so that no bracket between two values is narrower than the resolution.
+///
+/// # Cost
+/// Two binary searches in `samples` and one allocation.
+fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
+    let first = samples.partition_point(|&t| t < lo && !same_parameter(t, lo));
+    let inside = &samples[first..];
+    let inside = &inside[..inside.partition_point(|&t| t < hi || same_parameter(t, hi))];
+    let mut values = Vec::with_capacity(inside.len() + 2);
+    if inside.first().is_none_or(|&t| !same_parameter(t, lo)) {
+        values.push((lo, false));
+    }
+    values.extend(inside.iter().map(|&t| (t, true)));
+    if values.last().is_some_and(|&(t, _)| !same_parameter(t, hi)) {
+        values.push((hi, false));
+    }
+    values
+}
+
+/// The candidates and the runs of [`scan`] among `values`, ascending parameters of the scanned curve `a`, each with
+/// whether it is a start value of the sampled scan, `separation` that of `a` from the other curve at t and `evaluate`
+/// the same where the values are known already (for the values themselves; the root searches between them use
+/// `separation`): every value
+/// where D′ vanishes, and every minimum of the distance between neighbouring values (D′ from negative to positive,
+/// refined by the safeguarded root search), is a candidate (t, s); every stretch of neighbouring values within the
+/// tolerance that holds at least two start values is a run (lo, hi), its ends refined to where the distance reaches
+/// the tolerance, or the first or the last value where the stretch begins or ends with it. A run reaches the end of a
+/// group only at the end of the range of `a`, where it ends there.
+///
+/// Decision: a run needs two start values, as in the sampled scan, not two values: an end of a window that is no start
+/// value (a bound of the halving that the rounding moved off one) would otherwise make a run of a stretch the sampled
+/// scan saw only one start value of, where two curves cross within the tolerance. Rejected: two values of any kind.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+///
+/// # Cost
+/// A separation per value that is not known yet, a root search per minimum and per refined end of a run; one
+/// allocation.
+fn scan_values(
+    a: &Curve,
+    (evaluate, separation): (&impl Fn(f64) -> Separation, &impl Fn(f64) -> Separation),
+    values: &[(f64, bool)],
+    tol: f64,
+    (candidate, run): (&mut impl FnMut(f64, f64), &mut impl FnMut(f64, f64)),
+) -> Result<(), IntersectionError> {
+    let seps: Vec<Separation> = values.iter().map(|&(t, _)| evaluate(t)).collect();
+    let n = values.len();
+    let at = |i: usize| values[i].0;
+    let slope = |x: f64| {
+        let s = separation(x);
+        (s.slope, s.curvature)
+    };
+    for i in 0..n {
+        if seps[i].slope == 0.0 {
+            candidate(at(i), seps[i].s);
+        }
+        if i + 1 < n && seps[i].slope < 0.0 && seps[i + 1].slope > 0.0 {
+            let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
+                .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
+            candidate(t, separation(t).s);
+        }
+    }
+    let reach = |x: f64| {
+        let s = separation(x);
+        (s.distance - tol, s.distance_slope())
+    };
+    let refine = |lo: f64, hi: f64| {
+        Roots::find_in(reach, lo, hi, PROJECTION_TARGET).map_err(|_| IntersectionError::NotConverged(a.eval(lo)))
+    };
+    let mut i = 0;
+    while i < n {
+        if seps[i].distance > tol {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < n && seps[j + 1].distance <= tol {
+            j += 1;
+        }
+        if values[i..=j].iter().filter(|(_, sampled)| *sampled).count() >= 2 {
+            let lo = if i == 0 { at(0) } else { refine(at(i - 1), at(i))? };
+            let hi = if j == n - 1 {
+                at(n - 1)
+            } else {
+                refine(at(j), at(j + 1))?
+            };
+            run(lo, hi);
+        }
+        i = j + 1;
     }
     Ok(())
 }
@@ -792,23 +1065,30 @@ fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64) -> Vec<Vec<f64>> {
 
 /// The candidates of the line `line` over [t0, t1], with `near` its segment ([`Reach::near`]), against the curve of
 /// `b` over its range in a common plane with the unit normal `normal` (see the module): with g(s) = m · (B(s) − o)
-/// the signed distance of `b` from the line (m the unit normal of the line in the plane, o its origin), every extremum
-/// of g within the tolerance between start values of `b` where g′ changes sign, every root of g where it changes sign
-/// over a monotone piece between start values (the interval between two, split at such an extremum), every start
-/// value where g or g′ vanishes, and the ends of `b`, each with its foot on the line. Split at the extremum, a root
-/// on a start value does not hide a second root in the interval beside it, as where a line runs through the vertex of
-/// a sinusoid and crosses it again. Only the groups of spans of `b` near the line are scanned, as in [`scan`].
+/// the signed distance of `b` from the line (m the unit normal of the line in the plane, o its origin), |g| is the
+/// distance of B(s) from the whole line, and the windows where it may come within the tolerance ([`windows`] with
+/// |g|) are scanned at their ends and at the start values of the sampled scan in them ([`line_values`]): every
+/// extremum of g within the tolerance between neighbouring values, every root of g between them, every value where g
+/// or g′ vanishes, and the ends of `b`, each with its foot on the line. Only the groups of spans of `b` near the line
+/// are scanned, as in [`scan`]; `way` is [`Scan::Covered`] but in the tests.
+///
+/// Every root of g, and every extremum within the tolerance, lies where |g| ≤ tol, so in a window: the windows lose
+/// none of them, for the reasons [`scan`] gives for the distance of two curves (|g| is 1-Lipschitz in B(s) as well).
 ///
 /// The ends of the line need no candidates of their own: where `b` comes within the tolerance of an end, it crosses
 /// or touches the line or its extension there (a root or an extremum of g), or ends there.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+///
+/// # Cost
+/// Per group the evaluations of [`windows`] and those of [`line_values`] in the windows, each an evaluation of `b`
+/// with two derivatives.
 fn line_scan(
     (line, (t0, t1), near): (&Line, (f64, f64), &Reach),
     normal: Vec3,
     b: &SpanBoxes<'_>,
-    tol: f64,
+    (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
 ) -> Result<(), IntersectionError> {
     let (curve, (s0, s1)) = (b.curve(), b.range());
@@ -820,118 +1100,100 @@ fn line_scan(
         let d = curve.derivatives(s, 2);
         [across.dot(d.at(0) - origin), across.dot(d.at(1)), across.dot(d.at(2))]
     };
-    let failed = |s: f64| IntersectionError::NotConverged(curve.eval(s));
     for s in [s0, s1] {
         candidate(foot(s), s);
     }
     for group in near_groups(b, near, tol) {
-        let ss = distance_samples(&group);
-        let gs: Vec<[f64; 3]> = ss.iter().map(|&s| signed(s)).collect();
-        for i in 0..ss.len() {
-            let [g, slope, _] = gs[i];
-            if g == 0.0 || (slope == 0.0 && g.abs() <= tol) {
-                candidate(foot(ss[i]), ss[i]);
-            }
-            let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
-                continue;
-            };
-            // The interval as monotone pieces: split at the extremum of g where g′ changes sign.
-            let mut pieces = [(ss[i], g), (ss[i + 1], h), (ss[i + 1], h)];
-            if (slope < 0.0) != (next_slope < 0.0) && slope != 0.0 && next_slope != 0.0 {
-                let m = Roots::find_in(
-                    |x| {
-                        let [_, d, dd] = signed(x);
-                        (d, dd)
-                    },
-                    ss[i],
-                    ss[i + 1],
-                    0.0,
-                )
-                .map_err(|_| failed(ss[i]))?;
-                let at = signed(m)[0];
-                if at.abs() <= tol {
-                    candidate(foot(m), m);
-                }
-                pieces[1] = (m, at);
-            }
-            for w in pieces.windows(2) {
-                let ((x, gx), (y, gy)) = (w[0], w[1]);
-                if x < y && (gx < 0.0) != (gy < 0.0) && gx != 0.0 && gy != 0.0 {
-                    let s = Roots::find_in(
-                        |x| {
-                            let [v, d, _] = signed(x);
-                            (v, d)
-                        },
-                        x,
-                        y,
-                        0.0,
-                    )
-                    .map_err(|_| failed(x))?;
-                    candidate(foot(s), s);
-                }
-            }
+        let mut known = Known::default();
+        let windows = match way {
+            Scan::Covered => windows(curve, &group, |s| {
+                let g = signed(s);
+                known.keep(s, g);
+                g[0].abs() - tol
+            }),
+            #[cfg(test)]
+            Scan::Sampled => vec![(group[0], group[group.len() - 1])],
+        };
+        let known = known.sorted();
+        let samples = known.snapped(distance_samples(&group));
+        let evaluate = |s: f64| known.get(s).unwrap_or_else(|| signed(s));
+        for w in windows {
+            let values: Vec<f64> = window_values(w, &samples).into_iter().map(|(s, _)| s).collect();
+            line_values(curve, &values, (&evaluate, &signed, &foot), tol, &mut candidate)?;
         }
     }
     Ok(())
 }
 
-/// [`scan`] over the spans `spans` of a group in a row: the minima and the runs among its start values. A run
-/// reaches the end of a group only at the end of the range of `a`, where it ends there.
-fn scan_group(
-    a: &Curve,
-    b: &Onto<'_>,
-    spans: &[f64],
-    (t0, t1): (f64, f64),
+/// The candidates of [`line_scan`] among `values`, ascending parameters of the curve `b`, with `signed` g, g′ and g″
+/// at s, `evaluate` the same where they are known already (for the values themselves), and `foot` the foot of B(s) on
+/// the line: every extremum of g within the tolerance between neighbouring values
+/// where g′ changes sign, every root of g where it changes sign over a monotone piece between neighbouring values
+/// (the interval between two, split at such an extremum), and every value where g or g′ vanishes. Split at the
+/// extremum, a root on a value does not hide a second root in the interval beside it, as where a line runs through
+/// the vertex of a sinusoid and crosses it again.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+///
+/// # Cost
+/// An evaluation of g per value that is not known yet, a root search per extremum and per root; one allocation.
+fn line_values(
+    b: &Curve,
+    values: &[f64],
+    (evaluate, signed, foot): (
+        &impl Fn(f64) -> [f64; 3],
+        &impl Fn(f64) -> [f64; 3],
+        &impl Fn(f64) -> f64,
+    ),
     tol: f64,
     candidate: &mut impl FnMut(f64, f64),
-    run: &mut impl FnMut(f64, f64),
 ) -> Result<(), IntersectionError> {
-    let ts = distance_samples(spans);
-    let seps: Vec<_> = ts.iter().map(|&t| separation(a, b, t)).collect();
-    let n = ts.len();
-    let slope = |x: f64| separation_slope(a, b, x);
-    for i in 0..n {
-        if seps[i].slope == 0.0 {
-            candidate(ts[i], seps[i].s);
+    let failed = |s: f64| IntersectionError::NotConverged(b.eval(s));
+    let gs: Vec<[f64; 3]> = values.iter().map(|&s| evaluate(s)).collect();
+    for i in 0..values.len() {
+        let [g, slope, _] = gs[i];
+        if g == 0.0 || (slope == 0.0 && g.abs() <= tol) {
+            candidate(foot(values[i]), values[i]);
         }
-        if i + 1 < n && seps[i].slope < 0.0 && seps[i + 1].slope > 0.0 {
-            let t = Roots::find_in(slope, ts[i], ts[i + 1], 0.0)
-                .map_err(|_| IntersectionError::NotConverged(a.eval(ts[i])))?;
-            candidate(t, separation(a, b, t).s);
-        }
-    }
-    let reach = |x: f64| {
-        let s = separation(a, b, x);
-        let slope = if s.distance > 0.0 { s.slope / s.distance } else { 0.0 };
-        (s.distance - tol, slope)
-    };
-    let refine = |lo: f64, hi: f64| {
-        Roots::find_in(reach, lo, hi, PROJECTION_TARGET).map_err(|_| IntersectionError::NotConverged(a.eval(lo)))
-    };
-    let mut i = 0;
-    while i < n {
-        if seps[i].distance > tol {
-            i += 1;
+        let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
             continue;
+        };
+        // The interval as monotone pieces: split at the extremum of g where g′ changes sign.
+        let mut pieces = [(values[i], g), (values[i + 1], h), (values[i + 1], h)];
+        if (slope < 0.0) != (next_slope < 0.0) && slope != 0.0 && next_slope != 0.0 {
+            let m = Roots::find_in(
+                |x| {
+                    let [_, d, dd] = signed(x);
+                    (d, dd)
+                },
+                values[i],
+                values[i + 1],
+                0.0,
+            )
+            .map_err(|_| failed(values[i]))?;
+            let at = signed(m)[0];
+            if at.abs() <= tol {
+                candidate(foot(m), m);
+            }
+            pieces[1] = (m, at);
         }
-        let mut j = i;
-        while j + 1 < n && seps[j + 1].distance <= tol {
-            j += 1;
+        for w in pieces.windows(2) {
+            let ((x, gx), (y, gy)) = (w[0], w[1]);
+            if x < y && (gx < 0.0) != (gy < 0.0) && gx != 0.0 && gy != 0.0 {
+                let s = Roots::find_in(
+                    |x| {
+                        let [v, d, _] = signed(x);
+                        (v, d)
+                    },
+                    x,
+                    y,
+                    0.0,
+                )
+                .map_err(|_| failed(x))?;
+                candidate(foot(s), s);
+            }
         }
-        if j > i {
-            let lo = if i == 0 {
-                t0.max(ts[0])
-            } else {
-                refine(ts[i - 1], ts[i])?
-            };
-            let hi = if j == n - 1 {
-                t1.min(ts[n - 1])
-            } else {
-                refine(ts[j], ts[j + 1])?
-            };
-            run(lo, hi);
-        }
-        i = j + 1;
     }
     Ok(())
 }
@@ -941,10 +1203,14 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
-    use pm_geometry::{Ellipse, Frame, KnotVector, Nurbs};
+    use pm_geometry::{Cylinder, Ellipse, Frame, KnotVector, Nurbs, ParameterAxis, Sphere, Surface, SurfaceEval};
     use pm_numerics::{LINEAR_RESOLUTION, acos};
+    use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     use super::*;
+    use crate::Hints;
+    use crate::surface_test_support::{frame as support_frame, region, rim_blend};
+    use crate::surface_traced::traced;
 
     const TOL: f64 = LINEAR_RESOLUTION;
 
@@ -1434,7 +1700,7 @@ mod tests {
             reach_of_the_whole(&spans_a, &spans_b),
             reach_of_the_whole(&spans_b, &spans_a),
         ];
-        pair.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near)
+        pair.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near, Scan::Covered)
             .expect("converges")
     }
 
@@ -1482,5 +1748,270 @@ mod tests {
     fn a_line_across_a_long_curve_visits_only_the_spans_near_it_and_finds_the_same_points() {
         let axis = line(Vec3::ZERO, Vec3::X);
         visits_fewer_spans_and_finds_the_same(&axis, (0.0, 17.0), &dipping(), (0.0, 17.0), 4);
+    }
+
+    /// The general way with the scan `way`, the curves in a common plane with the unit normal `plane` if given, and
+    /// the projections and the evaluations of curves it counted.
+    fn counted(
+        a: &Curve,
+        b: &Curve,
+        (t0, t1): (f64, f64),
+        (s0, s1): (f64, f64),
+        plane: Option<Vec3>,
+        way: Scan,
+    ) -> (CurveIntersection, [u64; 2]) {
+        let pair = Pair {
+            a,
+            b,
+            t0,
+            t1,
+            s0,
+            s1,
+            tol: TOL,
+            plane,
+        };
+        let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
+            let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
+            let near = [
+                Reach::near(&spans_a, &spans_b, TOL),
+                Reach::near(&spans_b, &spans_a, TOL),
+            ];
+            pair.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near, way)
+                .expect("converges")
+        });
+        let counters = record.expect("recorded").counters;
+        (
+            x,
+            [
+                counters.get(Counter::Projections),
+                counters.get(Counter::CurveEvaluations),
+            ],
+        )
+    }
+
+    /// The windows against the sampled scan they replace (see [`scan`]): the same points within the target of the
+    /// root searches, with the same contact, the same overlaps, and never more projections or evaluations of curves;
+    /// returns the intersection and the counts of both ([`counted`]), the windows first.
+    fn covered_as_sampled(
+        a: &Curve,
+        b: &Curve,
+        ta: (f64, f64),
+        sb: (f64, f64),
+        plane: Option<Vec3>,
+    ) -> (CurveIntersection, [[u64; 2]; 2]) {
+        let (covered, by_windows) = counted(a, b, ta, sb, plane, Scan::Covered);
+        let (sampled, by_samples) = counted(a, b, ta, sb, plane, Scan::Sampled);
+        assert_eq!(
+            covered.points.len(),
+            sampled.points.len(),
+            "{covered:?} against {sampled:?}"
+        );
+        for (p, q) in covered.points.iter().zip(&sampled.points) {
+            assert!(
+                p.position.dist(q.position) <= PROJECTION_TARGET && p.contact == q.contact,
+                "{p:?} against {q:?}"
+            );
+        }
+        assert_eq!(
+            covered.overlaps.len(),
+            sampled.overlaps.len(),
+            "{covered:?} against {sampled:?}"
+        );
+        for (o, g) in covered.overlaps.iter().zip(&sampled.overlaps) {
+            let ends = a.eval(o.t0).dist(a.eval(g.t0)).max(a.eval(o.t1).dist(a.eval(g.t1)));
+            assert!(
+                ends <= PROJECTION_TARGET && o.same_direction == g.same_direction,
+                "{o:?} against {g:?}"
+            );
+        }
+        assert!(
+            by_windows[0] <= by_samples[0] && by_windows[1] <= by_samples[1],
+            "{by_windows:?} against {by_samples:?}"
+        );
+        (covered, [by_windows, by_samples])
+    }
+
+    /// What a scan found: the candidates (t, s) within the tolerance (those the general way keeps), ascending, and
+    /// the runs (lo, hi).
+    #[derive(Debug)]
+    struct Scanned {
+        candidates: Vec<(f64, f64)>,
+        runs: Vec<(f64, f64)>,
+    }
+
+    /// The scan of `a` over `ta` against `b` over `sb` the way `way`, and the projections it counted.
+    fn scanned(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64), way: Scan) -> (Scanned, u64) {
+        let (onto_a, onto_b) = (Onto::new(a, ta.0, ta.1), Onto::new(b, sb.0, sb.1));
+        let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
+        let near = Reach::near(&spans_b, &spans_a, TOL);
+        let mut found = Scanned {
+            candidates: Vec::new(),
+            runs: Vec::new(),
+        };
+        let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            scan(
+                &spans_a,
+                (&onto_b, &near),
+                (TOL, way),
+                |t, s| found.candidates.push((t, s)),
+                |lo, hi| found.runs.push((lo, hi)),
+            )
+            .expect("converges")
+        });
+        found.candidates.retain(|&(t, s)| a.eval(t).dist(b.eval(s)) <= TOL);
+        found.candidates.sort_by(|x, y| x.0.total_cmp(&y.0));
+        (found, record.expect("recorded").counters.get(Counter::Projections))
+    }
+
+    /// The scan by windows against the sampled scan: the same candidates within the tolerance and the same runs,
+    /// within the target of their root searches, and never more projections, since every evaluation of the cover is
+    /// one at a start value of the sampled scan ([`windows`]); returns the projections of both, the windows first.
+    fn scans_alike(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64)) -> [u64; 2] {
+        let (covered, by_windows) = scanned(a, ta, b, sb, Scan::Covered);
+        let (sampled, by_samples) = scanned(a, ta, b, sb, Scan::Sampled);
+        assert_eq!(
+            covered.candidates.len(),
+            sampled.candidates.len(),
+            "{covered:?} against {sampled:?}"
+        );
+        for (x, y) in covered.candidates.iter().zip(&sampled.candidates) {
+            assert!(
+                a.eval(x.0).dist(a.eval(y.0)) <= PROJECTION_TARGET,
+                "{x:?} against {y:?}"
+            );
+        }
+        assert_eq!(
+            covered.runs.len(),
+            sampled.runs.len(),
+            "{covered:?} against {sampled:?}"
+        );
+        for (x, y) in covered.runs.iter().zip(&sampled.runs) {
+            let ends = a.eval(x.0).dist(a.eval(y.0)).max(a.eval(x.1).dist(a.eval(y.1)));
+            assert!(ends <= PROJECTION_TARGET, "{x:?} against {y:?}");
+        }
+        assert!(
+            by_windows <= by_samples,
+            "{by_windows} projections against {by_samples}"
+        );
+        [by_windows, by_samples]
+    }
+
+    /// A cubic NURBS of 17 spans along the diagonal (1, 1, 1) with control points 2 apart, each moved across it by
+    /// `offset(i)` along (1, −1, 0): the boxes of its spans are cubes about as wide as a span is long, so that those
+    /// of two such curves meet wherever they run closer than that.
+    fn diagonal(offset: impl Fn(usize) -> f64) -> Curve {
+        let along = Vec3::new(1.0, 1.0, 1.0).normalized().expect("not zero");
+        let across = Vec3::new(1.0, -1.0, 0.0).normalized().expect("not zero");
+        cubic_through((0..20).map(|i| along * (2.0 * i as f64) + across * offset(i)).collect())
+    }
+
+    #[test]
+    fn curves_near_each_other_over_many_spans_find_the_same_points_with_a_fraction_of_the_projections() {
+        // The axis of the diagonal and a curve 0.7 beside it that dips across it once: their boxes meet along the
+        // whole length, so the sampled scan takes every start value of every span.
+        let axis = diagonal(|_| 0.0);
+        let beside = diagonal(|i| if i == 9 { -0.7 } else { 0.7 });
+        let (x, [covered, sampled]) = covered_as_sampled(&axis, &beside, (0.0, 17.0), (0.0, 17.0), None);
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        // A span 0.7 from the other curve falls away by the middles of its halves, whose reach of half a unit of
+        // length (a quarter of the parameter at the speed 2) lies below 0.7: three projections instead of eight, but
+        // where the other curve dips across. The projections of the root searches are the same either way.
+        for [by_windows, by_samples] in [
+            scans_alike(&axis, (0.0, 17.0), &beside, (0.0, 17.0)),
+            scans_alike(&beside, (0.0, 17.0), &axis, (0.0, 17.0)),
+        ] {
+            assert!(3 * by_windows < 2 * by_samples, "{by_windows} against {by_samples}");
+        }
+        // Over the whole intersection, with the classification of the points: less than two fifths.
+        assert!(5 * covered[0] < 2 * sampled[0], "{covered:?} against {sampled:?}");
+    }
+
+    #[test]
+    fn two_long_curves_crossing_steeply_in_a_few_places_find_the_same_points() {
+        // The boxes of the spans leave only those near the crossings, which come within a leaf of the other curve.
+        for plane in [None, Some(Vec3::Z)] {
+            let (x, _) = covered_as_sampled(&long_axis(), &dipping(), (0.0, 17.0), (0.0, 17.0), plane);
+            assert_eq!(x.points.len(), 4, "{x:?}");
+        }
+        scans_alike(&long_axis(), (0.0, 17.0), &dipping(), (0.0, 17.0));
+        scans_alike(&dipping(), (0.0, 17.0), &long_axis(), (0.0, 17.0));
+    }
+
+    #[test]
+    fn a_line_across_a_long_curve_finds_the_same_points_by_the_distance_and_by_the_signed_distance() {
+        let axis = line(Vec3::ZERO, Vec3::X);
+        for plane in [None, Some(Vec3::Z)] {
+            let (x, _) = covered_as_sampled(&axis, &dipping(), (0.0, 17.0), (0.0, 17.0), plane);
+            assert_eq!(x.points.len(), 4, "{x:?}");
+        }
+        scans_alike(&dipping(), (0.0, 17.0), &axis, (0.0, 17.0));
+    }
+
+    #[test]
+    fn circles_and_ellipses_find_the_same_points_and_overlaps() {
+        let full = (0.0, TAU);
+        let a = circle(0.0, 0.0, 2.0);
+        let ta = (-1.0, 5.0);
+        for (b, sb, points, overlaps) in [
+            (circle(3.0, 0.0, 2.0), full, 2, 0),
+            (circle(3.0, 0.0, 1.0), full, 1, 0),
+            (circle(5.0, 0.0, 1.0), full, 0, 0),
+            (circle(0.0, 0.0, 2.0), (2.0, 5.0), 0, 1),
+            (ellipse(0.0, 0.0, 3.0, 1.0), full, 4, 0),
+        ] {
+            let (x, _) = covered_as_sampled(&a, &b, ta, sb, None);
+            assert_eq!((x.points.len(), x.overlaps.len()), (points, overlaps), "{x:?}");
+            scans_alike(&a, ta, &b, sb);
+            scans_alike(&b, sb, &a, ta);
+        }
+        let e = ellipse(0.5, -1.0, 3.0, 1.5);
+        let (x, _) = covered_as_sampled(&e, &e, (0.0, 2.0), (1.0, 3.0), None);
+        assert_eq!(x.overlaps.len(), 1, "{x:?}");
+    }
+
+    #[test]
+    fn curves_on_each_other_over_a_stretch_find_the_same_overlap() {
+        // The axis as a line over [2, 9] and as a NURBS over [5, 15]: they lie on each other from the start of the
+        // NURBS to the end of the line, where the windows hold the start values of the whole stretch.
+        let (axis, nurbs) = (line(Vec3::ZERO, Vec3::X), long_axis());
+        let (x, _) = covered_as_sampled(&axis, &nurbs, (2.0, 9.0), (5.0, 15.0), None);
+        assert_eq!(x.overlaps.len(), 1, "{x:?}");
+        let o = x.overlaps[0];
+        assert!(axis.eval(o.t0).dist(nurbs.eval(5.0)) <= TOL && o.t1 == 9.0, "{o:?}");
+        scans_alike(&nurbs, (5.0, 15.0), &axis, (2.0, 9.0));
+    }
+
+    #[test]
+    fn a_contact_curve_on_a_cylinder_and_an_intersection_curve_across_it_find_the_same_points() {
+        // The middle of a round along the rim of a cylinder (the parameter line v = 0 of the blend, a curve on a
+        // surface), which runs around the axis of the cylinder at a constant distance, and the closed intersection
+        // of the cylinder about that axis through it with a sphere about one of its points (a traced curve): they
+        // cross twice, as the edge of a round crosses an edge of its support.
+        let blend = rim_blend();
+        let contact = blend
+            .parameter_line(ParameterAxis::U, 0.0)
+            .expect("a curve on the blend");
+        let centre = contact.eval(1.2);
+        let mantle = Surface::Cylinder(Cylinder::new(support_frame(Vec3::ZERO, Vec3::Z), centre.xy().length()));
+        let ball = Surface::Sphere(Sphere::new(support_frame(centre, Vec3::Z), 0.4));
+        let traced = traced(&mantle, &ball, &region(&mantle, &ball), &Hints::default(), TOL).expect("traced");
+        let mut crossings = Vec::new();
+        for branch in &traced.branches {
+            assert!(matches!(branch.curve, Curve::Intersection(_)));
+            let range = (branch.t0, branch.t1);
+            let (x, _) = covered_as_sampled(&contact, &branch.curve, (0.5, 2.0), range, None);
+            assert!(x.points.iter().all(|p| p.contact == Contact::Transversal), "{x:?}");
+            crossings.extend(x.points.iter().map(|p| p.t));
+            scans_alike(&contact, (0.5, 2.0), &branch.curve, range);
+            scans_alike(&branch.curve, range, &contact, (0.5, 2.0));
+        }
+        // The loop is traced as two branches that each cross the line once, on the sphere on either side of its
+        // centre.
+        assert_eq!(crossings.len(), 2, "{crossings:?}");
+        for t in &crossings {
+            assert!((contact.eval(*t).dist(centre) - 0.4).abs() <= TOL, "{t}");
+        }
+        assert!(crossings[0] < 1.2 && crossings[1] > 1.2, "{crossings:?}");
     }
 }
