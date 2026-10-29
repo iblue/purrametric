@@ -20,7 +20,8 @@
 //!    (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
-//!    point of exit by the corrector with the equation of the bound) or the branch ends. A branch that comes back to
+//!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two
+//!    nodes, along the piece of the guide) or the branch ends. A branch that comes back to
 //!    its seed is built again as closed. Every start point within the tolerance of the branch then lies on it. A seed
 //!    beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them crosses a rim
 //!    of a leaf. A
@@ -91,12 +92,12 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Condition, Curve, CurveEval, Direction, DomainLimit, GuideNode, GuidePoint, IntersectionCurve, Line2, NormalCone,
-    PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
+    Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve,
+    Line2, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, Vec2, Vec3, acos,
-    same_parameter, sin_cos, sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Polynomial, SymmetricEigen2, Vec2,
+    Vec3, acos, bernstein_to_power, same_parameter, sin_cos, sqrt,
 };
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
@@ -337,7 +338,7 @@ pub(crate) fn traced(
     hints: &Hints,
     tol: f64,
 ) -> Result<Geometry, IntersectionError> {
-    let Some(search) = Search::new(a, b, region, tol) else {
+    let Some(search) = Search::new(a, b, region, &hints.through, tol) else {
         return Ok(Geometry::default());
     };
     let strips = search.strips(hints);
@@ -368,7 +369,7 @@ pub(crate) fn traced_from(
     tol: f64,
     starts: &[Vec3],
 ) -> Result<Geometry, IntersectionError> {
-    let Some(search) = Search::new(a, b, region, tol) else {
+    let Some(search) = Search::new(a, b, region, &hints.through, tol) else {
         return Ok(Geometry::default());
     };
     let starts = starts.iter().map(|&p| search.through(p)).collect();
@@ -388,13 +389,28 @@ struct Search<'s> {
     /// Per surface and direction: whether the range bounds a branch (not in a periodic direction over at least a
     /// period).
     bounded: [[bool; 2]; 2],
+    /// The points of the hints `through` with their feet on both surfaces in the ranges: start points, and where a
+    /// branch that leaves a range there ends ([`Search::exit_at_hint`]).
+    through: Vec<GuidePoint>,
     tol: f64,
 }
 
 impl<'s> Search<'s> {
-    /// The search over `region` cut to the domains; empty if a range is empty there.
-    fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, tol: f64) -> Option<Search<'s>> {
+    /// The search over `region` cut to the domains, with the points of the hints `through`; empty if a range is
+    /// empty there, or if the space of the region is below the minimum size (its diagonal at most
+    /// [`MIN_FEATURE_FACTOR`] times the tolerance): every curve in it is shorter than an edge may be, and its only
+    /// content is the points of the hints, which the caller has.
+    ///
+    /// Decision: no search there. Two faces whose boxes meet only at a corner they share meet in the box of that
+    /// corner grown by the tolerance, 4·10⁻⁵ across, in which surfaces tangent at the corner lie within the tolerance
+    /// everywhere: a torus revolved from the round of a profile touching the plane of a side at the end of the round
+    /// was taken for lying on it (`Coincident`), though its zone of touch, 0.03 mm, is that of an isolated point.
+    /// Rejected: comparing the zone with the minimum size instead of the region, which a touch of that size passes.
+    fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, through: &[Vec3], tol: f64) -> Option<Search<'s>> {
         assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+        if region.space.diagonal() <= MIN_FEATURE_FACTOR * tol {
+            return None;
+        }
         let mut cut = *region;
         let mut limits = [[None; 4]; 2];
         let mut bounded = [[true; 2]; 2];
@@ -429,15 +445,18 @@ impl<'s> Search<'s> {
                 cut.uv_b = domain.range;
             }
         }
-        Some(Search {
+        let mut search = Search {
             pair: SurfacePair::new(a.clone(), b.clone(), implicit_side(a, b)),
             a,
             b,
             region: cut,
             limits,
             bounded,
+            through: Vec::with_capacity(through.len()),
             tol,
-        })
+        };
+        search.through = through.iter().map(|&p| search.through(p)).collect();
+        Some(search)
     }
 
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then
@@ -450,7 +469,7 @@ impl<'s> Search<'s> {
         mut touches: Vec<Raw>,
         hints: &Hints,
     ) -> Result<Geometry, IntersectionError> {
-        starts.extend(hints.through.iter().map(|&p| self.through(p)));
+        starts.extend(self.through.iter().copied());
         let starts = self.cleaned(starts, &touches, hints);
         let mut branches: Vec<Raw> = Vec::new();
         self.touch_branches(&touches, &mut branches)?;
@@ -1172,7 +1191,9 @@ impl<'s> Search<'s> {
                     } else {
                         (w[1].t, w[0].t)
                     };
-                    let (t, _) = project(&whole, q.position, lo, hi);
+                    let t = self
+                        .exit_at_hint(&whole, &q, side, index, (lo, hi))
+                        .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
                     let i = if side == Side::A { 0 } else { 1 };
                     return Ok(Stop::Boundary(t, self.limits[i][index]));
                 }
@@ -1224,16 +1245,29 @@ impl<'s> Search<'s> {
     }
 
     /// Where the branch leaves the parameter ranges between two nodes of its guide, if it does: the first bound the
-    /// straight way between them crosses and the point there by the corrector with the bound as condition, with the
-    /// side and the index of the bound (as in `limits`).
+    /// straight way between them crosses, or else the first bound the piece of the guide between them crosses while
+    /// both nodes lie within it ([`Search::excursion`]), and the point there by the corrector with the bound as
+    /// condition, with the side and the index of the bound (as in `limits`).
+    ///
+    /// Decision: the piece between the nodes too, not the nodes alone. A step is bounded by the turn of its tangent
+    /// in space, and where a surface is curved across the branch (u, v) can run out of the range and back within
+    /// one step: a plane cutting a torus near the circle on top of its tube crossed the circle twice within one step
+    /// of 20 mm, beyond it by 0.07 in v, and the branch ran on over the part beyond the range of the face, which then
+    /// had its other part twice. The convex hull of the piece decides almost every step without the roots.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the corrector finds no point on the bound.
+    ///
+    /// # Cost
+    /// The Bézier points of the piece per side; the roots of one component only where its hull reaches over a bound
+    /// that both nodes lie within.
     fn exit(&self, from: &GuideNode, to: &GuideNode) -> Result<Option<(GuidePoint, Side, usize)>, IntersectionError> {
-        let mut first: Option<(f64, Side, ParameterAxis, f64, usize)> = None;
+        // The fraction of the step, whether it is one along the straight way, the side, the axis, the bound, its index.
+        let mut first: Option<(f64, bool, Side, ParameterAxis, f64, usize)> = None;
         for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
             let uv = self.uv(side);
             let (x0, x1) = (from.point().uv(side), to.point().uv(side));
+            let piece = from.uv_piece(to, side);
             for line in ParameterAxis::ALL {
                 let axis = line.index();
                 if !self.bounded[i][axis] {
@@ -1244,29 +1278,135 @@ impl<'s> Search<'s> {
                     (uv.min.component(axis), 2 * axis),
                     (uv.max.component(axis), 2 * axis + 1),
                 ] {
-                    let outside = if index % 2 == 0 { c1 < bound } else { c1 > bound };
-                    if outside {
-                        let f = ((bound - c0) / (c1 - c0)).clamp(0.0, 1.0);
-                        if first.is_none_or(|x| f < x.0) {
-                            first = Some((f, side, line, bound, index));
-                        }
+                    let below = index % 2 == 0;
+                    let outside = if below { c1 < bound } else { c1 > bound };
+                    let crossing = if outside {
+                        Some((((bound - c0) / (c1 - c0)).clamp(0.0, 1.0), true))
+                    } else {
+                        self.excursion(from, to, side, axis, bound, below, piece.map(|p| p.component(axis)))
+                            .map(|s| (s, false))
+                    };
+                    if let Some((f, straight)) = crossing
+                        && first.is_none_or(|x| f < x.0)
+                    {
+                        first = Some((f, straight, side, line, bound, index));
                     }
                 }
             }
         }
-        let Some((f, side, axis, value, index)) = first else {
+        let Some((f, straight, side, axis, value, index)) = first else {
             return Ok(None);
         };
-        let start = GuidePoint {
-            position: from.position + (to.position - from.position) * f,
-            uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
-            uv_b: from.uv_b + (to.uv_b - from.uv_b) * f,
+        let start = if straight {
+            GuidePoint {
+                position: from.position + (to.position - from.position) * f,
+                uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
+                uv_b: from.uv_b + (to.uv_b - from.uv_b) * f,
+            }
+        } else {
+            from.interpolate(to, f)
         };
         let q = self
             .pair
             .correct_with(start, Condition::Parameter { side, axis, value })
             .map_err(|_| IntersectionError::NotConverged(start.position))?;
         Ok(Some((q, side, index)))
+    }
+
+    /// Where the piece of the guide from `from` to `to`, whose end lies within the bound `bound` of the range of
+    /// `side` along `axis` (`below`: a lower bound; `points` the Bézier points of that component of the piece), first
+    /// leaves the range: the start of the first of its [`excursions`] beyond the bound that reaches farther beyond it
+    /// in space than the tolerance, measured from its deepest point to that point moved onto the bound. Empty if it
+    /// stays within, or lies beyond it only within the tolerance: the branch then stays on the face, as at a node
+    /// within the tolerance outside. A piece starting beyond (a seed) and running back in has its deepest point at the
+    /// seed, within the tolerance.
+    ///
+    /// Decision: the depth in space, not only the sign in (u, v). A plane through the vertex of a revolved profile
+    /// runs beyond the circle of that vertex on the torus by 10⁻⁹ over 5 μm and back; ended there, the branch left a
+    /// gap that a second branch from a start point in it covered twice, both imprinted.
+    ///
+    /// # Cost
+    /// See [`excursions`]; an interpolation and two evaluations of the surface per stretch beyond the bound.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the piece, its bound and its Bézier points, which the caller has at hand"
+    )]
+    fn excursion(
+        &self,
+        from: &GuideNode,
+        to: &GuideNode,
+        side: Side,
+        axis: usize,
+        bound: f64,
+        below: bool,
+        points: [f64; GUIDE_PIECE_POINTS],
+    ) -> Option<f64> {
+        let surface = match side {
+            Side::A => self.a,
+            Side::B => self.b,
+        };
+        excursions(points, bound, below)
+            .into_iter()
+            .find_map(|(start, deepest)| {
+                let uv = from.interpolate(to, deepest).uv(side);
+                let on = uv.with_component(axis, bound);
+                (surface.eval(uv.x, uv.y).dist(surface.eval(on.x, on.y)) > self.tol).then_some(start)
+            })
+    }
+
+    /// Where a branch that leaves the range of `side` at the bound `index` (as in `limits`) at the point `q` of the
+    /// corrector ends instead, if a point of the hints `through` lies there: the foot on `curve` over `window` (the
+    /// parameters of the step it leaves in) of the hint nearest to `q` that lies within the tolerance of the branch
+    /// there and of the bound (its foot on the surface moved onto the bound). That hint is the event where the rim
+    /// of the face crosses the other surface, which a branch ends at.
+    ///
+    /// Decision: the hint, not only the point of the corrector. Where the branch crosses the bound at a small angle θ
+    /// (along a rim that lies on the other surface within the tolerance), the point of exit is determined only to
+    /// tol / sin θ along the bound, and the corrector and the event of the rim found two points of it 1.25·10⁻⁴
+    /// apart, where a cylinder ran into a torus along the generator its edge lay on: the branch ended off the event, a
+    /// second branch started from the event, and both were imprinted. Rejected: a larger tolerance for ends at a
+    /// bound, which would join a hint near any shallow exit, also one on another branch.
+    ///
+    /// # Cost
+    /// Per point of the hints a distance; unless one lies within the tolerance of `q`, for those within the step an
+    /// evaluation of the surface, and for those on the bound a projection onto the curve.
+    fn exit_at_hint(
+        &self,
+        curve: &Curve,
+        q: &GuidePoint,
+        side: Side,
+        index: usize,
+        (lo, hi): (f64, f64),
+    ) -> Option<f64> {
+        if self.through.iter().any(|p| p.position.dist(q.position) <= self.tol) {
+            // The point of the corrector is that hint within the tolerance: the branch ends there anyway.
+            return None;
+        }
+        let reach = curve.eval(lo).dist(curve.eval(hi)) + self.tol;
+        let surface = match side {
+            Side::A => self.a,
+            Side::B => self.b,
+        };
+        let range = self.uv(side);
+        let axis = index / 2;
+        let bound = if index.is_multiple_of(2) {
+            range.min.component(axis)
+        } else {
+            range.max.component(axis)
+        };
+        self.through
+            .iter()
+            .filter(|p| p.position.dist(q.position) <= reach)
+            .filter(|p| {
+                let on = p.uv(side).with_component(axis, bound);
+                surface.eval(on.x, on.y).dist(p.position) <= self.tol
+            })
+            .filter_map(|p| {
+                let (t, distance) = project(curve, p.position, lo, hi);
+                (distance <= self.tol).then_some((p.position.dist(q.position), t))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(_, t)| t)
     }
 
     /// The singular points of the candidates, see the module: points `Touching` and `Junction`, or the failure.
@@ -1687,6 +1827,57 @@ impl<'s> Search<'s> {
     }
 }
 
+/// The stretches over which a piece of a guide whose end lies within a bound of a parameter range lies beyond it:
+/// `points` are the Bézier points of its component along the axis of the bound over s ∈ [0, 1], `below` whether the
+/// range lies above the bound (a lower bound). Per stretch where it starts (a root of the component minus the bound,
+/// or 0 where the piece starts beyond, as a seed may up to the tolerance) and where it lies farthest beyond; in
+/// order. Empty, without roots, if the convex hull of the points stays within the bound.
+///
+/// # Preconditions
+/// The end of the piece lies within the bound.
+///
+/// # Cost
+/// O(degree) for the hull; where it reaches over the bound, the roots of a quintic and of its derivative in the
+/// Bernstein basis, a few allocations.
+fn excursions(points: [f64; GUIDE_PIECE_POINTS], bound: f64, below: bool) -> Vec<(f64, f64)> {
+    // The signed distance beyond the bound, positive outside.
+    let beyond = points.map(|c| if below { bound - c } else { c - bound });
+    assert!(
+        beyond[GUIDE_PIECE_POINTS - 1] <= 0.0,
+        "the end of a piece lies within the bound, got {beyond:?}"
+    );
+    if beyond.iter().all(|&d| d <= 0.0) {
+        return Vec::new();
+    }
+    let mut power = [0.0; GUIDE_PIECE_POINTS];
+    bernstein_to_power(&beyond, &mut power);
+    let polynomial = Polynomial::new(&power, 0.0, 1.0);
+    let slope: Vec<f64> = (1..GUIDE_PIECE_POINTS).map(|j| power[j] * j as f64).collect();
+    let extremes = if slope.iter().any(|&c| c != 0.0) {
+        Polynomial::new(&slope, 0.0, 1.0).real_roots()
+    } else {
+        Vec::new()
+    };
+    let mut breaks = vec![0.0];
+    breaks.extend(polynomial.real_roots().into_iter().filter(|&r| r > 0.0 && r < 1.0));
+    breaks.push(1.0);
+    breaks
+        .windows(2)
+        .filter(|w| polynomial.eval((w[0] + w[1]) / 2.0) > 0.0)
+        .map(|w| {
+            let deepest = extremes
+                .iter()
+                .copied()
+                .filter(|&x| w[0] < x && x < w[1])
+                .chain([w[0], (w[0] + w[1]) / 2.0])
+                .map(|x| (polynomial.eval(x), x))
+                .max_by(|x, y| x.0.total_cmp(&y.0))
+                .map_or(w[0], |(_, x)| x);
+            (w[0], deepest)
+        })
+        .collect()
+}
+
 /// Adds a candidate to the queue, or its ends to one within the tolerance.
 fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
     match queue
@@ -1873,7 +2064,7 @@ impl Known {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{PI, TAU};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     use pm_geometry::{Cylinder, Frame, Plane, Sphere, Torus};
     use pm_numerics::Box3;
@@ -1894,6 +2085,138 @@ mod tests {
             space: Box3::new(Vec3::new(-5.0, -5.0, -2.0), Vec3::new(5.0, 5.0, 2.0)),
         };
         (cylinder, torus, region)
+    }
+
+    #[test]
+    fn surfaces_touching_in_a_region_below_the_minimum_size_meet_in_no_branch() {
+        // A plane parallel to the axis of a torus (R = 74.6, r = 20) touches its outer equator at (94.6, 0, 0), where
+        // they stay within the tolerance over a few hundredths of a millimetre. Over the box of that point grown by
+        // the tolerance, as the boxes of two faces meeting at a corner give it, nothing is to be found but the point,
+        // which the caller has; over a wide region the same surfaces touch there, in points without a branch.
+        let (major, minor) = (74.6, 20.0);
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), major, minor));
+        let touch = Vec3::new(major + minor, 0.0, 0.0);
+        let plane = Surface::Plane(Plane::new(frame(touch, Vec3::X)));
+        let region = |half: f64| SearchRegion {
+            uv_a: Box2::new(Vec2::new(-PI, -PI), Vec2::new(PI, PI)),
+            uv_b: Box2::new(Vec2::new(-half, -half), Vec2::new(half, half)),
+            space: Box3::new(touch - Vec3::new(half, half, half), touch + Vec3::new(half, half, half)),
+        };
+        let at_corner = Hints {
+            through: vec![touch],
+            known: Vec::new(),
+        };
+        let x = torus
+            .intersect(&plane, &region(TOL), &at_corner, TOL)
+            .expect("no search below the minimum size");
+        assert!(x.branches.is_empty(), "{:?}", x.branches);
+        assert_eq!(x.points.len(), 1);
+        assert_eq!((x.points[0].kind, x.points[0].hint), (PointKind::Touching, Some(0)));
+        let wide = torus
+            .intersect(&plane, &region(1.0), &Hints::default(), TOL)
+            .expect("an isolated touch");
+        assert!(wide.branches.is_empty(), "{:?}", wide.branches);
+        // Within the zone of the touch, √(2 · tol · 94.6) ≈ 0.044 along the equator.
+        let zone = sqrt(2.0 * TOL * (major + minor));
+        assert!(!wide.points.is_empty());
+        for p in &wide.points {
+            assert_eq!(p.kind, PointKind::Touching);
+            assert!(p.position.dist(touch) <= zone, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_branch_ends_where_it_leaves_the_range_between_two_nodes_of_its_guide() {
+        // A plane parallel to the axis of a torus (R = 26.37, r = 18) cuts the circle on top of the tube at x = ±7.83;
+        // between these points the section dips beyond the top (v > π/2) by up to 0.07 in v, within one step of the
+        // guide, which follows the turn of the tangent in space. Over the outer upper quarter of the tube (v up to
+        // π/2) the intersection is the two arcs from those points down to the equator, each once.
+        let (major, minor, gap) = (26.37, 18.0, 25.18);
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), major, minor));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, -gap, 0.0), Vec3::Y)));
+        let crossing = sqrt(major * major - gap * gap);
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(PI, 0.0), Vec2::new(TAU, PI / 2.0)),
+            uv_b: Box2::new(Vec2::new(-60.0, -60.0), Vec2::new(60.0, 60.0)),
+            space: Box3::new(Vec3::new(-50.0, -30.0, -1.0), Vec3::new(50.0, -20.0, 20.0)),
+        };
+        let hints = Hints {
+            through: vec![Vec3::new(-crossing, -gap, minor), Vec3::new(crossing, -gap, minor)],
+            known: Vec::new(),
+        };
+        let x = torus.intersect(&plane, &region, &hints, TOL).expect("traced");
+        on_both(&torus, &plane, &x);
+        assert_eq!(x.branches.len(), 2, "{:?}", x.branches);
+        for b in &x.branches {
+            for k in 0..=16 {
+                let t = b.t0 + (b.t1 - b.t0) * k as f64 / 16.0;
+                let v = b.pcurve_a.eval(t).y;
+                assert!(v <= PI / 2.0 + TOL, "within the range of v, got {v} at {t}");
+            }
+            let heights = [b.curve.eval(b.t0).z, b.curve.eval(b.t1).z];
+            assert!(
+                heights.iter().any(|&z| (z - minor).abs() <= TOL),
+                "from the top: {heights:?}"
+            );
+            assert!(heights.iter().any(|&z| z.abs() <= TOL), "to the equator: {heights:?}");
+        }
+    }
+
+    #[test]
+    fn a_branch_that_leaves_a_range_along_a_rim_ends_at_the_hint_on_the_rim() {
+        // A spindle torus (the round of an arc edge) and a cylinder of radius 82 whose rim, a generator along y,
+        // touches the torus where its range ends at the meridian y = −33.79 (the blend there continues as a cylinder
+        // the generator lies on): their intersection runs along the rim within the tolerance over 0.04 mm. The event
+        // of the rim against the torus is the first hint, the second the end of the branch on a plane of the cut.
+        // From the second, the branch reaches the rim of the cylinder 1.25·10⁻⁴ from the first by the corrector:
+        // it ends at the first instead, and no second branch starts there.
+        let torus = Surface::Torus(Torus::new(
+            Frame::from_axes(
+                Vec3::new(30.999999999999996, -33.789669954351666, 16.67350155462033),
+                Vec3::new(0.0, -0.35657264768146535, 0.9342675992056183),
+                Vec3::new(0.0, 0.9342675992056183, 0.35657264768146535),
+                Vec3::new(-1.0, -0.0, 0.0),
+            ),
+            11.000000000000014,
+            18.0,
+        ));
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::from_axes(
+                Vec3::new(117.29151276667874, 67.9508390880766, 7.695809246393786),
+                Vec3::new(-0.9110657164877762, 0.0, 0.41226115538650365),
+                Vec3::new(-0.41226115538650365, 0.0, -0.9110657164877762),
+                Vec3::new(0.0, -1.0, 0.0),
+            ),
+            82.14621237674321,
+        ));
+        let region = SearchRegion {
+            uv_a: Box2::new(
+                Vec2::new(5.649533274380793, -FRAC_PI_2),
+                Vec2::new(6.647782129560237, 0.0),
+            ),
+            uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(0.8370658694171179, 114.0)),
+            space: Box3::new(
+                Vec3::new(35.14528038993553, -46.04918091192339, 22.63300671138379),
+                Vec3::new(42.45093493090415, -33.78964995435167, 41.56152167145505),
+            ),
+        };
+        let hints = Hints {
+            through: vec![
+                Vec3::new(42.45091493090415, -33.789669954351666, 41.56150167145505),
+                Vec3::new(41.43587357133315, -46.049160911923394, 39.22234109039064),
+            ],
+            known: Vec::new(),
+        };
+        let tol = 2.0 * TOL;
+        let x = torus.intersect(&cylinder, &region, &hints, tol).expect("traced");
+        on_both(&torus, &cylinder, &x);
+        assert_eq!(x.branches.len(), 1, "{:?}", x.branches);
+        let BranchEnds::Open(s, e) = x.branches[0].ends else {
+            panic!("an open branch");
+        };
+        let mut hints: Vec<Option<usize>> = vec![x.points[s].hint, x.points[e].hint];
+        hints.sort();
+        assert_eq!(hints, [Some(0), Some(1)], "from hint to hint: {:?}", x.points);
     }
 
     #[test]
@@ -2318,7 +2641,7 @@ mod tests {
     #[test]
     fn the_ball_about_a_crossing_reaches_beyond_its_zone_and_there_is_none_about_a_touch_along_a_line() {
         let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
-        let search = Search::new(&a, &b, &region, TOL).expect("the ranges overlap");
+        let search = Search::new(&a, &b, &region, &[], TOL).expect("the ranges overlap");
         let hints = Hints {
             through: vec![Vec3::new(0.0, 0.0, 1e-3)],
             known: Vec::new(),
@@ -2344,7 +2667,7 @@ mod tests {
             uv_b: region.uv_a,
             space: region.space,
         };
-        let search = Search::new(&plane, &a, &region, TOL).expect("the ranges overlap");
+        let search = Search::new(&plane, &a, &region, &[], TOL).expect("the ranges overlap");
         assert!(search.balls(&hints).is_empty());
     }
 

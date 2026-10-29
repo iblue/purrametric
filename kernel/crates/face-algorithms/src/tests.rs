@@ -953,25 +953,27 @@ fn polygon_sheet(world: &mut World, loops: &[&[(f64, f64)]]) -> FaceId {
     world.add_face(shell, Surface::Plane(plane), Facing::Outward, name(80), None, specs)
 }
 
-/// A quarter of the mantle of a cylinder of radius `r` about z, from u = 0 to π/2 and z = 0 to `height`, as a sheet:
-/// arcs at the bottom and the top, lines at u = 0 and u = π/2.
-fn quarter_mantle(world: &mut World, r: f64, height: f64) -> FaceId {
+/// A strip of the mantle of a cylinder of radius `r` about z, from u = 0 to `width` and z = `bottom` to `bottom` +
+/// `height`, as a sheet: arcs at the bottom and the top, lines at u = 0 and u = `width`; its loop starts with the
+/// bottom arc, or with the line at u = `width` if `side_first`.
+fn mantle_strip(world: &mut World, r: f64, width: f64, (bottom, height): (f64, f64), side_first: bool) -> FaceId {
+    let top = bottom + height;
     let body = world.add_body(BodyKind::Sheet, name(9));
     let shell = world.add_shell(body);
     let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
     let corner = |u: f64, z: f64| Vec3::new(r * pm_numerics::cos(u), r * pm_numerics::sin(u), z);
     let corners = [
-        corner(0.0, 0.0),
-        corner(FRAC_PI_2, 0.0),
-        corner(FRAC_PI_2, height),
-        corner(0.0, height),
+        corner(0.0, bottom),
+        corner(width, bottom),
+        corner(width, top),
+        corner(0.0, top),
     ];
     let v: Vec<VertexId> = corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
     let arc = |w: &mut World, z: f64, a: VertexId, b: VertexId| {
         w.add_edge(
             Curve::Circle(Circle::new(frame(z), r)),
             0.0,
-            FRAC_PI_2,
+            width,
             Some(a),
             Some(b),
             None,
@@ -980,7 +982,7 @@ fn quarter_mantle(world: &mut World, r: f64, height: f64) -> FaceId {
     };
     let side = |w: &mut World, u: f64, a: VertexId, b: VertexId| {
         w.add_edge(
-            Curve::Line(Line::new(corner(u, 0.0), Vec3::Z)),
+            Curve::Line(Line::new(corner(u, bottom), Vec3::Z)),
             0.0,
             height,
             Some(a),
@@ -989,31 +991,34 @@ fn quarter_mantle(world: &mut World, r: f64, height: f64) -> FaceId {
             None,
         )
     };
-    let (bottom, top) = (arc(world, 0.0, v[0], v[1]), arc(world, height, v[3], v[2]));
-    let (right, left) = (side(world, FRAC_PI_2, v[1], v[2]), side(world, 0.0, v[0], v[3]));
+    let (low, high) = (arc(world, bottom, v[0], v[1]), arc(world, top, v[3], v[2]));
+    let (right, left) = (side(world, width, v[1], v[2]), side(world, 0.0, v[0], v[3]));
     let line = |at: Vec2, along: Vec2| PCurve::Line2(Line2::new(at, along));
-    let lanes = vec![
+    let mut lanes = vec![
         LaneSpec {
-            edge: bottom,
+            edge: low,
             direction: Direction::Along,
-            pcurve: line(Vec2::ZERO, Vec2::X),
+            pcurve: line(Vec2::new(0.0, bottom), Vec2::X),
         },
         LaneSpec {
             edge: right,
             direction: Direction::Along,
-            pcurve: line(Vec2::new(FRAC_PI_2, 0.0), Vec2::Y),
+            pcurve: line(Vec2::new(width, bottom), Vec2::Y),
         },
         LaneSpec {
-            edge: top,
+            edge: high,
             direction: Direction::Against,
-            pcurve: line(Vec2::new(0.0, height), Vec2::X),
+            pcurve: line(Vec2::new(0.0, top), Vec2::X),
         },
         LaneSpec {
             edge: left,
             direction: Direction::Against,
-            pcurve: line(Vec2::ZERO, Vec2::Y),
+            pcurve: line(Vec2::new(0.0, bottom), Vec2::Y),
         },
     ];
+    if side_first {
+        lanes.rotate_left(1);
+    }
     world.add_face(
         shell,
         Surface::Cylinder(Cylinder::new(frame(0.0), r)),
@@ -1031,7 +1036,7 @@ fn a_point_near_a_lane_in_the_parameter_plane_but_off_its_edge_in_space_is_class
     // lane; the side of the point decides whether it crossed. From a library part, where an intersect found every
     // path degenerate.
     let mut world = World::new();
-    let id = quarter_mantle(&mut world, 2.0, 10.0);
+    let id = mantle_strip(&mut world, 2.0, FRAC_PI_2, (0.0, 10.0), false);
     let face = world.face(id);
     let off = 1.3e-5 / 2.0;
     assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - off, 7.9)), Containment::Inside);
@@ -1044,6 +1049,66 @@ fn a_point_near_a_lane_in_the_parameter_plane_but_off_its_edge_in_space_is_class
         face.classify(Vec2::new(FRAC_PI_2 - 0.4 * LINEAR_RESOLUTION, 7.9)),
         Containment::Boundary(..)
     ));
+}
+
+#[test]
+fn a_point_beyond_a_face_narrower_in_the_parameter_plane_than_its_tolerance_is_outside() {
+    // A strip 6·10⁻⁶ wide in u on a cylinder of radius 82, 4.9·10⁻⁴ wide in space, its loop starting with the side
+    // at u = 6·10⁻⁶: the middle of that lane lies within the tolerance in (u, v) of the other side, and a path from
+    // there away from the strip meets that side at its start. It does not cross it: points beyond the strip lie
+    // outside, as they do beyond a wide one.
+    let mut world = World::new();
+    let narrow = mantle_strip(&mut world, 82.0, 6e-6, (0.0, 0.26), true);
+    let wide = mantle_strip(&mut world, 82.0, 0.1, (0.0, 0.26), true);
+    for far in [Vec2::new(-0.5, 0.13), Vec2::new(-0.5, 0.1), Vec2::new(0.5, 0.13)] {
+        assert_eq!(
+            world.face(narrow).classify(far),
+            Containment::Outside,
+            "beyond the strip at {far:?}"
+        );
+        assert_eq!(
+            world.face(wide).classify(far),
+            Containment::Outside,
+            "beyond the wide strip at {far:?}"
+        );
+    }
+}
+
+#[test]
+fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_other_points() {
+    // A strip of a cylinder of radius 10 about z, 0.006 wide in u, crosses the plane z = 0 in an arc 0.06 long. A
+    // square on the plane lies outside the cylinder, its side along the tangent at the middle of the arc: the arc
+    // lies within the tolerance of that side over 0.028 around its middle, beyond it outside the square.
+    let mut world = World::new();
+    let (r, width) = (10.0, 0.006);
+    let strip = mantle_strip(&mut world, r, width, (-0.5, 1.0), false);
+    let (s, c) = (pm_numerics::sin(width / 2.0), pm_numerics::cos(width / 2.0));
+    let (radial, tangent) = ((c, s), (-s, c));
+    let at = |along: f64, out: f64| {
+        (
+            r * c + tangent.0 * along + radial.0 * out,
+            r * s + tangent.1 * along + radial.1 * out,
+        )
+    };
+    let square = polygon_sheet(
+        &mut world,
+        &[&[at(-1.0, 0.0), at(-1.0, 2.0), at(1.0, 2.0), at(1.0, 0.0)]],
+    );
+    let x = world
+        .face(strip)
+        .intersect(world.face(square), &[], &[])
+        .expect("the piece lies outside the square");
+    assert!(x.pieces.is_empty(), "{:?}", x.pieces);
+    // The general case: the square moved a millimetre off the cylinder, no tolerance involved, the same answer.
+    let apart = polygon_sheet(
+        &mut world,
+        &[&[at(-1.0, 1.0), at(-1.0, 3.0), at(1.0, 3.0), at(1.0, 1.0)]],
+    );
+    let x = world
+        .face(strip)
+        .intersect(world.face(apart), &[], &[])
+        .expect("nothing to find");
+    assert!(x.pieces.is_empty());
 }
 
 #[test]

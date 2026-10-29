@@ -1,8 +1,8 @@
-description = "Bug report 2026-10-28-142944: a quadrilateral on Right extruded by 167, its four long edges rounded with r = 20 (Fillet 1), and the outline of the rounded end face, sketched on it, revolved by 90° about a line above it and added (Revolve 2): the boolean of the revolve against the blend faces fails. The reporter saw the revolve fail. Today Revolve 2 fails with Operation.Boolean.IntersectionFailed.Coincident. Expected: the revolve builds; the failure is the bug."
+description = "Bug report 2026-10-28-142944: a quadrilateral on Right extruded by 167, its four long edges rounded with r = 20 (Fillet 1), and the outline of the rounded end face, sketched on it, revolved by 90° about a line above it and added (Revolve 2): the boolean of the revolve against the blend faces fails. The reporter saw the revolve fail. Today Revolve 2 fails with Operation.Boolean.IntersectionFailed.NotConverged, no longer at the corner where the torus of a round touches the plane of a side (the boxes of the two faces meet only in the box of that corner, 4e-5 across, which was taken for the surfaces lying on each other), but against the cylinder of the same round, which the torus touches along the arc of the profile as in the revolve about an edge: tracing the branches that leave where the touch changes sides fails. Expected: the revolve builds; the failure is the bug."
 
 # Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
 # them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
 
 [fails]
 feature = "Revolve 2"
-error = "Operation.Boolean.IntersectionFailed.Coincident"
+error = "Operation.Boolean.IntersectionFailed.NotConverged"

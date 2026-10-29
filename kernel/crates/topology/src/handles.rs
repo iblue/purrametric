@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -690,6 +690,20 @@ impl<'w> EdgeRef<'w> {
     /// True for an edge without vertices.
     pub fn is_ring(self) -> bool {
         self.data().is_ring()
+    }
+
+    /// True if the curve repeats after the length of the range, t1 − t0 ([`CurveEval::repeat`]): then it runs on
+    /// beyond either end without a seam, as a ring edge must, so that it can be cut at any parameter and closed over
+    /// [t, t + (t1 − t0)] ([`World::split_edge`]). False for a curve that is closed only over its range, e.g. a curve
+    /// on a surface whose curve in the parameter plane is a clamped NURBS, which beyond its range runs on along the
+    /// tangent of its end: its ring has a seam at t0.
+    ///
+    /// # Cost
+    /// Constant: a property of the stored curve, no evaluation.
+    pub fn repeats_over_range(self) -> bool {
+        self.curve()
+            .repeat()
+            .is_some_and(|p| same_parameter(p, self.t1() - self.t0()))
     }
 
     /// True for a slit: an edge whose two lanes lie in the same loop, which runs along one side of the edge and back

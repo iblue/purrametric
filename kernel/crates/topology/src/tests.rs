@@ -1092,6 +1092,23 @@ fn splitting_a_ring_edge_closes_it_at_the_vertex() {
 }
 
 #[test]
+fn a_ring_on_a_circle_repeats_over_its_range_one_on_a_line_does_not() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let ring = world.body(body).edges().next().expect("edges").id();
+    assert!(world.edge(ring).is_ring());
+    assert!(world.edge(ring).repeats_over_range(), "a circle over a full turn");
+    // The same circle over half a turn repeats after a full one, not after its range.
+    let curve = world.edge(ring).curve().clone();
+    let half = world.add_edge(curve, 0.0, TAU / 2.0, None, None, None, None);
+    assert!(!world.edge(half).repeats_over_range());
+    // A line does not repeat at all: a ring on it would have a seam.
+    let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let open = world.add_edge(line, 0.0, 1.0, None, None, None, None);
+    assert!(!world.edge(open).repeats_over_range());
+}
+
+#[test]
 fn a_split_at_an_end_or_at_its_own_vertex_is_a_bug() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

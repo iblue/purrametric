@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 4,
     "name": "Revolve 2",
-    "error": "Operation.Boolean.IntersectionFailed.Coincident"
+    "error": "Operation.Boolean.IntersectionFailed.NotConverged"
   },
   "hash": "39373870196c89d7",
   "bodies": [
@@ -87,13 +87,14 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 13253,
-        "NewtonSolves": 4,
-        "NewtonSteps": 1,
-        "Projections": 7368,
-        "QuadratureIntervals": 216,
+        "CurveEvaluations": 31089,
+        "NewtonSolves": 3987,
+        "NewtonSteps": 5427,
+        "NotConverged": 102,
+        "Projections": 7775,
+        "QuadratureIntervals": 280,
         "RootSteps": 3270,
-        "SurfaceEvaluations": 2431
+        "SurfaceEvaluations": 64109
       }
     }
   ]

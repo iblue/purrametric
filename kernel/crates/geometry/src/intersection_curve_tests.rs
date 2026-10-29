@@ -501,6 +501,39 @@ fn the_node_has_the_second_derivatives_of_both_parameters() {
 }
 
 #[test]
+fn the_piece_between_two_nodes_starts_and_ends_at_them_and_lies_in_the_hull_of_its_points() {
+    // On the great circle of radius 3 of a plane through a sphere, where refinement leaves the nodes adjacent: the
+    // interpolation runs from node to node, lies on the circle between them, and its (u, v) on the sphere lies within
+    // the box of the Bézier points of the piece.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(frame)),
+        Surface::Sphere(Sphere::new(frame, 3.0)),
+        Some(Side::A),
+    );
+    let start = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
+    let curve = IntersectionCurve::new(pair, start, true);
+    let chunk = curve.guide_chunk(Direction::Ahead, 0).expect("a first chunk");
+    let (n0, n1) = (chunk.nodes()[0], chunk.nodes()[1]);
+    assert_eq!(n0.interpolate(&n1, 0.0), n0.point());
+    assert!(n0.interpolate(&n1, 1.0).position.dist(n1.position) < 1e-12);
+    let points = n0.uv_piece(&n1, Side::B);
+    assert_eq!(points[0], n0.uv_b);
+    assert!((points[points.len() - 1] - n1.uv_b).length() < 1e-12);
+    let hull = pm_numerics::Box2::from_points(points);
+    for i in 0..=16 {
+        let s = i as f64 / 16.0;
+        let p = n0.interpolate(&n1, s);
+        assert!((p.position.length() - 3.0).abs() < 1e-9, "on the circle at {s}: {p:?}");
+        assert!(
+            p.position.dist(curve.eval(n0.t + s * (n1.t - n0.t))) < 1e-9,
+            "the curve at {s}"
+        );
+        assert!(hull.expanded(1e-12).contains(p.uv_b), "in the hull at {s}: {p:?}");
+    }
+}
+
+#[test]
 fn the_pieces_between_the_nodes_meet_the_circle_far_below_the_accuracy() {
     // The great circle of radius 3: a quintic piece between two nodes θ apart deviates by about 3 · θ⁶ / 46080, a few
     // 10⁻¹¹; the curve and both curves in the parameter planes lie on the circle also between the nodes.

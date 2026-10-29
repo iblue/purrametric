@@ -91,13 +91,11 @@ pub(crate) fn intersect(
             pieces.push(piece(Some(i)));
             continue;
         }
-        let middle = (branch.t0 + branch.t1) / 2.0;
-        let in_a = classify(a, branch.pcurve_a.eval(middle));
-        let in_b = classify(b, branch.pcurve_b.eval(middle));
-        match (in_a, in_b) {
-            (Containment::Inside, Containment::Inside) => pieces.push(piece(None)),
-            (Containment::Outside, _) | (_, Containment::Outside) => {}
-            (Containment::Boundary(..), _) | (_, Containment::Boundary(..)) => {
+        match piece_class(a, b, branch) {
+            Some(true) => pieces.push(piece(None)),
+            Some(false) => {}
+            None => {
+                let middle = (branch.t0 + branch.t1) / 2.0;
                 return Err(IntersectionError::NotConverged(branch.curve.eval(middle)));
             }
         }
@@ -105,6 +103,40 @@ pub(crate) fn intersect(
     Ok(FaceIntersection {
         pieces,
         points: x.points,
+    })
+}
+
+/// The fractions of the range of a piece at which [`piece_class`] tries it, in order: the middle, then the quarters,
+/// then the eighths. Five points tell a piece that grazes a boundary within the tolerance from one along it: at a
+/// touch of second order a piece leaves the band of the tolerance a factor √2 beyond where it enters it, between
+/// two of these points. Depends on nothing else.
+const PIECE_PROBES: [f64; 5] = [0.5, 0.25, 0.75, 0.125, 0.875];
+
+/// Whether the piece `branch` of the intersection of the surfaces of `a` and `b` lies in both faces: at the first of
+/// [`PIECE_PROBES`] that lies on the boundary of neither face (or outside one), true if inside both. Empty if every
+/// probe lies on the boundary of a face: the piece runs along it.
+///
+/// Decision: the other probes too, not the middle alone. A piece ends at the points of the hints, so it lies
+/// inside, outside or along the boundary of a face, but it may graze the boundary within the tolerance where it
+/// touches an edge: a horn torus revolved about an edge of a rounded profile meets the plane of the profile in a
+/// second circle, which touches the arc of the round at the end of the edge and lies within 10⁻⁵ of it for 0.02 mm;
+/// cut off by the search region 0.03 mm on, its middle lay on the boundary, and the boolean failed. Rejected: taking
+/// a middle on the boundary as outside, which drops a piece of a curve along an edge the edges did not find on the
+/// other face (two answers that contradict each other, a failure).
+///
+/// # Cost
+/// Per probe tried a classification in each face; one for a piece clearly inside or outside.
+fn piece_class(a: FaceRef<'_>, b: FaceRef<'_>, branch: &IntersectionBranch) -> Option<bool> {
+    PIECE_PROBES.iter().find_map(|&f| {
+        let t = branch.t0 + (branch.t1 - branch.t0) * f;
+        match (
+            classify(a, branch.pcurve_a.eval(t)),
+            classify(b, branch.pcurve_b.eval(t)),
+        ) {
+            (Containment::Inside, Containment::Inside) => Some(true),
+            (Containment::Outside, _) | (_, Containment::Outside) => Some(false),
+            (Containment::Boundary(..), _) | (_, Containment::Boundary(..)) => None,
+        }
     })
 }
 

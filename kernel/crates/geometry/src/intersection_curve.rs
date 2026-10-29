@@ -254,6 +254,36 @@ impl GuideNode {
         }
     }
 
+    /// The piece of the guide from this node to `next` in the parameter plane of `side`: the quintic after Hermite
+    /// over s ∈ [0, 1] (t from `self.t` to `next.t`) that the curve takes between two nodes its refinement leaves
+    /// adjacent, as its Bézier points, in whose convex hull it lies. E.g. for whether a branch leaves a parameter
+    /// range between two nodes that both lie in it: a step is bounded by the turn of the tangent in space, not by the
+    /// bend of (u, v), which on a surface curved across the branch can run out and back within one step.
+    ///
+    /// # Cost
+    /// O(degree) operations on seven coordinates, no allocation.
+    pub fn uv_piece(&self, next: &GuideNode, side: Side) -> [Vec2; GUIDE_PIECE_POINTS] {
+        piece_points(self, next).map(|j| match side {
+            Side::A => j.a,
+            Side::B => j.b,
+        })
+    }
+
+    /// The point of the piece of the guide from this node to `next` at s ∈ [0, 1] (t = `self.t` + s · (`next.t` −
+    /// `self.t`)), with both points in the parameter planes: the interpolation of [`GuideNode::uv_piece`], not an
+    /// exact point of both surfaces.
+    ///
+    /// # Cost
+    /// O(degree) operations on seven coordinates, no allocation.
+    pub fn interpolate(&self, next: &GuideNode, s: f64) -> GuidePoint {
+        let [j, ..] = polynomial(&piece_polynomial(self, next), s, 0);
+        GuidePoint {
+            position: j.xyz,
+            uv_a: j.a,
+            uv_b: j.b,
+        }
+    }
+
     /// The node at a pole of the surface of `side`, where its parameter `axis` is at its bound, reached by a step from
     /// `previous`: the other parameter does not determine the point there, and its rate is the quotient of two
     /// vanishing quantities. Both and the curvature are the limits along the branch, here continued from `previous`
@@ -1515,8 +1545,12 @@ impl Mul<f64> for Joint {
 /// both of its nodes, six conditions.
 const PIECE_DEGREE: usize = 5;
 
+/// The number of Bézier points of a piece of the guide between two nodes ([`GuideNode::uv_piece`]): one more than
+/// its degree.
+pub const GUIDE_PIECE_POINTS: usize = PIECE_DEGREE + 1;
+
 /// The six coefficients of a piece over s ∈ [0, 1], as Bézier points or in the power basis (`c[j]` belongs to sʲ).
-type Coefficients = [Joint; PIECE_DEGREE + 1];
+type Coefficients = [Joint; GUIDE_PIECE_POINTS];
 
 /// The Bézier points of the quintic piece between two nodes over s ∈ [0, 1] (t from `n0.t` to `n1.t`): the point and
 /// both points in the parameter planes after Hermite from their values and their first and second derivatives at both

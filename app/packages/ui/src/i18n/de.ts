@@ -708,6 +708,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'einem Punkt.',
   'error.Operation.Boolean.SheetOperands': '{o0} ist ein Sheet, das diese Verknüpfung nicht verarbeiten kann.',
   'error.Operation.Boolean.NotDividing': 'Das Sheet {o0} teilt den Körper nicht: Sein Rand liegt in ihm.',
+  'error.Operation.Boolean.SeamedRing':
+    'Die geschlossene Edge {o0} hat eine Naht in ihrer Curve, über die hinweg sie nicht geschnitten werden kann.',
   'error.Operation.Boolean.Touching': '{o0} und {o1} berühren sich ohne gemeinsame Kante.',
   'error.Operation.Boolean.IntersectionFailed.NotConverged': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Operation.Boolean.IntersectionFailed.Coincident':

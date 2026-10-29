@@ -681,6 +681,7 @@ export const en = {
     'The result would not be a manifold: an edge with more than two faces, or a wall of no thickness at a point.',
   'error.Operation.Boolean.SheetOperands': '{o0} is a sheet, which this combination cannot take.',
   'error.Operation.Boolean.NotDividing': 'The sheet {o0} does not divide the body: its rim lies inside it.',
+  'error.Operation.Boolean.SeamedRing': 'The closed edge {o0} has a seam in its curve, across which it cannot be cut.',
   'error.Operation.Boolean.Touching': '{o0} and {o1} touch without a common edge.',
   'error.Operation.Boolean.IntersectionFailed.NotConverged': 'An intersection of {o0} and {o1} failed.',
   'error.Operation.Boolean.IntersectionFailed.Coincident':

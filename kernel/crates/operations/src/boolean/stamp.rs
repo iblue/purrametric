@@ -69,7 +69,8 @@ impl Stamped {
 /// # Errors
 /// [`BooleanError::NotDividing`] if a chain of cut edges ends in a face of the target, against a sheet tool: the rim
 /// of the sheet crosses the target, so the sheet does not divide it (against a solid the chains close, and a loose end
-/// is a bug of the imprinting).
+/// is a bug of the imprinting); [`BooleanError::SeamedRing`] for a ring edge to be split on a curve that does not
+/// repeat.
 pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<Stamped, BooleanError> {
     // A sheet target keeps no face of its solid tool (see below): the tool gets vertices only where its edges are
     // split, so that none is left without edges.
@@ -84,7 +85,7 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
     ];
     let group_at: [BTreeMap<VertexId, usize>; 2] =
         [0, 1].map(|s| group_vertex[s].iter().map(|(&g, &v)| (v, g)).collect());
-    let pieces = split(world, table, &group_vertex);
+    let pieces = split(world, table, &group_vertex)?;
     let mut stamped = Stamped {
         pairs: Vec::new(),
         root: ops.faces.iter().flatten().map(|&f| (f, f)).collect(),
@@ -314,11 +315,15 @@ fn group_vertices(
 
 /// Splits the edges of both operands at every used group that carries them in its interior, at the parameter of the
 /// first event of the group on that edge. Returns the pieces of every split edge.
+///
+/// # Errors
+/// [`BooleanError::SeamedRing`] for a ring edge to be split whose curve does not repeat over its range: closed over
+/// [t, t + (t1 − t0)] at its first place, it would run beyond its range, where its curve has no points of the ring.
 fn split(
     world: &mut World,
     table: &Table,
     group_vertex: &[BTreeMap<usize, VertexId>; 2],
-) -> BTreeMap<EdgeId, Vec<EdgeId>> {
+) -> Result<BTreeMap<EdgeId, Vec<EdgeId>>, BooleanError> {
     let mut seen: BTreeMap<(EdgeId, usize), ()> = BTreeMap::new();
     let mut splits = Vec::new();
     for (i, ev) in table.events.iter().enumerate() {
@@ -338,11 +343,17 @@ fn split(
             }
         }
     }
-    world
+    if let Some(s) = splits.iter().find(|s| {
+        let e = world.edge(s.edge);
+        e.is_ring() && !e.repeats_over_range()
+    }) {
+        return Err(BooleanError::SeamedRing(s.edge));
+    }
+    Ok(world
         .split_edges(&splits)
         .into_iter()
         .map(|p| (p.edge, p.pieces))
-        .collect()
+        .collect())
 }
 
 /// The pieces of `edge` (itself if it was not split) whose middle lies in [t0, t1], in the order of the curve; on a

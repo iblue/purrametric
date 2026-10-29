@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-28-151648: a D-shaped profile on Right (a rectangle 112.81 by 74.65 with an arc of radius 44.37 on one side) extruded by 49, two of its edges rounded with r = 29 (Fillet 2) and the edge of the arc on the end with r = 18 (Fillet 3), and a profile on the side at y = 67.95 between a large arc and three lines, whose arc ends on the outlines of the rounds of the end (r = 18), extruded by 102 into the block and removed (Extrude 2). The cut curves of the large cylinder with the rounds run within 10^-3 mm of its straight edges, which left a face 1.3e-5 wide in u on the cylinder; classifying beyond it counted the lane across the sliver at the start of the path, and the imprint aborted with Internal.Inconsistent. Expected: the cut builds."
+
+# Checked: the block alone (Extrude 2 suppressed) has 442 431.774 (the profile, 9 493.7 by its rectangle and its
+# segment, times 49 is 465 191; the rounds remove 22 759, against an estimate of 21 900 from (1 - pi/4) r^2 along
+# the two straight edges of 49 and the arc by Pappus, the rest where the rounds meet); the tool intersected with it
+# instead of removed gives 72 654.251, and 442 431.774 - 72 654.251 = 369 777.523 is the volume here. V - E + F =
+# 22 - 35 + 15 = 2 for one shell of genus 0.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 35
+vertices = 22
+genus = 0
+volume = 369777.5223307738
+area = 35019.91003485286
+centroid = [19.771158158994133, 2.5247695411255977, 8.404328848875075]

@@ -126,6 +126,8 @@ fn apex(cone: &Cone) -> Vec3 {
 
 /// The generators of a cone in the directions `ds` from its apex, each a line from the apex (shared as the point
 /// `apex`) along the generator: on the cone the line of constant u from v at the apex, on `other` the curve of `lift`.
+/// A direction decided as a touch within a tolerance misses the cone by a small angle ε, |d · z − cos α| / sin α; its
+/// line then deviates from the cone by ε over its reach, which its deviation states (at least the linear resolution).
 fn generators(
     pair: Pair<'_>,
     cone_is_a: bool,
@@ -150,7 +152,9 @@ fn generators(
         hint: None,
     });
     let reach = pair.region.space.diagonal() + pair.region.space.center().dist(top);
+    let (sin, cos) = sin_cos(cone.half_angle());
     for &d in ds {
+        let off = (d.dot(f.z()) - cos).abs() / sin;
         let line = Curve::Line(Line::new(top, d));
         let local = f.local_vector(d).xy();
         let on_cone = Lift::Exact(PCurve::Line2(Line2::new(
@@ -169,7 +173,7 @@ fn generators(
             lifts,
             stops: &[Stop::Shared(0.0, point)],
             contact,
-            deviation: LINEAR_RESOLUTION,
+            deviation: (off * reach).max(LINEAR_RESOLUTION),
         };
         emit(pair, &lifted, geometry)?;
     }
@@ -186,8 +190,8 @@ fn generators(
 }
 
 /// The unit directions d with d · z₁ = c₁ and d · z₂ = c₂ (unit z₁, z₂ not parallel): the circles of two cones of
-/// directions on the unit sphere, met in none, one (touching within `slack`, the square of the sine of the angle of
-/// the touch) or two directions.
+/// directions on the unit sphere, met in none, one (touching within `slack`, a bound on 1 − |b|² for the direction b
+/// between the two, the square of the sine of half the angle between them) or two directions.
 fn common_directions(z1: Vec3, c1: f64, z2: Vec3, c2: f64, slack: f64) -> (Vec<Vec3>, Contact) {
     let c = z1.dot(z2);
     let det = 1.0 - c * c;
@@ -225,8 +229,15 @@ fn plane_cone(
     let (sin, cos) = sin_cos(cone.half_angle());
     let mut geometry = Geometry::default();
     if (top - plane.frame().origin()).dot(n).abs() <= tol {
-        // Through the apex: the generators in the plane, at the half angle from the axis.
-        let (ds, contact) = common_directions(z, cos, n, 0.0, ANGULAR_RESOLUTION);
+        // Through the apex: the generators in the plane, at the half angle from the axis. Two generators at ±θ from
+        // the one between them leave 1 − |base|² = sin²α · θ² to `common_directions`, and the plane then misses the
+        // plane tangent along the middle one by the angle φ = θ² · sin α · cos α / 2, so lies off the cone by φ · L
+        // at the distance L from the apex. By the rule for directions it touches the cone if φ times the size of the
+        // region is at most the tolerance: a slack of 2 · tan α · tol / size. On a flat cone the plane hugs it over a
+        // wide strip: a cone of 84° touched by a plane 2·10⁻⁹ off was cut in two generators 0.005 apart, both lines
+        // within the tolerance of the touch, which split the face of the plane into a sliver.
+        let slack = 2.0 * (sin / cos) * tol / s;
+        let (ds, contact) = common_directions(z, cos, n, 0.0, slack);
         let lift = |curve: &Curve| -> Result<Lift, Unclosed> {
             if !lies_in_plane(curve, plane) {
                 return Err(Unclosed::Traced);
@@ -560,6 +571,41 @@ mod tests {
         assert!(x.branches.is_empty());
         assert_eq!(x.points.len(), 1);
         assert_eq!(x.points[0].kind, PointKind::Touching);
+    }
+
+    #[test]
+    fn a_plane_through_the_apex_touches_a_flat_cone_where_it_misses_the_tangent_plane_within_the_tolerance() {
+        // A cone of 84° about z, its generator g along x and the plane tangent along it (normal t), tilted about the
+        // tangent across g by φ: it cuts the generators at ±θ, θ² = 2φ / (sin α cos α), and lies off the cone by
+        // φ · L at the distance L from the apex.
+        let half = 84.0 * PI / 180.0;
+        let (s, co) = sin_cos(half);
+        let k = Surface::Cone(Cone::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z), s / co, half));
+        let Surface::Cone(c) = &k else { unreachable!() };
+        assert!(apex(c).length() < 1e-9, "the apex lies at the origin");
+        let (g, t) = (Vec3::new(s, 0.0, co), Vec3::new(co, 0.0, -s));
+        let size = region(&k, &k).space.diagonal();
+        let tilted = |phi: f64| {
+            let (sp, cp) = sin_cos(phi);
+            plane(Vec3::ZERO, t * cp + g * sp)
+        };
+        // A quarter of the tolerance over the region: one generator, touching, though the two of the exact plane
+        // part by 2 sin α · θ · 10 ≈ 0.016 at the rim of the region.
+        let within = intersect(&tilted(TOL / 4.0 / size), &k);
+        assert_eq!(within.branches.len(), 1);
+        assert_eq!(within.branches[0].contact, Contact::Tangential);
+        assert!(within.branches[0].deviation <= TOL);
+        let Curve::Line(line) = &within.branches[0].curve else {
+            panic!("a generator is a line");
+        };
+        assert!(
+            line.direction().dist(g) < 1e-6,
+            "the generator between the two, got {line:?}"
+        );
+        // Twice the tolerance over the region: the two generators.
+        let beyond = intersect(&tilted(2.0 * TOL / size), &k);
+        assert_eq!(beyond.branches.len(), 2);
+        assert!(beyond.branches.iter().all(|b| b.contact == Contact::Transversal));
     }
 
     #[test]

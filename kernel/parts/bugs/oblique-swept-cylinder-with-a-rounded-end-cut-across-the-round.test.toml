@@ -1,0 +1,9 @@
+description = "Bug report 2026-10-28-150703: a circle of radius 58.15 on Top swept along a line to (0, 40.72, 36.12) on Right (an oblique cylinder), the edge of its end rounded with r = 16 (Fillet 1), and a circle of radius 14.12 on Front extruded by 10 and removed across the round (Extrude 1). The ring edge where the round meets the side lies on a curve on the blend whose curve in the parameter plane is a clamped NURBS over [0, 2 pi]: closed, but not repeating beyond its range. Cut at two places, the ring was closed over [3.91, 3.91 + 2 pi] and its piece beyond 2 pi lay 122 mm off its faces: Internal.Check after the boolean. Today Extrude 1 fails with Operation.Boolean.SeamedRing. Expected: the fillet gives its ring edges curves that repeat, and the cut builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds rings that repeat, the failure gives way to the checked
+# bodies.
+
+[fails]
+feature = "Extrude 1"
+error = "Operation.Boolean.SeamedRing"

@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-184935: a circular segment on Right (an arc of radius 64.67 over a chord at z = 0) revolved by 179 degrees about a vertical line at y = -227.91 (Revolve 1, its chord sweeping a flat annulus in z = 0), and a circular segment on Front (an arc of radius 65.89 over a chord along x at z = 0) revolved by 99 degrees about a line in Front and added (Revolve 2). The chord sweeps a cone of 84 degrees that touches z = 0 along the chord; a rounding of 2e-9 made the plane cut it in two generators 0.005 apart, and the imprint aborted with Internal.Inconsistent. Expected: the revolve builds, the cone touching the annulus."
+
+# Checked by a Monte Carlo integration (16 million points in the box of both, membership by the definitions of
+# both revolved segments): 4 634 062 and 1 890 450 for the bodies alone (4 636 050 and 1 888 424 by the kernel) and
+# 5 898 179 +- 2 677 for the union, against 5 897 172 here. V - E + F = 15 - 23 + 10 = 2 for one shell of genus 0.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 5897171.96137178
+area = 292744.2645774658
+centroid = [-5.367361478834724, -82.00655632122401, 30.744640978986972]

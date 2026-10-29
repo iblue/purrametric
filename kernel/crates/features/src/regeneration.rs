@@ -185,6 +185,7 @@ impl<'a> Regeneration<'a> {
                 BooleanError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
                 BooleanError::BelowMinimumSize(a, b) => (vec![vertex(*a), vertex(*b)], None),
                 BooleanError::NotManifold(edges) => (edges.iter().map(|&e| edge(e)).collect(), None),
+                BooleanError::SeamedRing(e) => (vec![edge(*e)], None),
                 BooleanError::Touching(a, b) => (vec![face(*a), face(*b)], None),
                 BooleanError::IntersectionFailed(pair, why) => {
                     let objects = match *pair {

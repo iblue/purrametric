@@ -76,8 +76,8 @@
         "NotConverged": 14,
         "Projections": 478,
         "QuadratureIntervals": 64,
-        "RootSteps": 245,
-        "SurfaceEvaluations": 8948
+        "RootSteps": 352,
+        "SurfaceEvaluations": 8952
       }
     }
   ]

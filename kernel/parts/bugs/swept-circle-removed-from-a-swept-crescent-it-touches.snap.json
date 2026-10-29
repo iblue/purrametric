@@ -77,15 +77,15 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 131195,
+        "CurveEvaluations": 131203,
         "LeafCopies": 15,
         "NewtonSolves": 4218,
         "NewtonSteps": 5128,
         "NotConverged": 178,
         "Projections": 34382,
         "QuadratureIntervals": 826,
-        "RootSteps": 12808,
-        "SurfaceEvaluations": 104847
+        "RootSteps": 13477,
+        "SurfaceEvaluations": 104855
       }
     }
   ]
