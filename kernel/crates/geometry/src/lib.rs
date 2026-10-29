@@ -111,8 +111,9 @@ pub use extrusion::ExtrusionSurface;
 pub use fit::{FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FitPoint, Join};
 pub use frame::{Frame, Frame2};
 pub use intersection_curve::{
-    CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GuideChunk, GuideNode, GuidePoint, IntersectionCurve,
-    IntersectionPCurve, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, Side, SurfacePair, TouchZone,
+    CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GUIDE_PIECE_POINTS, GuideChunk, GuideNode, GuidePoint,
+    IntersectionCurve, IntersectionPCurve, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, Side, SurfacePair,
+    TouchZone,
 };
 pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE};
 pub use line::Line;

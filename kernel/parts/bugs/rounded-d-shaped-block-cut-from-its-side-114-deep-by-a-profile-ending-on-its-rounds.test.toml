@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-151725: a D-shaped profile on Right (a rectangle 112.81 by 74.65 with an arc of radius 44.37 on one side) extruded by 49, two of its edges rounded with r = 29 (Fillet 2) and the edge of the arc on the end with r = 18 (Fillet 3), and a profile on the side at y = 67.95 between a large arc and three lines, whose arc ends on the outlines of the rounds of the end (r = 18), extruded by 114 into the block and removed (Extrude 2). A plane of the cut crossed the round of the end near the top of its tube twice within one step of the trace, and the branch ran on beyond the range of the face, which then had its part inside twice; the cylinder of the cut met the round along a generator of its rim, ended 1.25e-4 off the event there, and a second branch started from the event. Classifying the regions failed with Internal.Inconsistent. Expected: the cut builds."
+
+# Checked: the block alone (Extrude 2 suppressed) has 442 431.774 (see the test of the cut 102 deep); the tool
+# intersected with it instead of removed gives 80 972.678, and 442 431.774 - 80 972.678 = 361 459.096 is the volume
+# here. V - E + F = 22 - 35 + 15 = 2 for one shell of genus 0.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 35
+vertices = 22
+genus = 0
+volume = 361459.0956975005
+area = 34923.82285196087
+centroid = [19.24510094424112, 3.5026097098405806, 8.412052668178983]

@@ -90,14 +90,14 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 6621,
+        "CurveEvaluations": 6637,
         "LeafCopies": 9,
         "NewtonSolves": 5916,
         "NewtonSteps": 6766,
         "NotConverged": 76,
         "Projections": 159,
         "QuadratureIntervals": 166,
-        "SurfaceEvaluations": 45022
+        "SurfaceEvaluations": 45024
       }
     }
   ]

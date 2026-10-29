@@ -339,14 +339,14 @@
     {
       "feature": "Fillet 9",
       "counters": {
-        "CurveEvaluations": 32071,
+        "CurveEvaluations": 32103,
         "LeafCopies": 25,
         "NewtonSolves": 7253,
         "NewtonSteps": 6522,
         "NotConverged": 123,
         "Projections": 3367,
         "QuadratureIntervals": 1445,
-        "RootSteps": 1173,
+        "RootSteps": 1257,
         "SurfaceEvaluations": 82372
       }
     }

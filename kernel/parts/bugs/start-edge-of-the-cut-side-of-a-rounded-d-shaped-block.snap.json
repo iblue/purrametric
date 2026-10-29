@@ -124,7 +124,7 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 20257,
+        "CurveEvaluations": 20285,
         "LeafCopies": 21,
         "NewtonSolves": 3082,
         "NewtonSteps": 3559,

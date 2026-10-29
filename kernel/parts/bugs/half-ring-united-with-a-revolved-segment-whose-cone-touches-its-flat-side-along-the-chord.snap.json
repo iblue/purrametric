@@ -71,15 +71,15 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 17106,
+        "CurveEvaluations": 17114,
         "LeafCopies": 9,
         "NewtonSolves": 5655,
         "NewtonSteps": 7529,
         "NotConverged": 73,
         "Projections": 7343,
         "QuadratureIntervals": 872,
-        "RootSteps": 5068,
-        "SurfaceEvaluations": 53704
+        "RootSteps": 5521,
+        "SurfaceEvaluations": 53712
       }
     }
   ]

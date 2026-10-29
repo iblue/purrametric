@@ -70,21 +70,21 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 76176,
+        "CurveEvaluations": 76853,
         "LeafCopies": 9,
-        "NewtonSolves": 5285,
-        "NewtonSteps": 6664,
-        "NotConverged": 131,
-        "Projections": 8936,
+        "NewtonSolves": 5299,
+        "NewtonSteps": 6678,
+        "NotConverged": 141,
+        "Projections": 8958,
         "QuadratureIntervals": 654,
-        "RootSteps": 5868,
-        "SurfaceEvaluations": 71078
+        "RootSteps": 6092,
+        "SurfaceEvaluations": 71097
       }
     },
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 71802,
+        "CurveEvaluations": 71822,
         "LeafCopies": 23,
         "NewtonSolves": 7227,
         "NewtonSteps": 7134,

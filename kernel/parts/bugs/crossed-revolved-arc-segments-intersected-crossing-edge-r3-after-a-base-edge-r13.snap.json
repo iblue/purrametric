@@ -76,15 +76,15 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 76017,
+        "CurveEvaluations": 76694,
         "LeafCopies": 11,
-        "NewtonSolves": 5285,
-        "NewtonSteps": 6664,
-        "NotConverged": 131,
-        "Projections": 8935,
+        "NewtonSolves": 5299,
+        "NewtonSteps": 6678,
+        "NotConverged": 141,
+        "Projections": 8957,
         "QuadratureIntervals": 737,
-        "RootSteps": 5868,
-        "SurfaceEvaluations": 70918
+        "RootSteps": 6092,
+        "SurfaceEvaluations": 70937
       }
     },
     {
@@ -104,15 +104,15 @@
     {
       "feature": "Fillet 11",
       "counters": {
-        "CurveEvaluations": 2507340,
+        "CurveEvaluations": 2507462,
         "LeafCopies": 29,
-        "NewtonSolves": 136692,
-        "NewtonSteps": 173029,
-        "NotConverged": 54409,
-        "Projections": 36944,
+        "NewtonSolves": 136694,
+        "NewtonSteps": 173031,
+        "NotConverged": 54411,
+        "Projections": 36946,
         "QuadratureIntervals": 4579,
-        "RootSteps": 9672,
-        "SurfaceEvaluations": 4097760
+        "RootSteps": 9812,
+        "SurfaceEvaluations": 4097768
       }
     }
   ]
