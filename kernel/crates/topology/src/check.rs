@@ -104,6 +104,12 @@ pub enum CheckError {
         /// The edge.
         edge: EdgeId,
     },
+    /// A ring edge whose curve does not repeat over its range ([`crate::EdgeRef::repeats_over_range`]): it has a
+    /// seam at t0, beyond which it does not run on, and cannot be cut at any parameter as a ring edge must.
+    SeamedRing {
+        /// The edge.
+        edge: EdgeId,
+    },
 }
 
 /// When the check runs, which decides whether edges and vertices must have names.
@@ -199,7 +205,7 @@ impl World {
     /// - every object is reachable from the bodies, and every relation is stored in both directions;
     /// - a body has shells, a sheet exactly one; every shell has faces;
     /// - every loop is chained; every edge has one or two lanes, two of them one `Along` and one `Against`, both in the
-    ///   same shell; every vertex has edges;
+    ///   same shell; the curve of every ring edge repeats over its range; every vertex has edges;
     /// - the shells of a solid are closed;
     /// - per shell χ′ = V − E + Σ_f (2 − L_f) + B is even and at most 2 + 2 T (independent of the genus of the faces,
     ///   which needs the windings and is checked by the full check);
@@ -318,6 +324,9 @@ impl World {
                 } else {
                     errors.push(one_way(TopologyKind::Edge, e.index()));
                 }
+            }
+            if edge.is_ring() && !self.edge(e).repeats_over_range() {
+                errors.push(CheckError::SeamedRing { edge: e });
             }
             if count == 2 {
                 let mut it = edge.lanes().map(|l| self.lanes.get(l));

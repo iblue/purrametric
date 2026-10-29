@@ -937,6 +937,18 @@ fn the_check_finds_an_edge_between_two_shells() {
 }
 
 #[test]
+fn the_check_finds_a_ring_edge_with_a_seam() {
+    // A rim of the cylinder over a full turn of its circle repeats; over half a turn it would end at a seam.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let ring = world.body(body).edges().next().expect("edges").id();
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    world.edges.get_mut(ring).t1 = TAU / 2.0;
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(errors.contains(&CheckError::SeamedRing { edge: ring }), "{errors:?}");
+}
+
+#[test]
 fn the_check_finds_a_shell_against_the_formula_of_euler_and_poincare() {
     // A disc bounded by a ring edge added to the shell of the cube: one more face, its boundary a chain of its own,
     // and no vertex or edge with vertices, so the reduced characteristic rises from 2 to 4.

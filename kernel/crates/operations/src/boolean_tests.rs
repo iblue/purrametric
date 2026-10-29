@@ -12,7 +12,7 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, asin, sin_cos, sqrt};
-use pm_topology::{BodyId, BodyKind, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
+use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
 use crate::{BoolOp, BooleanError, BooleanResult, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -1657,7 +1657,6 @@ fn a_ring_edge_on_a_curve_closed_only_over_its_range_fails_where_it_is_cut() {
     ));
     let mut world = World::new();
     let column = column_on_curve(&mut world, seamed, (0.0, 5.0), 10.0);
-    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     let ring = world
         .body(column)
         .edges()
@@ -1665,6 +1664,13 @@ fn a_ring_edge_on_a_curve_closed_only_over_its_range_fails_where_it_is_cut() {
         .expect("the ring of the top")
         .id();
     assert!(!world.edge(ring).repeats_over_range());
+    // Such a column is built here by hand only: the check of the topology finds its rings, so no operation leaves it.
+    let seams = world.check_topology(CheckScope::Operation);
+    assert!(seams.contains(&CheckError::SeamedRing { edge: ring }), "{seams:?}");
+    assert!(
+        seams.iter().all(|e| matches!(e, CheckError::SeamedRing { .. })),
+        "{seams:?}"
+    );
     let tool = block(&mut world, 2, Vec3::new(3.0, -1.0, 8.0), Vec3::new(8.0, 1.0, 12.0));
     let failed = world.boolean(column, &[tool], BoolOp::Subtract);
     assert_eq!(failed, Err(BooleanError::SeamedRing(ring)));
