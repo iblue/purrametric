@@ -83,10 +83,13 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 5900,
-        "Projections": 3797,
-        "RootSteps": 1478,
-        "SurfaceEvaluations": 2436
+        "CurveEvaluations": 271966,
+        "NewtonSolves": 4561,
+        "NewtonSteps": 6538,
+        "NotConverged": 129,
+        "Projections": 17546,
+        "RootSteps": 2902,
+        "SurfaceEvaluations": 73841
       }
     }
   ]

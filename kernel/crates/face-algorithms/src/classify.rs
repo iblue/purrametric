@@ -112,7 +112,10 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 /// 6.6·10⁻⁶ from its lane. Every path to it ends at the lane, and were that degenerate, no path would decide. The
 /// hit at the end counts if the point lies on the side of the lane the path turned to: then the path crossed it.
 /// Rejected: a tolerance in (u, v) scaled by the largest length of a unit step of the surface, which would keep such
-/// a point clear of its lanes but costs a measurement of the surface per test.
+/// a point clear of its lanes but costs a measurement of the surface per test. The start alike: on a face narrower in
+/// (u, v) than [`UV_CROSSING_TOL`] (a sliver 1.3·10⁻⁵ wide in u on a cylinder of radius 82, 10⁻³ in space) the
+/// middle of the reference lane lies within it of the lane across, and the path leaving away from that lane meets it
+/// at its start. The hit there counts if the start lies on the side of the lane the path turned away from.
 ///
 /// The path also runs along a lane where it meets it at an angle within what the curvature of the lane leaves open
 /// ([`is_tangent_within`] with [`UV_CROSSING_TOL`], the path being straight): there the lane, bending, crosses back
@@ -157,6 +160,17 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
         }
         if hit.contact == Contact::Tangential || hit.at_vertex {
             return None;
+        }
+        if hit.t <= UV_CROSSING_TOL {
+            // The start lies within the tolerance of another lane in (u, v), on a face narrower there than it: the
+            // path crossed that lane only if the start lies on the side the path turned away from.
+            let side = tangent.cross(start - hit.on_lane);
+            if side == 0.0 {
+                return None;
+            }
+            if (side > 0.0) == to_left {
+                return Some(());
+            }
         }
         if hit.t >= length - UV_CROSSING_TOL {
             // The point lies off the boundary in space (decided before), but within the tolerance of the lane in
