@@ -90,7 +90,7 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 287,
-        "Classifications": 1482,
+        "Classifications": 1480,
         "CurveEvaluations": 34430,
         "CurveSurfaceIntersections": 206,
         "FaceIntersections": 79,
@@ -99,11 +99,11 @@
         "NewtonSolves": 4953,
         "NewtonSteps": 4459,
         "NotConverged": 66,
-        "Projections": 5280,
+        "Projections": 5270,
         "QuadratureIntervals": 120,
         "RootSteps": 712,
         "SubdivisionPairs": 264,
-        "SurfaceEvaluations": 41246,
+        "SurfaceEvaluations": 41244,
         "SurfaceIntersections": 79
       }
     }

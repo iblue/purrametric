@@ -9,7 +9,7 @@
         "t1": 4.71238898038469,
         "ends": {
           "type": "open",
-          "start": 3,
+          "start": 1,
           "end": 0
         },
         "deviation": 0.00001,
@@ -68,7 +68,7 @@
         "ends": {
           "type": "open",
           "start": 0,
-          "end": 4
+          "end": 2
         },
         "deviation": 0.00001,
         "samples": [
@@ -126,7 +126,7 @@
         "ends": {
           "type": "open",
           "start": 0,
-          "end": 5
+          "end": 3
         },
         "deviation": 0.00001,
         "samples": [
@@ -183,7 +183,7 @@
         "t1": 7.853981633974483,
         "ends": {
           "type": "open",
-          "start": 6,
+          "start": 4,
           "end": 0
         },
         "deviation": 0.00001,
@@ -250,28 +250,6 @@
       },
       {
         "kind": {
-          "type": "junction"
-        },
-        "position": [
-          0.0,
-          0.0,
-          2.0
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "junction"
-        },
-        "position": [
-          0.0,
-          0.0,
-          -2.0
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
           "type": "boundary",
           "limit": null
         },
@@ -320,7 +298,7 @@
       }
     ]
   },
-  "hash": "ad47570dfab94062",
+  "hash": "27dfba8cd371deb0",
   "counters": [
     {
       "feature": "Intersect",

@@ -56,13 +56,13 @@
       "feature": "Revolve 2",
       "counters": {
         "CandidatePairs": 3,
-        "Classifications": 4,
-        "CurveEvaluations": 174,
+        "Classifications": 8,
+        "CurveEvaluations": 188,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 2,
         "LeafCopies": 2,
-        "Projections": 42,
-        "SurfaceEvaluations": 39,
+        "Projections": 46,
+        "SurfaceEvaluations": 45,
         "SurfaceIntersections": 2
       }
     }

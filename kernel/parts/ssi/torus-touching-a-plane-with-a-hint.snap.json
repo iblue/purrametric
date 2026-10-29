@@ -14,21 +14,10 @@
           0.0
         ],
         "hint": 0
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          6.0,
-          0.0,
-          0.0
-        ],
-        "hint": null
       }
     ]
   },
-  "hash": "68b4100918d22c1f",
+  "hash": "d8e35ca7b3f218c2",
   "counters": [
     {
       "feature": "Intersect",

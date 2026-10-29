@@ -3,8 +3,9 @@ Two cylinders of radius 2, one about x and one about y, both over their upper ha
 π − 0.3 around it, so that the curves end on its rim): they meet in the two ellipses in the planes x = y and x = −y,
 which cross at (0, 0, 2), where the cylinders touch. With that point as a hint, a junction, the halves of the
 ellipses that lie in both faces are 4 transversal pieces from the junction to the rim of the first face. Points: the
-junction with the hint 0, 4 on the rim, and two more where 5 would do: the junction again without the hint, and the
-crossing of the ellipses at (0, 0, −2), which lies outside both faces.
+junction with the hint 0 and 4 on the rim, 5. The closed form gives the junction once more, which is that point of the
+hints and not a second one, and the crossing of the ellipses at (0, 0, −2), which lies outside both faces and ends no
+piece.
 """
 through = [[0.0, 0.0, 2.0]]
 
@@ -32,6 +33,7 @@ radius = 2.0
 
 [expect]
 pieces = 4
+points = 5
 
 [budget]
 surface_evaluations = 16

@@ -79,6 +79,19 @@
 //!   are not determined there, and the start belongs to the singular point. Its candidates within twice the zone of a
 //!   crossing are one with it, at the one where the normals are nearest to parallel; the place of a crossing is only
 //!   determined to its zone, its distance to the tolerance.
+//! - Likewise the candidates in the zone of an isolated point `Touching` are one with it, not only those within the
+//!   tolerance of each other: at the one where the surfaces are nearest, the place the rule for nearly touching
+//!   surfaces gives the point. The zone is where the second order keeps the surfaces within the tolerance of each
+//!   other, ½ · |Q(x, x)| ≤ tol: the ellipse in the tangent plane with the half axes w₁ and w₂ along the eigenvectors,
+//!   within w₁ of the point ([`ZoneOfTouch`]). A candidate is a critical point of the distance found from the middle
+//!   of a suspicious leaf, or a start where the surfaces do not cut across, and across the zone the distance stays
+//!   within the tolerance, where its gradient is too flat to pin the critical point down: a torus touching a plane gave
+//!   12 points `Touching` for one touch, up to 4·10⁻⁴ apart and each farther than the tolerance from the others. In the
+//!   zone no second touch can be told from the first, the surfaces lying within the tolerance between them. Rejected:
+//!   the ball of radius w₂ of the classification (in which a closed branch is a cut shallower than the tolerance),
+//!   which leaves the candidates along the flatter direction: a torus about z touching the plane x = 6 at its outer
+//!   equator gave candidates 0.006 from the touch along the equator, beyond w₂ = 0.0045 but within w₁ = 0.011; and
+//!   merging the points `Touching` after the classification, a second place for the same decision.
 //! - Whether a start lies on a known branch is asked of its seed too: beside a crossing the band in which the surfaces
 //!   lie within the tolerance is wide, and a start there can lie farther than the tolerance from its branch.
 //! - The rims of the leaves are not intersected one by one: every parameter line that bounds a leaf is intersected
@@ -337,6 +350,33 @@ enum Stop {
     Loop,
     /// It runs into a singular point after its last node, at t and the point.
     Singular(f64, Vec3),
+}
+
+/// The zone of an isolated point `Touching` (see the module): where the second order keeps the surfaces within the
+/// tolerance of each other, ½ · |Q(x, x)| ≤ tol for x the offset from the point in the common tangent plane, an
+/// ellipse with the half axes w₁ and w₂; and within w₁ of the point, the farthest the ellipse reaches, since the
+/// tangent plane does not see an offset along the normal (the other pole of a sphere lies in the ellipse about the
+/// first, at the offset zero).
+///
+/// Invariant: `axes` is the orthonormal basis of the common tangent plane at `centre` in which `q` holds the entries
+/// (q₁₁, q₁₂, q₂₂) of Q, and `reach` is w₁ for them. Established by [`Search::zone_of_touch`].
+#[derive(Clone, Copy, Debug)]
+struct ZoneOfTouch {
+    centre: Vec3,
+    axes: [Vec3; 2],
+    q: [f64; 3],
+    reach: f64,
+    tol: f64,
+}
+
+impl ZoneOfTouch {
+    /// True if `x` lies in the zone.
+    fn holds(&self, x: Vec3) -> bool {
+        let d = x - self.centre;
+        let (c, s) = (d.dot(self.axes[0]), d.dot(self.axes[1]));
+        let [q11, q12, q22] = self.q;
+        d.length() <= self.reach && (q11 * c * c + 2.0 * q12 * c * s + q22 * s * s).abs() <= 2.0 * self.tol
+    }
 }
 
 /// A candidate for a singular point: where, and which branches end there (index of the branch, 0 for its start, 1 for
@@ -1515,10 +1555,10 @@ impl<'s> Search<'s> {
     }
 
     /// The singular points of the candidates, see the module: points `Touching` and `Junction`, or the failure.
-    /// Candidates nearer than the tolerance merge. Where two branches cross, the half branches without a traced
-    /// branch are traced from a seed beside the crossing, and every branch that ends there or passes it ends in the
-    /// point `Junction`, with a zone of touch at that end; new branches can bring new candidates, so the candidates
-    /// form a queue.
+    /// Candidates nearer than the tolerance merge, and those in the zone of a crossing or of an isolated touch merge
+    /// into it. Where two branches cross, the half branches without a traced branch are traced from a seed beside the
+    /// crossing, and every branch that ends there or passes it ends in the point `Junction`, with a zone of touch at
+    /// that end; new branches can bring new candidates, so the candidates form a queue.
     fn singular_points(
         &self,
         candidates: Vec<Candidate>,
@@ -1620,6 +1660,24 @@ impl<'s> Search<'s> {
                 }
                 continue;
             }
+            // The candidates in the zone of an isolated touch are one with it (see the module); its point is the one
+            // where the surfaces are nearest. The zone only where candidates are left to hold.
+            if next < queue.len() {
+                let zone = self.zone_of_touch(&p, w1);
+                let mut j = next;
+                while j < queue.len() {
+                    if zone.holds(queue[j].point.position) {
+                        let other = queue.remove(j);
+                        if self.gap(&other.point) < self.gap(&c.point) {
+                            c.point = other.point;
+                        }
+                        c.ends.extend(other.ends);
+                    } else {
+                        j += 1;
+                    }
+                }
+            }
+            let p = c.point;
             if !c.ends.is_empty() {
                 return Err(IntersectionError::NotConverged(p.position));
             }
@@ -1874,6 +1932,23 @@ impl<'s> Search<'s> {
         }
         let q = best.map_or_else(|| r.curve.eval((r.t0 + r.t1) / 2.0), |(_, q)| q);
         (q - p).normalized()
+    }
+
+    /// The zone of the isolated touch at `p`, whose larger reach ([`Search::reaches`]) is `w1`.
+    ///
+    /// # Preconditions
+    /// Q is defined at `p` (its eigenvalues classified it as an isolated touch); `w1` is its larger reach.
+    fn zone_of_touch(&self, p: &GuidePoint, w1: f64) -> ZoneOfTouch {
+        let (axes, q) = self
+            .second_order(p)
+            .expect("the second order at an isolated touch is defined: it classified the touch");
+        ZoneOfTouch {
+            centre: p.position,
+            axes,
+            q,
+            reach: w1,
+            tol: self.tol,
+        }
     }
 
     /// The second order at `p` in an orthonormal basis (e₁, e₂) of the tangent plane of a: the entries (q₁₁, q₁₂,
@@ -2206,6 +2281,45 @@ mod tests {
             space: Box3::new(Vec3::new(-5.0, -5.0, -2.0), Vec3::new(5.0, 5.0, 2.0)),
         };
         (cylinder, torus, region)
+    }
+
+    #[test]
+    fn the_candidates_about_an_isolated_touch_are_one_point_where_the_surfaces_are_nearest() {
+        // A torus (R = 5, r = 1) about z over a patch about its outer equator and the plane x = 6, which touches it at
+        // (6, 0, 0): the suspicious leaves about the touch give candidates farther apart than the tolerance, some along
+        // the equator beyond w₂ = √(2 · tol / 1) (1 the curvature of the tube against the flat plane). Both ways
+        // report one point `Touching` there, the candidate where the surfaces are nearest, within w₂ of the touch.
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 5.0, 1.0));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(6.0, 0.0, 0.0), Vec3::X)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-0.5, -0.5), Vec2::new(0.5, 0.5)),
+            uv_b: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            space: Box3::new(Vec3::new(5.5, -2.0, -2.0), Vec3::new(6.5, 2.0, 2.0)),
+        };
+        let touch = Vec3::new(6.0, 0.0, 0.0);
+        let implicit = traced(&torus, &plane, &region, &Hints::default(), TOL).expect("a touch");
+        let general = traced_generally(&torus, &plane, &region, &Hints::default(), TOL).expect("a touch");
+        for x in [implicit, general] {
+            assert!(x.branches.is_empty());
+            assert_eq!(x.points.len(), 1, "{:?}", x.points);
+            assert_eq!(x.points[0].kind, PointKind::Touching);
+            assert!(x.points[0].position.dist(touch) <= sqrt(2.0 * TOL), "{:?}", x.points[0]);
+        }
+        // The zone reaches w₁ = √(2 · tol · 6) ≈ 0.011 along the equator, whose curvature is 1/6, and w₂ ≈ 0.0045
+        // along the tube.
+        let search = Search::new(&torus, &plane, &region, &[], TOL).expect("a search");
+        let at = GuidePoint {
+            position: touch,
+            uv_a: Vec2::ZERO,
+            uv_b: Vec2::ZERO,
+        };
+        let zone = search.zone_of_touch(&at, search.reaches(&at).0);
+        assert!(zone.holds(Vec3::new(6.0, 0.006, 0.0)));
+        assert!(zone.holds(Vec3::new(6.0, 0.0, 0.004)));
+        assert!(!zone.holds(Vec3::new(6.0, 0.0, 0.006)));
+        assert!(!zone.holds(Vec3::new(6.0, 0.012, 0.0)));
+        // Along the normal the tangent plane sees no offset: beyond w₁ all the same.
+        assert!(!zone.holds(Vec3::new(7.0, 0.0, 0.0)));
     }
 
     #[test]
@@ -2904,9 +3018,8 @@ mod tests {
     }
 
     /// The places of the singular points of `g` with their kinds: points of one kind within [`SAME_SINGULAR_POINT`] of
-    /// an earlier one are one place. Both ways report a point of touch as many points about it, one per suspicious
-    /// leaf whose critical point lies farther than the tolerance from the others but within the zone of the touch
-    /// (the merging of step 5 is by the tolerance), and how many depends on the subdivision, not on the geometry.
+    /// an earlier one are one place. Step 5 merges the candidates of a touch or a crossing within its zone, so that
+    /// each way reports a singular point once; the places compare the ways by the geometry, not by their points.
     fn singular_places(g: &Geometry) -> Vec<(PointKind, Vec3)> {
         let mut places: Vec<(PointKind, Vec3)> = Vec::new();
         for p in &g.points {

@@ -9,97 +9,21 @@
           "type": "touching"
         },
         "position": [
-          5.999999998282874,
-          -0.0001373291014987732,
-          -0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
           5.999999998981366,
           -0.00004577636717928435,
           -0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999998282874,
-          -0.0001373291014987732,
-          0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999998981366,
-          -0.00004577636717928435,
-          0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999998981366,
-          0.00004577636717928435,
-          -0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999998282874,
-          0.0001373291014987732,
-          -0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999998981366,
-          0.00004577636717928435,
-          0.00006103515615526097
-        ],
-        "hint": null
-      },
-      {
-        "kind": {
-          "type": "touching"
-        },
-        "position": [
-          5.999999998282874,
-          0.0001373291014987732,
-          0.00006103515615526097
         ],
         "hint": null
       }
     ]
   },
-  "hash": "122df41fd8fdf709",
+  "hash": "24e6322232e5859e",
   "counters": [
     {
       "feature": "Intersect",
       "counters": {
-        "CurveEvaluations": 6130,
+        "Classifications": 2,
+        "CurveEvaluations": 6136,
         "CurveSurfaceIntersections": 46,
         "FaceIntersections": 1,
         "NewtonSolves": 8,
@@ -107,7 +31,7 @@
         "QuadratureIntervals": 8,
         "RootSteps": 1356,
         "SubdivisionPairs": 327,
-        "SurfaceEvaluations": 259,
+        "SurfaceEvaluations": 251,
         "SurfaceIntersections": 1
       }
     }

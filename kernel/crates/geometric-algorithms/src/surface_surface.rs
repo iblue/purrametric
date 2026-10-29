@@ -22,7 +22,8 @@
 //! branch is replaced by it over that piece; every branch is split at every point of `through` it passes within the
 //! tolerance, and ends at a hint point near its end, at a point it shares with other branches (a junction of the
 //! closed form), or else at a point `Boundary` where it leaves the search region. Pieces not longer than the
-//! tolerance fall away. Every hint point is in the result: `Junction` where branches meet, `Touching` where none runs.
+//! tolerance fall away. Every hint point is in the result: `Junction` where branches meet, `Touching` where none runs;
+//! a point of the closed form or of tracing within the tolerance of a hint point is that point, not a second one.
 
 use pm_geometry::{
     AnalyticSurface, Curve, CurveEval, DomainLimit, Line, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
@@ -305,8 +306,23 @@ fn assemble(
         }
         branches.push(known.clone());
     }
-    let offset = points.len();
-    points.extend(geometry.points);
+    // A point of the geometry within the tolerance of a point of the hints is that point: the hint is the exact
+    // event, which the closed form or the search found once more (a junction of two ellipses through it, a touch
+    // resolved from its ball).
+    let hinted = points.len();
+    let index: Vec<usize> = geometry
+        .points
+        .into_iter()
+        .map(
+            |p| match points[..hinted].iter().position(|h| h.position.dist(p.position) <= tol) {
+                Some(i) => i,
+                None => {
+                    points.push(p);
+                    points.len() - 1
+                }
+            },
+        )
+        .collect();
     for raw in geometry.branches {
         let period = raw.curve.period().filter(|_| raw.closed);
         for (t0, t1, closed) in uncovered(&raw, &hints.known, period, tol) {
@@ -316,8 +332,8 @@ fn assemble(
                 raw.limits[1].filter(|_| t1 == raw.t1),
             ];
             let ends = [
-                raw.ends[0].filter(|_| t0 == raw.t0).map(|i| i + offset),
-                raw.ends[1].filter(|_| t1 == raw.t1).map(|i| i + offset),
+                raw.ends[0].filter(|_| t0 == raw.t0).map(|i| index[i]),
+                raw.ends[1].filter(|_| t1 == raw.t1).map(|i| index[i]),
             ];
             let piece = Raw {
                 t0,
@@ -1085,6 +1101,37 @@ mod tests {
             assert_eq!(meeting.count(), 4, "four half branches meet at a crossing");
         }
         assert!(x.branches.iter().all(|b| matches!(b.curve, Curve::Ellipse(_))));
+    }
+
+    #[test]
+    fn a_point_of_the_geometry_at_a_point_of_the_hints_is_that_point() {
+        // The crossing of the two ellipses at (0, 1, 0) as a point of the hints: the closed form gives it as well, and
+        // the result has it once, with the hint, where the four half branches meet; the other crossing stays its own.
+        let crossing = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 1.0));
+        let r = around(region(5.0), true, true);
+        let upright = cylinder(Vec3::ZERO, 1.0);
+        let hints = Hints {
+            through: vec![Vec3::Y],
+            known: Vec::new(),
+        };
+        let x = intersect(&upright, &crossing, &r, &hints);
+        consistent(&upright, &crossing, &x);
+        let at = |p: Vec3| {
+            (0..x.points.len())
+                .filter(|&i| x.points[i].position.dist(p) <= TOL)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(Vec3::Y), vec![0]);
+        assert_eq!((x.points[0].kind, x.points[0].hint), (PointKind::Junction, Some(0)));
+        assert_eq!(at(-Vec3::Y).len(), 1);
+        let meeting = x
+            .branches
+            .iter()
+            .filter(|b| matches!(b.ends, BranchEnds::Open(s, e) if s == 0 || e == 0));
+        assert_eq!(meeting.count(), 4, "four half branches meet at the point of the hints");
+        // The general case: without the hint, the crossing is a point of its own.
+        let without = intersect(&upright, &crossing, &r, &Hints::default());
+        assert_eq!(x.points.len(), without.points.len());
     }
 
     /// The chord of the polylines the UI draws edges with, in mm: half a pixel of a part of about 20 mm shown 1000

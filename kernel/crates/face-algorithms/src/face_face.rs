@@ -8,7 +8,10 @@
 use std::cell::Cell;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{DistanceCheck, Hints, IntersectionBranch, IntersectionError, Orientation, SearchRegion};
+use pm_geometric_algorithms::{
+    BranchEnds, DistanceCheck, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, PointKind,
+    SearchRegion,
+};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
@@ -102,10 +105,65 @@ pub(crate) fn intersect(
             }
         }
     }
-    Ok(FaceIntersection {
-        pieces,
-        points: x.points,
-    })
+    Ok(in_both((a, b), pieces, x.points, tol))
+}
+
+/// The intersection of the faces `a` and `b` from the pieces `pieces` that lie in both and the points `points` of the
+/// intersection of their surfaces (with `tol`, see [`tolerance`]): of the points those at an end of a piece, those of
+/// the hints, and the points `Touching` that lie in both faces, in their order; the ends of the pieces renumbered. A
+/// point lies in a face where it lies within the tolerance of the surface at its parameters there, which the
+/// intersection projected into the range of the face, and those parameters lie inside the face or on its boundary.
+///
+/// Decision: the points are kept by the faces as the pieces are. A point of the surfaces outside a face is no point of
+/// the faces: two cylinders of equal radius whose axes cross gave the crossing of their ellipses below both faces as
+/// well, and a boolean takes a point `Touching` without a hint for a touch of its two faces. The ends of the pieces
+/// lie in both faces with the pieces, and the points of the hints are the events of the caller, which it finds by
+/// their index. A point `Junction` or `Boundary` is an end of branches: where it lies inside both faces, so do the
+/// branches beside it, and pieces of them end there; one that ends no piece lies outside a face or on its boundary,
+/// where the questions of the edges find what the faces have there. Only a point `Touching` ends no branch and is
+/// classified. The distance first, because the parameters of a point beyond the range of a face are those of the
+/// nearest point of the range, on its boundary. Rejected: classifying every point that ends no piece, which classified
+/// the crossings of equal cylinders outside the faces of a boolean of three at 21 % more evaluations of curves; and
+/// keeping the points and leaving the test to each caller, which the boolean and the blend would repeat.
+///
+/// # Cost
+/// Per point `Touching` that is no point of the hints, an evaluation and a classification in each face; one allocation
+/// per list.
+fn in_both(
+    (a, b): (FaceRef<'_>, FaceRef<'_>),
+    mut pieces: Vec<FacePiece>,
+    points: Vec<IntersectionPoint>,
+    tol: f64,
+) -> FaceIntersection {
+    let mut ended = vec![false; points.len()];
+    for piece in &pieces {
+        if let BranchEnds::Open(s, e) = piece.ends {
+            ended[s] = true;
+            ended[e] = true;
+        }
+    }
+    let mut index = vec![None; points.len()];
+    let mut kept = Vec::with_capacity(points.len());
+    for (i, p) in points.into_iter().enumerate() {
+        let on = |face: FaceRef<'_>, uv: Vec2| {
+            face.surface().eval(uv.x, uv.y).dist(p.position) <= tol && classify(face, uv) != Containment::Outside
+        };
+        let in_faces = || match p.kind {
+            PointKind::Touching => on(a, p.uv_a) && on(b, p.uv_b),
+            PointKind::Junction | PointKind::Boundary(_) => false,
+        };
+        if ended[i] || p.hint.is_some() || in_faces() {
+            index[i] = Some(kept.len());
+            kept.push(p);
+        }
+    }
+    for piece in &mut pieces {
+        if let BranchEnds::Open(s, e) = piece.ends {
+            let kept_at = |k: usize| index[k].expect("the end of a piece is kept");
+            piece.ends = BranchEnds::Open(kept_at(s), kept_at(e));
+        }
+    }
+    FaceIntersection { pieces, points: kept }
 }
 
 /// The fractions of the range of a piece at which [`piece_class`] tries it, in order: the middle, then the quarters,

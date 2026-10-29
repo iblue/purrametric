@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation};
+use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus,
 };
@@ -17,7 +17,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, 
 use crate::classify::first_crossing;
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
 use crate::prelude::*;
-use crate::{Containment, Containment3, Convexity, FaceExtent, FaceIndex, LaneIndex, Transition};
+use crate::{Containment, Containment3, Convexity, FaceExtent, FaceIndex, FaceIntersection, LaneIndex, Transition};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -1109,6 +1109,35 @@ fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_othe
         .intersect(world.face(apart), &[], &[])
         .expect("nothing to find");
     assert!(x.pieces.is_empty());
+}
+
+#[test]
+fn a_touch_is_a_point_of_two_faces_only_where_it_lies_in_both() {
+    // A torus about x (R = 5, r = 1) of one face without loops, whose tube touches the plane z = 0 from below at the
+    // origin: a square about the origin has the touch as its one point, `Touching`; the same square with a hole about
+    // the origin none, though the surfaces touch there all the same.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::new(0.0, 0.0, -6.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let body = one_face(&mut world, Torus::new(frame, 5.0, 1.0));
+    let about = polygon_sheet(&mut world, &[&[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]]);
+    let holed = polygon_sheet(
+        &mut world,
+        &[
+            &[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)],
+            &[(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)],
+        ],
+    );
+    let torus = world.face(box_face(&world, body, 0));
+    let x = torus.intersect(world.face(about), &[], &[]).expect("a touch");
+    assert!(x.pieces.is_empty());
+    assert_eq!(x.points.len(), 1, "{:?}", x.points);
+    assert_eq!(x.points[0].kind, PointKind::Touching);
+    // Within the ball of radius w₂ = √(2 · tol / 1) about the touch, the curvature of the tube against the flat plane,
+    // in which the surfaces stay within the tolerance.
+    let zone = pm_numerics::sqrt(2.0 * tolerance(torus, world.face(about)));
+    assert!(x.points[0].position.length() <= zone, "{:?}", x.points[0]);
+    let x = torus.intersect(world.face(holed), &[], &[]).expect("nothing");
+    assert_eq!(x, FaceIntersection::default());
 }
 
 #[test]

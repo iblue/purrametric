@@ -1,6 +1,6 @@
 description = """
 A torus (R = 5, r = 1, axis z) over a patch about its outer equator (u and v in [−0.5, 0.5]) against the plane x = 6,
-which touches it in the one point (6, 0, 0): no curve, an isolated point. With the point of touch as a hint, as a boolean knows it from its events, the intersection keeps that point, `Touching` with the hint 0; it reports the same point a second time without the hint, found by the search beside the hint: 2 points where 1 would do.
+which touches it in the one point (6, 0, 0): no curve, an isolated point. With the point of touch as a hint, as a boolean knows it from its events, the intersection keeps that point, `Touching` with the hint 0: 1 point. The search resolves the touch from the ball about the hint at the same point, which is then that point of the hints and not a second one.
 """
 through = [[6.0, 0.0, 0.0]]
 
@@ -26,6 +26,7 @@ axis = [1.0, 0.0, 0.0]
 
 [expect]
 pieces = 0
+points = 1
 
 [budget]
 surface_evaluations = 25
