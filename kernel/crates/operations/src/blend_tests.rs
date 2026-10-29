@@ -1113,6 +1113,61 @@ fn a_wall_flush_with_the_cross_section_at_the_end_grows_over_the_end_face() {
     assert_valid_with_volume(&mut world, body, 4000.0 - spandrel(2.0) * 10.0);
 }
 
+/// The vertex of [`saddle_of_two_blocks`] with four edges.
+const SADDLE: Vec3 = Vec3::new(5.0, 0.0, 10.0);
+
+/// The radius of the rounds at the vertex [`SADDLE`].
+const SADDLE_ROUND: f64 = 2.0;
+
+/// A block from (0, 0, 0) to (20, 20, 10) and in front of it a taller one from (5, −10, 2) to (15, 0, 15), united: the
+/// vertex [`SADDLE`] has four edges, two convex (the top front edge of the block towards −x and the back left edge of
+/// the taller one upwards) and two concave (along the top of the block towards +x and down the front of the block).
+/// The front block stands off the floor, so that the concave edge down the front ends at its bottom, not on the floor
+/// where the bottoms of both blocks would stay two faces side by side.
+fn saddle_of_two_blocks(world: &mut World) -> BodyId {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+    let front = block(world, 2, Vec3::new(5.0, -10.0, 2.0), Vec3::new(15.0, 0.0, 15.0));
+    world.boolean(body, &[front], BoolOp::Unite).expect("the union");
+    name_all(world);
+    body
+}
+
+/// The volume of [`saddle_of_two_blocks`]: 20·20·10 + 10·10·13.
+const SADDLE_VOLUME: f64 = 5300.0;
+
+#[test]
+fn the_convex_edges_at_a_vertex_of_four_end_there_without_touching() {
+    // The two convex edges at the vertex of four edges with r = 2, each 5 long: the round of the top front edge ends
+    // where the front block caps it in the plane x = 5, the round of its back left edge where the top of the block
+    // caps it in the plane z = 10. Their spandrels lie on different sides of the vertex: each takes its own.
+    let mut world = World::new();
+    let body = saddle_of_two_blocks(&mut world);
+    let count = world
+        .body(body)
+        .edges()
+        .filter(|e| e.vertices().any(|x| x.point().dist(SADDLE) < 1e-9))
+        .count();
+    assert_eq!(count, 4, "four edges at the vertex");
+    let a = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), SADDLE);
+    let b = edge_between(&world, body, SADDLE, Vec3::new(5.0, 0.0, 15.0));
+    fillet(&mut world, body, &[(vec![a], SADDLE_ROUND), (vec![b], SADDLE_ROUND)]).expect("both rounds");
+    assert_valid_with_volume(&mut world, body, SADDLE_VOLUME - 2.0 * 5.0 * spandrel(SADDLE_ROUND));
+}
+
+#[test]
+fn the_concave_edges_at_a_vertex_of_four_end_there_at_their_cross_sections() {
+    // The two concave edges at the vertex of four edges with r = 2, 10 and 8 long: each round ends at its cross
+    // section through the vertex, in the plane of a face there (the left side of the front block, the top of the
+    // block), and its other end grows the face that caps it. Their spandrels lie on different sides of the vertex:
+    // each adds its own.
+    let mut world = World::new();
+    let body = saddle_of_two_blocks(&mut world);
+    let a = edge_between(&world, body, SADDLE, Vec3::new(15.0, 0.0, 10.0));
+    let b = edge_between(&world, body, Vec3::new(5.0, 0.0, 2.0), SADDLE);
+    fillet(&mut world, body, &[(vec![a], SADDLE_ROUND), (vec![b], SADDLE_ROUND)]).expect("both rounds");
+    assert_valid_with_volume(&mut world, body, SADDLE_VOLUME + (10.0 + 8.0) * spandrel(SADDLE_ROUND));
+}
+
 #[test]
 fn a_smooth_edge_is_refused_and_skipped_where_asked() {
     let mut world = World::new();
