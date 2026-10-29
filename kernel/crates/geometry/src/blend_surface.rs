@@ -36,9 +36,9 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, Newton, SolveError, SymmetricEigen2, Transform, Vec2,
-    Vec3, VectorSpace, atan2, cos, cos_sin_derivative, is_sliver, parameter_resolution_at, same_parameter, sin,
-    sin_cos, solve_small, sqrt, total_order_key,
+    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, SolveError, SymmetricEigen2,
+    Transform, Vec2, Vec3, VectorSpace, atan2, cos, cos_sin_derivative, is_sliver, parameter_resolution_at,
+    same_parameter, sin, sin_cos, solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -81,12 +81,17 @@ pub const BLEND_FIRST_CHUNK_DIVISOR: f64 = 4.0;
 
 /// The most chunks of the fit of a blend surface beyond [t0, t1] in each direction: 20 doublings beyond the first
 /// chunk, which is L / [`BLEND_FIRST_CHUNK_DIVISOR`] long (two chunks to reach L). Chunk k reaches (2ᵏ − 1) · L / 4
-/// beyond the edge, so 22 chunks reach (2²² − 1) / 4 ≈ 2²⁰, about a million times L. That covers the diagonal of the
-/// model space (2√3 · [`pm_numerics::MODEL_EXTENT`] ≈ 1.7 · 10⁶ mm) only from an edge whose range is about 1.7 mm long
-/// at unit speed; the shortest edge a body can have ([`pm_numerics::MIN_FEATURE_FACTOR`] times the linear resolution,
-/// 10⁻⁴ mm) reaches 100 mm, a hundred widths of a strip of 1 mm on it. An operation needs a blend a few widths of its
-/// strip beyond its edge. Beyond the last chunk the range ends with [`DomainLimit::ModelExtent`]. Depends on the ratio
-/// of the model space to the smallest feature and on [`BLEND_FIRST_CHUNK_DIVISOR`].
+/// beyond the edge, so 22 chunks reach (2²² − 1) / 4 ≈ 2²⁰, about a million times L.
+///
+/// The chain ends where the cross sections leave the model space ([`DomainLimit::ModelExtent`]), where they end, where
+/// the edge ends, or after a period of a closed edge ([`DomainLimit::Loop`]); the count only bounds a chain that does
+/// none of these, a ball that stays in the model space without end. Such a chain ends after the last chunk with
+/// [`DomainLimit::ModelExtent`] as well. A ball that moves with the edge reaches the end of the model space within the
+/// count from every edge longer than about 1.7 mm (at unit speed: 2²⁰ times it covers the diagonal of the model space,
+/// 2√3 · [`MODEL_EXTENT`] ≈ 1.7 · 10⁶ mm); the shortest edge a body can have
+/// ([`pm_numerics::MIN_FEATURE_FACTOR`] times the linear resolution, 10⁻⁴ mm) reaches 100 mm, a hundred widths of a
+/// strip of 1 mm on it, where an operation needs a few. Depends on the ratio of the model space to the smallest
+/// feature and on [`BLEND_FIRST_CHUNK_DIVISOR`].
 pub const BLEND_MAX_CHUNKS: usize = 22;
 
 /// How often the step from a known cross section to the one wanted is halved at most when Newton does not converge
@@ -794,8 +799,29 @@ impl BlendSurface {
         (f.centre - e.centre).length() + sqrt(dx.dot(dx) + dy.dot(dy))
     }
 
+    /// Why the range of u ends at a solution, or nothing if its cross section counts: [`DomainLimit::ModelExtent`]
+    /// where the centre of the ball lies outside the model space, [`DomainLimit::NoSection`] where the solution has
+    /// no cross section.
+    ///
+    /// Addition: the end at the model space. Beyond the end of its edge the ball can run off to infinity (the round
+    /// of the arc foot of a D-shaped boss: its parameters grow from 5 · 10³ to 7 · 10⁶ mm within 0.017 of u, like
+    /// 1 / (u* − u)²), and the chunks used to march and fit it until Newton or the fit gave up, with the end called
+    /// [`DomainLimit::NoSection`] although there were cross sections. Every body lies in the model space, so nothing
+    /// beyond it is asked of a blend: the range ends there, as a branch of an intersection curve does. Measured in the
+    /// space of the definition, because the fits are shared with the moved copies (see the module).
+    fn section_end(&self, s: &Solution) -> Option<DomainLimit> {
+        if s.ball.max_norm() > MODEL_EXTENT {
+            Some(DomainLimit::ModelExtent)
+        } else if self.cross_section(s).is_err() {
+            Some(DomainLimit::NoSection)
+        } else {
+            None
+        }
+    }
+
     /// The solutions at `breaks` marched from `start` towards the other end, each from the one before over one span,
-    /// up to the first break without a cross section, which is returned with them; `start` comes first.
+    /// up to the first break without a cross section that counts ([`Self::section_end`]), which is returned with them
+    /// with the reason; `start` comes first.
     ///
     /// A march over one span keeps Newton on the sheet of the periodic parameters of the supports that the solution
     /// before lies on. A march over a whole chunk may find the same ball with a parameter a period off, or another
@@ -807,7 +833,7 @@ impl BlendSurface {
     ///
     /// # Cost
     /// A march and a cross section per break.
-    fn march_breaks(&self, breaks: &[f64], start: Solution) -> (Vec<Solution>, Option<f64>) {
+    fn march_breaks(&self, breaks: &[f64], start: Solution) -> (Vec<Solution>, Option<(f64, DomainLimit)>) {
         let (first, last) = (breaks[0], breaks[breaks.len() - 1]);
         assert!(
             start.u == first || start.u == last,
@@ -821,9 +847,10 @@ impl BlendSurface {
         marched.push(start);
         for &b in &order[1..] {
             let before = marched[marched.len() - 1];
-            match self.march(&before, b, 0) {
-                Ok(s) if self.cross_section(&s).is_ok() => marched.push(s),
-                _ => return (marched, Some(b)),
+            match self.march(&before, b, 0).map(|s| (self.section_end(&s), s)) {
+                Ok((None, s)) => marched.push(s),
+                Ok((Some(why), _)) => return (marched, Some((b, why))),
+                Err(_) => return (marched, Some((b, DomainLimit::NoSection))),
             }
         }
         (marched, None)
@@ -893,9 +920,9 @@ impl BlendSurface {
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
         let (marched, stop) = self.march_breaks(&self.edge.spans(self.t0, self.t1), first);
-        if let Some(bad) = stop {
+        if let Some((bad, _)) = stop {
             let good = marched[marched.len() - 1];
-            return Err(self.last_section(good.u, bad, good).map_or(good.u, |(t, _)| t));
+            return Err(self.last_section(good.u, bad, good).0.map_or(good.u, |(t, _)| t));
         }
         let closed = self.is_closed();
         match self.fit_over(self.t0, self.t1, &marched, None, closed) {
@@ -909,30 +936,32 @@ impl BlendSurface {
             }),
             Err(_) => {
                 let to = if at == self.t0 { self.t1 } else { self.t0 };
-                Err(self.last_section(at, to, first).map_or(at, |(t, _)| t))
+                Err(self.last_section(at, to, first).0.map_or(at, |(t, _)| t))
             }
         }
     }
 
-    /// The last parameter from `from` (whose solution is `start`) towards `to` at which there is a cross section,
-    /// by bisection over [`BLEND_MARCH_HALVINGS`] levels, with its solution; empty if there is none beyond `from`.
-    fn last_section(&self, from: f64, to: f64, start: Solution) -> Option<(f64, Solution)> {
-        let ok = |s: &Solution| self.cross_section(s).is_ok();
+    /// The last parameter from `from` (whose solution is `start`) towards `to` at which there is a cross section that
+    /// counts ([`Self::section_end`]), by bisection over [`BLEND_MARCH_HALVINGS`] levels, with its solution, empty if
+    /// there is none beyond `from`; and why the range ends after it, the reason at the nearest place found without.
+    fn last_section(&self, from: f64, to: f64, start: Solution) -> (Option<(f64, Solution)>, DomainLimit) {
+        let end = |u: f64, from: &Solution| match self.march(from, u, 0) {
+            Ok(s) => self.section_end(&s).map_or(Ok(s), Err),
+            Err(_) => Err(DomainLimit::NoSection),
+        };
         let mut good = (from, start);
-        let mut bad = to;
-        if let Ok(s) = self.march(&start, to, 0)
-            && ok(&s)
-        {
-            return Some((to, s));
-        }
+        let mut bad = match end(to, &start) {
+            Ok(s) => return (Some((to, s)), DomainLimit::NoSection),
+            Err(why) => (to, why),
+        };
         for _ in 0..BLEND_MARCH_HALVINGS {
-            let middle = (good.0 + bad) / 2.0;
-            match self.march(&good.1, middle, 0) {
-                Ok(s) if ok(&s) => good = (middle, s),
-                _ => bad = middle,
+            let middle = (good.0 + bad.0) / 2.0;
+            match end(middle, &good.1) {
+                Ok(s) => good = (middle, s),
+                Err(why) => bad = (middle, why),
             }
         }
-        (good.0 != from).then_some(good)
+        ((good.0 != from).then_some(good), bad.1)
     }
 
     /// The range of chunk k ≥ 1 ahead of t1 (`ahead`) or behind t0, its inner end first: the chunks double in length
@@ -949,8 +978,9 @@ impl BlendSurface {
     }
 
     /// Chunk k ≥ 1 in a direction, joined to `previous` at its inner end; empty where the range ended before it.
-    /// The chunk ends early where the edge ends (with its limit) or the cross sections end ([`DomainLimit::NoSection`]),
-    /// on a periodic edge where the blend has gone once around from the other end of [t0, t1]
+    /// The chunk ends early where the edge ends (with its limit), where the cross sections end
+    /// ([`DomainLimit::NoSection`]) or leave the model space ([`DomainLimit::ModelExtent`], see
+    /// [`Self::section_end`]), on a periodic edge where the blend has gone once around from the other end of [t0, t1]
     /// ([`DomainLimit::Loop`]), and the last chunk ends with [`DomainLimit::ModelExtent`].
     ///
     /// Addition: the end after a period. The ball on a periodic edge comes back to its cross section at the start
@@ -994,14 +1024,15 @@ impl BlendSurface {
         let range = |o: f64| if ahead { (inner, o) } else { (o, inner) };
         let (a, b) = range(outer);
         let (mut marched, stop) = self.march_breaks(&self.edge.spans(a, b), start);
-        if let Some(bad) = stop {
+        if let Some((bad, _)) = stop {
             // The cross sections end in the span before `bad`: the chunk ends at the last of them.
             let good = marched[marched.len() - 1];
-            if let Some((_, at_end)) = self.last_section(good.u, bad, good) {
+            let (last, why) = self.last_section(good.u, bad, good);
+            if let Some((_, at_end)) = last {
                 marched.push(at_end);
             }
             outer = marched[marched.len() - 1].u;
-            limit = Some(DomainLimit::NoSection);
+            limit = Some(why);
             if outer == inner {
                 return None;
             }
@@ -2298,11 +2329,21 @@ mod tests {
         // 10 beyond it, where the blend goes on: the window has no end.
         let (at_end, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(10.0, 0.3))));
         assert_eq!((fits, at_end.limits), (2, [None; 4]));
-        // The whole domain fits every chunk up to the extent of the model in both directions, the two ahead built.
+        // The whole domain fits every chunk up to where the centre (u, 2, 8) leaves the model space at u = ±5 · 10⁵,
+        // in both directions, the two ahead built: chunk 18 reaches (2¹⁸ − 1) · 2.5 beyond the edge, past it.
         let (whole, fits) = fits_of(|| b.domain(Box2::unbounded()));
-        assert_eq!(fits, 2 * BLEND_MAX_CHUNKS as u64 - 2);
+        assert_eq!(fits, 2 * 18 - 2);
         assert_eq!(whole.limit(SurfaceSide::UMax), Some(DomainLimit::ModelExtent));
         assert_eq!(whole.limit(SurfaceSide::UMin), Some(DomainLimit::ModelExtent));
+        // The end is the last cross section in the model space, found by bisection within chunk 18.
+        let (inner, outer) = b.chunk_range(true, 18);
+        let step = (outer - inner) / f64::from(1u32 << BLEND_MARCH_HALVINGS);
+        for end in [whole.range.max.x, -whole.range.min.x] {
+            assert!(
+                end <= MODEL_EXTENT && end > MODEL_EXTENT - step,
+                "ends within a step of the bisection before the extent of the model, got {end}"
+            );
+        }
     }
 
     #[test]

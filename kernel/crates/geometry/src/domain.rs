@@ -37,8 +37,9 @@ pub enum DomainLimit {
     /// A branch of an intersection curve runs into a point where the surfaces touch or cross, or come so close to it
     /// that tracing cannot go on.
     Singular,
-    /// A branch of an intersection curve leaves the model space, in which every body lies; beyond it the branch is
-    /// not traced, so that tracing ends on unbounded surfaces too.
+    /// A branch of an intersection curve, or the centre of the cross sections of a blend surface, leaves the model
+    /// space, in which every body lies; beyond it the branch is not traced and the blend not fitted, so that tracing
+    /// and fitting end on unbounded surfaces too.
     ModelExtent,
     /// An open branch of an intersection curve came back to its seed, or a blend surface on a periodic edge went once
     /// around from the other end of its range: beyond, it would only repeat itself. Its creator builds such a branch
