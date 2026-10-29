@@ -2157,7 +2157,7 @@ impl<'w> Builder<'w> {
         let e = self.world.edge(piece.edge);
         let (t0, t1) = (e.t0(), e.t1());
         let chain = &self.chains[piece.chain];
-        let chain_ends: Vec<VertexId> = chain_end_vertices(self.world, chain);
+        let chain_ends: Vec<VertexId> = chain.end_vertices(self.world);
         // Per extended end the meeting with the contact curve of the other blend of a mitre at its vertex nearest to
         // the end of the chain, where the mitre begins, if the contact curve does not cross the boundary of its
         // support beyond it, or runs outside the strip of the other blend there: beyond the meeting the sheet lies
@@ -3588,15 +3588,4 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
     } else {
         first
     }
-}
-
-/// The vertices where a chain ends, empty for a closed chain.
-fn chain_end_vertices(world: &World, chain: &Chain) -> Vec<VertexId> {
-    let mut count: BTreeMap<VertexId, usize> = BTreeMap::new();
-    for &e in &chain.edges {
-        for v in world.edge(e).vertices() {
-            *count.entry(v.id()).or_default() += 1;
-        }
-    }
-    count.into_iter().filter(|&(_, n)| n == 1).map(|(v, _)| v).collect()
 }
