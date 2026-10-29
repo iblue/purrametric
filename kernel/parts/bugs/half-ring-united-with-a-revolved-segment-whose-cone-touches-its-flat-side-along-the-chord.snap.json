@@ -1,0 +1,86 @@
+{
+  "test": "bugs/half-ring-united-with-a-revolved-segment-whose-cone-touches-its-flat-side-along-the-chord",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "7a106386bafabd6b",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 23,
+      "vertices": 15,
+      "genus": 0,
+      "volume": 5897171.96137178,
+      "area": 292744.2645774658,
+      "centroid": [
+        -5.367361478834724,
+        -82.00655632122401,
+        30.744640978986972
+      ],
+      "min": [
+        -237.66072645603143,
+        -236.39083363963235,
+        -21.0924887461693
+      ],
+      "max": [
+        237.59395015845925,
+        236.39083363963232,
+        80.38132311309946
+      ],
+      "faceNames": [
+        "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 1)",
+        "Revolve 1 · Side(Sketch 2 / Line 1) ‹Revolve 2: Piece, Around(Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Line 1) ‹Revolve 2: Piece, Around(Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›))›",
+        "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 1 · Side(Sketch 2 / Arc 1), Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin›",
+        "Revolve 2 · Side(Sketch 1 / Line 1)",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 271,
+        "Projections": 6,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CurveEvaluations": 17106,
+        "LeafCopies": 9,
+        "NewtonSolves": 5655,
+        "NewtonSteps": 7529,
+        "NotConverged": 73,
+        "Projections": 7343,
+        "QuadratureIntervals": 872,
+        "RootSteps": 5068,
+        "SurfaceEvaluations": 53704
+      }
+    }
+  ]
+}
