@@ -82,15 +82,15 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 300097,
+        "CurveEvaluations": 299663,
         "LeafCopies": 7,
         "NewtonSolves": 8858,
         "NewtonSteps": 14661,
         "NotConverged": 736,
-        "Projections": 71880,
+        "Projections": 71444,
         "QuadratureIntervals": 1542,
-        "RootSteps": 6315,
-        "SurfaceEvaluations": 415024
+        "RootSteps": 6072,
+        "SurfaceEvaluations": 413235
       }
     }
   ]

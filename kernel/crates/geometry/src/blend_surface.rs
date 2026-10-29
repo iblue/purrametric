@@ -35,18 +35,20 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, InnerProductSpace, Newton, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace,
-    atan2, cos, cos_sin_derivative, parameter_resolution_at, same_parameter, sin, sin_cos, solve_small, sqrt,
-    total_order_key,
+    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, Newton, SolveError, SymmetricEigen2, Transform, Vec2,
+    Vec3, VectorSpace, atan2, cos, cos_sin_derivative, parameter_resolution_at, same_parameter, sin, sin_cos,
+    solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
+use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::fit::{FitPoint, Join};
+use crate::frame::Frame;
 use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
@@ -143,6 +145,32 @@ impl SectionCircle {
     pub fn nearest_place(&self, p: Vec3) -> f64 {
         let d = p - self.centre;
         atan2(d.dot(self.y), d.dot(self.x))
+    }
+
+    /// The circle through the fitted cross section, with the place v as its parameter: centre M, the frame of the
+    /// axis X × Y with x along X (so y along the part of Y perpendicular to X), the radius ρ the mean of |X| and |Y|.
+    /// Empty where the cross section contracts to a point within the linear resolution, or X and Y are parallel.
+    ///
+    /// The fit has X and Y perpendicular and of the same length only within its accuracy (see the invariant), so the
+    /// circle deviates from [`SectionCircle::at`] by |cos v·(X − ρ·x) + sin v·(Y − ρ·y)| ≤ |X − ρ·x| + |Y − ρ·y|: half
+    /// the difference of the lengths for X, and that plus the component of Y along X for Y, both of the order of the
+    /// error of the fit ([`crate::FIT_ACCURACY`]), far below the linear resolution.
+    ///
+    /// Decision: the radius the mean of |X| and |Y|, which halves the larger of the deviations at v = 0 and v = π/2,
+    /// where |X| alone is exact at the shoulder point and off by the whole difference a quarter turn further; the
+    /// frame by orthogonalizing Y against X, as every frame of the kernel is built. Rejected: the nearest orthonormal
+    /// pair to X and Y (a polar decomposition), which would share the error of the angle between both axes but costs
+    /// an eigen decomposition for a deviation already far below the linear resolution.
+    ///
+    /// # Cost
+    /// Two lengths, a cross product and a frame.
+    pub fn to_circle(&self) -> Option<Circle> {
+        let radius = (self.x.length() + self.y.length()) / 2.0;
+        let axis = self.x.cross(self.y);
+        if radius <= LINEAR_RESOLUTION || axis.normalized().is_none() {
+            return None;
+        }
+        Frame::new(self.centre, axis, self.x).map(|frame| Circle::new(frame, radius))
     }
 }
 
@@ -1497,16 +1525,18 @@ impl SurfaceEval for BlendSurface {
         Vec2::new(b - a, ANGLE_SPAN)
     }
 
-    /// The curve of the surface along the line u = `at` (the cross section) or v = `at`, exactly on the surface.
+    /// Along v (the line u = `at`, the cross section) the circle of the fitted cross section
+    /// ([`SectionCircle::to_circle`]), within the accuracy of the fit, so that intersections and projections take the
+    /// closed forms of a circle; empty where it contracts to a point. Along u (the line v = `at`) the curve of the
+    /// surface along the line of its parameter plane, exactly on the surface.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
-        let line = match axis {
-            ParameterAxis::U => Line2::new(Vec2::new(0.0, at), Vec2::new(1.0, 0.0)),
-            ParameterAxis::V => Line2::new(Vec2::new(at, 0.0), Vec2::new(0.0, 1.0)),
-        };
-        Some(Curve::Surface(Arc::new(SurfaceCurve::new(
-            Surface::Blend(Arc::new(self.clone())),
-            PCurve::Line2(line),
-        ))))
+        match axis {
+            ParameterAxis::U => Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+                Surface::Blend(Arc::new(self.clone())),
+                PCurve::Line2(Line2::new(Vec2::new(0.0, at), Vec2::new(1.0, 0.0))),
+            )))),
+            ParameterAxis::V => self.circle(at).to_circle().map(Curve::Circle),
+        }
     }
 
     /// The same definition and fit, the placement followed by `t`.
@@ -2285,5 +2315,61 @@ mod tests {
             .fold(0.0, f64::max);
         let radius = oblique.largest_radius();
         assert!(radius >= walk && radius - walk < 1e-7, "{radius} against {walk}");
+    }
+
+    #[test]
+    fn the_line_of_constant_u_is_the_circle_of_the_cross_section_within_the_fit() {
+        // Inside the range and beyond it, placed by a motion and a mirror: the circle runs on the surface with its
+        // parameter v, within the accuracy of the fit, whose X and Y are perpendicular and equally long only within it.
+        let b = growing();
+        for surface in [
+            Surface::Blend(Arc::new(b.clone())),
+            b.transformed(&motion()),
+            b.transformed(&reflection()),
+        ] {
+            for u in [0.0, 3.7, 10.0, 13.0, -2.0] {
+                let Some(Curve::Circle(circle)) = surface.parameter_line(ParameterAxis::V, u) else {
+                    panic!("the cross section at {u} is a circle");
+                };
+                let mut deviation: f64 = 0.0;
+                for k in 0..=64 {
+                    let v = -PI + TAU * k as f64 / 64.0;
+                    deviation = deviation.max(circle.eval(v).dist(surface.eval(u, v)));
+                }
+                assert!(deviation <= crate::FIT_ACCURACY, "{deviation} at {u}");
+            }
+            assert!(matches!(
+                surface.parameter_line(ParameterAxis::U, 0.3),
+                Some(Curve::Surface(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_section_circle_without_extent_has_no_circle() {
+        let flat = SectionCircle {
+            centre: Vec3::new(1.0, 2.0, 3.0),
+            x: Vec3::X * 2.0,
+            y: Vec3::X * -2.0,
+        };
+        assert_eq!(flat.to_circle(), None, "X and Y parallel");
+        let point = SectionCircle {
+            centre: Vec3::ZERO,
+            x: Vec3::X * 1e-6,
+            y: Vec3::Y * 1e-6,
+        };
+        assert_eq!(point.to_circle(), None, "a point within the linear resolution");
+        // X and Y a hair off a circle: the mean radius, the frame along X.
+        let near = SectionCircle {
+            centre: Vec3::ZERO,
+            x: Vec3::new(2.0, 0.0, 0.0),
+            y: Vec3::new(1e-7, 2.0 + 2e-7, 0.0),
+        };
+        let circle = near.to_circle().expect("a circle");
+        assert!((circle.radius() - (2.0 + 1e-7)).abs() < 1e-14);
+        assert_eq!(circle.frame().x(), Vec3::X);
+        for v in [0.0, 0.5, 2.0, -1.0] {
+            assert!(circle.eval(v).dist(near.at(v)) <= 3e-7, "at {v}");
+        }
     }
 }

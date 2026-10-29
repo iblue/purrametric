@@ -175,9 +175,19 @@ pub trait SurfaceEval {
     }
 
     /// The parameter line through `at`: for `axis` U the u line (v = `at`, parameter u), for V the v line (u = `at`,
-    /// parameter v), as a curve with the parameter of the surface: the curve at s is the surface there. Empty where
-    /// the line contracts to a point within the linear resolution (a pole). For the rims of pieces of a surface, e.g.
-    /// where the start points of an intersection are searched.
+    /// parameter v), as a curve with the parameter of the surface: the curve at s is the surface there, within the
+    /// linear resolution. A type whose line is a curve of a simpler type only within the accuracy of its fit gives that
+    /// type, e.g. the cross section of a blend surface as a circle, so that intersections and projections take its
+    /// closed forms. Empty where the line contracts to a point within the linear resolution (a pole). For the rims of
+    /// pieces of a surface, e.g. where the start points of an intersection are searched.
+    ///
+    /// Decision: within the linear resolution, not exactly. The start points that the intersection of two surfaces
+    /// finds on a line are pulled onto both surfaces by the corrector before they are used, and a line along which the
+    /// surfaces touch becomes a branch whose deviation from its own surface, a few times the accuracy of a fit
+    /// ([`crate::FIT_ACCURACY`]), lies below the linear resolution, the least tolerance of every edge. Rejected: the
+    /// curve of the surface along the line of its parameter plane wherever the line is not exactly a curve of a
+    /// simpler type, exact but generic: every intersection with the cross section of a blend took the general way of
+    /// sampling and refinement, which a circle meets in closed form.
     ///
     /// # Preconditions
     /// `at` lies in the domain.

@@ -1844,4 +1844,34 @@ mod tests {
         let x = intersect(&far, &blend, (0.0, TAU), uv);
         assert!(x.points.is_empty() && x.sections.is_empty());
     }
+
+    /// The special case against the general one: the cross section of a blend surface as a circle (its parameter line
+    /// in v) meets a plane and a torus in closed form at the points where the curve of the surface along the same line
+    /// meets them on the general way.
+    #[test]
+    fn the_cross_section_of_a_blend_as_a_circle_meets_as_the_curve_on_the_surface() {
+        let blend = growing_blend();
+        let u = 5.0;
+        let circle = blend.parameter_line(ParameterAxis::V, u).expect("a cross section");
+        assert!(matches!(circle, Curve::Circle(_)), "{circle}");
+        let line = PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+        let on_surface = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(blend.clone(), line)));
+        // The cross section at u = 5 is a circle of radius below 2 about a point near (5, 2, 8), tilted against the
+        // edge by the growing radius: the plane z = 9 cuts it twice, and so does the tube of the torus about the axis x
+        // through (5, 3.5, 8) with the radii 1.5 and 0.5.
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 9.0), Vec3::Z)));
+        let torus = Surface::Torus(Torus::new(frame(Vec3::new(5.0, 3.5, 8.0), Vec3::X), 1.5, 0.5));
+        let tube = Box2::new(Vec2::new(0.0, -PI), Vec2::new(TAU, PI));
+        for (surface, uv) in [(&plane, region()), (&torus, tube)] {
+            let closed = intersect(&circle, surface, (-PI, PI), uv);
+            let general = intersect(&on_surface, surface, (-PI, PI), uv);
+            assert_eq!(closed.points.len(), 2, "{closed:?}");
+            assert_eq!(general.points.len(), 2, "{general:?}");
+            for (p, q) in closed.points.iter().zip(&general.points) {
+                assert!(p.position.dist(q.position) <= 2.0 * TOL, "{p:?} against {q:?}");
+                assert!((p.t - q.t).abs() <= 2.0 * TOL, "{p:?} against {q:?}");
+                assert_eq!(p.contact, q.contact);
+            }
+        }
+    }
 }
