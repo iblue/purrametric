@@ -62,8 +62,8 @@
       "counters": {
         "CurveEvaluations": 736,
         "LeafCopies": 8,
-        "Projections": 24,
-        "SurfaceEvaluations": 633
+        "Projections": 28,
+        "SurfaceEvaluations": 629
       }
     }
   ]

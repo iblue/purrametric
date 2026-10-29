@@ -82,12 +82,12 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 48770,
+        "CurveEvaluations": 48826,
         "LeafCopies": 10,
         "NewtonSolves": 8640,
         "NewtonSteps": 11831,
         "NotConverged": 55,
-        "Projections": 32879,
+        "Projections": 32887,
         "QuadratureIntervals": 250,
         "RootSteps": 21487,
         "SurfaceEvaluations": 114869

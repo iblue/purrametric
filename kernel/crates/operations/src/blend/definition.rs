@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, cos};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, cos};
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
 use super::{BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, CONVEXITY_SAMPLES};
@@ -198,14 +198,6 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
     Ok(Opening { convex: convex > 0 })
 }
 
-/// The parameter of the edge at its vertex `v` and the tangent there pointing away from the vertex along the edge.
-fn leaving(edge: EdgeRef<'_>, v: VertexId) -> (f64, Vec3) {
-    let at_start = edge.start().map(|s| s.id()) == Some(v);
-    let t = if at_start { edge.t0() } else { edge.t1() };
-    let d = edge.curve().derivative(t);
-    (t, if at_start { d } else { -d })
-}
-
 /// The faces of an edge with two lanes.
 fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
     edge.lanes().map(|l| l.face().id()).collect()
@@ -221,8 +213,8 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
     }
-    let (te, de) = leaving(ea, v);
-    let (tf, df) = leaving(fa, v);
+    let (te, de) = ea.leaving(v);
+    let (tf, df) = fa.leaving(v);
     let (oe, of) = (ea.convexity(te), fa.convexity(tf));
     let phi = match (oe, of) {
         (Convexity::Convex(a), Convexity::Convex(_)) | (Convexity::Concave(a), Convexity::Concave(_)) => a,
@@ -248,7 +240,7 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     }
     world.vertex(v).edges().all(|x| {
         x.id() == e || x.id() == f || x.is_smooth() || {
-            let (t, _) = leaving(x, v);
+            let (t, _) = x.leaving(v);
             x.lanes().count() == 2 && !x.is_slit() && x.convexity(t) == Convexity::Smooth
         }
     })

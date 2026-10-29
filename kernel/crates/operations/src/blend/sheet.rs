@@ -100,12 +100,6 @@ pub(super) enum SheetCurveKind {
     /// up to the sheet of the other blend, and the contact curve of its own blend beyond that edge bounds the growth.
     /// A piece at such a rim stays only where the face borders it.
     Off(FaceId, PCurve),
-    /// The cross section of a blend at the end of its chain where no face of the body caps it: the edge between the
-    /// blend and the planar end face that closes it there, sharp.
-    Section,
-    /// The rim of an end face on a support of its blend, a line from the vertex where the chain ends to the contact
-    /// curve: on that face with its curve there, it ends the strip on it; sharp.
-    EndOn(FaceId, PCurve),
 }
 
 impl SheetCurve {
@@ -151,15 +145,13 @@ impl SheetCurve {
 
 impl SheetCurveKind {
     /// The face of the body on whose surface the curve lies, where it is known: the support of a contact curve, inside
-    /// it or beyond it, and the support on which the rim of an end face lies.
+    /// it or beyond it.
     pub(super) fn surface_of(&self) -> Option<FaceId> {
         match self {
-            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) | SheetCurveKind::EndOn(f, _) => Some(*f),
-            SheetCurveKind::Cross
-            | SheetCurveKind::OnEdge(_)
-            | SheetCurveKind::Extension(_)
-            | SheetCurveKind::Free
-            | SheetCurveKind::Section => None,
+            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) => Some(*f),
+            SheetCurveKind::Cross | SheetCurveKind::OnEdge(_) | SheetCurveKind::Extension(_) | SheetCurveKind::Free => {
+                None
+            }
         }
     }
 }

@@ -1,38 +1,39 @@
 {
   "test": "fillet/revolve-round-without-a-cap",
   "outcome": {
-    "type": "built"
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.NoCap"
   },
-  "hash": "9e603e94464422f0",
+  "hash": "5d7e06d84e0ed646",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 17,
-      "vertices": 11,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
       "genus": 0,
-      "volume": 312003.97099522286,
-      "area": 29119.357191036524,
+      "volume": 314100.80148674705,
+      "area": 29400.99469322433,
       "centroid": [
-        -23.064469023259058,
-        -0.1919717463703231,
-        2.6759538472965922
+        -22.92545366536005,
+        -0.40016528223770154,
+        2.896268531758949
       ],
       "min": [
         -53.17459913788649,
-        -53.689586318427246,
+        -53.17459913788649,
         -33.24515731246383
       ],
       "max": [
-        1.8565029223918472,
+        1.855766747269477,
         53.174599137886496,
-        39.0382374000014
+        39.03769437598173
       ],
       "faceNames": [
-        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
-        "Fillet 1 · End(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)), Vertex(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
         "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
         "Revolve 1 · Side(Sketch 1 / Line 1)",
         "Revolve 1 · Side(Sketch 1 / Line 2)",
@@ -60,15 +61,13 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 6107,
-        "LeafCopies": 9,
-        "NewtonSolves": 832,
-        "NewtonSteps": 654,
-        "NotConverged": 11,
-        "Projections": 1490,
-        "QuadratureIntervals": 29,
-        "RootSteps": 796,
-        "SurfaceEvaluations": 10424
+        "CurveEvaluations": 2995,
+        "NewtonSolves": 93,
+        "NewtonSteps": 68,
+        "NotConverged": 8,
+        "Projections": 188,
+        "RootSteps": 91,
+        "SurfaceEvaluations": 2621
       }
     }
   ]

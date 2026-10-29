@@ -2516,3 +2516,17 @@ fn preconditions_of_merging_faces_and_edges_are_bugs() {
         .expect_err("a parameter inside the range");
     assert_eq!(payload.kind, BugKind::LocalInvariant);
 }
+
+#[test]
+fn an_edge_leaves_each_of_its_vertices_along_its_curve_away_from_it() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("a cube has edges");
+    let (start, end) = (edge.start().expect("a vertex").id(), edge.end().expect("a vertex").id());
+    let (t, d) = edge.leaving(start);
+    assert_eq!(t, edge.t0());
+    assert_eq!(d, edge.curve().derivative(edge.t0()));
+    let (t, d) = edge.leaving(end);
+    assert_eq!(t, edge.t1());
+    assert_eq!(d, -edge.curve().derivative(edge.t1()));
+}

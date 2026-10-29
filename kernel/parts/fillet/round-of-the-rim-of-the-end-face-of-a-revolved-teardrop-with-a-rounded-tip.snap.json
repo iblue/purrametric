@@ -70,9 +70,9 @@
       "counters": {
         "CurveEvaluations": 814,
         "LeafCopies": 8,
-        "Projections": 56,
+        "Projections": 60,
         "QuadratureIntervals": 20,
-        "SurfaceEvaluations": 615
+        "SurfaceEvaluations": 611
       }
     },
     {

@@ -1,4 +1,8 @@
-description = "Bug report 2026-10-28-180429: a block 153 × 91 × 36 and a D-shaped boss 10 high on its top (a rectangle with an arc of radius 18.6 on its short side, extruded as a body of its own and united with the block); the foot of the straight side Extrude 2 · Side(Sketch 2 / Line 3) rounded with r = 5 (Fillet 1). The fillet builds, but the result is wrong: where the straight side meets the arc, the arc face Extrude 2 · Side(Sketch 2 / Arc 1) must cut the round, and it does not; the round ends in a cap of its own instead. The snapshot keeps the wrong result."
+description = "Bug report 2026-10-28-180429: a block 153 × 91 × 36 and a D-shaped boss 10 high on its top (a rectangle with an arc of radius 18.6 on its short side, extruded as a body of its own and united with the block); the foot of the straight side Extrude 2 · Side(Sketch 2 / Line 3) rounded with r = 5 (Fillet 1). The report expected the arc face to cap the round where the side meets the arc at a kink of 28°. It cannot: the contact curve on the top of the block runs 5 off the side, and the cylinder of the arc reaches below the plane of the side by R · (1 − cos 28°) = 2.17 only, so its cut with the sheet leaves the band of the round open, and the continuation of the foot of the arc (the circle) never meets the contact curve. No face at the vertex crosses the band, and the fillet fails with Operation.Blend.NoCap at that vertex (before, it built an end face across the cross section that nobody had asked for). A face caps the round there from a kink of acos(1 − r / R) ≈ 43° on, or with a smaller radius."
 
-# No expectations on the bodies: the result is wrong (see the description). The snapshot keeps it so that a change
-# shows; the fix replaces it with checked bodies.
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.NoCap"

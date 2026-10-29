@@ -83,10 +83,10 @@
         "NewtonSolves": 441,
         "NewtonSteps": 537,
         "NotConverged": 2,
-        "Projections": 919,
+        "Projections": 923,
         "QuadratureIntervals": 49,
         "RootSteps": 598,
-        "SurfaceEvaluations": 6332
+        "SurfaceEvaluations": 6328
       }
     },
     {

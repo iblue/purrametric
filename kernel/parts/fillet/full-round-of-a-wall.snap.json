@@ -59,9 +59,9 @@
       "counters": {
         "CurveEvaluations": 1322,
         "LeafCopies": 10,
-        "Projections": 167,
+        "Projections": 175,
         "RootSteps": 2,
-        "SurfaceEvaluations": 800
+        "SurfaceEvaluations": 792
       }
     }
   ]

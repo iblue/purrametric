@@ -1,23 +1,8 @@
-description = "Bug report 2026-10-28-120049: a rectangle from (9.568, −33.245) to (53.175, 39.038) on Right revolved by 182° about the vertical axis through the origin, the top edge of its end cap rounded with r = 15. At the inner end the edge runs onto the rim of the hole of radius 9.568, narrower than the radius: the contact curve on the top face passes the hole and no face caps the blend, which ends at its cross section, closed by a planar end face tangent to the hole. At the outer end the outer cylinder caps it. The fillet failed with NoCap."
+description = "Bug report 2026-10-28-120049: a rectangle from (9.568, −33.245) to (53.175, 39.038) on Right revolved by 182° about the vertical axis through the origin, the top edge of its end cap rounded with r = 15. At the inner end the edge runs onto the rim of the hole of radius 9.568, narrower than the radius: the contact curve on the top face passes the hole, the wall of the hole cuts the sheet beside the end cap only, and no face at the vertex crosses the band of the round. The fillet fails with Operation.Blend.NoCap there; an end face across the cross section, which it got before, is no face of the body."
 
-# Checked by hand: the rectangle from R1 = 9.567907 to R2 = 53.174599, 72.282852 high, revolved by θ = 182° about the
-# z axis has the volume θ/2·(R2² − R1²)·72.282852 = 314100.80149. The round takes the spandrel (y from the plane of the
-# end cap into the body, b below the top, (r − y)² + (r − b)² > r², r = 15) along the edge from the end face at s = R1
-# to the outer cylinder at s = √(R2² − y²): ∫ (√(R2² − y²) − R1)·b_max(y) dy = 2096.83049 (midpoint rule in 2 000 000
-# steps), so 312003.97100. Area: 29400.99469 less the strips on the end cap (R2 − R1)·r, on the top face
-# ∫ (√(R2² − y²) − R1) dy and on the outer cylinder ∫ b_max(R2·sin ψ)·R2 dψ, plus the round ∫ (√(R2² − y(α)²) − R1)·r dα
-# over its quarter and the end face (1 − π/4)·r²: 29119.35719. Centroid from the moments of the revolved rectangle (at
-# (2/3)·(R2³ − R1³)/(R2² − R1²)·sin(θ/2)/(θ/2) on the bisector at 181°) and of the removed wedge: (−23.064469,
-# −0.191972, 2.675954). 8 faces: the 6 of the body, the round and its end face; 17 edges, 11 vertices (the corner at
-# the outer end goes with the strips).
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
 
-[[bodies]]
-name = "Revolve 1 · Body()"
-shells = 1
-faces = 8
-edges = 17
-vertices = 11
-genus = 0
-volume = 312003.9709952303
-area = 29119.35719103702
-centroid = [-23.06446902325897, -0.19197174637149694, 2.6759538472968374]
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.NoCap"

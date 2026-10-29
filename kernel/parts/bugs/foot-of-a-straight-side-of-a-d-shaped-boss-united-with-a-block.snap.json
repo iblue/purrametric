@@ -1,24 +1,27 @@
 {
   "test": "bugs/foot-of-a-straight-side-of-a-d-shaped-boss-united-with-a-block",
   "outcome": {
-    "type": "built"
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.NoCap"
   },
-  "hash": "e8b3b77fd2b9ce13",
+  "hash": "8d5e726e569f68bd",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 13,
-      "edges": 29,
-      "vertices": 19,
+      "faces": 11,
+      "edges": 24,
+      "vertices": 16,
       "genus": 0,
-      "volume": 523223.57696810697,
-      "area": 47158.757417074856,
+      "volume": 522858.26855218137,
+      "area": 47294.15069161498,
       "centroid": [
-        13.74927088643682,
-        4.375413590380449,
-        19.097656001352256
+        13.737605541246158,
+        4.388338145797155,
+        19.08506643387821
       ],
       "min": [
         -63.3432499315373,
@@ -41,9 +44,7 @@
         "Extrude 2 · Side(Sketch 2 / Arc 1)",
         "Extrude 2 · Side(Sketch 2 / Line 1)",
         "Extrude 2 · Side(Sketch 2 / Line 2)",
-        "Extrude 2 · Side(Sketch 2 / Line 3)",
-        "Fillet 1 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3)))",
-        "Fillet 1 · End(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3)), Vertex(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1)))"
+        "Extrude 2 · Side(Sketch 2 / Line 3)"
       ]
     }
   ],
@@ -88,14 +89,8 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 2278,
-        "LeafCopies": 13,
-        "NewtonSolves": 362,
-        "NewtonSteps": 372,
-        "NotConverged": 1,
-        "Projections": 683,
-        "RootSteps": 402,
-        "SurfaceEvaluations": 4648
+        "CurveEvaluations": 92,
+        "SurfaceEvaluations": 5
       }
     }
   ]

@@ -65,9 +65,9 @@
         "NewtonSolves": 45,
         "NewtonSteps": 26,
         "NotConverged": 12,
-        "Projections": 176,
+        "Projections": 184,
         "RootSteps": 5,
-        "SurfaceEvaluations": 2278
+        "SurfaceEvaluations": 2270
       }
     }
   ]

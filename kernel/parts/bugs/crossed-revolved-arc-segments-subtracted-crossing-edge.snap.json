@@ -1,31 +1,28 @@
 {
   "test": "bugs/crossed-revolved-arc-segments-subtracted-crossing-edge",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "Fillet 7",
-    "error": "Operation.Blend.NoCap"
+    "type": "built"
   },
-  "hash": "ba167c05d4c69ad8",
+  "hash": "ee342897b3389945",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 7,
-      "edges": 15,
-      "vertices": 10,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
       "genus": 0,
-      "volume": 3977445.628083914,
-      "area": 207559.0130179949,
+      "volume": 3974256.5836300785,
+      "area": 206579.25760026101,
       "centroid": [
-        2.2360124536856545,
-        -120.6828850121195,
-        37.44862263380435
+        2.250887607673753,
+        -120.68498025723954,
+        37.44422268176326
       ],
       "min": [
         -237.6166268276412,
-        -242.36197746257236,
+        -238.09515714448298,
         -5.736328143464075
       ],
       "max": [
@@ -34,6 +31,7 @@
         80.38132311309946
       ],
       "faceNames": [
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 1), Revolve 2 · Side(Sketch 1 / Arc 1)) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)",
         "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
         "Revolve 1 · Side(Sketch 2 / Arc 1)",
         "Revolve 1 · Side(Sketch 2 / Line 1) ‹Revolve 2: Piece, Around(Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
@@ -85,13 +83,15 @@
     {
       "feature": "Fillet 7",
       "counters": {
-        "CurveEvaluations": 806645,
-        "NewtonSolves": 37511,
-        "NewtonSteps": 41041,
-        "NotConverged": 11703,
-        "Projections": 4874,
-        "RootSteps": 845,
-        "SurfaceEvaluations": 527027
+        "CurveEvaluations": 991002,
+        "LeafCopies": 20,
+        "NewtonSolves": 63574,
+        "NewtonSteps": 70434,
+        "NotConverged": 12503,
+        "Projections": 17831,
+        "QuadratureIntervals": 2380,
+        "RootSteps": 1920,
+        "SurfaceEvaluations": 847410
       }
     }
   ]

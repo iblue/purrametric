@@ -1,8 +1,5 @@
-description = "Bug report 2026-10-28-185349: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, the second subtracted from the first; the edge where the arc faces cross rounded with r = 6 (Fillet 7). Today Fillet 7 fails with Operation.Blend.NoCap. Expected: the fillet builds; the failure is the bug."
+description = "Bug report 2026-10-28-185349: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, the second subtracted from the first; the edge where the arc faces cross rounded with r = 6 (Fillet 7). Fillet 7 failed with Operation.Blend.NoCap: the extension beyond the end of the chain reached a fixed two widths of the strip, short of where the faces at the vertex end the contact curves on the curved supports. With the reach from the geometry at the vertex it builds: 8 faces, 18 edges, 12 vertices, the volume 3977445.628 without the round less 3189.04 for the convex round."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Fillet 7"
-error = "Operation.Blend.NoCap"
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test. Checked for plausibility: V − E + F = 2 with genus 0, and
+# the volume against that without the fillet (see the description).

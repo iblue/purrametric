@@ -68,14 +68,14 @@
       "counters": {
         "CurveEvaluations": 1111,
         "LeafCopies": 14,
-        "Projections": 47,
-        "SurfaceEvaluations": 806
+        "Projections": 55,
+        "SurfaceEvaluations": 798
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 77
+        "CurveEvaluations": 82
       }
     }
   ]

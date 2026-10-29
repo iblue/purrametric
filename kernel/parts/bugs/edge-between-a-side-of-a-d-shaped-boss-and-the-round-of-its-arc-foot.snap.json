@@ -4,24 +4,24 @@
     "type": "featureFailed",
     "feature": 9,
     "name": "Fillet 6",
-    "error": "Reference.Lost"
+    "error": "Operation.Blend.Unclosed"
   },
-  "hash": "d61c51c459d2e44a",
+  "hash": "ee8c7194eb126c4d",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 20,
-      "edges": 43,
-      "vertices": 26,
+      "faces": 18,
+      "edges": 39,
+      "vertices": 24,
       "genus": 0,
-      "volume": 197917.8693392932,
-      "area": 23490.375951159476,
+      "volume": 197893.91867220323,
+      "area": 23491.363652197935,
       "centroid": [
-        0.16731624507925644,
-        1.9762218170667123,
-        16.92275596742564
+        0.16734069712607377,
+        1.9752292628463262,
+        16.920785275002885
       ],
       "min": [
         -31.0,
@@ -51,9 +51,7 @@
         "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
         "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
         "Fillet 3 · Blend(Edge(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))",
-        "Fillet 5 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)))",
-        "Fillet 5 · End(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)), Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · Side(Sketch 3 / Arc 1)))",
-        "Fillet 5 · End(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)), Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Line 4), Extrude 3 · Side(Sketch 3 / Arc 1)))"
+        "Fillet 5 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)))"
       ]
     }
   ],
@@ -93,16 +91,16 @@
         "LeafCopies": 12,
         "NewtonSolves": 810,
         "NewtonSteps": 920,
-        "Projections": 1563,
+        "Projections": 1567,
         "QuadratureIntervals": 108,
         "RootSteps": 1025,
-        "SurfaceEvaluations": 11329
+        "SurfaceEvaluations": 11325
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
-        "CurveEvaluations": 5891,
+        "CurveEvaluations": 5880,
         "LeafCopies": 18,
         "NewtonSolves": 427,
         "NewtonSteps": 508,
@@ -110,7 +108,7 @@
         "Projections": 699,
         "QuadratureIntervals": 116,
         "RootSteps": 454,
-        "SurfaceEvaluations": 7698
+        "SurfaceEvaluations": 7694
       }
     },
     {
@@ -133,20 +131,30 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 5815,
-        "LeafCopies": 10,
-        "NewtonSolves": 706,
-        "NewtonSteps": 783,
-        "NotConverged": 2,
-        "Projections": 1536,
-        "QuadratureIntervals": 132,
-        "RootSteps": 1220,
-        "SurfaceEvaluations": 10436
+        "CurveEvaluations": 7065,
+        "LeafCopies": 8,
+        "NewtonSolves": 714,
+        "NewtonSteps": 789,
+        "NotConverged": 4,
+        "Projections": 2188,
+        "QuadratureIntervals": 275,
+        "RootSteps": 1464,
+        "SurfaceEvaluations": 11765
       }
     },
     {
       "feature": "Fillet 6",
-      "counters": {}
+      "counters": {
+        "CurveEvaluations": 3990987,
+        "LeafCopies": 23,
+        "NewtonSolves": 180042,
+        "NewtonSteps": 194009,
+        "NotConverged": 69521,
+        "Projections": 162064,
+        "QuadratureIntervals": 219,
+        "RootSteps": 45558,
+        "SurfaceEvaluations": 2659272
+      }
     }
   ]
 }

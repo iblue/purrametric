@@ -304,7 +304,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .filter(|&c| {
                 matches!(
                     sheet.curves[c].kind,
-                    SheetCurveKind::Free | SheetCurveKind::Off(..) | SheetCurveKind::Cross | SheetCurveKind::Section
+                    SheetCurveKind::Free | SheetCurveKind::Off(..) | SheetCurveKind::Cross
                 )
             })
             .collect();
@@ -558,7 +558,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let mut whole: BTreeSet<FaceId> = BTreeSet::new();
     for (i, c) in sheet.curves.iter().enumerate() {
-        if let SheetCurveKind::Contact(face, pcurve) | SheetCurveKind::EndOn(face, pcurve) = &c.kind {
+        if let SheetCurveKind::Contact(face, pcurve) = &c.kind {
             for piece in pieces_of(&split_pieces, curve_edges[i]) {
                 contact_edges.insert(piece, owner[&i]);
                 if uses[i] > 1 {
@@ -755,29 +755,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .flatten()
             .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
             .expect("a chosen region borders a face of the body or a region added before it");
-        // An end face over which a face of the body grows becomes part of that face, with its name.
-        let grows = traced
-            .end_face(r.piece)
-            .and_then(|end| end.grows)
-            .filter(|&g| world.faces().try_get(g).is_some());
-        let name = match grows {
-            Some(g) => world.face(g).name().clone(),
-            None => names[r.piece].clone(),
-        };
         let face = world.add_face(
             shell,
             piece.surface.clone(),
             piece.facing,
-            name,
+            names[r.piece].clone(),
             Some(piece.blend.clone()),
             loops,
         );
-        match grows {
-            Some(g) => {
-                world.merge_faces(g, face, Vec::new());
-            }
-            None => faces.push((r.piece, face)),
-        }
+        faces.push((r.piece, face));
     }
     names.clear();
     let created: Vec<EdgeId> = curve_edges
@@ -1361,7 +1347,7 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
             .iter()
             .filter_map(|e| match *e {
                 PieceEnd::Corner(c) => Some(c),
-                PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => None,
+                PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Around => None,
             })
             .collect()
     };

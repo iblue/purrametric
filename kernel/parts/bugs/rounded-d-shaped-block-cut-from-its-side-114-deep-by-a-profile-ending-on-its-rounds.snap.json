@@ -70,21 +70,21 @@
       "counters": {
         "CurveEvaluations": 1058,
         "LeafCopies": 10,
-        "Projections": 64,
-        "SurfaceEvaluations": 707
+        "Projections": 72,
+        "SurfaceEvaluations": 699
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
-        "CurveEvaluations": 4125,
+        "CurveEvaluations": 4119,
         "LeafCopies": 21,
         "NewtonSolves": 603,
         "NewtonSteps": 864,
-        "Projections": 2533,
+        "Projections": 2537,
         "QuadratureIntervals": 24,
         "RootSteps": 1576,
-        "SurfaceEvaluations": 8129
+        "SurfaceEvaluations": 8125
       }
     },
     {

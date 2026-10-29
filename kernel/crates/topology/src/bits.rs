@@ -111,6 +111,5 @@ fn blend(blend: &BlendKind) -> u32 {
     match blend {
         BlendKind::Section(_) => 0,
         BlendKind::Corner => 1,
-        BlendKind::End => 2,
     }
 }

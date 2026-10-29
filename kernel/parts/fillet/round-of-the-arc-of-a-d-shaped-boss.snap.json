@@ -1,24 +1,27 @@
 {
   "test": "fillet/round-of-the-arc-of-a-d-shaped-boss",
   "outcome": {
-    "type": "built"
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Fillet 2",
+    "error": "Operation.Blend.NoCap"
   },
-  "hash": "1dfd91fe2dfe7fe0",
+  "hash": "2e28043e4f944043",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 14,
-      "edges": 31,
-      "vertices": 20,
+      "faces": 11,
+      "edges": 24,
+      "vertices": 16,
       "genus": 0,
-      "volume": 776542.5460262202,
-      "area": 56930.20343072086,
+      "volume": 776749.1325685425,
+      "area": 57011.53804496016,
       "centroid": [
-        22.699979956467065,
-        -7.840964796272185,
-        32.75622181371352
+        22.708572262674906,
+        -7.840444944299297,
+        32.76954564234555
       ],
       "min": [
         -54.89417989417991,
@@ -41,10 +44,7 @@
         "Extrude 2 · Side(Sketch 2 / Arc 1)",
         "Extrude 2 · Side(Sketch 2 / Line 1)",
         "Extrude 2 · Side(Sketch 2 / Line 3)",
-        "Extrude 2 · Side(Sketch 2 / Line 4)",
-        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))",
-        "Fillet 2 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))",
-        "Fillet 2 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))"
+        "Extrude 2 · Side(Sketch 2 / Line 4)"
       ]
     }
   ],
@@ -81,14 +81,9 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 1368,
-        "LeafCopies": 10,
-        "NewtonSolves": 644,
-        "NewtonSteps": 660,
-        "Projections": 447,
-        "QuadratureIntervals": 8,
-        "RootSteps": 302,
-        "SurfaceEvaluations": 5799
+        "CurveEvaluations": 116,
+        "Projections": 17,
+        "SurfaceEvaluations": 6
       }
     }
   ]

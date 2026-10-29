@@ -663,6 +663,26 @@ impl<'w> EdgeRef<'w> {
         self.data().t1
     }
 
+    /// The parameter of the edge at its vertex `v` and the tangent of its curve there pointing away from the vertex
+    /// along the edge (the derivative, not normalized; reversed at the end).
+    ///
+    /// # Preconditions
+    /// `v` is a vertex of the edge; for an edge whose both ends lie at `v` the start counts.
+    ///
+    /// # Cost
+    /// One derivative of the curve.
+    pub fn leaving(self, v: VertexId) -> (f64, Vec3) {
+        let at_start = self.data().start == Some(v);
+        assert!(
+            at_start || self.data().end == Some(v),
+            "{v:?} is a vertex of the edge {:?}",
+            self.id
+        );
+        let t = if at_start { self.t0() } else { self.t1() };
+        let d = self.curve().derivative(t);
+        (t, if at_start { d } else { -d })
+    }
+
     /// The point of the curve in the middle of the range of the edge, by parameter: a point that lies on the edge
     /// away from its ends.
     ///

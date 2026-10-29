@@ -1,32 +1,8 @@
-description = "Bug report 2026-10-28-130917: a box 155.7 × 78 × 59 with a D-shaped boss 25 high on its top, the rectangle (−17.150, 10.524)…(49.066, −22.296) whose right side is the arc of radius 18.131 about (41.357, −5.886), which meets the lines at 25° and not tangentially; the top edges of the arc and of the line y = −22.296 rounded with r = 7, convex. Where they meet the two blends meet in a mitre on the top face of the boss; the side x = −17.150 caps the line; beyond the other corner of the arc its contact curve stays on the top face and the blend ends at its cross section, closed by a planar end face. The fillet failed with NoCap."
+description = "Bug report 2026-10-28-130917: a box 155.7 × 78 × 59 with a D-shaped boss 25 high on its top, the rectangle (−17.150, 10.524)…(49.066, −22.296) whose right side is the arc of radius 18.131 about (41.357, −5.886), which meets the lines at 25° and not tangentially; the top edges of the arc and of the line y = −22.296 rounded with r = 7, convex, which meet in a mitre on the top face where they meet. Beyond the free corner of the arc the contact curve on the top face, the arc moved inwards by the radius, turns away from the side face of the line and never meets its edge (it stays 5.3 inside it for r = 7), nor does the continuation of the vertical edge there: the side face cuts the sheet only near the wall of the arc and leaves the band along the top face open. No face at the vertex caps the round, and the fillet fails with Operation.Blend.NoCap; the end face across the cross section it got before is no face of the body."
 
-# Checked by hand (numerically, independent of the kernel): the box 155.70436 × 77.97068 × 59 and the D of area
-# 2418.68261 and perimeter 206.28544 (the rectangle up to the chord and the circular segment of the arc, R =
-# 18.130648, Δφ = 2.263221) 25 high give 776749.13257.
-# Every horizontal slice of the rounds at the height h from the face they touch is the outline of the D moved by
-# d = r − √(r² − (r − h)²) along the rounded edges, with sharp corners where two of them meet in a mitre (the moved
-# lines and the moved arc up to their crossing); its area and first moments by Green's theorem along its lines and
-# arcs, integrated over the angle φ on the quarter circle of the cross section (h = r − r·sin φ, d = r − r·cos φ)
-# by Gauss–Legendre in 64 points; the area of the rounds is ∫ (length of the moved outline) · r dφ.
-# Here r = 7 down from the top of the boss, the line (66.215868 long) and the arc moved inward: a mitre where they
-# meet, the unmoved side x = −17.150 where the line ends, and at the other end of the arc its moved arc up to the
-# radius through the corner (the cross section) and that radius to the corner. The rounds take 1083.21461,
-# 775665.91795. Area: 57011.53804 less the strip on the top of the boss (684.31419) and those of both walls
-# ((66.215868 + R·Δφ) × 7), plus the rounds 1103.43517; the end face adds the spandrel (1 − π/4)·r² = 10.51549,
-# which the side x = −17.150 loses where it caps the line: 56679.91225. Centroid from the moments of the box, the D
-# and the slices: (22.698619, −7.829978, 32.700223); all three agree with the kernel to 10⁻¹². 14 faces: the 11 of
-# the box with the boss, 2 rounds and the end face; 31 edges: the 2 rounded edges go, 4 contact curves, the mitre,
-# the cross curve on the cap, the cross curve and the radius on the top face of the end face come, and the
-# vertical edge at the corner of the end face is split; 20 vertices: the corners at the mitre and at the cap go,
-# two each come there and two at the end face.
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
 
-[[bodies]]
-name = "Extrude 1 · Body()"
-shells = 1
-faces = 14
-edges = 31
-vertices = 20
-genus = 0
-volume = 775665.9179538494
-area = 56679.91224635911
-centroid = [22.698619448438762, -7.8299775001615854, 32.700223277171446]
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.NoCap"

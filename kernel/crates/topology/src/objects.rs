@@ -87,9 +87,6 @@ pub enum BlendKind {
     Section(Arc<BlendSection>),
     /// A corner face where three or more blends meet.
     Corner,
-    /// A planar face that closes a blend across its cross section at the end of its chain, where no face of the body
-    /// caps it.
-    End,
 }
 
 /// The object a user works with: one connected piece, solid or sheet.

@@ -35,10 +35,6 @@
 //!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at
 //!   the inner corner of an L, B4). An edge whose vertex lies in the strip is not extended up to the sheet: the wall
 //!   of a boss in the strip fails with [`BlendError::Unclosed`].
-//! - **Ends no face caps** (B4 fails them with `NoCap`): where a contact curve stays inside a planar support beyond
-//!   the end of its chain and nothing ends it there (the arc of a D-shaped boss whose lines meet it at a corner), the
-//!   blend ends at its cross section, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
-//!   face that lies flush with the cross section there, which grows over it.
 //! - **Full rounds** only for folded blends: two contact curves that lie on each other share one curve where their
 //!   parameters are related affinely; elsewhere, or where they lie on each other along a part only,
 //!   [`BlendUnsupported::Strip`].
@@ -65,14 +61,13 @@ use pm_numerics::Vec3;
 use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-/// How far the search for the end of a sheet reaches beyond the end of its chain and beyond the vertex of an edge that
-/// grows to it, as a multiple of the width of the strip; at a vertex where several chains end (a mitre), of the widest
-/// strip of their blends, which is what the sheet of each meets beyond the vertex.
+/// The least reach of a sheet beyond the end of its chain and the reach of the search beyond the vertex of an edge
+/// that grows to it, as a multiple of the width of the strip; at a vertex where several chains end (a mitre), of the
+/// widest strip of their blends, which is what the sheet of each meets beyond the vertex. The reach of a sheet beyond
+/// the end of its chain follows from the geometry at the vertex (`trace::cap_reach`); this is its lower bound.
 ///
-/// Everything a sheet meets lies within one width of the strip from it; two cover every perpendicular and moderately
-/// oblique cap: a cap whose plane deviates by 60° from the plane of the cross section needs tan 60° ≈ 1.7 widths, and a
-/// more oblique one stands almost parallel to the sheet, where its cut is ill-conditioned and the next edge belongs
-/// into the chain.
+/// Everything a sheet meets lies within one width of the strip from it; a cap across the edge at the end of the chain
+/// crosses the contact curves there, and one more width beyond keeps its cut inside the sheet, off its rim.
 pub const BLEND_EXTENSION_LIMIT: f64 = 2.0;
 
 /// Samples per edge for its opening, the ends included.
@@ -169,14 +164,12 @@ pub enum BlendCell {
     Blend(EdgeId),
     /// The corner face at a vertex.
     Corner(VertexId),
-    /// The end face that closes the blend of the edge across its cross section at the vertex where its chain ends.
-    End(EdgeId, VertexId),
 }
 
 /// What a blend created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendResult {
-    /// All new faces, in a fixed order: per chain the pieces of its edges, then the corners and the end faces. Empty if
+    /// All new faces, in a fixed order: per chain the pieces of its edges, then the corners. Empty if
     /// every edge was passed over with `skip_unblendable`; the body is unchanged then.
     pub faces: Vec<FaceId>,
 }
