@@ -1292,10 +1292,30 @@ fn cut_pieces(
                 {
                     continue;
                 }
-                let x = cut
-                    .curve
-                    .intersect_surface(&other.blended.surface, cut.t0, cut.t1, other_region, cut.deviation)
-                    .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
+                let x = match cut.curve.intersect_surface(
+                    &other.blended.surface,
+                    cut.t0,
+                    cut.t1,
+                    other_region,
+                    cut.deviation,
+                ) {
+                    Ok(x) => x,
+                    // The cut lies within the tolerance of the other piece over its whole range: a stretch of it
+                    // shorter than the band in which that piece touches the face of the cut along its contact curve
+                    // (4.4·10⁻³ mm at the vertex of the round of two edges at r = 13.2, in a band of 1.6·10⁻²). It
+                    // meets the other piece at its ends as anywhere: they are the places, and nothing splits it.
+                    // Rejected: failing as a section on a surface without an inverse, which this question needs
+                    // no curve in the parameter plane for.
+                    Err(IntersectionError::Unsupported(_)) => {
+                        for e in cut.ends.into_iter().flatten() {
+                            if !through.iter().any(|&(_, q)| q == e) {
+                                through.push((points[e].position, e));
+                            }
+                        }
+                        continue;
+                    }
+                    Err(why) => return Err(failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why)),
+                };
                 for p in x.points {
                     if !is_interior(cut.t0, cut.t1, p.t) || !other.contains(p.uv) {
                         continue;
