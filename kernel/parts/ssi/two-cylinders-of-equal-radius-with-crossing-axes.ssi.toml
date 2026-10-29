@@ -37,5 +37,5 @@ points = 5
 
 [budget]
 surface_evaluations = 16
-newton_solves = 4
+newton_solves = 2
 time_ms = 10.0
