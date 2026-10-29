@@ -83,15 +83,15 @@
     {
       "feature": "Fillet 10",
       "counters": {
-        "CurveEvaluations": 519100,
+        "CurveEvaluations": 519143,
         "LeafCopies": 12,
-        "NewtonSolves": 65291,
-        "NewtonSteps": 80457,
+        "NewtonSolves": 65299,
+        "NewtonSteps": 80469,
         "NotConverged": 5965,
         "Projections": 33026,
         "QuadratureIntervals": 594,
         "RootSteps": 10142,
-        "SurfaceEvaluations": 941964
+        "SurfaceEvaluations": 942012
       }
     }
   ]

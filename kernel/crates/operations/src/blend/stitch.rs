@@ -16,9 +16,9 @@
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
 //!   only on them.
 //! - **C6 Choice:** every piece split by its cuts into regions; a region at a free rim (or at a contact curve beyond
-//!   its support that no face grew over) goes, a region inside the ball of a blend it meets in a mitre inside a common
-//!   support goes, at any other cut with another piece the region on the side of the edge of that piece goes, and
-//!   from there every edge asks for exactly two lanes.
+//!   its support that no face grew over) goes, a region in the wedge of another blend goes, at a cut with another
+//!   piece outside a mitre inside a common support the region on the side of the edge of that piece goes, and from
+//!   there every edge asks for exactly two lanes.
 //! - **C7 Assembly:** the lost faces removed, the chosen regions added, the edges nobody uses removed, the tangential
 //!   edges marked smooth.
 //!
@@ -2034,11 +2034,21 @@ fn align(surface: &Surface, lanes: &[PlannedLane], world: &World, anchor: Option
 }
 
 /// C6, the choice: which regions stay so that every edge has exactly two lanes. A region at a free curve of the sheet
-/// goes; a region inside the swept ball of a blend it meets in a mitre inside a common support goes
-/// ([`in_another_ball`]); at any other cut between two pieces the region of each on the side of the edge of the other
-/// goes; then an edge with one lane of the body asks for exactly one region running against it, and a region that
-/// stays asks the same at each of its edges; a region at an edge where no partner is possible goes. Repeated until
-/// nothing changes; the rule that every edge has two lanes stays as the check of the result.
+/// goes; a region in the wedge of another blend of the round goes ([`in_another_wedge`]), the first decision for
+/// every region; at a cut between two pieces that meet in no mitre inside a common support, of the regions still
+/// open the one of each on the side of the edge of the other goes; then an edge with one lane of the body asks for
+/// exactly one region running against it, and a region that stays asks the same at each of its edges; a region at an
+/// edge where no partner is possible goes. Repeated until nothing changes; the rule that every edge has two lanes
+/// stays as the check of the result.
+///
+/// Decision: the wedge decides first, for every pair of blends, not only at mitres inside a common support. The wedge
+/// of a convex blend is the material between its strip and its sheet, outside its ball; that of a concave one the
+/// air of its corner inside its ball, which stays air. A region of another sheet there cannot bound the result. The
+/// rule that the ball of the other blend alone decided (inside it the region goes) had the wrong sign for convex
+/// blends: where wedges add up, the region that stays lies inside the ball of the other, and the one that goes beyond
+/// it (two rounds of r = 68 overlapping on the top of a prism: 66.18 and 68.05 from the other centre). The side of the
+/// edge stays the second rule for the regions the wedge leaves open, except at a mitre inside a common support, where
+/// the region that stays lies on the side of the edge of the other.
 ///
 /// # Errors
 /// [`BlendError::NotManifold`] with the middles of the edges whose lanes do not come out at two.
@@ -2059,18 +2069,16 @@ fn choose(
             state[k] = Some(false);
         }
     }
-    // A region of a blend inside the swept ball of a blend it meets in a mitre inside a common support lies beyond the
-    // mitre and goes.
+    // First: a region of a blend in the wedge of another blend of the round goes.
     for (k, r) in regions.iter().enumerate() {
-        if state[k].is_none() && r.piece < traced.pieces.len() && in_another_ball(world, traced, r) {
+        if state[k].is_none() && r.piece < traced.pieces.len() && in_another_wedge(world, traced, r) {
             state[k] = Some(false);
         }
     }
-    // At a cut between two pieces that meet in no such mitre: the region on the side of the edge of the other goes, it
-    // lies in its wedge. There the wedges of the blends add up, the boundary that stays lies outside every wedge, and
-    // the side of the edge tells the two regions at the cut apart. The two rules never decide at the same pair of
-    // blends: at a mitre inside a common support the region of each that stays lies on the side of the edge of the
-    // other, in its wedge, where the side of the edge would choose wrongly.
+    // Then, at a cut between two pieces that meet in no mitre inside a common support: of the regions still open, the
+    // one on the side of the edge of the other goes, it lies in its wedge near the cut. At a mitre inside a common
+    // support the region of each that stays lies on the side of the edge of the other, where the side of the edge
+    // would choose wrongly.
     for cut in cuts {
         let (SewOther::Piece(j), Some(edge)) = (cut.other, cut.edge) else {
             continue;
@@ -2099,7 +2107,7 @@ fn choose(
                     -tangent
                 };
                 let inward = normal.cross(along);
-                if inward.dot(other_normal) > 0.0 {
+                if inward.dot(other_normal) > 0.0 && state[k].is_none() {
                     state[k] = Some(false);
                 }
             }
@@ -2205,8 +2213,59 @@ fn choose(
     Ok(state.into_iter().map(|s| s == Some(true)).collect())
 }
 
+/// Whether the region `region` of a blend lies in the wedge of another blend of the round: its point ([`probe`]) lies,
+/// in the cross section of that blend through it (inside the range of that piece), between the centre and both
+/// contact points as seen from the centre, beyond the ball (farther than the radius, plus the linear resolution, from
+/// the centre), and on the side of the centre of the tangent plane of each support at its contact point. That is the
+/// region between the strip and the sheet: material that goes for a convex blend, air that becomes material for a
+/// concave one. A region there goes.
+///
+/// # Cost
+/// Per other piece the cross section through the point and its centre and contact points.
+fn in_another_wedge(world: &World, traced: &Traced, region: &Region) -> bool {
+    let me = &traced.pieces[region.piece];
+    let Some(uv) = probe(world, &me.blended.surface, region) else {
+        return false;
+    };
+    let x = me.blended.surface.eval(uv.x, uv.y);
+    traced.pieces.iter().enumerate().any(|(j, other)| {
+        if j == region.piece || other.edge == me.edge {
+            return false;
+        }
+        let (a, b) = other.range;
+        let Ok(u) = other.blended.section_through(x, (a + b) / 2.0) else {
+            return false;
+        };
+        if !is_interior(a, b, u) {
+            return false;
+        }
+        let centre = other.blended.centre_at(u);
+        let contacts = [pm_geometry::SupportSide::Left, pm_geometry::SupportSide::Right]
+            .map(|side| other.blended.contact_at(side, u));
+        let [Ok(left), Ok(right)] = contacts else {
+            return false;
+        };
+        let radius = left.dist(centre);
+        let d = x - centre;
+        let beyond = d.length() > radius + LINEAR_RESOLUTION;
+        let within = d.length() < radius - LINEAR_RESOLUTION;
+        if (other.convex && !beyond) || (!other.convex && !within) {
+            return false;
+        }
+        // Between both contact directions: d = α·(left − centre) + β·(right − centre) with α, β ≥ 0, in their plane.
+        let (l, r) = (left - centre, right - centre);
+        let n = l.cross(r);
+        if n.length() == 0.0 || d.cross(r).dot(n) < 0.0 || l.cross(d).dot(n) < 0.0 {
+            return false;
+        }
+        [left, right]
+            .iter()
+            .all(|&c| (x - c).dot(centre - c) > LINEAR_RESOLUTION * radius)
+    })
+}
+
 /// Points per lane of the outer loop of a region whose polygon in the parameter plane of its surface gives the point
-/// inside it that [`in_another_ball`] tests: as for [`winds_around`].
+/// inside it that [`in_another_wedge`] tests: as for [`winds_around`].
 const PROBE_SAMPLES: usize = WINDING_SAMPLES;
 
 /// A point inside the region of a blend: the centroid of the polygon of its outer loop in the parameter plane of its
@@ -2237,47 +2296,6 @@ fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
     }
     let centroid = sum * (1.0 / (3.0 * area));
     holds(world, surface, &region.loops[0], centroid).then_some(centroid)
-}
-
-/// Whether the region `region` of a blend lies inside the swept ball of a blend it meets in a mitre inside a common
-/// support ([`Traced::mitres`]): its point ([`probe`]) is nearer than its radius, less the linear resolution, to the
-/// centre of the cross section of that blend through it ([`pm_geometry::Blended::section_through`]), which lies inside
-/// the range of that piece. Such a region lies beyond the mitre and goes.
-///
-/// Decision: against the blends of such mitres only, not against every blend of the round. There the contact curves
-/// meet beyond the ends of both chains, the sheets are extensions whose wedges overlap, and what stays is bounded by
-/// the sheet that lies outside the ball of the other (the concave rounds at the foot of a boss meet so at its convex
-/// corner). Elsewhere the wedges add up instead, and the region of a sheet that stays holds points inside the ball of
-/// another near their cut: two rounds on a face too narrow for both, the rounds of r = 4 on the four top edges of a
-/// cube of 10, the round of a rim of a pocket where it meets a top edge at an oblique corner. There the side of the
-/// edge at the cut decides (see [`choose`]).
-///
-/// # Cost
-/// Per partner the cross section through the point and its centre and contact point.
-fn in_another_ball(world: &World, traced: &Traced, region: &Region) -> bool {
-    let me = &traced.pieces[region.piece];
-    let Some(uv) = probe(world, &me.blended.surface, region) else {
-        return false;
-    };
-    let x = me.blended.surface.eval(uv.x, uv.y);
-    traced.pieces.iter().enumerate().any(|(j, other)| {
-        let me = region.piece;
-        if j == me || !traced.mitres.contains(&[me.min(j), me.max(j)]) {
-            return false;
-        }
-        let (a, b) = other.range;
-        let Ok(u) = other.blended.section_through(x, (a + b) / 2.0) else {
-            return false;
-        };
-        if !is_interior(a, b, u) {
-            return false;
-        }
-        let centre = other.blended.centre_at(u);
-        let Ok(contact) = other.blended.contact_at(pm_geometry::SupportSide::Left, u) else {
-            return false;
-        };
-        x.dist(centre) < contact.dist(centre) - LINEAR_RESOLUTION
-    })
 }
 
 /// The normal of the face a piece becomes at the point p of its surface: the normal of the surface, against it for

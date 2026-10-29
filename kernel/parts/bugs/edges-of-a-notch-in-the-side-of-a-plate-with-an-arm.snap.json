@@ -309,15 +309,15 @@
     {
       "feature": "Fillet 7",
       "counters": {
-        "CurveEvaluations": 712458,
+        "CurveEvaluations": 712992,
         "LeafCopies": 59,
-        "NewtonSolves": 28144,
-        "NewtonSteps": 25205,
+        "NewtonSolves": 28238,
+        "NewtonSteps": 25405,
         "NotConverged": 11004,
         "Projections": 3624,
         "QuadratureIntervals": 728,
         "RootSteps": 1490,
-        "SurfaceEvaluations": 704854
+        "SurfaceEvaluations": 705214
       }
     },
     {

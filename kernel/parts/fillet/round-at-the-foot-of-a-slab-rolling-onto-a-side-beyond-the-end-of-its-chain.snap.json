@@ -131,11 +131,11 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "CurveEvaluations": 472477,
+        "CurveEvaluations": 473229,
         "LeafCopies": 28,
-        "NewtonSolves": 52507,
-        "NewtonSteps": 56538,
-        "NotConverged": 5806,
+        "NewtonSolves": 52534,
+        "NewtonSteps": 56600,
+        "NotConverged": 5827,
         "Projections": 34020,
         "QuadratureIntervals": 1596,
         "RootSteps": 13002,

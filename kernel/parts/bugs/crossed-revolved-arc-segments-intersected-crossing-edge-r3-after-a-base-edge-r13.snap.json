@@ -104,11 +104,11 @@
     {
       "feature": "Fillet 11",
       "counters": {
-        "CurveEvaluations": 2676859,
+        "CurveEvaluations": 2678488,
         "LeafCopies": 30,
-        "NewtonSolves": 120692,
-        "NewtonSteps": 142058,
-        "NotConverged": 37929,
+        "NewtonSolves": 120738,
+        "NewtonSteps": 142231,
+        "NotConverged": 37956,
         "Projections": 33409,
         "QuadratureIntervals": 4666,
         "RootSteps": 9252,
