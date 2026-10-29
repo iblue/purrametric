@@ -53,7 +53,7 @@
 
 use std::fmt;
 use std::hash::Hasher;
-use std::ops::{Add, Mul, Sub};
+use std::ops::{Add, Mul, RangeInclusive, Sub};
 use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
@@ -1761,10 +1761,30 @@ impl GuideSpline {
         d
     }
 
+    /// The pieces that meet [lo, hi] with more than a node: from the one that holds lo, on a node the one after it,
+    /// to the one that holds hi, on a node the one before it; for a range of one node the piece before it.
+    ///
+    /// Decision: a range that begins on a node does not reach into the piece before it. A span of the curve runs from
+    /// node to node, and [`GuideSpline::piece`] took the piece before the start of each span as well: every box and
+    /// every bound of the speed of a span covered two pieces, its box twice as large as the curve over it, and the
+    /// span next to the end of a chunk took the first piece of the next chunk out to the extension. Rejected: a second
+    /// rule for the evaluation, which takes the piece before a node as [`GuideSpline::piece`] does and is continuous
+    /// there.
+    ///
+    /// # Cost
+    /// Two binary searches in the nodes.
+    fn pieces_over(&self, lo: f64, hi: f64) -> RangeInclusive<usize> {
+        let last = self.piece(hi);
+        let first = self.breaks.partition_point(|&b| b <= lo).saturating_sub(1).min(last);
+        first..=last
+    }
+
     /// The Bézier points of the pieces that meet [lo, hi]: the curve over the range lies in their convex hull.
     fn influencing(&self, lo: f64, hi: f64) -> Vec<Joint> {
-        let (first, last) = (self.piece(lo), self.piece(hi));
-        self.pieces[first..=last].iter().flat_map(bezier_form).collect()
+        self.pieces[self.pieces_over(lo, hi)]
+            .iter()
+            .flat_map(bezier_form)
+            .collect()
     }
 
     /// A bound of the speed of the pieces that meet [lo, hi] in the seminorm `norm` of their seven coordinates: the
@@ -1773,8 +1793,7 @@ impl GuideSpline {
     /// # Cost
     /// One conversion to Bézier points per piece, no allocation.
     fn speed_bound(&self, lo: f64, hi: f64, norm: impl Fn(Joint) -> f64 + Copy) -> f64 {
-        let (first, last) = (self.piece(lo), self.piece(hi));
-        (first..=last).fold(0.0, |bound: f64, i| {
+        self.pieces_over(lo, hi).fold(0.0, |bound: f64, i| {
             let points = bezier_form(&self.pieces[i]);
             let piece = Segment::polynomial(self.breaks[i], self.breaks[i + 1], &points);
             bound.max(piece.derivative_bound(norm))
@@ -1783,8 +1802,7 @@ impl GuideSpline {
 
     /// The boxes of the pieces that meet [lo, hi].
     fn boxes(&self, lo: f64, hi: f64) -> &[PieceBox] {
-        let (first, last) = (self.piece(lo), self.piece(hi));
-        &self.boxes[first..=last]
+        &self.boxes[self.pieces_over(lo, hi)]
     }
 }
 

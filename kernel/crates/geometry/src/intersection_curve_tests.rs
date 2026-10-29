@@ -417,6 +417,36 @@ fn boxes_cones_and_spans_hold_the_curve() {
 }
 
 #[test]
+fn a_span_from_node_to_node_has_the_box_and_the_bound_of_its_own_piece() {
+    // Each span of the loop of `crossed`: its box and the bound of its speed are those of a range strictly inside it,
+    // which meets its piece alone, the general case; neither reaches into the piece before or after it. A range of
+    // one node has the box of the piece before it, which holds the point.
+    let (a, b) = crossed();
+    let curve = IntersectionCurve::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    );
+    let spans = curve.spans(-20.0, 35.0);
+    assert!(spans.len() > 4, "{spans:?}");
+    for w in spans[1..spans.len() - 1].windows(2) {
+        let inside = (through(w[0], w[1], 1, 4), through(w[0], w[1], 3, 4));
+        assert_eq!(
+            curve.bounding_box(w[0], w[1]),
+            curve.bounding_box(inside.0, inside.1),
+            "over {w:?}"
+        );
+        assert_eq!(
+            curve.derivative_bound(w[0], w[1]),
+            curve.derivative_bound(inside.0, inside.1),
+            "over {w:?}"
+        );
+        let node = curve.bounding_box(w[0], w[0]);
+        assert!(node.contains(curve.eval(w[0])), "at {}", w[0]);
+    }
+}
+
+#[test]
 fn a_seed_off_the_surfaces_is_a_bug() {
     let (a, b) = crossed();
     let pair = SurfacePair::new(a, b, None);
