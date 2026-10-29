@@ -170,6 +170,16 @@ impl SurfaceEval for Sphere {
     }
 
     /// The circle of latitude v (empty at the poles), the meridian at the angle u.
+    /// (ρ·max |cos v| over [v0, v1], ρ): S_u = ρ·cos v·r′(u), largest at the end of the range nearer the equator or
+    /// on the equator ([`conic_range`] of cos v), and |S_v| = ρ. Exact.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let cosine = conic_range(0.0, 1.0, 0.0, region.min.y, region.max.y);
+        Some(Vec2::new(
+            self.radius * cosine.lo.abs().max(cosine.hi.abs()),
+            self.radius,
+        ))
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
@@ -310,5 +320,19 @@ mod tests {
             assert!((gradient - s.normal(u, v)).length() < 1e-13);
             assert!((s.uv_of(q, Vec2::new(u, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
         }
+    }
+
+    #[test]
+    fn the_derivative_bounds_take_the_circle_nearest_the_equator() {
+        let s = sphere();
+        // Across the equator (on the grid of the samples), on one side of it, and up to the pole.
+        for (v0, v1) in [(-0.5, 0.5), (0.2, 1.0), (-FRAC_PI_2, -0.3)] {
+            let region = Box2::new(Vec2::new(0.0, v0), Vec2::new(2.0, v1));
+            let b = check_surface_derivative_bounds(&s, region, Vec2::new(exact_bound(), exact_bound()));
+            assert_eq!(b.y, 1.5);
+        }
+        let cap = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(TAU, FRAC_PI_2));
+        let b = s.derivative_bounds(cap).expect("bounds");
+        assert!((b.x - 1.5 * pm_numerics::cos(1.0)).abs() < 1e-15, "{b:?}");
     }
 }

@@ -5,7 +5,7 @@ use std::hash::Hasher;
 
 use pm_numerics::{BitHash, Box2, Vec2, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{box2, conic_box};
+use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
@@ -78,6 +78,13 @@ impl PCurveEval for Ellipse2 {
         Some(TAU)
     }
 
+    /// Exact per coordinate: the derivative is the arc −a·sin t·x + b·cos t·y ([`conic_derivative_extent`]).
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {
+        let f = &self.frame;
+        let [u, v] = conic_derivative_extent(f.x() * self.major, f.y() * self.minor, t0, t1);
+        Some(Vec2::new(u, v))
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -117,7 +124,7 @@ mod tests {
     use pm_numerics::sqrt;
 
     use super::*;
-    use crate::test_support::check_pcurve;
+    use crate::test_support::{check_pcurve, check_pcurve_derivative_bound, exact_bound};
 
     #[test]
     fn derivatives_and_box() {
@@ -132,5 +139,18 @@ mod tests {
         assert_eq!(e.period(), Some(TAU));
         let moved = e.shifted(Vec2::new(0.0, 1.0));
         assert!((moved.eval(1.0) - e.eval(1.0) - Vec2::new(0.0, 1.0)).length() < 1e-15);
+    }
+
+    #[test]
+    fn the_derivative_bound_is_exact_per_coordinate() {
+        let frame = Frame2::new(Vec2::new(-1.0, 0.5), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
+        let ellipse = Ellipse2::new(frame, 3.0, 1.0);
+        for (t0, t1) in [(0.0, TAU), (0.2, 1.1), (-2.0, -0.5)] {
+            check_pcurve_derivative_bound(&ellipse, t0, t1, exact_bound());
+        }
+        // Over a whole turn the derivative −3·sin t·x + cos t·y reaches √(9·x_k² + y_k²) in coordinate k.
+        let whole = ellipse.derivative_bound(0.0, TAU).expect("a bound");
+        assert!((whole.x - sqrt(9.0 * 0.36 + 0.64)).abs() < 1e-14, "{whole:?}");
+        assert!((whole.y - sqrt(9.0 * 0.64 + 0.36)).abs() < 1e-14, "{whole:?}");
     }
 }

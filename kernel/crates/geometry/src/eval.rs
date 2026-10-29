@@ -139,6 +139,41 @@ pub trait SurfaceEval {
             .collect()
     }
 
+    /// Bounds of |S_u| and of |S_v| over `region`: conservative and deterministic, in closed form for the analytic
+    /// types and from the coefficients of the pieces in Bernstein form for the others. For the Lipschitz constant
+    /// ([`SurfaceEval::lipschitz`]) with which a search excludes the cells of the parameter plane in which a function
+    /// of the surface (e.g. its distance from another) cannot vanish. A bound is ∞ where the derivative grows without
+    /// bound over the region (a cone towards v = ∞, a ray of the extension of a NURBS across its direction) and where
+    /// pieces without width in a direction carry no derivative across it (see each type). Empty where the type has no
+    /// bound it can prove.
+    ///
+    /// Decision: two bounds, one per direction, not one for |∇S|: the chain rule of a curve on the surface weighs them
+    /// with |u′| and |v′| (a line along u needs no bound across it), and the Lipschitz constant follows from both.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain and is not empty.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for the others one pass over the pieces of `region`, as for the bounding box.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2>;
+
+    /// A Lipschitz constant of S over `region` in the euclidean distance of the parameter plane, √(L_u² + L_v²) of the
+    /// bounds of [`SurfaceEval::derivative_bounds`]: |S(p) − S(q)| ≤ L · |p − q| for all p, q of the region, and so the
+    /// same for every function of S that changes by at most as much as S, e.g. the distance from a fixed point.
+    ///
+    /// Proof: the region is a rectangle, so it holds the segment from p to q, and by the mean value theorem in its
+    /// integral form S(q) − S(p) = ∫₀¹ (S_u · Δu + S_v · Δv) dτ along it. Hence |S(q) − S(p)| ≤ L_u · |Δu| + L_v ·
+    /// |Δv| ≤ √(L_u² + L_v²) · √(Δu² + Δv²) by the inequality of Cauchy and Schwarz.
+    ///
+    /// # Preconditions
+    /// Those of [`SurfaceEval::derivative_bounds`].
+    ///
+    /// # Cost
+    /// That of [`SurfaceEval::derivative_bounds`] and a square root.
+    fn lipschitz(&self, region: Box2) -> Option<f64> {
+        self.derivative_bounds(region).map(Vec2::length)
+    }
+
     /// The parameter line through `at`: for `axis` U the u line (v = `at`, parameter u), for V the v line (u = `at`,
     /// parameter v), as a curve with the parameter of the surface: the curve at s is the surface there. Empty where
     /// the line contracts to a point within the linear resolution (a pole). For the rims of pieces of a surface, e.g.
@@ -283,6 +318,18 @@ pub trait CurveEval {
     /// normal cones of extrusions, whose normals follow from the tangents of their profile.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone;
 
+    /// A bound of the speed |C′| over [t0, t1]: conservative and deterministic. For the Lipschitz constant with which
+    /// a search excludes the parts of the range in which a function of the curve (e.g. its distance from a surface,
+    /// which changes by at most |C′| per unit of t) cannot vanish. ∞ where the speed grows without bound over the
+    /// range; empty where the type has no bound it can prove.
+    ///
+    /// # Preconditions
+    /// [t0, t1] lies in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for the others one pass over the pieces of the range, as for the bounding box.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64>;
+
     /// The part of [t0, t1] in which the curve is defined and regular, with the reason at each end where it ends.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;
 
@@ -393,6 +440,20 @@ pub trait PCurveEval {
     fn repeat_shift(&self) -> Option<Vec2> {
         self.period().map(|_| Vec2::ZERO)
     }
+
+    /// Bounds of |u′| and of |v′| over [t0, t1]: conservative and deterministic. For the chain rule of a curve on a
+    /// surface, |C′| ≤ |S_u| · |u′| + |S_v| · |v′|. Empty where the type has no bound it can prove.
+    ///
+    /// Decision: a bound per coordinate, not one of |c′|: the chain rule weighs each with the bound of the surface in
+    /// its direction, and a line along one axis contributes nothing across it, also where the surface has no finite
+    /// bound there (a region without width in that direction).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for the others one pass over the pieces of the range per coordinate.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2>;
 
     /// The part of [t0, t1] in which the curve is defined.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;
@@ -734,6 +795,23 @@ mod tests {
             let a = chart.to_plane(uv) - chart.to_plane(origin);
             let b = affine.to_plane(uv) - affine.to_plane(origin);
             assert!((a - b).length() < 1e-9, "{uv:?}: {a:?} against {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_lipschitz_constant_is_the_length_of_the_derivative_bounds() {
+        // On a cylinder of radius 3, |S_u| = 3 and |S_v| = 1: L = √10. A step of (Δu, Δv) moves the point by at most
+        // √(9 · Δu² + Δv²) ≤ L · |(Δu, Δv)|.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 3.0));
+        let region = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 2.0));
+        let l = cylinder.lipschitz(region).expect("a constant");
+        assert_eq!(l, pm_numerics::sqrt(10.0));
+        for (p, q) in [
+            (Vec2::new(0.2, 0.0), Vec2::new(0.9, 1.5)),
+            (Vec2::ZERO, Vec2::new(1.0, 0.0)),
+        ] {
+            let apart = cylinder.eval(p.x, p.y).dist(cylinder.eval(q.x, q.y));
+            assert!(apart <= l * (p - q).length(), "{apart} between {p:?} and {q:?}");
         }
     }
 }

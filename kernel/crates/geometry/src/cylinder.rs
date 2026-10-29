@@ -125,6 +125,11 @@ impl SurfaceEval for Cylinder {
     }
 
     /// The circle at the height v, the line along the axis at the angle u.
+    /// (ρ, 1): S_u = ρ·r′(u) and S_v = z, exact.
+    fn derivative_bounds(&self, _region: Box2) -> Option<Vec2> {
+        Some(Vec2::new(self.radius, 1.0))
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
@@ -231,5 +236,12 @@ mod tests {
         let (us, vs) = cylinder().spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(PI, 1.0)));
         assert_eq!(us, vec![0.0, FRAC_PI_2, PI]);
         assert_eq!(vs, vec![0.0, 1.0]);
+    }
+
+    #[test]
+    fn the_derivative_bounds_are_the_radius_and_one() {
+        let region = Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(4.0, 3.0));
+        let b = check_surface_derivative_bounds(&cylinder(), region, Vec2::new(exact_bound(), exact_bound()));
+        assert_eq!(b, Vec2::new(2.5, 1.0));
     }
 }

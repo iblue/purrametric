@@ -1,7 +1,10 @@
 //! Checks shared by the tests of every type: derivatives against difference quotients, boxes and cones against
-//! sampled points and directions, and transforms against transformed points.
+//! sampled points and directions, bounds of derivatives against sampled derivatives, and transforms against
+//! transformed points.
 
-use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3};
+use std::f64::consts::PI;
+
+use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3, cos};
 
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::{MAX_DERIVATIVE_ORDER, NormalCone};
@@ -19,6 +22,21 @@ const SAMPLES: usize = 24;
 /// Slack of boxes against sampled points: rounding of the evaluation. Cones have none: every type grows its cone by
 /// the angular resolution for the rounding.
 const SLACK: f64 = 1e-9;
+
+/// Samples per direction when checking a bound of a derivative: denser than for boxes, because the bound is compared
+/// with the largest sampled value from below as well (its quality).
+const BOUND_SAMPLES: usize = 64;
+
+/// Relative slack of a bound of a derivative against the sampled values: the rounding of the evaluation.
+const BOUND_SLACK: f64 = 1e-12;
+
+/// The quality of a bound of a derivative in closed form, exact, against the samples: the derivatives of the analytic
+/// types are sinusoids of the parameter, and over a range of at most a period the grid of [`BOUND_SAMPLES`] meets an
+/// extreme within half its spacing, π / [`BOUND_SAMPLES`], where the value is at least the cosine of that times the
+/// extreme.
+pub(crate) fn exact_bound() -> f64 {
+    1.0 / cos(PI / BOUND_SAMPLES as f64)
+}
 
 /// A rigid motion with a rotation about an oblique axis and a translation.
 pub(crate) fn motion() -> Transform {
@@ -207,4 +225,72 @@ pub(crate) fn check_pcurve(c: &impl PCurveEval, t0: f64, t1: f64) {
     for t in samples(t0, t1) {
         assert!(b.contains(c.eval(t)), "the point at {t} lies outside {b:?}");
     }
+}
+
+/// Checks a bound against the largest sampled value: not below it (conservative, up to the rounding of the evaluation)
+/// and at most `quality` times it.
+fn check_bound(what: &str, bound: f64, sampled: f64, quality: f64) {
+    assert!(
+        bound >= sampled * (1.0 - BOUND_SLACK),
+        "{what}: the bound {bound} lies below the sampled {sampled}"
+    );
+    assert!(
+        bound <= quality * sampled,
+        "{what}: the bound {bound} exceeds {quality} times the sampled {sampled}"
+    );
+}
+
+fn bound_samples(lo: f64, hi: f64) -> impl Iterator<Item = f64> {
+    (0..=BOUND_SAMPLES).map(move |i| lo + (hi - lo) * i as f64 / BOUND_SAMPLES as f64)
+}
+
+/// The bound of the speed over [t0, t1] holds every sampled |C′| and is at most `quality` times the largest; returns
+/// it.
+pub(crate) fn check_curve_derivative_bound(c: &impl CurveEval, t0: f64, t1: f64, quality: f64) -> f64 {
+    let bound = c.derivative_bound(t0, t1).expect("a bound");
+    let sampled = bound_samples(t0, t1).fold(0.0, |m: f64, t| m.max(c.derivative(t).length()));
+    check_bound("|C′|", bound, sampled, quality);
+    bound
+}
+
+/// The bounds of |u′| and |v′| over [t0, t1] hold every sampled value and are at most `quality` times the largest;
+/// returns them.
+pub(crate) fn check_pcurve_derivative_bound(c: &impl PCurveEval, t0: f64, t1: f64, quality: f64) -> Vec2 {
+    let bound = c.derivative_bound(t0, t1).expect("a bound");
+    let sampled = bound_samples(t0, t1).fold(Vec2::ZERO, |m, t| {
+        let d = c.derivative(t);
+        Vec2::new(m.x.max(d.x.abs()), m.y.max(d.y.abs()))
+    });
+    check_bound("|u′|", bound.x, sampled.x, quality);
+    check_bound("|v′|", bound.y, sampled.y, quality);
+    bound
+}
+
+/// The bounds of |S_u| and |S_v| over `region` hold every sampled value and are at most `quality` (per direction)
+/// times the largest; the Lipschitz constant is their euclidean length and holds for sampled pairs of points. Returns
+/// the bounds.
+pub(crate) fn check_surface_derivative_bounds(s: &impl SurfaceEval, region: Box2, quality: Vec2) -> Vec2 {
+    let bound = s.derivative_bounds(region).expect("bounds");
+    let mut sampled = Vec2::ZERO;
+    for u in bound_samples(region.min.x, region.max.x) {
+        for v in bound_samples(region.min.y, region.max.y) {
+            let d = s.derivatives(u, v, 1);
+            sampled = Vec2::new(sampled.x.max(d.at(1, 0).length()), sampled.y.max(d.at(0, 1).length()));
+        }
+    }
+    check_bound("|S_u|", bound.x, sampled.x, quality.x);
+    check_bound("|S_v|", bound.y, sampled.y, quality.y);
+    let lipschitz = s.lipschitz(region).expect("a constant");
+    assert_eq!(lipschitz, bound.length());
+    let (lo, size) = (region.min, region.max - region.min);
+    let at = |k: f64| lo + Vec2::new(size.x * k, size.y * (1.0 - k) * k * 4.0);
+    for (a, b) in [(0.0, 1.0), (0.1, 0.7), (0.45, 0.55)] {
+        let (p, q) = (at(a), at(b));
+        let apart = s.eval(p.x, p.y).dist(s.eval(q.x, q.y));
+        assert!(
+            apart <= lipschitz * (p - q).length() * (1.0 + BOUND_SLACK),
+            "|S(p) − S(q)| = {apart} exceeds L · |p − q| between {p:?} and {q:?}"
+        );
+    }
+    bound
 }

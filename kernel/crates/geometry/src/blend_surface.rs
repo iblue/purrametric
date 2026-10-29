@@ -35,8 +35,9 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, InnerProductSpace, Newton, SolveError, Transform, Vec2, Vec3, VectorSpace, atan2, cos,
-    cos_sin_derivative, parameter_resolution_at, same_parameter, sin, sin_cos, solve_small, sqrt, total_order_key,
+    BitHash, Box2, Box3, InnerProductSpace, Newton, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace,
+    atan2, cos, cos_sin_derivative, parameter_resolution_at, same_parameter, sin, sin_cos, solve_small, sqrt,
+    total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -103,6 +104,19 @@ pub struct SectionCircle {
     pub x: Vec3,
     /// The radius vector Y at v = π/2.
     pub y: Vec3,
+}
+
+impl SectionPoint {
+    /// The largest length of cos θ · X + sin θ · Y over all angles θ: the largest singular value of the matrix with the
+    /// columns X and Y, the square root of the larger eigenvalue of [[X · X, X · Y], [X · Y, Y · Y]]. The radius of a
+    /// circle (X ⊥ Y, |X| = |Y|), exactly; the larger of |X| and |Y| for X ⊥ Y.
+    ///
+    /// # Cost
+    /// One square root for the eigenvalue and one for the result.
+    pub fn largest_radius(&self) -> f64 {
+        let (xx, xy, yy) = (self.x.dot(self.x), self.x.dot(self.y), self.y.dot(self.y));
+        sqrt(SymmetricEigen2::new(xx, xy, yy).larger().max(0.0))
+    }
 }
 
 impl SectionCircle {
@@ -1217,10 +1231,13 @@ impl BlendSurface {
     /// circular arc of angle θ ≤ π/2 is the rational quadratic with the weights 1, cos(θ/2), 1). A region without width
     /// in u (a cross curve) has the patches of its cross section, of no width in u. Visited in order, u outer.
     ///
+    /// Each patch is visited with the control points of the fit over its span in u ([`BlendSurface::span_hull`]), from
+    /// which it is built.
+    ///
     /// Decision: visited, not collected. A patch holds the places of the largest NURBS patch (several KB), and the
     /// subdivision of an intersection asks for the box, the cone and the extents of pieces over a hundred spans of
     /// the fit and more; collecting them moved megabytes per question.
-    fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch)) {
+    fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch, &[SectionPoint])) {
         let (us, _) = self.spans(region);
         let v0 = region.min.y;
         let v1 = region.max.y.min(v0 + TAU);
@@ -1230,7 +1247,7 @@ impl BlendSurface {
                 continue;
             };
             for &(va, vb) in &vs {
-                visit(&self.patch(w[0], w[1], va, vb, &hull));
+                visit(&self.patch(w[0], w[1], va, vb, &hull), &hull);
             }
         }
     }
@@ -1392,7 +1409,7 @@ impl SurfaceEval for BlendSurface {
     /// The union of the hulls of the patches over `region`: a hard bound, because the patches are the surface.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let mut out = Box3::empty();
-        self.patches(region, |p| out = out.union(&Box3::from_points(p.hull())));
+        self.patches(region, |p, _| out = out.union(&Box3::from_points(p.hull())));
         out
     }
 
@@ -1405,7 +1422,7 @@ impl SurfaceEval for BlendSurface {
     /// patches.
     fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
         let mut out = vec![(f64::INFINITY, f64::NEG_INFINITY); ds.len()];
-        self.patches(region, |p| {
+        self.patches(region, |p, _| {
             for q in p.hull() {
                 for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
                     let x = q.dot(d);
@@ -1438,11 +1455,32 @@ impl SurfaceEval for BlendSurface {
     /// The union of the cones of the normals of the patches over `region`.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let mut cone: Option<NormalCone> = None;
-        self.patches(region, |p| {
+        self.patches(region, |p, _| {
             let next = p.normal_coefficients([false; 4]).cone();
             cone = Some(cone.map_or(next, |c| c.merged(&next)));
         });
         cone.unwrap_or_else(NormalCone::all)
+    }
+
+    /// The largest bounds of the patches over `region` ([`Patch::derivative_bounds`]), walked like the normal cone; in
+    /// v the smaller of that and the closed form of the circle: S_v = −sin v · X(u) + cos v · Y(u), and X, Y over a
+    /// span of the fit are convex combinations of its control points (Xₖ, Yₖ) by the Bernstein polynomials, so |S_v| ≤
+    /// maxₖ [`SectionPoint::largest_radius`]. The placement is a rigid motion and keeps both. The closed form is exact
+    /// for the circle and holds for any range of v, also one without width, where the patches carry no derivative in v;
+    /// the patches bound the rational quarter arcs only within a factor of up to about two. Over a range of u without
+    /// width (a cross section) the patches carry no derivative in u: ∞ there.
+    ///
+    /// # Cost
+    /// One pass over the patches of `region`, and a singular value per control point of the fit and patch.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let mut patches = Vec2::ZERO;
+        let mut circle: f64 = 0.0;
+        self.patches(region, |p, hull| {
+            let b = p.derivative_bounds();
+            patches = Vec2::new(patches.x.max(b.x), patches.y.max(b.y));
+            circle = hull.iter().fold(circle, |c, q| c.max(q.largest_radius()));
+        });
+        Some(Vec2::new(patches.x, patches.y.min(circle)))
     }
 
     /// In u the knots of the chunks of the fit within the region with its bounds; in v the quarters of the period.
@@ -2189,5 +2227,63 @@ mod tests {
             d.range
         );
         assert_eq!(d.limit(SurfaceSide::UMax), None);
+    }
+
+    #[test]
+    fn the_derivative_bounds_hold_the_fit_and_are_exact_on_the_circle() {
+        let b = growing();
+        // In u the patches of the cubic fit; in v the closed form of the circle, which the sampled |S_v| reaches
+        // where the circle is widest. Placed by a motion, the bounds stay.
+        let region = Box2::new(Vec2::new(1.0, -1.0), Vec2::new(9.0, 2.5));
+        let bounds = check_surface_derivative_bounds(&b, region, Vec2::new(3.0, 1.0 + 1e-6));
+        let moved = b.transformed(&motion());
+        let moved_bounds = moved.derivative_bounds(region).expect("bounds");
+        assert!(
+            (moved_bounds - bounds).length() < 1e-12 * bounds.length(),
+            "{moved_bounds:?}"
+        );
+        // The closed form in v against the circle: |S_v| is the radius ρ(u) = |X(u)| for every v, largest at the end
+        // of the range where the radius of the blend is largest.
+        let widest = (0..=400)
+            .map(|k| b.circle(1.0 + 8.0 * k as f64 / 400.0).x.length())
+            .fold(0.0, f64::max);
+        assert!(
+            bounds.y >= widest * (1.0 - 1e-12) && bounds.y <= widest * (1.0 + 1e-6),
+            "{} against {widest}",
+            bounds.y
+        );
+        // A cross section, a region without width in u: no bound across it from the patches, the radius along it.
+        let section = b
+            .derivative_bounds(Box2::new(Vec2::new(4.0, -1.0), Vec2::new(4.0, 2.0)))
+            .expect("bounds");
+        let radius = b.circle(4.0).x.length();
+        assert!(
+            section.x == f64::INFINITY && (section.y - radius).abs() < 1e-9 * radius,
+            "{section:?}"
+        );
+    }
+
+    #[test]
+    fn the_largest_radius_of_a_section_point_is_that_of_its_circle() {
+        let point = |x: Vec3, y: Vec3| SectionPoint {
+            centre: Vec3::new(1.0, 2.0, 3.0),
+            x,
+            y,
+            left: Vec2::ZERO,
+            right: Vec2::ZERO,
+        };
+        // A circle: X ⊥ Y of the same length, the radius.
+        assert!((point(Vec3::new(0.0, 3.0, 4.0), Vec3::new(5.0, 0.0, 0.0)).largest_radius() - 5.0).abs() < 1e-14);
+        // Perpendicular of different lengths: the longer; oblique: the largest length over a dense walk of angles.
+        assert!((point(Vec3::X * 2.0, Vec3::Y * 3.0).largest_radius() - 3.0).abs() < 1e-14);
+        let oblique = point(Vec3::new(1.0, 0.5, 0.0), Vec3::new(0.8, 1.0, -0.3));
+        let walk = (0..20_000)
+            .map(|k| {
+                let (s, c) = sin_cos(TAU * k as f64 / 20_000.0);
+                (oblique.x * c + oblique.y * s).length()
+            })
+            .fold(0.0, f64::max);
+        let radius = oblique.largest_radius();
+        assert!(radius >= walk && radius - walk < 1e-7, "{radius} against {walk}");
     }
 }

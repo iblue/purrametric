@@ -76,6 +76,11 @@ impl PCurveEval for Line2 {
         None
     }
 
+    /// |direction| per coordinate, constant.
+    fn derivative_bound(&self, _t0: f64, _t1: f64) -> Option<Vec2> {
+        Some(Vec2::new(self.direction.x.abs(), self.direction.y.abs()))
+    }
+
     /// Unbounded.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -111,7 +116,7 @@ impl BitHash for Line2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_pcurve;
+    use crate::test_support::{check_pcurve, check_pcurve_derivative_bound, exact_bound};
 
     #[test]
     fn derivatives_and_box() {
@@ -140,5 +145,14 @@ mod tests {
         };
         assert_eq!(m.origin(), Vec2::new(3.0, -2.0));
         assert_eq!(m.direction(), l.direction());
+    }
+
+    #[test]
+    fn the_derivative_bound_is_the_direction_per_coordinate() {
+        let line = Line2::new(Vec2::new(1.0, -2.0), Vec2::new(-3.0, 0.5));
+        let bound = check_pcurve_derivative_bound(&line, -1.0, 4.0, exact_bound());
+        assert_eq!(bound, Vec2::new(3.0, 0.5));
+        let along_u = Line2::new(Vec2::ZERO, Vec2::new(2.0, 0.0));
+        assert_eq!(along_u.derivative_bound(0.0, 1.0), Some(Vec2::new(2.0, 0.0)));
     }
 }

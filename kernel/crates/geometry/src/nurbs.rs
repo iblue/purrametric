@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, binomial,
-    parameter_resolution_at, sqrt,
+    parameter_resolution_at, same_parameter, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -448,6 +448,25 @@ impl<P: InnerProductSpace> Nurbs<P> {
         reach
     }
 
+    /// A bound of the speed of the curve over [t0, t1] in the seminorm `norm`: the largest
+    /// [`Segment::derivative_bound`] of its pieces. A ray to infinity is visited by a piece of it, which bounds it all,
+    /// its derivative being constant. A range within the parameter resolution is one point: the derivative there,
+    /// exact, where a piece that short would carry only the rounding of its coefficients.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// As [`Nurbs::pieces`], plus O(degree) per piece.
+    pub(crate) fn speed_bound(&self, t0: f64, t1: f64, norm: impl Fn(P) -> f64 + Copy) -> f64 {
+        if t0.is_finite() && same_parameter(t0, t1) {
+            return norm(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
+        }
+        let mut bound: f64 = 0.0;
+        self.pieces(t0, t1, |s, _| bound = bound.max(s.derivative_bound(norm)));
+        bound
+    }
+
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1: the knot intervals divided into
     /// [`KnotVector::parts_per_interval`] equal parts (periodic in every period), the transitions and the rays of an
     /// open curve, each a span.
@@ -553,6 +572,11 @@ impl CurveEval for NurbsCurve {
         cone.unwrap_or_else(NormalCone::all)
     }
 
+    /// The largest bound of the hodographs of its pieces ([`Nurbs::speed_bound`]).
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        Some(Nurbs::speed_bound(self, t0, t1, Vec3::length))
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         Nurbs::domain(self, t0, t1)
     }
@@ -619,6 +643,15 @@ impl PCurveEval for NurbsCurve2 {
     /// The winding of a periodic curve, zero if it is closed.
     fn repeat_shift(&self) -> Option<Vec2> {
         self.knots().period().map(|_| Nurbs::winding(self))
+    }
+
+    /// The largest bounds of the hodographs of its pieces per coordinate ([`Nurbs::speed_bound`]), one pass over
+    /// the pieces each.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {
+        Some(Vec2::new(
+            Nurbs::speed_bound(self, t0, t1, |p: Vec2| p.x.abs()),
+            Nurbs::speed_bound(self, t0, t1, |p: Vec2| p.y.abs()),
+        ))
     }
 
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
@@ -690,7 +723,10 @@ mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
     use super::*;
-    use crate::test_support::{check_curve_bounds, check_curve_derivatives, check_curve_transform, motion};
+    use crate::test_support::{
+        check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform,
+        check_pcurve_derivative_bound, motion,
+    };
 
     /// A cubic with the inner knots 1, 2.5 and 3 over [0, 4].
     fn knots() -> Arc<KnotVector> {
@@ -958,5 +994,66 @@ mod tests {
         assert!(Arc::ptr_eq(flat.knots(), c.knots()), "the knots are shared");
         let moved = PCurveEval::shifted(&flat, Vec2::new(1.0, -2.0));
         assert!((moved.eval(5.0) - Nurbs::eval(&flat, 5.0) - Vec2::new(1.0, -2.0)).length() < 1e-14);
+    }
+
+    /// The quality of the bound of a smooth NURBS against its sampled speed: the hull of the hodograph of a knot
+    /// interval overestimates the speed by the bulge of the control polygon of the derivative, a fraction of its
+    /// change over the interval; rational pieces pay the variation of their weights. Measured at most 1.35 on the
+    /// coarse intervals of the tests; twice leaves a margin.
+    const PIECE_QUALITY: f64 = 2.0;
+
+    #[test]
+    fn the_derivative_bound_holds_the_speed_over_knots_extension_and_periods() {
+        let c = curve();
+        for (t0, t1) in [(0.0, 4.0), (0.3, 1.7), (2.6, 2.9), (-1.0, 0.5), (3.5, 9.0)] {
+            check_curve_derivative_bound(&c, t0, t1, PIECE_QUALITY);
+        }
+        // A ray to infinity has the constant derivative of its piece.
+        let ray = c.derivative_bound(5.0, f64::INFINITY).expect("a bound");
+        assert!((ray - c.derivative(6.0).length()).abs() < 1e-12 * ray, "{ray}");
+        let loop_ = closed();
+        check_curve_derivative_bound(&loop_, 0.0, 5.0, PIECE_QUALITY);
+        assert_eq!(loop_.derivative_bound(-7.0, 13.0), loop_.derivative_bound(0.0, 5.0));
+    }
+
+    #[test]
+    fn the_derivative_bound_of_a_rational_arc_holds_its_speed() {
+        let q = quarter();
+        check_curve_derivative_bound(&q, 0.0, 1.0, PIECE_QUALITY);
+        check_curve_derivative_bound(&q, 0.4, 0.5, PIECE_QUALITY);
+        // The same polynomial curve with unit weights has the same bound: no weight changes.
+        let c = curve();
+        let unit = NurbsCurve::new(knots(), c.points().to_vec(), vec![1.0; c.points().len()]).expect("regular");
+        for (t0, t1) in [(0.0, 4.0), (1.1, 2.2)] {
+            assert_eq!(unit.derivative_bound(t0, t1), c.derivative_bound(t0, t1));
+        }
+    }
+
+    #[test]
+    fn the_derivative_bound_over_a_point_is_the_speed_there() {
+        // The special case against the general one: over a range within the parameter resolution the speed at its
+        // middle, over a range a millionth wide around it the hull of the hodograph of that sliver.
+        let c = curve();
+        let t = 1.7;
+        let point = c.derivative_bound(t, t).expect("a bound");
+        assert_eq!(point, c.derivative(t).length());
+        let sliver = c.derivative_bound(t - 1e-6, t + 1e-6).expect("a bound");
+        assert!(
+            sliver >= point && sliver - point < 1e-5 * point,
+            "{sliver} against {point}"
+        );
+    }
+
+    #[test]
+    fn the_derivative_bound_of_a_curve_in_the_plane_holds_each_coordinate() {
+        let c = curve();
+        let flat: Vec<Vec2> = c.points().iter().map(|p| Vec2::new(p.x, p.y)).collect();
+        let plane = NurbsCurve2::new(knots(), flat, Vec::new()).expect("a regular curve");
+        for (t0, t1) in [(0.0, 4.0), (0.5, 1.5), (3.8, 6.0)] {
+            check_pcurve_derivative_bound(&plane, t0, t1, PIECE_QUALITY);
+        }
+        let point = plane.derivative_bound(2.0, 2.0).expect("a bound");
+        let d = PCurveEval::derivative(&plane, 2.0);
+        assert_eq!(point, Vec2::new(d.x.abs(), d.y.abs()));
     }
 }

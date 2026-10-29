@@ -97,6 +97,29 @@ pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
     range
 }
 
+/// The largest absolute value of each coordinate of the derivative of the conic arc c + cos t · p + sin t · q over
+/// [t0, t1], exact up to rounding: the derivative −sin t · p + cos t · q is the arc cos t · q + sin t · (−p) about the
+/// origin, whose coordinates range as [`conic_range`] gives them. In space or in the parameter plane (N = 3 or 2) or
+/// for a single coordinate (N = 1).
+///
+/// # Preconditions
+/// t0 ≤ t1.
+///
+/// # Cost
+/// O(N), as N calls of [`conic_range`].
+pub(crate) fn conic_derivative_extent<const N: usize>(
+    p: impl Into<[f64; N]>,
+    q: impl Into<[f64; N]>,
+    t0: f64,
+    t1: f64,
+) -> [f64; N] {
+    let (p, q) = (p.into(), q.into());
+    std::array::from_fn(|k| {
+        let r = conic_range(0.0, q[k], -p[k], t0, t1);
+        r.lo.abs().max(r.hi.abs())
+    })
+}
+
 /// The box of the coordinate ranges of space.
 ///
 /// # Preconditions
@@ -269,5 +292,25 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn the_extent_of_the_derivative_of_an_arc_is_that_of_sampled_derivatives() {
+        let (p, q) = ([2.0, -1.0, 0.5], [0.3, 1.5, -2.0]);
+        for (t0, t1) in [(0.0, 0.5), (-1.0, 2.5), (0.0, 7.0)] {
+            let extent = conic_derivative_extent(p, q, t0, t1);
+            let mut sampled = [0.0_f64; 3];
+            for k in 0..=1000 {
+                let t = t0 + (t1 - t0) * k as f64 / 1000.0;
+                let (s, c) = sin_cos(t);
+                for i in 0..3 {
+                    sampled[i] = sampled[i].max((-s * p[i] + c * q[i]).abs());
+                }
+            }
+            for i in 0..3 {
+                assert!(extent[i] >= sampled[i] - 1e-15, "{extent:?} against {sampled:?}");
+                assert!(extent[i] <= sampled[i] * (1.0 + 1e-5), "{extent:?} against {sampled:?}");
+            }
+        }
     }
 }

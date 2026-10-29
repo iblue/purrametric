@@ -178,6 +178,16 @@ impl SurfaceEval for Cone {
     }
 
     /// The circle at v (empty at the apex), the generator at the angle u.
+    /// (max |ρ(v)| over [v0, v1], 1): S_u = ρ(v)·r′(u) with ρ linear in v, largest at an end of the range (∞ towards
+    /// v = ∞), and S_v = sin α·r(u) + cos α·z, a unit vector. Exact.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let rho = self
+            .radius_at(region.min.y)
+            .abs()
+            .max(self.radius_at(region.max.y).abs());
+        Some(Vec2::new(rho, 1.0))
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         let (s, c) = sin_cos(self.half_angle);
@@ -320,5 +330,18 @@ mod tests {
         let c = cone();
         let below = c.frame().global(Vec3::new(0.0, 0.0, c.apex_v() - 5.0));
         assert_eq!(c.uv_of(below, Vec2::ZERO).y, c.apex_v());
+    }
+
+    #[test]
+    fn the_derivative_bounds_take_the_widest_circle_of_the_region() {
+        let c = cone();
+        // From the apex outwards and on the other side of v = 0: the circle at the upper end is the widest.
+        for (v0, v1) in [(c.apex_v(), 2.0), (-1.0, 0.0), (0.5, 4.0)] {
+            let region = Box2::new(Vec2::new(0.3, v0), Vec2::new(2.0, v1));
+            let b = check_surface_derivative_bounds(&c, region, Vec2::new(exact_bound(), exact_bound()));
+            assert!((b.x - c.radius_at(v1)).abs() < 1e-14, "{b:?}");
+        }
+        let up = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, f64::INFINITY));
+        assert_eq!(c.derivative_bounds(up).map(|b| b.x), Some(f64::INFINITY));
     }
 }

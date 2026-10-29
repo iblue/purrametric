@@ -11,7 +11,7 @@ use std::hash::Hasher;
 
 use pm_numerics::{BitHash, Box2, Vec2, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{Range, box2, conic_range, scaled};
+use crate::analytic_box::{Range, box2, conic_derivative_extent, conic_range, scaled};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
@@ -95,6 +95,12 @@ impl PCurveEval for Sinusoid2 {
         Some(Vec2::new(self.rate * TAU, 0.0))
     }
 
+    /// Exact: |w| in u; in v the extent of the wave −a·sin t + b·cos t over the range ([`conic_derivative_extent`]).
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {
+        let [v] = conic_derivative_extent([self.cos], [self.sin], t0, t1);
+        Some(Vec2::new(self.rate.abs(), v))
+    }
+
     /// Defined everywhere.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -133,7 +139,7 @@ impl BitHash for Sinusoid2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_pcurve;
+    use crate::test_support::{check_pcurve, check_pcurve_derivative_bound, exact_bound};
 
     #[test]
     fn derivatives_box_and_winding() {
@@ -157,5 +163,16 @@ mod tests {
         let b = s.bounding_box(0.0, TAU);
         assert!((b.min.y - (1.0 - 5.0)).abs() < 1e-12 && (b.max.y - (1.0 + 5.0)).abs() < 1e-12);
         assert!((b.min.x - 0.0).abs() < 1e-12 && (b.max.x - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_derivative_bound_is_the_rate_and_the_extent_of_the_wave() {
+        let s = Sinusoid2::new(Vec2::new(0.5, 1.0), -2.0, 0.3, 0.4);
+        let whole = check_pcurve_derivative_bound(&s, 0.0, TAU, exact_bound());
+        assert!(
+            (whole.x - 2.0).abs() < 1e-15 && (whole.y - 0.5).abs() < 1e-15,
+            "{whole:?}"
+        );
+        check_pcurve_derivative_bound(&s, 1.0, 1.5, exact_bound());
     }
 }

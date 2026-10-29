@@ -106,6 +106,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.extents_along(region, ds))
     }
 
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        each!(self, s => s.derivative_bounds(region))
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         each!(self, s => s.spans(region))
     }

@@ -182,6 +182,13 @@ impl SurfaceEval for Torus {
     }
 
     /// The circle about the axis at v (empty where it shrinks to the axis), the circle of the tube at the angle u.
+    /// (max |R + r·cos v| over [v0, v1], r): S_u = (R + r·cos v)·r′(u), whose factor ranges as [`conic_range`] gives
+    /// it (for a lemon or an apple R + r·cos v changes sign only beyond the domain), and |S_v| = r. Exact.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let rho = conic_range(self.major, self.minor, 0.0, region.min.y, region.max.y);
+        Some(Vec2::new(rho.lo.abs().max(rho.hi.abs()), self.minor))
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
@@ -375,5 +382,20 @@ mod tests {
     #[should_panic(expected = "needs R > r")]
     fn the_signed_distance_of_a_spindle_is_a_bug() {
         tori()[2].signed_distance(Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_derivative_bounds_take_the_widest_circle_about_the_axis() {
+        for t in tori() {
+            let whole = t.domain(Box2::new(Vec2::new(0.0, -PI), Vec2::new(1.0, PI))).range;
+            let (lo, hi) = (whole.min.y, whole.max.y);
+            // The whole tube, the outer half and a band on the inside where the domain reaches it.
+            let bands = [(lo, hi), (lo.max(-1.0), hi.min(1.0)), (lo.max(2.0), hi)];
+            for (v0, v1) in bands.into_iter().filter(|(v0, v1)| v0 < v1) {
+                let region = Box2::new(Vec2::new(0.0, v0), Vec2::new(1.0, v1));
+                let b = check_surface_derivative_bounds(&t, region, Vec2::new(exact_bound(), exact_bound()));
+                assert_eq!(b.y, t.minor());
+            }
+        }
     }
 }

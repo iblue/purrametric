@@ -7,7 +7,8 @@ use std::sync::Arc;
 use pm_numerics::{Box2, Vec2, Vec3, sin_cos, sqrt};
 
 use crate::test_support::{
-    check_surface_bounds, check_surface_derivatives, check_surface_transform, motion, reflection,
+    check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives, check_surface_transform, motion,
+    reflection,
 };
 use crate::{
     Curve, CurveEval, DomainLimit, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Surface, SurfaceEval,
@@ -376,4 +377,60 @@ fn the_knot_range_is_the_range_of_the_knots_one_period_where_periodic() {
     assert_eq!(tube.knot_range(), region(0.0, 5.0, 0.0, 1.0));
     let d = tube.domain(region(-10.0, 10.0, -0.5, 1.5));
     assert!(d.range.max.y > tube.knot_range().max.y, "{d:?}");
+}
+
+/// The quality of the bounds of a NURBS surface against its sampled partial derivatives: the hull of the differences
+/// of the control points of a patch overestimates the derivative by the bulge of their net, and a rational patch pays
+/// the variation of its weights (see [`crate::bernstein`]). Measured at most 2.1 on the coarse patches of the tests;
+/// three leaves a margin.
+const PATCH_QUALITY: Vec2 = Vec2::new(3.0, 3.0);
+
+/// The quality of the bounds over the extension of a rational surface across a side: the piece along the side is
+/// rational over the cube of the weights of the surface, which vary here between 1 and (1/√2)³ ≈ 0.35, and the bound
+/// pays that in its smallest weight and in the change of the weights (measured: 4.4 times the sampled |S_u| of the
+/// quarter cylinder beyond v = 0).
+const RATIONAL_EXTENSION_QUALITY: Vec2 = Vec2::new(5.0, 5.0);
+
+#[test]
+fn the_derivative_bounds_hold_every_kind_of_piece() {
+    let s = wave();
+    for r in [
+        region(0.0, 1.0, 0.0, 1.0),
+        region(0.2, 0.45, 0.1, 0.3),
+        region(-2.5, 0.3, 0.2, 0.8),
+        region(0.4, 3.0, -1.5, 0.5),
+        region(0.9, 2.2, 0.9, 2.5),
+    ] {
+        check_surface_derivative_bounds(&s, r, PATCH_QUALITY);
+    }
+    check_surface_derivative_bounds(&quarter_cylinder(), region(0.0, 1.0, 0.0, 1.0), PATCH_QUALITY);
+    check_surface_derivative_bounds(
+        &quarter_cylinder(),
+        region(-0.5, 1.5, -0.5, 0.2),
+        RATIONAL_EXTENSION_QUALITY,
+    );
+    check_surface_derivative_bounds(&cap(), region(0.0, 1.0, 0.0, 0.3), PATCH_QUALITY);
+    check_surface_derivative_bounds(&tube(), region(-1.0, 6.5, 0.2, 1.4), PATCH_QUALITY);
+    // A ray to infinity in u: S_u is constant along it and bounded by a piece of it, S_v grows without bound.
+    let ray = s
+        .derivative_bounds(region(0.5, f64::INFINITY, 0.2, 0.4))
+        .expect("bounds");
+    assert!(ray.x.is_finite() && ray.y == f64::INFINITY, "{ray:?}");
+    assert!(ray.x >= s.derivatives(100.0, 0.3, 1).at(1, 0).length());
+}
+
+#[test]
+fn the_derivative_bounds_of_unit_weights_are_those_of_the_polynomial_surface() {
+    // The rational form with all weights 1 is the special case of no weight changing: the same patches, the same bits.
+    let s = wave();
+    let unit = NurbsSurface::new(
+        Arc::clone(s.u_knots()),
+        Arc::clone(s.v_knots()),
+        s.points().to_vec(),
+        vec![1.0; s.points().len()],
+    )
+    .expect("a regular wave");
+    for r in [region(0.0, 1.0, 0.0, 1.0), region(0.3, 0.7, 0.2, 0.25)] {
+        assert_eq!(unit.derivative_bounds(r), s.derivative_bounds(r));
+    }
 }

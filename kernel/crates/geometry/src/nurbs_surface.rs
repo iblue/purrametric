@@ -1057,6 +1057,26 @@ impl SurfaceEval for NurbsSurface {
         cone.unwrap_or_else(NormalCone::all)
     }
 
+    /// The largest bounds of the patches over `region` ([`Patch::derivative_bounds`]), walked like the normal cone.
+    /// A ray to infinity in one direction is linear along it: S = A + s · B with A, B of the other parameter, so its
+    /// derivative along the ray, B, is bounded by a piece of it, and that across it, A′ + s · B′, grows without bound
+    /// (∞). A corner of two such rays is unbounded in both directions.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let [au, av] = self.axes();
+        let mut bound = Vec2::ZERO;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                let piece = self
+                    .patch(&pu.representative(), &pv.representative())
+                    .derivative_bounds();
+                let along_u = if pv.is_bounded() { piece.x } else { f64::INFINITY };
+                let along_v = if pu.is_bounded() { piece.y } else { f64::INFINITY };
+                bound = Vec2::new(bound.x.max(along_u), bound.y.max(along_v));
+            });
+        });
+        Some(bound)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let [au, av] = self.axes();
         (

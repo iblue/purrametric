@@ -133,10 +133,21 @@ impl CurveEval for SurfaceCurve {
     }
 
     /// No statement: C′ mixes the directions of the surface with those of the curve in its parameter plane, and the
-    /// traits give no bounds for the derivatives of a surface over a region. A curve on a surface is therefore no
-    /// profile of an extrusion.
+    /// traits bound only the lengths of the derivatives of a surface over a region, not their directions. A curve on
+    /// a surface is therefore no profile of an extrusion.
     fn tangent_cone(&self, _t0: f64, _t1: f64) -> NormalCone {
         NormalCone::all()
+    }
+
+    /// The chain rule: C′ = S_u · u′ + S_v · v′, so |C′| ≤ L_u · U + L_v · V with the bounds L_u, L_v of the surface
+    /// over the box of the curve in the parameter plane and U, V those of |u′|, |v′| of that curve. A direction in
+    /// which the curve does not move (U or V zero, a line along an axis) contributes nothing, also where the surface
+    /// has no finite bound across it (its box has no width there). Empty where the surface or the curve in the
+    /// parameter plane has no bound.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        let surface = self.surface.derivative_bounds(self.pcurve.bounding_box(t0, t1))?;
+        let pcurve = self.pcurve.derivative_bound(t0, t1)?;
+        Some(weighed(surface.x, pcurve.x) + weighed(surface.y, pcurve.y))
     }
 
     /// The domain of the curve in the parameter plane.
@@ -185,6 +196,17 @@ impl CurveEval for SurfaceCurve {
     }
 }
 
+/// The bound `surface` of a partial derivative of the surface weighed by the bound `pcurve` of the rate of its
+/// parameter: their product, 0 if either is 0 (a direction the curve does not move in adds nothing, also against an
+/// infinite bound, where the product would be NaN).
+fn weighed(surface: f64, pcurve: f64) -> f64 {
+    if surface == 0.0 || pcurve == 0.0 {
+        0.0
+    } else {
+        surface * pcurve
+    }
+}
+
 impl BitHash for SurfaceCurve {
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         self.surface.bit_hash(state);
@@ -203,7 +225,9 @@ mod tests {
     use std::f64::consts::TAU;
 
     use super::*;
-    use crate::test_support::{check_curve_bounds, check_curve_derivatives, check_curve_transform, motion};
+    use crate::test_support::{
+        check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform, motion,
+    };
     use crate::{Circle2, Cylinder, Frame, Frame2, Line2, Plane, Sphere};
 
     fn helix() -> SurfaceCurve {
@@ -305,5 +329,37 @@ mod tests {
             assert_eq!((us.len(), vs.len()), (2, 2));
         }
         assert_eq!(c.span_at(1.0), pcurve.span_at(1.0));
+    }
+
+    #[test]
+    fn the_derivative_bound_is_the_chain_rule_over_the_bounds_of_surface_and_curve() {
+        // On the cylinder of radius 2, u′ = 0.6 and v′ = 0.8: the bound 2 · 0.6 + 1 · 0.8 against the speed
+        // √(1.2² + 0.8²). S_u and S_v are perpendicular there, so the sum of their terms is at most √2 times the speed.
+        let h = helix();
+        let bound = check_curve_derivative_bound(&h, -1.0, 4.0, std::f64::consts::SQRT_2);
+        assert!((bound - 2.0).abs() < 1e-15, "{bound}");
+    }
+
+    #[test]
+    fn a_line_along_u_needs_no_bound_of_the_surface_across_it() {
+        // A bilinear NURBS patch: its box over a line of constant v has no width in v, where the patches carry no
+        // derivative (∞); the line does not move in v, so only S_u = (2, 0, 1) counts.
+        let k = std::sync::Arc::new(crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(2.0, 0.0, 1.0),
+            Vec3::new(2.0, 1.0, 1.0),
+        ];
+        let patch = crate::NurbsSurface::new(k.clone(), k, points, Vec::new()).expect("a regular patch");
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::new(1.0, 0.0)));
+        let surface = Surface::Nurbs(Arc::new(patch));
+        assert_eq!(
+            surface.derivative_bounds(line.bounding_box(0.2, 0.8)).map(|b| b.y),
+            Some(f64::INFINITY)
+        );
+        let on = SurfaceCurve::new(surface, line);
+        let bound = check_curve_derivative_bound(&on, 0.2, 0.8, 1.0 + 1e-12);
+        assert!((bound - pm_numerics::sqrt(5.0)).abs() < 1e-14, "{bound}");
     }
 }

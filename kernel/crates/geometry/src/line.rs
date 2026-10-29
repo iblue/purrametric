@@ -75,6 +75,11 @@ impl CurveEval for Line {
         NormalCone::rounded(self.direction, 0.0)
     }
 
+    /// |direction|, constant; 1 within the rounding of a unit vector.
+    fn derivative_bound(&self, _t0: f64, _t1: f64) -> Option<f64> {
+        Some(self.direction.length())
+    }
+
     /// Unbounded.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -149,5 +154,12 @@ mod tests {
     #[should_panic(expected = "unit vector")]
     fn a_direction_must_be_a_unit_vector() {
         Line::new(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn the_derivative_bound_is_the_unit_speed() {
+        let bound = check_curve_derivative_bound(&line(), -3.0, 5.0, exact_bound());
+        assert!((bound - 1.0).abs() < 1e-15);
+        assert_eq!(line().derivative_bound(f64::NEG_INFINITY, f64::INFINITY), Some(bound));
     }
 }

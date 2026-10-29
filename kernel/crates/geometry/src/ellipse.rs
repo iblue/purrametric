@@ -3,9 +3,9 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3, atan2, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3, atan2, cos_sin_derivative, sin_cos, sqrt};
 
-use crate::analytic_box::{box3, conic_box};
+use crate::analytic_box::{box3, conic_box, conic_range};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
@@ -31,6 +31,22 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
     // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
     let turn = turn.max(0.0);
     NormalCone::rounded(frame.radial(psi0 + turn / 2.0), turn / 2.0)
+}
+
+/// The largest speed |C′| of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle: with x ⊥ y
+/// unit vectors |C′|² = a²·sin² t + b²·cos² t = b² + (a² − b²)·sin² t, largest where |sin t| is, at an end of the range
+/// or at a quarter period inside it ([`conic_range`] of sin t). Exact up to rounding; a circle (a = b) gives its radius
+/// for every range.
+///
+/// # Preconditions
+/// a ≥ b > 0; t0 ≤ t1.
+///
+/// # Cost
+/// O(1): two evaluations of sine and cosine.
+pub(crate) fn conic_speed(a: f64, b: f64, t0: f64, t1: f64) -> f64 {
+    let sine = conic_range(0.0, 0.0, 1.0, t0, t1);
+    let s = sine.lo.abs().max(sine.hi.abs());
+    sqrt(b * b + (a * a - b * b) * (s * s))
 }
 
 /// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y. Periodic with
@@ -99,6 +115,11 @@ impl CurveEval for Ellipse {
 
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
         conic_tangent_cone(&self.frame, self.major, self.minor, t0, t1)
+    }
+
+    /// √(b² + (a² − b²)·max sin² t) over the range ([`conic_speed`]).
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        Some(conic_speed(self.major, self.minor, t0, t1))
     }
 
     /// Periodic.
@@ -191,5 +212,17 @@ mod tests {
     #[should_panic(expected = "major >= minor")]
     fn the_major_axis_is_the_longer() {
         Ellipse::new(*ellipse().frame(), 1.0, 2.0);
+    }
+
+    #[test]
+    fn the_derivative_bound_is_the_largest_speed_over_the_range() {
+        let e = ellipse();
+        // Near the vertex of the major axis the speed is about b and grows towards the end of the range; over a
+        // quarter period it reaches a at t = π/2; over a range around 0 it is largest at the end farther from 0.
+        for (t0, t1) in [(0.0, 0.4), (-0.3, 0.5), (0.0, FRAC_PI_2), (1.0, 2.0)] {
+            check_curve_derivative_bound(&e, t0, t1, exact_bound());
+        }
+        assert_eq!(e.derivative_bound(0.0, PI), Some(3.0));
+        assert_eq!(e.derivative_bound(-0.0, 0.0), Some(1.2));
     }
 }

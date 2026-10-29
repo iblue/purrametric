@@ -63,6 +63,7 @@ use pm_numerics::{
     power_to_bernstein, sin,
 };
 
+use crate::bernstein::Segment;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives};
 use crate::domain::{CurveDomain, DomainLimit, ParameterAxis, SurfaceSide};
@@ -1725,6 +1726,20 @@ impl GuideSpline {
         self.pieces[first..=last].iter().flat_map(bezier_form).collect()
     }
 
+    /// A bound of the speed of the pieces that meet [lo, hi] in the seminorm `norm` of their seven coordinates: the
+    /// largest [`Segment::derivative_bound`] of their Bézier points, each over the whole piece between its nodes.
+    ///
+    /// # Cost
+    /// One conversion to Bézier points per piece, no allocation.
+    fn speed_bound(&self, lo: f64, hi: f64, norm: impl Fn(Joint) -> f64 + Copy) -> f64 {
+        let (first, last) = (self.piece(lo), self.piece(hi));
+        (first..=last).fold(0.0, |bound: f64, i| {
+            let points = bezier_form(&self.pieces[i]);
+            let piece = Segment::polynomial(self.breaks[i], self.breaks[i + 1], &points);
+            bound.max(piece.derivative_bound(norm))
+        })
+    }
+
     /// The boxes of the pieces that meet [lo, hi].
     fn boxes(&self, lo: f64, hi: f64) -> &[PieceBox] {
         let (first, last) = (self.piece(lo), self.piece(hi));
@@ -2012,6 +2027,13 @@ impl CurveEval for IntersectionCurve {
         cone.unwrap_or_else(NormalCone::all)
     }
 
+    /// The bound of the hodographs of the pieces over [t0, t1]: the curve is its quintic pieces between the nodes
+    /// (see the module), so the bound is proven, not sampled. The placement is a rigid motion and keeps lengths.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        let speed = |piece: &Piece<'_>| piece.spline.speed_bound(piece.lo, piece.hi, |j| j.xyz.length());
+        Some(self.branch.pieces(t0, t1).iter().map(speed).fold(0.0, f64::max))
+    }
+
     /// The reach of the branch, see [`IntersectionCurve`]; a closed branch everywhere.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         if self.branch.closed {
@@ -2205,6 +2227,26 @@ impl PCurveEval for IntersectionPCurve {
     /// The winding of (u, v) over one period of a closed branch.
     fn repeat_shift(&self) -> Option<Vec2> {
         self.curve.period().map(|_| self.curve.winding(self.side))
+    }
+
+    /// The bounds of the hodographs of the pieces over [t0, t1] in the coordinates of the side; the shift and the
+    /// windings move the curve without changing its derivative.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {
+        let curve = &self.curve;
+        let side = self.side.swapped_if(curve.swapped);
+        let pick = move |j: Joint| match side {
+            Side::A => j.a,
+            Side::B => j.b,
+        };
+        let mut bound = Vec2::ZERO;
+        for piece in curve.branch.pieces(t0, t1) {
+            let (lo, hi) = (piece.lo, piece.hi);
+            bound = Vec2::new(
+                bound.x.max(piece.spline.speed_bound(lo, hi, |j| pick(j).x.abs())),
+                bound.y.max(piece.spline.speed_bound(lo, hi, |j| pick(j).y.abs())),
+            );
+        }
+        Some(bound)
     }
 
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {

@@ -95,6 +95,11 @@ impl SurfaceEval for Plane {
     }
 
     /// Lines along x and y.
+    /// (|x|, |y|): S_u = x and S_v = y, unit vectors of the frame.
+    fn derivative_bounds(&self, _region: Box2) -> Option<Vec2> {
+        Some(Vec2::new(self.frame.x().length(), self.frame.y().length()))
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
@@ -202,5 +207,11 @@ mod tests {
         assert_eq!(plane().spans(region()), (vec![-2.0, 1.0], vec![0.5, 3.0]));
         assert_eq!(plane().periods(), (None, None));
         assert_eq!(plane().domain(region()), Domain::unlimited(region()));
+    }
+
+    #[test]
+    fn the_derivative_bounds_are_those_of_the_unit_axes() {
+        let b = check_surface_derivative_bounds(&plane(), region(), Vec2::new(exact_bound(), exact_bound()));
+        assert!((b.x - 1.0).abs() < 1e-15 && (b.y - 1.0).abs() < 1e-15);
     }
 }

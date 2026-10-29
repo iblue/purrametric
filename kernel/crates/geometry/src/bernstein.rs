@@ -5,12 +5,15 @@
 //!
 //! Rational pieces hold their points homogeneous (w · P) with the weights beside them; all weights are positive, so a
 //! rational piece lies in the hull of its projected points P = H / w too.
+//!
+//! The bounds of the speed of a piece (|C′|, |S_u|, |S_v|) come from the differences of its coefficients as well, for
+//! the Lipschitz constants with which the geometric algorithms exclude regions from a search (see [`speed_bound`]).
 
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, InnerProductSpace, Vec2, Vec3, VectorSpace, bernstein_split_left,
-    bernstein_split_right, binomial, sqrt,
+    bernstein_split_right, binomial, same_parameter, sqrt,
 };
 
 use crate::domain::SurfaceSide;
@@ -80,6 +83,41 @@ pub fn cone_of(coefficients: impl Iterator<Item = Vec3> + Clone) -> NormalCone {
         Some((axis, half)) => NormalCone::new(axis, half),
         None => NormalCone::all(),
     }
+}
+
+/// A bound of the speed of a rational Bernstein piece of `degree` over [t0, t1] (a polynomial one has all weights 1),
+/// from its coefficients about a centre c, in any seminorm |·|: with `centred` the largest |Δ(H − w · c)ₖ| (the
+/// differences of neighbouring homogeneous coefficients along the direction, centred), `weight_change` the largest
+/// |Δwₖ|, `radius` the largest |Pₖ − c| over the projected points and `lightest` the smallest weight,
+///
+/// |C′| ≤ degree / (t1 − t0) · (centred + radius · weight_change) / lightest.
+///
+/// Proof: H − w · c = w · (C − c), so (H − w · c)′ = w′ · (C − c) + w · C′ and C′ = ((H − w · c)′ − w′ · (C − c)) / w.
+/// The derivative of a Bernstein form of degree n over [t0, t1] is n / (t1 − t0) times the Bernstein form of degree
+/// n − 1 of the differences of its coefficients, a convex combination of them, so |(H − w · c)′| ≤ degree / (t1 − t0)
+/// · centred and |w′| ≤ degree / (t1 − t0) · weight_change; C is a convex combination of the projected points (the
+/// weights are positive), so |C − c| ≤ radius; and w is a convex combination of the weights, so w ≥ lightest. A
+/// seminorm is convex, which is all the convex combinations ask. For a polynomial piece the weights do not change,
+/// and the bound is degree / (t1 − t0) · max |ΔPₖ|, the hull of the hodograph.
+///
+/// A piece without width (t1 within the parameter resolution of t0) carries no derivative in its coefficients: ∞.
+/// A piece of degree 0 is constant: 0.
+///
+/// Decision: the quotient rule about a centre, with the centroid of the projected points as c, so that the bound does
+/// not depend on where the piece lies, and polynomial and rational pieces share one formula and the cost of a pass
+/// over the coefficients. Rejected: the numerator w · H′ − w′ · H of [`Segment::derivative_coefficients`] over w²
+/// (twice the degree, a product per pair of coefficients, and the square of the smallest weight in the denominator);
+/// (|H′| + |C| · |w′|) / w without a centre, which grows with the distance of the piece from the origin although
+/// its speed does not; the bound of the hodograph after Saito, Wang and Sederberg (1995), tighter on strongly
+/// varying weights, but built from the same products of Bernstein polynomials.
+fn speed_bound(degree: usize, t0: f64, t1: f64, centred: f64, weight_change: f64, radius: f64, lightest: f64) -> f64 {
+    if degree == 0 {
+        return 0.0;
+    }
+    if same_parameter(t0, t1) {
+        return f64::INFINITY;
+    }
+    degree as f64 / (t1 - t0) * (centred + radius * weight_change) / lightest
 }
 
 /// A piece of a curve in Bernstein form over [t0, t1]; P is `Vec3` or `Vec2`.
@@ -208,6 +246,31 @@ impl<P: VectorSpace> Segment<P> {
                 self.points[k]
             }
         })
+    }
+
+    /// A bound of the speed |C′| over the piece in the seminorm `norm` (the length for a curve in space, the absolute
+    /// value of one coordinate for a bound per coordinate of the parameter plane): [`speed_bound`] about the centroid
+    /// of the projected points. For a piece that is not rational that is degree / (t1 − t0) · max |P_{k+1} − P_k|, the
+    /// hull of the hodograph, bit for bit the bound of the same piece rational with all weights 1.
+    ///
+    /// Conservative for the coefficients as they are stored; their rounding moves the bound by about degree · ε · |P|
+    /// / (t1 − t0), so the bound times the reach of a cell as wide as the piece by about the rounding of the points
+    /// themselves, below which no exclusion of a zero decides anyway.
+    ///
+    /// # Cost
+    /// O(degree), no allocation.
+    pub fn derivative_bound(&self, norm: impl Fn(P) -> f64) -> f64 {
+        let n = self.degree;
+        let centre = self.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
+        let radius = self.hull().fold(0.0, |r: f64, p| r.max(norm(p - centre)));
+        let lightest = self.weights[..=n].iter().fold(f64::INFINITY, |w, &x| w.min(x));
+        let (mut centred, mut weight_change) = (0.0_f64, 0.0_f64);
+        for k in 0..n {
+            let dw = self.weights[k + 1] - self.weights[k];
+            centred = centred.max(norm(self.points[k + 1] - self.points[k] - centre * dw));
+            weight_change = weight_change.max(dw.abs());
+        }
+        speed_bound(n, self.t0, self.t1, centred, weight_change, radius, lightest)
     }
 
     /// The coefficients of a numerator of the derivative, without constant positive factors: not rational P_{k+1} −
@@ -345,6 +408,44 @@ impl Patch {
                 self.points[k]
             }
         })
+    }
+
+    /// Bounds of |S_u| and |S_v| over the patch: [`speed_bound`] per direction about the centroid of the projected
+    /// points, with the differences of neighbouring coefficients along the direction over all rows (or columns). The
+    /// proof of [`speed_bound`] holds for every fixed value of the other parameter, in which the patch is one more
+    /// convex combination of its coefficients. Conservative like [`Segment::derivative_bound`]; ∞ in a direction in
+    /// which the region of the patch has no width.
+    ///
+    /// # Cost
+    /// O((degree_u + 1) · (degree_v + 1)), no allocation.
+    pub fn derivative_bounds(&self) -> Vec2 {
+        let (a, b) = (self.degree_u, self.degree_v);
+        let count = (a + 1) * (b + 1);
+        let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
+        let radius = self.hull().fold(0.0, |r: f64, p| r.max((p - centre).length()));
+        let lightest = self.weights[..count].iter().fold(f64::INFINITY, |w, &x| w.min(x));
+        // The largest centred difference and change of weight between the coefficients k0 and k1, accumulated.
+        let step = |(centred, weight_change): (f64, f64), k0: usize, k1: usize| {
+            let dw = self.weights[k1] - self.weights[k0];
+            let d = self.points[k1] - self.points[k0] - centre * dw;
+            (centred.max(d.length()), weight_change.max(dw.abs()))
+        };
+        let (mut along_u, mut along_v) = ((0.0, 0.0), (0.0, 0.0));
+        for i in 0..=a {
+            for j in 0..=b {
+                if i < a {
+                    along_u = step(along_u, self.index(i, j), self.index(i + 1, j));
+                }
+                if j < b {
+                    along_v = step(along_v, self.index(i, j), self.index(i, j + 1));
+                }
+            }
+        }
+        let r = self.region;
+        Vec2::new(
+            speed_bound(a, r.min.x, r.max.x, along_u.0, along_u.1, radius, lightest),
+            speed_bound(b, r.min.y, r.max.y, along_v.0, along_v.1, radius, lightest),
+        )
     }
 
     /// The Bernstein coefficients of the numerator of the normal, without constant positive factors: not rational
@@ -689,5 +790,97 @@ mod tests {
         );
         let (d, n) = cusp.derivative_coefficients();
         assert_eq!(coefficient_cone(d[..n].iter().copied()), None);
+    }
+
+    /// The largest |C′| sampled by central differences of the projected piece over [t0, t1], inside its range.
+    fn sampled_speed<P: VectorSpace>(s: &Segment<P>, norm: impl Fn(P) -> f64) -> f64 {
+        let h = 1e-6 * (s.t1 - s.t0);
+        (0..=64)
+            .map(|k| s.t0 + h + (s.t1 - s.t0 - 2.0 * h) * k as f64 / 64.0)
+            .map(|t| norm((eval(s, t + h) - eval(s, t - h)) * (0.5 / h)))
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn the_speed_bound_of_a_polynomial_piece_is_the_hull_of_its_hodograph() {
+        // The differences (1, 2), (2, 0), (1, −2), times degree / width = 3 / 2.
+        let s = cubic();
+        let bound = s.derivative_bound(Vec2::length);
+        assert_eq!(bound, 1.5 * Vec2::new(1.0, 2.0).length());
+        assert!(bound >= sampled_speed(&s, Vec2::length));
+        assert_eq!(s.derivative_bound(|p| p.x.abs()), 1.5 * 2.0);
+        assert_eq!(s.derivative_bound(|p| p.y.abs()), 1.5 * 2.0);
+        // The rational form with unit weights is the special case of no weight changing: the same bits.
+        let mut rational = s;
+        rational.rational = true;
+        assert_eq!(rational.derivative_bound(Vec2::length).to_bits(), bound.to_bits());
+    }
+
+    #[test]
+    fn the_speed_bound_of_a_rational_quarter_circle_holds_its_speed() {
+        let r = std::f64::consts::FRAC_1_SQRT_2;
+        let mut s = Segment::polynomial(0.0, 1.0, &[Vec2::new(1.0, 0.0), Vec2::new(r, r), Vec2::new(0.0, 1.0)]);
+        s.rational = true;
+        s.weights[1] = r;
+        for part in [s, s.subdivided(0.2, 0.3), s.subdivided(0.6, 1.0)] {
+            let bound = part.derivative_bound(Vec2::length);
+            let sampled = sampled_speed(&part, Vec2::length);
+            // The speed of this circle varies between √2 at the ends and about 1.66 in the middle; the weights vary
+            // by at most a factor √2, and the bound pays that once in the smallest weight and once in their change.
+            assert!(bound >= sampled * (1.0 - 1e-6), "{bound} below {sampled}");
+            assert!(bound <= 4.0 * sampled, "{bound} above four times {sampled}");
+        }
+    }
+
+    #[test]
+    fn a_constant_piece_has_no_speed_and_a_piece_without_width_no_bound() {
+        assert_eq!(
+            Segment::polynomial(0.0, 1.0, &[Vec2::new(3.0, 4.0)]).derivative_bound(Vec2::length),
+            0.0
+        );
+        let point = cubic().subdivided(0.5, 0.5);
+        assert_eq!(point.derivative_bound(Vec2::length), f64::INFINITY);
+    }
+
+    /// The bilinear-quadratic patch of the subdivision test, over its region.
+    fn sample_patch(rational: bool) -> Patch {
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
+        let mut p = Patch::new(2, 1, region, rational);
+        for i in 0..=2 {
+            for j in 0..=1 {
+                let k = p.index(i, j);
+                p.points[k] = Vec3::new(i as f64, (i * j) as f64 + 0.5 * j as f64, (i + 3 * j) as f64 * 0.7);
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn the_derivative_bounds_of_a_patch_hold_its_partial_derivatives() {
+        let p = sample_patch(false);
+        let bounds = p.derivative_bounds();
+        let h = 1e-6;
+        let mut sampled = Vec2::ZERO;
+        for k in 1..16 {
+            for l in 1..16 {
+                let (u, v) = (k as f64 / 16.0, 2.0 * l as f64 / 16.0);
+                let su = (eval_patch(&p, u + h, v) - eval_patch(&p, u - h, v)) * (0.5 / h);
+                let sv = (eval_patch(&p, u, v + h) - eval_patch(&p, u, v - h)) * (0.5 / h);
+                sampled = Vec2::new(sampled.x.max(su.length()), sampled.y.max(sv.length()));
+            }
+        }
+        assert!(
+            bounds.x >= sampled.x && bounds.y >= sampled.y,
+            "{bounds:?} against {sampled:?}"
+        );
+        assert!(
+            bounds.x <= 4.0 * sampled.x && bounds.y <= 4.0 * sampled.y,
+            "{bounds:?} against {sampled:?}"
+        );
+        // With unit weights the rational form gives the same bits; a part without width in v bounds nothing across.
+        assert_eq!(sample_patch(true).derivative_bounds(), bounds);
+        let line = p.subdivided(Box2::new(Vec2::new(0.25, 1.0), Vec2::new(0.75, 1.0)));
+        let across = line.derivative_bounds();
+        assert!(across.x.is_finite() && across.y == f64::INFINITY, "{across:?}");
     }
 }

@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt, tan};
 
-use crate::test_support::{check_curve_derivatives, motion, reflection};
+use crate::test_support::{
+    check_curve_derivative_bound, check_curve_derivatives, check_pcurve_derivative_bound, motion, reflection,
+};
 use crate::{
     AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
     DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve,
@@ -658,4 +660,41 @@ fn the_arms_of_a_hyperbola_on_a_wide_cone_lie_on_both_surfaces_out_to_the_model_
             assert!(at <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {at}");
         }
     }
+}
+
+/// The quality of the bound of the speed of an intersection curve: its pieces are quintics between nodes a step of
+/// the march apart, whose tangents turn by at most [`MARCH_MAX_ANGLE`], so the hull of the hodograph of a piece lies
+/// close to the derivative; twice the sampled speed leaves a wide margin.
+const GUIDE_QUALITY: f64 = 2.0;
+
+#[test]
+fn the_derivative_bounds_hold_the_speed_of_the_pieces_and_of_their_sides() {
+    let (a, b) = crossed();
+    let curve = Arc::new(IntersectionCurve::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    ));
+    for (t0, t1) in [(-20.0, 35.0), (3.0, 3.5), (0.0, 0.0)] {
+        // The parameter is about the arc length, so the speed is about 1.
+        let bound = curve.derivative_bound(t0, t1).expect("a bound");
+        assert!((bound - 1.0).abs() < 0.1, "{bound} over [{t0}, {t1}]");
+        for side in [Side::A, Side::B] {
+            let pcurve = curve.pcurve(side);
+            if t1 > t0 {
+                check_pcurve_derivative_bound(&pcurve, t0, t1, GUIDE_QUALITY);
+            }
+            assert_eq!(
+                pcurve.shifted(Vec2::new(TAU, 3.0)).derivative_bound(t0, t1),
+                pcurve.derivative_bound(t0, t1)
+            );
+        }
+    }
+    check_curve_derivative_bound(&*curve, -20.0, 35.0, GUIDE_QUALITY);
+    check_curve_derivative_bound(&*curve, 3.0, 3.5, GUIDE_QUALITY);
+    // A rigid motion and swapping the surfaces keep the speed.
+    let moved = curve.transformed(&motion());
+    let bound = curve.derivative_bound(-20.0, 35.0);
+    assert!((moved.derivative_bound(-20.0, 35.0).expect("a bound") - bound.expect("a bound")).abs() < 1e-12);
+    assert_eq!(curve.swapped().derivative_bound(-20.0, 35.0), bound);
 }

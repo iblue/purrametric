@@ -78,6 +78,10 @@ impl CurveEval for Curve {
         each!(self, c => c.tangent_cone(t0, t1))
     }
 
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        each!(self, c => c.derivative_bound(t0, t1))
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         each!(self, c => c.domain(t0, t1))
     }

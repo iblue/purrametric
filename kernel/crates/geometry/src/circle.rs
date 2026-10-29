@@ -9,7 +9,7 @@ use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
-use crate::ellipse::conic_tangent_cone;
+use crate::ellipse::{conic_speed, conic_tangent_cone};
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
@@ -75,6 +75,11 @@ impl CurveEval for Circle {
     /// π on, the axis z with the half angle π/2. The formula of the ellipse with a = b.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
         conic_tangent_cone(&self.frame, self.radius, self.radius, t0, t1)
+    }
+
+    /// The radius: the formula of the ellipse ([`conic_speed`]) with a = b, √(ρ²) = ρ exactly.
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        Some(conic_speed(self.radius, self.radius, t0, t1))
     }
 
     /// Periodic.
@@ -150,5 +155,16 @@ mod tests {
     fn transformed_keeps_the_parameter() {
         check_curve_transform(&circle(), &motion(), 1.5);
         check_curve_transform(&circle(), &reflection(), -0.5);
+    }
+
+    #[test]
+    fn the_derivative_bound_is_the_radius_as_for_the_ellipse_with_equal_axes() {
+        let c = circle();
+        for (t0, t1) in [(0.0, 0.3), (-1.0, 2.5), (-PI, 3.0 * PI)] {
+            assert_eq!(check_curve_derivative_bound(&c, t0, t1, exact_bound()), 2.0);
+            // The special case against the general one: an ellipse with a = b is the same circle.
+            let ellipse = crate::Ellipse::new(*c.frame(), 2.0, 2.0);
+            assert_eq!(ellipse.derivative_bound(t0, t1), c.derivative_bound(t0, t1));
+        }
     }
 }

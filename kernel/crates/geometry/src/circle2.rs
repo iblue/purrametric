@@ -5,7 +5,7 @@ use std::hash::Hasher;
 
 use pm_numerics::{BitHash, Box2, Vec2};
 
-use crate::analytic_box::{box2, conic_box};
+use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
@@ -71,6 +71,13 @@ impl PCurveEval for Circle2 {
         Some(TAU)
     }
 
+    /// Exact per coordinate: the derivative is the arc ρ·(−sin t·x + cos t·y) ([`conic_derivative_extent`]).
+    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {
+        let f = &self.frame;
+        let [u, v] = conic_derivative_extent(f.x() * self.radius, f.y() * self.radius, t0, t1);
+        Some(Vec2::new(u, v))
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -107,7 +114,7 @@ impl BitHash for Circle2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_pcurve;
+    use crate::test_support::{check_pcurve, check_pcurve_derivative_bound, exact_bound};
 
     #[test]
     fn derivatives_and_box_also_clockwise() {
@@ -123,5 +130,22 @@ mod tests {
         let c = Circle2::new(Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), 1.0);
         let moved = c.shifted(Vec2::new(TAU, 0.0));
         assert!((moved.eval(0.3) - (c.eval(0.3) + Vec2::new(TAU, 0.0))).length() < 1e-15);
+    }
+
+    #[test]
+    fn the_derivative_bound_is_exact_per_coordinate() {
+        // A frame turned by 0.5: c′(t) = ρ·(−sin(t + 0.5), cos(t + 0.5)). Over a whole turn each coordinate reaches
+        // the radius; over [0.1, 0.4] u′ is largest at the end, v′ at the start.
+        let (s, c) = pm_numerics::sin_cos(0.5);
+        let frame = Frame2::new(Vec2::new(1.0, 2.0), Vec2::new(c, s), Vec2::new(-s, c));
+        let circle = Circle2::new(frame, 1.5);
+        let whole = check_pcurve_derivative_bound(&circle, 0.0, TAU, exact_bound());
+        assert!(
+            (whole.x - 1.5).abs() < 1e-15 && (whole.y - 1.5).abs() < 1e-15,
+            "{whole:?}"
+        );
+        let arc = check_pcurve_derivative_bound(&circle, 0.1, 0.4, exact_bound());
+        assert!((arc.x - 1.5 * pm_numerics::sin(0.9)).abs() < 1e-15, "{arc:?}");
+        assert!((arc.y - 1.5 * pm_numerics::cos(0.6)).abs() < 1e-15, "{arc:?}");
     }
 }

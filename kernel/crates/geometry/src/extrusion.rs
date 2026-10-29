@@ -149,6 +149,13 @@ impl SurfaceEval for ExtrusionSurface {
         Vec2::new(s1 - s0, f64::INFINITY)
     }
 
+    /// (the bound of the profile over [u0, u1], 1): S_u = P′(u) and S_v = d, a unit vector. Empty where the profile
+    /// has no bound.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let profile = self.profile.derivative_bound(region.min.x, region.max.x)?;
+        Some(Vec2::new(profile, 1.0))
+    }
+
     /// The profile moved by v along the direction, the line along the direction through the profile at u.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         Some(match axis {
@@ -217,5 +224,16 @@ mod tests {
         let within = Box2::new(Vec2::new(-1.0, f64::NEG_INFINITY), Vec2::new(1.0, f64::INFINITY));
         assert_eq!(line.domain(within), Domain::unlimited(within));
         assert_eq!(line.normal(0.3, 2.0), -Vec3::Y);
+    }
+
+    #[test]
+    fn the_derivative_bounds_are_those_of_the_profile_and_one() {
+        let e = extrusion();
+        let region = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(TAU, 2.0));
+        let b = check_surface_derivative_bounds(&e, region, Vec2::new(exact_bound(), exact_bound()));
+        assert_eq!(b, Vec2::new(3.0, 1.0));
+        let near_vertex = Box2::new(Vec2::new(-0.2, 0.0), Vec2::new(0.3, 1.0));
+        let b = check_surface_derivative_bounds(&e, near_vertex, Vec2::new(exact_bound(), exact_bound()));
+        assert_eq!(Some(b.x), e.profile().derivative_bound(-0.2, 0.3));
     }
 }
