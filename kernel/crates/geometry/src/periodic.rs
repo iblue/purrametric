@@ -1,13 +1,14 @@
 //! Parameters in periodic directions: unrolling a value next to a reference, the representative of a value at either
-//! end of a range, clamping a value into a range across the period, testing whether a range contains an angle, and the
-//! spans of an angle parameter. Every reduction of a periodic value in the kernel goes through these functions.
+//! end of a range, clamping a value into a range across the period, testing whether a range covers a whole period or
+//! contains an angle, and the spans of an angle parameter. Every reduction of a periodic value in the kernel goes
+//! through these functions.
 //!
 //! A periodic parameter is unbounded (see the crate documentation): u and u + P name the same point, and whoever
 //! creates parameters picks the representative next to the previous one instead of reducing into [0, P).
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_numerics::{is_finite_range, is_sliver};
+use pm_numerics::{is_finite_range, is_sliver, same_parameter};
 
 /// The representative of `value` modulo `period` that lies nearest to `near`: `value + k · period` with the integer
 /// k that minimizes the distance (ties rounded away from zero).
@@ -129,6 +130,32 @@ pub fn clamp_periodic(value: f64, lo: f64, hi: f64, period: Option<f64>) -> f64 
     }
 }
 
+/// True if the range [lo, hi] of a periodic parameter covers a whole period, so that it bounds nothing in that
+/// direction: an end is unbounded, or `hi` reaches `lo + period` within the parameter resolution
+/// ([`same_parameter`]).
+///
+/// Decision: within the parameter resolution, not by hi − lo ≥ period. A range of one period is built as
+/// [lo, lo + P], and its width rounds below P where lo is not a multiple of it: from lo = 5.542037194078969 the width
+/// of [lo, lo + 2π] is one unit of rounding below 2π. Taken for a bounded range, the face of a whole sphere was cut
+/// at lo, and a loop around its axis that was traced from a seed on lo ended there one way and came back to the seed
+/// the other way. Rejected: lo + P ≤ hi exactly, which holds for a range built from lo but not for one built from hi,
+/// [hi − P, hi].
+///
+/// # Preconditions
+/// `period` > 0; `lo` and `hi` are not NaN.
+///
+/// # Cost
+/// O(1).
+pub fn covers_period(lo: f64, hi: f64, period: f64) -> bool {
+    assert!(period > 0.0, "a period is positive, got {period}");
+    assert!(!lo.is_nan() && !hi.is_nan(), "a range has ends, got [{lo}, {hi}]");
+    if !(lo.is_finite() && hi.is_finite()) {
+        return true;
+    }
+    let end = lo + period;
+    hi >= end || same_parameter(end, hi)
+}
+
 /// True if some representative `angle + 2π·k` lies in [t0, t1].
 ///
 /// # Preconditions
@@ -208,6 +235,26 @@ mod tests {
         assert!((unroll(6.2, 0.0, TAU) - (6.2 - TAU)).abs() < 1e-15);
         assert_eq!(unroll(1.0, 1.2, TAU), 1.0);
         assert!((unroll(-3.0, 10.0 * PI, TAU) - (-3.0 + 5.0 * TAU)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_range_covers_a_period_when_it_reaches_one_period_on_within_the_resolution() {
+        // One period built from lo: its width rounds one unit below 2π, and it covers the period all the same.
+        let lo = 5.542037194078969;
+        assert!(lo + TAU - lo < TAU, "the case of the rounding");
+        assert!(covers_period(lo, lo + TAU, TAU));
+        // Built from hi, and from 0, where the width is exact.
+        let hi = 11.825222501258555;
+        assert!(covers_period(hi - TAU, hi, TAU));
+        assert!(covers_period(0.0, TAU, TAU));
+        // More than a period, and unbounded ends.
+        assert!(covers_period(-1.0, 2.0 * TAU, TAU));
+        assert!(covers_period(f64::NEG_INFINITY, 0.0, TAU));
+        assert!(covers_period(0.0, f64::INFINITY, TAU));
+        // Short of a period by more than the resolution, and a range without length.
+        assert!(!covers_period(lo, lo + TAU - 1e-9, TAU));
+        assert!(!covers_period(0.0, PI, TAU));
+        assert!(!covers_period(1.0, 1.0, TAU));
     }
 
     #[test]

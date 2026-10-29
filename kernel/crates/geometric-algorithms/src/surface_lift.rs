@@ -10,8 +10,8 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, representative_from,
-    unroll,
+    Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, covers_period,
+    representative_from, unroll,
 };
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, same_parameter};
 
@@ -177,7 +177,7 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
             let (pu, pv) = s.periods();
             for (axis, period) in [(0, pu), (1, pv)] {
                 let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
-                if !(lo.is_finite() && hi.is_finite()) || period.is_some_and(|p| hi - lo >= p) {
+                if !(lo.is_finite() && hi.is_finite()) || period.is_some_and(|p| covers_period(lo, hi, p)) {
                     continue;
                 }
                 kept = kept

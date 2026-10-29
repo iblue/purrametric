@@ -13,7 +13,7 @@ use std::f64::consts::TAU;
 
 use pm_geometry::{
     AnalyticSurface, Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface,
-    SurfaceEval,
+    SurfaceEval, covers_period,
 };
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
 
@@ -306,7 +306,7 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
         return Err(Unclosed::Traced);
     }
     let (t0, t1, closed) = match period {
-        Some(p) if !(uv.min.x.is_finite() && uv.max.x.is_finite()) || uv.max.x - uv.min.x >= p => {
+        Some(p) if covers_period(uv.min.x, uv.max.x, p) => {
             let start = if uv.min.x.is_finite() { uv.min.x } else { 0.0 };
             (start, start + p, true)
         }

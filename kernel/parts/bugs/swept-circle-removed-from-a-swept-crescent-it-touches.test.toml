@@ -8,15 +8,18 @@ description = "Bug report 2026-10-28-014906: of the two circles of bugs/two-cres
 #
 # Six faces: of the second sweep its start, its end, its outer torus with a hole where the first passes out of it, and
 # its inner torus beyond the groove the first cuts into it; of the first its torus inside the second, a band around
-# the tube from the groove to the hole, and the piece of its end inside the second. The band makes a tunnel: with 13
-# edges and 9 vertices, V − E + F − (L − F) = 9 − 13 + 6 − 2 = 0 = 2 − 2 · 1, a ring of genus 1.
+# the tube from the groove to the hole, and the piece of its end inside the second. The band makes a tunnel: with 12
+# edges and 8 vertices, V − E + F − (L − F) = 8 − 12 + 6 − 2 = 0 = 2 − 2 · 1, a ring of genus 1. The torus of the
+# first covers its tube in v with no edge along it, so the curve where the outer torus of the second meets it runs
+# across v = −0.495 of that torus as one edge; a 13th edge and a 9th vertex there came from the range of the tube,
+# one rounding short of a period, taken for bounded.
 
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
 faces = 6
-edges = 13
-vertices = 9
+edges = 12
+vertices = 8
 genus = 1
 volume = 364682.7284141975
 area = 41217.0667283862

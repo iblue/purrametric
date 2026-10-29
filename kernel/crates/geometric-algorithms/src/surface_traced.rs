@@ -23,12 +23,12 @@
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two
-//!    nodes, along the piece of the guide) or the branch ends. A branch that comes back to
-//!    its seed is built again as closed. Every start point within the tolerance of the branch then lies on it. A seed
-//!    beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them crosses a rim
-//!    of a leaf. A
-//!    branch that leaves a range both ways within the minimum size of its seed touches or grazes a bound and falls
-//!    away: within the ranges it is no edge but a point, which the intersections of the rims of the faces find.
+//!    nodes, along the piece of the guide) or the branch ends. A branch that comes back to its seed either way is
+//!    built again as closed (see [`Search::branch`]). Every start point within the tolerance of the branch then lies
+//!    on it. A seed beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them
+//!    crosses a rim of a leaf. A branch that leaves a range both ways within the minimum size of its seed touches or
+//!    grazes a bound and falls away: within the ranges it is no edge but a point, which the intersections of the rims
+//!    of the faces find.
 //! 5. **Singular points** come from suspicious leaves (the critical point of the distance of both surfaces, if they
 //!    come within the tolerance there), from start points where the surfaces do not cut across, and from branches
 //!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a ·
@@ -136,6 +136,7 @@ use std::sync::Arc;
 use pm_geometry::{
     Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve,
     Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
+    covers_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Polynomial, SymmetricEigen2, Vec2,
@@ -352,6 +353,18 @@ enum Stop {
     Singular(f64, Vec3),
 }
 
+impl Stop {
+    /// The end of an open branch: t, the reason of the surface where its range ends, and the point where it runs
+    /// into a singular point; empty where the branch comes back to its seed.
+    fn end(self) -> Option<(f64, Option<DomainLimit>, Option<Vec3>)> {
+        match self {
+            Stop::Boundary(t, limit) => Some((t, limit, None)),
+            Stop::Singular(t, p) => Some((t, None, Some(p))),
+            Stop::Loop => None,
+        }
+    }
+}
+
 /// The zone of an isolated point `Touching` (see the module): where the second order keeps the surfaces within the
 /// tolerance of each other, ½ · |Q(x, x)| ≤ tol for x the offset from the point in the common tangent plane, an
 /// ellipse with the half axes w₁ and w₂; and within w₁ of the point, the farthest the ellipse reaches, since the
@@ -392,7 +405,8 @@ struct Candidate {
 ///
 /// # Preconditions
 /// The parameter ranges of `region`, cut to the domains of the surfaces, are finite (in a periodic direction a range
-/// may be unbounded, it then counts as one period without bounds); `tol` > 0.
+/// may be unbounded or cover a period within the parameter resolution, [`covers_period`]; it then counts as one period
+/// without bounds); `tol` > 0.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if more than [`SUBDIVISION_MAX_PAIRS`] pairs are needed, the corrector fails at
@@ -503,7 +517,7 @@ impl<'s> Search<'s> {
             for (axis, period) in [pu, pv].into_iter().enumerate() {
                 let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
                 if let Some(p) = period
-                    && (!lo.is_finite() || !hi.is_finite() || hi - lo >= p)
+                    && covers_period(lo, hi, p)
                 {
                     bounded[i][axis] = false;
                     let start = if lo.is_finite() { lo } else { 0.0 };
@@ -1260,27 +1274,34 @@ impl<'s> Search<'s> {
     /// The branch through `seed` within the region: its piece between the points where it leaves the region or ends,
     /// or the whole closed branch; with the ends (0 its start, 1 its end) where it runs into a singular point. An end
     /// at a crossing gets its zone of touch (the length s₀ of the half direction in which the branch leaves it): the
-    /// zone must be known before the pieces are built, because the corrector fails within it.
+    /// zone must be known before the pieces are built, because the corrector fails within it. The branch is closed if
+    /// its walk comes back to the seed either way: ahead first, and behind only if ahead it ends.
+    ///
+    /// Decision: a walk behind that comes back to the seed closes the branch as one ahead does, though ahead it left
+    /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a
+    /// walk leaves them at a node beyond a bound, or a piece beyond it by more than the tolerance ([`Search::exit`]).
+    /// So the walk that comes back shows the whole loop within the ranges up to the tolerance, and the other one left
+    /// them where the loop lies beyond a bound within the tolerance only: at a seed on a bound, pulled there by the
+    /// corrector, with the copy of the seed one period on within the range (a range short of a period by less than the
+    /// tolerance), or where the loop grazes a bound, which a node of the one walk lies beyond and the nodes of the
+    /// other do not. Which walk comes back depends on the direction n_a × n_b alone, and with a and b swapped the walk
+    /// ahead came back and the branch was closed. Rejected: an open branch from the exit ahead around to the seed,
+    /// which as the end of the walk behind is no point of exit, and which ends at a bound the loop does not cross.
     fn branch(&self, seed: GuidePoint) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
         let open = Arc::new(IntersectionCurve::new(self.pair.clone(), seed, false));
-        let ahead = self.walk(&open, Direction::Ahead)?;
-        if let Stop::Loop = ahead {
+        let ends = match self.walk(&open, Direction::Ahead)?.end() {
+            Some(ahead) => self.walk(&open, Direction::Behind)?.end().map(|behind| (behind, ahead)),
+            None => None,
+        };
+        let Some(((t0, start_limit, start_singular), (t1, end_limit, end_singular))) = ends else {
             let closed = Arc::new(IntersectionCurve::new(self.pair.clone(), seed, true));
             let period = closed.period().expect("a closed branch has a period");
             return Ok((raw(&closed, 0.0, period, true, [None, None]), Vec::new()));
-        }
-        let behind = self.walk(&open, Direction::Behind)?;
-        let mut singular = Vec::new();
-        let mut end = |stop: Stop, index: usize| match stop {
-            Stop::Boundary(t, limit) => (t, limit),
-            Stop::Singular(t, p) => {
-                singular.push((index, p));
-                (t, None)
-            }
-            Stop::Loop => unreachable!("a branch that comes back ahead is closed before it is walked behind"),
         };
-        let (t1, end_limit) = end(ahead, 1);
-        let (t0, start_limit) = end(behind, 0);
+        let singular: Vec<(usize, Vec3)> = [(1, end_singular), (0, start_singular)]
+            .into_iter()
+            .filter_map(|(index, p)| p.map(|p| (index, p)))
+            .collect();
         let limits = [start_limit, end_limit];
         let unzoned = raw(&open, t0, t1, false, limits);
         if t0 == t1 {
@@ -2610,6 +2631,97 @@ mod tests {
                 "u at the pole continues the curve"
             );
         }
+    }
+
+    /// A sphere of radius 10 about z and a cylinder of radius 50 about an axis along x at `at` along the direction
+    /// 30° from z towards y: the cylinder cuts a cap off the sphere around that direction, 5 from its centre (from
+    /// outside the cylinder for `at` = 55, from inside for `at` = −45, the direction n_a × n_b reversed). The cap
+    /// holds the pole, so their intersection, a loop, winds once around z. The range of the sphere is [lo, hi] in u.
+    fn cap_around_the_pole(lo: f64, hi: f64, at: f64) -> (Surface, Surface, SearchRegion) {
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
+        let (sine, cosine) = sin_cos(PI / 6.0);
+        let axis = Vec3::new(0.0, sine, cosine) * at;
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(axis, Vec3::X), 50.0));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(lo, -FRAC_PI_2), Vec2::new(hi, FRAC_PI_2)),
+            uv_b: Box2::new(Vec2::new(0.0, -20.0), Vec2::new(TAU, 20.0)),
+            space: Box3::new(Vec3::new(-11.0, -11.0, -11.0), Vec3::new(11.0, 11.0, 11.0)),
+        };
+        (sphere, cylinder, region)
+    }
+
+    #[test]
+    fn a_loop_over_a_range_of_one_period_is_closed_however_its_end_rounds() {
+        // From lo = 5.542037194078969 the width of [lo, lo + 2π] rounds to one ulp below 2π: the range is one period
+        // all the same, and the loop that winds around it is closed, traced either way round (a and b swapped reverse
+        // the direction n_a × n_b, and so does the other side of the cylinder). From lo = 0 the width is exact.
+        for lo in [0.0, 5.542037194078969] {
+            for at in [55.0, -45.0] {
+                let (sphere, cylinder, region) = cap_around_the_pole(lo, lo + TAU, at);
+                for (a, b, region) in [(&sphere, &cylinder, region), (&cylinder, &sphere, region.swapped())] {
+                    let x = traced(a, b, &region, &Hints::default(), TOL).expect("a transversal loop");
+                    assert_eq!(x.branches.len(), 1, "from {lo} at {at}: {} branches", x.branches.len());
+                    assert!(x.branches[0].closed, "from {lo} at {at}: the loop is closed");
+                    assert!(x.points.is_empty(), "from {lo} at {at}: {:?}", x.points);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_whose_walk_comes_back_behind_is_closed_as_one_that_comes_back_ahead() {
+        // The range of the sphere falls short of a period by 10⁻⁹, more than the parameter resolution, and the seed
+        // lies 10⁻⁸ below it on the loop, 10⁻⁷ from the range in space, within the tolerance: one walk leaves the
+        // range at once, the other comes back to the seed one period on, within the range. Either way round the
+        // branch is the loop over the whole period, its general case.
+        const SHORT: f64 = 1e-9;
+        const BELOW: f64 = 1e-8;
+        let mut behind = 0;
+        for at in [55.0, -45.0] {
+            let (sphere, cylinder, whole) = cap_around_the_pole(0.0, TAU, at);
+            let (_, _, short) = cap_around_the_pole(0.0, TAU - SHORT, at);
+            for (a, b, whole, short, side) in [
+                (&sphere, &cylinder, whole, short, Side::A),
+                (&cylinder, &sphere, whole.swapped(), short.swapped(), Side::B),
+            ] {
+                let x = traced(a, b, &whole, &Hints::default(), TOL).expect("a transversal loop");
+                let loop_ = &x.branches[0];
+                let search = Search::new(a, b, &short, &[], TOL).expect("the ranges overlap");
+                let (uv_a, uv_b) = (loop_.pcurve_a.eval(loop_.t0), loop_.pcurve_b.eval(loop_.t0));
+                let start = GuidePoint {
+                    position: loop_.curve.eval(loop_.t0),
+                    uv_a,
+                    uv_b,
+                };
+                let condition = Condition::Parameter {
+                    side,
+                    axis: ParameterAxis::U,
+                    value: -BELOW,
+                };
+                let seed = search
+                    .pair
+                    .correct_with(start, condition)
+                    .expect("the loop crosses u = −10⁻⁸");
+                assert!(
+                    search.within_ranges(&seed),
+                    "the seed lies within the tolerance of the range"
+                );
+                let open = Arc::new(IntersectionCurve::new(search.pair.clone(), seed, false));
+                if search.walk(&open, Direction::Ahead).expect("a walk").end().is_some() {
+                    behind += 1;
+                }
+                let (raw, singular) = search.branch(seed).expect("a transversal loop");
+                assert!(raw.closed, "at {at}, {side:?}: the loop is closed");
+                assert!(singular.is_empty());
+                let period = loop_.t1 - loop_.t0;
+                assert!(
+                    (raw.t1 - raw.t0 - period).abs() <= TOL,
+                    "at {at}, {side:?}: {} against the loop of {period}",
+                    raw.t1 - raw.t0
+                );
+            }
+        }
+        assert_eq!(behind, 2, "half of the walks come back behind, the case of the test");
     }
 
     #[test]
