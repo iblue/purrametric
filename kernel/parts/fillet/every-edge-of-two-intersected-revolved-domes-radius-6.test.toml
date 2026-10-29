@@ -1,0 +1,16 @@
+description = "Every edge of the intersection of two revolved domes rounded with r = 6, the part of fillet/every-edge-of-two-intersected-revolved-domes with twice its radius: the arc and the line of a profile on Right revolved about its other line, intersected with the arc and the line of a profile on Front revolved about its other line; 5 faces, 9 edges, 6 vertices of three convex edges each, all chosen through three of the faces. Nine blends end in six corner spheres."
+
+# Checked by hand: the same topology as with r = 3, 20 faces, 36 edges, 18 vertices, V − E + F = 2, genus 0. The volume
+# and area are those of the kernel, checked only to lie below those with r = 3 (656390.05478 and 53971.57784), which lie
+# below those of the body without the fillet: a larger convex round takes more material away.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 20
+edges = 36
+vertices = 18
+genus = 0
+volume = 649199.3263905285
+area = 52291.43984276192
+centroid = [-13.238657028259894, -66.70114253196238, 19.586641166880156]
