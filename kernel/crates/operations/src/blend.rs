@@ -40,6 +40,11 @@
 //!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at
 //!   the inner corner of an L, B4). An edge whose vertex lies in the strip is not extended up to the sheet: the wall
 //!   of a boss in the strip fails with [`BlendError::Unclosed`].
+//! - **Ends no face caps**, the fallback after the search for a cap (B4): where no face at the vertex crosses the
+//!   band of the sheet within its reach and a contact curve stays on its support (the arc of a D-shaped boss whose
+//!   lines meet it at a kink, an edge that runs onto the rim of a hole narrower than the radius), the blend ends at
+//!   its cross section at the vertex, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
+//!   face that lies flush with the cross section there, which grows over it.
 //! - **Full rounds** only for folded blends: two contact curves that lie on each other share one curve where their
 //!   parameters are related affinely; elsewhere, or where they lie on each other along a part only,
 //!   [`BlendUnsupported::Strip`].
@@ -204,14 +209,16 @@ pub enum BlendCell {
     Blend(EdgeId),
     /// The corner face at a vertex.
     Corner(VertexId),
+    /// The end face that closes the blend of the edge across its cross section at the vertex where its chain ends.
+    End(EdgeId, VertexId),
 }
 
 /// What a blend created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendResult {
-    /// All new faces, in a fixed order: per round, per chain the pieces of its edges, then the corners; of the first
-    /// round what the second kept, a face it split as its pieces. Empty if every edge was passed over with
-    /// `skip_unblendable`; the body is unchanged then.
+    /// All new faces, in a fixed order: per round, per chain the pieces of its edges, then the corners and the end
+    /// faces; of the first round what the second kept, a face it split as its pieces. Empty if every edge was passed
+    /// over with `skip_unblendable`; the body is unchanged then.
     pub faces: Vec<FaceId>,
 }
 
@@ -548,8 +555,8 @@ impl Lineage {
 
     /// The cell of the input for a cell of the second round with the chains `chains`: the blend of a piece is that
     /// of its edge; that of an edge the first round created is that of the edge of the input it follows in its
-    /// chain, at the start of the chain that of the next one; a corner is that of the vertex it stands for. None for
-    /// a corner at a vertex that stands for none.
+    /// chain, at the start of the chain that of the next one; a corner is that of the vertex it stands for, an end face
+    /// that of its edge and vertex. None for a corner or an end face at a vertex that stands for none.
     fn cell(&self, cell: BlendCell, chains: &[Chain]) -> Option<BlendCell> {
         match cell {
             BlendCell::Blend(e) => self
@@ -562,6 +569,12 @@ impl Lineage {
                 })
                 .map(BlendCell::Blend),
             BlendCell::Corner(v) => self.vertex(v).map(BlendCell::Corner),
+            BlendCell::End(e, v) => match (self.cell(BlendCell::Blend(e), chains)?, self.vertex(v)?) {
+                (BlendCell::Blend(e), v) => Some(BlendCell::End(e, v)),
+                (BlendCell::Corner(_) | BlendCell::End(..), _) => {
+                    unreachable!("the cell of a blend is a blend")
+                }
+            },
         }
     }
 

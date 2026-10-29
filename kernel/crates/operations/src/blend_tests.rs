@@ -68,10 +68,16 @@ fn fillet_with(
         let source: Vec<Name> = match cell {
             BlendCell::Blend(e) => w.edge(e).name().cloned().into_iter().collect(),
             BlendCell::Corner(v) => w.vertex(v).name().cloned().into_iter().collect(),
+            BlendCell::End(e, v) => [w.edge(e).name(), w.vertex(v).name()]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
         };
         let token = match cell {
             BlendCell::Blend(_) => Token::Blend,
             BlendCell::Corner(_) => Token::Corner,
+            BlendCell::End(..) => Token::End,
         };
         Some(Name::created(feature.clone(), token, source))
     })
@@ -922,73 +928,82 @@ fn the_round_of_the_arc_foot_of_a_d_shaped_boss_is_capped_by_the_sides_behind_th
 }
 
 #[test]
-fn an_arc_whose_contact_curve_turns_away_from_the_lines_has_no_cap() {
+fn an_arc_whose_contact_curve_stays_on_the_top_face_ends_at_its_cross_section() {
     // The top edge of the arc of the D with r = 1: the contact curve on the top face, the circle of radius 4, turns
-    // away from the lines (y = ±4.33) beyond the corners and never meets them, and the continuations of the vertical
-    // edges at the corners never meet it either. The faces of the lines cut the sheet only near the wall of the arc,
-    // never across its band: no face caps the blend.
+    // away from the lines (y = ±4.33) beyond the corners and never meets them, and no face caps the blend there. It
+    // ends at its cross sections through the vertical edges at the corners, each closed by a planar end face. The D
+    // of area 2·4.33·7.5 plus the segment (π/3 − sin(2π/3)/2)·25 loses the spandrel turned by 2π/3 about the axis at
+    // the radius R − (r − d) of its centroid (Pappus).
     let mut world = World::new();
     let body = d_prism(&mut world);
+    let (s, c) = (sin(D_HALF_ANGLE) * D_RADIUS, cos(D_HALF_ANGLE) * D_RADIUS);
     let arc = world
         .body(body)
         .edges()
         .find(|e| matches!(e.curve(), Curve::Circle(_)) && (e.curve().eval(e.t0()).z - 10.0).abs() < 1e-9)
+        .map(|e| e.id())
         .expect("the top edge of the arc");
-    let corners: Vec<pm_topology::VertexId> = arc.vertices().map(|v| v.id()).collect();
-    let arc = arc.id();
-    match fillet(&mut world, body, &[(vec![arc], 1.0)]) {
-        Err(BlendError::NoCap(v)) => assert!(corners.contains(&v), "at a corner of the arc, got {v:?}"),
-        other => panic!("no face caps the blend, got {other:?}"),
+    let result = fillet(&mut world, body, &[(vec![arc], 1.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 3, "the blend and its two end faces");
+    let ends: Vec<_> = result.faces[1..].iter().map(|&f| world.face(f)).collect();
+    for end in &ends {
+        assert_eq!(end.blend(), Some(&pm_topology::BlendKind::End));
+        assert!(matches!(end.surface(), Surface::Plane(_)));
     }
+    assert_eq!(world.body(body).faces().count(), 9);
+    let r = 1.0;
+    let area = 2.0 * s * (c + D_RADIUS) + (D_HALF_ANGLE - sin(2.0 * D_HALF_ANGLE) / 2.0) * D_RADIUS * D_RADIUS;
+    let removed = spandrel(r) * (D_RADIUS - r + spandrel_centroid(r)) * 2.0 * D_HALF_ANGLE;
+    assert_valid_with_volume(&mut world, body, area * 10.0 - removed);
 }
 
 #[test]
-fn an_edge_that_runs_onto_a_hole_narrower_than_its_radius_has_no_cap() {
+fn an_edge_that_runs_onto_a_hole_narrower_than_its_radius_ends_at_its_cross_section() {
     // A half hole of radius 1 at (5, 0) in the front face of the cube; the top edge of the front face from x = 0 to
     // its rim at x = 4 with r = 2. At x = 4 the contact curve on the top face (y = 2) passes the hole, whose rim
-    // reaches y = 1 only: the wall of the hole cuts the sheet beside the front face only, and nothing ends the contact
-    // curve on the top face.
+    // reaches y = 1 only: the blend ends at its cross section x = 4, closed by an end face tangent to the hole there.
+    // At x = 0 the face x = 0 caps it. The cube less the half hole loses the spandrel over the length 4.
     let mut world = World::new();
     let body = cube(&mut world);
     let tool = column(&mut world, 2, 5.0, 0.0, 1.0, -1.0, 12.0);
     world.boolean(body, &[tool], BoolOp::Subtract).expect("the half hole");
     name_all(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(4.0, 0.0, 10.0));
-    let rim = world
-        .edge(edge)
-        .vertices()
-        .find(|v| v.point().dist(Vec3::new(4.0, 0.0, 10.0)) < 1e-9)
-        .expect("the vertex at the rim")
-        .id();
-    assert_eq!(
-        fillet(&mut world, body, &[(vec![edge], 2.0)]),
-        Err(BlendError::NoCap(rim))
-    );
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 2, "the blend and its end face");
+    assert_eq!(world.face(result.faces[1]).blend(), Some(&pm_topology::BlendKind::End));
+    assert_valid_with_volume(&mut world, body, 1000.0 - PI / 2.0 * 10.0 - spandrel(2.0) * 4.0);
 }
 
 #[test]
-fn an_edge_that_goes_on_straight_into_a_concave_one_has_no_cap() {
+fn a_wall_flush_with_the_cross_section_at_the_end_grows_over_the_end_face() {
     // A block 10 × 20 × 10 and beside it, for y from 10 to 20, a wall from x = 10 to 20 that reaches from z = −5 to 15.
     // The top edge of the block at x = 10 is convex up to y = 10 and concave beyond, where the wall rises; rounded
-    // with r = 2 up to y = 10. The edge of the top face at the vertex goes on along the chain (the angle 0 to it): the
-    // contact curve on the top face stays on it, the wall face y = 10 crosses the band but borders the top face
-    // nowhere, and no face caps the blend.
+    // with r = 2 up to y = 10. The contact curve on the top of the block stays on it beyond, and the blend ends at its
+    // cross section y = 10, which lies in the face of the wall there: that face grows over the end face, keeps its
+    // name, and the blend adds one face only. The bodies of 2000 each lose the spandrel over the length 10.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 20.0, 10.0));
     let wall = block(&mut world, 2, Vec3::new(10.0, 10.0, -5.0), Vec3::new(20.0, 20.0, 15.0));
     world.boolean(body, &[wall], BoolOp::Unite).expect("the wall");
     name_all(&mut world);
     let edge = edge_between(&world, body, Vec3::new(10.0, 0.0, 10.0), Vec3::new(10.0, 10.0, 10.0));
-    let end = world
-        .edge(edge)
-        .vertices()
-        .find(|v| v.point().dist(Vec3::new(10.0, 10.0, 10.0)) < 1e-9)
-        .expect("the vertex at the wall")
-        .id();
-    assert_eq!(
-        fillet(&mut world, body, &[(vec![edge], 2.0)]),
-        Err(BlendError::NoCap(end))
-    );
+    let flush = |world: &World| {
+        world
+            .body(body)
+            .faces()
+            .find(|f| {
+                matches!(f.surface(), Surface::Plane(p) if (p.frame().origin().y - 10.0).abs() < 1e-9
+                    && p.frame().z().cross(Vec3::Y).length() < 1e-9)
+            })
+            .map(|f| (f.id(), f.name().clone()))
+            .expect("the face of the wall at y = 10")
+    };
+    let before = flush(&world);
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 1, "the blend only: the wall takes the end face");
+    assert_eq!(flush(&world), before, "the face of the wall keeps its ID and name");
+    assert_valid_with_volume(&mut world, body, 4000.0 - spandrel(2.0) * 10.0);
 }
 
 #[test]

@@ -1,27 +1,24 @@
 {
   "test": "fillet/rounds-of-a-line-and-the-arc-on-top-of-a-d-shaped-boss",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "Fillet 2",
-    "error": "Operation.Blend.NoCap"
+    "type": "built"
   },
-  "hash": "2e28043e4f944043",
+  "hash": "0221ecf5efc39aed",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 11,
-      "edges": 24,
-      "vertices": 16,
+      "faces": 14,
+      "edges": 31,
+      "vertices": 20,
       "genus": 0,
-      "volume": 776749.1325685425,
-      "area": 57011.53804496016,
+      "volume": 775665.9179538494,
+      "area": 56679.91224635911,
       "centroid": [
-        22.708572262674906,
-        -7.840444944299297,
-        32.76954564234555
+        22.698619448438762,
+        -7.8299775001615854,
+        32.700223277171446
       ],
       "min": [
         -54.89417989417991,
@@ -44,7 +41,10 @@
         "Extrude 2 · Side(Sketch 2 / Arc 1)",
         "Extrude 2 · Side(Sketch 2 / Line 1)",
         "Extrude 2 · Side(Sketch 2 / Line 3)",
-        "Extrude 2 · Side(Sketch 2 / Line 4)"
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Fillet 2 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))"
       ]
     }
   ],
@@ -81,9 +81,15 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 324,
-        "Projections": 29,
-        "SurfaceEvaluations": 26
+        "CurveEvaluations": 15151,
+        "LeafCopies": 10,
+        "NewtonSolves": 3980,
+        "NewtonSteps": 5338,
+        "NotConverged": 22,
+        "Projections": 9739,
+        "QuadratureIntervals": 114,
+        "RootSteps": 6627,
+        "SurfaceEvaluations": 44254
       }
     }
   ]

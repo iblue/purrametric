@@ -165,6 +165,14 @@ impl FilletFeature {
                     .vertex(v)
                     .name()
                     .map(|n| Name::created(feature.clone(), Token::Corner, vec![n.clone()])),
+                BlendCell::End(e, v) => match (world.edge(e).name(), world.vertex(v).name()) {
+                    (Some(edge), Some(vertex)) => Some(Name::created(
+                        feature.clone(),
+                        Token::End,
+                        vec![edge.clone(), vertex.clone()],
+                    )),
+                    _ => None,
+                },
             };
             let result = ctx.operation(OperationKind::Blend, |world| {
                 world.blend(body, &chains, options.clone(), name)
@@ -301,7 +309,7 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
     let face = |f| world.faces().try_get(f).map(|x| x.name().clone());
     let cell = |c| match c {
         BlendCell::Blend(e) => edge(e),
-        BlendCell::Corner(v) => vertex(v),
+        BlendCell::Corner(v) | BlendCell::End(_, v) => vertex(v),
     };
     let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
         BlendError::LaminarEdge(e)
