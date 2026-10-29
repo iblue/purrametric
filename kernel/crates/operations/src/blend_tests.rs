@@ -183,23 +183,26 @@ fn a_cap_grows_where_the_contact_curve_meets_the_continuation_of_its_edge() {
 
 #[test]
 fn the_four_top_edges_of_a_cube_meet_in_mitres() {
-    // r = 2: every edge loses the spandrel over its length 10, and at each of the four corners the regions of both
+    // Every edge loses the spandrel over its length 10, and at each of the four corners the regions of both
     // edges overlap where both cylinders cut: at the height w above their axes the square of side r − √(r² − w²), so
     // ∫₀^r (r − √(r² − w²))² dw = r³·(5/3 − π/2) is counted twice. 1000 − 4·(1 − π/4)·4·10 + 4·8·(5/3 − π/2).
-    let mut world = World::new();
-    let body = cube(&mut world);
-    let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
-    let edges = vec![
-        edge_between(&world, body, p(0.0, 0.0), p(10.0, 0.0)),
-        edge_between(&world, body, p(10.0, 0.0), p(10.0, 10.0)),
-        edge_between(&world, body, p(10.0, 10.0), p(0.0, 10.0)),
-        edge_between(&world, body, p(0.0, 10.0), p(0.0, 0.0)),
-    ];
-    let result = fillet(&mut world, body, &[(edges, 2.0)]).expect("the blend succeeds");
-    assert_eq!(result.faces.len(), 4);
-    let r: f64 = 2.0;
-    let overlap = r * r * r * (5.0 / 3.0 - PI / 2.0);
-    assert_valid_with_volume(&mut world, body, 1000.0 - 4.0 * spandrel(r) * 10.0 + 4.0 * overlap);
+    // With r = 4 the regions of the blends that stay reach into the balls of their neighbours far from the mitres,
+    // where the choice of the pieces must not take them for wedges.
+    for r in [2.0, 4.0] {
+        let mut world = World::new();
+        let body = cube(&mut world);
+        let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
+        let edges = vec![
+            edge_between(&world, body, p(0.0, 0.0), p(10.0, 0.0)),
+            edge_between(&world, body, p(10.0, 0.0), p(10.0, 10.0)),
+            edge_between(&world, body, p(10.0, 10.0), p(0.0, 10.0)),
+            edge_between(&world, body, p(0.0, 10.0), p(0.0, 0.0)),
+        ];
+        let result = fillet(&mut world, body, &[(edges, r)]).expect("the blend succeeds");
+        assert_eq!(result.faces.len(), 4, "r = {r}");
+        let overlap = r * r * r * (5.0 / 3.0 - PI / 2.0);
+        assert_valid_with_volume(&mut world, body, 1000.0 - 4.0 * spandrel(r) * 10.0 + 4.0 * overlap);
+    }
 }
 
 #[test]

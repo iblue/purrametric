@@ -991,7 +991,8 @@ impl Blended {
     /// it, and where the blend ends at the sphere of a corner.
     ///
     /// For a blend surface the cross section lies in the plane perpendicular to the edge at u: the foot of `p` on the
-    /// edge (its continuation included), by Newton from `near_u` to [`CORRECTOR_TARGET`] along the edge. In closed
+    /// edge, by Newton from `near_u` to [`CORRECTOR_TARGET`] along the edge, within the range of the blend grown by its
+    /// length on both sides (its continuation, as far as the edge is defined there). In closed
     /// form for a folded blend, where that plane is the plane or half plane of the symmetry.
     ///
     /// # Errors
@@ -1006,7 +1007,10 @@ impl Blended {
         if let Some(b) = self.procedural() {
             let q = b.placement().inverse().apply_point(p);
             let edge = b.edge();
-            let speed = edge.derivative(near_u).length();
+            let (t0, t1) = b.range();
+            let reach = edge.domain(t0 - (t1 - t0), t1 + (t1 - t0));
+            let start = near_u.clamp(reach.t0, reach.t1);
+            let speed = edge.derivative(start).length();
             if speed == 0.0 {
                 return Err(SolveError::Singular);
             }
@@ -1016,9 +1020,9 @@ impl Blended {
                     let off = q - d.at(0);
                     ([off.dot(d.at(1))], [[off.dot(d.at(2)) - d.at(1).dot(d.at(1))]])
                 },
-                [near_u],
-                [f64::NEG_INFINITY],
-                [f64::INFINITY],
+                [start],
+                [reach.t0],
+                [reach.t1],
                 CORRECTOR_TARGET * speed,
             )?;
             // A foot, not the farthest point: the distance has a minimum there.
@@ -1669,10 +1673,10 @@ mod tests {
             assert!((a.x - 0.25).abs() < 1e-12, "in the plane of the cross section");
         }
         // The cross section through a point, the special case of the folded blend against the general one, also
-        // beyond the edge and off the ball.
+        // beyond the edge (within the range grown by its length) and off the ball.
         for p in [
             Vec3::new(0.25, 1.0, -0.5),
-            Vec3::new(-2.0, 5.0, 3.0),
+            Vec3::new(-0.8, 5.0, 3.0),
             Vec3::new(1.5, R, -R),
         ] {
             let a = folded.section_through(p, 0.5).expect("folded in closed form");

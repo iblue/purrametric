@@ -16,8 +16,9 @@
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
 //!   only on them.
 //! - **C6 Choice:** every piece split by its cuts into regions; a region at a free rim (or at a contact curve beyond
-//!   its support that no face grew over) goes, at a cut with another piece the region on the side of the edge of that
-//!   piece goes, and from there every edge asks for exactly two lanes.
+//!   its support that no face grew over) goes, a region inside the ball of a blend it meets in a mitre inside a common
+//!   support goes, at any other cut with another piece the region on the side of the edge of that piece goes, and
+//!   from there every edge asks for exactly two lanes.
 //! - **C7 Assembly:** the lost faces removed, the chosen regions added, the edges nobody uses removed, the tangential
 //!   edges marked smooth.
 //!
@@ -1965,9 +1966,11 @@ fn align(surface: &Surface, lanes: &[PlannedLane], world: &World, anchor: Option
 }
 
 /// C6, the choice: which regions stay so that every edge has exactly two lanes. A region at a free curve of the sheet
-/// goes; at a cut between two pieces the region of each on the side of the edge of the other goes; then an edge with
-/// one lane of the body asks for exactly one region running against it, and a region that stays asks the same at
-/// each of its edges; a region at an edge where no partner is possible goes. Repeated until nothing changes.
+/// goes; a region inside the swept ball of a blend it meets in a mitre inside a common support goes
+/// ([`in_another_ball`]); at any other cut between two pieces the region of each on the side of the edge of the other
+/// goes; then an edge with one lane of the body asks for exactly one region running against it, and a region that
+/// stays asks the same at each of its edges; a region at an edge where no partner is possible goes. Repeated until
+/// nothing changes; the rule that every edge has two lanes stays as the check of the result.
 ///
 /// # Errors
 /// [`BlendError::NotManifold`] with the middles of the edges whose lanes do not come out at two.
@@ -1988,15 +1991,18 @@ fn choose(
             state[k] = Some(false);
         }
     }
-    // At a cut between two pieces: the region on the side of the edge of the other piece goes.
-    //
-    // Deviation: not at the cut of a mitre inside a support (two pieces of the mitres of phase B, whose chains end at
-    // the same vertex and whose contact curves stay on their common support beyond their meeting). There the region
-    // of each beyond the cut is the one at the free cross curve that ends its extension, which goes by its free rim;
-    // and the side of the edge would choose wrongly where the edge at the vertex that is not rounded has the other
-    // convexity: the concave rounds at the base of a boss meet at its convex corner, and there the region of each
-    // that stays lies on the side of the edge of the other (the wedge of the other blend, which becomes material, lies
-    // between the wall and the cut, and the floor beyond the meeting of the contact curves lies outside it).
+    // A region of a blend inside the swept ball of a blend it meets in a mitre inside a common support lies beyond the
+    // mitre and goes.
+    for (k, r) in regions.iter().enumerate() {
+        if state[k].is_none() && r.piece < traced.pieces.len() && in_another_ball(world, traced, r) {
+            state[k] = Some(false);
+        }
+    }
+    // At a cut between two pieces that meet in no such mitre: the region on the side of the edge of the other goes, it
+    // lies in its wedge. There the wedges of the blends add up, the boundary that stays lies outside every wedge, and
+    // the side of the edge tells the two regions at the cut apart. The two rules never decide at the same pair of
+    // blends: at a mitre inside a common support the region of each that stays lies on the side of the edge of the
+    // other, in its wedge, where the side of the edge would choose wrongly.
     for cut in cuts {
         let (SewOther::Piece(j), Some(edge)) = (cut.other, cut.edge) else {
             continue;
@@ -2129,6 +2135,81 @@ fn choose(
         return Err(BlendError::NotManifold(wrong));
     }
     Ok(state.into_iter().map(|s| s == Some(true)).collect())
+}
+
+/// Points per lane of the outer loop of a region whose polygon in the parameter plane of its surface gives the point
+/// inside it that [`in_another_ball`] tests: as for [`winds_around`].
+const PROBE_SAMPLES: usize = WINDING_SAMPLES;
+
+/// A point inside the region of a blend: the centroid of the polygon of its outer loop in the parameter plane of its
+/// surface ([`PROBE_SAMPLES`] points per lane), if the loop holds it; empty for a region whose polygon has no area or
+/// whose centroid lies outside it (a crescent).
+fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
+    let mut polygon = Vec::new();
+    for l in &region.loops[0] {
+        let e = world.edge(l.edge);
+        for n in 0..PROBE_SAMPLES {
+            let f = n as f64 / PROBE_SAMPLES as f64;
+            let t = match l.direction {
+                Direction::Along => e.t0() + (e.t1() - e.t0()) * f,
+                Direction::Against => e.t1() - (e.t1() - e.t0()) * f,
+            };
+            polygon.push(l.pcurve.eval(t));
+        }
+    }
+    let (mut area, mut sum) = (0.0, Vec2::ZERO);
+    for (n, &a) in polygon.iter().enumerate() {
+        let b = polygon[(n + 1) % polygon.len()];
+        let w = a.cross(b);
+        area += w;
+        sum = sum + (a + b) * w;
+    }
+    if area == 0.0 {
+        return None;
+    }
+    let centroid = sum * (1.0 / (3.0 * area));
+    holds(world, surface, &region.loops[0], centroid).then_some(centroid)
+}
+
+/// Whether the region `region` of a blend lies inside the swept ball of a blend it meets in a mitre inside a common
+/// support ([`Traced::mitres`]): its point ([`probe`]) is nearer than its radius, less the linear resolution, to the
+/// centre of the cross section of that blend through it ([`pm_geometry::Blended::section_through`]), which lies inside
+/// the range of that piece. Such a region lies beyond the mitre and goes.
+///
+/// Decision: against the blends of such mitres only, not against every blend of the round. There the contact curves
+/// meet beyond the ends of both chains, the sheets are extensions whose wedges overlap, and what stays is bounded by
+/// the sheet that lies outside the ball of the other (the concave rounds at the foot of a boss meet so at its convex
+/// corner). Elsewhere the wedges add up instead, and the region of a sheet that stays holds points inside the ball of
+/// another near their cut: two rounds on a face too narrow for both, the rounds of r = 4 on the four top edges of a
+/// cube of 10, the round of a rim of a pocket where it meets a top edge at an oblique corner. There the side of the
+/// edge at the cut decides (see [`choose`]).
+///
+/// # Cost
+/// Per partner the cross section through the point and its centre and contact point.
+fn in_another_ball(world: &World, traced: &Traced, region: &Region) -> bool {
+    let me = &traced.pieces[region.piece];
+    let Some(uv) = probe(world, &me.blended.surface, region) else {
+        return false;
+    };
+    let x = me.blended.surface.eval(uv.x, uv.y);
+    traced.pieces.iter().enumerate().any(|(j, other)| {
+        let me = region.piece;
+        if j == me || !traced.mitres.contains(&[me.min(j), me.max(j)]) {
+            return false;
+        }
+        let (a, b) = other.range;
+        let Ok(u) = other.blended.section_through(x, (a + b) / 2.0) else {
+            return false;
+        };
+        if !is_interior(a, b, u) {
+            return false;
+        }
+        let centre = other.blended.centre_at(u);
+        let Ok(contact) = other.blended.contact_at(pm_geometry::SupportSide::Left, u) else {
+            return false;
+        };
+        x.dist(centre) < contact.dist(centre) - LINEAR_RESOLUTION
+    })
 }
 
 /// The normal of the face a piece becomes at the point p of its surface: the normal of the surface, against it for

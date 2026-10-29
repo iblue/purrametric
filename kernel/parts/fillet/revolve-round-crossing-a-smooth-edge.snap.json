@@ -75,7 +75,7 @@
         "CurveEvaluations": 766,
         "LeafCopies": 10,
         "Projections": 34,
-        "SurfaceEvaluations": 600
+        "SurfaceEvaluations": 601
       }
     },
     {
@@ -84,7 +84,7 @@
         "CurveEvaluations": 1024,
         "LeafCopies": 12,
         "Projections": 109,
-        "SurfaceEvaluations": 700
+        "SurfaceEvaluations": 701
       }
     },
     {
@@ -98,7 +98,7 @@
         "Projections": 2633,
         "QuadratureIntervals": 89,
         "RootSteps": 1421,
-        "SurfaceEvaluations": 16941
+        "SurfaceEvaluations": 16946
       }
     },
     {
@@ -112,7 +112,7 @@
         "Projections": 3675,
         "QuadratureIntervals": 756,
         "RootSteps": 376,
-        "SurfaceEvaluations": 438437
+        "SurfaceEvaluations": 438444
       }
     }
   ]
