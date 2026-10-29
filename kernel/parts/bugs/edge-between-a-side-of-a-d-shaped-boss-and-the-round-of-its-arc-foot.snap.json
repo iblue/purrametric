@@ -151,17 +151,17 @@
       "feature": "Fillet 5",
       "counters": {
         "Classifications": 11,
-        "CurveEvaluations": 5504,
-        "CurveSurfaceIntersections": 80,
+        "CurveEvaluations": 5408,
+        "CurveSurfaceIntersections": 78,
         "LeafCopies": 8,
         "MarchingSteps": 256,
         "NewtonSolves": 706,
         "NewtonSteps": 783,
-        "Projections": 1054,
+        "Projections": 962,
         "QuadratureIntervals": 275,
         "RootSteps": 400,
         "SubdivisionPairs": 100,
-        "SurfaceEvaluations": 10115,
+        "SurfaceEvaluations": 10025,
         "SurfaceIntersections": 10
       }
     },

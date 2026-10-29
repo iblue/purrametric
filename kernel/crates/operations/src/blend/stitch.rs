@@ -299,7 +299,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let events = rim_events(traced, &curve_edges, &mut points)?;
+    let events = rim_events(world, traced, &curve_edges, &mut points)?;
     let mut cuts: Vec<SewCut> = Vec::new();
     for (i, piece) in traced.pieces.iter().enumerate() {
         // The band of the piece (with its margin), as the architecture asks and as for the cuts between pieces:
@@ -1058,11 +1058,25 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
 
 /// C2, the events of the rims of the sheet on its pieces: every curve of the sheet against every piece of a blend
 /// whose box it meets, except the curves of the piece itself, of the pieces joined to it at a cross curve (they meet
-/// it there) and on its supports (a contact curve on a support of the piece meets the piece where it crosses the
-/// contact curve of the piece there: a corner from B6). Every point inside the curve and inside the piece becomes a
-/// point of the table on the edge of the curve. The points per (piece, curve), each question asked once: the hints of
-/// the cuts of the piece with the faces on whose surfaces the curves lie (stage 1) and with the pieces of the curves
-/// (stage 3).
+/// it there) and those that lie on its supports ([`SheetCurveKind::lies_on_any`]): a contact curve on a support of
+/// the piece meets the piece where it crosses the contact curve of the piece there, a corner from B6; an edge of a
+/// support, or its continuation beyond its vertex, meets it where it crosses that contact curve, a corner from B2 or
+/// the end of the continuation. Every point inside the curve and inside the piece becomes a point of the table on
+/// the edge of the curve. The points per (piece, curve), each question asked once: the hints of the cuts of the piece
+/// with the faces on whose surfaces the curves lie (stage 1) and with the pieces of the curves (stage 3).
+///
+/// Decision: a curve on a support is not asked, whatever its kind; which kinds lie on a support follows from the
+/// topology (the face of a contact curve, the faces of the lanes of the edge of a curve on an edge or of a
+/// continuation). Such a curve lies on a surface the piece touches tangentially along its contact curve, so it meets
+/// the piece only in a touch, a question of second order: a solver that decides it with a linear tolerance finds the
+/// touch, or not, at a distance that grows like √(tol·r) from the true place. The continuation of the edge between
+/// the arc cut and the larger sphere of a spindle beyond the triple point where the chain of the round of the other
+/// arc edge ends lies on the cylinder of the cut, a support: with r = 6 its event lay 6.5·10⁻⁴ from the corner at
+/// its end (tolerance 10⁻⁵), became a vertex of its own and split the continuation, and the larger sphere found no
+/// path between the anchors of its gap; with r = 5 there was none. The places where such a curve meets the piece are
+/// known already, the corners where it crosses the contact curve; for this reason no question is asked of the
+/// supports of a piece and their edges and vertices at all. Rejected: asking with the tolerance of the touch, which
+/// would decide a question answered by phase B a second time.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
@@ -1070,6 +1084,7 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
 /// # Cost
 /// One intersection of a curve and a surface per piece and curve whose boxes meet.
 fn rim_events(
+    world: &World,
     traced: &Traced,
     curve_edges: &[EdgeId],
     points: &mut Vec<SewPoint>,
@@ -1098,7 +1113,7 @@ fn rim_events(
             let joined = owners[k]
                 .iter()
                 .any(|&j| j == i || !crosses[j].is_disjoint(&crosses[i]));
-            let on_support = c.kind.surface_of().is_some_and(|f| piece.supports.contains(&f));
+            let on_support = c.kind.lies_on_any(world, &piece.supports);
             if joined || on_support || !c.curve.bounding_box(c.t0, c.t1).expanded(c.tol).intersects(&own) {
                 continue;
             }

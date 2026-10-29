@@ -11,7 +11,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, CurveEval, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{Box2, Vec2, Vec3, same_parameter};
-use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId};
+use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
 
@@ -162,6 +162,24 @@ impl SheetCurveKind {
             | SheetCurveKind::Section => None,
         }
     }
+
+    /// Whether the curve lies on the surface of one of `faces`, by the topology alone: a curve on the surface of such
+    /// a face ([`SheetCurveKind::surface_of`]), or on an edge of such a face (`OnEdge`) or on the continuation of one
+    /// beyond its vertex (`Extension`), which lies on the surfaces of the faces of that edge.
+    ///
+    /// # Preconditions
+    /// The edge of a curve on an edge or of a continuation is an edge of `world`: it keeps its ID when it is split.
+    ///
+    /// # Cost
+    /// O(lanes of that edge · faces).
+    pub(super) fn lies_on_any(&self, world: &World, faces: &[FaceId]) -> bool {
+        match self {
+            SheetCurveKind::OnEdge(e) | SheetCurveKind::Extension(e) => {
+                world.edge(*e).lanes().any(|l| faces.contains(&l.face().id()))
+            }
+            _ => self.surface_of().is_some_and(|f| faces.contains(&f)),
+        }
+    }
 }
 
 /// Where a corner of the sheet lies on the body.
@@ -306,7 +324,52 @@ pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCu
 
 #[cfg(test)]
 mod tests {
-    use super::mitre_limit;
+    use pm_geometry::{Line2, PCurve};
+    use pm_numerics::{Vec2, Vec3};
+    use pm_topology::{FaceId, World};
+
+    use super::{SheetCurveKind, mitre_limit};
+    use crate::boolean_tests::block;
+
+    #[test]
+    fn a_curve_on_an_edge_or_its_continuation_lies_on_the_faces_of_that_edge() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = world.body(body).edges().next().expect("a block has edges");
+        let e = edge.id();
+        let on: Vec<FaceId> = edge.lanes().map(|l| l.face().id()).collect();
+        let off: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .map(|f| f.id())
+            .filter(|f| !on.contains(f))
+            .collect();
+        assert_eq!((on.len(), off.len()), (2, 4));
+        for kind in [SheetCurveKind::OnEdge(e), SheetCurveKind::Extension(e)] {
+            assert!(kind.lies_on_any(&world, &on[..1]), "{kind:?} on one face of its edge");
+            assert!(
+                kind.lies_on_any(&world, &on[1..]),
+                "{kind:?} on the other face of its edge"
+            );
+            assert!(!kind.lies_on_any(&world, &off), "{kind:?} on no face beside its edge");
+        }
+        // A curve on the surface of a face, the general case, by that face alone.
+        let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        for kind in [
+            SheetCurveKind::Contact(on[0], pcurve.clone()),
+            SheetCurveKind::Off(on[0], pcurve.clone()),
+            SheetCurveKind::EndOn(on[0], pcurve),
+        ] {
+            assert!(kind.lies_on_any(&world, &on[..1]), "{kind:?} on its face");
+            assert!(
+                !kind.lies_on_any(&world, &on[1..]),
+                "{kind:?} on the other face of the edge"
+            );
+        }
+        for kind in [SheetCurveKind::Cross, SheetCurveKind::Free, SheetCurveKind::Section] {
+            assert!(!kind.lies_on_any(&world, &on), "{kind:?} on no face of the body");
+        }
+    }
 
     #[test]
     fn a_mitre_reaches_halfway_to_the_next_meeting_beyond_the_first() {
