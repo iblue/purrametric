@@ -862,8 +862,8 @@ impl BlendSurface {
     /// known from the start, so that no march goes further than to the nearest break.
     ///
     /// # Preconditions
-    /// `marched` is a march through breaks within [lo, hi] from the solution at lo or hi; for a closed fit through
-    /// all breaks of [lo, hi], from lo.
+    /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
+    /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
     fn fit_over(
         &self,
         lo: f64,
@@ -980,7 +980,8 @@ impl BlendSurface {
     /// Chunk k ≥ 1 in a direction, joined to `previous` at its inner end; empty where the range ended before it.
     /// The chunk ends early where the edge ends (with its limit), where the cross sections end
     /// ([`DomainLimit::NoSection`]) or leave the model space ([`DomainLimit::ModelExtent`], see
-    /// [`Self::section_end`]), on a periodic edge where the blend has gone once around from the other end of [t0, t1]
+    /// [`Self::section_end`]), before an end at which its fit fails ([`DomainLimit::Singular`], see
+    /// [`Self::shortened`]), on a periodic edge where the blend has gone once around from the other end of [t0, t1]
     /// ([`DomainLimit::Loop`]), and the last chunk ends with [`DomainLimit::ModelExtent`].
     ///
     /// Addition: the end after a period. The ball on a periodic edge comes back to its cross section at the start
@@ -1038,15 +1039,73 @@ impl BlendSurface {
             }
         }
         let (a, b) = range(outer);
-        let (spline, error) = self.fit_over(a, b, &marched, Some(join), false).ok()?;
-        Some(SectionFit {
-            index: k,
-            lo: a,
-            hi: b,
-            spline,
-            error,
-            limit,
-        })
+        match self.fit_over(a, b, &marched, Some(join), false) {
+            Ok((spline, error)) => Some(SectionFit {
+                index: k,
+                lo: a,
+                hi: b,
+                spline,
+                error,
+                limit,
+            }),
+            Err(_) => self.shortened(ahead, k, inner, outer, &marched, join),
+        }
+    }
+
+    /// Chunk k ≥ 1 in a direction whose fit over [inner, outer] failed: the fit up to an end moved back towards
+    /// `inner`, first by 2⁻ᴷ of the chunk with K [`BLEND_MARCH_HALVINGS`], then by twice as much each time up to half
+    /// of it, the first end at which the fit succeeds with [`DomainLimit::Singular`]; empty if none does. `marched`
+    /// holds the solutions through the breaks from `inner` outwards, `join` the join to the chunk before.
+    ///
+    /// Addition: the end where the fit fails. A fit can fail even where there are cross sections: where the ball runs
+    /// into a fold of the path of its centre (it reaches the end of its cross sections with an infinite speed, like
+    /// √(u* − u)) or off to infinity (like 1 / (u* − u)²), its derivatives grow without bound towards the end and
+    /// refinement does not reach [`crate::FIT_ACCURACY`] within [`crate::FIT_MAX_SPANS`] or the parameter resolution.
+    /// The chunk then ends a little before, where the fit converges, and the range with it, as a branch of an
+    /// intersection curve ends where tracing cannot go on. Before, the whole chunk was dropped and the range ended at
+    /// the chunk before with [`DomainLimit::NoSection`] although there were cross sections up to the end.
+    ///
+    /// The chunks stay a chain of the cache ([`ChainCache`]): `inner`, `outer` and `marched` follow from the definition
+    /// and the chunk before ([`Self::chunk_range`], the end of the edge and of the cross sections), the ends tried from
+    /// them and [`BLEND_MARCH_HALVINGS`] alone, and each fit is deterministic; so the shortened chunk is the same
+    /// whoever asked, and however far.
+    ///
+    /// # Cost
+    /// At most [`BLEND_MARCH_HALVINGS`] fits more, only where a fit fails.
+    fn shortened(
+        &self,
+        ahead: bool,
+        k: usize,
+        inner: f64,
+        outer: f64,
+        marched: &[Solution],
+        join: (Join<SectionPoint>, bool),
+    ) -> Option<SectionFit> {
+        for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
+            let end = outer + (inner - outer) / f64::from(1u32 << depth);
+            let before = |u: f64| if ahead { u < end } else { u > end };
+            let mut known: Vec<Solution> = marched.iter().copied().take_while(|s| before(s.u)).collect();
+            let last = known[known.len() - 1];
+            let Ok(at_end) = self.march(&last, end, 0) else {
+                continue;
+            };
+            if self.section_end(&at_end).is_some() {
+                continue;
+            }
+            known.push(at_end);
+            let (lo, hi) = if ahead { (inner, end) } else { (end, inner) };
+            if let Ok((spline, error)) = self.fit_over(lo, hi, &known, Some(join), false) {
+                return Some(SectionFit {
+                    index: k,
+                    lo,
+                    hi,
+                    spline,
+                    error,
+                    limit: Some(DomainLimit::Singular),
+                });
+            }
+        }
+        None
     }
 
     /// The chunk over [t0, t1], built by the constructor.
@@ -2610,6 +2669,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The round of radius 1 inside a cylinder of radius 5 about z, above the plane z = 0, along the line y = 5 in
+    /// that plane, which touches the cylinder at the origin, over [0, 1]: the centre runs on the circle of radius 4 at
+    /// height 1, at x = u in the plane of the cross section, and folds at u = ±4, where that plane leaves the circle.
+    fn folding() -> BlendSurface {
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X));
+        BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(floor.clone(), NormalSide::Positive),
+            circular(Law::Constant(1.0)),
+            edge.clone(),
+            0.0,
+            1.0,
+            BlendStart::Edge(seeds(&mantle, &floor, &edge, 0.0)),
+        )
+        .expect("a cross section everywhere")
+    }
+
+    #[test]
+    fn a_chunk_whose_fit_fails_at_a_fold_ends_before_it() {
+        // Ahead the cross sections reach the fold at u = 4 in chunk 4, over [2.75, 4.75]; the centre y = √(16 − u²)
+        // has unbounded derivatives there, and the fit up to the fold fails. The chunk ends at the first end moved
+        // back from the fold by 2⁻ᵈ of the chunk at which the fit converges, with the end Singular.
+        let b = folding();
+        let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
+        assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Singular));
+        let (inner, _) = b.chunk_range(true, 4);
+        let fold = 4.0;
+        let ends: Vec<f64> = (1..=BLEND_MARCH_HALVINGS)
+            .map(|depth| fold + (inner - fold) / f64::from(1u32 << depth))
+            .collect();
+        let end = d.range.max.x;
+        assert!(ends.contains(&end), "an end of the halvings, got {end}");
+        assert!(
+            b.section_at(fold - (fold - end) / 2.0).is_ok(),
+            "cross sections reach beyond the end"
+        );
+        // Within the shortened chunk the fit is the exact surface; asked first from far away, the same bits.
+        for u in [inner, (inner + end) / 2.0, end] {
+            let exact = b.exact(u, 0.4).expect("a cross section");
+            assert!(b.eval(u, 0.4).dist(exact) <= FIT_MATCH, "at {u}");
+        }
+        let again = folding();
+        assert_eq!(again.eval(end, 0.4), b.eval(end, 0.4));
+        assert_eq!(again.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0))), d);
     }
 
     #[test]

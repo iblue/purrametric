@@ -35,7 +35,8 @@ pub enum DomainLimit {
     /// The extension of a NURBS beyond its range of knots is no longer surely regular there: it would fold.
     Folds,
     /// A branch of an intersection curve runs into a point where the surfaces touch or cross, or come so close to it
-    /// that tracing cannot go on.
+    /// that tracing cannot go on; or the fit of a blend surface does not converge towards a point beyond which its
+    /// ball runs into a fold of the path of its centre or off to infinity, and the range ends a little before.
     Singular,
     /// A branch of an intersection curve, or the centre of the cross sections of a blend surface, leaves the model
     /// space, in which every body lies; beyond it the branch is not traced and the blend not fitted, so that tracing
