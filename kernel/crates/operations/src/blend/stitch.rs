@@ -723,7 +723,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // C6: the pieces split at their cuts, the regions chosen.
     for cut in cuts.iter_mut() {
         if cut.edge.is_none() {
-            cut.edge = Some(cut_edge(world, cut, &points));
+            cut.edge = Some(cut_edge(world, cut, &points)?);
         }
     }
     let mut all_regions: Vec<Region> = Vec::new();
@@ -1579,9 +1579,16 @@ fn strips(
 /// where the surfaces touch; where both sheets of a mitre touch their common support at the meeting of their contact
 /// curves, they touch each other, and their cut ends there with an error larger than at its middles.
 ///
+/// Deviation: the architecture names [`BlendError::ToleranceExceeded`] for the groups of points (C3) only. An edge
+/// whose curve leaves its surfaces by more than the largest local tolerance fails the sewing the same way: the world
+/// takes such an edge as a bug, and the operation fails instead of aborting.
+///
+/// # Errors
+/// [`BlendError::ToleranceExceeded`] if the tolerance of the edge would exceed the largest local tolerance.
+///
 /// # Cost
 /// Per surface one evaluation of the curve and of its curve on the surface per sample of the check.
-fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> EdgeId {
+fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<EdgeId, BlendError> {
     let (start, end) = match cut.ends {
         Some([a, b]) => (points[a].vertex, points[b].vertex),
         None => (None, None),
@@ -1594,7 +1601,13 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> EdgeId {
         .fold(cut.deviation, |tol, (surface, pcurve)| {
             tol.max(cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1))
         });
-    world.add_edge(cut.curve.clone(), cut.t0, cut.t1, start, end, Some(tol), None)
+    if tol > MAX_LOCAL_TOL {
+        return Err(BlendError::ToleranceExceeded(
+            cut.curve.eval((cut.t0 + cut.t1) / 2.0),
+            tol,
+        ));
+    }
+    Ok(world.add_edge(cut.curve.clone(), cut.t0, cut.t1, start, end, Some(tol), None))
 }
 
 /// C5 for the crossing face `c`: every gap in its loops (a maximal run of lanes whose edges have their other lane in
@@ -1735,7 +1748,7 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
             let edge = match cuts[k].edge {
                 Some(e) => e,
                 None => {
-                    let e = cut_edge(world, &cuts[k], points);
+                    let e = cut_edge(world, &cuts[k], points)?;
                     cuts[k].edge = Some(e);
                     e
                 }

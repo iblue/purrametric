@@ -289,7 +289,7 @@ pub enum BlendError {
     Overflow(EdgeId, EdgeId),
     /// A surface or curve would have to grow beyond the end of its range: what, and why the range ends there.
     CannotExtend(ExtendTarget, DomainLimit),
-    /// A group of points of the sewing would need this tolerance, above the largest local tolerance.
+    /// A group of points or an edge of the sewing would need this tolerance, above the largest local tolerance.
     ToleranceExceeded(Vec3, f64),
     /// Two vertices of the body fall into one group of the sewing: the body has a detail below the minimum size.
     BelowMinimumSize(VertexId, VertexId),

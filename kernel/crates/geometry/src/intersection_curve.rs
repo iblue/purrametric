@@ -1018,10 +1018,10 @@ pub struct TouchZone {
     /// passing it.
     pub length: f64,
     /// The point at which the guide ends, if the creator fixed it: the last node, with the tangent and the curvature
-    /// of the node before it. The guide ends there also where tracing passes it instead of running into it (a step
-    /// comes within the length of the zone of it, the point ahead of its first node and no longer ahead of its
-    /// second); the nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] then give way to it, so that
-    /// the guide runs into it along its tangent. Empty: the guide ends where tracing ran into the singular point.
+    /// of the node before it; the nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] give way to it, so
+    /// that the guide runs into it along its tangent. The guide ends there also where tracing passes it instead of
+    /// running into it: a step comes within the length of the zone of it, the point ahead of its first node and no
+    /// longer ahead of its second. Empty: the guide ends where tracing ran into the singular point.
     pub end: Option<GuidePoint>,
 }
 
@@ -1082,12 +1082,22 @@ struct Piece<'b> {
 
 impl TracedBranch {
     /// Ends the nodes of the last chunk in `direction` (`sign`) at `end`, the point fixed for its zone of touch: the
-    /// nodes it does not lie ahead of give way, except the first of the chunk, which it shares with the chunk before;
-    /// the end gets the tangent and the curvature of the node before it, its (u, v) unrolled next to that node.
+    /// nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] of their tangent give way, except the first
+    /// of the chunk, which it shares with the chunk before, so that the last piece runs into the end along the tangent
+    /// of its node; the end gets the tangent and the curvature of the node before it, its (u, v) unrolled next to that
+    /// node.
+    ///
+    /// Decision: within the angle of a step, not only ahead. A guide that follows an arm of the hyperbola around a
+    /// crossing (see [`TouchZone::end`]) turns before it stops, as it passes the end or as its steps fall below
+    /// [`MARCH_MIN_STEP`] near the vertex of the arm; its last nodes then point across the end. The quintic from such
+    /// a node into the end, with the tangent of the node at both, left both surfaces: by 8·10⁻³ mm on the cut of two
+    /// blends at the corner of the round of three edges at r = 13, more than an edge may deviate
+    /// ([`pm_numerics::MAX_LOCAL_TOL`]). Rejected: only where tracing passes the end, which left the guide that stops
+    /// near the vertex as it was.
     fn end_at(&self, nodes: &mut Vec<GuideNode>, end: GuidePoint, sign: f64) {
         while nodes.len() > 1 {
             let last = nodes[nodes.len() - 1];
-            if (end.position - last.position).dot(last.tangent) * sign > 0.0 {
+            if (last.tangent * sign).angle(end.position - last.position) < MARCH_MAX_ANGLE {
                 break;
             }
             nodes.pop();
@@ -1106,22 +1116,6 @@ impl TracedBranch {
             uv_b: at.uv_b,
             ..last
         });
-    }
-
-    /// Ends the nodes of the last chunk in `direction` (`sign`) at `end`, the point fixed for its zone of touch, which
-    /// tracing passed instead of running into it (see [`TouchZone::end`]): first the nodes from which it does not lie
-    /// ahead within [`MARCH_MAX_ANGLE`] of their tangent give way, except the first of the chunk, so that the last
-    /// piece runs into the end along the tangent of its node instead of across the turn; then as
-    /// [`TracedBranch::end_at`].
-    fn end_passed(&self, nodes: &mut Vec<GuideNode>, end: GuidePoint, sign: f64) {
-        while nodes.len() > 1 {
-            let last = nodes[nodes.len() - 1];
-            if (last.tangent * sign).angle(end.position - last.position) < MARCH_MAX_ANGLE {
-                break;
-            }
-            nodes.pop();
-        }
-        self.end_at(nodes, end, sign);
     }
 
     /// True if the step of tracing in `direction` (`sign`) from `node` to `next` passed the end fixed for its zone of
@@ -1183,7 +1177,7 @@ impl TracedBranch {
                     .and_then(|z| z.end)
                     .expect("a guide passes only an end that is fixed");
                 nodes.push(next);
-                self.end_passed(&mut nodes, end, sign);
+                self.end_at(&mut nodes, end, sign);
                 limit = Some(DomainLimit::Singular);
                 break;
             }
