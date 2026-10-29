@@ -625,8 +625,10 @@ fn sphere_corner(
         let e = world.edge(edges[i].1);
         if k == 0 { e.t0() } else { e.t1() }
     };
-    // Per face at the vertex: its support, the place of the vertex on it to start the foot from, and the range of its
-    // surface.
+    // Per face at the vertex: its support, the place of the vertex on it to start the foot from, and the bounds its
+    // surface puts on the feet near that place: the centre lies at the radius from the vertex, whose foot on the face
+    // lies near the vertex, and an end of the surface beyond the window of the search binds no such foot, while the
+    // whole domain of a face of an earlier blend costs the fits of all its chunks up to the extent of the model.
     let mut faces: BTreeMap<FaceId, (BlendSupport, Vec2, Box2)> = BTreeMap::new();
     for &(i, k) in here {
         for side in 0..2 {
@@ -634,7 +636,9 @@ fn sphere_corner(
                 let face = world.face(blends[i].faces[side]);
                 let near = world.lane(blends[i].lanes[side]).pcurve().eval(end_of((i, k)));
                 let support = BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), convex));
-                (support, near, face.surface().domain(Box2::unbounded()).range)
+                let surface = face.surface();
+                let bounds = surface.domain_around(surface.search_window(near)).bounds();
+                (support, near, bounds)
             });
         }
     }
