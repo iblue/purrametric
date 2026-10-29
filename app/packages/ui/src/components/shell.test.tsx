@@ -1044,7 +1044,7 @@ function partTest(test: string, verdict: PartTestResult['verdict']): PartTestRes
 function withTests(reports: { tests: PartTestResult[] }[]) {
   const { debug } = scriptedDebugger();
   const asked: string[] = [];
-  const next = () => Promise.resolve(reports.shift() ?? { tests: [] });
+  const next = () => Promise.resolve({ tests: reports.shift()?.tests ?? [], intersections: [] });
   const made: { tests: PartTests | null } = { tests: null };
   const rendered = renderShell({
     debugger: debug,

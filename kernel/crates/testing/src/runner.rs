@@ -26,7 +26,10 @@ use pm_protocol::testing::{
 };
 use pm_topology::{BodyKind, BodyRef, FaceId};
 use pm_trace::Counter;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
+use crate::intersection::IntersectionTest;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
@@ -49,7 +52,7 @@ pub const AREA_TOLERANCE: f64 = 1e-6;
 pub const COUNTER_TOLERANCE: f64 = 0.1;
 
 /// Nanoseconds per millisecond, for the times of the report. A unit conversion.
-const NANOS_PER_MILLI: f64 = 1e6;
+pub(crate) const NANOS_PER_MILLI: f64 = 1e6;
 
 /// The name of the directory of reproduction files of the tests in the temporary directory of the system.
 const BUG_DIRECTORY: &str = "purrametric-test-bugs";
@@ -126,14 +129,21 @@ impl TestRunner {
         &self.parts
     }
 
-    /// Runs every test that matches `filters` (see [`PartTest::matches`]), in the order of their names.
-    pub fn run_all(&self, tests: &[PartTest], filters: &[String]) -> PartTestReport {
+    /// Runs every part test and every test of an intersection that matches `filters` (see [`PartTest::matches`]),
+    /// each kind in the order of their names.
+    pub fn run_all(
+        &self,
+        tests: &[PartTest],
+        intersections: &[IntersectionTest],
+        filters: &[String],
+    ) -> PartTestReport {
         PartTestReport {
             tests: tests
                 .iter()
                 .filter(|t| t.matches(filters))
                 .map(|t| self.run(t))
                 .collect(),
+            intersections: self.run_intersections(intersections, filters),
         }
     }
 
@@ -196,7 +206,7 @@ impl TestRunner {
                 time: r.duration() as f64 / NANOS_PER_MILLI,
             })
             .collect();
-        let approved = match self.approved(test) {
+        let approved = match approved(&test.snapshot_path(&self.parts)) {
             Ok(approved) => approved,
             Err(reason) => {
                 failures.push(failure(reason));
@@ -205,17 +215,10 @@ impl TestRunner {
         };
         let (changes, counter_failures) = compare(&snapshot, approved.as_ref());
         failures.extend(counter_failures);
-        let verdict = if !failures.is_empty() {
-            Verdict::Failed
-        } else if !changes.is_empty() {
-            Verdict::Changed
-        } else {
-            Verdict::Unchanged
-        };
         PartTestResult {
             test: test.name.clone(),
             description: test.description.clone(),
-            verdict,
+            verdict: verdict(&failures, &changes),
             failures,
             changes,
             times,
@@ -275,46 +278,48 @@ impl TestRunner {
         Ok(self.run(&test))
     }
 
-    /// Writes the snapshot of every result that changed and passed every check, and with `named` (the tests were
-    /// named one by one) also of every result that failed only by counters above their tolerance: more work that its
-    /// author approves as intended. Otherwise a failed result is never approved: if a hard expectation is wrong, the
-    /// test is changed, not the snapshot. Returns the number written.
+    /// Writes the snapshot of every result of the report, of both kinds, that changed and passed every check, and with
+    /// `named` (the tests were named one by one) also of every result that failed only by counters above their
+    /// tolerance or their budgets: more work that its author approves as intended. Otherwise a failed result is never
+    /// approved: if a hard expectation is wrong, the test is changed, not the snapshot. Returns the number written.
     ///
     /// # Errors
     /// The error of the file system for the first snapshot that cannot be written.
-    pub fn approve(&self, results: &[PartTestResult], named: bool) -> std::io::Result<usize> {
+    pub fn approve(&self, report: &PartTestReport, named: bool) -> std::io::Result<usize> {
         let mut written = 0;
-        for result in results {
-            let approvable = match result.verdict {
-                Verdict::Changed => true,
-                Verdict::Failed => named && result.failures.iter().all(|f| f.counter),
-                Verdict::Unchanged => false,
-            };
-            if let (true, Some(snapshot)) = (approvable, &result.snapshot) {
-                let path = self
-                    .parts
-                    .join(format!("{}{}", result.test, crate::test::SNAPSHOT_EXTENSION));
-                let text = serde_json::to_string_pretty(snapshot).expect("a snapshot serializes");
-                fs::write(path, format!("{text}\n"))?;
-                written += 1;
-            }
+        for r in &report.tests {
+            written += self.keep(&r.test, r.verdict, &r.failures, r.snapshot.as_ref(), named)?;
+        }
+        for r in &report.intersections {
+            written += self.keep(&r.test, r.verdict, &r.failures, r.snapshot.as_ref(), named)?;
         }
         Ok(written)
     }
 
-    /// The approved snapshot of the test, none if it has none yet.
+    /// Writes the snapshot of the test `test` if [`TestRunner::approve`] approves it; returns 1 if written, 0 if not.
     ///
     /// # Errors
-    /// A text for the developer if the file exists but cannot be read.
-    fn approved(&self, test: &PartTest) -> Result<Option<Snapshot>, String> {
-        let path = test.snapshot_path(&self.parts);
-        match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map(Some)
-                .map_err(|e| format!("cannot read the snapshot {}: {e}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("cannot read the snapshot {}: {error}", path.display())),
-        }
+    /// The error of the file system.
+    fn keep(
+        &self,
+        test: &str,
+        verdict: Verdict,
+        failures: &[TestFailure],
+        snapshot: Option<&impl Serialize>,
+        named: bool,
+    ) -> std::io::Result<usize> {
+        let approvable = match verdict {
+            Verdict::Changed => true,
+            Verdict::Failed => named && failures.iter().all(|f| f.counter),
+            Verdict::Unchanged => false,
+        };
+        let (true, Some(snapshot)) = (approvable, snapshot) else {
+            return Ok(0);
+        };
+        let path = self.parts.join(format!("{test}{}", crate::test::SNAPSHOT_EXTENSION));
+        let text = serde_json::to_string_pretty(snapshot).expect("a snapshot serializes");
+        fs::write(path, format!("{text}\n"))?;
+        Ok(1)
     }
 
     /// Regenerates the part of `test` once per radius of `radii` with the radius of every set of its fillet `fillet`
@@ -445,8 +450,33 @@ fn side_by_side_on_one_surface(body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
     pairs
 }
 
+/// The approved snapshot at `path`, none if the test has none yet.
+///
+/// # Errors
+/// A text for the developer if the file exists but cannot be read.
+pub(crate) fn approved<S: DeserializeOwned>(path: &Path) -> Result<Option<S>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|e| format!("cannot read the snapshot {}: {e}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read the snapshot {}: {error}", path.display())),
+    }
+}
+
+/// The verdict of a result with these failures and changes against its snapshot.
+pub(crate) fn verdict(failures: &[TestFailure], changes: &[String]) -> Verdict {
+    if !failures.is_empty() {
+        Verdict::Failed
+    } else if !changes.is_empty() {
+        Verdict::Changed
+    } else {
+        Verdict::Unchanged
+    }
+}
+
 /// A failure without a place.
-fn failure(reason: String) -> TestFailure {
+pub(crate) fn failure(reason: String) -> TestFailure {
     TestFailure {
         reason,
         position: None,
@@ -567,7 +597,7 @@ pub(crate) fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
 }
 
 /// The counters of a feature above 0.
-fn counters(record: &TraceRecord) -> FeatureCounters {
+pub(crate) fn counters(record: &TraceRecord) -> FeatureCounters {
     let counters = Counter::ALL
         .iter()
         .map(|&c| (c.name().to_string(), record.counters.get(c)))
@@ -725,11 +755,18 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
             format!("{:?}", b.face_names),
         );
     }
-    let mut failures = Vec::new();
+    let (counter_changes, failures) = compare_counters(&new.counters, &old.counters);
+    changes.extend(counter_changes);
+    (changes, failures)
+}
+
+/// The counters that changed between the new counters of a test and the approved ones, per feature, and those that
+/// grew by more than [`COUNTER_TOLERANCE`] as failures; a counter that was 0 before only changes.
+pub(crate) fn compare_counters(new: &[FeatureCounters], old: &[FeatureCounters]) -> (Vec<String>, Vec<TestFailure>) {
+    let (mut changes, mut failures) = (Vec::new(), Vec::new());
     let empty = BTreeMap::new();
-    for f in &new.counters {
+    for f in new {
         let before = old
-            .counters
             .iter()
             .find(|o| o.feature == f.feature)
             .map_or(&empty, |o| &o.counters);
@@ -779,6 +816,14 @@ mod tests {
             min: [0.0; 3],
             max: [40.0, 20.0, 10.0],
             face_names: vec!["F1".to_string(), "F2".to_string()],
+        }
+    }
+
+    /// The report of the part tests `tests` alone.
+    fn report(tests: Vec<PartTestResult>) -> PartTestReport {
+        PartTestReport {
+            tests,
+            intersections: Vec::new(),
         }
     }
 
@@ -868,18 +913,18 @@ mod tests {
         };
         let more_work = result(vec![counter.clone()]);
         assert_eq!(
-            runner.approve(std::slice::from_ref(&more_work), false).expect("writes"),
+            runner.approve(&report(vec![more_work.clone()]), false).expect("writes"),
             0,
             "not named"
         );
         let broken = result(vec![counter, failure("the body is not valid".to_string())]);
         assert_eq!(
-            runner.approve(&[broken], true).expect("writes"),
+            runner.approve(&report(vec![broken]), true).expect("writes"),
             0,
             "another check fails"
         );
         assert!(!parts.join(format!("t{}", crate::test::SNAPSHOT_EXTENSION)).exists());
-        assert_eq!(runner.approve(&[more_work], true).expect("writes"), 1);
+        assert_eq!(runner.approve(&report(vec![more_work]), true).expect("writes"), 1);
         assert!(parts.join(format!("t{}", crate::test::SNAPSHOT_EXTENSION)).is_file());
         fs::remove_dir_all(&parts).expect("removed");
     }
@@ -908,7 +953,7 @@ mod tests {
         assert!(runner.create("copy", "", &content).is_err(), "no directory");
         assert!(runner.create("extrude/broken", "", "{}").is_err(), "refused");
         assert!(!parts.join("extrude/broken.part.json").exists());
-        assert_eq!(runner.approve(&[result], false).expect("writes"), 1);
+        assert_eq!(runner.approve(&report(vec![result]), false).expect("writes"), 1);
         assert_eq!(runner.run(test).verdict, Verdict::Unchanged);
         fs::remove_dir_all(&parts).expect("removes");
     }

@@ -137,6 +137,8 @@ cargo run -p pm-testing -- approve          # schreibt die Snapshots der geände
 cargo run -p pm-testing -- approve <name>…  # auch die genannten, die nur an Zählern über der Toleranz scheitern
 ```
 
+Neben den Teilen laufen die Tests des Schnitts zweier Faces (SSI-Tests) unter `kernel/parts/ssi/`: Jede `<name>.ssi.toml` beschreibt zwei Sheets aus je einer Face (Fläche, Polygon in (u, v), Facing) und optional Punkte `through`; der Runner schneidet die Faces einzeln und hält Ergebnis, Hash und Zähler in `<name>.snap.json` fest. Das Format steht im Modulkommentar von `crates/testing/src/intersection.rs`. `run`, `approve` und die Filter gelten für beide Arten.
+
 Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Ein Teil aus einem von Hand geschriebenen FeatureScript-Programm (in der Form der Library) liefert `cargo run -p pm-testing -- translate < programm.fs > teil.part.json`. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.

@@ -14,7 +14,8 @@
 //!                                                                 build parts of the library and write the results
 //! ```
 //!
-//! A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
+//! The tests are the part tests and the tests of intersections below the directory of the parts; every command but
+//! `new` takes both. A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
 //! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
 //! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
 //! author approves as intended. `translate` builds the part of a program as the library does, to start a test with
@@ -37,7 +38,7 @@ use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, Verdict};
 use pm_testing::{
-    BugFiles, FeatureScriptTranslator, Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner,
+    BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner,
     repository_library, repository_parts,
 };
 
@@ -113,31 +114,42 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
-/// The text of a report, one line per test and its failures and changes below it.
+/// The text of a report, one line per test and its failures and changes below it, the part tests first.
 fn text(report: &PartTestReport) -> String {
     let mut out = String::new();
-    for t in &report.tests {
-        let verdict = match t.verdict {
-            Verdict::Unchanged => "unchanged",
-            Verdict::Changed => "changed  ",
-            Verdict::Failed => "FAILED   ",
+    let lines = report
+        .tests
+        .iter()
+        .map(|t| (&t.test, t.verdict, &t.times, &t.failures, &t.changes))
+        .chain(
+            report
+                .intersections
+                .iter()
+                .map(|t| (&t.test, t.verdict, &t.times, &t.failures, &t.changes)),
+        );
+    let mut counts = [0usize; 3];
+    for (test, verdict, times, failures, changes) in lines {
+        let (label, slot) = match verdict {
+            Verdict::Unchanged => ("unchanged", 0),
+            Verdict::Changed => ("changed  ", 1),
+            Verdict::Failed => ("FAILED   ", 2),
         };
-        let time: f64 = t.times.iter().map(|f| f.time).sum();
-        out.push_str(&format!("{verdict} {} ({time:.1} ms)\n", t.test));
-        for f in &t.failures {
+        counts[slot] += 1;
+        let time: f64 = times.iter().map(|f| f.time).sum();
+        out.push_str(&format!("{label} {test} ({time:.1} ms)\n"));
+        for f in failures {
             out.push_str(&format!("    failed: {}\n", f.reason));
         }
-        for c in &t.changes {
+        for c in changes {
             out.push_str(&format!("    changed: {c}\n"));
         }
     }
-    let count = |v: Verdict| report.tests.iter().filter(|t| t.verdict == v).count();
     out.push_str(&format!(
         "{} tests: {} unchanged, {} changed, {} failed\n",
-        report.tests.len(),
-        count(Verdict::Unchanged),
-        count(Verdict::Changed),
-        count(Verdict::Failed)
+        counts.iter().sum::<usize>(),
+        counts[0],
+        counts[1],
+        counts[2]
     ));
     out
 }
@@ -273,7 +285,11 @@ fn main() -> ExitCode {
         }
         return match TestRunner::new(options.parts.clone()).create(name, &options.description, &content) {
             Ok(result) => {
-                print!("{}", text(&PartTestReport { tests: vec![result] }));
+                let report = PartTestReport {
+                    tests: vec![result],
+                    intersections: Vec::new(),
+                };
+                print!("{}", text(&report));
                 ExitCode::SUCCESS
             }
             Err(reason) => {
@@ -282,9 +298,12 @@ fn main() -> ExitCode {
             }
         };
     }
-    let tests = match PartTest::discover(&options.parts) {
-        Ok(tests) => tests,
-        Err(error) => {
+    let (tests, intersections) = match (
+        PartTest::discover(&options.parts),
+        IntersectionTest::discover(&options.parts),
+    ) {
+        (Ok(tests), Ok(intersections)) => (tests, intersections),
+        (Err(error), _) | (_, Err(error)) => {
             eprintln!("cannot read the tests in {}: {error:?}", options.parts.display());
             return ExitCode::from(NOT_RUN);
         }
@@ -293,17 +312,20 @@ fn main() -> ExitCode {
         for t in tests.iter().filter(|t| t.matches(&options.filters)) {
             println!("{}", t.name);
         }
+        for t in intersections.iter().filter(|t| t.matches(&options.filters)) {
+            println!("{}", t.name);
+        }
         return ExitCode::SUCCESS;
     }
     let runner = TestRunner::new(options.parts.clone());
-    let report = runner.run_all(&tests, &options.filters);
+    let report = runner.run_all(&tests, &intersections, &options.filters);
     if options.json {
         println!("{}", serde_json::to_string(&report).expect("a report serializes"));
     } else {
         print!("{}", text(&report));
     }
     if let Command::Approve = options.command {
-        match runner.approve(&report.tests, !options.filters.is_empty()) {
+        match runner.approve(&report, !options.filters.is_empty()) {
             Ok(n) => eprintln!("{n} snapshots written"),
             Err(error) => {
                 eprintln!("cannot write a snapshot: {error}");
@@ -311,7 +333,11 @@ fn main() -> ExitCode {
             }
         }
     }
-    if report.tests.iter().any(|t| t.verdict == Verdict::Failed) {
+    let failed = report.tests.iter().map(|t| t.verdict);
+    if failed
+        .chain(report.intersections.iter().map(|t| t.verdict))
+        .any(|v| v == Verdict::Failed)
+    {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS

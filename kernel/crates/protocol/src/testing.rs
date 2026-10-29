@@ -1,7 +1,9 @@
 //! The results of the part tests: the snapshot a test keeps in the repository and the report of a run, which the
-//! debug tools of the UI show.
+//! debug tools of the UI show. The suite has two kinds of tests: a part test builds a part, a test of an intersection
+//! intersects two faces of sheets in isolation ([`IntersectionTestResult`]).
 //!
-//! The snapshot file of a test is the JSON of its [`Snapshot`], so the debug tools and the files share one definition.
+//! The snapshot file of a test is the JSON of its [`Snapshot`] or [`IntersectionSnapshot`], so the debug tools and the
+//! files share one definition.
 //!
 //! Deviations from the rules of the format, for developers only and never part of what a user sees:
 //! - Objects are named by the text of their names as the logs of the kernel write it (e.g. `Extrude 1`), not by
@@ -14,13 +16,19 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// The report of one run of the part tests, in the order of their names.
+/// The report of one run of the part tests, each kind in the order of the names.
+///
+/// Decision: one report with a list per kind of test, under the name of the suite, which both kinds belong to (they
+/// run together before every push). Rejected: one list of results with a variant per kind, whose snapshots and
+/// figures have nothing in common but the verdict; a report per kind, which would make every caller merge two runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PartTestReport {
-    /// The results.
+    /// The results of the part tests.
     pub tests: Vec<PartTestResult>,
+    /// The results of the tests of intersections.
+    pub intersections: Vec<IntersectionTestResult>,
 }
 
 /// The result of one part test.
@@ -177,9 +185,189 @@ pub struct FeatureCounters {
     pub counters: BTreeMap<String, u64>,
 }
 
+/// The result of one test of the intersection of two faces.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct IntersectionTestResult {
+    /// The name of the test: the path of its file below the directory of the parts, without the extension, e.g.
+    /// `ssi/torus-touching-a-plane`.
+    pub test: String,
+    /// What the test is about, as its author wrote it, for developers.
+    pub description: String,
+    /// The verdict against the snapshot.
+    pub verdict: Verdict,
+    /// The checks the result violates; empty unless the verdict is [`Verdict::Failed`].
+    pub failures: Vec<TestFailure>,
+    /// What differs from the snapshot, for developers, e.g. `pieces 1 → 2`; `new` for a test without one.
+    pub changes: Vec<String>,
+    /// The time of the intersection in this run, in ms, as one entry named `Intersect`. Not deterministic, so not
+    /// part of the snapshot.
+    pub times: Vec<FeatureTime>,
+    /// The result in the form of a snapshot, which approving the test writes; none if the faces could not be built.
+    pub snapshot: Option<IntersectionSnapshot>,
+}
+
+/// The kept result of a test of the intersection of two faces.
+///
+/// Invariant: numbers are written with every digit an `f64` needs to be read back bit for bit, as in a [`Snapshot`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct IntersectionSnapshot {
+    /// The name of the test.
+    pub test: String,
+    /// How the intersection ended.
+    pub outcome: IntersectionOutcome,
+    /// The hash of the bits of the result (the curves of the pieces with their ranges, ends, contacts and deviations,
+    /// and the points), 16 hexadecimal digits as in a [`Snapshot`].
+    pub hash: String,
+    /// The counters of the intersection, those above 0, by their identifiers, as one entry named `Intersect`.
+    pub counters: Vec<FeatureCounters>,
+}
+
+/// How the intersection of two faces ended.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum IntersectionOutcome {
+    /// The pieces of the intersection curves that lie in both faces, and the points.
+    Intersected {
+        /// The pieces, in the order of the result.
+        pieces: Vec<PieceSnapshot>,
+        /// The points, in the order of the result; the ends of the pieces are indices into them.
+        points: Vec<PointSnapshot>,
+    },
+    /// The intersection failed.
+    Failed {
+        /// The variant of the error, e.g. `NotConverged`.
+        error: String,
+        /// Where it failed.
+        near: [f64; 3],
+    },
+    /// The intersection aborted with a bug of the kernel.
+    Bug {
+        /// The kind of the bug, e.g. `Inconsistent`.
+        kind: String,
+    },
+}
+
+/// One piece of an intersection curve of two faces.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PieceSnapshot {
+    /// Whether the faces cross or touch along it.
+    pub contact: PieceContact,
+    /// The start of the piece on its curve.
+    pub t0: f64,
+    /// The end.
+    pub t1: f64,
+    /// Where it ends.
+    pub ends: PieceEnds,
+    /// The largest deviation of its curve from its curves in the parameter planes, in mm.
+    pub deviation: f64,
+    /// The points of the curve at equal steps of the parameter from t0 to t1, both included.
+    pub samples: Vec<[f64; 3]>,
+}
+
+/// Whether two faces cross or touch along a piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PieceContact {
+    /// They cross.
+    Transversal,
+    /// They only touch.
+    Tangential,
+}
+
+/// Where a piece ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PieceEnds {
+    /// A closed piece without ends.
+    Closed,
+    /// The points at its start and its end, as indices into the points of the result.
+    Open {
+        /// The point at the start.
+        start: u32,
+        /// The point at the end.
+        end: u32,
+    },
+}
+
+/// A point of the intersection of two faces.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PointSnapshot {
+    /// What kind of point.
+    pub kind: PointKindSnapshot,
+    /// The point.
+    pub position: [f64; 3],
+    /// The index of the point among those the test passes through, if it is one of them.
+    pub hint: Option<u32>,
+}
+
+/// What kind of point of an intersection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PointKindSnapshot {
+    /// An isolated point where the surfaces touch, on no piece.
+    Touching,
+    /// Pieces meet, at a point the test passes through.
+    Junction,
+    /// A piece leaves the region searched: the boundary of a face, or the range of a surface.
+    Boundary {
+        /// Why the range of a surface ends there, e.g. `Pole`; none where only the region searched ends.
+        limit: Option<String>,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_intersection_is_tagged_and_its_points_name_their_kind() {
+        let outcome = IntersectionOutcome::Intersected {
+            pieces: vec![PieceSnapshot {
+                contact: PieceContact::Transversal,
+                t0: 0.0,
+                t1: 1.0,
+                ends: PieceEnds::Open { start: 0, end: 1 },
+                deviation: 1e-7,
+                samples: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+            }],
+            points: vec![PointSnapshot {
+                kind: PointKindSnapshot::Boundary {
+                    limit: Some("Pole".to_string()),
+                },
+                position: [0.0; 3],
+                hint: None,
+            }],
+        };
+        let json = serde_json::to_string(&outcome).expect("serializes");
+        assert!(
+            json.starts_with(r#"{"type":"intersected","pieces":[{"contact":"transversal""#),
+            "{json}"
+        );
+        assert!(json.contains(r#""ends":{"type":"open","start":0,"end":1}"#), "{json}");
+        assert!(json.contains(r#""kind":{"type":"boundary","limit":"Pole"}"#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<IntersectionOutcome>(&json).expect("parses"),
+            outcome
+        );
+        let failed = IntersectionOutcome::Failed {
+            error: "NotConverged".to_string(),
+            near: [1.0, 2.0, 3.0],
+        };
+        let json = serde_json::to_string(&failed).expect("serializes");
+        assert_eq!(json, r#"{"type":"failed","error":"NotConverged","near":[1.0,2.0,3.0]}"#);
+    }
 
     #[test]
     fn an_outcome_is_tagged_and_its_fields_are_camel_case() {

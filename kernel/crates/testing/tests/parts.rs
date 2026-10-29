@@ -1,8 +1,8 @@
-//! Runs every part test of the repository: none may fail. Changed tests pass and are listed; `pm-testing approve`
-//! writes their snapshots.
+//! Runs every part test and every test of an intersection of the repository: none may fail. Changed tests pass and
+//! are listed; `pm-testing approve` writes their snapshots.
 
 use pm_protocol::testing::Verdict;
-use pm_testing::{PartTest, TestRunner, repository_parts};
+use pm_testing::{IntersectionTest, PartTest, TestRunner, repository_parts};
 
 #[test]
 fn every_part_test_of_the_repository_passes() {
@@ -13,17 +13,26 @@ fn every_part_test_of_the_repository_passes() {
         "the repository has part tests in {}",
         parts.display()
     );
-    let report = TestRunner::new(parts).run_all(&tests, &[]);
-    for t in &report.tests {
-        for c in &t.changes {
-            println!("{}: changed: {c}", t.test);
-        }
-    }
-    let failed: Vec<String> = report
+    let intersections = IntersectionTest::discover(&parts).expect("the tests of intersections can be read");
+    let report = TestRunner::new(parts).run_all(&tests, &intersections, &[]);
+    let results = report
         .tests
         .iter()
-        .filter(|t| t.verdict == Verdict::Failed)
-        .flat_map(|t| t.failures.iter().map(move |f| format!("{}: {}", t.test, f.reason)))
-        .collect();
+        .map(|t| (&t.test, t.verdict, &t.failures, &t.changes))
+        .chain(
+            report
+                .intersections
+                .iter()
+                .map(|t| (&t.test, t.verdict, &t.failures, &t.changes)),
+        );
+    let mut failed = Vec::new();
+    for (test, verdict, failures, changes) in results {
+        for c in changes {
+            println!("{test}: changed: {c}");
+        }
+        if verdict == Verdict::Failed {
+            failed.extend(failures.iter().map(|f| format!("{test}: {}", f.reason)));
+        }
+    }
     assert!(failed.is_empty(), "failed part tests:\n{}", failed.join("\n"));
 }

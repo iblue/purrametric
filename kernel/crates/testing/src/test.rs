@@ -298,7 +298,7 @@ impl PartTest {
     /// One pass over the directory tree and one read per file of expectations.
     pub fn discover(parts: &Path) -> Result<Vec<PartTest>, DiscoveryError> {
         let mut files = Vec::new();
-        collect(parts, &mut files)?;
+        collect(parts, TEST_EXTENSION, &mut files)?;
         let mut tests = Vec::with_capacity(files.len());
         for file in files {
             let text = fs::read_to_string(&file).map_err(|e| DiscoveryError::Io(file.clone(), e))?;
@@ -310,16 +310,8 @@ impl PartTest {
             }
             let parsed: TestFile =
                 toml::from_str(&text).map_err(|e| DiscoveryError::Expectations(file.clone(), e.to_string()))?;
-            let relative = Path::new(stem)
-                .strip_prefix(parts)
-                .expect("the files are collected below the directory of the parts");
-            let name = relative
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
             tests.push(PartTest {
-                name,
+                name: name_below(parts, &file, TEST_EXTENSION),
                 description: parsed.description.clone(),
                 source: PartSource::File(part),
                 expectations: parsed.expectations(),
@@ -338,11 +330,7 @@ impl PartTest {
     /// `extrude/blind/box` for that test and `extrude` or `extrude/` for every test of the extrusion; `extrude/blind/b`
     /// matches no test, so that a filter never takes along a test whose name only begins like another's.
     pub fn matches(&self, filters: &[String]) -> bool {
-        filters.is_empty()
-            || filters.iter().any(|f| {
-                let directory = f.trim_end_matches('/');
-                self.name == directory || self.name.starts_with(&format!("{directory}/"))
-            })
+        name_matches(&self.name, filters)
     }
 
     /// True if `name` can name a test: at least two segments separated by `/` (the directory of the feature tested,
@@ -403,8 +391,38 @@ pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<S
 const PROPOSAL_COMMENT: &str =
     "# Proposed from the result of the kernel: check every value against what the part should be.";
 
-/// Appends every file of expectations below `directory` to `files`, depth first, in the order of the names.
-fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), DiscoveryError> {
+/// True if `filters` is empty or one of them is `name` or a directory above it (see [`PartTest::matches`]): the one
+/// filter of the names of the tests of every kind.
+pub(crate) fn name_matches(name: &str, filters: &[String]) -> bool {
+    filters.is_empty()
+        || filters.iter().any(|f| {
+            let directory = f.trim_end_matches('/');
+            name == directory || name.starts_with(&format!("{directory}/"))
+        })
+}
+
+/// The name of the test of the file `file` below `parts` with the extension `extension`: its path below `parts`
+/// without the extension, with `/` as separator.
+///
+/// # Preconditions
+/// `file` lies below `parts` and ends with `extension`.
+pub(crate) fn name_below(parts: &Path, file: &Path, extension: &str) -> String {
+    let path = file.to_string_lossy();
+    let stem = path
+        .strip_suffix(extension)
+        .expect("the files of tests are collected by their extension");
+    Path::new(stem)
+        .strip_prefix(parts)
+        .expect("the files are collected below the directory of the parts")
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Appends every file whose name ends with `extension` below `directory` to `files`, depth first, in the order of the
+/// names.
+pub(crate) fn collect(directory: &Path, extension: &str, files: &mut Vec<PathBuf>) -> Result<(), DiscoveryError> {
     let io = |e| DiscoveryError::Io(directory.to_path_buf(), e);
     let mut entries: Vec<PathBuf> = fs::read_dir(directory)
         .map_err(io)?
@@ -414,8 +432,8 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), DiscoveryEr
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            collect(&path, files)?;
-        } else if path.to_string_lossy().ends_with(TEST_EXTENSION) {
+            collect(&path, extension, files)?;
+        } else if path.to_string_lossy().ends_with(extension) {
             files.push(path);
         }
     }

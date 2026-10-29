@@ -11,7 +11,7 @@ function result(test: string): PartTestResult {
 
 /** A report of the tests named. */
 function report(...tests: string[]): PartTestReport {
-  return { tests: tests.map(result) };
+  return { tests: tests.map(result), intersections: [] };
 }
 
 /** The answer of the server: a report, or a refusal. */

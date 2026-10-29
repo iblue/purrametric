@@ -5,6 +5,7 @@
 //! the trace and the sink of bugs.
 //!
 //! - [`PartTest`] and its [`Expectation`]s: one test per file of expectations, its part beside it.
+//! - [`IntersectionTest`]: the intersection of two faces of sheets in isolation, measured by its counters and its time.
 //! - [`TestRunner`]: runs a test (validity, determinism, expectations, snapshot, comparison) and approves changes.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
@@ -15,6 +16,7 @@
 //! `Changed` (every check holds, but something differs: to be approved), `Failed` (a check fails; never approved).
 
 mod featurescript;
+mod intersection;
 mod library;
 mod runner;
 mod test;
@@ -23,6 +25,7 @@ mod translator;
 use std::path::PathBuf;
 
 pub use featurescript::{Call, Expr, ProgramError, read_program};
+pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,

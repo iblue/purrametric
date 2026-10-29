@@ -28,8 +28,8 @@ function server(answers: Record<string, [number, string]>): { fetch: Fetch; aske
 
 describe('DebugServerClient', () => {
   it('runs the tests and reads the report', async () => {
-    const { fetch, asked } = server({ [PART_TESTS_PATH]: [200, '{"tests":[]}'] });
-    await expect(new DebugServerClient(fetch).run()).resolves.toEqual({ tests: [] });
+    const { fetch, asked } = server({ [PART_TESTS_PATH]: [200, '{"tests":[],"intersections":[]}'] });
+    await expect(new DebugServerClient(fetch).run()).resolves.toEqual({ tests: [], intersections: [] });
     expect(asked).toEqual([PART_TESTS_PATH]);
   });
 
@@ -49,12 +49,12 @@ describe('DebugServerClient', () => {
 
   it('posts the tests to approve and a part to keep, and reads the report of the new run', async () => {
     const { fetch, bodies } = server({
-      [PART_APPROVE_PATH]: [200, '{"tests":[]}'],
-      [PART_SAVE_PATH]: [200, '{"tests":[]}'],
+      [PART_APPROVE_PATH]: [200, '{"tests":[],"intersections":[]}'],
+      [PART_SAVE_PATH]: [200, '{"tests":[],"intersections":[]}'],
     });
     const client = new DebugServerClient(fetch);
-    await expect(client.approve(['a/b'])).resolves.toEqual({ tests: [] });
-    await expect(client.save('a/c', 'd', '{}')).resolves.toEqual({ tests: [] });
+    await expect(client.approve(['a/b'])).resolves.toEqual({ tests: [], intersections: [] });
+    await expect(client.save('a/c', 'd', '{}')).resolves.toEqual({ tests: [], intersections: [] });
     expect(bodies).toEqual([{ tests: ['a/b'] }, { test: 'a/c', description: 'd', content: '{}' }]);
   });
 
