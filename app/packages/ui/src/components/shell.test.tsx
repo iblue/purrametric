@@ -2,7 +2,15 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
 import { base64, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
-import { createBugReporter, createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
+import {
+  createBugReporter,
+  createDebugger,
+  createPartTests,
+  type Debugger,
+  dragQuality,
+  fineQuality,
+  type PartTests,
+} from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
 import { encodeEnvelope, type PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -117,7 +125,9 @@ describe('Shell', () => {
     const { transport } = renderShell({ viewer });
     fireEvent.doubleClick(await row(feature('Sketch', 1)));
     await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
-    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10, quality: null }]);
+    expect(transport.requestsOf('openSketch')).toEqual([
+      { type: 'openSketch', feature: 10, quality: fineQuality(viewer.pixel) },
+    ]);
     expect(screen.getByRole('tab', { name: t('tab.sketch'), selected: true })).toBeDefined();
     expect(viewer.constructionPlanesShown).toBe(false);
     fireEvent.click(screen.getAllByRole('button', { name: t('command.finishSketch') })[0] ?? document.body);
@@ -551,7 +561,7 @@ describe('Viewport', () => {
 
   it('drags a length of the open page by the knob of its mark, and steps it by the wheel over the knob', async () => {
     const viewer = new ViewerDouble();
-    const { app, container } = renderShell({ viewer });
+    const { app, container, transport } = renderShell({ viewer });
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
     const lengthOfDraft = () => {
       const { mode } = app.store.getState();
@@ -572,6 +582,14 @@ describe('Viewport', () => {
     fireEvent.pointerMove(overlay, { button: 0, clientX: 13.4, clientY: 3 });
     expect(lengthOfDraft()).toBe(12);
     fireEvent.pointerUp(overlay, { button: 0, clientX: 13.4, clientY: 3 });
+    // Coarse while dragged, then once more at the quality of the view.
+    await waitFor(() =>
+      expect(transport.requestsOf('preview').map((body) => body.quality)).toEqual([
+        fineQuality(viewer.pixel),
+        dragQuality(viewer.pixel),
+        fineQuality(viewer.pixel),
+      ]),
+    );
     fireEvent.pointerMove(overlay, { button: 0, clientX: 30, clientY: 3 });
     expect(lengthOfDraft()).toBe(12);
     expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 12, clientY: 0 })).toBe(false);
@@ -1227,7 +1245,9 @@ describe('Shell after a reload', () => {
     const viewer = new ViewerDouble();
     const { app, transport } = renderShell({ viewer, memory });
     await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
-    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10, quality: null }]);
+    expect(transport.requestsOf('openSketch')).toEqual([
+      { type: 'openSketch', feature: 10, quality: fineQuality(viewer.pixel) },
+    ]);
     expect(viewer.calls).not.toContain('lookAt');
     expect(viewer.cameraState).toEqual(camera);
   });

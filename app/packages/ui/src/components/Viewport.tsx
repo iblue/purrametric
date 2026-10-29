@@ -1,7 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
-// viewer on its canvases, feeds it the model views, and passes pointer, wheel and key events to the controller of the
-// mode.
+// viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
+// pointer, wheel and key events to the controller of the mode.
 import { activeView, hoveredObjects, shownAnswer } from '@purrametric/store';
 import { type EmphasisSet, type PickKind, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
@@ -73,6 +73,8 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
       return;
     }
     created.enableNavigation();
+    // The store asks for meshes as fine as the view shows them.
+    const stopPixelSize = created.onPixelSize((pixel) => app.actions.setPixelSize(pixel));
     // The views first, so that the first standard view fits them; later views come with the state.
     created.setModelViews(app.store.getState().views);
     // The viewer measures its canvases only when told to; the layout decides their size.
@@ -88,6 +90,7 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     }
     ui.setState({ viewer: created });
     return () => {
+      stopPixelSize();
       observer.disconnect();
       ui.setState({ viewer: null });
       created.dispose();

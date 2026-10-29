@@ -14,6 +14,7 @@ import {
   type BasePlaneView,
   decodeEnvelope,
   EnvelopeError,
+  type MeshQualityView,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -82,13 +83,14 @@ export type ClientEvent =
   /**
    * The session holds the kept part: the reply of opening it (`openPart`), or of a new part (`newPart`) if nothing was
    * kept or the kept part did not open. `unopened` is the kept part that did not open (the kernel refused it or died
-   * on it), or none.
+   * on it), or none. `quality` is the quality of the meshes the views of the reply were asked at.
    */
   | {
       readonly type: 'restored';
       readonly request: 'openPart' | 'newPart';
       readonly body: Revived<ReplyBody>;
       readonly unopened: string | null;
+      readonly quality: Revived<MeshQualityView> | null;
     }
   /** The request log changed. */
   | { readonly type: 'log'; readonly entries: readonly RequestLogEntry[] };
@@ -152,6 +154,7 @@ export class KernelClient {
   readonly #storage: AutosaveStorage | null;
   readonly #listener: ClientListener;
   readonly #now: () => number;
+  readonly #restoreQuality: () => Revived<MeshQualityView> | null;
   readonly #log = new RequestLog();
   #queue: Job[] = [];
   #running: Job | null = null;
@@ -165,16 +168,25 @@ export class KernelClient {
   #restored: Deferred<void> | null = null;
 
   /**
-   * Creates the client. It sends nothing before `connect`.
+   * Creates the client. It sends nothing before `connect`. `restoreQuality` tells the quality of the meshes the views
+   * are asked at when the client opens the kept part, whenever it does (none for the kernel's default): the views
+   * show what the application looks at then, which the client does not know.
    *
    * # Preconditions
    * `now` is monotonic, e.g. `performance.now`.
    */
-  constructor(transport: Transport, storage: AutosaveStorage | null, listener: ClientListener, now: () => number) {
+  constructor(
+    transport: Transport,
+    storage: AutosaveStorage | null,
+    listener: ClientListener,
+    now: () => number,
+    restoreQuality: () => Revived<MeshQualityView> | null,
+  ) {
     this.#transport = transport;
     this.#storage = storage;
     this.#listener = listener;
     this.#now = now;
+    this.#restoreQuality = restoreQuality;
     this.#autosave = storage?.load() ?? null;
   }
 
@@ -391,7 +403,8 @@ export class KernelClient {
       }
       const unopened = this.#restoring === 'empty' ? this.#autosave : null;
       this.#endRestore();
-      this.#listener({ type: 'restored', request: job.body.type, body, unopened });
+      const { quality } = job.body;
+      this.#listener({ type: 'restored', request: job.body.type, body, unopened, quality });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
   }
@@ -476,8 +489,9 @@ export class KernelClient {
     const what = this.#restoring === null ? 'autosave' : 'empty';
     this.#restoring = what;
     const content = what === 'autosave' ? this.#autosave : null;
-    const body: RequestBody =
-      content === null ? { type: 'newPart', quality: null } : { type: 'openPart', content, quality: null };
+    const quality = this.#restoreQuality();
+    const body: Revived<RequestBody> =
+      content === null ? { type: 'newPart', quality } : { type: 'openPart', content, quality };
     void this.#enqueue(body, null, 'restore', 'front');
     if (handshake) {
       void this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');

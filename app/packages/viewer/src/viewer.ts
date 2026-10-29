@@ -110,6 +110,9 @@ class ViewerImpl implements Viewer {
   private pixelRatio = 1;
   private pickable: ReadonlySet<PickKind> = new Set(ALL_PICK_KINDS);
   private readonly painters = new Set<OverlayPainter>();
+  private readonly pixelListeners = new Set<(pixel: number) => void>();
+  /** The size of a pixel the listeners were told last; none before the first frame. */
+  private toldPixel: number | null = null;
   private navigation: Navigation | null = null;
   private frameRequest: number | null = null;
 
@@ -248,6 +251,18 @@ class ViewerImpl implements Viewer {
     return { orientation: [...orientation], target, height };
   }
 
+  onPixelSize(listener: (pixel: number) => void): () => void {
+    // A listener added twice is told twice: wrap it, so that each registration has its own identity.
+    const registration = (pixel: number) => {
+      listener(pixel);
+    };
+    this.pixelListeners.add(registration);
+    registration(pixelSize(this.currentPose(), this.viewport));
+    return () => {
+      this.pixelListeners.delete(registration);
+    };
+  }
+
   setCamera(camera: CameraState): void {
     const pose = poseOf(camera);
     if (pose !== null) {
@@ -323,6 +338,7 @@ class ViewerImpl implements Viewer {
     this.debugBuffers = null;
     this.renderer.dispose();
     this.painters.clear();
+    this.pixelListeners.clear();
   }
 
   /** The pose shown now: that of a running transition, or the resting one. */
@@ -425,6 +441,12 @@ class ViewerImpl implements Viewer {
 
     const projection = new ScreenProjection(pose, this.viewport);
     const pixel = pixelSize(pose, this.viewport);
+    if (pixel !== this.toldPixel) {
+      this.toldPixel = pixel;
+      for (const listener of this.pixelListeners) {
+        listener(pixel);
+      }
+    }
     paintOverlay(
       overlayContext(this.overlay, projection, reach, pixel),
       this.pixelRatio,

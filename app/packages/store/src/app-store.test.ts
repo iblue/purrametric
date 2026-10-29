@@ -10,9 +10,10 @@ import {
   type Request,
   type SketchView,
 } from '@purrametric/protocol';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type App, createApp, PREVIEW_TAG } from './app-store';
+import { type App, createApp, PREVIEW_TAG, REFRESH_DELAY_MS } from './app-store';
+import { DRAG_MESH_ANGLE, dragQuality, fineQuality, MESH_ANGLE } from './mesh-quality';
 import { activeView } from './selectors';
 import { named, resolveRef, SketchBatch } from './sketch-batch';
 import type { Held } from './held';
@@ -610,5 +611,127 @@ describe('restore', () => {
     await app.actions.restore({ mode: { kind: 'model' }, selection: [], nodes: [] });
     expect(transport.requestsOf('resync')).toEqual([]);
     expect(app.store.getState().mode.kind).toBe('model');
+  });
+});
+
+/** A started store whose timers of refreshes the test runs. */
+async function startedWithTimers() {
+  const running = await started();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  return running;
+}
+
+/** Lets the size of a pixel rest until the refresh is due, and the requests it sends run. */
+async function rest(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(REFRESH_DELAY_MS);
+}
+
+describe('the quality of the meshes', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('asks for the kernel default until the size of a pixel is known', async () => {
+    const { app, transport } = await started();
+    await app.actions.undo();
+    await app.actions.newPart();
+    expect(transport.requestsOf('undo')).toEqual([{ type: 'undo', quality: null }]);
+    expect(transport.requestsOf('newPart').map((body) => body.quality)).toEqual([null, null]);
+    expect(transport.requestsOf('refresh')).toEqual([]);
+  });
+
+  it('asks for the views at half a pixel on the ladder once the size of a pixel rests', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.3);
+    await vi.advanceTimersByTimeAsync(REFRESH_DELAY_MS - 1);
+    // A zoom goes on: the delay starts over.
+    app.actions.setPixelSize(0.31);
+    await vi.advanceTimersByTimeAsync(REFRESH_DELAY_MS - 1);
+    expect(transport.requestsOf('refresh')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    // Half of 0.31 mm is 0.155 mm, on the ladder 2⁻³ mm.
+    const fine = fineQuality(0.31);
+    expect(fine).toEqual({ chord: 0.125, angle: MESH_ANGLE });
+    expect(transport.requestsOf('refresh')).toEqual([{ type: 'refresh', quality: fine }]);
+    await app.actions.undo();
+    expect(transport.requestsOf('undo')).toEqual([{ type: 'undo', quality: fine }]);
+  });
+
+  it('asks again only for a finer step, and keeps asking for the meshes shown after a zoom out', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.3);
+    await rest();
+    // A zoom by less than the factor of the ladder keeps the step.
+    app.actions.setPixelSize(0.26);
+    await rest();
+    // A zoom out: the meshes shown are fine enough.
+    app.actions.setPixelSize(2);
+    await rest();
+    await app.actions.redo();
+    // A zoom in across a step.
+    app.actions.setPixelSize(0.1);
+    await rest();
+    expect(transport.requestsOf('refresh').map((body) => body.quality)).toEqual([fineQuality(0.3), fineQuality(0.1)]);
+    expect(transport.requestsOf('redo')).toEqual([{ type: 'redo', quality: fineQuality(0.3) }]);
+  });
+
+  it('opens a new part at the quality of the view, also after a zoom out', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.1);
+    await rest();
+    app.actions.setPixelSize(2);
+    await app.actions.newPart();
+    await app.actions.undo();
+    expect(transport.requestsOf('newPart').at(-1)).toEqual({ type: 'newPart', quality: fineQuality(2) });
+    expect(transport.requestsOf('undo')).toEqual([{ type: 'undo', quality: fineQuality(2) }]);
+  });
+
+  it('previews coarse while a value is dragged, and once more at the quality of the views after it', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.25);
+    await rest();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await vi.advanceTimersByTimeAsync(0);
+    app.actions.setDragging(true);
+    app.actions.updateDraft(extrusion(2), true);
+    await vi.advanceTimersByTimeAsync(0);
+    app.actions.updateDraft(extrusion(3), true);
+    await vi.advanceTimersByTimeAsync(0);
+    app.actions.setDragging(false);
+    await vi.advanceTimersByTimeAsync(0);
+    const fine = fineQuality(0.25);
+    const coarse = dragQuality(0.25);
+    expect(coarse).toEqual({ chord: 1, angle: DRAG_MESH_ANGLE });
+    const previews = transport.requestsOf('preview');
+    expect(previews.map((body) => body.quality)).toEqual([fine, coarse, coarse, fine]);
+    const last = previews.at(-1);
+    expect(last?.edit.type === 'insert' ? last.edit.spec : null).toEqual(extrusion(3));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' ? mode.draft.preview.status : null).toBe('shown');
+  });
+
+  it('previews nothing more after a drag that changed no value', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.25);
+    await rest();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await vi.advanceTimersByTimeAsync(0);
+    app.actions.setDragging(true);
+    app.actions.setDragging(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.requestsOf('preview').map((body) => body.quality)).toEqual([fineQuality(0.25)]);
+  });
+
+  it('asks for the preview shown again with the views at a finer quality, but not while a value is dragged', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await vi.advanceTimersByTimeAsync(0);
+    app.actions.setPixelSize(0.25);
+    await rest();
+    app.actions.setDragging(true);
+    app.actions.setPixelSize(0.1);
+    await rest();
+    expect(transport.requestsOf('refresh').map((body) => body.quality)).toEqual([fineQuality(0.25), fineQuality(0.1)]);
+    expect(transport.requestsOf('preview').map((body) => body.quality)).toEqual([null, fineQuality(0.25)]);
   });
 });

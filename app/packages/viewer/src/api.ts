@@ -195,6 +195,12 @@ export interface Viewer {
   /** Where the camera looks from, at the end of a running transition. */
   camera(): CameraState;
   /**
+   * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every frame in which it
+   * changed (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
+   * the quality of the meshes from it.
+   */
+  onPixelSize(listener: (pixel: number) => void): () => void;
+  /**
    * Puts the camera at once where `camera` says, its orientation normalized and its height kept within the range of
    * the viewer. A state that is no camera (a number that is not finite, an orientation of length 0) is ignored.
    */

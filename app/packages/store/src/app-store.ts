@@ -23,6 +23,7 @@ import {
   type FeatureView,
   composeView,
   EMPTY_VIEWS,
+  type MeshQualityView,
   type ModelView,
   type ModelViews,
   type NameId,
@@ -41,6 +42,7 @@ import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNam
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition, SketchPreviewResult } from './sketch-batch';
+import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
@@ -54,6 +56,18 @@ export const SKETCH_PREVIEW_TAG = 'sketchPreview';
 
 /** The replace tag of drag steps in the sketch: only the newest pointer position waiting is sent. */
 export const DRAG_TAG = 'drag';
+
+/** The replace tag of refreshes of the views at a finer quality: only the newest waiting is sent. */
+export const REFRESH_TAG = 'refresh';
+
+/**
+ * How long the size of a pixel must rest before the views are asked for at a finer quality, in milliseconds: a zoom
+ * gesture (the wheel, a pinch, a transition of the camera) crosses several steps of the ladder of chords within a
+ * fraction of a second, and each step would be a tessellation of every face of the main view and the base view; a
+ * fifth of a second is longer than the pause between two notches of a wheel and short enough that the finer meshes
+ * arrive as the eye settles on the zoomed view.
+ */
+export const REFRESH_DELAY_MS = 200;
 
 /** Where the store stands with the kernel. */
 export type Connection =
@@ -215,6 +229,24 @@ export interface AppActions {
   /** Closes the open sketch and drops its changes. */
   cancelSketch(): Promise<void>;
   /**
+   * Tells the size of one CSS pixel on the model in millimetres, from the camera of the viewer, whenever it changes.
+   * The views are asked for at half a pixel, on a ladder of powers of two (see `fineQuality`). Once the size rested
+   * for `REFRESH_DELAY_MS`, the views are asked for again if they need a finer quality than they were last asked at
+   * (a zoom in), and a preview shown is asked for again with them; a coarser one (a zoom out) keeps the meshes shown,
+   * which are fine enough, and the requests that follow keep asking for their quality, so that the kernel goes on
+   * tessellating from them. A new or opened part takes the quality of the view.
+   *
+   * # Preconditions
+   * `pixel` is positive and finite.
+   */
+  setPixelSize(pixel: number): void;
+  /**
+   * Tells whether the user drags a value of the open page now, e.g. at the knob of a mark. While dragging, previews are
+   * coarse (see `dragQuality`), so that they follow the pointer; when the drag ends, the draft is previewed once more
+   * at the quality of the views, if it was previewed coarse.
+   */
+  setDragging(dragging: boolean): void;
+  /**
    * Tells the user something the UI found out itself, e.g. that a file could not be read; the same message is told
    * once while it is shown.
    */
@@ -267,6 +299,19 @@ export function createApp(dependencies: AppDependencies): App {
   let nextNotice = 1;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
+  /** The size of a CSS pixel on the model in mm, as the UI last told it; none before the viewer measured one. */
+  let pixel: number | null = null;
+  /**
+   * The quality the views were last asked at, at rest; none for the kernel's default, which the views have until the
+   * size of a pixel is known.
+   */
+  let shown: MeshQualityView | null = null;
+  /** Whether the user drags a value of the open page (see `AppActions.setDragging`). */
+  let dragging = false;
+  /** Whether the preview asked for last was coarse, so that the end of the drag asks for it at rest. */
+  let previewedCoarse = false;
+  /** The pending refresh of the views once the size of a pixel rested, if one is pending. */
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null;
   /** The running or finished start, so that starting twice (e.g. by a component mounted twice) connects once. */
   let starting: Promise<void> | null = null;
 
@@ -364,6 +409,7 @@ export function createApp(dependencies: AppDependencies): App {
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
       case 'restored': {
+        shown = event.quality;
         applyViewsOf(event.body);
         applyPartBody(event.request, event.body);
         store.setState({ unopened: event.unopened });
@@ -375,6 +421,8 @@ export function createApp(dependencies: AppDependencies): App {
         if (held !== null) {
           void actions.restore(held);
         }
+        // Opened before the size of a pixel was known, the views are at the kernel's default.
+        scheduleRefresh();
         break;
       }
       case 'log':
@@ -384,12 +432,27 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   const applyViewsOf = (body: Revived<ReplyBody>) => {
-    if (body.type === 'part' || body.type === 'previewed' || body.type === 'sketchClosed' || body.type === 'sketch') {
+    if (
+      body.type === 'part' ||
+      body.type === 'previewed' ||
+      body.type === 'sketchClosed' ||
+      body.type === 'sketch' ||
+      body.type === 'views'
+    ) {
       applyViews(body.views);
     }
   };
 
-  const client = new KernelClient(dependencies.transport, dependencies.storage, onClientEvent, dependencies.now);
+  /** The quality of the views of a new or opened part: that of the view, or the kernel's default without one. */
+  const viewQuality = (): MeshQualityView | null => (pixel === null ? null : fineQuality(pixel));
+
+  const client = new KernelClient(
+    dependencies.transport,
+    dependencies.storage,
+    onClientEvent,
+    dependencies.now,
+    viewQuality,
+  );
   store.setState({ canCancel: client.canCancel });
 
   /** Counts the inspections, so that the answer to an earlier one does not replace a later one. */
@@ -488,7 +551,7 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   const openSketch = async (feature: NameId): Promise<boolean> => {
-    const outcome = await send({ type: 'openSketch', feature, quality: null });
+    const outcome = await send({ type: 'openSketch', feature, quality: shown });
     if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
       return false;
     }
@@ -517,8 +580,10 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
+    previewedCoarse = dragging && pixel !== null;
+    const quality = dragging && pixel !== null ? dragQuality(pixel) : shown;
     const outcome = await client.request(
-      { type: 'preview', edit: draftEdit(draft), quality: null },
+      { type: 'preview', edit: draftEdit(draft), quality },
       { replace: PREVIEW_TAG },
     );
     if (outcome.kind === 'ok') {
@@ -536,6 +601,38 @@ export function createApp(dependencies: AppDependencies): App {
     } else if (outcome.kind === 'unavailable') {
       notify('error', { kind: 'unavailable' });
     }
+  };
+
+  /**
+   * Asks for the views at the quality of the view if they need a finer one than they were last asked at, or if they
+   * are at the kernel's default, which is not derived from the view; and for the preview shown, unless a value is
+   * being dragged (its end asks for the preview). Nothing before a session holds a part or the size of a pixel is
+   * known: the part is opened at the quality of the view then.
+   */
+  const refresh = async () => {
+    refreshTimer = null;
+    if (pixel === null || store.getState().part === null) {
+      return;
+    }
+    const quality = fineQuality(pixel);
+    if (shown !== null && quality.chord >= shown.chord) {
+      return;
+    }
+    shown = quality;
+    const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG });
+    const draft = currentDraft();
+    if (draft !== null && draft.preview.status !== 'none' && !dragging) {
+      void preview(draft, true);
+    }
+    await views;
+  };
+
+  /** Asks for a refresh once the size of a pixel rests for `REFRESH_DELAY_MS`; a change before that starts over. */
+  const scheduleRefresh = () => {
+    if (refreshTimer !== null) {
+      clearTimeout(refreshTimer);
+    }
+    refreshTimer = setTimeout(() => void refresh(), REFRESH_DELAY_MS);
   };
 
   /** Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. */
@@ -565,7 +662,9 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async newPart() {
-      if (await sendPartChange({ type: 'newPart', quality: null })) {
+      const quality = viewQuality();
+      if (await sendPartChange({ type: 'newPart', quality })) {
+        shown = quality;
         store.setState({ selection: [], hover: null, mode: MODEL_MODE });
       }
     },
@@ -587,22 +686,24 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async openPart(content) {
-      if (await sendPartChange({ type: 'openPart', content, quality: null })) {
+      const quality = viewQuality();
+      if (await sendPartChange({ type: 'openPart', content, quality })) {
+        shown = quality;
         store.setState({ selection: [], hover: null, mode: MODEL_MODE });
         notify('info', { kind: 'opened' });
       }
     },
 
     edit(edit) {
-      return sendPartChange({ type: 'edit', edit, quality: null });
+      return sendPartChange({ type: 'edit', edit, quality: shown });
     },
 
     async undo() {
-      await sendPartChange({ type: 'undo', quality: null });
+      await sendPartChange({ type: 'undo', quality: shown });
     },
 
     async redo() {
-      await sendPartChange({ type: 'redo', quality: null });
+      await sendPartChange({ type: 'redo', quality: shown });
     },
 
     inspect,
@@ -693,7 +794,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (draft.preview.status !== 'none') {
         await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
       }
-      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: null });
+      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
       if (!applied) {
         setDraft({ ...draft, preview: { status: 'none' } });
         return false;
@@ -781,7 +882,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     finishSketch() {
-      return closeSketch({ type: 'finishSketch', quality: null });
+      return closeSketch({ type: 'finishSketch', quality: shown });
     },
 
     cancelSketch() {
@@ -789,6 +890,28 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     notify,
+
+    setPixelSize(size) {
+      if (!(size > 0 && Number.isFinite(size))) {
+        throw new Error(`the size of a pixel is positive and finite, got ${size}`);
+      }
+      if (size === pixel) {
+        return;
+      }
+      pixel = size;
+      scheduleRefresh();
+    },
+
+    setDragging(now) {
+      if (now === dragging) {
+        return;
+      }
+      dragging = now;
+      const draft = currentDraft();
+      if (!now && previewedCoarse && draft !== null && draft.preview.status !== 'none') {
+        void preview(draft, true);
+      }
+    },
 
     dismissNotice(id) {
       store.setState((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) }));

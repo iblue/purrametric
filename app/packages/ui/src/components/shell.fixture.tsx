@@ -343,6 +343,21 @@ export class ViewerDouble implements Viewer {
     this.calls.push('setCamera');
     this.cameraState = camera;
   }
+  readonly #pixelListeners = new Set<(pixel: number) => void>();
+  /** The size of a pixel on the model the double tells, in mm: that of its overlay. */
+  pixel = this.#overlay.pixel;
+  onPixelSize(listener: (pixel: number) => void): () => void {
+    this.#pixelListeners.add(listener);
+    listener(this.pixel);
+    return () => this.#pixelListeners.delete(listener);
+  }
+  /** Changes the size of a pixel on the model, as a zoom does, and tells the listeners. */
+  zoomTo(pixel: number): void {
+    this.pixel = pixel;
+    for (const listener of this.#pixelListeners) {
+      listener(pixel);
+    }
+  }
   enableNavigation(): void {
     this.calls.push('enableNavigation');
   }

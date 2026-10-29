@@ -362,7 +362,8 @@ export interface MarksDependencies {
 
 /**
  * The marks of the open page: drawn on the overlay, the knob under the pointer emphasized; a press on a knob starts a
- * drag that changes the draft at every step until the button is released or the pointer leaves the view; the wheel
+ * drag that changes the draft at every step until the button is released or the pointer leaves the view, and tells the
+ * store while it lasts (`setDragging`), which previews coarse meanwhile and at rest after it; the wheel
  * over a knob steps its value (see `stepped`) instead of zooming. A step moves the knob away from the pointer, so the
  * wheel stays with the mark it stepped until the pointer moves; else the next notch would zoom. The overlay is drawn
  * again whenever the draft changes, so the knobs follow the values the page shows at once.
@@ -390,6 +391,13 @@ export function marksController({ app, ui, viewer }: MarksDependencies): MarksCo
       changeDraft(app, withMarkValue(mode.draft.spec, parameter, value));
     }
   };
+  /** Ends the drag in progress, if one is: the store previews the draft at rest again. */
+  const endDrag = () => {
+    if (drag !== null) {
+      drag = null;
+      app.actions.setDragging(false);
+    }
+  };
   const unsubscribe = app.store.subscribe((state, previous) => {
     if (state.mode !== previous.mode) {
       viewer.requestRender();
@@ -405,6 +413,7 @@ export function marksController({ app, ui, viewer }: MarksDependencies): MarksCo
         return false;
       }
       drag = { parameter: mark.parameter, grab: input.screen, grabValue: mark.value };
+      app.actions.setDragging(true);
       setHovered(mark.parameter);
       return true;
     },
@@ -425,11 +434,11 @@ export function marksController({ app, ui, viewer }: MarksDependencies): MarksCo
     },
     pointerUp() {
       const dragging = drag !== null;
-      drag = null;
+      endDrag();
       return dragging;
     },
     pointerLeave() {
-      drag = null;
+      endDrag();
       wheeled = null;
       setHovered(null);
     },
@@ -459,6 +468,7 @@ export function marksController({ app, ui, viewer }: MarksDependencies): MarksCo
       }
     },
     dispose() {
+      endDrag();
       unsubscribe();
     },
   };

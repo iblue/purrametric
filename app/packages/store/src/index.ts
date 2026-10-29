@@ -21,6 +21,8 @@ export {
   DRAG_TAG,
   type Inspected,
   PREVIEW_TAG,
+  REFRESH_DELAY_MS,
+  REFRESH_TAG,
 } from './app-store';
 export {
   createDebugger,
@@ -66,6 +68,7 @@ export {
   type PartTestsStatus,
 } from './part-tests';
 export { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
+export { dragQuality, fineQuality } from './mesh-quality';
 export {
   addressIn,
   decodeDrawing,
