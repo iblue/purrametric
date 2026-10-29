@@ -16,14 +16,26 @@
 //! The bound holds for the sum over the features of a test (a part test) or for the intersection (a test of an
 //! intersection).
 //!
-//! **Times** are checked only in a release build, where they mean something: in a debug build every time is reported
-//! as not checked. A time is that of the run with the trace `Off`, the median of [`PERF_RUNS`] runs where the test
-//! has a time budget. It fails the test if it lies more than [`PERF_TOLERANCE`] above its budget; a time below
-//! [`PERF_MIN_TIME`] is not checked, because there the scatter of the system is as large as the time.
+//! **Times** are measured everywhere but checked only on request ([`Timing::Checked`], the option `--perf` of the
+//! command line), and only in a release build, where they mean something: in a debug build every time is reported as
+//! not checked. A checked time is that of the run with the trace `Off`, the median of [`PERF_RUNS`] runs where the
+//! test has a time budget. It fails the test if it lies more than [`PERF_TOLERANCE`] above its budget; a time below
+//! [`PERF_MIN_TIME`] is not checked, because there the scatter of the system is as large as the time. Without the
+//! request ([`Timing::Reported`]) each time is measured once and judged the same way, but a time above its budget is
+//! only reported as such ([`TimeCheck::Over`]) and fails nothing.
 //!
 //! Deviation: the reference of a time is the budget of the test, not the time of a snapshot on a reference machine,
 //! which does not exist yet; the budget is written for the machine the tests are developed on and holds there.
 //! Rejected: keeping the time in the snapshot, which would change with every run on any other machine.
+//!
+//! Deviation: a time is a gate only on request, not in every run of the suite. The run before a commit is a gate that
+//! must not depend on the load of the machine, and the machine the tests are developed on is not quiet: with a build
+//! running beside them, tests of intersections with a budget of 10 ms, which take 5 to 9 ms, took more than 11.5 ms
+//! and failed, four in one run and none in the next. The counters are the deterministic gate of every run; the time
+//! is checked where the machine is kept quiet for it, as the reference machine would be, and reported elsewhere, as
+//! the documentation reports the times of every machine but the reference machine with a warning only. Rejected: a
+//! larger tolerance, which would let a regression pass on a quiet machine and still fail by chance on a busy one;
+//! checking times only above a larger shortest time, which would leave the short intersections unchecked everywhere.
 
 use pm_protocol::testing::{CounterBudget, FeatureCounters, FeatureTime, TestFailure, TimeCheck};
 use pm_trace::Counter;
@@ -44,6 +56,18 @@ pub const PERF_RUNS: usize = 5;
 
 /// True in a release build, the only one whose times are checked against their budgets.
 pub const RELEASE: bool = !cfg!(debug_assertions);
+
+/// Whether a run checks the times of its tests against their budgets or only reports them (see the module).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timing {
+    /// Each time is measured once and judged against its budget; a time above it is reported as
+    /// [`TimeCheck::Over`] and fails nothing. The default of a run, whose verdict must not depend on the load of the
+    /// machine.
+    Reported,
+    /// Each time with a budget is the median of [`PERF_RUNS`] runs in a release build and fails the test above its
+    /// budget ([`TimeCheck::Exceeded`]): the option `--perf`, for a machine kept quiet for the measurement.
+    Checked,
+}
 
 /// The key of the times in a budget.
 const TIME_KEY: &str = "time_ms";
@@ -111,10 +135,14 @@ impl Budget {
         !self.times.is_empty()
     }
 
-    /// How often a test with this budget measures its time: [`PERF_RUNS`] times in a release build if the budget
-    /// bounds a time, otherwise once.
-    pub fn runs(&self) -> usize {
-        if RELEASE && self.has_time() { PERF_RUNS } else { 1 }
+    /// How often a test with this budget measures its time in a run with `timing`: [`PERF_RUNS`] times in a release
+    /// build if the run checks times and the budget bounds a time, otherwise once.
+    pub fn runs(&self, timing: Timing) -> usize {
+        if RELEASE && timing == Timing::Checked && self.has_time() {
+            PERF_RUNS
+        } else {
+            1
+        }
     }
 
     /// The counters of the test against their bounds, in the order of the budget, with a failure for every counter
@@ -141,13 +169,19 @@ impl Budget {
         (lines, failures)
     }
 
-    /// The times with their budgets and how they were judged, and a failure for every time above its budget by more
-    /// than [`PERF_TOLERANCE`]; a time budget of a feature that did not run fails as well. `release` is false in a
-    /// debug build, where no time is checked.
+    /// The times with their budgets and how they were judged. A time above its budget by more than
+    /// [`PERF_TOLERANCE`] fails the test where `timing` checks times ([`TimeCheck::Exceeded`]) and is only reported
+    /// otherwise ([`TimeCheck::Over`]); a time budget of a feature that did not run fails either way, because the name
+    /// in the budget is wrong. `release` is false in a debug build, where no time is judged.
     ///
     /// # Cost
     /// O(times · budgets).
-    pub fn check_times(&self, times: &[FeatureTime], release: bool) -> (Vec<FeatureTime>, Vec<TestFailure>) {
+    pub fn check_times(
+        &self,
+        times: &[FeatureTime],
+        release: bool,
+        timing: Timing,
+    ) -> (Vec<FeatureTime>, Vec<TestFailure>) {
         let mut failures = Vec::new();
         let judged = times
             .iter()
@@ -157,6 +191,7 @@ impl Budget {
                     None => TimeCheck::Unbudgeted,
                     Some(_) if !release => TimeCheck::Debug,
                     Some(_) if t.time < PERF_MIN_TIME => TimeCheck::Short,
+                    Some(ms) if t.time > ms * (1.0 + PERF_TOLERANCE) && timing == Timing::Reported => TimeCheck::Over,
                     Some(ms) if t.time > ms * (1.0 + PERF_TOLERANCE) => {
                         failures.push(failure(format!(
                             "{}: {:.1} ms, more than {} % above its budget of {ms} ms",
@@ -317,30 +352,59 @@ mod tests {
     }
 
     #[test]
-    fn a_time_is_checked_only_in_a_release_build_above_the_shortest_time() {
+    fn a_time_is_checked_only_on_request_in_a_release_build_above_the_shortest_time() {
         let budget = Budget {
             counters: Vec::new(),
             times: vec![("Fillet 1".to_string(), 30.0)],
         };
         let within = 30.0 * (1.0 + 0.9 * PERF_TOLERANCE);
         let over = 30.0 * (1.0 + 1.1 * PERF_TOLERANCE);
-        let judge = |ms: f64, release: bool| {
-            let (times, failures) = budget.check_times(&[time("Extrude 1", 1.0), time("Fillet 1", ms)], release);
+        let judge = |ms: f64, release: bool, timing: Timing| {
+            let (times, failures) =
+                budget.check_times(&[time("Extrude 1", 1.0), time("Fillet 1", ms)], release, timing);
             assert_eq!(times[0].check, TimeCheck::Unbudgeted);
             assert_eq!(times[1].budget, Some(30.0));
             (times[1].check, failures.len())
         };
-        assert_eq!(judge(within, true), (TimeCheck::Within, 0));
-        assert_eq!(judge(over, true), (TimeCheck::Exceeded, 1));
-        assert_eq!(judge(over, false), (TimeCheck::Debug, 0));
+        assert_eq!(judge(within, true, Timing::Checked), (TimeCheck::Within, 0));
+        assert_eq!(judge(over, true, Timing::Checked), (TimeCheck::Exceeded, 1));
+        assert_eq!(judge(over, false, Timing::Checked), (TimeCheck::Debug, 0));
         let short = Budget {
             counters: Vec::new(),
             times: vec![("Fillet 1".to_string(), 1.0)],
         };
-        let (times, failures) = short.check_times(&[time("Fillet 1", 0.9 * PERF_MIN_TIME)], true);
+        let (times, failures) = short.check_times(&[time("Fillet 1", 0.9 * PERF_MIN_TIME)], true, Timing::Checked);
         assert_eq!((times[0].check, failures.len()), (TimeCheck::Short, 0));
-        let (_, failures) = budget.check_times(&[time("Extrude 1", 1.0)], true);
+        let (_, failures) = budget.check_times(&[time("Extrude 1", 1.0)], true, Timing::Checked);
         assert_eq!(failures[0].reason, "Fillet 1 has a time budget but did not run");
+    }
+
+    #[test]
+    fn a_time_only_reported_is_judged_alike_but_fails_nothing() {
+        let budget = Budget {
+            counters: Vec::new(),
+            times: vec![("Intersect".to_string(), 10.0)],
+        };
+        let over = 10.0 * (1.0 + 1.1 * PERF_TOLERANCE);
+        for (ms, release) in [(over, true), (over, false), (10.0, true), (0.9 * PERF_MIN_TIME, true)] {
+            let measured = [time("Intersect", ms)];
+            let (reported, failures) = budget.check_times(&measured, release, Timing::Reported);
+            assert!(failures.is_empty(), "{ms} ms: {failures:?}");
+            let (checked, _) = budget.check_times(&measured, release, Timing::Checked);
+            // The same judgement as the check, except that a time above its budget is reported, not failed.
+            let expected = match checked[0].check {
+                TimeCheck::Exceeded => TimeCheck::Over,
+                other => other,
+            };
+            assert_eq!(reported[0].check, expected, "{ms} ms");
+        }
+        let (times, _) = budget.check_times(&[time("Intersect", over)], true, Timing::Reported);
+        assert_eq!(times[0].check, TimeCheck::Over);
+        let (_, failures) = budget.check_times(&[time("Extrude 1", 1.0)], true, Timing::Reported);
+        assert_eq!(
+            failures[0].reason, "Intersect has a time budget but did not run",
+            "a wrong name in the budget fails in every run"
+        );
     }
 
     #[test]
@@ -364,7 +428,8 @@ mod tests {
             counters: Vec::new(),
             times: vec![("Intersect".to_string(), 10.0)],
         };
-        assert_eq!(timed.runs(), if RELEASE { PERF_RUNS } else { 1 });
-        assert_eq!(Budget::default().runs(), 1);
+        assert_eq!(timed.runs(Timing::Checked), if RELEASE { PERF_RUNS } else { 1 });
+        assert_eq!(timed.runs(Timing::Reported), 1);
+        assert_eq!(Budget::default().runs(Timing::Checked), 1);
     }
 }

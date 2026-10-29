@@ -1,7 +1,7 @@
 //! The command line of the part tests:
 //!
 //! ```text
-//! pm-testing [run] [--json] [--parts <directory>] [<prefix>…]   run the tests whose names begin with a prefix
+//! pm-testing [run] [--json] [--perf] [--parts <dir>] [<prefix>…]  run the tests whose names begin with a prefix
 //! pm-testing approve [--parts <directory>] [<prefix>…]          run them and write the snapshots that changed
 //! pm-testing list [--parts <directory>]                         the names of the tests
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
@@ -21,6 +21,9 @@
 //! author approves as intended. `translate` builds the part of a program as the library does, to start a test with
 //! `new` from a program written by hand; a feature that fails ends it with the failure instead of a part. `run` writes one line per test with its verdict, name and time, and below it every
 //! time and counter the test has a budget for, with the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
+//! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
+//! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
+//! reported, so that a run before a commit does not depend on the load of the machine.
 //! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
 //! are those of the repository.
 //!
@@ -39,7 +42,7 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
     BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryManifest, MANIFEST_FILE, PERF_MIN_TIME,
-    PartTest, TestRunner, repository_library, repository_parts,
+    PartTest, TestRunner, Timing, repository_library, repository_parts,
 };
 
 mod library_run;
@@ -61,6 +64,7 @@ enum Command {
 struct Options {
     command: Command,
     json: bool,
+    timing: Timing,
     parts: PathBuf,
     filters: Vec<String>,
     description: String,
@@ -74,6 +78,7 @@ fn options() -> Result<Options, String> {
     let mut options = Options {
         command: Command::Run,
         json: false,
+        timing: Timing::Reported,
         parts: repository_parts(),
         filters: Vec::new(),
         description: String::new(),
@@ -100,12 +105,13 @@ fn options() -> Result<Options, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => options.json = true,
+            "--perf" => options.timing = Timing::Checked,
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new] [--json] [--parts <directory>] \
-                     [--description <text>] [<prefix>…]"
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new] [--json] [--perf] \
+                     [--parts <directory>] [--description <text>] [<prefix>…]"
                 ));
             }
             _ => options.filters.push(arg),
@@ -158,6 +164,7 @@ fn text(report: &PartTestReport) -> String {
                     TimeCheck::Debug => "not checked (debug)".to_string(),
                     TimeCheck::Short => format!("not checked (below {PERF_MIN_TIME} ms)"),
                     TimeCheck::Within => "within".to_string(),
+                    TimeCheck::Over => "over budget (not checked without --perf)".to_string(),
                     TimeCheck::Exceeded => "EXCEEDED".to_string(),
                 };
                 out.push_str(&format!(
@@ -315,7 +322,8 @@ fn main() -> ExitCode {
             eprintln!("cannot read the part from standard input: {error}");
             return ExitCode::from(NOT_RUN);
         }
-        return match TestRunner::new(options.parts.clone()).create(name, &options.description, &content) {
+        return match TestRunner::new(options.parts.clone(), options.timing).create(name, &options.description, &content)
+        {
             Ok(result) => {
                 let report = PartTestReport {
                     tests: vec![result],
@@ -349,7 +357,7 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let runner = TestRunner::new(options.parts.clone());
+    let runner = TestRunner::new(options.parts.clone(), options.timing);
     let report = runner.run_all(&tests, &intersections, &options.filters);
     if options.json {
         println!("{}", serde_json::to_string(&report).expect("a report serializes"));

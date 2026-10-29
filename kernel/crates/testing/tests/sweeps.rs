@@ -2,7 +2,7 @@
 //! parameter that the geometry allows, and its result follows the parameter.
 
 use pm_protocol::testing::TestOutcome;
-use pm_testing::{PartTest, TestRunner, repository_parts};
+use pm_testing::{PartTest, TestRunner, Timing, repository_parts};
 
 /// The radii of the sweep of the rounds at the foot of the D-shaped boss on the rounded block: from a quarter of the
 /// radius of the bug report up to just below the height of the boss, 10, the largest radius a round of its foot can
@@ -24,7 +24,7 @@ const FOOT_TEST: &str = "fillet/rounds-of-the-foot-of-a-d-shaped-boss-on-a-round
 #[test]
 fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss() {
     // Concave rounds add material: the volume rises strictly with the radius.
-    let points = TestRunner::new(repository_parts())
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &FOOT_RADII)
         .expect("the part has the fillet");
     let mut last = 0.0;
@@ -45,7 +45,7 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
 #[test]
 fn a_sweep_reports_a_radius_at_which_the_fillet_fails_with_the_body_before_it() {
     // A round of the foot higher than the boss runs over its top edge, which needs a cliff edge.
-    let runner = TestRunner::new(repository_parts());
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let points = runner
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &[12.0])
         .expect("the part has the fillet");
@@ -60,7 +60,7 @@ fn a_sweep_reports_a_radius_at_which_the_fillet_fails_with_the_body_before_it() 
 
 #[test]
 fn a_sweep_of_a_fillet_the_part_does_not_have_is_refused() {
-    let runner = TestRunner::new(repository_parts());
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
     assert!(runner.sweep_fillet(&part_test(FOOT_TEST), "Fillet 9", &[1.0]).is_err());
     assert!(
         runner.sweep_fillet(&part_test(FOOT_TEST), "Extrude 1", &[1.0]).is_err(),

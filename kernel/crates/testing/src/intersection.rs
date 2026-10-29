@@ -1,8 +1,8 @@
 //! The tests of intersections: two faces intersected in isolation, the second kind of test of the suite besides the
 //! part tests. The intersection of two surfaces is the core of the kernel and of every boolean and blend; a part test
 //! measures it only together with everything else a feature does. A test here measures one call of
-//! [`FaceAlgorithmsFaceRef::intersect`] between two sheets: deterministically by the counters, in a release build by
-//! the time, against the budget of the test (see [`crate::Budget`]).
+//! [`FaceAlgorithmsFaceRef::intersect`] between two sheets: deterministically by the counters, and by the time where
+//! the run checks times in a release build, against the budget of the test (see [`crate::Budget`]).
 //!
 //! A test `ssi/torus-touching-a-plane` consists of two files below the directory of the parts:
 //!
@@ -234,7 +234,8 @@ impl TestRunner {
     ///
     /// # Cost
     /// Three builds of the sheets and three intersections (the one without a trace [`crate::PERF_RUNS`] times in a
-    /// release build where the test has a time budget), the third with every event of the trace.
+    /// release build where the run checks times and the test has a time budget), the third with every event of the
+    /// trace.
     pub fn run_intersection(&self, test: &IntersectionTest) -> IntersectionTestResult {
         let failed = |reason: String| IntersectionTestResult {
             test: test.name.clone(),
@@ -247,7 +248,7 @@ impl TestRunner {
             snapshot: None,
         };
         let timed = || -> Result<Vec<Intersected>, String> {
-            (0..test.budget.runs())
+            (0..test.budget.runs(self.timing()))
                 .map(|_| intersect(test, TraceLevel::Off))
                 .collect()
         };
@@ -286,7 +287,7 @@ impl TestRunner {
             budget: None,
             check: TimeCheck::Unbudgeted,
         };
-        let (times, time_failures) = test.budget.check_times(&[measured], RELEASE);
+        let (times, time_failures) = test.budget.check_times(&[measured], RELEASE, self.timing());
         let (counter_budgets, budget_failures) = test.budget.check_counters(&snapshot.counters);
         failures.extend(time_failures);
         failures.extend(budget_failures);
@@ -802,6 +803,7 @@ mod tests {
     use pm_protocol::testing::{FeatureCounters, PartTestReport, Verdict};
 
     use super::*;
+    use crate::budget::Timing;
 
     /// A fresh directory below the temporary directory of the system for one test, with a directory `ssi` in it.
     fn directory(test: &str) -> PathBuf {
@@ -861,7 +863,7 @@ mod tests {
     fn two_crossing_squares_meet_in_one_piece_that_its_snapshot_keeps() {
         let dir = directory("crossing");
         let tests = written(&dir, "cross", &crossing(1.0, "[expect]\npieces = 1\npoints = 2\n"));
-        let runner = TestRunner::new(dir.clone());
+        let runner = TestRunner::new(dir.clone(), Timing::Reported);
         let result = runner.run_intersection(&tests[0]);
         assert_eq!(result.verdict, Verdict::Changed, "{:?}", result.failures);
         assert_eq!(result.changes, ["new"]);
@@ -903,7 +905,7 @@ mod tests {
             &crossing(1.0, "[budget]\nface_intersections = 0\ntime_ms = 1000.0\n"),
         );
         assert_eq!(tests[0].budget.times, vec![(INTERSECT.to_string(), 1000.0)]);
-        let result = TestRunner::new(dir.clone()).run_intersection(&tests[0]);
+        let result = TestRunner::new(dir.clone(), Timing::Reported).run_intersection(&tests[0]);
         assert_eq!(result.verdict, Verdict::Failed);
         assert_eq!(
             result.failures[0].reason,
@@ -924,7 +926,7 @@ mod tests {
     fn a_count_other_than_expected_fails() {
         let dir = directory("expect");
         let tests = written(&dir, "cross", &crossing(1.0, "[expect]\npieces = 2\n"));
-        let result = TestRunner::new(dir.clone()).run_intersection(&tests[0]);
+        let result = TestRunner::new(dir.clone(), Timing::Reported).run_intersection(&tests[0]);
         assert_eq!(result.verdict, Verdict::Failed);
         assert_eq!(result.failures[0].reason, "1 pieces instead of 2");
         fs::remove_dir_all(&dir).expect("removes");
@@ -939,7 +941,7 @@ mod tests {
             1,
         );
         let tests = written(&dir, "broken", &text);
-        let result = TestRunner::new(dir.clone()).run_intersection(&tests[0]);
+        let result = TestRunner::new(dir.clone(), Timing::Reported).run_intersection(&tests[0]);
         assert_eq!(result.verdict, Verdict::Failed);
         assert!(result.snapshot.is_none());
         assert!(

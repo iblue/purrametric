@@ -26,7 +26,7 @@ mod translator;
 
 use std::path::PathBuf;
 
-pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, median, median_times};
+pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, Timing, median, median_times};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{

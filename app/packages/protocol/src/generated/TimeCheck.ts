@@ -3,4 +3,4 @@
 /**
  * How a time was judged against its budget.
  */
-export type TimeCheck = "unbudgeted" | "debug" | "short" | "within" | "exceeded";
+export type TimeCheck = "unbudgeted" | "debug" | "short" | "within" | "over" | "exceeded";

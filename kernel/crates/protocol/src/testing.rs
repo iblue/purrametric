@@ -89,8 +89,8 @@ pub struct TestFailure {
 pub struct FeatureTime {
     /// The feature, e.g. `Extrude 1`.
     pub feature: String,
-    /// The time, in ms, of the run with the trace `Off`: the median of several runs where the feature has a budget
-    /// and the build is a release build.
+    /// The time, in ms, of the run with the trace `Off`: the median of several runs where the feature has a budget,
+    /// the run checks times and the build is a release build.
     pub time: f64,
     /// The budget of the time, in ms, if the test gives one.
     pub budget: Option<f64>,
@@ -112,7 +112,10 @@ pub enum TimeCheck {
     Short,
     /// Within the budget and its tolerance.
     Within,
-    /// Above the budget by more than its tolerance: the test fails.
+    /// Above the budget by more than its tolerance in a run that only reports times: the test does not fail, because
+    /// a time measured once on a machine that may be busy is no verdict.
+    Over,
+    /// Above the budget by more than its tolerance in a run that checks times: the test fails.
     Exceeded,
 }
 

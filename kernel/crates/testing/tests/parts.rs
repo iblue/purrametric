@@ -2,7 +2,7 @@
 //! are listed; `pm-testing approve` writes their snapshots.
 
 use pm_protocol::testing::Verdict;
-use pm_testing::{IntersectionTest, PartTest, TestRunner, repository_parts};
+use pm_testing::{IntersectionTest, PartTest, TestRunner, Timing, repository_parts};
 
 #[test]
 fn every_part_test_of_the_repository_passes() {
@@ -14,7 +14,7 @@ fn every_part_test_of_the_repository_passes() {
         parts.display()
     );
     let intersections = IntersectionTest::discover(&parts).expect("the tests of intersections can be read");
-    let report = TestRunner::new(parts).run_all(&tests, &intersections, &[]);
+    let report = TestRunner::new(parts, Timing::Reported).run_all(&tests, &intersections, &[]);
     let results = report
         .tests
         .iter()

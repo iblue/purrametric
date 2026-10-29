@@ -5,7 +5,8 @@
 //! are the result's, measured per feature) and at `Full`. All three must give the same bits, because the trace must not
 //! influence a result. The comparison with one thread against all threads of the machine is missing: the kernel has no
 //! setting for the number of its threads yet. Times are not kept in the snapshot, which would change with every run:
-//! they are judged against the budget of the test in a release build, and reported (see [`crate::Budget`]).
+//! they are judged against the budget of the test, checked only where the run asks for it ([`Timing::Checked`]), and
+//! reported (see [`crate::Budget`]).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,7 +31,7 @@ use pm_trace::Counter;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::budget::{Budget, RELEASE, median_times};
+use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::intersection::IntersectionTest;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
@@ -63,6 +64,7 @@ const BUG_DIRECTORY: &str = "purrametric-test-bugs";
 pub struct TestRunner {
     parts: PathBuf,
     bugs: PathBuf,
+    timing: Timing,
 }
 
 /// The records of the trace of one regeneration.
@@ -118,12 +120,19 @@ struct Regenerated {
 }
 
 impl TestRunner {
-    /// A runner of the tests below `parts`; reproduction files of bugs go to the temporary directory of the system.
-    pub fn new(parts: PathBuf) -> TestRunner {
+    /// A runner of the tests below `parts` that judges their times by `timing`; reproduction files of bugs go to the
+    /// temporary directory of the system.
+    pub fn new(parts: PathBuf, timing: Timing) -> TestRunner {
         TestRunner {
             parts,
             bugs: std::env::temp_dir().join(BUG_DIRECTORY),
+            timing,
         }
+    }
+
+    /// How the runner judges the times of its tests.
+    pub fn timing(&self) -> Timing {
+        self.timing
     }
 
     /// The directory of the parts.
@@ -154,7 +163,7 @@ impl TestRunner {
     ///
     /// # Cost
     /// Three regenerations of the part (the one without a trace [`crate::PERF_RUNS`] times in a release build where
-    /// the test has a time budget), the full check and the mass properties of every body.
+    /// the run checks times and the test has a time budget), the full check and the mass properties of every body.
     pub fn run(&self, test: &PartTest) -> PartTestResult {
         let PartSource::File(path) = &test.source;
         let failed = |reason: String| PartTestResult {
@@ -173,7 +182,7 @@ impl TestRunner {
         };
         let traced = |level| self.regenerate(test, &content, level);
         let timed = || -> Result<Vec<(Regenerated, Vec<FeatureTime>)>, String> {
-            (0..test.budget.runs())
+            (0..test.budget.runs(self.timing))
                 .map(|_| {
                     let opened = read_part(&content).map_err(|r| format!("the part file is refused: {r:?}"))?;
                     Ok(self.regenerate_timed(test, opened))
@@ -207,9 +216,11 @@ impl TestRunner {
             bodies,
             counters: main.records.iter().map(counters).collect(),
         };
-        let (times, time_failures) = test
-            .budget
-            .check_times(&median_times(quiet.into_iter().map(|(_, t)| t).collect()), RELEASE);
+        let (times, time_failures) = test.budget.check_times(
+            &median_times(quiet.into_iter().map(|(_, t)| t).collect()),
+            RELEASE,
+            self.timing,
+        );
         let (counter_budgets, budget_failures) = test.budget.check_counters(&snapshot.counters);
         failures.extend(time_failures);
         failures.extend(budget_failures);
@@ -950,7 +961,7 @@ mod tests {
         let parts = std::env::temp_dir().join(format!("pm-testing-counters-{}", std::process::id()));
         let _ = fs::remove_dir_all(&parts);
         fs::create_dir_all(&parts).expect("a temporary directory");
-        let runner = TestRunner::new(parts.clone());
+        let runner = TestRunner::new(parts.clone(), Timing::Reported);
         let counter = TestFailure {
             counter: true,
             ..failure("Extrude 1: RootSteps 100 → 200, more than 10 % above the snapshot".to_string())
@@ -997,7 +1008,7 @@ mod tests {
             )
         };
         fs::write(parts.join("extrude/box.test.toml"), budget(u64::MAX >> 1)).expect("writes");
-        let runner = TestRunner::new(parts.clone());
+        let runner = TestRunner::new(parts.clone(), Timing::Reported);
         let test = &PartTest::discover(&parts).expect("reads")[0];
         let result = runner.run(test);
         assert_eq!(result.verdict, Verdict::Changed, "{:?}", result.failures);
@@ -1035,7 +1046,7 @@ mod tests {
         fs::create_dir_all(&parts).expect("a temporary directory");
         let content =
             fs::read_to_string(crate::repository_parts().join("extrude/blind/box.part.json")).expect("a part");
-        let runner = TestRunner::new(parts.clone());
+        let runner = TestRunner::new(parts.clone(), Timing::Reported);
         let result = runner
             .create("extrude/copy", "the box again", &content)
             .expect("created");

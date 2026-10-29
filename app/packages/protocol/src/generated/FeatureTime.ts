@@ -10,8 +10,8 @@ export type FeatureTime = {
  */
 feature: string, 
 /**
- * The time, in ms, of the run with the trace `Off`: the median of several runs where the feature has a budget
- * and the build is a release build.
+ * The time, in ms, of the run with the trace `Off`: the median of several runs where the feature has a budget,
+ * the run checks times and the build is a release build.
  */
 time: number, 
 /**
