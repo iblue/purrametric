@@ -1183,11 +1183,23 @@ impl BlendSurface {
     /// the support wound as the contact point of the fit of the cross sections is, whose parameters on a periodic
     /// support move by whole periods once around. Otherwise clamped at u0 and u1.
     ///
+    /// The exact contact point at a place is solved once, from the fitted contact point there ([`Self::section_at`]),
+    /// and serves both fits and the deviation on the blend, which all ask at the same places: the fits start at the
+    /// same breaks and halve them alike, and the deviation measures where the fit computed its exact points.
+    ///
+    /// Decision: fitted through exact contact points, not projected from the fit of the cross sections, whose
+    /// coordinates `left` and `right` carry the parameters of the contact points. The fit refines until M, X and Y
+    /// meet the accuracy, not the parameters of the contact points: measured at 33 places per span against exact
+    /// cross sections, over the 732 contact curves the part tests fit, the projection lay within the deviation of
+    /// these fits in 654, but beyond the accuracy of a fit in 39 and beyond the linear resolution in 9 (6·10⁻⁵ mm on
+    /// a support whose parameters were 4·10⁻⁷ off). Rejected as well: refining the fit of the cross sections until
+    /// the parameters of the contact points meet the accuracy too, which would change the surface.
+    ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
     ///
     /// # Cost
-    /// Two fits, an exact cross section per sample.
+    /// Two fits, an exact cross section per place of either.
     pub fn contact_pcurves(
         &self,
         side: SupportSide,
@@ -1196,10 +1208,19 @@ impl BlendSurface {
     ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
         let support = self.support_surface(side.index());
-        let exact = |u: f64| self.contact(u, side).map_err(|_| SolveError::NotConverged);
+        let known: RefCell<BTreeMap<i64, Result<ContactPoint, SolveError>>> = RefCell::new(BTreeMap::new());
+        let exact = |u: f64| -> Result<ContactPoint, SolveError> {
+            let key = total_order_key(u);
+            if let Some(&c) = known.borrow().get(&key) {
+                return c;
+            }
+            let c = self.contact(u, side).map_err(|_| SolveError::NotConverged);
+            known.borrow_mut().insert(key, c);
+            c
+        };
         let on_blend_exact = |u: f64| exact(u).map(|c| Vec2::new(u, c.v));
         let on_blend_deviation = |u: f64, f: Vec2, _| {
-            let c = self.contact(u, side).map(|c| c.position).unwrap_or(Vec3::ZERO);
+            let c = exact(u).map(|c| c.position).unwrap_or(Vec3::ZERO);
             self.eval(f.x, f.y).dist(c)
         };
         let on_support_exact = |u: f64| exact(u).map(|c| c.uv);
@@ -2275,6 +2296,34 @@ mod tests {
                 assert!(b.eval(p.x, p.y).dist(exact) < FIT_MATCH, "on the blend at {u}");
                 assert!(s.eval(q.x, q.y).dist(exact) < FIT_MATCH, "on the support at {u}");
             }
+        }
+    }
+
+    #[test]
+    fn both_contact_curves_solve_each_exact_contact_point_once() {
+        // The fit on the support alone solves an exact cross section per place; both curves together, whose fits ask
+        // at the same places here, solve no more, though the deviation on the blend measures at them again.
+        let b = growing();
+        let newton = |f: &dyn Fn()| {
+            let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+            record.expect("recorded").counters.get(Counter::NewtonSolves)
+        };
+        for side in [SupportSide::Left, SupportSide::Right] {
+            // The chunks of the fit beyond the edge are built first, so that both counts are those of the contacts.
+            b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+            let BlendSupport::Surface(s, _) = b.support(side);
+            let alone = newton(&|| {
+                Nurbs::fit(
+                    b.knots(-2.0, 12.0),
+                    |u| b.contact(u, side).map(|c| c.uv).map_err(|_| SolveError::NotConverged),
+                    |_, f: Vec2, e: Vec2| s.eval(f.x, f.y).dist(s.eval(e.x, e.y)),
+                )
+                .expect("fits");
+            });
+            let both = newton(&|| {
+                b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+            });
+            assert_eq!(both, alone, "{side:?}");
         }
     }
 

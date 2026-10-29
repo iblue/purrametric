@@ -353,19 +353,19 @@
       "feature": "Fillet 7",
       "counters": {
         "Classifications": 151,
-        "CurveEvaluations": 102061,
+        "CurveEvaluations": 87029,
         "CurveSurfaceIntersections": 12,
         "Fits": 20,
         "LeafCopies": 59,
         "MarchingSteps": 240,
-        "NewtonSolves": 15131,
-        "NewtonSteps": 13246,
+        "NewtonSolves": 11959,
+        "NewtonSteps": 10902,
         "NotConverged": 139,
         "Projections": 1640,
         "QuadratureIntervals": 728,
         "RootSteps": 320,
         "SubdivisionPairs": 90,
-        "SurfaceEvaluations": 155571,
+        "SurfaceEvaluations": 131851,
         "SurfaceIntersections": 6
       }
     },
