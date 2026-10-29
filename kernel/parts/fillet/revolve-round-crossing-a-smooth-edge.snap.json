@@ -104,15 +104,15 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 557245,
+        "CurveEvaluations": 218806,
         "LeafCopies": 26,
-        "NewtonSolves": 33227,
-        "NewtonSteps": 36597,
-        "NotConverged": 6561,
-        "Projections": 3564,
+        "NewtonSolves": 25892,
+        "NewtonSteps": 28501,
+        "NotConverged": 713,
+        "Projections": 1888,
         "QuadratureIntervals": 756,
-        "RootSteps": 295,
-        "SurfaceEvaluations": 405346
+        "RootSteps": 213,
+        "SurfaceEvaluations": 360622
       }
     }
   ]

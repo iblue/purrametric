@@ -84,14 +84,14 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 57763,
+        "CurveEvaluations": 52050,
         "LeafCopies": 23,
-        "NewtonSolves": 6061,
-        "NewtonSteps": 6093,
-        "NotConverged": 370,
-        "Projections": 7607,
+        "NewtonSolves": 5939,
+        "NewtonSteps": 5957,
+        "NotConverged": 269,
+        "Projections": 7586,
         "QuadratureIntervals": 1592,
-        "RootSteps": 4794,
+        "RootSteps": 4785,
         "SurfaceEvaluations": 60984
       }
     }

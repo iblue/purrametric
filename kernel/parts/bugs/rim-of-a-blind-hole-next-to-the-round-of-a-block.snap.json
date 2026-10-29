@@ -92,13 +92,13 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 321213,
-        "NewtonSolves": 21614,
-        "NewtonSteps": 20329,
-        "NotConverged": 4164,
-        "Projections": 1721,
-        "RootSteps": 1167,
-        "SurfaceEvaluations": 370858
+        "CurveEvaluations": 116640,
+        "NewtonSolves": 17421,
+        "NewtonSteps": 15786,
+        "NotConverged": 363,
+        "Projections": 1285,
+        "RootSteps": 1130,
+        "SurfaceEvaluations": 166723
       }
     }
   ]

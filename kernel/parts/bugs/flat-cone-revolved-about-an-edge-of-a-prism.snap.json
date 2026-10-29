@@ -91,14 +91,14 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 33661,
+        "CurveEvaluations": 29536,
         "LeafCopies": 15,
-        "NewtonSolves": 1977,
-        "NewtonSteps": 1824,
-        "NotConverged": 105,
-        "Projections": 6375,
+        "NewtonSolves": 1890,
+        "NewtonSteps": 1733,
+        "NotConverged": 32,
+        "Projections": 6353,
         "QuadratureIntervals": 417,
-        "RootSteps": 3736,
+        "RootSteps": 3734,
         "SurfaceEvaluations": 34457
       }
     }

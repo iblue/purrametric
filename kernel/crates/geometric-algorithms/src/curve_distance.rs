@@ -3,6 +3,7 @@
 //! The general way samples [`DISTANCE_SAMPLES`] start values per span and refines from each; the closed forms of line
 //! and circle are optimizations that give the same result within the tolerance and are tested against it.
 
+use std::borrow::Cow;
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, CurveEval, Line, representative_from};
@@ -16,25 +17,96 @@ pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64
     Onto::new(curve, t0, t1).project(point)
 }
 
-/// A curve over [t0, t1] prepared for projections onto it: for a curve without a closed form its spans and their
-/// boxes, computed once, so that many projections onto the same curve (the separations of the general ways) do not
-/// compute them again.
+/// The spans of a curve over a range, each with the box of the curve over it, and the union of these boxes: where the
+/// curve lies, span by span. The general projection onto the curve visits its spans by these boxes, and the
+/// intersection of two curves tells by them which spans of one come near the other.
+///
+/// Invariant: `bounds` ascend from the start to the end of the range, as [`CurveEval::spans`] delivers them, and hold
+/// one more value than `boxes`; box i holds the curve over [bounds[i], bounds[i + 1]]; `whole` is the union of the
+/// boxes. Established by [`SpanBoxes::new`].
 ///
 /// # Cost
-/// For a curve without a closed form a box per span and two allocations; nothing otherwise.
+/// Per span a box and its bound: 56 bytes; two allocations.
+#[derive(Clone, Debug)]
+pub(crate) struct SpanBoxes<'c> {
+    curve: &'c Curve,
+    bounds: Vec<f64>,
+    boxes: Vec<Box3>,
+    whole: Box3,
+}
+
+impl<'c> SpanBoxes<'c> {
+    /// The spans of `curve` over [t0, t1] with their boxes.
+    ///
+    /// # Preconditions
+    /// t0 <= t1, both finite.
+    ///
+    /// # Cost
+    /// A box per span ([`CurveEval::bounding_box`]) and two allocations.
+    pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> SpanBoxes<'c> {
+        assert!(
+            is_finite_range(t0, t1),
+            "the boxes of the spans of a curve need a finite range t0 <= t1, got [{t0}, {t1}]"
+        );
+        let bounds = curve.spans(t0, t1);
+        let boxes: Vec<Box3> = bounds.windows(2).map(|w| curve.bounding_box(w[0], w[1])).collect();
+        let whole = boxes.iter().fold(Box3::empty(), |w, b| w.union(b));
+        SpanBoxes {
+            curve,
+            bounds,
+            boxes,
+            whole,
+        }
+    }
+
+    /// The curve.
+    pub(crate) fn curve(&self) -> &'c Curve {
+        self.curve
+    }
+
+    /// The range (t0, t1): the first and the last bound.
+    pub(crate) fn range(&self) -> (f64, f64) {
+        let last = self.bounds.len() - 1;
+        (self.bounds[0], self.bounds[last])
+    }
+
+    /// The bounds of the spans, ascending from the start to the end of the range.
+    pub(crate) fn bounds(&self) -> &[f64] {
+        &self.bounds
+    }
+
+    /// The box of the curve over each span, in the order of the spans.
+    pub(crate) fn boxes(&self) -> &[Box3] {
+        &self.boxes
+    }
+
+    /// The union of the boxes of the spans: a box of the curve over the range.
+    pub(crate) fn whole(&self) -> &Box3 {
+        &self.whole
+    }
+}
+
+/// A curve over [t0, t1] prepared for projections onto it: for a curve without a closed form the boxes of its spans,
+/// computed once, so that many projections onto the same curve (the separations of the general ways) do not compute
+/// them again.
+///
+/// Invariant: `spans` holds the boxes of the spans over [t0, t1] for every curve without a closed form, and for a curve
+/// with one only where it is prepared for the general way. Established by [`Onto::new`] and [`Onto::general`].
+///
+/// # Cost
+/// For a curve without a closed form its [`SpanBoxes`]; nothing otherwise.
 pub(crate) struct Onto<'c> {
     curve: &'c Curve,
     t0: f64,
     t1: f64,
-    spans: Vec<f64>,
-    boxes: Vec<Box3>,
+    spans: Option<SpanBoxes<'c>>,
 }
 
 impl<'c> Onto<'c> {
     /// `curve` over [t0, t1], prepared.
     ///
     /// # Preconditions
-    /// t0 ≤ t1; the range is finite for a curve without a closed form.
+    /// t0 <= t1; the range is finite for a curve without a closed form.
     pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> Onto<'c> {
         assert!(t0 <= t1, "a projection needs t0 <= t1, got [{t0}, {t1}]");
         match curve {
@@ -42,8 +114,7 @@ impl<'c> Onto<'c> {
                 curve,
                 t0,
                 t1,
-                spans: Vec::new(),
-                boxes: Vec::new(),
+                spans: None,
             },
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
                 Onto::general(curve, t0, t1)
@@ -51,23 +122,37 @@ impl<'c> Onto<'c> {
         }
     }
 
-    /// `curve` over [t0, t1] prepared for the general projection: its spans and their boxes.
+    /// `curve` over [t0, t1] prepared for the general projection: the boxes of its spans.
     ///
     /// # Preconditions
     /// The range is finite.
     fn general(curve: &'c Curve, t0: f64, t1: f64) -> Onto<'c> {
-        assert!(
-            is_finite_range(t0, t1),
-            "the general projection needs a finite range t0 <= t1, got [{t0}, {t1}]"
-        );
-        let spans = curve.spans(t0, t1);
-        let boxes = spans.windows(2).map(|w| curve.bounding_box(w[0], w[1])).collect();
         Onto {
             curve,
             t0,
             t1,
-            spans,
-            boxes,
+            spans: Some(SpanBoxes::new(curve, t0, t1)),
+        }
+    }
+
+    /// The boxes of the spans of the curve over its range: those prepared for the general projection, or, for a curve
+    /// with a closed form, which prepares none, computed now.
+    ///
+    /// Decision: borrowed where prepared, owned where computed here ([`Cow`]). The intersection of two curves needs
+    /// the boxes of both, and the general projection onto a curve without a closed form has them already; a curve with
+    /// a closed form has a few spans, whose boxes cost little. Rejected: preparing them for every curve, which would
+    /// cost each projection onto a line or a circle a box it never uses; computing them in the intersection again,
+    /// which would compute the boxes of a long curve twice.
+    ///
+    /// # Preconditions
+    /// The range is finite.
+    ///
+    /// # Cost
+    /// Nothing for a curve without a closed form; otherwise [`SpanBoxes::new`].
+    pub(crate) fn span_boxes(&self) -> Cow<'_, SpanBoxes<'c>> {
+        match &self.spans {
+            Some(spans) => Cow::Borrowed(spans),
+            None => Cow::Owned(SpanBoxes::new(self.curve, self.t0, self.t1)),
         }
     }
 
@@ -172,8 +257,12 @@ impl Onto<'_> {
     /// whose box comes within the best distance; one allocation for the order of the spans.
     fn project_general(&self, point: Vec3) -> (f64, f64) {
         let curve = self.curve;
+        let spans = self
+            .spans
+            .as_ref()
+            .expect("a curve projected the general way is prepared with the boxes of its spans");
         let mut best = nearer_end(curve, point, self.t0, self.t1);
-        let mut order: Vec<(f64, usize)> = self
+        let mut order: Vec<(f64, usize)> = spans
             .boxes
             .iter()
             .enumerate()
@@ -184,7 +273,7 @@ impl Onto<'_> {
             if reach > best.1 {
                 break;
             }
-            let (w0, w1) = (self.spans[i], self.spans[i + 1]);
+            let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
             let mut consider = |t: f64| {
                 let d = point.dist(curve.eval(t));
                 if d < best.1 || (d == best.1 && t < best.0) {
@@ -412,7 +501,7 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_geometry::{Ellipse, Frame};
-    use pm_numerics::{cos, sin};
+    use pm_numerics::{LINEAR_RESOLUTION, cos, sin};
 
     use super::*;
 
@@ -429,6 +518,45 @@ mod tests {
             }
         }
         points
+    }
+
+    /// The spans of `spans` hold their curve: every start value of a span lies in its box (within the linear
+    /// resolution, as the exact box of a conic is rounded), and every box in the union.
+    fn holds_its_curve(spans: &SpanBoxes<'_>) {
+        assert_eq!(spans.bounds().len(), spans.boxes().len() + 1);
+        for (w, b) in spans.bounds().windows(2).zip(spans.boxes()) {
+            assert!(w[0] < w[1], "{:?}", spans.bounds());
+            for t in distance_samples(w) {
+                assert!(
+                    b.expanded(LINEAR_RESOLUTION).contains(spans.curve().eval(t)),
+                    "{t} beyond {b:?}"
+                );
+            }
+            assert_eq!(spans.whole().union(b), *spans.whole());
+        }
+    }
+
+    #[test]
+    fn the_boxes_of_the_spans_hold_the_curve_over_its_range() {
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let spans = SpanBoxes::new(&ellipse, 0.3, 4.0);
+        assert_eq!(spans.range(), (0.3, 4.0));
+        assert_eq!(spans.boxes().len(), 3);
+        holds_its_curve(&spans);
+    }
+
+    #[test]
+    fn the_boxes_of_the_spans_are_those_prepared_for_the_general_projection_or_computed_for_a_closed_form() {
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let circle = Curve::Circle(Circle::new(frame(), 2.0));
+        for (curve, prepared) in [(&ellipse, true), (&circle, false)] {
+            let onto = Onto::new(curve, 0.3, 4.0);
+            let spans = onto.span_boxes();
+            assert_eq!(matches!(spans, Cow::Borrowed(_)), prepared);
+            let fresh = SpanBoxes::new(curve, 0.3, 4.0);
+            assert_eq!((spans.bounds(), spans.boxes()), (fresh.bounds(), fresh.boxes()));
+            holds_its_curve(&spans);
+        }
     }
 
     #[test]

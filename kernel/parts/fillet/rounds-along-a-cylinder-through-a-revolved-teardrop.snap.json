@@ -111,15 +111,15 @@
     {
       "feature": "Fillet 8",
       "counters": {
-        "CurveEvaluations": 4321334,
+        "CurveEvaluations": 3987398,
         "LeafCopies": 32,
-        "NewtonSolves": 337356,
-        "NewtonSteps": 480571,
-        "NotConverged": 59314,
-        "Projections": 268952,
+        "NewtonSolves": 329332,
+        "NewtonSteps": 469981,
+        "NotConverged": 54456,
+        "Projections": 265466,
         "QuadratureIntervals": 7618,
-        "RootSteps": 122968,
-        "SurfaceEvaluations": 3688829
+        "RootSteps": 122812,
+        "SurfaceEvaluations": 3658996
       }
     }
   ]
