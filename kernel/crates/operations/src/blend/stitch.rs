@@ -38,7 +38,7 @@ use std::f64::consts::PI;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
@@ -974,7 +974,8 @@ fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
 
 /// The range `uv` of a face grown on every side by the parameter length that covers `reach` in space there (the
 /// reach over the smallest length of a unit step of the surface at the corners of the range, conservative), cut to
-/// the domain of the surface: how far a crossing face is searched beyond its face.
+/// the domain of the surface: how far a crossing face is searched beyond its face. In a periodic direction a grown
+/// range that covers the period ([`covers_period`], also one rounding short of it) is one whole period.
 fn grown(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
     let mut least = Vec2::new(f64::INFINITY, f64::INFINITY);
     for p in [
@@ -989,7 +990,7 @@ fn grown(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
     let step = |l: f64| if l > 0.0 { reach / l } else { 0.0 };
     let (pu, pv) = surface.periods();
     let grow = |lo: f64, hi: f64, d: f64, period: Option<f64>| match period {
-        Some(p) if hi - lo + 2.0 * d >= p => (lo, lo + p),
+        Some(p) if covers_period(lo - d, hi + d, p) => (lo, lo + p),
         _ => (lo - d, hi + d),
     };
     let (u0, u1) = grow(uv.min.x, uv.max.x, step(least.x), pu);
