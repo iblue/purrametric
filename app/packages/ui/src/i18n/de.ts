@@ -92,6 +92,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.basePlanes': 'Grundebenen',
   'command.origin': 'Ursprung',
   'command.displayShadedWithEdges': 'Schattiert mit Kanten',
+  'command.displayShadedWithEdgesAndTriangles': 'Schattiert mit Kanten und Dreiecken',
   'command.displayShaded': 'Schattiert',
   'command.displayWireframe': 'Drahtmodell',
   'axis.x': 'X',
@@ -157,6 +158,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.origin': 'Den Ursprung zeigen oder verbergen, im Modell und im offenen Sketch.',
   'tip.standardView': 'Das Modell aus einer Standardrichtung ansehen.',
   'tip.displayShadedWithEdges': 'Die Flächen des Modells schattiert zeigen, mit seinen sichtbaren Kanten.',
+  'tip.displayShadedWithEdgesAndTriangles':
+    'Die Flächen des Modells schattiert zeigen, mit seinen sichtbaren Kanten und den Dreiecken, aus denen die Ansicht sie zeichnet.',
   'tip.displayShaded': 'Die Flächen des Modells schattiert zeigen, ohne Kanten.',
   'tip.displayWireframe': 'Nur die Kanten des Modells zeigen, auch die hinten liegenden.',
   'tip.tool.select': 'Elemente, Punkte und Constraints wählen; Punkte ziehen.',

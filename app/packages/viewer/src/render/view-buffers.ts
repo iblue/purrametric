@@ -1,17 +1,22 @@
-// The GPU's copy of a view (its faces, edges, regions and sketch curves with their slot states) and of the base planes
-// and the construction planes.
+// The GPU's copy of a view (its faces, edges, regions and sketch curves with their slot states, and the sides of the
+// triangles of its faces where a display style draws them) and of the base planes and the construction planes.
 import type { NameId } from '@purrametric/protocol';
 
 import type { PlaneOwner, PlaneShape } from '../scene/plane-shapes';
 import { planeCorners } from '../scene/plane-shapes';
-import type { ViewGeometry } from '../scene/view-geometry';
+import type { TriangleSides, ViewGeometry } from '../scene/view-geometry';
 import { SEGMENT_VERTICES, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
 import { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 
-/** A view on the GPU. Invariant: the buffers hold the geometry last uploaded; the states match its slots. */
+/**
+ * A view on the GPU. Invariant: the buffers hold the geometry last uploaded; the states match its slots. The sides of
+ * the triangles are those last uploaded with `uploadTriangleSides`, which may belong to an earlier geometry: whoever
+ * draws them uploads them for the geometry first.
+ */
 export class ViewBuffers {
   readonly faces: VertexBuffer;
   readonly edges: SegmentBuffer;
+  readonly triangleSides: SegmentBuffer;
   readonly regions: VertexBuffer;
   readonly curves: SegmentBuffer;
   readonly states: SlotStateTexture;
@@ -19,6 +24,7 @@ export class ViewBuffers {
   constructor(gl: WebGL2RenderingContext) {
     this.faces = new VertexBuffer(gl, 'corners');
     this.edges = new SegmentBuffer(gl);
+    this.triangleSides = new SegmentBuffer(gl);
     this.regions = new VertexBuffer(gl, 'slotVertices');
     this.curves = new SegmentBuffer(gl);
     this.states = new SlotStateTexture(gl);
@@ -38,6 +44,16 @@ export class ViewBuffers {
     this.writeStates(geometry, codeOf);
   }
 
+  /**
+   * Replaces the sides of the triangles; their slots are those of the faces of the uploaded geometry.
+   *
+   * # Cost
+   * One upload of the segments.
+   */
+  uploadTriangleSides(sides: TriangleSides): void {
+    this.triangleSides.upload(sides.segments, sides.count);
+  }
+
   /** Replaces the slot states of the uploaded geometry. */
   writeStates(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
     this.states.write(geometry.slots.count, (target) => {
@@ -49,6 +65,7 @@ export class ViewBuffers {
   dispose(): void {
     this.faces.dispose();
     this.edges.dispose();
+    this.triangleSides.dispose();
     this.regions.dispose();
     this.curves.dispose();
     this.states.dispose();

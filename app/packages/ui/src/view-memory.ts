@@ -95,7 +95,10 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
     (camera === null || isCamera(camera)) &&
     typeof basePlanesShown === 'boolean' &&
     typeof originShown === 'boolean' &&
-    (displayStyle === 'shadedWithEdges' || displayStyle === 'shaded' || displayStyle === 'wireframe') &&
+    (displayStyle === 'shadedWithEdges' ||
+      displayStyle === 'shadedWithEdgesAndTriangles' ||
+      displayStyle === 'shaded' ||
+      displayStyle === 'wireframe') &&
     (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'evaluate' || commandTab === 'debug') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&
     typeof xrayOpen === 'boolean' &&

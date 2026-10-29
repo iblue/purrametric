@@ -14,11 +14,15 @@ import {
   debugColor,
   EDGE_FULL_WIDTH_SHARE,
   EDGE_MIN_WIDTH_SCALE,
+  DEBUG_ON_MODEL_STROKE_WIDTH,
   EDGE_WIDTHS,
   edgeWidths,
   edgeWidthScale,
   opaque,
+  TRIANGLE_SIDE_COLOR,
+  TRIANGLE_SIDE_WIDTH,
 } from './palette';
+import { drawsTriangleSides } from './renderer';
 import { OCCLUSION_SAMPLES } from './shaders/occlusion';
 
 const PRECISION = 6;
@@ -52,9 +56,20 @@ describe('palette', () => {
   it('draws the plain edges in every display style but the shaded one, and the emphasized ones in all', () => {
     expect(edgeWidths('shadedWithEdges')).toEqual(EDGE_WIDTHS);
     expect(edgeWidths('wireframe')).toEqual(EDGE_WIDTHS);
+    expect(edgeWidths('shadedWithEdgesAndTriangles')).toEqual(EDGE_WIDTHS);
     const [plain, ...emphasized] = edgeWidths('shaded');
     expect(plain).toBe(0);
     expect(emphasized).toEqual(EDGE_WIDTHS.slice(1));
+  });
+
+  it('draws the sides of the triangles only shaded with edges and triangles, thinner than edges and translucent', () => {
+    expect(drawsTriangleSides('shadedWithEdgesAndTriangles')).toBe(true);
+    for (const style of ['shadedWithEdges', 'shaded', 'wireframe'] as const) {
+      expect(drawsTriangleSides(style)).toBe(false);
+    }
+    expect(TRIANGLE_SIDE_WIDTH).toBeLessThan(EDGE_WIDTHS[0]);
+    expect(TRIANGLE_SIDE_WIDTH).toBeLessThan(DEBUG_ON_MODEL_STROKE_WIDTH);
+    expect(TRIANGLE_SIDE_COLOR[3]).toBeLessThan(1);
   });
 
   it('writes CSS colours', () => {

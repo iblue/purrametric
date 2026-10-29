@@ -313,3 +313,65 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
     bounds: bounds.build(),
   };
 }
+
+/** The sides of the triangles of a view's faces as line segments, laid out as `ViewGeometry.edgeSegments`. */
+export interface TriangleSides {
+  readonly segments: Float32Array<ArrayBuffer>;
+  readonly count: number;
+}
+
+/** The sides of a triangle: its corners 0 to 1, 1 to 2 and 2 to 0. */
+const TRIANGLE_SIDES = [
+  [0, 1],
+  [1, 2],
+  [2, 0],
+] as const;
+
+/**
+ * The sides of the triangles of all faces of a view as line segments, each with the slot of its face, so that it shows
+ * the mesh as the view holds it. A side two triangles of a face share is written once; a side on the boundary of a
+ * face is written too, once per face at it, since the edge drawn over it hides it. Assembled apart from the view's
+ * geometry, only for a display style that draws them, as they cost more memory than the edges.
+ *
+ * # Preconditions
+ * `geometry` is assembled by `assembleViewGeometry`: the faces have the slots 0 … faces − 1 in their order, and their
+ * triangles' indices lie within their points.
+ *
+ * # Cost
+ * O(t) for t triangles: a set of the sides of each face while it is walked, and 32 bytes per side (about one and a half
+ * sides per triangle in a fine mesh); one copy to trim the result.
+ */
+export function assembleTriangleSides(geometry: ViewGeometry): TriangleSides {
+  let triangleCount = 0;
+  for (const face of geometry.faces) {
+    triangleCount += face.triangles.length / 3;
+  }
+  const most = new Float32Array(triangleCount * TRIANGLE_SIDES.length * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+  let vertex = 0;
+  geometry.faces.forEach((face, slot) => {
+    const pointCount = face.positions.length / 3;
+    const written = new Set<number>();
+    for (let t = 0; t < face.triangles.length; t += 3) {
+      for (const [from, to] of TRIANGLE_SIDES) {
+        const a = element(face.triangles, t + from);
+        const b = element(face.triangles, t + to);
+        // The side as a number: its smaller point times the number of points plus its larger point.
+        const side = Math.min(a, b) * pointCount + Math.max(a, b);
+        if (written.has(side)) {
+          continue;
+        }
+        written.add(side);
+        for (let end = 0; end < SEGMENT_VERTICES; end++) {
+          const point = end === 0 ? a : b;
+          const base = vertex * SLOT_VERTEX_STRIDE;
+          for (let axis = 0; axis < 3; axis++) {
+            most[base + axis] = element(face.positions, point * 3 + axis);
+          }
+          most[base + SLOT_VERTEX_SLOT] = slot;
+          vertex++;
+        }
+      }
+    }
+  });
+  return { segments: most.slice(0, vertex * SLOT_VERTEX_STRIDE), count: vertex / SEGMENT_VERTICES };
+}

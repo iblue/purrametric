@@ -42,11 +42,11 @@ import { overlayContext, paintOverlay, projectForOverlay } from './overlay';
 import { pick } from './pick/picking';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
-import { Renderer } from './render/renderer';
+import { drawsTriangleSides, Renderer } from './render/renderer';
 import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
 import { Scene } from './scene/scene';
 import type { DebugGeometry } from './scene/debug-geometry';
-import type { ViewGeometry } from './scene/view-geometry';
+import type { TriangleSides, ViewGeometry } from './scene/view-geometry';
 
 /** Every kind of object the viewer can pick; all are pickable until the UI restricts them. */
 const ALL_PICK_KINDS: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane', 'debug'];
@@ -56,6 +56,8 @@ interface Uploaded {
   geometry: ViewGeometry | null;
   /** The emphasis its states show: the revision of the emphasis, or none for a view shown without emphasis. */
   emphasis: number | null;
+  /** The sides of the triangles last uploaded, or none before any. */
+  sides: TriangleSides | null;
 }
 
 /** The size of a drawing buffer in device pixels. */
@@ -360,11 +362,14 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
-  /** The GPU copy of a view, brought up to date; `emphasized` for the active view. */
-  private prepare(geometry: ViewGeometry, key: ViewKind): ViewBuffers {
+  /**
+   * The GPU copy of a view, brought up to date, with the sides of the triangles of its faces if `sides` are given (they
+   * are assembled from `geometry`); `emphasized` for the active view.
+   */
+  private prepare(geometry: ViewGeometry, key: ViewKind, sides: TriangleSides | null): ViewBuffers {
     let entry = this.buffers.get(key);
     if (entry === undefined) {
-      entry = { buffers: new ViewBuffers(this.gl), uploaded: { geometry: null, emphasis: null } };
+      entry = { buffers: new ViewBuffers(this.gl), uploaded: { geometry: null, emphasis: null, sides: null } };
       this.buffers.set(key, entry);
     }
     const { buffers, uploaded } = entry;
@@ -374,6 +379,10 @@ class ViewerImpl implements Viewer {
       buffers.upload(geometry, codeOf);
     } else if (uploaded.emphasis !== emphasis) {
       buffers.writeStates(geometry, codeOf);
+    }
+    if (sides !== null && uploaded.sides !== sides) {
+      buffers.uploadTriangleSides(sides);
+      uploaded.sides = sides;
     }
     uploaded.geometry = geometry;
     uploaded.emphasis = emphasis;
@@ -434,7 +443,14 @@ class ViewerImpl implements Viewer {
       height: this.canvases.model.height,
       reach,
       style: this.displayStyle,
-      active: { buffers: this.prepare(activeGeometry, this.scene.activeView), faceBounds: activeGeometry.faceBounds },
+      active: {
+        buffers: this.prepare(
+          activeGeometry,
+          this.scene.activeView,
+          drawsTriangleSides(this.displayStyle) ? this.scene.activeTriangleSides() : null,
+        ),
+        faceBounds: activeGeometry.faceBounds,
+      },
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
     });

@@ -37,7 +37,9 @@ import {
 } from './face-corners';
 import { Scene } from './scene';
 import {
+  assembleTriangleSides,
   assembleViewGeometry,
+  type TriangleSides,
   SEGMENT_VERTICES,
   SLOT_STATE_BYTES,
   SLOT_VERTEX_SLOT,
@@ -225,6 +227,73 @@ describe('assembleViewGeometry', () => {
     expect(geometry.cornerCount).toBe(0);
     expect(geometry.slots.count).toBe(0);
     expect(geometry.bounds).toBeNull();
+  });
+});
+
+/** A side as text: the slot of its face and its two ends, `x,y,z` each, in either order. */
+function sideKey(slot: number, ends: readonly (readonly number[])[]): string {
+  return `${slot}:${ends
+    .map((end) => end.join())
+    .toSorted()
+    .join('|')}`;
+}
+
+/** The sides written as segments, as `sideKey`s; both ends of a segment carry the slot of its face. */
+function writtenSides(sides: TriangleSides): string[] {
+  return Array.from({ length: sides.count }, (_, i) => {
+    const at = (end: number) => (i * SEGMENT_VERTICES + end) * SLOT_VERTEX_STRIDE;
+    const point = (end: number) => Array.from(sides.segments.subarray(at(end), at(end) + 3));
+    const slot = sides.segments[at(0) + SLOT_VERTEX_SLOT] ?? Number.NaN;
+    expect(sides.segments[at(1) + SLOT_VERTEX_SLOT]).toBe(slot);
+    return sideKey(slot, [point(0), point(1)]);
+  });
+}
+
+describe('assembleTriangleSides', () => {
+  const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
+
+  it('writes each side of the triangles of a face once, the shared ones too, with the slot of its face', () => {
+    const view = new ViewState();
+    view.set(composedView({ bodies: [box], faces }));
+    const geometry = assembleViewGeometry(view);
+    const sides = assembleTriangleSides(geometry);
+    // Two triangles per square: its four sides and the diagonal they share.
+    expect(sides.count).toBe(6 * 5);
+    expect(sides.segments).toHaveLength(6 * 5 * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+    // The special case (each side once) against the general one (every side of every triangle, then the distinct).
+    const every = new Set<string>();
+    geometry.faces.forEach((face, slot) => {
+      const point = (index: number) => Array.from({ length: 3 }, (_, axis) => face.positions[index * 3 + axis] ?? 0);
+      for (let t = 0; t < face.triangles.length; t += 3) {
+        for (const [from, to] of [
+          [0, 1],
+          [1, 2],
+          [2, 0],
+        ] as const) {
+          every.add(sideKey(slot, [point(face.triangles[t + from] ?? 0), point(face.triangles[t + to] ?? 0)]));
+        }
+      }
+    });
+    const written = writtenSides(sides);
+    expect(written).toHaveLength(every.size);
+    expect(new Set(written)).toEqual(every);
+  });
+
+  it('writes nothing for a view without faces', () => {
+    const sides = assembleTriangleSides(assembleViewGeometry(new ViewState()));
+    expect(sides.count).toBe(0);
+    expect(sides.segments).toHaveLength(0);
+  });
+
+  it('is assembled for the active geometry once, and anew when the view changes', () => {
+    const scene = new Scene();
+    const main = composedView({ bodies: [box], faces });
+    scene.setModelViews(modelViews({ Main: main }));
+    const first = scene.activeTriangleSides();
+    expect(first.count).toBe(6 * 5);
+    expect(scene.activeTriangleSides()).toBe(first);
+    scene.setModelViews(modelViews({ Main: composeView(main, modelView({ bodies: [box], removedFaces: [10] })) }));
+    expect(scene.activeTriangleSides().count).toBe(5 * 5);
   });
 });
 

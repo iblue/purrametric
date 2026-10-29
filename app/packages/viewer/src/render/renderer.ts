@@ -1,7 +1,8 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its shaded faces, the base planes, its regions, its edges, the debug values, and the sketch curves on
-// top. The display style decides about faces and edges: shaded with edges draws both, shaded only the emphasized edges,
-// a wireframe no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
+// view's faces, its shaded faces, the base planes, its regions, the sides of its triangles, its edges, the debug
+// values, and the sketch curves on top. The display style decides about faces and edges: shaded with edges draws both,
+// shaded with edges and triangles also the sides of the triangles under the edges, shaded only the emphasized edges, a
+// wireframe no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
@@ -53,6 +54,8 @@ import {
   REGION_FILL,
   SKETCH_STROKE,
   SKETCH_STROKE_WIDTH,
+  TRIANGLE_SIDE_COLOR,
+  TRIANGLE_SIDE_WIDTH,
 } from './palette';
 import { ShadowMap } from './shadow-map';
 import { FULLSCREEN_VERTEX } from './shaders/common';
@@ -94,6 +97,14 @@ const UNIT_IRRADIANCE = 2;
 const UNIT_REFLECTANCE_TABLE = 3;
 const UNIT_SHADOW = 4;
 const UNIT_OCCLUSION = 5;
+
+/**
+ * Whether a display style draws the sides of the triangles of the active view's faces, which the frame then takes from
+ * `ViewBuffers.triangleSides`.
+ */
+export function drawsTriangleSides(style: DisplayStyle): boolean {
+  return style === 'shadedWithEdgesAndTriangles';
+}
 
 /** What a frame shows. */
 export interface FrameInput {
@@ -234,6 +245,12 @@ export class Renderer {
    * screen in every frame.
    */
   private readonly edgeStyle = lineStyle(EDGE_COLORS, EDGE_WIDTHS);
+  /**
+   * The sides of the triangles: one colour and one width whatever the emphasis of their face, which its tint shows, and
+   * not scaled for the model's size on screen as the edges are, so that they stay as thin and as readable at every
+   * zoom.
+   */
+  private readonly triangleSideStyle = lineStyle(uniformTable(TRIANGLE_SIDE_COLOR), uniformTable(TRIANGLE_SIDE_WIDTH));
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
@@ -272,8 +289,9 @@ export class Renderer {
    *
    * # Cost
    * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe), one of its edges, regions
-   * and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes. A line costs one instance
-   * of four vertices per segment; the plain edges of a shaded view cost theirs as well, drawn without width.
+   * and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes, and where the style draws
+   * them one of the sides of the triangles. A line costs one instance of four vertices per segment; the plain edges of
+   * a shaded view cost theirs as well, drawn without width.
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
@@ -321,6 +339,9 @@ export class Renderer {
         active.faceBounds === null ? 1 : edgeWidthScale(boundsDiagonal(active.faceBounds), frame.pose.height);
       for (const [code, width] of edgeWidths(frame.style).entries()) {
         this.edgeStyle.widths[code] = width * scale;
+      }
+      if (drawsTriangleSides(frame.style)) {
+        this.drawLines(active.buffers.triangleSides, active.buffers.states, this.triangleSideStyle, lines, 'scene');
       }
       if (shaded) {
         this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');

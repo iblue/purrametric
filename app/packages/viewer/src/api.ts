@@ -93,10 +93,12 @@ export type StandardView = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right
 
 /**
  * How the model's faces and edges are drawn. `shadedWithEdges`: the faces shaded, the edges on them where no face lies
- * in front. `shaded`: the faces shaded, only the emphasized edges on them (e.g. the hovered one). `wireframe`: no
- * faces, every edge, also those at the back; faces still hide nothing from picking then, as they are not seen.
+ * in front. `shadedWithEdgesAndTriangles`: as `shadedWithEdges`, with the sides of the triangles of the meshes the
+ * viewer holds drawn thin over the faces, so that the tessellation the kernel sent is seen as it is. `shaded`: the
+ * faces shaded, only the emphasized edges on them (e.g. the hovered one). `wireframe`: no faces, every edge, also those
+ * at the back; faces still hide nothing from picking then, as they are not seen.
  */
-export type DisplayStyle = 'shadedWithEdges' | 'shaded' | 'wireframe';
+export type DisplayStyle = 'shadedWithEdges' | 'shadedWithEdgesAndTriangles' | 'shaded' | 'wireframe';
 
 /** How an object is emphasized. */
 export type Emphasis = 'hover' | 'selected' | 'error';

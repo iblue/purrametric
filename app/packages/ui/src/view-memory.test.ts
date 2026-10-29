@@ -45,6 +45,14 @@ describe('view memory', () => {
     expect(recallView(null)).toBeNull();
   });
 
+  it('recalls every display style', () => {
+    const kept = storage();
+    for (const displayStyle of ['shadedWithEdges', 'shadedWithEdgesAndTriangles', 'shaded', 'wireframe'] as const) {
+      keepView(kept, { ...VIEW, displayStyle });
+      expect(recallView(kept)?.displayStyle).toBe(displayStyle);
+    }
+  });
+
   it('recalls nothing of what is no view', () => {
     const kept = storage();
     for (const broken of [

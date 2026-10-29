@@ -367,6 +367,13 @@ const BODIES = {
     `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
+  displayShadedWithEdgesAndTriangles:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 7L20.66 7M3.34 7L12 22M12 12L20.66 17" stroke="${INK}" stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
   displayShaded:
     `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
     `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${ACCENT_MID}" stroke="none"/>` +

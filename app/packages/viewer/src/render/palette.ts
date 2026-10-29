@@ -108,6 +108,22 @@ export function edgeWidthScale(modelSize: number, viewHeight: number): number {
   return Math.min(1, Math.max(EDGE_MIN_WIDTH_SCALE, modelSize / viewHeight / EDGE_FULL_WIDTH_SHARE));
 }
 
+/**
+ * The colour of the sides of the triangles of the faces' meshes: a dark steel blue, far from the near-black of the
+ * edges, the grey and the yellow of the materials and the colours of emphasis, and darker than the faces, so that it
+ * reads on every shading. Translucent, at a little under half: where the triangles are smaller than a few pixels (a
+ * fine mesh seen from afar) the sides cover the face, and then they darken it by less than half instead of hiding its
+ * shading, so that the face stays one face and the denser regions of its mesh show as darker.
+ */
+export const TRIANGLE_SIDE_COLOR: Rgba = [...rgb(0x1f4e79), 0.45];
+
+/**
+ * The width of the sides of the triangles, in CSS pixels at every zoom: thinner than a plain edge (`EDGE_WIDTHS`) and
+ * than the lines of debug values on the model, so that the edges stand out of the mesh and the sides of a fine mesh
+ * stay apart. Below a device pixel the lines' shader draws it a device pixel wide and fainter, so it never breaks up.
+ */
+export const TRIANGLE_SIDE_WIDTH = 0.75;
+
 /** The colour of a base plane without emphasis: a light blue, like a construction plane on paper. */
 const PLANE: Vec3 = [0.45, 0.66, 0.92];
 

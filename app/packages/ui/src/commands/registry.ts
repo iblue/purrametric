@@ -50,12 +50,22 @@ const STANDARD_VIEW_ICONS: Readonly<Record<(typeof STANDARD_VIEWS)[number], Icon
 export const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
 
 /** The display styles of the HUD, in this order: from the most to the least drawn of the faces. */
-const DISPLAY_STYLES: readonly DisplayStyle[] = ['shadedWithEdges', 'shaded', 'wireframe'];
+const DISPLAY_STYLES: readonly DisplayStyle[] = [
+  'shadedWithEdgesAndTriangles',
+  'shadedWithEdges',
+  'shaded',
+  'wireframe',
+];
 
 /** The icon, label and tip of each display style. */
 const DISPLAY_STYLE_TEXTS: Readonly<
   Record<DisplayStyle, { readonly icon: IconName; readonly label: MessageKey; readonly tip: MessageKey }>
 > = {
+  shadedWithEdgesAndTriangles: {
+    icon: 'displayShadedWithEdgesAndTriangles',
+    label: 'command.displayShadedWithEdgesAndTriangles',
+    tip: 'tip.displayShadedWithEdgesAndTriangles',
+  },
   shadedWithEdges: {
     icon: 'displayShadedWithEdges',
     label: 'command.displayShadedWithEdges',

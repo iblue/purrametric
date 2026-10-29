@@ -12,8 +12,8 @@ import type { PlaneOwner, PlaneShape } from './plane-shapes';
 import { basePlaneShape, constructionPlaneShape, planeCorners, planeHalfSize } from './plane-shapes';
 import type { DebugGeometry } from './debug-geometry';
 import { assembleDebugGeometry } from './debug-geometry';
-import type { ViewGeometry } from './view-geometry';
-import { assembleViewGeometry } from './view-geometry';
+import type { TriangleSides, ViewGeometry } from './view-geometry';
+import { assembleTriangleSides, assembleViewGeometry } from './view-geometry';
 import { ViewState, ViewStates } from './view-state';
 
 /** What a hidden model shows: an empty view, assembled once. */
@@ -33,6 +33,8 @@ export class Scene {
   private planes: readonly Revived<BasePlaneView>[] = [];
   private constructionPlanesShown = true;
   private debugGeometry: DebugGeometry | null = null;
+  /** The sides of the triangles of the geometry they were assembled from, the one last asked for. */
+  private sides: { readonly geometry: ViewGeometry; readonly sides: TriangleSides } | null = null;
   private emphasisRevisionNumber = 0;
   private planeRevisionNumber = 0;
 
@@ -128,6 +130,21 @@ export class Scene {
   /** The geometry of the active view. */
   activeGeometry(): ViewGeometry {
     return this.modelShown ? this.geometry(this.active) : HIDDEN_MODEL;
+  }
+
+  /**
+   * The sides of the triangles of the active view's faces (see `assembleTriangleSides`), assembled anew only when its
+   * geometry changed.
+   *
+   * # Cost
+   * O(1) when current, else that of `assembleTriangleSides`.
+   */
+  activeTriangleSides(): TriangleSides {
+    const geometry = this.activeGeometry();
+    if (this.sides?.geometry !== geometry) {
+      this.sides = { geometry, sides: assembleTriangleSides(geometry) };
+    }
+    return this.sides.sides;
   }
 
   /** The emphasis code of a name in the active view. */

@@ -380,6 +380,9 @@ describe('Viewport', () => {
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole('button', { name: t('command.displayShaded') }));
     await waitFor(() => expect(viewer.displayStyle).toBe('shaded'));
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('button', { name: t('command.displayShadedWithEdgesAndTriangles') }));
+    await waitFor(() => expect(viewer.displayStyle).toBe('shadedWithEdgesAndTriangles'));
   });
 
   it('selects what the viewer picks under a click', async () => {

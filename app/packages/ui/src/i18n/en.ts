@@ -90,6 +90,7 @@ export const en = {
   'command.basePlanes': 'Base planes',
   'command.origin': 'Origin',
   'command.displayShadedWithEdges': 'Shaded with edges',
+  'command.displayShadedWithEdgesAndTriangles': 'Shaded with edges and triangles',
   'command.displayShaded': 'Shaded',
   'command.displayWireframe': 'Wireframe',
   'axis.x': 'X',
@@ -153,6 +154,8 @@ export const en = {
   'tip.origin': 'Show or hide the origin, of the model and of the open sketch.',
   'tip.standardView': 'Look at the model from a standard direction.',
   'tip.displayShadedWithEdges': 'Show the faces of the model shaded, with its visible edges.',
+  'tip.displayShadedWithEdgesAndTriangles':
+    'Show the faces of the model shaded, with its visible edges and the triangles the view draws them with.',
   'tip.displayShaded': 'Show the faces of the model shaded, without edges.',
   'tip.displayWireframe': 'Show only the edges of the model, also those at the back.',
   'tip.tool.select': 'Select entities, points and constraints; drag points.',
