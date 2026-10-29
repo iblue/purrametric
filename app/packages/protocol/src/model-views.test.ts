@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Revived } from './envelope';
 import type { FaceMesh, ModelView } from './generated';
-import { composeView, EMPTY_VIEW } from './model-views';
+import { composeView, EMPTY_VIEW, sendsMeshOf, viewChanges } from './model-views';
 
 /** A face mesh of one triangle with one edge. */
 function mesh(face: number, body: number): Revived<FaceMesh> {
@@ -77,5 +77,23 @@ describe('composeView', () => {
     expect(kept).toEqual(received);
     const before = buffersOf(received);
     buffersOf(kept).forEach((buffer, i) => expect(buffer).not.toBe(before[i]));
+  });
+});
+
+describe('sendsMeshOf', () => {
+  it('finds a face by its mesh, an edge on the boundary and a vertex at a corner of a mesh sent', () => {
+    const sent = change({ faces: [mesh(1, 9)], removedFaces: [2] });
+    expect([1, 101, 201].map((name) => sendsMeshOf(sent, name))).toEqual([true, true, true]);
+    // A face removed, the body and the objects of meshes not sent are not shown anew.
+    expect([2, 9, 3, 103].map((name) => sendsMeshOf(sent, name))).toEqual([false, false, false, false]);
+    expect(sendsMeshOf(change({}), 1)).toBe(false);
+  });
+});
+
+describe('viewChanges', () => {
+  it('takes the views of a reply that carries them, and none of another', () => {
+    const views = [change({ faces: [mesh(1, 9)] }), change({ kind: 'Base' })];
+    expect(viewChanges({ type: 'views', views })).toBe(views);
+    expect(viewChanges({ type: 'partFile', content: '' })).toEqual([]);
   });
 });

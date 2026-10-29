@@ -1,6 +1,7 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
+  type FaceMesh,
   type FeatureView,
   type ModelView,
   type NameNode,
@@ -32,6 +33,23 @@ function emptyView(kind: ModelView['kind']): ModelView {
   return { kind, reset: true, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [] };
 }
 
+/** A face mesh with one edge and no points, as the kernel sends it; the store looks only at its names. */
+function wireMesh(face: number, edge: number): FaceMesh {
+  const f32 = { $buffer: 'f32', offset: 0, len: 0 } as const;
+  const u32 = { $buffer: 'u32', offset: 0, len: 0 } as const;
+  return {
+    face,
+    body: 1,
+    planar: true,
+    positions: f32,
+    normals: f32,
+    sideNormals: f32,
+    triangles: u32,
+    edges: [{ edge, curve: 'line', indices: u32, tangents: f32, curvatures: f32 }],
+    vertices: [],
+  };
+}
+
 /**
  * A kernel double with a part of sketch features and one sketch, enough for the flows of the store. Names count up
  * from 100 for the objects of the sketch.
@@ -43,6 +61,15 @@ class FakeKernel {
   failSketchOps = false;
   /** Whether `openPart` opens the content; if not, the kernel refuses it as no part file. */
   opensParts = true;
+  /** The meshes every view sends: those of a new part, a refresh and a preview. */
+  meshes: FaceMesh[] = [];
+  /** Whether an object is inspected; if not, the kernel refuses it as an object of no kind it inspects. */
+  inspects = false;
+
+  /** A view of the kind that resets it to the meshes of the double. */
+  view(kind: ModelView['kind']): ModelView {
+    return { ...emptyView(kind), faces: this.meshes };
+  }
 
   part(): PartView {
     return { features: this.features, rollback: this.features.length, canUndo: true, canRedo: false };
@@ -55,7 +82,7 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
       case 'newPart':
         this.features = [];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [this.view('Main')] } };
       case 'openPart':
         if (!this.opensParts) {
           return { kind: 'failed', error: { type: 'badRequest', detail: 'not a part file' } };
@@ -108,7 +135,7 @@ class FakeKernel {
           body: {
             type: 'previewed',
             part: { ...this.part(), features, rollback: features.length },
-            views: [emptyView('Preview')],
+            views: [this.view('Preview')],
             parameters: [PARAMETER],
           },
         };
@@ -116,7 +143,7 @@ class FakeKernel {
       case 'endPreview':
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
       case 'refresh':
-        return { kind: 'ok', body: { type: 'views', views: [emptyView('Main')] } };
+        return { kind: 'ok', body: { type: 'views', views: [this.view('Main')] } };
       case 'openSketch':
         this.sketch = {
           feature: body.feature,
@@ -185,7 +212,20 @@ class FakeKernel {
       case 'redoSketch':
         return { kind: 'failed', error: { type: 'wrongState', code: 'History' } };
       case 'inspect':
-        return { kind: 'failed', error: { type: 'unsupported', code: 'Inspect.Kind' } };
+        if (!this.inspects) {
+          return { kind: 'failed', error: { type: 'unsupported', code: 'Inspect.Kind' } };
+        }
+        return {
+          kind: 'ok',
+          body: {
+            type: 'inspection',
+            inspection: {
+              object: { kind: 'Edge', index: body.object },
+              fields: [],
+              drawing: { description: '', shapes: [], names: [] },
+            },
+          },
+        };
       case 'dimensionCandidates':
         return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
     }
@@ -615,8 +655,8 @@ describe('restore', () => {
 });
 
 /** A started store whose timers of refreshes the test runs. */
-async function startedWithTimers() {
-  const running = await started();
+async function startedWithTimers(kernel = new FakeKernel()) {
+  const running = await started(kernel);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   return running;
 }
@@ -720,6 +760,34 @@ describe('the quality of the meshes', () => {
     app.actions.setDragging(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(transport.requestsOf('preview').map((body) => body.quality)).toEqual([fineQuality(0.25)]);
+  });
+
+  it('inspects again when the main view sends the mesh of the object anew, but not for a preview or other meshes', async () => {
+    const kernel = new FakeKernel();
+    const [face, edge] = [7, 8];
+    kernel.meshes = [wireMesh(face, edge)];
+    kernel.inspects = true;
+    const { app, transport } = await startedWithTimers(kernel);
+    await app.actions.inspect(edge);
+    expect(app.store.getState().inspection?.object).toBe(edge);
+    // A finer quality: the main view sends the meshes at the edge anew.
+    app.actions.setPixelSize(0.3);
+    await rest();
+    expect(transport.requestsOf('refresh')).toHaveLength(1);
+    expect(transport.requestsOf('inspect')).toEqual([
+      { type: 'inspect', object: edge },
+      { type: 'inspect', object: edge },
+    ]);
+    // A preview sends the same meshes, in its own view.
+    app.actions.beginFeature(extrusion(1), null, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    // A refresh of the main view that sends only other meshes.
+    kernel.meshes = [wireMesh(9, 10)];
+    app.actions.setPixelSize(0.1);
+    await rest();
+    expect(transport.requestsOf('refresh')).toHaveLength(2);
+    expect(transport.requestsOf('inspect')).toHaveLength(2);
   });
 
   it('asks for the preview shown again with the views at a finer quality, but not while a value is dragged', async () => {

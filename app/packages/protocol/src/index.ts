@@ -2,4 +2,13 @@
 // pm-server (the functions that draw values for the debugger), and the envelope.
 export * from './generated';
 export { BUFFER_ALIGNMENT, decodeEnvelope, encodeEnvelope, EnvelopeError, type Revived } from './envelope';
-export { type ComposedView, composeView, EMPTY_VIEW, EMPTY_VIEWS, type ModelViews, VIEW_KINDS } from './model-views';
+export {
+  type ComposedView,
+  composeView,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type ModelViews,
+  sendsMeshOf,
+  viewChanges,
+  VIEW_KINDS,
+} from './model-views';

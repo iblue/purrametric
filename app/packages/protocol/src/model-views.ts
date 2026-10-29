@@ -13,6 +13,7 @@ import type {
   ModelView,
   NameId,
   PlaneDisplay,
+  ReplyBody,
   SketchDisplay,
   ViewKind,
 } from './generated';
@@ -60,6 +61,34 @@ export function composeView(view: ComposedView, change: Revived<ModelView>): Com
     faces.set(mesh.face, copiedMesh(mesh));
   }
   return { bodies: change.bodies, faces, sketches: change.sketches, planes: change.planes };
+}
+
+/** The changes of the views a reply carries, in their order; none for a reply without views. */
+export function viewChanges(reply: Revived<ReplyBody>): readonly Revived<ModelView>[] {
+  return reply.type === 'part' ||
+    reply.type === 'previewed' ||
+    reply.type === 'sketchClosed' ||
+    reply.type === 'sketch' ||
+    reply.type === 'views'
+    ? reply.views
+    : [];
+}
+
+/**
+ * Whether a change of a view sends a mesh in which the face, edge or vertex `name` occurs: the mesh of the face, or a
+ * mesh with the edge on its boundary or the vertex at a corner. The objects such a change shows anew, e.g. at another
+ * quality.
+ *
+ * # Cost
+ * O(edges and corners of the meshes sent).
+ */
+export function sendsMeshOf(change: Revived<ModelView>, name: NameId): boolean {
+  return change.faces.some(
+    (mesh) =>
+      mesh.face === name ||
+      mesh.edges.some((edge) => edge.edge === name) ||
+      mesh.vertices.some((vertex) => vertex.vertex === name),
+  );
 }
 
 /** A face mesh whose arrays are copies, so that it holds nothing of the envelope it came in. */

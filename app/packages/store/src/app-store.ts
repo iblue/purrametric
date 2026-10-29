@@ -33,6 +33,8 @@ import {
   type RequestError,
   type Revived,
   type SketchView,
+  sendsMeshOf,
+  viewChanges,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -358,11 +360,6 @@ export function createApp(dependencies: AppDependencies): App {
     const part = changedPart(request, body);
     if (part !== null) {
       store.setState({ part });
-      // The inspected object may have changed with the part, or be gone.
-      const inspected = store.getState().inspection;
-      if (inspected !== null) {
-        void inspect(inspected.object);
-      }
     }
   };
 
@@ -432,15 +429,7 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   const applyViewsOf = (body: Revived<ReplyBody>) => {
-    if (
-      body.type === 'part' ||
-      body.type === 'previewed' ||
-      body.type === 'sketchClosed' ||
-      body.type === 'sketch' ||
-      body.type === 'views'
-    ) {
-      applyViews(body.views);
-    }
+    applyViews(viewChanges(body));
   };
 
   /** The quality of the views of a new or opened part: that of the view, or the kernel's default without one. */
@@ -454,6 +443,28 @@ export function createApp(dependencies: AppDependencies): App {
     viewQuality,
   );
   store.setState({ canCancel: client.canCancel });
+
+  /**
+   * Asks again about the inspected object after a reply that can change what the kernel tells about it, once per
+   * reply: one whose request changed the part (its fields can have changed, or it is gone), or one whose main view
+   * sends a mesh in which it occurs (`sendsMeshOf`), e.g. a refresh at a finer quality, since the inspection shows the
+   * mesh the main view holds. Views of other kinds (preview, base) do not count: the inspection is of the main view.
+   *
+   * Rejected: asking again after every change of the main view. A change that sends only other faces leaves the mesh
+   * of the object as it was, and an inspection costs a request with the copy of the mesh.
+   */
+  const followInspection = (request: RequestBody['type'], body: Revived<ReplyBody>) => {
+    const inspected = store.getState().inspection;
+    if (inspected === null) {
+      return;
+    }
+    if (
+      changedPart(request, body) !== null ||
+      viewChanges(body).some((view) => view.kind === 'Main' && sendsMeshOf(view, inspected.object))
+    ) {
+      void inspect(inspected.object);
+    }
+  };
 
   /** Counts the inspections, so that the answer to an earlier one does not replace a later one. */
   let inspections = 0;
@@ -486,6 +497,7 @@ export function createApp(dependencies: AppDependencies): App {
     const outcome = await client.request(body, options);
     if (outcome.kind === 'ok') {
       applyViewsOf(outcome.body);
+      followInspection(body.type, outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
       notify('error', { kind: 'requestFailed', error: outcome.error });
     } else if (outcome.kind === 'unavailable') {
