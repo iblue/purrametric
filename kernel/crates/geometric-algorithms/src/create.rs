@@ -447,6 +447,13 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
 /// in the domain (the point lies beside a side that the surface does not continue), the nearest point over the range
 /// of the knots.
 ///
+/// Decision: Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole
+/// plane), not by those in the window of a search about `near` ([`Surface::search_window`]), a fraction of a span. A
+/// step of the table moves the foot by up to [`UNROLL_MAX_STEP`] in a coordinate, whatever the spans of the surface,
+/// and a foot beside a side the surface does not continue must stop at that end or fail there for the fallback,
+/// wherever the end lies; a window would let Newton run past an end beyond it into the extension that folds. The
+/// domain of a NURBS surface is computed once per surface, without fits.
+///
 /// # Preconditions
 /// The surface is analytic or a NURBS surface.
 fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
@@ -455,7 +462,7 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
     let uv = match (surface, near) {
         (Surface::Nurbs(n), None) => surface_distance::project(surface, p, n.knot_range()).0,
         (Surface::Nurbs(n), Some(near)) => {
-            match surface.foot(p, near, surface.domain(Box2::unbounded()).range, PROJECTION_TARGET) {
+            match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
                 // point of the range of the knots, unrolled nearest to `near`.

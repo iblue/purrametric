@@ -205,6 +205,12 @@ impl<'g> Job<'g> {
     /// the line), the signed distance from the fillet is flat with rate zero on the side of the plane, and the touch
     /// was placed anywhere there, a few 10⁻⁴ mm from the crossing of the circle with the line, where the edge of the
     /// line meets the hole. Unclamped, it is a parabola with its vertex on the line.
+    ///
+    /// Decision: the domain over the whole plane, not over a window about the curve ([`Surface::domain_around`]).
+    /// The probes ask for the nearest point of the whole surface, whose foot lies anywhere in its parameter plane (a
+    /// circle about the axis of a cylinder has its feet all around it), so no window follows from the question; and
+    /// the domain of an analytic surface is a closed form, without the fits that a window saves on a blend surface,
+    /// which the probes measure over `uv`.
     fn probed(&self) -> Box2 {
         if self.probes_whole_surface() {
             self.surface.domain(Box2::unbounded()).range
