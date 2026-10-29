@@ -400,6 +400,113 @@ struct Candidate {
     ends: Vec<(usize, usize)>,
 }
 
+/// What resolving a crossing gives besides its branches (see [`Search::crossing`]): the candidates at the other ends
+/// of the branches it traced, and the ends of branches that moved to another branch when it split them, (from, to),
+/// which the candidates still to come follow.
+#[derive(Default)]
+struct Resolved {
+    extra: Vec<Candidate>,
+    moved: Vec<[(usize, usize); 2]>,
+    /// The branches that lie within the radius of the crossing whole: one with it, they go once every candidate is
+    /// resolved.
+    dropped: Vec<usize>,
+    /// The pieces rebuilt at the crossing, see [`Search::replace_meeting`].
+    rebuilt: Vec<usize>,
+}
+
+/// A part of a branch rebuilt at a crossing (see [`Search::replace_meeting`]): the piece, which of its ends lie at the
+/// crossing, and its other singular ends with their points.
+type Rebuilt = (Raw, [bool; 2], Vec<(usize, Vec3)>);
+
+/// How a branch meets a crossing that it does not end at yet (see [`Search::crossing`]).
+#[derive(Clone, Copy)]
+enum Meets {
+    /// It passes the crossing at its parameter t, inside its range, within the reach of the crossing.
+    Passes(f64),
+    /// Its end (0 its start, 1 its end), where it leaves a range, lies within the radius of the crossing.
+    RunsInto(usize),
+}
+
+/// A crossing being resolved (see [`Search::crossing`]): its point, its four half directions with their zones s₀,
+/// the radius within which candidates are one with it, and its reach w₁, within which a branch passes it.
+struct CrossingAt {
+    point: GuidePoint,
+    halves: Vec<(Vec3, f64)>,
+    radius: f64,
+    reach: f64,
+}
+
+impl CrossingAt {
+    /// Per half direction, whether an end at the crossing runs along it, the ends leaving it along `leaving`: each end
+    /// along a half of its own, the ends matched to the halves one to one with the least sum of the angles between
+    /// them (the first such matching in the order of the halves); every half where there are as many ends as halves.
+    ///
+    /// Decision: one to one, not each end to its nearest half. Two branches along one half would be one branch twice,
+    /// so the ends at a crossing take distinct halves. Near the crossing the arms of a branch that passes it leave it
+    /// along their hyperbola, not along the halves yet, and in a shallow crossing the halves of one side lie close
+    /// together: in the round of the rim of a revolved teardrop with a rounded tip (eigenvalues 1 : 55, the halves of
+    /// one side 15° apart) both arms towards a nearby rim left the crossing 10° from both halves of that side, both
+    /// took the nearer one, and the other was traced anew, a duplicate of an arm 4·10⁻⁴ away.
+    ///
+    /// # Cost
+    /// O(h!) for h = 4 halves: 24 matchings at most.
+    fn claimed(&self, leaving: &[Vec3]) -> Vec<bool> {
+        let n = self.halves.len();
+        if leaving.len() >= n {
+            return vec![true; n];
+        }
+        let mut best: Option<(f64, Vec<usize>)> = None;
+        self.match_halves(leaving, &mut Vec::with_capacity(leaving.len()), 0.0, &mut best);
+        let mut claimed = vec![false; n];
+        for h in best.expect("fewer ends than halves have a matching").1 {
+            claimed[h] = true;
+        }
+        claimed
+    }
+
+    /// Extends the matching `assignment` of the first ends of `leaving` to distinct halves, at the sum of angles
+    /// `cost`, by every half still free for the next end, and keeps the complete matching of least cost in `best`.
+    fn match_halves(
+        &self,
+        leaving: &[Vec3],
+        assignment: &mut Vec<usize>,
+        cost: f64,
+        best: &mut Option<(f64, Vec<usize>)>,
+    ) {
+        let Some(&d) = leaving.get(assignment.len()) else {
+            if best.as_ref().is_none_or(|(least, _)| cost < *least) {
+                *best = Some((cost, assignment.clone()));
+            }
+            return;
+        };
+        for h in 0..self.halves.len() {
+            if !assignment.contains(&h) {
+                assignment.push(h);
+                self.match_halves(leaving, assignment, cost + self.halves[h].0.angle(d), best);
+                assignment.pop();
+            }
+        }
+    }
+
+    /// The zone of an end traced towards the crossing: fixed there, and as long as its reach, within which a branch
+    /// that passes the crossing passes it.
+    fn fixed(&self) -> TouchZone {
+        TouchZone {
+            length: self.reach,
+            end: Some(self.point),
+        }
+    }
+
+    /// True if the piece `r` stays within the radius of the crossing: one with it, as a candidate there is.
+    fn holds(&self, r: &Raw) -> bool {
+        r.curve
+            .bounding_box(r.t0, r.t1)
+            .corners()
+            .iter()
+            .all(|x| x.dist(self.point.position) <= self.radius)
+    }
+}
+
 /// The intersection of two surfaces without a closed form, see the module: the branches and the points `Touching`,
 /// before the hints are applied.
 ///
@@ -1288,7 +1395,24 @@ impl<'s> Search<'s> {
     /// ahead came back and the branch was closed. Rejected: an open branch from the exit ahead around to the seed,
     /// which as the end of the walk behind is no point of exit, and which ends at a bound the loop does not cross.
     fn branch(&self, seed: GuidePoint) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
-        let open = Arc::new(IntersectionCurve::new(self.pair.clone(), seed, false));
+        self.branch_with(seed, [None, None])
+    }
+
+    /// The same with the zones `preset` (behind, ahead) from the start: an end towards a crossing known before the
+    /// branch is traced, fixed at that crossing, where the guide ends also if tracing passes the crossing instead of
+    /// running into it (see [`TouchZone::end`]). A singular end with a preset zone keeps it; the others get theirs as
+    /// in [`Search::branch`].
+    fn branch_with(
+        &self,
+        seed: GuidePoint,
+        preset: [Option<TouchZone>; 2],
+    ) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
+        let traced = IntersectionCurve::new(self.pair.clone(), seed, false);
+        let open = Arc::new(if preset == [None, None] {
+            traced
+        } else {
+            traced.with_touch_zones(preset)
+        });
         let ends = match self.walk(&open, Direction::Ahead)?.end() {
             Some(ahead) => self.walk(&open, Direction::Behind)?.end().map(|behind| (behind, ahead)),
             None => None,
@@ -1303,27 +1427,30 @@ impl<'s> Search<'s> {
             .filter_map(|(index, p)| p.map(|p| (index, p)))
             .collect();
         let limits = [start_limit, end_limit];
-        let unzoned = raw(&open, t0, t1, false, limits);
+        let walked = raw(&open, t0, t1, false, limits);
         if t0 == t1 {
             // No step from the seed: the caller drops it where both ways end at a bound, otherwise it takes it for a
             // singular point.
-            return Ok((unzoned, singular));
+            return Ok((walked, singular));
         }
-        let mut zones = [None, None];
+        let mut zones = preset;
         for &(index, p) in &singular {
+            if preset[index].is_some() {
+                continue;
+            }
             let c = self.critical_near(p);
             if self.gap(&c) > self.tol {
                 continue;
             }
             let halves = self.crossing_directions(&c);
-            if let Some(d) = self.away(&unzoned, index, c.position)
+            if let Some(d) = self.away(&walked, index, c.position)
                 && let Some(&(_, length)) = halves.iter().min_by(|x, y| x.0.angle(d).total_cmp(&y.0.angle(d)))
             {
                 zones[index] = Some(TouchZone { length, end: None });
             }
         }
-        if zones == [None, None] {
-            return Ok((unzoned, singular));
+        if zones == preset {
+            return Ok((walked, singular));
         }
         let zoned = Arc::new(open.with_touch_zones(zones));
         Ok((raw(&zoned, t0, t1, false, limits), singular))
@@ -1343,11 +1470,24 @@ impl<'s> Search<'s> {
     /// between them, which would leave the deviation of the curve from the intersection unmeasured there.
     fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Result<Stop, IntersectionError> {
         let whole = Curve::Intersection(Arc::clone(curve));
+        // The end fixed for the zone of touch in this direction, with the length of the zone, if it lies within the
+        // ranges: a crossing on their rim.
+        let end = match direction {
+            Direction::Behind => curve.touch_zones()[0],
+            Direction::Ahead => curve.touch_zones()[1],
+        }
+        .and_then(|z| z.end.map(|e| (e, z.length)))
+        .filter(|(e, _)| self.within_ranges(e));
         for k in 0.. {
             let chunk = curve
                 .guide_chunk(direction, k)
                 .expect("a chunk follows every chunk that does not end the branch");
             for w in chunk.nodes().windows(2) {
+                if end.is_some_and(|(e, length)| w[0].position.dist(e.position) <= length) {
+                    // Within the zone of the crossing the branch ends at: a bound that passes there passes the
+                    // crossing, which lies on it within the tolerance, and is one with it.
+                    continue;
+                }
                 if let Some((q, side, index)) = self.exit(&w[0], &w[1])? {
                     if let Some(cut) = self.cut(curve, direction, k) {
                         return Ok(cut);
@@ -1596,6 +1736,8 @@ impl<'s> Search<'s> {
         let mut points = Vec::new();
         // The crossings resolved: their point, the radius of their zone and the index of their point.
         let mut crossings: Vec<(Vec3, f64, usize)> = Vec::new();
+        // The branches that go, removed once every candidate is resolved: the candidates refer to branches by index.
+        let mut dropped: Vec<usize> = Vec::new();
         let mut next = 0;
         while next < queue.len() {
             let mut c = queue[next].clone();
@@ -1667,8 +1809,8 @@ impl<'s> Search<'s> {
                     }
                 }
                 let p = c.point;
+                let resolved = self.crossing(&c, radius, &crossings, branches, points.len())?;
                 crossings.push((p.position, radius, points.len()));
-                let found = self.crossing(&c, branches, points.len())?;
                 points.push(IntersectionPoint {
                     position: p.position,
                     uv_a: p.uv_a,
@@ -1676,9 +1818,17 @@ impl<'s> Search<'s> {
                     kind: PointKind::Junction,
                     hint: None,
                 });
-                for extra in found {
+                for [from, to] in resolved.moved {
+                    for e in queue[next..].iter_mut().flat_map(|q| q.ends.iter_mut()) {
+                        if *e == from {
+                            *e = to;
+                        }
+                    }
+                }
+                for extra in resolved.extra {
                     merge(&mut queue, extra, self.tol);
                 }
+                dropped.extend(resolved.dropped);
                 continue;
             }
             // The candidates in the zone of an isolated touch are one with it (see the module); its point is the one
@@ -1702,15 +1852,15 @@ impl<'s> Search<'s> {
             if !c.ends.is_empty() {
                 return Err(IntersectionError::NotConverged(p.position));
             }
-            branches.retain(|r| {
-                !r.closed
-                    || !r
-                        .curve
+            dropped.extend((0..branches.len()).filter(|&i| {
+                let r = &branches[i];
+                r.closed
+                    && r.curve
                         .bounding_box(r.t0, r.t1)
                         .corners()
                         .iter()
                         .all(|x| x.dist(p.position) <= w2)
-            });
+            }));
             points.push(IntersectionPoint {
                 position: p.position,
                 uv_a: p.uv_a,
@@ -1719,6 +1869,12 @@ impl<'s> Search<'s> {
                 hint: None,
             });
         }
+        let mut index = 0;
+        branches.retain(|_| {
+            let keep = !dropped.contains(&index);
+            index += 1;
+            keep
+        });
         Ok(points)
     }
 
@@ -1787,109 +1943,155 @@ impl<'s> Search<'s> {
     }
 
     /// Resolves the crossing of the candidate `c` into the point `Junction` with the index `junction`: assigns the
-    /// branches that end at it or pass it to its half directions (by the smallest angle to the direction in which they
-    /// leave it), traces the half branches still missing from a seed at s₀ along them, and lets every branch end there,
-    /// a traced end with its zone of touch. Returns the candidates at the other ends of the new branches.
+    /// branches that end at it or pass it to its half directions (one to one, see [`CrossingAt::claimed`]), traces
+    /// the half branches still missing from a seed at s₀ along them, and lets every branch end there, a traced end
+    /// with its zone of touch. `radius` is the radius within which candidates are one with the crossing; `crossings`
+    /// are those resolved before, with their point, radius and index.
+    /// Returns the candidates at the other ends of the new branches and the ends of branches that moved to another
+    /// branch, which the caller follows in the candidates still to come.
+    ///
+    /// Decision: a branch passes the crossing within its reach w₁ ([`Search::reaches`]), not only within the
+    /// tolerance. Where the surfaces miss each other at the crossing by a gap g within the tolerance (two blends that
+    /// touch a common support at one point, each fitted within [`pm_geometry::FIT_ACCURACY`]: g = 2·10⁻⁷), their
+    /// intersection near it is the hyperbola g + ½ · Q(x, x) = 0, and tracing follows one of its arms around the
+    /// crossing at the distance of its vertex, √(2 · g / |λ|) for the eigenvalue λ of Q of the other sign, at most
+    /// w₁ (2·10⁻³ mm there, w₁ = 1.4·10⁻²). At its vertex the band of the arm is at least half as wide as its distance
+    /// from the crossing, so the arm passes the crossing within its own uncertainty; it is two half branches of the
+    /// crossing. Whether tracing ran into the crossing or turned around it depended on the gap of the fits, not on the
+    /// tolerance: the rounds of two crossing edges built at some radii and failed at their neighbours 0.1 mm away.
+    /// Such a branch is replaced by its two halves, each traced from its seed at s₀ with the end towards the crossing
+    /// fixed there (see [`TouchZone::end`]), so that both end in the crossing exactly; the same holds for the half
+    /// branches still missing, which may turn around the crossing too. Rejected: splitting the branch at its point
+    /// nearest to the crossing, which lies up to w₁ away, beyond what a vertex may absorb.
+    ///
+    /// Decision: a half branch whose seed lies beyond the ranges of the region starts nothing, as a start point there
+    /// starts nothing (see [`Search::within_ranges`]); and one that stays within `radius` of the crossing is one with
+    /// it, as a candidate there is. At the meeting of the contact curves of two blends whose pieces end at their cross
+    /// sections through the centre of a sphere at a corner, the crossing lies on the rims of both ranges: a seed beside
+    /// it lay beyond one range, and the exit of its branch at the rim within the zone could not be corrected
+    /// (`NotConverged`); another half branch ran along a rim inside the range for 5·10⁻³ mm, within the zone.
+    ///
+    /// Decision: a branch that leaves a range within `radius` of the crossing ends at it, as a candidate there is one
+    /// with it; and a half branch whose seed lies within the radius of a crossing resolved before starts nothing, the
+    /// half leads into that crossing, whose branches are resolved there. In the round of the rim of a revolved
+    /// teardrop with a rounded tip, two crossings lie 2.3·10⁻² mm apart on a stretch where the surfaces stay within
+    /// the tolerance of each other (the halves of each side 15° apart); the arms between them left the range at its
+    /// rim 1.8·10⁻⁴ mm from the second crossing, which then found no end and traced its halves anew, duplicates of the
+    /// arms 4·10⁻⁴ mm off. Rejected: a smaller seed distance, which the zone s₀ fixes.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the crossing has no four half directions or a seed beside it is not
-    /// found; the errors of tracing.
+    /// [`IntersectionError::NotConverged`] if the crossing has no four half directions, a seed beside it is not found,
+    /// or a half of a branch that passes it, traced from its seed, does not end there; the errors of tracing.
     fn crossing(
         &self,
         c: &Candidate,
+        radius: f64,
+        crossings: &[(Vec3, f64, usize)],
         branches: &mut Vec<Raw>,
         junction: usize,
-    ) -> Result<Vec<Candidate>, IntersectionError> {
+    ) -> Result<Resolved, IntersectionError> {
         let p = c.point;
         let halves = self.crossing_directions(&p);
         if halves.is_empty() {
             return Err(IntersectionError::NotConverged(p.position));
         }
-        let nearest = |d: Vec3| -> usize {
-            (0..halves.len())
-                .min_by(|&i, &j| halves[i].0.angle(d).total_cmp(&halves[j].0.angle(d)))
-                .expect("four half directions")
+        let at = CrossingAt {
+            point: p,
+            halves,
+            radius,
+            reach: self.reaches(&p).0,
         };
-        let mut claimed = vec![false; halves.len()];
+        let (halves, reach, fixed) = (&at.halves, at.reach, at.fixed());
+        // The directions in which the ends at the crossing leave it.
+        let mut leaving: Vec<Vec3> = Vec::with_capacity(halves.len());
         // The ends at the crossing, (branch, end).
         let mut ending: Vec<(usize, usize)> = c.ends.clone();
+        let mut out = Resolved::default();
+        // The branches that passed the crossing as they were traced, before their halves replaced them: a seed of a
+        // half branch on one of them lies on a half traced already, whose curve ends at the crossing along its tangent
+        // and may run farther from the seed than the tolerance within the zone.
+        let mut passed: Vec<Raw> = Vec::new();
         for &(b, end) in &c.ends {
             if let Some(d) = self.away(&branches[b], end, p.position) {
-                claimed[nearest(d)] = true;
+                leaving.push(d);
             }
         }
-        // Branches that pass the crossing within the tolerance: split there, both pieces end at it.
+        // Branches that pass the crossing, split there so that both pieces end at it, and branches that leave a range
+        // within its radius, which end at it.
         for b in 0..branches.len() {
             if c.ends.iter().any(|&(x, _)| x == b) {
                 continue;
             }
             let r = branches[b].clone();
             let (t, distance) = project(&r.curve, p.position, r.t0, r.t1);
-            if distance > self.tol || (!r.closed && (t <= r.t0 || t >= r.t1)) {
+            let meets = if !r.closed && (t <= r.t0 || t >= r.t1) {
+                let end = usize::from(t >= r.t1);
+                if distance > radius || r.ends[end].is_some() || r.limits[end].is_some() {
+                    continue;
+                }
+                Meets::RunsInto(end)
+            } else if distance > reach {
                 continue;
-            }
-            let pieces: Vec<(usize, usize)> = if r.closed {
-                let period = r.t1 - r.t0;
-                branches[b] = Raw {
-                    t0: t,
-                    t1: t + period,
-                    closed: false,
-                    ..r
-                };
-                vec![(b, 0), (b, 1)]
             } else {
-                branches[b] = Raw {
-                    t1: t,
-                    limits: [r.limits[0], None],
-                    ends: [r.ends[0], None],
-                    ..r.clone()
-                };
-                branches.push(Raw {
-                    t0: t,
-                    limits: [None, r.limits[1]],
-                    ends: [None, r.ends[1]],
-                    ..r
-                });
-                vec![(b, 1), (branches.len() - 1, 0)]
+                Meets::Passes(t)
+            };
+            let pieces: Vec<(usize, usize)> = match (meets, &r.curve) {
+                // Within the tolerance: the pieces end there already.
+                (Meets::RunsInto(end), _) if distance <= self.tol => vec![(b, end)],
+                (Meets::Passes(t), _) if distance <= self.tol => split_at(branches, b, t, &mut out.moved),
+                (_, Curve::Intersection(curve)) => {
+                    let zones = curve.touch_zones();
+                    passed.push(r.clone());
+                    self.replace_meeting(branches, b, meets, zones, &at, &mut out)?
+                }
+                _ => continue,
             };
             for (x, end) in pieces {
                 if let Some(d) = self.away(&branches[x], end, p.position) {
-                    claimed[nearest(d)] = true;
+                    leaving.push(d);
                 }
                 ending.push((x, end));
             }
         }
-        // The half branches nobody traced: from a seed at s₀ along them.
-        let mut extra = Vec::new();
-        for k in 0..halves.len() {
-            let (d, length) = halves[k];
-            if claimed[k] {
+        // The half branches nobody traced: from a seed at s₀ along them, the end towards the crossing fixed there.
+        for (k, &(d, length)) in halves.iter().enumerate() {
+            if at.claimed(&leaving)[k] {
                 continue;
             }
-            let near = p.position + d * length;
-            let uv_a = self.pair.foot(Side::A, near, p.uv_a).unwrap_or(p.uv_a);
-            let uv_b = self.pair.foot(Side::B, near, p.uv_b).unwrap_or(p.uv_b);
-            let seed = self
-                .pair
-                .correct(near, d, uv_a, uv_b)
-                .map_err(|_| IntersectionError::NotConverged(near))?;
-            if branches
-                .iter()
-                .any(|r| project(&r.curve, seed.position, r.t0, r.t1).1 <= self.tol)
+            let seed = self.seed_beside(&p, (d, length))?;
+            if !self.within_ranges(&seed)
+                || crossings.iter().any(|&(x, r, _)| x.dist(seed.position) <= r)
+                || branches
+                    .iter()
+                    .chain(&passed)
+                    .any(|r| project(&r.curve, seed.position, r.t0, r.t1).1 <= self.tol)
             {
                 continue;
             }
-            let (raw, singular) = self.branch(seed)?;
+            // The crossing lies against the direction of the half branch: ahead (end 1) where the tangent of the
+            // branch at the seed points against it.
+            let preset = match self.tangent(&seed) {
+                Some(x) => {
+                    let mut preset = [None, None];
+                    preset[usize::from(x.dot(d) < 0.0)] = Some(fixed);
+                    preset
+                }
+                None => [None, None],
+            };
+            let (raw, singular) = self.branch_with(seed, preset)?;
+            if at.holds(&raw) {
+                continue;
+            }
             let b = branches.len();
             branches.push(raw);
             for (end, q) in singular {
                 if q.dist(p.position) <= 2.0 * length + self.tol {
                     ending.push((b, end));
                     if let Some(d) = self.away(&branches[b], end, p.position) {
-                        claimed[nearest(d)] = true;
+                        leaving.push(d);
                     }
                 } else {
-                    extra.push(Candidate {
+                    out.extra.push(Candidate {
                         point: self.critical_near(q),
                         ends: vec![(b, end)],
                     });
@@ -1906,9 +2108,13 @@ impl<'s> Search<'s> {
             };
             let mut zones = curve.touch_zones();
             let Some(zone) = zones[end] else {
-                // A piece of a branch that passes the crossing: it ends there within the tolerance already.
+                // A piece of a branch that passes the crossing within the tolerance: it ends there already.
                 continue;
             };
+            if zone.end == Some(p) {
+                // Traced towards the crossing with its end fixed there.
+                continue;
+            }
             zones[end] = Some(TouchZone { end: Some(p), ..zone });
             let zoned = Arc::new(curve.with_touch_zones(zones));
             let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
@@ -1917,42 +2123,225 @@ impl<'s> Search<'s> {
             *r = raw(&zoned, t0, t1, false, r.limits);
             r.ends = ends;
         }
-        Ok(extra)
+        Ok(out)
+    }
+
+    /// Replaces the branch `b`, which meets the crossing `at` farther than the tolerance (see [`Search::crossing`];
+    /// `zones` the zones of its curve), by its parts between the places where it meets the crossing
+    /// ([`Search::passes`]), each traced from its seed with every end at the crossing fixed there and the zone of an
+    /// end of the branch kept; a closed branch by its parts from the crossing around to it. A part that stays within
+    /// the radius of the crossing is one with it and goes (a branch that starts at the rim of a range within the zone
+    /// of a crossing on that rim); a branch without a part beyond the radius goes whole. The first part takes the
+    /// place of the branch, the others come last, the end 1 of the branch recorded in `out.moved`; the candidates at
+    /// other singular ends without a point go to `out.extra`. Returns the ends at the crossing, (branch, end).
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if a seed is not found or a part traced from it does not end at the
+    /// crossing; the errors of tracing.
+    fn replace_meeting(
+        &self,
+        branches: &mut Vec<Raw>,
+        b: usize,
+        meets: Meets,
+        zones: [Option<TouchZone>; 2],
+        at: &CrossingAt,
+        out: &mut Resolved,
+    ) -> Result<Vec<(usize, usize)>, IntersectionError> {
+        let r = branches[b].clone();
+        let p = at.point;
+        // The parts, with the ends at the crossing.
+        let parts: Vec<(Raw, [bool; 2])> = match meets {
+            Meets::RunsInto(end) => {
+                let mut at_crossing = [false; 2];
+                at_crossing[end] = true;
+                vec![(r.clone(), at_crossing)]
+            }
+            Meets::Passes(t) => {
+                let passes = self.passes(&r, t, at);
+                let part = |t0: f64, t1: f64| Raw {
+                    t0,
+                    t1,
+                    closed: false,
+                    ..r.clone()
+                };
+                if r.closed {
+                    let period = r.t1 - r.t0;
+                    let mut bounds = passes.clone();
+                    bounds.push(passes[0] + period);
+                    bounds.windows(2).map(|w| (part(w[0], w[1]), [true, true])).collect()
+                } else {
+                    let mut bounds = vec![r.t0];
+                    bounds.extend(&passes);
+                    bounds.push(r.t1);
+                    let last = bounds.len() - 2;
+                    bounds
+                        .windows(2)
+                        .enumerate()
+                        .map(|(k, w)| (part(w[0], w[1]), [k > 0, k < last]))
+                        .collect()
+                }
+            }
+        };
+        // Per part: the piece, its ends at the crossing, its other singular ends.
+        let mut built: Vec<Rebuilt> = Vec::with_capacity(parts.len());
+        for (part, at_crossing) in parts {
+            if at.holds(&part) {
+                continue;
+            }
+            // The seed on the part itself, beyond the radius of the crossing where the surfaces cut across: its first
+            // node there from an end at the crossing, or else its other end.
+            let end = usize::from(!at_crossing[0]);
+            let seed = match self.node_away(&part, end, p.position, at.radius) {
+                Some(node) => node.point(),
+                None => {
+                    let Curve::Intersection(curve) = &part.curve else {
+                        unreachable!("a branch that passes a crossing farther than the tolerance is traced");
+                    };
+                    let far = if end == 1 { part.t0 } else { part.t1 };
+                    curve
+                        .exact(far)
+                        .map_err(|_| IntersectionError::NotConverged(part.curve.eval(far)))?
+                }
+            };
+            // A seed on a piece rebuilt at this crossing already would trace that piece again: two branches that join
+            // the crossing to another one through both their zones, where every node lies within one of them.
+            if out.rebuilt.iter().any(|&x| {
+                let other = &branches[x];
+                project(&other.curve, seed.position, other.t0, other.t1).1 <= self.tol
+            }) {
+                continue;
+            }
+            let preset = [0, 1].map(|e| if at_crossing[e] { Some(at.fixed()) } else { zones[e] });
+            let (mut piece, singular) = self.branch_with(seed, preset)?;
+            let (near, far): (Vec<_>, Vec<_>) = singular
+                .into_iter()
+                .partition(|&(e, q)| at_crossing[e] && q.dist(p.position) <= self.tol);
+            if (0..2).any(|e| at_crossing[e] && !near.iter().any(|&(x, _)| x == e)) {
+                return Err(IntersectionError::NotConverged(p.position));
+            }
+            piece.ends = [0, 1].map(|e| if at_crossing[e] { None } else { r.ends[e] });
+            built.push((piece, at_crossing, far));
+        }
+        if built.is_empty() {
+            out.dropped.push(b);
+            return Ok(Vec::new());
+        }
+        let mut ends = Vec::with_capacity(2 * built.len());
+        for (k, (piece, at_crossing, far)) in built.into_iter().enumerate() {
+            let index = if k == 0 {
+                branches[b] = piece;
+                b
+            } else {
+                branches.push(piece);
+                branches.len() - 1
+            };
+            if index != b && !r.closed && !at_crossing[1] {
+                out.moved.push([(b, 1), (index, 1)]);
+            }
+            out.rebuilt.push(index);
+            for (e, q) in far {
+                if branches[index].ends[e].is_none() {
+                    out.extra.push(Candidate {
+                        point: self.critical_near(q),
+                        ends: vec![(index, e)],
+                    });
+                }
+            }
+            ends.extend((0..2).filter(|&e| at_crossing[e]).map(|e| (index, e)));
+        }
+        Ok(ends)
+    }
+
+    /// The parameters at which the branch `r` passes the crossing `at`, ascending: `t`, its foot nearest to the
+    /// crossing, and every other foot within the reach farther along the branch than the radius of the crossing from
+    /// the others (t is the length of the guide), found by projecting onto the stretches between them; on a closed
+    /// branch over the period from t.
+    ///
+    /// Decision: every place where the branch passes, not only the nearest. A closed branch through both loops of a
+    /// figure eight whose surfaces miss each other at the crossing by a gap within the tolerance passes it twice; the
+    /// piece traced from the nearest place with both ends fixed at the crossing ended at the second place, and the
+    /// other loop was lost.
+    ///
+    /// # Cost
+    /// One projection per stretch: two more than places.
+    fn passes(&self, r: &Raw, t: f64, at: &CrossingAt) -> Vec<f64> {
+        let (lo, hi) = if r.closed { (t, t + (r.t1 - r.t0)) } else { (r.t0, r.t1) };
+        let mut found = vec![t];
+        let mut stretches = vec![(lo, t), (t, hi)];
+        while let Some((a, b)) = stretches.pop() {
+            let (from, to) = (a + at.radius, b - at.radius);
+            if from >= to {
+                continue;
+            }
+            let (s, distance) = project(&r.curve, at.point.position, from, to);
+            if distance > at.reach || s <= from || s >= to {
+                continue;
+            }
+            found.push(s);
+            stretches.push((a, s));
+            stretches.push((s, b));
+        }
+        found.sort_by(f64::total_cmp);
+        found
+    }
+
+    /// The seed of a half branch of the crossing at `p` along the half direction `d` with its zone s₀ (see
+    /// [`Search::crossing_directions`]): the point at s₀ along it, pulled onto both surfaces in the plane across it.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the corrector fails there.
+    fn seed_beside(&self, p: &GuidePoint, (d, length): (Vec3, f64)) -> Result<GuidePoint, IntersectionError> {
+        let near = p.position + d * length;
+        let uv_a = self.pair.foot(Side::A, near, p.uv_a).unwrap_or(p.uv_a);
+        let uv_b = self.pair.foot(Side::B, near, p.uv_b).unwrap_or(p.uv_b);
+        self.pair
+            .correct(near, d, uv_a, uv_b)
+            .map_err(|_| IntersectionError::NotConverged(near))
     }
 
     /// The unit direction in which the piece `r` leaves the point `p` at its end `end` (0 its start, 1 its end):
-    /// towards the first node of its guide inside the piece farther than the tolerance from `p`, without evaluating its
-    /// pieces, which are not built in a zone of touch yet; the middle of the piece if no node lies there.
+    /// towards the first node of its guide inside the piece farther than the tolerance from `p`
+    /// ([`Search::node_away`]); the middle of the piece if no node lies there.
     fn away(&self, r: &Raw, end: usize, p: Vec3) -> Option<Vec3> {
+        let q = self
+            .node_away(r, end, p, self.tol)
+            .map_or_else(|| r.curve.eval((r.t0 + r.t1) / 2.0), |n| n.position);
+        (q - p).normalized()
+    }
+
+    /// The node of the guide of the piece `r` inside it, farther than `beyond` from `p`, that comes first from its end
+    /// `end` (0 its start, 1 its end), without evaluating its pieces, which are not built in a zone of touch yet; none
+    /// if no node lies there.
+    fn node_away(&self, r: &Raw, end: usize, p: Vec3, beyond: f64) -> Option<GuideNode> {
+        let Curve::Intersection(curve) = &r.curve else {
+            return None;
+        };
         let (from, to) = if end == 0 { (r.t0, r.t1) } else { (r.t1, r.t0) };
-        let mut best: Option<(f64, Vec3)> = None;
-        if let Curve::Intersection(curve) = &r.curve {
-            let period = curve.period();
-            for direction in [Direction::Ahead, Direction::Behind] {
-                for k in 0.. {
-                    let Some(chunk) = curve.guide_chunk(direction, k) else {
-                        break;
-                    };
-                    for n in chunk.nodes() {
-                        let t = period.map_or(n.t, |q| pm_geometry::representative_from(n.t, r.t0, q));
-                        let inside = (t - from) * (to - from) > 0.0 && (to - t) * (to - from) >= 0.0;
-                        if inside && n.position.dist(p) > self.tol && best.is_none_or(|(b, _)| (t - from).abs() < b) {
-                            best = Some(((t - from).abs(), n.position));
-                        }
+        let mut best: Option<(f64, GuideNode)> = None;
+        let period = curve.period();
+        for direction in [Direction::Ahead, Direction::Behind] {
+            for k in 0.. {
+                let Some(chunk) = curve.guide_chunk(direction, k) else {
+                    break;
+                };
+                for n in chunk.nodes() {
+                    let t = period.map_or(n.t, |q| pm_geometry::representative_from(n.t, r.t0, q));
+                    let inside = (t - from) * (to - from) > 0.0 && (to - t) * (to - from) >= 0.0;
+                    if inside && n.position.dist(p) > beyond && best.is_none_or(|(b, _)| (t - from).abs() < b) {
+                        best = Some(((t - from).abs(), *n));
                     }
-                    let last = chunk.nodes()[chunk.nodes().len() - 1].t;
-                    let beyond = match direction {
-                        Direction::Ahead => last >= r.t0.max(r.t1),
-                        Direction::Behind => last <= r.t0.min(r.t1),
-                    };
-                    if chunk.limit().is_some() || chunk.closes() || (period.is_none() && beyond) {
-                        break;
-                    }
+                }
+                let last = chunk.nodes()[chunk.nodes().len() - 1].t;
+                let past = match direction {
+                    Direction::Ahead => last >= r.t0.max(r.t1),
+                    Direction::Behind => last <= r.t0.min(r.t1),
+                };
+                if chunk.limit().is_some() || chunk.closes() || (period.is_none() && past) {
+                    break;
                 }
             }
         }
-        let q = best.map_or_else(|| r.curve.eval((r.t0 + r.t1) / 2.0), |(_, q)| q);
-        (q - p).normalized()
+        best.map(|(_, n)| n)
     }
 
     /// The zone of the isolated touch at `p`, whose larger reach ([`Search::reaches`]) is `w1`.
@@ -2088,6 +2477,38 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
         Some(m) => m.ends.extend(c.ends),
         None => queue.push(c),
     }
+}
+
+/// Splits the branch `b` at t, where it passes a crossing within the tolerance: a closed one opens there, an open
+/// one keeps its piece up to t and the piece beyond comes last, with its end 1 recorded in `moved`. Returns the
+/// ends at t, (branch, end).
+fn split_at(branches: &mut Vec<Raw>, b: usize, t: f64, moved: &mut Vec<[(usize, usize); 2]>) -> Vec<(usize, usize)> {
+    let r = branches[b].clone();
+    if r.closed {
+        let period = r.t1 - r.t0;
+        branches[b] = Raw {
+            t0: t,
+            t1: t + period,
+            closed: false,
+            ..r
+        };
+        return vec![(b, 0), (b, 1)];
+    }
+    branches[b] = Raw {
+        t1: t,
+        limits: [r.limits[0], None],
+        ends: [r.ends[0], None],
+        ..r.clone()
+    };
+    branches.push(Raw {
+        t0: t,
+        limits: [None, r.limits[1]],
+        ends: [None, r.ends[1]],
+        ..r
+    });
+    let beyond = branches.len() - 1;
+    moved.push([(b, 1), (beyond, 1)]);
+    vec![(b, 1), (beyond, 0)]
 }
 
 /// The side that enters by its signed distance: the surface with one, of both the one with the earlier variant, on
@@ -2294,8 +2715,14 @@ mod tests {
     /// A torus (R = 3, r = 1) about z and a cylinder of radius 2 about the parallel axis through (2, 0, 0): the
     /// cylinder touches the outside of the tube at (4, 0, 0), where their intersection, a figure eight, crosses itself.
     fn figure_eight() -> (Surface, Surface, SearchRegion) {
+        figure_eight_with_gap(0.0)
+    }
+
+    /// [`figure_eight`] with the radius of the cylinder `gap` larger: for a gap within the tolerance the surfaces miss
+    /// each other at (4, 0, 0) by it, and their intersection near it is a hyperbola.
+    fn figure_eight_with_gap(gap: f64) -> (Surface, Surface, SearchRegion) {
         let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.0));
-        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(2.0, 0.0, 0.0), Vec3::Z), 2.0));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(2.0, 0.0, 0.0), Vec3::Z), 2.0 + gap));
         let region = SearchRegion {
             uv_a: Box2::new(Vec2::new(0.0, -3.0), Vec2::new(TAU, 3.0)),
             uv_b: Box2::new(Vec2::new(0.0, -PI), Vec2::new(TAU, PI)),
@@ -2516,6 +2943,79 @@ mod tests {
                 b.deviation
             );
         }
+    }
+
+    #[test]
+    fn surfaces_that_miss_each_other_at_a_crossing_within_the_tolerance_cross_there() {
+        // The cylinder of the figure eight a tenth of the tolerance wider or narrower: the arms of the hyperbola pass
+        // the crossing at the distance of its vertex, within its reach. The same as the exact crossing (the special
+        // case): one junction there, four half branches end at it, every branch on both surfaces.
+        let gap = TOL / 10.0;
+        for g in [-gap, 0.0, gap] {
+            let (cylinder, torus, region) = figure_eight_with_gap(g);
+            let x = cylinder
+                .intersect(&torus, &region, &Hints::default(), TOL)
+                .expect("the crossing is resolved");
+            on_both(&cylinder, &torus, &x);
+            let junctions: Vec<usize> = (0..x.points.len())
+                .filter(|&i| x.points[i].kind == PointKind::Junction)
+                .collect();
+            assert_eq!(junctions.len(), 1, "{g}: {:?}", x.points);
+            let j = junctions[0];
+            let zone = sqrt(TOL / 5.0);
+            assert!(x.points[j].position.dist(Vec3::new(4.0, 0.0, 0.0)) <= zone, "{g}");
+            let ends: usize = x
+                .branches
+                .iter()
+                .map(|b| match b.ends {
+                    BranchEnds::Open(s, e) => usize::from(s == j) + usize::from(e == j),
+                    BranchEnds::Closed => 0,
+                })
+                .sum();
+            assert_eq!(ends, 4, "{g}: four half branches end at the crossing: {:?}", x.branches);
+            for b in &x.branches {
+                assert!(b.deviation <= TOL, "{g}: {}", b.deviation);
+            }
+        }
+    }
+
+    #[test]
+    fn the_ends_at_a_crossing_take_its_half_directions_one_to_one() {
+        // A shallow crossing: the halves of each side 15° apart. Two arms towards a nearby rim leave it between the
+        // halves of that side, both nearer to the one at +7.5°: the nearest half alone would give both that one.
+        let (s, c) = sin_cos(7.5_f64.to_radians());
+        let halves = vec![
+            (Vec3::new(c, s, 0.0), 1.0),
+            (Vec3::new(-c, -s, 0.0), 1.0),
+            (Vec3::new(c, -s, 0.0), 1.0),
+            (Vec3::new(-c, s, 0.0), 1.0),
+        ];
+        let at = CrossingAt {
+            point: GuidePoint {
+                position: Vec3::ZERO,
+                uv_a: Vec2::ZERO,
+                uv_b: Vec2::ZERO,
+            },
+            halves,
+            radius: 2.0,
+            reach: 1.0,
+        };
+        let leaving = |degrees: f64| {
+            let (s, c) = sin_cos(degrees.to_radians());
+            Vec3::new(-c, s, 0.0)
+        };
+        // Both arms leave towards −x, between the halves there (at ±7.5°): at 2.6° and at 1°.
+        let rim = [leaving(2.6), leaving(1.0)];
+        assert_eq!(at.claimed(&rim), vec![false, true, false, true]);
+        // Ends that leave along the halves, as at an exact crossing: each takes its nearest (the special case).
+        let along: Vec<Vec3> = at.halves.iter().map(|h| h.0).collect();
+        for k in 0..4 {
+            let mut claimed = vec![false; 4];
+            claimed[k] = true;
+            assert_eq!(at.claimed(&along[k..=k]), claimed);
+        }
+        assert_eq!(at.claimed(&along), vec![true; 4]);
+        assert_eq!(at.claimed(&[]), vec![false; 4]);
     }
 
     #[test]

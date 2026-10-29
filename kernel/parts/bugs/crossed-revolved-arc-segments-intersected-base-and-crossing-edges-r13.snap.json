@@ -1,39 +1,38 @@
 {
   "test": "bugs/crossed-revolved-arc-segments-intersected-base-and-crossing-edges-r13",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "Fillet 10",
-    "error": "Operation.Blend.NotManifold"
+    "type": "built"
   },
-  "hash": "f6bdf6cd44ac303d",
+  "hash": "d861cf8d39038984",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 5,
-      "edges": 9,
-      "vertices": 6,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
       "genus": 0,
-      "volume": 658604.3356659382,
-      "area": 55458.29131331749,
+      "volume": 652292.1722885941,
+      "area": 54381.35452509584,
       "centroid": [
-        -13.503734293404511,
-        -66.98460080791162,
-        19.444295413721804
+        -13.684359187823347,
+        -67.65279749046613,
+        19.493984155460563
       ],
       "min": [
-        -126.901961367496,
+        -126.48883486075262,
         -242.36197746256988,
-        -5.736328143464075
+        -8.704505142286916
       ],
       "max": [
-        70.0756194470461,
+        72.32590118544562,
         9.693520801399274,
-        47.79534610429891
+        48.677029331718444
       ],
       "faceNames": [
+        "Fillet 10 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 1)) ‹Revolve 1: Twin, Rank 2›)",
+        "Fillet 10 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›))",
         "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
         "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›",
         "Revolve 1 · Side(Sketch 2 / Line 1)",
@@ -91,19 +90,19 @@
       "feature": "Fillet 10",
       "counters": {
         "Classifications": 53,
-        "CurveEvaluations": 66651,
+        "CurveEvaluations": 77847,
         "CurveSurfaceIntersections": 34,
         "Fits": 9,
-        "LeafCopies": 12,
-        "MarchingSteps": 2598,
-        "NewtonSolves": 12742,
-        "NewtonSteps": 15890,
-        "NotConverged": 16,
-        "Projections": 10110,
-        "QuadratureIntervals": 594,
+        "LeafCopies": 17,
+        "MarchingSteps": 2799,
+        "NewtonSolves": 12967,
+        "NewtonSteps": 16189,
+        "NotConverged": 14,
+        "Projections": 10145,
+        "QuadratureIntervals": 2597,
         "RootSteps": 3616,
         "SubdivisionPairs": 279,
-        "SurfaceEvaluations": 146399,
+        "SurfaceEvaluations": 176203,
         "SurfaceIntersections": 3
       }
     }

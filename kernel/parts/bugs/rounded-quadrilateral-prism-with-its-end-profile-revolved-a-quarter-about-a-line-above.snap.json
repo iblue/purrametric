@@ -90,19 +90,18 @@
       "feature": "Revolve 2",
       "counters": {
         "CandidatePairs": 343,
-        "Classifications": 206,
-        "CurveEvaluations": 26679,
+        "Classifications": 174,
+        "CurveEvaluations": 25269,
         "CurveSurfaceIntersections": 123,
         "FaceIntersections": 29,
         "Fits": 2,
-        "MarchingSteps": 1088,
-        "NewtonSolves": 3885,
-        "NewtonSteps": 5325,
-        "Projections": 20204,
+        "NewtonSolves": 38,
+        "NewtonSteps": 17,
+        "Projections": 20104,
         "QuadratureIntervals": 280,
         "RootSteps": 3270,
         "SubdivisionPairs": 12429,
-        "SurfaceEvaluations": 47352,
+        "SurfaceEvaluations": 18920,
         "SurfaceIntersections": 29
       }
     }

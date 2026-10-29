@@ -90,20 +90,20 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 287,
-        "Classifications": 1480,
-        "CurveEvaluations": 30386,
+        "Classifications": 1468,
+        "CurveEvaluations": 29854,
         "CurveSurfaceIntersections": 206,
         "FaceIntersections": 79,
         "LeafCopies": 31,
-        "MarchingSteps": 1535,
-        "NewtonSolves": 4868,
-        "NewtonSteps": 4396,
+        "MarchingSteps": 1133,
+        "NewtonSolves": 3550,
+        "NewtonSteps": 3366,
         "NotConverged": 3,
-        "Projections": 5269,
+        "Projections": 5241,
         "QuadratureIntervals": 120,
         "RootSteps": 712,
         "SubdivisionPairs": 264,
-        "SurfaceEvaluations": 41002,
+        "SurfaceEvaluations": 32044,
         "SurfaceIntersections": 79
       }
     }

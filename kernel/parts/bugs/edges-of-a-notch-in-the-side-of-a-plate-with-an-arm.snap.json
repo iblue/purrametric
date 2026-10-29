@@ -400,17 +400,17 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 88,
-        "CurveEvaluations": 23845,
+        "CurveEvaluations": 23881,
         "CurveSurfaceIntersections": 91,
         "LeafCopies": 25,
-        "MarchingSteps": 1874,
-        "NewtonSolves": 7081,
-        "NewtonSteps": 6391,
-        "Projections": 2149,
+        "MarchingSteps": 1166,
+        "NewtonSolves": 4117,
+        "NewtonSteps": 3599,
+        "Projections": 2161,
         "QuadratureIntervals": 1465,
         "RootSteps": 546,
         "SubdivisionPairs": 144,
-        "SurfaceEvaluations": 78737,
+        "SurfaceEvaluations": 58051,
         "SurfaceIntersections": 10
       }
     }

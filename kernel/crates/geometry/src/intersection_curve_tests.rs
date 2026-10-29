@@ -13,7 +13,7 @@ use crate::test_support::{
 use crate::{
     AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
     DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve,
-    PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, TouchZone,
+    PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, Torus, TouchZone,
 };
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
@@ -272,6 +272,72 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
                 .eval(exact.uv_a.x, exact.uv_a.y)
                 .dist(exact.position)
                 < 1e-9
+        );
+    }
+}
+
+/// The lobe of the figure eight of a torus (R = 3, r = 1) about z and a cylinder of radius 2 + `gap` about the
+/// parallel axis through (2, 0, 0), traced from a point on it with both ends fixed at the crossing (4, 0, 0), where
+/// the cylinder touches the outside of the tube for `gap` = 0; with the domain of the curve.
+fn lobe_to_the_crossing(gap: f64) -> (IntersectionCurve, CurveDomain) {
+    let axis = |origin: Vec3| Frame::new(origin, Vec3::Z, Vec3::X).expect("not parallel");
+    let torus = Surface::Torus(Torus::new(axis(Vec3::ZERO), 3.0, 1.0));
+    let cylinder = Surface::Cylinder(Cylinder::new(axis(Vec3::new(2.0, 0.0, 0.0)), 2.0 + gap));
+    let crossing = Vec3::new(4.0, 0.0, 0.0);
+    let uv = |s: &Surface| s.implicit().expect("analytic").uv_of(crossing, Vec2::ZERO);
+    let end = GuidePoint {
+        position: crossing,
+        uv_a: uv(&cylinder),
+        uv_b: uv(&torus),
+    };
+    let pair = SurfacePair::new(cylinder, torus, Some(Side::A));
+    // On the lobe at the angle 0.5 about the axis of the cylinder.
+    let start = seed(&pair, Vec3::new(3.755, 0.959, 0.483));
+    // The reach of the crossing, beyond the vertex √(2 · gap / |λ|) ≈ 2·10⁻³ of the hyperbola for |gap| = 10⁻⁶.
+    let zone = Some(TouchZone {
+        length: 0.05,
+        end: Some(end),
+    });
+    let curve = IntersectionCurve::new(pair, start, false).with_touch_zones([zone, zone]);
+    let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    (curve, d)
+}
+
+#[test]
+fn a_guide_ends_at_the_fixed_end_of_its_zone_also_where_it_passes_it() {
+    // Where the surfaces miss each other at the crossing by a gap within the tolerance, the intersection near it is a
+    // hyperbola, and tracing follows its arm past the crossing instead of running into it: the guide ends at the
+    // fixed end either way. The special case of an exact crossing (gap 0) against gaps of either sign.
+    let (exact, de) = lobe_to_the_crossing(0.0);
+    let crossing = Vec3::new(4.0, 0.0, 0.0);
+    for gap in [-1e-6, 0.0, 1e-6] {
+        let (curve, d) = lobe_to_the_crossing(gap);
+        assert_eq!(
+            (d.start, d.end),
+            (Some(DomainLimit::Singular), Some(DomainLimit::Singular)),
+            "{gap}"
+        );
+        for t in [d.t0, d.t1] {
+            assert!(
+                curve.eval(t).dist(crossing) <= LINEAR_RESOLUTION,
+                "{gap}: {:?}",
+                curve.eval(t)
+            );
+        }
+        // Away from the crossing the lobe is that of the exact crossing within the gap over the angle of the surfaces.
+        assert!(
+            ((d.t1 - d.t0) - (de.t1 - de.t0)).abs() < 1e-2,
+            "{gap}: {} against {}",
+            d.t1 - d.t0,
+            de.t1 - de.t0
+        );
+        assert!(curve.eval(0.0).dist(exact.eval(0.0)) < 1e-4, "{gap}");
+        // Into the end along the tangent of its last node: the pieces stay on both surfaces within the tolerance of
+        // the zone.
+        assert!(
+            curve.deviation(d.t0, d.t1) <= 1e-5,
+            "{gap}: {}",
+            curve.deviation(d.t0, d.t1)
         );
     }
 }

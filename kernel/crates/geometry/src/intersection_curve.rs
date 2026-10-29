@@ -20,7 +20,8 @@
 //! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the seed than
 //! the next step width, after the branch had been further than two step widths away, with a tangent within
 //! [`MARCH_MAX_ANGLE`] of that at the seed): a closed branch then ends exactly on the seed at t = period, an open one
-//! with [`DomainLimit::Loop`].
+//! with [`DomainLimit::Loop`]. Where the creator fixed the end of a zone of touch, the branch ends there with
+//! [`DomainLimit::Singular`] also where tracing passes it within the zone ([`TouchZone::end`]).
 //!
 //! **The pieces.** Between two nodes the curve and both curves in the parameter planes are one quintic polynomial
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
@@ -1000,12 +1001,27 @@ impl GuideChunk {
 /// point of the intersection is such a critical point, and the four branches would end apart, as far as tracing came
 /// before the corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common
 /// vertex. The creator therefore fixes the point of the crossing as the end of every branch there.
+///
+/// Decision: a fixed end also ends a guide that passes it. Where the surfaces only come within the tolerance of each
+/// other at a crossing instead of touching there exactly (two blends that touch a common support at one point, each
+/// fitted within [`FIT_ACCURACY`]: 2·10⁻⁷ apart there), their exact intersection near it is a hyperbola, whose arms
+/// turn around the point at the distance of its vertex (√(2 · gap / |λ|), λ an eigenvalue of the difference of their
+/// second fundamental forms: 2·10⁻³ mm there). Tracing follows such an arm around the corner instead of running into
+/// the point, since its steps there (a tenth of the radius of the turn) stay above [`MARCH_MIN_STEP`]; whether it
+/// runs into the point or turns depends on the gap of the fits, not on the tolerance. For the creator, which decided
+/// with the tolerance that the branches cross there, the guide ends at the fixed end either way. Rejected: ending the
+/// branch at the node nearest to the point, which lies up to the distance of the vertex away, more than a vertex may
+/// absorb; and a smaller [`MARCH_MIN_STEP`], which only moves the gap at which tracing turns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchZone {
-    /// The length in t from the end of the guide.
+    /// The length in t from the end of the guide; where the end is fixed, also how far from it the guide counts as
+    /// passing it.
     pub length: f64,
     /// The point at which the guide ends, if the creator fixed it: the last node, with the tangent and the curvature
-    /// of the node before it. Empty: the guide ends where tracing ran into the singular point.
+    /// of the node before it. The guide ends there also where tracing passes it instead of running into it (a step
+    /// comes within the length of the zone of it, the point ahead of its first node and no longer ahead of its
+    /// second); the nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] then give way to it, so that
+    /// the guide runs into it along its tangent. Empty: the guide ends where tracing ran into the singular point.
     pub end: Option<GuidePoint>,
 }
 
@@ -1092,6 +1108,35 @@ impl TracedBranch {
         });
     }
 
+    /// Ends the nodes of the last chunk in `direction` (`sign`) at `end`, the point fixed for its zone of touch, which
+    /// tracing passed instead of running into it (see [`TouchZone::end`]): first the nodes from which it does not lie
+    /// ahead within [`MARCH_MAX_ANGLE`] of their tangent give way, except the first of the chunk, so that the last
+    /// piece runs into the end along the tangent of its node instead of across the turn; then as
+    /// [`TracedBranch::end_at`].
+    fn end_passed(&self, nodes: &mut Vec<GuideNode>, end: GuidePoint, sign: f64) {
+        while nodes.len() > 1 {
+            let last = nodes[nodes.len() - 1];
+            if (last.tangent * sign).angle(end.position - last.position) < MARCH_MAX_ANGLE {
+                break;
+            }
+            nodes.pop();
+        }
+        self.end_at(nodes, end, sign);
+    }
+
+    /// True if the step of tracing in `direction` (`sign`) from `node` to `next` passed the end fixed for its zone of
+    /// touch: the end lies ahead of `node` but no longer ahead of `next`, and the step comes within the length of the
+    /// zone of it (see [`TouchZone::end`]). The step, not only its nodes: along an arm that is nearly straight (a
+    /// shallow crossing, the arm 3·10⁻³ mm from it) a step can be longer than the zone and leave no node in it.
+    fn passes_end(&self, direction: Direction, node: &GuideNode, next: &GuideNode, sign: f64) -> bool {
+        self.zones[direction.index()].is_some_and(|zone| {
+            zone.end.is_some_and(|end| {
+                let ahead = |n: &GuideNode| (end.position - n.position).dot(n.tangent) * sign > 0.0;
+                ahead(node) && !ahead(next) && end.position.dist_to_segment(node.position, next.position) <= zone.length
+            })
+        })
+    }
+
     /// Chunk `k` of the guide in `direction`, traced if it is not yet. Empty beyond the end of the branch.
     fn chunk(&self, direction: Direction, k: usize) -> Option<&GuideChunk> {
         let chain = match direction {
@@ -1133,6 +1178,15 @@ impl TracedBranch {
                     break;
                 }
             };
+            if self.passes_end(direction, &node, &next, sign) {
+                let end = self.zones[direction.index()]
+                    .and_then(|z| z.end)
+                    .expect("a guide passes only an end that is fixed");
+                nodes.push(next);
+                self.end_passed(&mut nodes, end, sign);
+                limit = Some(DomainLimit::Singular);
+                break;
+            }
             let h = pair.step_width(&next);
             let gap = next.position.dist(self.seed.position);
             if away && gap < h && next.tangent.angle(self.seed.tangent) < MARCH_MAX_ANGLE {
@@ -1877,10 +1931,12 @@ impl IntersectionCurve {
     /// There the exact point is the foot of the guide on a, because the intersection is not defined more precisely
     /// than the tolerance; the corrector would be badly conditioned. Its creator knows the zones only after it has
     /// classified the singular points, and builds the curve again with them; the guide is the same up to its end.
+    /// A creator that knows a crossing before it traces a branch towards it gives the zone with its end fixed from the
+    /// start: the guide then ends there also where tracing passes the crossing (see [`TouchZone::end`]).
     ///
     /// # Preconditions
-    /// The branch is open, unplaced and not swapped; a zone only at an end where it runs into a singular point, its
-    /// end (if fixed) within the zone of that end and on both surfaces within the tolerance.
+    /// The branch is open, unplaced and not swapped; a zone only at an end where it runs into a singular point or
+    /// passes the fixed end of the zone within its length, that end on both surfaces within the tolerance.
     pub fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> IntersectionCurve {
         assert!(
             !self.branch.closed && !self.swapped && self.placement == Transform::IDENTITY,
