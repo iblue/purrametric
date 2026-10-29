@@ -1272,7 +1272,12 @@ fn cut_pieces(
                 }
             }
             // The crossings of stage 2: where a cut of one piece with a face of the body meets the other piece, the
-            // cut of both pieces meets that face; both cuts are split there.
+            // cut of both pieces meets that face; both cuts are split there. A crossing within the tolerances of an end
+            // of the cut is that end, not a point of its own: where the cut ends at an edge of the face that the other
+            // piece meets too, the curve and the surface cross within the tolerance of that end (3·10⁻⁷ mm at the
+            // round of three edges at r = 7), and the place would be decided twice, the second time as a split that
+            // leaves a cut shorter than the tolerance. Rejected: the parameter of the crossing alone, which tells an
+            // end only within the resolution of the parameter.
             for (k, cut) in cuts.iter().enumerate().take(face_cuts) {
                 let (other, other_region) = match cut.piece {
                     p if p == i => (b, rj),
@@ -1291,7 +1296,19 @@ fn cut_pieces(
                     .intersect_surface(&other.blended.surface, cut.t0, cut.t1, other_region, cut.deviation)
                     .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
                 for p in x.points {
-                    if is_interior(cut.t0, cut.t1, p.t) && other.contains(p.uv) {
+                    if !is_interior(cut.t0, cut.t1, p.t) || !other.contains(p.uv) {
+                        continue;
+                    }
+                    let end = cut
+                        .ends
+                        .into_iter()
+                        .flatten()
+                        .find(|&e| points[e].position.dist(p.position) <= points[e].tol + cut.deviation);
+                    if let Some(e) = end {
+                        if !through.iter().any(|&(_, q)| q == e) {
+                            through.push((points[e].position, e));
+                        }
+                    } else {
                         points.push(SewPoint {
                             position: p.position,
                             tol: cut.deviation,
