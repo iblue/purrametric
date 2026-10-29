@@ -1083,6 +1083,9 @@ fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Ove
 /// vertical instead of leaning out: the wall lies beside the prism there, and the end face of the prism meets it only
 /// in the continuation of their edge).
 ///
+/// Every piece is asked for its changes once: the last piece of a walk beyond a change, which the walk asked already
+/// to find that none follows, keeps that answer for its turn ([`Beyond::last`]).
+///
 /// # Errors
 /// Those of [`changes`] and [`walk_beyond`].
 ///
@@ -1099,12 +1102,17 @@ fn change_supports(
 ) -> Result<(), BlendError> {
     let mut i = 0;
     let mut cleared: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // The changes of the pieces that a walk beyond asked already, by the index of the piece.
+    let mut asked: BTreeMap<usize, Changes> = BTreeMap::new();
     while i < traced.len() {
         if matches!(ends[i][0], PieceEnd::Around) {
             i += 1;
             continue;
         }
-        let (changes, crossings) = changes(world, &traced[i])?;
+        let Changes { changes, crossings } = match asked.remove(&i) {
+            Some(known) => known,
+            None => changes(world, &traced[i])?,
+        };
         let Some(change) = changes.into_iter().min_by(|a, b| a.t.total_cmp(&b.t)) else {
             if let Some(k) = run_to_free_end(&traced[i], &ends[i], &crossings)
                 && cleared.insert((i, k))
@@ -1122,7 +1130,7 @@ fn change_supports(
         let piece = &traced[i];
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
-        let beyond = walk_beyond(world, &chains[piece.chain], piece, change, upper, bounded)?;
+        let Beyond { pieces: beyond, last } = walk_beyond(world, &chains[piece.chain], piece, change, upper, bounded)?;
         let kept = TracedPiece {
             edge: piece.edge,
             chain: piece.chain,
@@ -1143,6 +1151,11 @@ fn change_supports(
             beyond.into_iter().rev().chain(std::iter::once(kept)).collect()
         };
         replace_piece(traced, ends, i, parts);
+        if let Some(last) = last {
+            // The last piece of the walk is the last part above the change, appended, or the first below it, which
+            // keeps the index.
+            asked.insert(if upper { traced.len() - 1 } else { i }, last);
+        }
     }
     Ok(())
 }
@@ -1285,7 +1298,7 @@ fn walk_beyond(
     change: Change,
     upper: bool,
     bounded: &mut BTreeMap<(EdgeId, usize), DomainLimit>,
-) -> Result<Vec<TracedPiece>, BlendError> {
+) -> Result<Beyond, BlendError> {
     let e = world.edge(piece.edge);
     let leaving = if upper {
         Transition::Leaving
@@ -1334,7 +1347,10 @@ fn walk_beyond(
                 let side = if upper { SurfaceSide::UMax } else { SurfaceSide::UMin };
                 let Some(limit) = domain.limit(side) else {
                     out.push(rolled_piece(piece, blended, toward(range_end), supports)?);
-                    return Ok(out);
+                    return Ok(Beyond {
+                        pieces: out,
+                        last: None,
+                    });
                 };
                 if (range_end > edge_end) != upper || same_parameter(range_end, edge_end) {
                     return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
@@ -1347,7 +1363,10 @@ fn walk_beyond(
                         Ok(rolled) => {
                             bounded.insert((piece.edge, usize::from(upper)), limit);
                             out.push(rolled);
-                            return Ok(out);
+                            return Ok(Beyond {
+                                pieces: out,
+                                last: None,
+                            });
                         }
                         Err(e) => last = Some(e),
                     }
@@ -1379,11 +1398,13 @@ fn walk_beyond(
             }
         }
         let reaching = reaching.ok_or_else(|| failed.clone())?;
-        let (changes, _) = changes(world, &reaching)?;
-        let next = changes
-            .into_iter()
+        let asked = changes(world, &reaching)?;
+        let next = asked
+            .changes
+            .iter()
             .filter(|c| c.kind == leaving && (c.t > at.t) == upper && !same_parameter(c.t, at.t))
-            .min_by(|a, b| (a.t - at.t).abs().total_cmp(&(b.t - at.t).abs()));
+            .min_by(|a, b| (a.t - at.t).abs().total_cmp(&(b.t - at.t).abs()))
+            .copied();
         let Some(next) = next else {
             // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended:
             // it reaches as far as the blend does, and the segments decide whether the faces at the vertex cap it
@@ -1393,7 +1414,10 @@ fn walk_beyond(
             }
             bounded.insert((piece.edge, usize::from(upper)), DomainLimit::NoSection);
             out.push(reaching);
-            return Ok(out);
+            return Ok(Beyond {
+                pieces: out,
+                last: Some(asked),
+            });
         };
         let rolled = rolled_piece(piece, reaching.blended, toward(next.t), supports)?;
         kept_seed = rolled.contact(1 - next.side).on_support.eval(next.t);
@@ -1445,6 +1469,26 @@ fn rolled_piece(
     })
 }
 
+/// The pieces beyond a change of support ([`walk_beyond`]), in their order from the change.
+///
+/// Invariant: `last` holds the answer of [`changes`] for the last of `pieces` where the walk asked it, as it is.
+/// Established by [`walk_beyond`].
+struct Beyond {
+    /// The pieces, at least one.
+    pieces: Vec<TracedPiece>,
+    /// The changes of the last piece, where the walk asked for them to find that no further change follows.
+    last: Option<Changes>,
+}
+
+/// The changes of support of a piece and the crossings of both its contact curves with the loops of their supports
+/// over its range ([`changes`]).
+struct Changes {
+    /// The changes of support.
+    changes: Vec<Change>,
+    /// Per side the crossings, without those in a point at an end of the range.
+    crossings: [Vec<Crossing>; 2],
+}
+
 /// Where a contact curve of a piece crosses a smooth edge of its support.
 #[derive(Clone, Copy)]
 struct Change {
@@ -1474,7 +1518,7 @@ struct Change {
 ///
 /// # Cost
 /// The crossings of both contact curves with the loops of their supports.
-fn changes(world: &World, piece: &TracedPiece) -> Result<(Vec<Change>, [Vec<Crossing>; 2]), BlendError> {
+fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
     let mut out = Vec::new();
     let mut all: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
     for (side, slot) in all.iter_mut().enumerate() {
@@ -1535,7 +1579,10 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<(Vec<Change>, [Vec<Cros
         }
         *slot = crossings;
     }
-    Ok((out, all))
+    Ok(Changes {
+        changes: out,
+        crossings: all,
+    })
 }
 
 /// How far beyond a vertex of its support a contact curve is followed to find the face its continuation enters
