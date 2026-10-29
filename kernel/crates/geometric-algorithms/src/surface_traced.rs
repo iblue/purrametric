@@ -2807,6 +2807,245 @@ mod tests {
         assert!(!ball.holds(&cube(0.0, 1.0)), "around the centre, larger than the ball");
     }
 
+    /// The parameter range of a test surface: the band of a blend between its contacts, a quarter turn about its
+    /// edge over the range of the edge grown by 1 on both sides; the unit square of a NURBS surface; that of
+    /// [`crate::surface_test_support::region`] for the analytic ones.
+    fn range_of(s: &Surface) -> Box2 {
+        match s {
+            Surface::Blend(b) => {
+                let (t0, t1) = b.range();
+                Box2::new(Vec2::new(t0 - 1.0, -PI / 4.0), Vec2::new(t1 + 1.0, PI / 4.0))
+            }
+            Surface::Nurbs(_) => Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)),
+            _ => crate::surface_test_support::region(s, s).uv_a,
+        }
+    }
+
+    /// The region of [`range_of`] on both, within ±20 in space.
+    fn test_region(a: &Surface, b: &Surface) -> SearchRegion {
+        SearchRegion {
+            uv_a: range_of(a),
+            uv_b: range_of(b),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        }
+    }
+
+    /// Every branch of `x` lies on a branch of `y` within the tolerance and the deviations of both, at 17 points;
+    /// within [`SAME_SINGULAR_POINT`] of a singular point of `y` a point may lie anywhere: there the branches end at
+    /// the point each way found, in the zone where the surfaces lie within the tolerance.
+    fn branches_lie_on(x: &Geometry, y: &Geometry, tol: f64) {
+        for br in &x.branches {
+            for k in 0..=16 {
+                // The last point at t1 itself: t0 + (t1 − t0) · 1 can round to beyond the range.
+                let t = if k == 16 {
+                    br.t1
+                } else {
+                    br.t0 + (br.t1 - br.t0) * k as f64 / 16.0
+                };
+                let p = br.curve.eval(t);
+                let nearest = y
+                    .branches
+                    .iter()
+                    .map(|o| project(&o.curve, p, o.t0, o.t1).1 - o.deviation)
+                    .fold(f64::INFINITY, f64::min);
+                let near_point = y.points.iter().any(|q| q.position.dist(p) <= SAME_SINGULAR_POINT);
+                assert!(
+                    nearest <= tol + br.deviation || near_point,
+                    "{p:?} lies {nearest} from every other branch"
+                );
+            }
+        }
+    }
+
+    /// The implicit way against the general way, its general case: the same number of branches, of each contact, and
+    /// the same singular points by kind and place (within the zone of their touch, a few hundredths at most), every
+    /// branch of each on one of the other within the tolerance. Returns the result of the implicit way.
+    fn same_ways(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Geometry {
+        let search = Search::new(a, b, region, &hints.through, tol).expect("the ranges overlap");
+        assert!(
+            matches!(search.way, Way::Implicit(_)),
+            "a pair with an implicit side: {a} and {b}"
+        );
+        let implicit = traced(a, b, region, hints, tol).expect("the implicit way");
+        let general = traced_generally(a, b, region, hints, tol).expect("the general way");
+        same_results(&implicit, &general, tol, &format!("{a} and {b}"));
+        implicit
+    }
+
+    /// Two results of the same intersection agree: the same number of branches of each contact, the same places of
+    /// singular points by kind ([`singular_places`]), every branch of each on one of the other within the tolerance
+    /// ([`branches_lie_on`]).
+    fn same_results(x: &Geometry, y: &Geometry, tol: f64, case: &str) {
+        let contacts = |g: &Geometry| {
+            let mut c: Vec<bool> = g.branches.iter().map(|r| r.contact == Contact::Tangential).collect();
+            c.sort();
+            c
+        };
+        assert_eq!(contacts(x), contacts(y), "{case}: the branches by contact");
+        let (places, others) = (singular_places(x), singular_places(y));
+        assert_eq!(places.len(), others.len(), "{case}: {places:?} against {others:?}");
+        for (kind, at) in &places {
+            assert!(
+                others
+                    .iter()
+                    .any(|(k, q)| k == kind && q.dist(*at) <= SAME_SINGULAR_POINT),
+                "{case}: {kind:?} at {at:?} against {others:?}"
+            );
+        }
+        branches_lie_on(x, y, tol);
+        branches_lie_on(y, x, tol);
+    }
+
+    /// The places of the singular points of `g` with their kinds: points of one kind within [`SAME_SINGULAR_POINT`] of
+    /// an earlier one are one place. Both ways report a point of touch as many points about it, one per suspicious
+    /// leaf whose critical point lies farther than the tolerance from the others but within the zone of the touch
+    /// (the merging of step 5 is by the tolerance), and how many depends on the subdivision, not on the geometry.
+    fn singular_places(g: &Geometry) -> Vec<(PointKind, Vec3)> {
+        let mut places: Vec<(PointKind, Vec3)> = Vec::new();
+        for p in &g.points {
+            if !places
+                .iter()
+                .any(|(k, q)| *k == p.kind && q.dist(p.position) <= SAME_SINGULAR_POINT)
+            {
+                places.push((p.kind, p.position));
+            }
+        }
+        places
+    }
+
+    /// How far apart the two ways may place a singular point: within the zone in which the surfaces lie within the
+    /// tolerance around it, which is √(2 · tol / |λ|) wide (a few hundredths for the curvatures of the tests), where
+    /// each way finds its critical point from a different start.
+    const SAME_SINGULAR_POINT: f64 = 0.05;
+
+    /// The pairs of the comparison of the implicit way with the general way.
+    fn pairs_of_both_ways() -> Vec<(&'static str, Surface, Surface)> {
+        use crate::surface_test_support::{growing_blend, rim_blend};
+        let plane = |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(frame(origin, normal)));
+        let unit = |v: Vec3| v.normalized().expect("not zero");
+        vec![
+            (
+                "blend, perpendicular plane",
+                growing_blend(),
+                plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X),
+            ),
+            (
+                "blend, oblique plane",
+                growing_blend(),
+                plane(Vec3::new(5.0, 1.0, 9.0), unit(Vec3::new(1.0, 0.4, 0.3))),
+            ),
+            (
+                "blend, cylinder",
+                growing_blend(),
+                Surface::Cylinder(Cylinder::new(frame(Vec3::new(5.0, 1.0, 0.0), Vec3::Z), 1.5)),
+            ),
+            (
+                "blend, torus",
+                growing_blend(),
+                Surface::Torus(Torus::new(frame(Vec3::new(5.0, 1.0, 8.0), Vec3::Y), 2.5, 0.6)),
+            ),
+            (
+                "blend, cone",
+                growing_blend(),
+                Surface::Cone(pm_geometry::Cone::new(
+                    frame(Vec3::new(5.0, 1.0, 8.0), Vec3::Z),
+                    1.0,
+                    0.3,
+                )),
+            ),
+            (
+                "rim blend, plane through the axis",
+                rim_blend(),
+                plane(Vec3::ZERO, Vec3::new(-sin_cos(1.2).0, sin_cos(1.2).1, 0.0)),
+            ),
+            (
+                "ruled nurbs, plane",
+                ruled(),
+                plane(Vec3::new(0.0, 0.0, 3.0), unit(Vec3::new(0.1, 0.0, 1.0))),
+            ),
+            (
+                "torus, touching plane",
+                Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.0)),
+                plane(Vec3::new(4.0, 0.0, 0.0), Vec3::X),
+            ),
+            (
+                "cylinders of equal radius",
+                Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 2.0)),
+                Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Y), 2.0)),
+            ),
+            (
+                "sphere, touching cylinder",
+                Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 2.0)),
+                Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0), Vec3::Z), 1.0)),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_implicit_way_finds_what_the_general_way_finds() {
+        // Per pair the branches and the places of the singular points the cases are built for.
+        let expected = [
+            (1, 0),
+            (1, 0),
+            (2, 0),
+            (2, 0),
+            (2, 0),
+            (1, 0),
+            (1, 0),
+            (0, 1),
+            (4, 2),
+            (4, 3),
+        ];
+        let pairs = pairs_of_both_ways();
+        assert_eq!(pairs.len(), expected.len());
+        for ((name, a, b), (branches, places)) in pairs.into_iter().zip(expected) {
+            let x = same_ways(&a, &b, &test_region(&a, &b), &Hints::default(), TOL);
+            assert_eq!(
+                (x.branches.len(), singular_places(&x).len()),
+                (branches, places),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_implicit_way_gives_the_same_with_the_points_and_the_touches_of_the_hints() {
+        // A shallow crossing as a point of the hints, whose ball holds the pieces about it, against none: the same
+        // junction within its zone and the same branches.
+        for degrees in [15.0f64, 25.0] {
+            let (a, b, region) = rounds_at_a_kink(degrees.to_radians());
+            let hints = Hints {
+                through: vec![Vec3::ZERO],
+                known: Vec::new(),
+            };
+            let with = traced(&a, &b, &region, &hints, TOL).expect("with the point");
+            let without = traced(&a, &b, &region, &Hints::default(), TOL).expect("without the point");
+            same_results(&with, &without, TOL, &format!("a kink of {degrees}°"));
+        }
+        // A touch along the tube of two tori as a known branch: without it the search finds no end along the touch,
+        // either way; with it the strip holds the pieces on it, and both ways agree.
+        // The implicit way also finds the touch along a rim of the second torus where it lies on the tube, which the
+        // assembly with the hints replaces by the known branch: compared without the branches on it.
+        for (u, v_a, v_b) in [(1.5, (-3.0, 3.0), (-0.5, 0.5)), (0.5, (-1.0, 1.0), (-0.5, 0.5))] {
+            let (a, b, region) = tori_on_one_tube(u, v_a, v_b);
+            assert!(traced(&a, &b, &region, &Hints::default(), TOL).is_err());
+            let hints = known_tube(&a, v_b);
+            let beside = |mut g: Geometry| {
+                g.branches.retain(|r| {
+                    let middle = r.curve.eval((r.t0 + r.t1) / 2.0);
+                    !hints
+                        .known
+                        .iter()
+                        .any(|k| project(&k.curve, middle, k.t0, k.t1).1 <= TOL + r.deviation)
+                });
+                g
+            };
+            let implicit = beside(traced(&a, &b, &region, &hints, TOL).expect("the implicit way"));
+            let general = beside(traced_generally(&a, &b, &region, &hints, TOL).expect("the general way"));
+            same_results(&implicit, &general, TOL, "tori on one tube");
+        }
+    }
+
     #[test]
     fn a_point_at_the_end_of_a_chord_is_held_by_its_branch() {
         // The parameters of the chord from kernel bug report 117: lo + (hi − lo) · 1 rounds to beyond hi.
