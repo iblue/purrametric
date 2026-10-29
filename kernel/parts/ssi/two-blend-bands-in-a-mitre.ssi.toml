@@ -55,7 +55,7 @@ pieces = 1
 points = 2
 
 [budget]
-surface_evaluations = 40000
+surface_evaluations = 6400
 subdivision_pairs = 83
-newton_solves = 6500
+newton_solves = 890
 time_ms = 10.0

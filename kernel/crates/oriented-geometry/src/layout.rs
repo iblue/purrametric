@@ -10,7 +10,7 @@
 //! without a cap). The layout places the loops and bounds the face once, from the windings and the orientation of
 //! its loops, for every algorithm that needs the region: the range of the face, its mesh and its mass.
 
-use pm_geometry::{PCurveEval, Surface, SurfaceEval, periods_from};
+use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2};
 use pm_topology::{FaceRef, LoopRef};
 
@@ -98,27 +98,94 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     None
 }
 
-/// Whether a face on `surface` whose loops do not wind surely lies inside one of them: a face is bounded, and in a
-/// direction that is not periodic and in which the domain is unbounded it cannot reach beyond its loops (a plane, the
-/// mantle of a cylinder or a cone). On a sphere, a torus or a bounded patch it can (the face around a hole).
-fn lies_inside_a_loop(surface: &Surface) -> bool {
-    let domain = surface.domain(Box2::unbounded()).range;
+/// Whether a face on `surface` whose loops do not wind surely lies inside one of them, as far as the domain over
+/// `window` decides it: a face is bounded, and in a direction that is not periodic and in which the domain is unbounded
+/// it cannot reach beyond its loops (a plane, the mantle of a cylinder or a cone). On a sphere, a torus or a bounded
+/// patch it can (the face around a hole). True where the range is unbounded on a side of such a direction (the window
+/// is, and the surface does not end there); false where the surface ends within the window on both sides of every
+/// direction that is not periodic; empty otherwise, where the surface may end beyond the window. Over the whole plane
+/// it always decides.
+///
+/// Where it decides, the answer is that over the whole plane: the domain is canonical, so an end within the window is
+/// an end of the whole domain, and a side of an unbounded window without an end is one without an end at all.
+///
+/// Decision: asked over a window, with the whole plane only where the window and the area of a loop decide nothing
+/// ([`outer_loop`]). The range of a blend surface in u ends only where its cross sections end or at the extent of the
+/// model, and the whole domain cost the fits of all its chunks (40 for the round of a straight edge) to learn that it
+/// ends. Rejected: deciding from the window alone that a face lies inside a loop where no end of the surface lies in
+/// the window on either side of a direction that is not periodic, because a face reaching beyond its loops would need
+/// the end of the surface as a loop, which would lie in a window about the loops. A face reaches a pole without a
+/// loop: a sphere with one hole away from its poles has no end in the box of the loop, but the face lies outside it.
+fn lies_inside_a_loop(surface: &Surface, window: Box2) -> Option<bool> {
+    let domain = surface.domain(window);
+    if domain.range.is_empty() {
+        return None;
+    }
     let periods = surface.periods();
-    let period = |d: usize| if d == 0 { periods.0 } else { periods.1 };
-    (0..2).any(|d| period(d).is_none() && !(domain.min.component(d).is_finite() && domain.max.component(d).is_finite()))
+    let open = |d: usize| {
+        if d == 0 {
+            periods.0.is_none()
+        } else {
+            periods.1.is_none()
+        }
+    };
+    let mut decided = true;
+    for d in (0..2).filter(|&d| open(d)) {
+        let (lo, hi) = if d == 0 {
+            (SurfaceSide::UMin, SurfaceSide::UMax)
+        } else {
+            (SurfaceSide::VMin, SurfaceSide::VMax)
+        };
+        let range = domain.range;
+        for (side, end) in [(lo, range.min.component(d)), (hi, range.max.component(d))] {
+            if end.is_infinite() {
+                return Some(true);
+            }
+            decided &= domain.limit(side).is_some();
+        }
+    }
+    decided.then_some(false)
+}
+
+/// The window in which [`lies_inside_a_loop`] looks for the ends of the surface of a face: the window of a search
+/// about the start of the first lane of `l`, a loop of the face ([`Surface::search_window`]); the whole plane for a
+/// loop without lanes. Every window gives the answer of the whole plane where it decides; this one decides on a plane,
+/// a cylinder, a cone and an extrusion, whose spans along a line are unbounded, and leaves a blend surface, whose range
+/// ends far beyond its faces, to the area of the loop.
+fn window(surface: &Surface, l: LoopRef<'_>) -> Box2 {
+    l.lanes()
+        .next()
+        .map_or_else(Box2::unbounded, |lane| surface.search_window(lane.start_uv()))
+}
+
+/// Whether a face on `surface` with the loop `l` surely lies inside one of its loops ([`lies_inside_a_loop`]), over
+/// the window about `l` and, where that decides nothing, over the whole plane.
+fn surely_inside_a_loop(surface: &Surface, l: LoopRef<'_>) -> bool {
+    lies_inside_a_loop(surface, window(surface, l))
+        .or_else(|| lies_inside_a_loop(surface, Box2::unbounded()))
+        .expect("over the whole plane every side of the domain ends or is unbounded")
 }
 
 /// See [`OrientedFaceRef::outer_loop`]. Where the face surely lies inside a loop ([`lies_inside_a_loop`]) the last
-/// loop needs no test: if no other surrounds the face, it does.
+/// loop needs no test: if no other surrounds the face, it does. Where the window about the loop does not decide that,
+/// the area of the last loop comes first and the whole domain after: both are pure, so the order does not change the
+/// answer, but the area costs a few rules of quadrature per lane, the whole domain of a blend surface the fits of all
+/// its chunks.
 pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
     let loops: Vec<LoopRef<'_>> = face.loops().collect();
     if loops.iter().any(|l| l.winding() != (0, 0)) {
         return None;
     }
     let last = loops.len().checked_sub(1)?;
-    (0..last)
-        .find(|&i| surrounds_face(loops[i]) == Some(true))
-        .or_else(|| (lies_inside_a_loop(face.surface()) || surrounds_face(loops[last]) == Some(true)).then_some(last))
+    let surface = face.surface();
+    let last_surrounds = || surrounds_face(loops[last]) == Some(true);
+    (0..last).find(|&i| surrounds_face(loops[i]) == Some(true)).or_else(|| {
+        let inside = match lies_inside_a_loop(surface, window(surface, loops[last])) {
+            Some(inside) => inside || last_surrounds(),
+            None => last_surrounds() || lies_inside_a_loop(surface, Box2::unbounded()) == Some(true),
+        };
+        inside.then_some(last)
+    })
 }
 
 /// See [`OrientedFaceRef::uv_layout`].
@@ -137,14 +204,29 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
     }
     // Without a period the loops need no placing; where the face lies inside its outer loop, whose box holds the
     // others (a plane), the range is their union without asking which loop that is.
-    if periods == (None, None) && lies_inside_a_loop(surface) {
+    if periods == (None, None) && surely_inside_a_loop(surface, loops[0]) {
         return UvLayout {
             range: union(&boxes),
             shifts,
         };
     }
-    let domain = surface.domain(Box2::unbounded()).range;
     let period = |d: usize| if d == 0 { periods.0 } else { periods.1 };
+    // The range of the surface along `d`, for a face that reaches the end of the domain there (a pole): the domain over
+    // the whole line along `d` and the loops `all` across it (the whole plane for loops without lanes), which is
+    // canonical and so along `d` that of the whole plane. Asked only where a face reaches an end, because the whole
+    // domain of a blend surface costs the fits of all its chunks up to the extent of the model.
+    let ends = |d: usize, all: Box2| {
+        let line = if all.is_empty() {
+            Box2::unbounded()
+        } else {
+            Box2::new(
+                all.min.with_component(d, f64::NEG_INFINITY),
+                all.max.with_component(d, f64::INFINITY),
+            )
+        };
+        let range = surface.domain(line).range;
+        (range.min.component(d), range.max.component(d))
+    };
     // Moves loop `i` by whole periods along `d` so that the middle of its box lies in the period above `base`, the
     // lower end of the box of the loop it is placed against. The middle, not the end: the box of a curve may reach
     // beyond the curve (that of a NURBS is the box of its control points), and only the middle of a loop that lies
@@ -174,8 +256,8 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
             }
         }
         let all = union(&boxes);
-        let low = lower.map_or(domain.min.component(o), |l| boxes[l].min.component(o));
-        let high = upper.map_or(domain.max.component(o), |u| boxes[u].max.component(o));
+        let low = lower.map_or_else(|| ends(o, all).0, |l| boxes[l].min.component(o));
+        let high = upper.map_or_else(|| ends(o, all).1, |u| boxes[u].max.component(o));
         let low = if low.is_finite() { low } else { all.min.component(o) };
         let high = if high.is_finite() { high } else { all.max.component(o) };
         Box2::new(all.min.with_component(o, low), all.max.with_component(o, high))
@@ -196,10 +278,10 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
                 let all = union(&boxes);
                 let across = |d: usize| match period(d) {
                     Some(p) => (all.min.component(d), all.min.component(d) + p),
-                    None if domain.min.component(d).is_finite() && domain.max.component(d).is_finite() => {
-                        (domain.min.component(d), domain.max.component(d))
-                    }
-                    None => (all.min.component(d), all.max.component(d)),
+                    None => match ends(d, all) {
+                        (lo, hi) if lo.is_finite() && hi.is_finite() => (lo, hi),
+                        _ => (all.min.component(d), all.max.component(d)),
+                    },
                 };
                 let ((u0, u1), (v0, v1)) = (across(0), across(1));
                 Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
@@ -207,4 +289,84 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
         }
     };
     UvLayout { shifts, range }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+    use std::sync::Arc;
+
+    use pm_geometry::{
+        BlendSection, BlendStart, BlendSupport, BlendSurface, Cone, Curve, Cylinder, Frame, Law, Line, NormalSide,
+        Plane, Sphere, Torus,
+    };
+    use pm_numerics::Vec3;
+
+    use super::*;
+
+    fn axis() -> Frame {
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")
+    }
+
+    /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
+    fn box_round() -> Surface {
+        let top = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("a frame"),
+        ));
+        let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let seeds = [&front, &top].map(|s| s.uv_of(Vec3::new(0.0, 0.0, 10.0), Vec2::ZERO).expect("a plane"));
+        let round = BlendSurface::new(
+            BlendSupport::Surface(front, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
+            Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+            edge,
+            0.0,
+            10.0,
+            BlendStart::Edge(seeds),
+        )
+        .expect("a cross section everywhere");
+        Surface::Blend(Arc::new(round))
+    }
+
+    #[test]
+    fn a_window_decides_where_a_face_lies_as_the_whole_plane_does() {
+        // Unbounded along a line, a plane, a cylinder and a cone decide in any window; a sphere decides where the
+        // window holds both poles, a torus always (periodic in both directions).
+        let at = Vec2::new(0.4, 0.3);
+        for (surface, inside) in [
+            (Surface::Plane(Plane::new(axis())), true),
+            (Surface::Cylinder(Cylinder::new(axis(), 2.0)), true),
+            (Surface::Cone(Cone::new(axis(), 1.0, PI / 6.0)), true),
+            (Surface::Torus(Torus::new(axis(), 3.0, 1.0)), false),
+        ] {
+            assert_eq!(
+                lies_inside_a_loop(&surface, surface.search_window(at)),
+                Some(inside),
+                "{surface}"
+            );
+            assert_eq!(
+                lies_inside_a_loop(&surface, Box2::unbounded()),
+                Some(inside),
+                "{surface}"
+            );
+        }
+        let sphere = Surface::Sphere(Sphere::new(axis(), 2.0));
+        assert_eq!(lies_inside_a_loop(&sphere, sphere.search_window(at)), None);
+        let both_poles = Box2::new(Vec2::new(0.0, -2.0), Vec2::new(1.0, 2.0));
+        assert_eq!(lies_inside_a_loop(&sphere, both_poles), Some(false));
+        assert_eq!(lies_inside_a_loop(&sphere, Box2::unbounded()), Some(false));
+    }
+
+    #[test]
+    fn a_window_on_a_blend_surface_leaves_the_question_to_the_whole_plane() {
+        // The round ends in u only at the extent of the model (or where its cross sections end): no window about its
+        // face sees that end.
+        let round = box_round();
+        assert_eq!(
+            lies_inside_a_loop(&round, round.search_window(Vec2::new(4.0, 0.2))),
+            None
+        );
+        assert_eq!(lies_inside_a_loop(&round, Box2::unbounded()), Some(false));
+    }
 }

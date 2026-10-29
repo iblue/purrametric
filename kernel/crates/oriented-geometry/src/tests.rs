@@ -3,13 +3,16 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use std::sync::Arc;
+
 use pm_geometry::{
-    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface,
-    SurfaceEval, Torus,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Circle2, Curve, Cylinder, Frame, Frame2, Law, Line,
+    Line2, NormalSide, PCurve, PCurveEval, ParameterAxis, Plane, Sphere, Surface, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
 use pm_topology::{BodyKind, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
+use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
 use crate::faces_space_box;
 use crate::prelude::*;
@@ -444,6 +447,53 @@ fn the_outer_loop_of_a_face_that_cannot_reach_beyond_its_loops_is_its_only_loop(
         "{b:?}"
     );
     assert!(b.min.y.abs() < EPS && (b.max.y - 1.0).abs() < EPS, "{b:?}");
+}
+
+#[test]
+fn a_patch_of_a_blend_surface_lies_inside_its_loop_without_the_fits_up_to_the_extent_of_the_model() {
+    // On the round of a box edge over [0, 10] the face [2, 8] × [−0.5, 0.5] lies inside its loop, which its area
+    // says; the whole domain of the round, which ends only at the extent of the model, is not asked.
+    let top = Surface::Plane(Plane::new(frame(10.0)));
+    let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));
+    let corner = Vec3::new(0.0, 0.0, 10.0);
+    let seeds = [&front, &top].map(|s| s.uv_of(corner, Vec2::ZERO).expect("a plane"));
+    let round = Surface::Blend(Arc::new(
+        BlendSurface::new(
+            BlendSupport::Surface(front, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
+            Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+            Curve::Line(Line::new(corner, Vec3::X)),
+            0.0,
+            10.0,
+            BlendStart::Edge(seeds),
+        )
+        .expect("a cross section everywhere"),
+    ));
+    let line = |axis: ParameterAxis| {
+        let round = round.clone();
+        move |at: f64| round.parameter_line(axis, at).expect("a parameter line")
+    };
+    let mut world = World::new();
+    let lp = rectangle(
+        &mut world,
+        &round,
+        (2.0, 8.0),
+        (-0.5, 0.5),
+        line(ParameterAxis::U),
+        line(ParameterAxis::V),
+        true,
+    );
+    let face = sheet_face(&mut world, round, vec![lp]);
+    let ((outer, range), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+        let f = world.face(face);
+        (f.outer_loop(), f.uv_layout().range)
+    });
+    assert_eq!(outer, Some(0));
+    assert_eq!(range, world.face(face).loops().next().expect("the loop").uv_box());
+    assert!(
+        record.expect("recorded").counters.get(Counter::Fits) <= 1,
+        "at most the chunk next to the face"
+    );
 }
 
 #[test]

@@ -3,9 +3,9 @@ A round of radius 2 along the edge x in [0, 10] of a box (front y = 0, top z = 1
 its band between the contacts reaching 1 beyond both ends of the edge, against the end face of the extrude at x = 10,
 perpendicular to the edge: the cross section of the round, a quarter circle from the front (z = 8) to the top (y = 2),
 in 1 transversal piece with 2 points on the rim of the band. The band reaches beyond the range of the fit, as every
-round reaches beyond its edge before the end face cuts it, so the intersection fits chunks beyond the edge: 38 fits,
-every chunk up to the extent of the model in both directions, where the first one would do (a finding for the work on
-the intersection).
+round reaches beyond its edge before the end face cuts it; the cross section at the end of the edge lies in the range
+of the fit, so the intersection fits no chunk: the sheet built the chunks under the band, and the searches near the
+curve ask for the domain near their start only, not up to the extent of the model (38 fits before).
 """
 
 [a]
@@ -44,7 +44,8 @@ pieces = 1
 points = 2
 
 [budget]
-surface_evaluations = 20000
+fits = 0
+surface_evaluations = 2700
 subdivision_pairs = 1
-newton_solves = 3200
+newton_solves = 400
 time_ms = 10.0
