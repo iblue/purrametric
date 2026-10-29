@@ -62,15 +62,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 576158,
+        "CurveEvaluations": 513635,
         "LeafCopies": 4,
-        "NewtonSolves": 38973,
-        "NewtonSteps": 38663,
+        "NewtonSolves": 34318,
+        "NewtonSteps": 33409,
         "NotConverged": 364,
         "Projections": 5955,
         "QuadratureIntervals": 1451,
         "RootSteps": 100,
-        "SurfaceEvaluations": 422786
+        "SurfaceEvaluations": 384393
       }
     },
     {
@@ -82,13 +82,13 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 339336,
-        "NewtonSolves": 13111,
-        "NewtonSteps": 25551,
-        "NotConverged": 2955,
-        "Projections": 72368,
-        "RootSteps": 6398,
-        "SurfaceEvaluations": 2450617
+        "CurveEvaluations": 310306,
+        "NewtonSolves": 10767,
+        "NewtonSteps": 19772,
+        "NotConverged": 2202,
+        "Projections": 71754,
+        "RootSteps": 5987,
+        "SurfaceEvaluations": 455958
       }
     }
   ]

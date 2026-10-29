@@ -93,7 +93,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve,
-    Line2, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
+    Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Polynomial, SymmetricEigen2, Vec2,
