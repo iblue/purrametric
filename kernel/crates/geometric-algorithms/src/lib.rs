@@ -63,7 +63,7 @@ pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
 ///
@@ -446,29 +446,42 @@ pub trait GeometricAlgorithmsSurface {
     /// resolution of `anchor` up to a multiple of the period.
     fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve>;
 
-    /// Whether the unbounded surfaces self (a) and `other` (b) lie on each other within `region`, by the closed
-    /// forms of [`GeometricAlgorithmsSurface::intersect`] that decide it for the whole surfaces: two planes, and two
-    /// surfaces of revolution about a common axis whose profiles lie on each other (cylinders, cones, spheres, tori of
-    /// equal sizes). The orientation of their normals there, empty where they do not lie on each other, and for
-    /// every other pair without tracing: two straight surfaces along the same direction can share only a piece of
-    /// their profiles, and the rest is traced, which finds no such region.
+    /// Whether the unbounded surfaces self (a) and `other` (b) lie on each other within the search region of the
+    /// space `space` and the parameter ranges `ranges` (on a, on b), by the closed forms of
+    /// [`GeometricAlgorithmsSurface::intersect`] that decide it for the whole surfaces: two planes, and two surfaces of
+    /// revolution about a common axis whose profiles lie on each other (cylinders, cones, spheres, tori of equal
+    /// sizes). The orientation of their normals there, empty where they do not lie on each other, and for every other
+    /// pair without tracing: two straight surfaces along the same direction can share only a piece of their profiles,
+    /// and the rest is traced, which finds no such region.
+    ///
+    /// `ranges` is called only for a pair with a common axis, whose profiles the ranges bound; two planes and every
+    /// pair without a common axis are decided by `space` alone.
     ///
     /// Addition: [`GeometricAlgorithmsSurface::intersect`] answers the same within a boolean, together with the
     /// curves where the surfaces cross; this is the question alone, e.g. whether two faces side by side can be one.
     ///
+    /// Decision (a [`SearchRegion`] was the argument before): the ranges come from a function, because a caller
+    /// bounds them by the domain of each surface, which costs the fits of the chunks a blend surface reaches, while no
+    /// blend surface has an axis: merging the faces next to the blends of a round of 0.8 s fitted 84 of its 207 chunks
+    /// there and spent a quarter of its time.
+    /// Rejected: taking the ranges unbounded and cutting them here, which changes the profiles of a torus (whose range
+    /// in v counts as narrow below a period); and asking the caller to test for an axis first, a second place for the
+    /// dispatch of the closed forms.
+    ///
     /// # Preconditions
-    /// Those of [`GeometricAlgorithmsSurface::intersect`]; the parameter ranges of `region` cover the parts of the
-    /// surfaces that lie in its space.
+    /// Those of [`GeometricAlgorithmsSurface::intersect`] for the region of `space` and the ranges; the ranges cover
+    /// the parts of the surfaces that lie in `space`.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the intersection of the profiles fails.
     ///
     /// # Cost
-    /// O(1): the closed form of two planes or of a common axis.
+    /// O(1): the closed form of two planes or of a common axis, and `ranges` once for a common axis.
     fn lies_on(
         &self,
         other: &Surface,
-        region: &SearchRegion,
+        space: Box3,
+        ranges: impl FnOnce() -> [Box2; 2],
         tol: f64,
     ) -> Result<Option<Orientation>, IntersectionError>;
 }
@@ -676,10 +689,11 @@ impl GeometricAlgorithmsSurface for Surface {
     fn lies_on(
         &self,
         other: &Surface,
-        region: &SearchRegion,
+        space: Box3,
+        ranges: impl FnOnce() -> [Box2; 2],
         tol: f64,
     ) -> Result<Option<Orientation>, IntersectionError> {
-        surface_surface::lies_on(self, other, region, tol)
+        surface_surface::lies_on(self, other, space, ranges, tol)
     }
 }
 

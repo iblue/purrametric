@@ -28,11 +28,11 @@ use pm_geometry::{
     AnalyticSurface, Curve, CurveEval, DomainLimit, Line, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
     representative_from,
 };
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::create::along;
 use crate::curve_distance::{is_longer_than, project};
-use crate::surface_axial::axial;
+use crate::surface_axial::{about, axial, common_axis};
 use crate::surface_distance;
 use crate::surface_special::special;
 use crate::surface_straight::{line_range, parallel};
@@ -65,24 +65,31 @@ pub(crate) fn intersect(
 }
 
 /// See [`crate::GeometricAlgorithmsSurface::lies_on`]: the closed form of two planes, or of a common axis, of which
-/// only the regions count.
+/// only the regions count. Whether two planes are parallel and whether a pair has a common axis read only `space`;
+/// `ranges` is asked once a common axis is found, for the profiles about it.
 pub(crate) fn lies_on(
     a: &Surface,
     b: &Surface,
-    region: &SearchRegion,
+    space: Box3,
+    ranges: impl FnOnce() -> [Box2; 2],
     tol: f64,
 ) -> Result<Option<Orientation>, IntersectionError> {
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
-    let geometry = if let (Surface::Plane(x), Surface::Plane(y)) = (a, b) {
-        plane_plane(x, y, region, tol)
-    } else {
-        match axial(a, b, region, tol) {
-            Ok(Some(geometry)) => geometry,
-            Ok(None) | Err(Unclosed::Traced) => return Ok(None),
-            Err(Unclosed::Failed(e)) => return Err(e),
-        }
+    if let (Surface::Plane(x), Surface::Plane(y)) = (a, b) {
+        return Ok(match planes(x, y, &space, tol) {
+            Planes::On(orientation) => Some(orientation),
+            Planes::Apart | Planes::Crossing => None,
+        });
+    }
+    let Some(axis) = common_axis(a, b, &space, tol) else {
+        return Ok(None);
     };
-    Ok(geometry.regions.first().map(|r| r.orientation))
+    let [uv_a, uv_b] = ranges();
+    match about(a, b, &axis, &SearchRegion { uv_a, uv_b, space }, tol) {
+        Ok(geometry) => Ok(geometry.regions.first().map(|r| r.orientation)),
+        Err(Unclosed::Traced) => Ok(None),
+        Err(Unclosed::Failed(e)) => Err(e),
+    }
 }
 
 /// Why a closed form gives no result.
@@ -212,26 +219,47 @@ pub(crate) fn orientation(a: &Surface, b: &Surface, x: Vec3, region: &SearchRegi
     }
 }
 
-/// Two planes: a line along n_a × n_b through the point of both nearest to the middle of the search space, over the
-/// range in which it lies in the region; parallel by the rule for directions, then a region if their distance is
-/// within the tolerance, otherwise nothing.
-fn plane_plane(a: &Plane, b: &Plane, region: &SearchRegion, tol: f64) -> Geometry {
+/// How two planes lie by the rule for directions over the space of a search region: crossing, or parallel and then
+/// on each other within the tolerance (with the orientation of their normals) or apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Planes {
+    Crossing,
+    On(Orientation),
+    Apart,
+}
+
+/// How the planes `a` and `b` lie over `space`, see [`Planes`].
+fn planes(a: &Plane, b: &Plane, space: &Box3, tol: f64) -> Planes {
     let (na, nb) = (a.frame().z(), b.frame().z());
-    let c = na.cross(nb);
-    if c.length() * region.space.diagonal() <= tol {
+    if na.cross(nb).length() * space.diagonal() <= tol {
         if (b.frame().origin() - a.frame().origin()).dot(na).abs() > tol {
-            return Geometry::default();
+            return Planes::Apart;
         }
-        let orientation = if na.dot(nb) > 0.0 {
+        return Planes::On(if na.dot(nb) > 0.0 {
             Orientation::Same
         } else {
             Orientation::Opposite
-        };
-        return Geometry {
-            regions: vec![CoincidentRegion { orientation }],
-            ..Geometry::default()
-        };
+        });
     }
+    Planes::Crossing
+}
+
+/// Two planes: a line along n_a × n_b through the point of both nearest to the middle of the search space, over the
+/// range in which it lies in the region; parallel by the rule for directions, then a region if their distance is
+/// within the tolerance, otherwise nothing ([`planes`]).
+fn plane_plane(a: &Plane, b: &Plane, region: &SearchRegion, tol: f64) -> Geometry {
+    match planes(a, b, &region.space, tol) {
+        Planes::Crossing => {}
+        Planes::On(orientation) => {
+            return Geometry {
+                regions: vec![CoincidentRegion { orientation }],
+                ..Geometry::default()
+            };
+        }
+        Planes::Apart => return Geometry::default(),
+    }
+    let (na, nb) = (a.frame().z(), b.frame().z());
+    let c = na.cross(nb);
     let d = c.normalized().expect("the planes are not parallel");
     let (ha, hb) = (na.dot(a.frame().origin()), nb.dot(b.frame().origin()));
     let on_both = (nb.cross(c) * ha + c.cross(na) * hb) * (1.0 / c.dot(c));
@@ -693,7 +721,11 @@ mod tests {
         ];
         for (a, b, expected) in pairs {
             let r = crate::surface_test_support::region(&a, &b);
-            assert_eq!(a.lies_on(&b, &r, TOL), Ok(expected), "{a:?} on {b:?}");
+            assert_eq!(
+                a.lies_on(&b, r.space, || [r.uv_a, r.uv_b], TOL),
+                Ok(expected),
+                "{a:?} on {b:?}"
+            );
             let whole = intersect(&a, &b, &r, &Hints::default());
             assert_eq!(whole.regions.first().map(|x| x.orientation), expected, "{a:?} on {b:?}");
         }
@@ -705,7 +737,33 @@ mod tests {
         let a = cylinder(Vec3::ZERO, 2.0);
         let b = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::X), 1.0));
         let r = crate::surface_test_support::region(&a, &b);
-        assert_eq!(a.lies_on(&b, &r, TOL), Ok(None));
+        assert_eq!(a.lies_on(&b, r.space, || [r.uv_a, r.uv_b], TOL), Ok(None));
+    }
+
+    #[test]
+    fn only_a_pair_with_a_common_axis_asks_for_the_ranges() {
+        let asked = std::cell::Cell::new(0);
+        let lies_on = |a: &Surface, b: &Surface| {
+            let r = crate::surface_test_support::region(a, b);
+            let ranges = || {
+                asked.set(asked.get() + 1);
+                [r.uv_a, r.uv_b]
+            };
+            a.lies_on(b, r.space, ranges, TOL)
+        };
+        let base = plane(Vec3::ZERO, Vec3::Z);
+        let crossing = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::X), 1.0));
+        assert_eq!(lies_on(&base, &base), Ok(Some(Orientation::Same)));
+        assert_eq!(lies_on(&base, &plane(Vec3::ZERO, Vec3::X)), Ok(None));
+        assert_eq!(lies_on(&cylinder(Vec3::ZERO, 2.0), &crossing), Ok(None));
+        assert_eq!(lies_on(&base, &crossing), Ok(None));
+        assert_eq!(asked.get(), 0, "planes and pairs without an axis are decided in space");
+        let coaxial = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 2.0));
+        assert_eq!(
+            lies_on(&cylinder(Vec3::ZERO, 2.0), &coaxial),
+            Ok(Some(Orientation::Same))
+        );
+        assert_eq!(asked.get(), 1, "a common axis bounds its profiles by the ranges");
     }
 
     #[test]

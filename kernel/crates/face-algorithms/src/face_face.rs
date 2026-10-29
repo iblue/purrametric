@@ -266,7 +266,8 @@ pub(crate) fn encloses_nothing(ring: Box2) -> bool {
 /// domain. Grown, because the faces lie side by side: within their own ranges the profiles of two coaxial cylinders
 /// would only touch where the faces meet. The diagonal suffices, because the parameters of the surfaces that decide
 /// in closed form are lengths where they are not angles (the plane, the height of a cylinder, the slant of a cone),
-/// and the angles are taken whole.
+/// and the angles are taken whole. The ranges are built only when the closed form asks for them (a common axis), see
+/// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`]: the domain of a blend surface costs fits.
 pub(crate) fn shares_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<bool, IntersectionError> {
     if a.surface() == b.surface() {
         return Ok(a.facing() == b.facing());
@@ -288,13 +289,9 @@ pub(crate) fn shares_surface_with(
     let tol = ea.tolerance.max(eb.tolerance) + LINEAR_RESOLUTION;
     let space = ea.space.union(&eb.space).expanded(tol);
     let range = |f: FaceRef<'_>, uv: Box2| f.surface().principal_region(uv.expanded(space.diagonal()));
-    let region = SearchRegion {
-        uv_a: range(a, ea.uv),
-        uv_b: range(b, eb.uv),
-        space,
-    };
+    let ranges = || [range(a, ea.uv), range(b, eb.uv)];
     Ok(a.surface()
-        .lies_on(b.surface(), &region, tol)?
+        .lies_on(b.surface(), space, ranges, tol)?
         .is_some_and(|orientation| (orientation == Orientation::Same) == same_facing))
 }
 

@@ -32,7 +32,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface};
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, Vec2, Vec3, atan2};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, atan2};
 
 use crate::create::{lies_in_plane, on_plane};
 use crate::curve_distance::project;
@@ -42,7 +42,7 @@ use crate::{CoincidentRegion, GeometricAlgorithmsCurve, IntersectionPoint, Point
 
 /// The common axis of two surfaces with a right-handed frame on it: origin on the axis, z along it, x and y across.
 #[derive(Clone, Copy, Debug)]
-struct Axis {
+pub(crate) struct Axis {
     origin: Vec3,
     x: Vec3,
     y: Vec3,
@@ -89,9 +89,10 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
     Some((f.origin(), f.z(), f.x()))
 }
 
-/// The common axis of the pair if it has one, see the module.
-fn common_axis(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option<Axis> {
-    let size = region.space.diagonal();
+/// The common axis of the pair if it has one, see the module; directions are parallel by the rule for directions over
+/// the space `space` of the search region. Reads nothing else of the region.
+pub(crate) fn common_axis(a: &Surface, b: &Surface, space: &Box3, tol: f64) -> Option<Axis> {
+    let size = space.diagonal();
     let parallel = |d: Vec3, e: Vec3| d.is_parallel_within(e, size, tol);
     let off_axis = |p: Vec3, o: Vec3, z: Vec3| (p - o).perpendicular_to(z).length();
     let fixed = |s: &Surface, other: &Surface| -> Option<Axis> {
@@ -346,14 +347,29 @@ fn poles_on(circle: &Circle, s: &Surface) -> Vec<f64> {
 /// [`Unclosed::Traced`] where a circle does not lie in a plane within the resolutions its exact curve needs;
 /// [`Unclosed::Failed`] if a profile intersection or a fit fails.
 pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Option<Geometry>, Unclosed> {
-    let Some(axis) = common_axis(a, b, region, tol) else {
+    let Some(axis) = common_axis(a, b, &region.space, tol) else {
         return Ok(None);
     };
+    about(a, b, &axis, region, tol).map(Some)
+}
+
+/// The intersection of two surfaces of revolution about their common axis `axis` ([`common_axis`] over the space of
+/// `region`), see the module.
+///
+/// # Errors
+/// As [`axial`].
+pub(crate) fn about(
+    a: &Surface,
+    b: &Surface,
+    axis: &Axis,
+    region: &SearchRegion,
+    tol: f64,
+) -> Result<Geometry, Unclosed> {
     let (Some(pa), Some(pb)) = (
-        profile(a, &axis, region.uv_a, region),
-        profile(b, &axis, region.uv_b, region),
+        profile(a, axis, region.uv_a, region),
+        profile(b, axis, region.uv_b, region),
     ) else {
-        return Ok(Some(Geometry::default()));
+        return Ok(Geometry::default());
     };
     let x = pa.curve.intersect_curve(&pb.curve, pa.t0, pa.t1, pb.t0, pb.t1, tol)?;
     let mut geometry = Geometry::default();
@@ -392,7 +408,7 @@ pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -
         let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.y, axis.z);
         let c = Circle::new(frame, rho);
         let circle = Curve::Circle(c);
-        let (la, lb) = (lift(a, &axis, &circle, ta)?, lift(b, &axis, &circle, sb)?);
+        let (la, lb) = (lift(a, axis, &circle, ta)?, lift(b, axis, &circle, sb)?);
         if !circle.bounding_box(0.0, TAU).intersects(&region.space) {
             continue;
         }
@@ -419,7 +435,7 @@ pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -
             orientation: orientation(a, b, middle, region),
         });
     }
-    Ok(Some(geometry))
+    Ok(geometry)
 }
 
 #[cfg(test)]
