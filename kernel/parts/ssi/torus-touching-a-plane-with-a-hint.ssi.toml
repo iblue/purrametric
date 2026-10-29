@@ -28,7 +28,7 @@ axis = [1.0, 0.0, 0.0]
 pieces = 0
 
 [budget]
-surface_evaluations = 170
-subdivision_pairs = 95
+surface_evaluations = 25
+subdivision_pairs = 11
 newton_solves = 1
 time_ms = 10.0

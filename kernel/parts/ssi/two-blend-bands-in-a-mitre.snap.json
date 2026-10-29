@@ -95,7 +95,7 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 23343,
+        "CurveEvaluations": 23345,
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 1,
         "Fits": 78,

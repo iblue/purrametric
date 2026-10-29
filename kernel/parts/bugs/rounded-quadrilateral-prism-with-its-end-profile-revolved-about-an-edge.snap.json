@@ -91,20 +91,20 @@
       "feature": "Revolve 1",
       "counters": {
         "CandidatePairs": 141,
-        "Classifications": 113,
-        "CurveEvaluations": 271966,
-        "CurveSurfaceIntersections": 124,
-        "FaceIntersections": 22,
-        "Fits": 2,
-        "MarchingSteps": 1273,
-        "NewtonSolves": 4561,
-        "NewtonSteps": 6538,
-        "NotConverged": 129,
-        "Projections": 17556,
-        "RootSteps": 2902,
-        "SubdivisionPairs": 15718,
-        "SurfaceEvaluations": 73841,
-        "SurfaceIntersections": 22
+        "Classifications": 135,
+        "CurveEvaluations": 698224,
+        "CurveSurfaceIntersections": 116,
+        "FaceIntersections": 30,
+        "Fits": 43,
+        "MarchingSteps": 2213,
+        "NewtonSolves": 8349,
+        "NewtonSteps": 14628,
+        "NotConverged": 252,
+        "Projections": 38878,
+        "RootSteps": 2538,
+        "SubdivisionPairs": 17742,
+        "SurfaceEvaluations": 105344,
+        "SurfaceIntersections": 30
       }
     }
   ]

@@ -15,9 +15,11 @@
 //!    every other one is halved at the piece with the larger box, in its longer direction (by the length in space of
 //!    its sides through its middle), both halves at the end of the list. The rims of the pieces of a leaf, parameter
 //!    lines, are intersected with the other surface over its piece: their points are start points (each line once, see
-//!    the deviations). Every point of the hints `through` is a start point too. Start points within the tolerance of a
-//!    known branch fall away, those within the tolerance of an earlier one merge into it, and the rest are sorted by
-//!    (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision.
+//!    the deviations). This is the general way; where a side enters by its signed distance the implicit way subdivides
+//!    only the other side (see the deviations). Every point of the hints `through` is a start point too. Start points
+//!    within the tolerance of a known branch fall away, those within the tolerance of an earlier one (the points of the
+//!    hints first) merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order does not depend on
+//!    the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two
@@ -25,8 +27,8 @@
 //!    its seed is built again as closed. Every start point within the tolerance of the branch then lies on it. A seed
 //!    beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them crosses a rim
 //!    of a leaf. A
-//!    branch that leaves a range at once both ways from its seed touches a bound from outside and falls away: within
-//!    the ranges it is that one point, which the intersections of the rims of the faces find.
+//!    branch that leaves a range both ways within the minimum size of its seed touches or grazes a bound and falls
+//!    away: within the ranges it is no edge but a point, which the intersections of the rims of the faces find.
 //! 5. **Singular points** come from suspicious leaves (the critical point of the distance of both surfaces, if they
 //!    come within the tolerance there), from start points where the surfaces do not cut across, and from branches
 //!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a ·
@@ -88,6 +90,31 @@
 //! - A rim whose intersection with the other surface has a section that the intersection of a curve and a surface
 //!   cannot represent (it fails as `Unsupported` at its middle, e.g. through the zone of a crossing) contributes that
 //!   middle as a start point, as for every section.
+//! - **The implicit way.** Where a side enters by its signed distance d (step 2), the search for start points deviates
+//!   from steps 1 and 2 of the documentation of the start points, the subdivision of both surfaces into pairs and the
+//!   intersection of the rims of the leaves with the other surface: only the other side P is subdivided, and the
+//!   start points are the zeros of f = d ∘ S_P in its parameter plane, the reduction to one parameter plane of
+//!   Krishnan and Manocha (1997) for a pair with an implicit side. A piece of P falls away where its box lies farther
+//!   than the tolerance from the implicit surface over its range, by the distance at the centre of the box (d is
+//!   1-Lipschitz in space) or by the first order of d along its gradients over the box; it is a leaf where its normal
+//!   cone is separated from the cone of the gradients of d over its box ([`pm_geometry::Implicit::gradient_cone`]):
+//!   ∇f vanishes only where the normal of P is parallel to the gradient of d, so f has no critical point over a leaf,
+//!   the guarantee of Sederberg and Meyers with that cone for the other side. The rims of the leaves, merged per
+//!   line, are searched along f by its Lipschitz constant ([`pm_numerics::Lipschitz::isolate`], the bound of the speed
+//!   of the line) instead of intersecting them with the other surface; a line that may lie on the implicit surface,
+//!   and the bounds of the range of the implicit side near a leaf, are intersected as in the general way. Strips,
+//!   balls, suspicious leaves, tracing and singular points are those of the general way, which stays for pairs without
+//!   an implicit side and is the general case the implicit way is tested against. Cost: about log₂(size / piece)
+//!   levels of pieces in one parameter plane instead of 2 · log₂ levels of pairs in two, per piece a projection onto
+//!   the implicit side in closed form, and per merged interval of a rim the evaluations of the isolation, about
+//!   log₂(length / minimum size) per zero, where the general way intersected each line with a procedural surface by
+//!   sampling and projecting. See the module [`implicit`].
+//! - A branch that leaves the ranges both ways within the minimum size of its seed falls away (step 4), not only one
+//!   that takes no step: a seed beside a bound where the surfaces meet at a small angle (a cone and a torus touching at
+//!   the rims of both faces) gave a branch 3·10⁻⁵ long between two points of the bound, which no edge can follow.
+//! - Of two start points within the tolerance the point of the hints is kept: it is the exact event where a rim of a
+//!   face crosses the other surface, and a start beside it, at a corner of both ranges where the surfaces nearly
+//!   touch, left the corrector no exit at the bound.
 
 use std::sync::Arc;
 
@@ -99,6 +126,8 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Polynomial, SymmetricEigen2, Vec2,
     Vec3, acos, bernstein_to_power, same_parameter, sin_cos, sqrt,
 };
+
+mod implicit;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
 use crate::surface_distance;
@@ -112,7 +141,8 @@ use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, Interse
 /// direction log₂(D / minimum size) times, at D at the edge of the model space (10⁶ mm) and the smallest minimum size
 /// (10⁻⁴ mm) about 33, for two pieces in two directions about 133 levels. Per level about 8 pairs hold the point (it
 /// can lie on the rims of the halves), about 1,000 pairs per singular point; the limit allows 16 singular points in a
-/// pair of faces, more than a realistic pair has.
+/// pair of faces, more than a realistic pair has. The implicit way (see the module) subdivides one surface only, and
+/// the limit bounds its pieces the same way: half as many levels per singular point, and pieces instead of pairs.
 pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
 
 /// A parameter line that bounds a piece of the subdivision: on the surface of `side`, along `axis` at the value `at`
@@ -147,21 +177,22 @@ struct Rim {
 
 /// The rims of a leaf: per surface the lines along each direction at both ends of the other, over the piece.
 fn rims_of(p: &Pieces) -> impl Iterator<Item = Rim> + use<> {
-    let p = *p;
-    [(Side::A, p.a, p.b), (Side::B, p.b, p.a)]
-        .into_iter()
-        .flat_map(|(side, own, other)| {
-            ParameterAxis::ALL.into_iter().flat_map(move |line| {
-                let (axis, across) = (line.index(), line.other().index());
-                let (t0, t1) = (own.min.component(axis), own.max.component(axis));
-                [own.min.component(across), own.max.component(across)].map(|at| Rim {
-                    line: RimLine { side, axis: line, at },
-                    t0,
-                    t1,
-                    other,
-                })
-            })
+    rims_on(Side::A, p.a, p.b).chain(rims_on(Side::B, p.b, p.a))
+}
+
+/// The rims of the piece `own` of the surface of `side`: the lines along each direction at both of its ends across,
+/// over the piece, each with the piece `other` of the other surface that it meets in the leaf.
+fn rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = Rim> {
+    ParameterAxis::ALL.into_iter().flat_map(move |line| {
+        let (axis, across) = (line.index(), line.other().index());
+        let (t0, t1) = (own.min.component(axis), own.max.component(axis));
+        [own.min.component(across), own.max.component(across)].map(|at| Rim {
+            line: RimLine { side, axis: line, at },
+            t0,
+            t1,
+            other,
         })
+    })
 }
 
 /// A pair of pieces of the parameter ranges of a and b, with the bounds of a piece where they are known.
@@ -341,15 +372,7 @@ pub(crate) fn traced(
     let Some(search) = Search::new(a, b, region, &hints.through, tol) else {
         return Ok(Geometry::default());
     };
-    let strips = search.strips(hints);
-    let balls = search.balls(hints);
-    let mut touches = Vec::new();
-    let (starts, mut candidates) = search.start_points(&strips, &balls, &mut touches)?;
-    candidates.extend(balls.into_iter().map(|(point, _)| Candidate {
-        point,
-        ends: Vec::new(),
-    }));
-    search.trace(starts, candidates, touches, hints)
+    search.traced(hints)
 }
 
 /// The same from the given start points instead of the search for them: for a pair whose closed form knows a point
@@ -376,10 +399,27 @@ pub(crate) fn traced_from(
     search.trace(starts, Vec::new(), Vec::new(), hints)
 }
 
+/// Which way the search for start points takes (see the module): the implicit way, with the side that enters by its
+/// signed distance, or the general way.
+///
+/// Decision: a value of the search, chosen from the pair by [`Search::new`]; the tests set the general way for a pair
+/// with an implicit side, the general case against which the implicit way, a special case, is tested. Rejected: a
+/// parameter of [`traced`], which every caller would pass with the same value; choosing by the pair inside the
+/// subdivision, which leaves the tests no way to the general case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// Only the other side is subdivided, and its rims are searched along the signed distance of this side.
+    Implicit(Side),
+    /// Both sides are subdivided into pairs, and the rims are intersected with the other surface.
+    General,
+}
+
 /// The search of one call: the pair with its form, the region cut to the domains with the reasons at its sides, and
 /// the tolerance.
 struct Search<'s> {
     pair: SurfacePair,
+    /// The way of the search for start points.
+    way: Way,
     a: &'s Surface,
     b: &'s Surface,
     region: SearchRegion,
@@ -445,8 +485,10 @@ impl<'s> Search<'s> {
                 cut.uv_b = domain.range;
             }
         }
+        let implicit = implicit_side(a, b);
         let mut search = Search {
-            pair: SurfacePair::new(a.clone(), b.clone(), implicit_side(a, b)),
+            pair: SurfacePair::new(a.clone(), b.clone(), implicit),
+            way: implicit.map_or(Way::General, Way::Implicit),
             a,
             b,
             region: cut,
@@ -459,18 +501,36 @@ impl<'s> Search<'s> {
         Some(search)
     }
 
+    /// The intersection, see [`traced`]: the strips and the balls of the hints, the start points by the way of the
+    /// search, then tracing.
+    ///
+    /// # Errors
+    /// As for [`traced`].
+    fn traced(&self, hints: &Hints) -> Result<Geometry, IntersectionError> {
+        let strips = self.strips(hints);
+        let balls = self.balls(hints);
+        let mut touches = Vec::new();
+        let (starts, mut candidates) = self.start_points(&strips, &balls, &mut touches)?;
+        candidates.extend(balls.into_iter().map(|(point, _)| Candidate {
+            point,
+            ends: Vec::new(),
+        }));
+        self.trace(starts, candidates, touches, hints)
+    }
+
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then
     /// classifies the singular points: steps 4 to 6 of the module. The touches along rims (see
     /// [`Search::line_starts`]) are branches from the start, cut to the parameter ranges of the region.
     fn trace(
         &self,
-        mut starts: Vec<GuidePoint>,
+        starts: Vec<GuidePoint>,
         mut candidates: Vec<Candidate>,
         mut touches: Vec<Raw>,
         hints: &Hints,
     ) -> Result<Geometry, IntersectionError> {
-        starts.extend(self.through.iter().copied());
-        let starts = self.cleaned(starts, &touches, hints);
+        // The points of the hints first: of two starts within the tolerance the earlier one is kept, and a point of
+        // the hints is the exact event where a rim of a face crosses the other surface.
+        let starts = self.cleaned(self.through.iter().copied().chain(starts).collect(), &touches, hints);
         let mut branches: Vec<Raw> = Vec::new();
         self.touch_branches(&touches, &mut branches)?;
         let mut known: Vec<Known> = branches.iter().map(|r| Known::of(r, self.tol)).collect();
@@ -498,9 +558,12 @@ impl<'s> Search<'s> {
                 continue;
             }
             let (raw, singular) = self.branch(seed)?;
-            if !raw.closed && raw.t0 == raw.t1 && singular.is_empty() {
-                // The branch leaves the parameter ranges at once both ways: it touches a bound from outside, and
-                // within the ranges it is only that point of the bound.
+            if !raw.closed
+                && singular.is_empty()
+                && !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol)
+            {
+                // The branch leaves the parameter ranges both ways within the minimum size of its seed: it touches a
+                // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.
                 continue;
             }
             if !raw.closed && raw.t0 == raw.t1 {
@@ -598,10 +661,31 @@ impl<'s> Search<'s> {
     }
 
     /// The start points from the subdivision and the candidates for singular points from its suspicious leaves; the
-    /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]). A pair whose pieces both
-    /// lie in one of `strips` (see [`Search::strips`]) or in one of the balls of `balls` (see [`Search::balls`]) falls
-    /// away.
+    /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]). By the way of the search:
+    /// [`Search::implicit_start_points`] or [`Search::general_start_points`].
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the subdivision needs more than [`SUBDIVISION_MAX_PAIRS`] pairs or pieces;
+    /// those of the intersections of the rims.
     fn start_points(
+        &self,
+        strips: &[Strip],
+        balls: &[(GuidePoint, Ball)],
+        touches: &mut Vec<Raw>,
+    ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
+        match self.way {
+            Way::Implicit(side) => self.implicit_start_points(side, strips, balls, touches),
+            Way::General => self.general_start_points(strips, balls, touches),
+        }
+    }
+
+    /// The start points of the general way (step 3 of the module): the subdivision of both surfaces into pairs. A pair
+    /// whose pieces both lie in one of `strips` (see [`Search::strips`]) or in one of the balls of `balls` (see
+    /// [`Search::balls`]) falls away.
+    ///
+    /// # Errors
+    /// As for [`Search::start_points`].
+    fn general_start_points(
         &self,
         strips: &[Strip],
         balls: &[(GuidePoint, Ball)],
@@ -647,19 +731,11 @@ impl<'s> Search<'s> {
                 continue;
             }
             if box_a.diagonal() < min_size && box_b.diagonal() < min_size {
-                let start = GuidePoint {
+                candidates.extend(self.suspicious(GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
                     uv_a: p.a.center(),
                     uv_b: p.b.center(),
-                };
-                if let Ok(c) = self.pair.critical_point(start)
-                    && self.gap(&c) <= self.tol
-                {
-                    candidates.push(Candidate {
-                        point: c,
-                        ends: Vec::new(),
-                    });
-                }
+                }));
                 continue;
             }
             if pairs.len() + 2 > SUBDIVISION_MAX_PAIRS {
@@ -680,9 +756,38 @@ impl<'s> Search<'s> {
         rims.sort_by_key(|x| x.line.key());
         let mut starts = Vec::new();
         for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
-            self.line_starts(group[0].line, group, &mut starts, touches)?;
+            let against = self.uv(group[0].line.side.other());
+            self.line_starts(group[0].line, group, against, &mut starts, touches)?;
         }
         Ok((starts, candidates))
+    }
+
+    /// The candidate for a singular point of a suspicious leaf, whose pieces are below the minimum size: the critical
+    /// point of the distance of both surfaces from `start`, if it is found and the surfaces lie within the tolerance
+    /// there.
+    ///
+    /// # Cost
+    /// One search for a critical point ([`SurfacePair::critical_point`]).
+    fn suspicious(&self, start: GuidePoint) -> Option<Candidate> {
+        let c = self.pair.critical_point(start).ok()?;
+        (self.gap(&c) <= self.tol).then(|| Candidate {
+            point: c,
+            ends: Vec::new(),
+        })
+    }
+
+    /// The parameter lines that bound the range of the surface of `side` in the directions in which it bounds a
+    /// branch: per such direction across, the lines at both of its ends.
+    fn range_rims(&self, side: Side) -> impl Iterator<Item = RimLine> + use<'_, 's> {
+        let i = if side == Side::A { 0 } else { 1 };
+        let range = self.uv(side);
+        ParameterAxis::ALL
+            .into_iter()
+            .filter(move |line| self.bounded[i][line.other().index()])
+            .flat_map(move |line| {
+                let across = line.other().index();
+                [range.min.component(across), range.max.component(across)].map(|at| RimLine { side, axis: line, at })
+            })
     }
 
     /// The touches along the rims of the region itself (see [`Search::line_starts`]): the subdivision never makes
@@ -697,16 +802,9 @@ impl<'s> Search<'s> {
     /// # Cost
     /// One intersection of a parameter line with the other surface per bounded rim, at most eight.
     fn region_touches(&self, touches: &mut Vec<Raw>) -> Result<(), IntersectionError> {
-        for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
-            let range = self.uv(side);
-            for line in ParameterAxis::ALL {
-                let across = line.other().index();
-                if !self.bounded[i][across] {
-                    continue;
-                }
-                for at in [range.min.component(across), range.max.component(across)] {
-                    self.line_starts(RimLine { side, axis: line, at }, &[], &mut Vec::new(), touches)?;
-                }
+        for side in [Side::A, Side::B] {
+            for line in self.range_rims(side) {
+                self.line_starts(line, &[], self.uv(side.other()), &mut Vec::new(), touches)?;
             }
         }
         Ok(())
@@ -906,7 +1004,8 @@ impl<'s> Search<'s> {
     }
 
     /// The start points on the rims `rims` of leaves on the parameter line `rim`, see the module: the line over the
-    /// whole range of its surface against the other surface over its whole range, once; of its points, and of the
+    /// whole range of its surface against the other surface over `against` (its whole range in the general way), once;
+    /// of its points, and of the
     /// middles of its transversal sections, those on a rim with their point of the other surface in the piece of that
     /// rim; also the middle of a section that the intersection of a curve and a surface cannot represent (e.g. where
     /// the line passes through the zone of touch of a crossing within the tolerance): it reports the middle as the
@@ -916,19 +1015,17 @@ impl<'s> Search<'s> {
     /// (the same line seen from both surfaces). Without `rims` (a rim of the region itself) only the touches.
     ///
     /// # Preconditions
-    /// `rims` lie on `rim`.
+    /// `rims` lie on `rim`; `against` lies in the range of the other surface and is not empty.
     fn line_starts(
         &self,
         rim: RimLine,
         rims: &[Rim],
+        against: Box2,
         starts: &mut Vec<GuidePoint>,
         touches: &mut Vec<Raw>,
     ) -> Result<(), IntersectionError> {
         let RimLine { side, axis: line, at } = rim;
-        let (own, other_range) = match side {
-            Side::A => (self.region.uv_a, self.region.uv_b),
-            Side::B => (self.region.uv_b, self.region.uv_a),
-        };
+        let (own, other_range) = (self.uv(side), against);
         let (surface, other) = (self.pair.surface(side), self.pair.surface(side.other()));
         let (axis, across) = (line.index(), line.other().index());
         let (t0, t1) = (own.min.component(axis), own.max.component(axis));
@@ -2075,6 +2172,22 @@ mod tests {
     use crate::surface_test_support::{TOL, frame, on_both};
     use crate::{BranchEnds, GeometricAlgorithmsSurface};
 
+    /// [`traced`] by the general way of the search for start points also where a side has a signed distance: the
+    /// general case against which the implicit way is tested.
+    fn traced_generally(
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<Geometry, IntersectionError> {
+        let Some(mut search) = Search::new(a, b, region, &hints.through, tol) else {
+            return Ok(Geometry::default());
+        };
+        search.way = Way::General;
+        search.traced(hints)
+    }
+
     /// A torus (R = 3, r = 1) about z and a cylinder of radius 2 about the parallel axis through (2, 0, 0): the
     /// cylinder touches the outside of the tube at (4, 0, 0), where their intersection, a figure eight, crosses itself.
     fn figure_eight() -> (Surface, Surface, SearchRegion) {
@@ -2610,16 +2723,23 @@ mod tests {
     #[test]
     fn a_shallow_crossing_given_by_the_hints_is_resolved_within_the_limit_of_pairs() {
         // At a kink of 15° the normal cones about the crossing separate only for pieces smaller than about a quarter
-        // of their distance from it, which costs more pairs than the limit; the ball about the point of the hints
-        // holds them.
+        // of their distance from it, which costs the general way more pairs than the limit; the ball about the point
+        // of the hints holds them.
         let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
         assert!(
             matches!(
-                traced(&a, &b, &region, &Hints::default(), TOL),
+                traced_generally(&a, &b, &region, &Hints::default(), TOL),
                 Err(IntersectionError::NotConverged(_))
             ),
             "the case needs the ball: without the point the subdivision exceeds the limit"
         );
+        // The implicit way subdivides the torus alone (the cylinder enters by its distance), in one parameter plane
+        // instead of pairs of two: it reaches the crossing as a suspicious leaf within the limit even without the
+        // point of the hints.
+        let implicit = traced(&a, &b, &region, &Hints::default(), TOL).expect("within the limit of pieces");
+        assert_eq!(implicit.branches.len(), 4, "{:?}", implicit.branches.len());
+        assert_eq!(implicit.points.len(), 1, "{:?}", implicit.points);
+        assert_eq!(implicit.points[0].kind, PointKind::Junction);
         let hints = Hints {
             through: vec![Vec3::ZERO],
             known: Vec::new(),

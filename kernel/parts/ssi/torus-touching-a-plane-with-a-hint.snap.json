@@ -35,10 +35,10 @@
       "counters": {
         "FaceIntersections": 1,
         "NewtonSolves": 1,
-        "Projections": 6,
+        "Projections": 17,
         "QuadratureIntervals": 8,
-        "SubdivisionPairs": 95,
-        "SurfaceEvaluations": 161,
+        "SubdivisionPairs": 11,
+        "SurfaceEvaluations": 25,
         "SurfaceIntersections": 1
       }
     }

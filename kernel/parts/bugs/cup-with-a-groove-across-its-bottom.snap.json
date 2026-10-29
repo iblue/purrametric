@@ -94,10 +94,10 @@
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 15,
         "LeafCopies": 5,
-        "Projections": 2158,
+        "Projections": 2172,
         "RootSteps": 1334,
-        "SubdivisionPairs": 230,
-        "SurfaceEvaluations": 2782,
+        "SubdivisionPairs": 14,
+        "SurfaceEvaluations": 2446,
         "SurfaceIntersections": 15
       }
     }
