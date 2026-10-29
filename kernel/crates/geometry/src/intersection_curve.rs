@@ -2202,6 +2202,11 @@ impl PCurveEval for IntersectionPCurve {
         self.curve.period()
     }
 
+    /// The winding of (u, v) over one period of a closed branch.
+    fn repeat_shift(&self) -> Option<Vec2> {
+        self.curve.period().map(|_| self.curve.winding(self.side))
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         self.curve.domain(t0, t1)
     }

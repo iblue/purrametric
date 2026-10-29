@@ -90,6 +90,11 @@ impl PCurveEval for Sinusoid2 {
         Some(TAU)
     }
 
+    /// 2π·rate along u per turn.
+    fn repeat_shift(&self) -> Option<Vec2> {
+        Some(Vec2::new(self.rate * TAU, 0.0))
+    }
+
     /// Defined everywhere.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -141,6 +146,7 @@ mod tests {
         // One period on: u moved by 2π·w, v the same.
         let step = s.eval(1.1 + TAU) - s.eval(1.1);
         assert!((step - Vec2::new(-TAU, 0.0)).length() < 1e-12, "{step:?}");
+        assert_eq!(s.repeat_shift(), Some(Vec2::new(-TAU, 0.0)));
         let moved = s.shifted(Vec2::new(TAU, 0.5));
         assert!((moved.eval(1.0) - s.eval(1.0) - Vec2::new(TAU, 0.5)).length() < 1e-15);
     }

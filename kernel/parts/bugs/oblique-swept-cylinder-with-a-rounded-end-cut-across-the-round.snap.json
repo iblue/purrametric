@@ -1,39 +1,39 @@
 {
   "test": "bugs/oblique-swept-cylinder-with-a-rounded-end-cut-across-the-round",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "Extrude 1",
-    "error": "Operation.Boolean.SeamedRing"
+    "type": "built"
   },
-  "hash": "2b7197b3d859693c",
+  "hash": "a55fd2ec9e054389",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 4,
-      "edges": 3,
-      "vertices": 0,
+      "faces": 7,
+      "edges": 9,
+      "vertices": 4,
       "genus": 0,
-      "volume": 341060.9448535653,
-      "area": 31954.941763707273,
+      "volume": 335087.8286720694,
+      "area": 33669.06288069729,
       "centroid": [
-        6.403843352538648e-11,
-        14.757232099728435,
-        16.635365235377673
+        0.6338632345511067,
+        15.107183425841718,
+        16.583089874720557
       ],
       "min": [
-        -61.89143546973732,
+        -61.89143547168903,
         -58.15061367515821,
         0.0
       ],
       "max": [
-        61.891435469744046,
-        94.32857222203577,
-        39.5561722715839
+        61.891435471695765,
+        94.58047236689114,
+        39.55617227158389
       ],
       "faceNames": [
+        "Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 3 / Circle 1)",
+        "Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
         "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
         "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
         "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
@@ -62,15 +62,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 513635,
+        "CurveEvaluations": 513541,
         "LeafCopies": 4,
         "NewtonSolves": 34318,
         "NewtonSteps": 33409,
         "NotConverged": 364,
-        "Projections": 5955,
-        "QuadratureIntervals": 1451,
-        "RootSteps": 100,
-        "SurfaceEvaluations": 384393
+        "Projections": 5939,
+        "QuadratureIntervals": 1448,
+        "RootSteps": 94,
+        "SurfaceEvaluations": 384238
       }
     },
     {
@@ -82,13 +82,15 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 310306,
-        "NewtonSolves": 10767,
-        "NewtonSteps": 19772,
-        "NotConverged": 2202,
-        "Projections": 71754,
-        "RootSteps": 5987,
-        "SurfaceEvaluations": 455958
+        "CurveEvaluations": 348285,
+        "LeafCopies": 7,
+        "NewtonSolves": 12168,
+        "NewtonSteps": 21360,
+        "NotConverged": 2224,
+        "Projections": 72124,
+        "QuadratureIntervals": 1542,
+        "RootSteps": 6476,
+        "SurfaceEvaluations": 542134
       }
     }
   ]

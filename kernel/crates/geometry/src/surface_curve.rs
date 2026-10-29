@@ -110,9 +110,21 @@ impl CurveEval for SurfaceCurve {
         d
     }
 
-    /// The period of the curve in the parameter plane if it is closed there.
+    /// The period of the curve in the parameter plane if it is closed there; otherwise the repeat of a curve wound
+    /// by whole periods of the surface ([`PCurveEval::repeat_shift`]), which closes on it: the contact curve of a blend
+    /// around a closed edge, wound once along u on the blend surface. Exact: a winding that is a whole multiple of a
+    /// period only up to rounding is no closure.
     fn period(&self) -> Option<f64> {
-        self.pcurve.period()
+        if let Some(period) = self.pcurve.period() {
+            return Some(period);
+        }
+        let repeat = self.pcurve.repeat()?;
+        let winding = self.pcurve.repeat_shift()?;
+        let (pu, pv) = self.surface.periods();
+        let whole = |w: f64, period: Option<f64>| {
+            w == 0.0 || period.is_some_and(|p| (w / p).round() != 0.0 && w == (w / p).round() * p)
+        };
+        (whole(winding.x, pu) && whole(winding.y, pv)).then_some(repeat)
     }
 
     /// That of the curve in the parameter plane: a wound one repeats on a periodic surface.
@@ -212,6 +224,41 @@ mod tests {
         }
         check_curve_bounds(&h, 0.0, 9.0);
         check_curve_transform(&h, &motion(), 2.5);
+    }
+
+    #[test]
+    fn a_curve_wound_by_whole_periods_of_its_surface_is_closed_on_it() {
+        // An oblique plane section of a cylinder, u = rate·t: once around (rate 1) and twice (rate 2) it closes on the
+        // cylinder after 2π; half around (rate 0.5) it winds by π, no period of the cylinder, and does not close.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let on = |surface: &Surface, rate: f64| {
+            let wave = PCurve::Sinusoid2(crate::Sinusoid2::new(Vec2::new(0.3, 1.0), rate, 0.5, -0.2));
+            SurfaceCurve::new(surface.clone(), wave)
+        };
+        for rate in [1.0, 2.0, -1.0] {
+            let c = on(&cylinder, rate);
+            assert_eq!(c.period(), Some(TAU), "wound {rate} times");
+            assert_eq!(c.repeat(), Some(TAU));
+            for t in [0.0, 1.3, 4.0] {
+                assert!(c.eval(t + TAU).dist(c.eval(t)) < 1e-12, "closed at {t}");
+            }
+        }
+        let half = on(&cylinder, 0.5);
+        assert_eq!(half.period(), None);
+        assert_eq!(half.repeat(), Some(TAU));
+        let plane = Surface::Plane(Plane::new(frame));
+        assert_eq!(
+            on(&plane, 1.0).period(),
+            None,
+            "a plane has no period to close a winding"
+        );
+        let ring = SurfaceCurve::new(
+            cylinder.clone(),
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 1.0), Vec2::X, Vec2::Y), 0.5)),
+        );
+        assert_eq!(ring.period(), Some(TAU), "closed in the parameter plane");
+        assert_eq!(helix().period(), None, "a line does not repeat");
     }
 
     #[test]

@@ -330,6 +330,11 @@ fn a_winding_branch_moves_on_by_its_winding_in_the_parameter_planes() {
     );
     let shift = pcurve.eval(0.7 + p) - pcurve.eval(0.7);
     assert!((shift.x.abs() - TAU).abs() < 1e-9 && shift.y.abs() < 1e-9, "{shift:?}");
+    let winding = pcurve.repeat_shift().expect("a closed branch repeats");
+    assert!(
+        (winding - shift).length() < 1e-9,
+        "the winding {winding:?} is the shift over a period"
+    );
     for t in [0.0, 1.0, 9.0, p + 2.0] {
         assert!(pcurve.eval_on(curve.a(), t).dist(curve.eval(t)) <= 2.0 * FIT_ACCURACY);
         let b = pcurve.bounding_box(t - 0.5, t + 0.5);

@@ -388,6 +388,12 @@ pub trait PCurveEval {
         self.period()
     }
 
+    /// How far the curve moves in the parameter plane per repeat, c(t + repeat) − c(t), from its definition: zero for
+    /// a closed curve, the winding of a wound one; empty for a curve that does not repeat.
+    fn repeat_shift(&self) -> Option<Vec2> {
+        self.period().map(|_| Vec2::ZERO)
+    }
+
     /// The part of [t0, t1] in which the curve is defined.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;
 

@@ -1,9 +1,20 @@
-description = "Bug report 2026-10-28-150703: a circle of radius 58.15 on Top swept along a line to (0, 40.72, 36.12) on Right (an oblique cylinder), the edge of its end rounded with r = 16 (Fillet 1), and a circle of radius 14.12 on Front extruded by 10 and removed across the round (Extrude 1). The ring edge where the round meets the side lies on a curve on the blend whose curve in the parameter plane is a clamped NURBS over [0, 2 pi]: closed, but not repeating beyond its range. Cut at two places, the ring was closed over [3.91, 3.91 + 2 pi] and its piece beyond 2 pi lay 122 mm off its faces: Internal.Check after the boolean. Today Extrude 1 fails with Operation.Boolean.SeamedRing. Expected: the fillet gives its ring edges curves that repeat, and the cut builds; the failure is the bug."
+description = "Bug report 2026-10-28-150703: a circle of radius 58.15 on Top swept along a line to (0, 40.72, 36.12) on Right (an oblique cylinder), the edge of its end rounded with r = 16 (Fillet 1), and a circle of radius 14.12 on Front extruded by 10 and removed across the round (Extrude 1). The ring edge where the round meets the side lay on a curve on the blend whose curve in the parameter plane was a clamped NURBS over [0, 2 pi]: closed, but not repeating beyond its range, so Extrude 1 failed with Operation.Boolean.SeamedRing. The contact curves of a blend around a closed edge are fitted periodic now, and the cut builds: a pocket through the side and the round, which splits the ring edge between them twice."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds rings that repeat, the failure gives way to the checked
-# bodies.
+# Checked by hand (numerically, independent of the kernel): the cut removes the part of the cylinder of the tool
+# (y from −10 to 0, about the axis through (−35.951, ·, 19.983) along y, radius 14.119) that lies in the rounded
+# body. The rounded body near its top rim is the set of points within 16 of a ball centre: a point of the oblique
+# cylinder at most 16 below the top and at least 16 from the side (in the plane across the axis of the sweep, where
+# the side is an ellipse of semi-axes 58.151 and 58.151 / √(1 + (40.721 / 36.117)²)). Sampled at the midpoints of 40
+# radii, 80 angles and 16 depths of the tool, the cut removes 5973.29 of the 6262.57 of the tool, against 5973.12 of
+# the kernel (341060.94 before, 335087.83 after), within the sampling. 7 faces: the start, the side, the round and
+# the end, and the side, start and end of the tool; the ring edge between side and round is cut twice: 4 vertices,
+# 9 edges, 4 − 9 + 7 = 2.
 
-[fails]
-feature = "Extrude 1"
-error = "Operation.Boolean.SeamedRing"
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 7
+edges = 9
+vertices = 4
+genus = 0
+volume = 335087.8286720694

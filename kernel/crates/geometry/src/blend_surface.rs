@@ -36,7 +36,7 @@ use std::sync::Arc;
 use pm_cache::ChainCache;
 use pm_numerics::{
     BitHash, Box2, Box3, InnerProductSpace, Newton, SolveError, Transform, Vec2, Vec3, VectorSpace, atan2, cos,
-    cos_sin_derivative, parameter_resolution_at, sin, solve_small, sqrt, total_order_key,
+    cos_sin_derivative, parameter_resolution_at, same_parameter, sin, solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -1071,6 +1071,12 @@ impl BlendSurface {
     /// the curve on the support, (u, v) of the contact point on it, fitted the same way, with the largest deviation of
     /// both. The range is a parameter because the continuation of a fit is no longer the contact curve.
     ///
+    /// On a closed edge over one period (u1 − u0 the period within the parameter resolution) both fits are periodic
+    /// over [u0, u0 + period], so that the contact curve is closed and runs on around the edge without a seam, as the
+    /// curve of a ring edge must: on the blend wound by the period in u, along which the surface repeats itself; on
+    /// the support wound as the contact point of the fit of the cross sections is, whose parameters on a periodic
+    /// support move by whole periods once around. Otherwise clamped at u0 and u1.
+    ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
     ///
@@ -1084,23 +1090,40 @@ impl BlendSurface {
     ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
         let support = self.support_surface(side.index());
-        let breaks = self.knots(u0, u1);
         let exact = |u: f64| self.contact(u, side).map_err(|_| SolveError::NotConverged);
-        let (on_blend, e1) = Nurbs::fit(
-            breaks.clone(),
-            |u| exact(u).map(|c| Vec2::new(u, c.v)),
-            |u, f: Vec2, _| {
-                let c = self.contact(u, side).map(|c| c.position).unwrap_or(Vec3::ZERO);
-                self.eval(f.x, f.y).dist(c)
-            },
-        )
-        .map_err(|_| failed)?;
-        let (on_support, e2) = Nurbs::fit(
-            breaks,
-            |u| exact(u).map(|c| c.uv),
-            |_, f: Vec2, e: Vec2| support.eval(f.x, f.y).dist(support.eval(e.x, e.y)),
-        )
-        .map_err(|_| failed)?;
+        let on_blend_exact = |u: f64| exact(u).map(|c| Vec2::new(u, c.v));
+        let on_blend_deviation = |u: f64, f: Vec2, _| {
+            let c = self.contact(u, side).map(|c| c.position).unwrap_or(Vec3::ZERO);
+            self.eval(f.x, f.y).dist(c)
+        };
+        let on_support_exact = |u: f64| exact(u).map(|c| c.uv);
+        let on_support_deviation = |_, f: Vec2, e: Vec2| support.eval(f.x, f.y).dist(support.eval(e.x, e.y));
+        let period = self.t1 - self.t0;
+        let ((on_blend, e1), (on_support, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
+            let breaks = self.knots(u0, u0 + period);
+            let winding = self.chunk_at(u0).0.spline.winding();
+            let on_support_winding = match side {
+                SupportSide::Left => winding.left,
+                SupportSide::Right => winding.right,
+            };
+            (
+                Nurbs::fit_closed(
+                    breaks.clone(),
+                    Vec2::new(period, 0.0),
+                    on_blend_exact,
+                    on_blend_deviation,
+                )
+                .map_err(|_| failed)?,
+                Nurbs::fit_closed(breaks, on_support_winding, on_support_exact, on_support_deviation)
+                    .map_err(|_| failed)?,
+            )
+        } else {
+            let breaks = self.knots(u0, u1);
+            (
+                Nurbs::fit(breaks.clone(), on_blend_exact, on_blend_deviation).map_err(|_| failed)?,
+                Nurbs::fit(breaks, on_support_exact, on_support_deviation).map_err(|_| failed)?,
+            )
+        };
         Ok((
             PCurve::Nurbs2(Arc::new(on_blend)),
             PCurve::Nurbs2(Arc::new(on_support)),
@@ -1875,6 +1898,58 @@ mod tests {
         assert!(b.is_closed());
         assert_eq!(b.periods(), (Some(2.0 * PI), Some(TAU)));
         check_tangent_to_supports(b, &[0.5, 4.0]);
+    }
+
+    #[test]
+    fn the_contact_curves_around_a_closed_edge_are_periodic() {
+        // The procedural round of the rim of a cylinder over the whole turn: on the blend each contact curve winds
+        // once along u, the period of the blend surface, and closes there; on the mantle it winds with the turn, on
+        // the top it is closed. Over part of the turn the curves are clamped and do not repeat.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let g = compare_with_folded(
+            (&mantle, NormalSide::Negative),
+            (&top, NormalSide::Negative),
+            1.5,
+            &rim,
+            (0.0, 2.0 * PI),
+            &[0.0, 3.0],
+        );
+        let Surface::Blend(b) = &g.surface else {
+            unreachable!("compared above")
+        };
+        let period = 2.0 * PI;
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let c = g.contact(side, 0.0, period).expect("fits");
+            assert_eq!(c.curve.period(), Some(period), "closed in space");
+            assert_eq!(c.on_blend.repeat_shift(), Some(Vec2::new(period, 0.0)));
+            let shift = c.on_support.repeat_shift().expect("periodic on the support");
+            assert_eq!(c.on_support.repeat(), Some(period));
+            let BlendSupport::Surface(support, _) = b.support(side);
+            for t in [0.0, 1.3, 4.0, 6.0] {
+                let p = c.curve.eval(t);
+                assert!(
+                    c.curve.eval(t + period).dist(p) < 1e-12,
+                    "the same point a period on at {t}"
+                );
+                assert!(((c.on_support.eval(t + period) - c.on_support.eval(t)) - shift).length() < 1e-12);
+                let on = c.on_support.eval(t + period);
+                assert!(
+                    support.eval(on.x, on.y).dist(p) < FIT_MATCH,
+                    "on the support a period on at {t}"
+                );
+            }
+            let part = g.contact(side, 0.0, 3.0).expect("fits");
+            assert_eq!(part.curve.period(), None);
+            assert_eq!(part.curve.repeat(), None);
+        }
     }
 
     #[test]

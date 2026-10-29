@@ -616,6 +616,11 @@ impl PCurveEval for NurbsCurve2 {
         self.knots().period()
     }
 
+    /// The winding of a periodic curve, zero if it is closed.
+    fn repeat_shift(&self) -> Option<Vec2> {
+        self.knots().period().map(|_| Nurbs::winding(self))
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         Nurbs::domain(self, t0, t1)
     }
@@ -838,6 +843,14 @@ mod tests {
         let points = [(0.5, 0.0), (2.0, 1.0), (3.5, 0.0), (5.0, -1.0)].map(|(u, v)| Vec2::new(u, v));
         let c = NurbsCurve2::wound(k, points.to_vec(), Vec::new(), Vec2::new(TAU, 0.0)).expect("regular");
         assert_eq!(PCurveEval::period(&c), None);
+        assert_eq!(PCurveEval::repeat(&c), Some(4.0));
+        assert_eq!(c.repeat_shift(), Some(Vec2::new(TAU, 0.0)));
+        let k = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid knots"));
+        let ring = NurbsCurve2::new(k, points.to_vec(), Vec::new()).expect("regular");
+        assert_eq!(ring.repeat_shift(), Some(Vec2::ZERO), "a closed curve repeats in place");
+        let k = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let open = NurbsCurve2::new(k, points.to_vec(), Vec::new()).expect("regular");
+        assert_eq!(open.repeat_shift(), None, "an open curve does not repeat");
         for t in [0.2, 1.7, 3.9] {
             let shift = Nurbs::eval(&c, t + 4.0) - Nurbs::eval(&c, t);
             assert!((shift - Vec2::new(TAU, 0.0)).length() < 1e-12);
