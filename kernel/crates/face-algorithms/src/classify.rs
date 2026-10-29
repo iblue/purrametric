@@ -12,7 +12,7 @@ use pm_geometric_algorithms::{Contact, CurvePoint};
 use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_from, periods_up_to};
 use pm_numerics::{Box2, Vec2, atan2, is_tangent_within};
 use pm_topology::LanePos;
-use pm_trace::Module;
+use pm_trace::{Counter, Module, Trace};
 
 use crate::lanes::LaneIndex;
 use crate::source::FaceSource;
@@ -26,6 +26,7 @@ pub(crate) fn classify<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Containmen
 /// [`classify`], with the lanes near the point and the paths found through `index` (built over `source`) instead of
 /// testing the box of every lane.
 pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Containment {
+    Trace::count(Counter::Classifications, 1);
     if source.loop_count() == 0 {
         return Containment::Inside;
     }

@@ -65,19 +65,27 @@
     {
       "feature": "Extrude 2",
       "counters": {
+        "CandidatePairs": 6,
+        "Classifications": 270,
         "CurveEvaluations": 1988,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 2,
         "LeafCopies": 4,
         "Projections": 650,
-        "SurfaceEvaluations": 852
+        "SurfaceEvaluations": 852,
+        "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
+        "Classifications": 4,
         "CurveEvaluations": 479,
         "LeafCopies": 7,
         "Projections": 6,
-        "SurfaceEvaluations": 483
+        "SubdivisionPairs": 4,
+        "SurfaceEvaluations": 483,
+        "SurfaceIntersections": 4
       }
     }
   ]

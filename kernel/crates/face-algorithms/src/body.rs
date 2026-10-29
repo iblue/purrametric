@@ -10,7 +10,7 @@ use pm_naming::Name;
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef, ShellRef, World};
-use pm_trace::Module;
+use pm_trace::{Counter, Module, Trace};
 
 use crate::classify::{classify as classify_in_face, inner_point};
 use crate::{Containment, Containment3};
@@ -145,6 +145,7 @@ pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
 /// # Cost
 /// Per face tried an inner point and the intersections of the segment; O(log faces) per face taken from the tree.
 fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Containment3> {
+    Trace::count(Counter::Classifications, 1);
     index.tree.nearest_first(p).find_map(|i| {
         let target = world.face(index.faces[i]);
         decide(world, p, target, inner_point(target), index)

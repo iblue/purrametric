@@ -16,7 +16,7 @@ pub enum Counter {
     CandidatePairs,
     /// Face algorithms: intersections of two faces.
     FaceIntersections,
-    /// Face algorithms: classifications of a point with respect to a face or a body.
+    /// Face algorithms: classifications of a point with respect to a face or a body (a solid, a sheet or a shell).
     Classifications,
     /// Face algorithms: moves of the point in a classification because the ray could not be decided.
     ClassifyRetries,
@@ -28,11 +28,14 @@ pub enum Counter {
     Projections,
     /// Geometric algorithms: steps while tracing an intersection curve.
     MarchingSteps,
+    /// Geometric algorithms: pairs of pieces of two surfaces the search for start points of an intersection takes up,
+    /// each tested by its boxes and normal cones and then dropped, kept as a start or halved.
+    SubdivisionPairs,
     /// Geometry: evaluations of a surface (point or derivatives).
     SurfaceEvaluations,
     /// Geometry: evaluations of a curve.
     CurveEvaluations,
-    /// Geometry: fits of procedural geometry that were built.
+    /// Geometry: fits of a spline to procedural geometry, e.g. a chunk of a blend surface or a contact curve of a blend.
     Fits,
     /// Numerics: calls of Newton.
     NewtonSolves,
@@ -61,6 +64,7 @@ impl Counter {
         Counter::CurveSurfaceIntersections,
         Counter::Projections,
         Counter::MarchingSteps,
+        Counter::SubdivisionPairs,
         Counter::SurfaceEvaluations,
         Counter::CurveEvaluations,
         Counter::Fits,
@@ -95,6 +99,7 @@ impl Counter {
             Counter::CurveSurfaceIntersections => "CurveSurfaceIntersections",
             Counter::Projections => "Projections",
             Counter::MarchingSteps => "MarchingSteps",
+            Counter::SubdivisionPairs => "SubdivisionPairs",
             Counter::SurfaceEvaluations => "SurfaceEvaluations",
             Counter::CurveEvaluations => "CurveEvaluations",
             Counter::Fits => "Fits",

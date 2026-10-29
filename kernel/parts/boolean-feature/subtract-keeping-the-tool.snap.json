@@ -103,10 +103,14 @@
     {
       "feature": "Boolean 1",
       "counters": {
+        "CandidatePairs": 2,
+        "Classifications": 8,
         "CurveEvaluations": 447,
+        "FaceIntersections": 2,
         "LeafCopies": 5,
         "Projections": 22,
-        "SurfaceEvaluations": 404
+        "SurfaceEvaluations": 404,
+        "SurfaceIntersections": 2
       }
     }
   ]

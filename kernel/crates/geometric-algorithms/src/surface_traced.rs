@@ -619,6 +619,7 @@ impl<'s> Search<'s> {
         while next < pairs.len() {
             let p = pairs[next];
             next += 1;
+            pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
             let known = |i: usize| p.bounds[i].map(|(space, _)| space);
             let box_a = known(0).unwrap_or_else(|| self.a.bounding_box(p.a));
             let box_b = known(1).unwrap_or_else(|| self.b.bounding_box(p.b));

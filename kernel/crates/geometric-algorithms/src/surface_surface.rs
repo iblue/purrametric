@@ -55,6 +55,7 @@ pub(crate) fn intersect(
         !region.uv_a.is_empty() && !region.uv_b.is_empty() && region.space.is_finite() && !region.space.is_empty(),
         "a search region has parameter ranges and a finite range in space, got {region:?}"
     );
+    pm_trace::Trace::count(pm_trace::Counter::SurfaceIntersections, 1);
     let geometry = match closed_form(a, b, region, hints, tol) {
         Ok(geometry) => geometry,
         Err(Unclosed::Traced) => traced(a, b, region, hints, tol)?,

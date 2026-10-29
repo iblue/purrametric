@@ -69,29 +69,43 @@
     {
       "feature": "Revolve 2",
       "counters": {
+        "CandidatePairs": 56,
+        "Classifications": 220,
         "CurveEvaluations": 76853,
+        "CurveSurfaceIntersections": 117,
+        "FaceIntersections": 9,
+        "Fits": 8,
         "LeafCopies": 9,
+        "MarchingSteps": 1696,
         "NewtonSolves": 5299,
         "NewtonSteps": 6678,
         "NotConverged": 141,
         "Projections": 8958,
         "QuadratureIntervals": 654,
         "RootSteps": 6092,
-        "SurfaceEvaluations": 71097
+        "SubdivisionPairs": 921,
+        "SurfaceEvaluations": 71097,
+        "SurfaceIntersections": 9
       }
     },
     {
       "feature": "Fillet 6",
       "counters": {
+        "Classifications": 23,
         "CurveEvaluations": 132455,
+        "CurveSurfaceIntersections": 38,
+        "Fits": 11,
         "LeafCopies": 13,
+        "MarchingSteps": 722,
         "NewtonSolves": 13608,
         "NewtonSteps": 14589,
         "NotConverged": 910,
         "Projections": 8765,
         "QuadratureIntervals": 1156,
         "RootSteps": 2339,
-        "SurfaceEvaluations": 154081
+        "SubdivisionPairs": 102,
+        "SurfaceEvaluations": 154081,
+        "SurfaceIntersections": 2
       }
     }
   ]

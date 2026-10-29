@@ -74,11 +74,16 @@
     {
       "feature": "Boolean 1",
       "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 347,
         "CurveEvaluations": 3258,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 5,
         "LeafCopies": 12,
         "Projections": 1515,
         "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 867
+        "SurfaceEvaluations": 867,
+        "SurfaceIntersections": 5
       }
     }
   ]

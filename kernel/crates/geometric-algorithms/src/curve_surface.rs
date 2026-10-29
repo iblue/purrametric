@@ -90,6 +90,7 @@ pub(crate) fn intersect_surface(
         "an intersection with a surface needs a parameter range, got the empty box"
     );
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
     let job = Job {
         curve,
         surface,

@@ -806,6 +806,7 @@ impl SurfacePair {
 
     /// One step of tracing from `node` in the direction `sign`, starting with the width `h0`, see the module.
     fn step(&self, node: &GuideNode, sign: f64, h0: f64) -> Step {
+        pm_trace::Trace::count(pm_trace::Counter::MarchingSteps, 1);
         let direction = node.tangent * sign;
         let mut h = h0;
         while h >= MARCH_MIN_STEP {

@@ -79,23 +79,33 @@
     {
       "feature": "Boolean 1",
       "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 146,
         "CurveEvaluations": 1124,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
         "LeafCopies": 16,
         "Projections": 279,
-        "SurfaceEvaluations": 819
+        "SurfaceEvaluations": 819,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
+        "Classifications": 14,
         "CurveEvaluations": 2291,
+        "CurveSurfaceIntersections": 30,
         "LeafCopies": 13,
+        "MarchingSteps": 128,
         "NewtonSolves": 362,
         "NewtonSteps": 372,
         "NotConverged": 1,
         "Projections": 685,
         "RootSteps": 402,
-        "SurfaceEvaluations": 4647
+        "SubdivisionPairs": 123,
+        "SurfaceEvaluations": 4647,
+        "SurfaceIntersections": 3
       }
     }
   ]

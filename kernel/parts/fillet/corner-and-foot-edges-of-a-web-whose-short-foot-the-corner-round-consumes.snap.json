@@ -72,20 +72,28 @@
     {
       "feature": "Extrude 2",
       "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 146,
         "CurveEvaluations": 1119,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
         "LeafCopies": 4,
         "Projections": 242,
-        "SurfaceEvaluations": 787
+        "SurfaceEvaluations": 787,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
+        "Classifications": 13,
         "CurveEvaluations": 1332,
+        "CurveSurfaceIntersections": 17,
         "LeafCopies": 10,
         "NewtonSolves": 34,
         "Projections": 100,
-        "SurfaceEvaluations": 1048
+        "SurfaceEvaluations": 1048,
+        "SurfaceIntersections": 3
       }
     }
   ]

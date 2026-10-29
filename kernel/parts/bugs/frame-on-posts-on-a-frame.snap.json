@@ -89,11 +89,16 @@
     {
       "feature": "Extrude 2",
       "counters": {
+        "CandidatePairs": 468,
+        "Classifications": 825,
         "CurveEvaluations": 17269,
+        "CurveSurfaceIntersections": 208,
+        "FaceIntersections": 72,
         "LeafCopies": 12,
         "Projections": 7400,
         "RootSteps": 84,
-        "SurfaceEvaluations": 2583
+        "SurfaceEvaluations": 2583,
+        "SurfaceIntersections": 72
       }
     },
     {
@@ -106,11 +111,16 @@
     {
       "feature": "Extrude 3",
       "counters": {
+        "CandidatePairs": 456,
+        "Classifications": 821,
         "CurveEvaluations": 15100,
+        "CurveSurfaceIntersections": 196,
+        "FaceIntersections": 64,
         "LeafCopies": 57,
         "Projections": 6234,
         "RootSteps": 32,
-        "SurfaceEvaluations": 2845
+        "SurfaceEvaluations": 2845,
+        "SurfaceIntersections": 64
       }
     }
   ]

@@ -78,37 +78,52 @@
     {
       "feature": "Extrude 2",
       "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 134,
         "CurveEvaluations": 1185,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 1,
         "LeafCopies": 3,
         "Projections": 330,
-        "SurfaceEvaluations": 623
+        "SurfaceEvaluations": 623,
+        "SurfaceIntersections": 1
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
+        "Classifications": 19,
         "CurveEvaluations": 5629,
+        "CurveSurfaceIntersections": 58,
         "LeafCopies": 12,
+        "MarchingSteps": 326,
         "NewtonSolves": 810,
         "NewtonSteps": 920,
         "Projections": 1567,
         "QuadratureIntervals": 108,
         "RootSteps": 1025,
-        "SurfaceEvaluations": 11325
+        "SubdivisionPairs": 239,
+        "SurfaceEvaluations": 11325,
+        "SurfaceIntersections": 5
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
+        "Classifications": 30,
         "CurveEvaluations": 5880,
+        "CurveSurfaceIntersections": 31,
         "LeafCopies": 18,
+        "MarchingSteps": 128,
         "NewtonSolves": 427,
         "NewtonSteps": 508,
         "NotConverged": 3,
         "Projections": 699,
         "QuadratureIntervals": 116,
         "RootSteps": 454,
-        "SurfaceEvaluations": 7694
+        "SubdivisionPairs": 68,
+        "SurfaceEvaluations": 7694,
+        "SurfaceIntersections": 7
       }
     },
     {
@@ -121,25 +136,35 @@
     {
       "feature": "Extrude 3",
       "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 146,
         "CurveEvaluations": 3213,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
         "LeafCopies": 4,
         "Projections": 289,
         "QuadratureIntervals": 108,
-        "SurfaceEvaluations": 2819
+        "SurfaceEvaluations": 2819,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 4",
       "counters": {
+        "Classifications": 54,
         "CurveEvaluations": 22993,
+        "CurveSurfaceIntersections": 200,
         "LeafCopies": 10,
+        "MarchingSteps": 1700,
         "NewtonSolves": 6682,
         "NewtonSteps": 7611,
         "NotConverged": 62,
         "Projections": 10307,
         "QuadratureIntervals": 334,
         "RootSteps": 5737,
-        "SurfaceEvaluations": 64960
+        "SubdivisionPairs": 642,
+        "SurfaceEvaluations": 64960,
+        "SurfaceIntersections": 12
       }
     }
   ]

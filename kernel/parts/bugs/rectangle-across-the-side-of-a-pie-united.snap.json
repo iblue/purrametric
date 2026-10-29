@@ -75,10 +75,15 @@
     {
       "feature": "Boolean 1",
       "counters": {
+        "CandidatePairs": 112,
+        "Classifications": 370,
         "CurveEvaluations": 3143,
+        "CurveSurfaceIntersections": 54,
+        "FaceIntersections": 18,
         "LeafCopies": 22,
         "Projections": 1376,
-        "SurfaceEvaluations": 1166
+        "SurfaceEvaluations": 1166,
+        "SurfaceIntersections": 18
       }
     }
   ]

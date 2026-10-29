@@ -71,15 +71,22 @@
     {
       "feature": "Revolve 2",
       "counters": {
+        "CandidatePairs": 40,
+        "Classifications": 48,
         "CurveEvaluations": 17114,
+        "CurveSurfaceIntersections": 96,
+        "FaceIntersections": 9,
         "LeafCopies": 9,
+        "MarchingSteps": 1902,
         "NewtonSolves": 5655,
         "NewtonSteps": 7529,
         "NotConverged": 73,
         "Projections": 7343,
         "QuadratureIntervals": 872,
         "RootSteps": 5521,
-        "SurfaceEvaluations": 53712
+        "SubdivisionPairs": 673,
+        "SurfaceEvaluations": 53712,
+        "SurfaceIntersections": 9
       }
     }
   ]

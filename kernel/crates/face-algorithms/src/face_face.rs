@@ -13,6 +13,7 @@ use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
+use pm_trace::{Counter, Trace};
 
 use crate::classify::{classify, classify_in, first_crossing};
 use crate::lanes::LaneIndex;
@@ -53,6 +54,7 @@ pub(crate) fn intersect(
     through: &[Vec3],
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
+    Trace::count(Counter::FaceIntersections, 1);
     let tol = tolerance(a, b);
     let space = a.space_box().expanded(tol).intersection(&b.space_box().expanded(tol));
     if space.is_empty() && known.is_empty() && through.is_empty() {

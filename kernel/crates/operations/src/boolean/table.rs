@@ -16,6 +16,7 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
+use pm_trace::{Counter, Trace};
 
 use crate::boolean::{BooleanError, CandidatePair, Operands, face_names, inconsistent};
 use crate::imprint::{GroupError, GroupMember, PointGroups};
@@ -176,6 +177,7 @@ impl Table {
     /// [`BooleanError::IntersectionFailed`] for a pair whose intersection fails; the errors of the groups.
     pub(crate) fn build(world: &World, ops: &Operands) -> Result<Table, BooleanError> {
         let pairs = candidates(world, ops);
+        Trace::count(Counter::CandidatePairs, pairs.len() as u64);
         let mut table = Table {
             events: Vec::new(),
             sections: Vec::new(),

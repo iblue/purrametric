@@ -846,6 +846,9 @@ mod tests {
         }
         assert_eq!(snapshot.counters.len(), 1);
         assert_eq!(snapshot.counters[0].feature, INTERSECT);
+        let counted = |name: &str| snapshot.counters[0].counters.get(name).copied();
+        assert_eq!(counted("FaceIntersections"), Some(1), "one intersection of faces");
+        assert_eq!(counted("SurfaceIntersections"), Some(1), "of their surfaces, once");
         let report = PartTestReport {
             tests: Vec::new(),
             intersections: vec![result],

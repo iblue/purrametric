@@ -256,6 +256,7 @@ fn refine<P: FitPoint>(
         breaks.len() >= 2 && breaks.windows(2).all(|w| w[0] < w[1]),
         "a fit needs ascending breaks, got {breaks:?}"
     );
+    pm_trace::Trace::count(pm_trace::Counter::Fits, 1);
     let last = breaks.len() - 1;
     let mut places = Places {
         breaks: &breaks,

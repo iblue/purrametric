@@ -81,24 +81,34 @@
     {
       "feature": "Boolean 1",
       "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 146,
         "CurveEvaluations": 1124,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
         "LeafCopies": 16,
         "Projections": 279,
-        "SurfaceEvaluations": 819
+        "SurfaceEvaluations": 819,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
+        "Classifications": 96,
         "CurveEvaluations": 19888,
+        "CurveSurfaceIntersections": 194,
         "LeafCopies": 9,
+        "MarchingSteps": 1898,
         "NewtonSolves": 7286,
         "NewtonSteps": 8084,
         "NotConverged": 70,
         "Projections": 9108,
         "QuadratureIntervals": 166,
         "RootSteps": 4897,
-        "SurfaceEvaluations": 66595
+        "SubdivisionPairs": 898,
+        "SurfaceEvaluations": 66595,
+        "SurfaceIntersections": 12
       }
     }
   ]

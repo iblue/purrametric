@@ -74,29 +74,42 @@
     {
       "feature": "Revolve 1",
       "counters": {
+        "CandidatePairs": 16,
+        "Classifications": 211,
         "CurveEvaluations": 9381,
+        "CurveSurfaceIntersections": 35,
+        "FaceIntersections": 3,
         "LeafCopies": 10,
+        "MarchingSteps": 491,
         "NewtonSolves": 1392,
         "NewtonSteps": 1748,
         "NotConverged": 29,
         "Projections": 3663,
         "QuadratureIntervals": 382,
         "RootSteps": 2143,
-        "SurfaceEvaluations": 15566
+        "SubdivisionPairs": 125,
+        "SurfaceEvaluations": 15566,
+        "SurfaceIntersections": 3
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
+        "Classifications": 45,
         "CurveEvaluations": 593465,
+        "CurveSurfaceIntersections": 60,
+        "Fits": 21,
         "LeafCopies": 25,
+        "MarchingSteps": 747,
         "NewtonSolves": 90104,
         "NewtonSteps": 93000,
         "NotConverged": 1622,
         "Projections": 29913,
         "QuadratureIntervals": 4745,
         "RootSteps": 2770,
-        "SurfaceEvaluations": 960643
+        "SubdivisionPairs": 366,
+        "SurfaceEvaluations": 960643,
+        "SurfaceIntersections": 2
       }
     }
   ]

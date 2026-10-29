@@ -75,15 +75,23 @@
     {
       "feature": "Sweep 2",
       "counters": {
+        "CandidatePairs": 80,
+        "Classifications": 80,
         "CurveEvaluations": 95659,
+        "CurveSurfaceIntersections": 485,
+        "FaceIntersections": 11,
+        "Fits": 80,
         "LeafCopies": 12,
+        "MarchingSteps": 1893,
         "NewtonSolves": 5536,
         "NewtonSteps": 7165,
         "NotConverged": 183,
         "Projections": 39861,
         "QuadratureIntervals": 1934,
         "RootSteps": 17597,
-        "SurfaceEvaluations": 112147
+        "SubdivisionPairs": 4140,
+        "SurfaceEvaluations": 112147,
+        "SurfaceIntersections": 11
       }
     }
   ]
