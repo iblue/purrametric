@@ -330,27 +330,42 @@ const SPHERES_STEP: f64 = 0.25;
 /// report.
 const SPHERES_GATE_STEP: f64 = 1.0;
 
-/// The smallest radius of the sweeps of the rounds on the two spheres: 1, the smallest the report built. Below it the
-/// fillet fails, as before the fix of the report (Operation.Blend.Unclosed at 0.25, a failed check at 0.1), a fault
-/// of its own.
-const SPHERES_SMALLEST: f64 = 1.0;
+/// The smallest radius of the sweeps of the rounds on the two spheres: 0.5. Both spheres meet the plane of the start of
+/// the segment at right angles, their centres in it, so that the contact curve of each round lies at r · R / (R + r)
+/// from the plane on its sphere of radius R. Where the two contact curves cross the edge between the spheres, they lie
+/// r² · |1 / R₁ − 1 / R₂| = 1.13·10⁻³ · r² apart (R₁ = 71.80, R₂ = 78.13), and the round of the larger sphere borders
+/// the smaller one along an edge that long: 2.8·10⁻⁴ at 0.5, above the minimum size of 10⁻⁴. Below 0.30 the edge is
+/// shorter than the minimum size and the fillet fails cleanly ([`SPHERES_TOO_SHORT`]); below 0.13 its ends lie within
+/// the tolerances of each other and fall into one vertex, and the fillet builds again (at 0.1).
+const SPHERES_SMALLEST: f64 = 0.5;
+
+/// A radius at which the edge between the round of the larger sphere and the smaller sphere is shorter than its
+/// minimum size: 7.0·10⁻⁵ at 0.25. A detail of the model below the minimum size, a failure of the feature
+/// (Check.EdgeTooShort), not a bug.
+const SPHERES_TOO_SHORT: f64 = 0.25;
 
 /// The largest radius of the sweeps of the rounds on the two spheres: 12, three times the radius from which the
 /// report aborted.
 const SPHERES_LARGEST: f64 = 12.0;
 
 /// Sweeps the rounds on the two spheres in steps of `step` from [`SPHERES_SMALLEST`] up to [`SPHERES_LARGEST`]: they
-/// build at every radius with a rising volume, as concave rounds add material.
+/// build at every radius with a rising volume, as concave rounds add material, and fail cleanly at
+/// [`SPHERES_TOO_SHORT`].
 fn sweep_spheres(step: f64) {
     // Half a step below the smallest radius, so that the rounding of k · step does not decide whether it is in.
     let swept: Vec<f64> = radii(step, SPHERES_LARGEST)
         .into_iter()
         .filter(|&r| r > SPHERES_SMALLEST - step / 2.0)
         .collect();
-    let points = TestRunner::new(repository_parts(), Timing::Reported)
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let points = runner
         .sweep_fillet(&part_test(SPHERES_TEST), SPHERES_FILLET, &swept)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Rises);
+    let short = runner
+        .sweep_fillet(&part_test(SPHERES_TEST), SPHERES_FILLET, &[SPHERES_TOO_SHORT])
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&short, 1, SPHERES_FILLET);
 }
 
 #[test]
@@ -360,7 +375,8 @@ fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_
 
 #[test]
 #[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
-fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_quarter_millimetre_up_to_twelve() {
+fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_quarter_millimetre_from_a_half_to_twelve()
+ {
     sweep_spheres(SPHERES_STEP);
 }
 
