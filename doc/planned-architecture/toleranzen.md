@@ -85,6 +85,14 @@ Fallen viele Kandidaten auf einmal an (z. B. beim Vernähen nach einem Import), 
 
 Innerhalb einer Operation wird jede geometrische Frage genau einmal beantwortet, z. B. jeder Schnitt zwischen einer Edge und einem Face. Alle Teile der Operation verwenden dasselbe Ergebnis. Dadurch können sich zwei Teile eines Algorithmus nicht widersprechen.
 
+### Vergleiche sind dreiwertig
+
+Ein Vergleich gemessener Größen hat drei Antworten: kleiner, innerhalb der Toleranz, größer. Die Funktion dafür steht einmal in der Numerik (`compare(a, b, tol)` → `Less | Within | Greater`, mit `classify(value, tol)` für das Vorzeichen einer Größe gegen null), und wer sie aufruft, behandelt `Within` ausdrücklich. Ein zweiwertiger Vergleich (`a < b`, oder `a < b − ε`) macht aus dem Rauschen eine Seite: Beim Vorzeichen eines Skalarprodukts von −7·10⁻¹⁰ entschied das Rauschen zwischen „die nächste Kante liegt hinter dem Vertex“ und „sie ist fast tangential“, obwohl beides falsch war; die Kante war parallel, und die Antwort stand in der Kreuzung der Kontaktkurve. Ein ε verschiebt eine solche Kippstelle nur. `Within` heißt: Die Messung entscheidet nicht, und die Antwort kommt von der Konstruktion (das Ende des Bereichs ist das Ende; die Kante ist die eigene; das Face liegt auf der Surface des Trägers) oder die Operation scheitert sauber, mit Stelle.
+
+Die Toleranz ist die des Modells für die Größe und ihre Ordnung: linear für Abstände, Winkel mal Hebel für Richtungen, die Parameterauflösung für Parameter einer Kurve, die Reichweite der zweiten Ordnung √(2·tol/|Δκ|) für Berührungen; sie heißt im Code beim Namen und wird abgeleitet, nie am Aufruf gewählt.
+
+Nicht jeder Vergleich ist eine Messung. Knoten derselben Kurve, Indizes als Zahl, Werte derselben Herkunft, deren Ordnung die Konstruktion garantiert, und der nähere von zwei Kandidaten, bei dem ein Gleichstand nichts ändert, werden exakt verglichen. Ein ε dort macht den Vergleich nicht-transitiv (a ≈ b, b ≈ c, aber a ≉ c), bricht Sortierungen und versteckt, dass eine Frage zweimal gestellt wird. Am exakten Vergleich steht, warum die Größen exakt vergleichbar sind.
+
 ## Toleranzen in den Schichten
 
 Toleranzen werden in den [Schichten](schichtenmodell.md) unterschiedlich verwendet:
@@ -156,6 +164,7 @@ Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genaui
 | Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Grenze des Kernels umgerechnet bzw. verschoben. | Import, Export, API |
 | Schwellen im Code werden aus der globalen Genauigkeit oder lokalen Toleranzen abgeleitet, nie als absolute Zahl geschrieben. | alle Schichten |
 | Zwei Richtungen gelten als gleich (parallel, senkrecht, koaxial), wenn sie über die Ausdehnung des Bereichs, in dem es darauf ankommt, höchstens um die Toleranz voneinander abweichen: Winkel mal Länge höchstens `tol`, z. B. die Diagonale des Suchbereichs eines Schnitts oder die Länge der Kurve, die extrudiert wird. Ein fester Winkel entschiede bei langen Teilen zu grob und bei kleinen zu fein. Die Winkelauflösung ist die Untergrenze. | geometrische Algorithmen ([Geschlossene Formen](geometrische-algorithmen.md#geschlossene-formen), [Erzeugen von Geometrie](geometrische-algorithmen.md#erzeugen-von-geometrie)) |
+| Ein Vergleich gemessener Größen ist dreiwertig (`compare(a, b, tol)` → `Less | Within | Greater`) mit einer benannten Toleranz der richtigen Ordnung; `Within` wird ausdrücklich behandelt, durch Wissen der Konstruktion oder sauberes Scheitern. Exakt verglichen wird nur, was exakt vergleichbar ist, mit Begründung am Vergleich ([Vergleiche sind dreiwertig](#vergleiche-sind-dreiwertig)). | alle Schichten; die Funktion in der Numerik |
 
 ## Offene Fragen
 
