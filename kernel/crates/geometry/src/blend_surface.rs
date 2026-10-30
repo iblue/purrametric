@@ -670,7 +670,21 @@ impl BlendSurface {
         )
     }
 
-    /// The cross section at u solved from the start x0, with its derivatives.
+    /// The cross section at u solved from the start x0, with its derivatives. Its parameters on a periodic support are
+    /// the representatives next to the start ([`SurfaceEval::unrolled`]): the solution lies on the sheet of its start.
+    ///
+    /// Addition: the sheet of the start. Newton is unbounded in a periodic direction of a support, and where the
+    /// contact point turns fast about the pole of a support it can converge to the right ball a period off: the round
+    /// of the meridian edge of a lemon torus, marched from 0.0085 to 0.0097 towards the pole, found the torus u at
+    /// 7.948 instead of 1.664 (from the predictor 1.084). A fit through the exact cross sections, each marched from
+    /// the nearest one known, then held parameters a period apart; its deviation measures only the circles, not the
+    /// parameters, and the contact points it carried lay up to 72 mm off. A Newton started from them near the core
+    /// found another ball, which has no cross section, and whether the round built tipped with its radius (it failed at
+    /// r = 2, 3, 5, 8 and 11 and built between). Whoever creates a periodic parameter picks the representative next to
+    /// the one before. Rejected: a step of half a period or more as no convergence, to be halved, which drops a ball
+    /// that is right and ends a chunk where there are cross sections; the parameters in the deviation of the fit,
+    /// which measures the jump but does not undo it; rejecting a chunk by the error of the contact points it carries
+    /// ([`Self::contact_error`]), which comes after the chunk is built.
     fn solve(&self, u: f64, x0: [f64; 4]) -> Result<Solution, SolveError> {
         let r = self.radius(u)?;
         let (lower, upper) = self.bounds(&x0);
@@ -685,6 +699,13 @@ impl BlendSurface {
             upper,
             CORRECTOR_TARGET,
         )?;
+        let on_sheet = |side: usize| {
+            let near = Vec2::new(start[2 * side], start[2 * side + 1]);
+            self.support_surface(side)
+                .unrolled(Vec2::new(x[2 * side], x[2 * side + 1]), near)
+        };
+        let (a, b) = (on_sheet(0), on_sheet(1));
+        let x = [a.x, a.y, b.x, b.y];
         let (_, jacobian, partial, ball) = self.system(u, &x, r).ok_or(SolveError::Singular)?;
         let rate = solve_small(jacobian, partial.map(|p| -p)).ok_or(SolveError::Singular)?;
         let a = SupportPoint::at(self.support_surface(0), x[0], x[1]).ok_or(SolveError::Singular)?;
@@ -1983,6 +2004,7 @@ mod tests {
     use crate::line::Line;
     use crate::plane::Plane;
     use crate::test_support::*;
+    use crate::torus::Torus;
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     /// How close the procedural surface comes to the folded one: the accuracy of the fit, doubled for the error
@@ -2144,6 +2166,84 @@ mod tests {
             None,
             "a range within the turn has no end"
         );
+    }
+
+    /// The round of radius r of the meridian edge of a lemon torus (R = −300, r = 400 about z, poles at z = ±264.6)
+    /// and the meridian plane y = 0, over the edge from v = −0.57 to 0.06 of the tube circle at u = 0: the chunk
+    /// behind runs towards the lower pole at v = −0.7227, where the contact point on the torus turns fast about the
+    /// axis to keep its distance r from the plane.
+    fn lemon_round(r: f64) -> BlendSurface {
+        let lemon = Surface::Torus(Torus::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            -300.0,
+            400.0,
+        ));
+        let meridian = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(-300.0, 0.0, 0.0), -Vec3::Y, Vec3::X).expect("a frame"),
+            400.0,
+        ));
+        BlendSurface::new(
+            BlendSupport::Surface(lemon.clone(), NormalSide::Negative),
+            BlendSupport::Surface(meridian.clone(), NormalSide::Negative),
+            circular(Law::Constant(r)),
+            edge.clone(),
+            -0.57,
+            0.06,
+            BlendStart::Edge(seeds(&lemon, &meridian, &edge, -0.57)),
+        )
+        .expect("a cross section everywhere")
+    }
+
+    #[test]
+    fn a_blend_marched_towards_the_pole_of_a_support_keeps_its_parameters_on_one_sheet() {
+        // Without the sheet of the start, Newton found the torus u a period off near the pole at r = 2 and 11, and
+        // the contact points the chunk behind carried lay 58 and 67 mm off; with it they lie within 10⁻⁴ mm at every
+        // radius. A parameter a period off carries a contact point tens of millimetres away, far beyond the largest
+        // local tolerance.
+        for r in (1..=11).map(f64::from) {
+            let b = lemon_round(r);
+            let behind = b.fit_chunk(false, 1).expect("the chunk behind the core");
+            assert!(
+                behind.contact_error[0] <= pm_numerics::MAX_LOCAL_TOL,
+                "r = {r}: the contact points on the torus lie {} off",
+                behind.contact_error[0]
+            );
+            let near_core = b.t0 - (b.t0 - behind.lo) / 16.0;
+            let exact = b.section_at(near_core).expect("a cross section near the core");
+            let carried = b.fitted(near_core, 0)[0].left;
+            assert!(
+                (exact.contacts[0].uv - carried).length() < pm_numerics::MAX_LOCAL_TOL,
+                "r = {r}: the exact contact {:?} against the carried {carried:?}",
+                exact.contacts[0].uv
+            );
+        }
+    }
+
+    #[test]
+    fn a_cross_section_solved_from_a_start_a_period_off_lies_a_period_off() {
+        // The special case of the sheet of the start: the same ball, its torus u a period from that of the start
+        // on the sheet before.
+        let b = lemon_round(2.0);
+        let f = b.fitted(b.t0, 0)[0];
+        let s = b
+            .solve(b.t0, [f.left.x, f.left.y, f.right.x, f.right.y])
+            .expect("the cross section at t0");
+        for turns in [-1.0, 1.0, 3.0] {
+            let mut start = s.x;
+            start[0] += turns * TAU;
+            let shifted = b.solve(b.t0, start).expect("the same cross section");
+            assert!(
+                shifted.ball.dist(s.ball) < SECTION_MATCH,
+                "{turns} turns: the same ball"
+            );
+            assert!(
+                (shifted.x[0] - s.x[0] - turns * TAU).abs() < SECTION_MATCH,
+                "{turns} turns: u {} against {}",
+                shifted.x[0],
+                s.x[0]
+            );
+        }
     }
 
     #[test]

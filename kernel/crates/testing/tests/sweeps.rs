@@ -431,3 +431,51 @@ fn the_round_of_the_rim_of_a_cut_through_the_waist_round_of_a_spindle_builds_eve
 fn the_round_of_the_rim_of_a_cut_through_the_waist_round_of_a_spindle_builds_every_millimetre() {
     sweep_rim(RIM_STEP);
 }
+
+/// The test of bug report 2026-10-30-002842 at r = 2: the edge where an arc segment, partly revolved and removed from
+/// the spindle, meets its sketch plane; it runs towards the pole of the lemon torus of the cut. The report built at
+/// 1, 4, 6, 7, 9 and 10 and failed at 2, 3, 5, 8 and 11.
+const LEMON_TEST: &str =
+    "fillet/spindle/round-of-the-sketch-plane-edge-of-an-arc-cut-partly-revolved-from-a-spindle-r2";
+
+/// The fillet of [`LEMON_TEST`].
+const LEMON_FILLET: &str = "Fillet 7";
+
+/// The step of the fine sweep of the round towards the pole of the lemon, in mm: a quarter of the whole millimetre at
+/// which the report saw the fillet build and fail between neighbouring radii.
+const LEMON_STEP: f64 = 0.25;
+
+/// The step of the coarse sweep of the round towards the pole of the lemon in the gate, in mm: the whole millimetre
+/// of the report.
+const LEMON_GATE_STEP: f64 = 1.0;
+
+/// The largest radius of the sweeps of the round towards the pole of the lemon: 11.75, the last quarter before 12,
+/// from which the fit of the core of the blend over the edge does not converge although there are cross sections
+/// along all of it (Operation.Blend.TooBig at the end of the edge), a fault of its own.
+const LEMON_LARGEST: f64 = 11.75;
+
+/// Sweeps the round towards the pole of the lemon in steps of `step` up to the last multiple at or below
+/// [`LEMON_LARGEST`]: it builds at every radius with a rising volume, as a concave round adds material.
+fn sweep_lemon(step: f64) {
+    // Half a fine step beyond the largest radius, to which it is known, so that the rounding of k · step does not
+    // decide; a coarse step that would round up to 12 stops below.
+    let swept: Vec<f64> = radii(step, LEMON_LARGEST)
+        .into_iter()
+        .filter(|&r| r < LEMON_LARGEST + LEMON_STEP / 2.0)
+        .collect();
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(LEMON_TEST), LEMON_FILLET, &swept)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Rises);
+}
+
+#[test]
+fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_millimetre_up_to_eleven() {
+    sweep_lemon(LEMON_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_quarter_millimetre_below_twelve() {
+    sweep_lemon(LEMON_STEP);
+}
