@@ -582,15 +582,15 @@ fn a_band_around_a_torus_across_two_pi_meshes_between_its_circles() {
 }
 
 /// The band of a torus about z between its tube circles at u = 0 and u = `angle`, as a sweep along an arc leaves it:
-/// the curves of both circles run over v from −π/2 (the bottom of the tube) on.
-fn band_along_an_arc(world: &mut World, major: f64, minor: f64, angle: f64) -> FaceId {
+/// the curves of both circles run over v from `from` on (−π/2 is the bottom of the tube, 0 its outside).
+fn band_along_an_arc(world: &mut World, major: f64, minor: f64, angle: f64, from: f64) -> FaceId {
     let shell = sheet(world, 8);
     let torus = Torus::new(frame(0.0), major, minor);
-    let down = -FRAC_PI_2;
     let ring = |world: &mut World, u: f64, direction| {
         let radial = Vec3::new(pm_numerics::cos(u), pm_numerics::sin(u), 0.0);
-        // The circle of the tube at u, at its parameter t at v = t − π/2: it starts at the bottom of the tube.
-        let around = Frame::new(radial * major, radial.cross(Vec3::Z), -Vec3::Z).expect("not parallel");
+        // The circle of the tube at u, at its parameter t at v = t + `from`: it starts there.
+        let start = radial * pm_numerics::cos(from) + Vec3::Z * pm_numerics::sin(from);
+        let around = Frame::new(radial * major, radial.cross(Vec3::Z), start).expect("not parallel");
         let edge = world.add_edge(
             Curve::Circle(Circle::new(around, minor)),
             0.0,
@@ -600,7 +600,7 @@ fn band_along_an_arc(world: &mut World, major: f64, minor: f64, angle: f64) -> F
             None,
             None,
         );
-        let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, down), Vec2::new(0.0, 1.0)));
+        let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, from), Vec2::new(0.0, 1.0)));
         LoopSpec {
             lanes: vec![LaneSpec {
                 edge,
@@ -625,7 +625,7 @@ fn a_band_along_an_arc_around_the_tube_of_a_torus_meshes_outward() {
     // inside, which a metric from the bottom, the top and the bottom again would not see.
     let (major, minor, angle) = (75.41067180484976, 45.73307265597374, 1.92934952817084);
     let mut world = World::new();
-    let face = band_along_an_arc(&mut world, major, minor, angle);
+    let face = band_along_an_arc(&mut world, major, minor, angle, -FRAC_PI_2);
     assert_eq!(world.deep_check(None), vec![]);
     let quality = MeshQuality::new(0.05, 0.2);
     let mesh = Tessellation::new(&world, quality).face(face).expect("a mesh").clone();
@@ -655,7 +655,7 @@ fn a_band_along_an_arc_around_a_torus_meshes_into_triangles_well_shaped_in_space
     // on the outside, and triangles Delaunay in a plane with one scale per direction were fans of slivers there.
     let (major, minor, angle) = (75.41067180484976, 45.73307265597374, 1.92934952817084);
     let mut world = World::new();
-    let face = band_along_an_arc(&mut world, major, minor, angle);
+    let face = band_along_an_arc(&mut world, major, minor, angle, -FRAC_PI_2);
     let mesh = Tessellation::new(&world, MeshQuality::new(0.05, 0.2))
         .face(face)
         .expect("a mesh")
@@ -1969,4 +1969,43 @@ fn a_face_inside_its_loop_meshes_without_the_ends_of_its_surface() {
     assert!(mesh.complete);
     check_orientation(mesh);
     assert_eq!(fits, 0, "no chunk beyond the edge");
+}
+
+/// Meshes the band of `band_along_an_arc` on the torus of bug report 2026-10-30-012138 (the inside of a hollow torus,
+/// R = 194.06, r = 57.48) by `angle` about its axis, with its seam at v = `from`, at `chord`, and checks that the mesh
+/// is complete, runs counterclockwise everywhere, and has about as many points as the chord asks for: at most twice the
+/// number of a mesh of equilateral triangles whose sides are the step the curvature of the tube allows (the larger of
+/// the two, 1 / r), h = min(√(8·chord·r), angle·r), over the area of the band by Pappus, 2π·r·R·angle, half a point per
+/// triangle.
+fn check_band_on_the_torus_of_the_report(angle: f64, from: f64, chord: f64) {
+    let (major, minor) = (194.06068638366833, 57.475402700565674);
+    let mut world = World::new();
+    let face = band_along_an_arc(&mut world, major, minor, angle, from);
+    let quality = MeshQuality::new(chord, 0.2);
+    let mesh = Tessellation::new(&world, quality).face(face).expect("a mesh").clone();
+    assert!(mesh.complete, "the refinement converges");
+    check_orientation(&mesh);
+    let step = pm_numerics::sqrt(8.0 * chord * minor).min(quality.angle() * minor);
+    let triangle = pm_numerics::sqrt(3.0) / 4.0 * step * step;
+    let expected = TAU * minor * major * angle / triangle / 2.0;
+    let points = mesh.points.len() as f64;
+    assert!(points <= 2.0 * expected, "{points} points against about {expected}");
+}
+
+#[test]
+fn a_band_on_a_torus_with_a_long_side_along_its_seam_meshes_completely() {
+    // The seam at v = 0.8706 on the outside of the tube: its side over 1.5 rad about the axis is 316 mm long and the
+    // middle of its chord lies 7 mm from the far side of the tube. Measured against that far side, the side seemed
+    // finer than the two beside it; the refinement split those and moved the third corner onto the seam without end,
+    // halving the sides of a thin triangle instead of putting the centre of its circle, beyond the seam, which splits
+    // the seam.
+    check_band_on_the_torus_of_the_report(1.5, 0.8706, 0.2);
+}
+
+#[test]
+fn a_band_on_a_torus_with_its_seam_on_the_outside_meshes_with_the_points_its_chord_asks_for() {
+    // The seam at v = 0.4: thin triangles at it whose sides were halved instead of getting the centre of their
+    // circle, and right triangles on it whose centre lay on the hypotenuse beside the seam, out of the triangle that
+    // has the seam as a side, graded towards it: 64,774 points where about 8,500 do.
+    check_band_on_the_torus_of_the_report(2.4, 0.4, 0.05);
 }

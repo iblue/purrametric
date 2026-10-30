@@ -359,6 +359,55 @@ impl Triangulation {
         }
     }
 
+    /// The first side of a polygon that `point` encroaches upon among those it would see once inserted, as a triangle
+    /// and the index of its side: a side on the rim of the cavity of the point (the triangles of the region whose
+    /// circle holds it, reached from `triangle` across inner sides, which its insertion replaces by triangles at the
+    /// point), whose circle with the side as its diameter holds the point (it sees the side at a right angle or more).
+    /// Empty if there is none. The sides are taken in the order of a search from `triangle`, so the answer is a
+    /// function of the triangulation and the point.
+    ///
+    /// Decision: the whole cavity, not only the sides of `triangle`. A point inserted beside a side of a polygon that
+    /// is not a side of the triangle holding it (the centre of the circle of a right triangle at a seam, on its
+    /// hypotenuse, which lies in the triangle across the hypotenuse) still becomes a corner of a triangle on that
+    /// side, a sliver, whose own centre lies on its hypotenuse again: a refinement that tested only the triangle
+    /// holding the point graded towards the side without end. Rejected: every side of every polygon, which costs
+    /// O(sides) per point and finds sides the point cannot see.
+    ///
+    /// # Preconditions
+    /// The triangle lies in the region and holds the point (inside or on its rim); the point is finite.
+    ///
+    /// # Cost
+    /// O(triangles of the cavity · their number) with `cavity` as the buffer of the search, on average a few; no
+    /// allocation once the buffer has grown.
+    pub fn encroached(&self, triangle: u32, point: Vec2, cavity: &mut Vec<u32>) -> Option<(u32, usize)> {
+        assert!(self.contains(triangle), "triangle {triangle} lies in the region");
+        cavity.clear();
+        cavity.push(triangle);
+        let mut next = 0;
+        while let Some(&t) = cavity.get(next) {
+            next += 1;
+            let c = self.corners[t as usize];
+            for i in 0..3 {
+                if self.constraints[t as usize][i].count > 0 {
+                    let (x, y) = Triangulation::side_ends(c, i);
+                    if (self.pt(x) - point).dot(self.pt(y) - point) <= 0.0 {
+                        return Some((t, i));
+                    }
+                    continue;
+                }
+                let n = self.neighbours[t as usize][i];
+                if n == NONE || !self.inside[n as usize] || cavity.contains(&n) {
+                    continue;
+                }
+                let [a, b, d] = self.corners[n as usize].map(|v| self.pt(v));
+                if in_circle(a, b, d, point) > 0.0 {
+                    cavity.push(n);
+                }
+            }
+        }
+        None
+    }
+
     /// The triangle of the region with the side from the vertex `from` to the vertex `to` (counterclockwise in it),
     /// and the index of that side; empty if there is no such side in the region.
     ///
@@ -1024,6 +1073,58 @@ mod tests {
         t.split_side(interior.0, interior.1);
         assert!((area(&t) - 4.0).abs() < 1e-12);
         check_delaunay(&t);
+    }
+
+    #[test]
+    fn a_point_encroaches_on_a_side_of_its_cavity_that_the_triangle_holding_it_does_not_have() {
+        // A floor with a splittable piece from (0, 0) to (2, 0) and a point above its middle, so that the triangle on
+        // the piece has its right angle at (1, 1) and the circle over the piece as its own.
+        let mut floor = polygon(
+            &[(-3.0, 0.0), (0.0, 0.0), (2.0, 0.0), (5.0, 0.0), (5.0, 7.0), (-3.0, 7.0)],
+            false,
+        );
+        floor.splittable[1] = true;
+        let mut t = Triangulation::new(&[floor]).expect("a floor");
+        let first = t.triangles().next().expect("a triangle");
+        let Walk::Reached(k) = t.walk(first, Vec2::new(1.0, 1.0)) else {
+            panic!("the point lies in the region");
+        };
+        t.insert_in(k, Vec2::new(1.0, 1.0)).expect("strictly inside");
+        let mut cavity = Vec::new();
+        let ends = |t: &Triangulation, (k, i): (u32, usize)| {
+            let (x, y) = Triangulation::side_ends(t.corners(k), i);
+            [t.point(x), t.point(y)]
+        };
+        let first = t.triangles().next().expect("a triangle");
+        // Beyond the hypotenuse from (1, 1) to (2, 0), inside the circle over the piece.
+        let p = Vec2::new(1.1, 0.97);
+        let Walk::Reached(holding) = t.walk(first, p) else {
+            panic!("the point lies in the region");
+        };
+        let own = (0..3).find(|&i| {
+            t.side(holding, i) != Side::Interior && {
+                let [a, b] = ends(&t, (holding, i));
+                (a - p).dot(b - p) <= 0.0
+            }
+        });
+        assert_eq!(own, None, "the triangle holding the point has no side it encroaches on");
+        let side = t.encroached(holding, p, &mut cavity).expect("the piece of the floor");
+        let mut found = ends(&t, side);
+        found.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(found, [Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)]);
+        // Above the circle over the piece no side is encroached on.
+        let q = Vec2::new(1.0, 1.5);
+        let Walk::Reached(holding) = t.walk(first, q) else {
+            panic!("the point lies in the region");
+        };
+        assert_eq!(t.encroached(holding, q, &mut cavity), None);
+        // A point in the triangle on the piece finds it there, as the special case of a cavity of one triangle.
+        let r = Vec2::new(1.0, 0.5);
+        let Walk::Reached(holding) = t.walk(first, r) else {
+            panic!("the point lies in the region");
+        };
+        let side = t.encroached(holding, r, &mut cavity).expect("the piece of the floor");
+        assert_eq!(side.0, holding);
     }
 
     #[test]

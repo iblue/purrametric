@@ -1497,6 +1497,8 @@ struct Refinement<'a, S: Meshed> {
     poles: Vec<Option<usize>>,
     twins: BTreeMap<(u32, u32), (u32, u32)>,
     queue: BinaryHeap<Queued>,
+    /// The buffer of the search for an encroached side ([`Triangulation::encroached`]).
+    cavity: Vec<u32>,
 }
 
 impl<S: Meshed> Refinement<'_, S> {
@@ -1563,8 +1565,9 @@ impl<S: Meshed> Refinement<'_, S> {
     }
 
     /// Puts a point at the centre of the circle of triangle `t` in the chart (Ruppert): where that lies across a
-    /// side of a polygon or inside the circle over one (it would make a sliver there), that side is split instead if
-    /// it may be, and nothing is done if it is a lane. True if a point was put.
+    /// side of a polygon or inside the circle over one that it would see ([`Triangulation::encroached`]; it would make
+    /// a sliver there), that side is split instead if it may be, and nothing is done if it is a lane. True if a point
+    /// was put.
     fn put_centre(&mut self, t: u32) -> bool {
         let [a, b, c] = self.tri.corners(t).map(|v| self.tri.point(v));
         let Some(centre) = Vec2::circumcentre(a, b, c) else {
@@ -1574,16 +1577,8 @@ impl<S: Meshed> Refinement<'_, S> {
             Walk::Blocked(k, i) => return self.split_rim(k, i),
             Walk::Reached(k) => k,
         };
-        let corners = self.tri.corners(at);
-        for i in 0..3 {
-            if self.tri.side(at, i) == Side::Interior {
-                continue;
-            }
-            let (x, y) = Triangulation::side_ends(corners, i);
-            // Inside the circle with the side as its diameter: the side is seen at a right angle or more.
-            if (self.tri.point(x) - centre).dot(self.tri.point(y) - centre) <= 0.0 {
-                return self.split_rim(at, i);
-            }
+        if let Some((k, i)) = self.tri.encroached(at, centre, &mut self.cavity) {
+            return self.split_rim(k, i);
         }
         match self.tri.insert_in(at, centre) {
             Some(v) => {
@@ -1684,9 +1679,20 @@ fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
 /// triangle too coarse has no point to split it at (sides shorter than the parameter resolution).
 ///
 /// The triangles are taken longest side in space first, on equal length the one with the smaller number, so that the
-/// mesh is deterministic. A triangle too coarse gets its side that misses the quality most split at its middle if a
-/// side misses it, otherwise a point at the centre of its circle, as a thin one does ([`Refinement::put_centre`]);
-/// where that point is refused, a coarse triangle has its longest side that may be split split.
+/// mesh is deterministic. A triangle too coarse and well shaped gets its side that misses the quality most split at
+/// its middle if a side misses it; otherwise, and always for a thin one, a point at the centre of its circle
+/// ([`Refinement::put_centre`]); where that point is refused, a coarse triangle has its longest side that may be split
+/// split.
+///
+/// Decision (the documentation says how a triangle is refined but nothing of one that is thin or degenerate, three
+/// corners almost on one line in the chart): a thin triangle, coarse or not, gets the centre of its circle, never a
+/// side split at its middle. Delaunay refinement ends, with the bound [`SHAPE_BOUND_SQUARED`], because every thin
+/// triangle gets the centre of its circle and every side of a polygon that centre encroaches on is split instead
+/// (Ruppert); halving a side that is not the longest may make the same triangle again. A coarse triangle of bug report
+/// 2026-10-30-012138 with a long side along a seam had its two shorter sides split by turns, each time moving its third
+/// corner halfway to the seam, until it lay on the seam and the mesh ran full. Rejected: always the longest side
+/// (bisection after Rivara), which ends as well but changes every mesh; a limit of the splits per triangle, which hides
+/// the loop instead of avoiding it.
 ///
 /// # Cost
 /// O(points · log points); per point a few evaluations of the surface.
@@ -1729,6 +1735,7 @@ fn refine<S: Meshed>(
         poles,
         twins: copies,
         queue,
+        cavity: Vec::new(),
     };
     while let Some(Queued {
         triangle: Reverse(t),
@@ -1741,7 +1748,8 @@ fn refine<S: Meshed>(
         }
         let measured = r.measure(t);
         let coarse = measured.is_coarse(face, quality);
-        if !coarse && !r.is_thin(t) {
+        let thin = r.is_thin(t);
+        if !coarse && !thin {
             continue;
         }
         if r.points.len() >= MESH_MAX_POINTS {
@@ -1752,8 +1760,9 @@ fn refine<S: Meshed>(
         }
         let c = r.tri.corners(t);
         let can_split = [0, 1, 2].map(|i| r.tri.side(t, i) != Side::Fixed && r.has_middle(t, i));
-        if coarse {
-            // The splittable side that misses the quality most, the first of equal ones.
+        if coarse && !thin {
+            // The splittable side that misses the quality most, the first of equal ones; a thin triangle gets the
+            // centre of its circle below.
             let errors = [0, 1, 2].map(|i| {
                 if can_split[i] {
                     measured.side_error(face, quality, i)
@@ -1791,6 +1800,14 @@ fn refine<S: Meshed>(
 /// (around a pole, along a parallel of a few millimetres) the middle in (u, v) lies far beside the chord, though the
 /// chord lies within the chord of the surface; measured there, the triangles near a pole seemed coarse however small,
 /// and the refinement filled the pole with points. Where the foot is not found, the point at `near` stands for it.
+///
+/// The limit: a chord that is long against a tube of the surface may find its foot on another sheet of it, across the
+/// tube, and seem finer than it is: a side of 310 mm along the seam of the inside of a torus, 59 mm from its parameter
+/// line, found the far side of the tube 7.9 mm away (bug report 2026-10-30-012138). The triangle is still refined by
+/// its other sides and the centre of its circle, so that only a triangle all of whose measures find other sheets would
+/// stay coarse. Rejected: the foot within the box in (u, v) of the triangle, which finds that sag but measures a side
+/// along a parallel near a pole against its parallel instead of the cap beyond it, and crowds the pole of a sphere
+/// again (167 points within three steps of it where at most 125 belong).
 ///
 /// # Cost
 /// A few evaluations of the second derivatives ([`Surface::foot`]).
