@@ -1,0 +1,5 @@
+description = "One edge of a cube of 10 rounded with r = 20, twice the width of both its faces: both contact curves lie beyond the opposite edges of their faces over the whole edge, and the ball touches the body nowhere. Before, both sides were notched, and the round built silently the cube cut by a cylinder of radius 20 tangent to nothing of it: 5 faces, the volume 315.1, the square of 10 within the circle about (20, 20) over the length 10. The radius does not fit between the faces: TooBig."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TooBig"

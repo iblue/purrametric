@@ -118,16 +118,59 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
 
 #[test]
 fn a_round_that_loses_every_face_of_the_body_fails() {
-    // A top edge of the cube of edge 10 rounded with a radius five and twenty times its size: the strips cover both
-    // supports, and every other face of the cube lies in the material the round removes. Not r = 20: there faces of the
-    // cube stay, so this rule does not apply; that its contact curves touch their supports nowhere is the question
-    // of the tracing of the contact curves.
+    // A top edge of the cube of edge 10 rounded with a radius five and twenty times its size: the strips would cover
+    // both supports, and every other face of the cube lie in the material the round removes. Its contact curves
+    // touch their supports nowhere beside the edge, which the tracing of the contact curves finds first: TooBig,
+    // before the sewing would find every face lost (ConsumesBody, its second defence).
     for r in [50.0, 200.0] {
         let mut world = World::new();
         let body = cube(&mut world);
         let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
         let error = fillet(&mut world, body, &[(vec![edge], r)]).expect_err("nothing of the cube is left");
-        assert_eq!(error, BlendError::ConsumesBody(edge), "r = {r}");
+        assert!(
+            matches!(error, BlendError::TooBig(e, _) if e == edge),
+            "r = {r}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_round_of_a_cube_edge_as_wide_as_its_faces_keeps_the_quarter_cylinder() {
+    // With r = 10, the width of both faces, the contact curves run along the opposite edges: the ball still touches
+    // both faces there, the faces are gone as strips, and the quarter cylinder about the far edge remains, π·r²/4·10.
+    // The general case of the round of a cube edge, at the largest radius the ball touches a face.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let r = 10.0;
+    let result = fillet(&mut world, body, &[(vec![edge], r)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 5);
+    assert_valid_with_volume(&mut world, body, PI * r * r / 4.0 * 10.0);
+}
+
+#[test]
+fn a_round_of_a_cube_edge_wider_than_both_its_faces_does_not_fit() {
+    // Above the width of both faces both contact curves lie beyond the opposite edges over the whole edge, and the
+    // ball touches the cube nowhere: TooBig at the middle of the edge. Each side alone would be a notch.
+    for r in [12.0, 20.0] {
+        let mut world = World::new();
+        let body = cube(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let middle = {
+            let e = world.edge(edge);
+            (e.t0() + e.t1()) / 2.0
+        };
+        match fillet(&mut world, body, &[(vec![edge], r)]) {
+            Err(BlendError::TooBig(e, t)) => {
+                assert_eq!(e, edge, "the rounded edge at r = {r}");
+                assert!(
+                    (t - middle).abs() < 1e-9,
+                    "at the middle of the edge at r = {r}, got {t}"
+                );
+            }
+            other => panic!("the ball touches nothing at r = {r}, got {other:?}"),
+        }
     }
 }
 
@@ -1275,25 +1318,26 @@ fn a_radius_below_the_minimum_size_is_too_small() {
 
 #[test]
 fn a_blend_wider_than_its_faces_overflows_into_a_notch() {
-    // r = 12 on a cube of 10: both supports are narrower than the radius, the contact curves lie beyond their far
-    // edges (same convexity), and the default resolution is the notch: the sheet runs on over the supports, which
-    // vanish, and the back and the bottom face are cut back to it. The cross section keeps the part of the square
-    // inside the circle about (y, z) = (12, −2) of radius 12: z < −2 + √(144 − (y − 12)²) from y0 = 12 − √140, where
-    // that height is 0, to 10. With ∫√(R² − u²) du = (u·√(R² − u²) + R²·asin(u / R)) / 2 over u = y − 12.
+    // r = 12 on the top edge of the front of a block 10 deep and 30 high: the top is narrower than the radius, its
+    // contact curve lies beyond its far edge (same convexity), and the default resolution is the notch: the sheet runs
+    // on over the top, which vanishes, and the back face is cut back to it; on the front the ball touches 12 below
+    // the top. The cross section loses the part of the rectangle above the circle about (y, z) = (12, 18) of radius
+    // 12 and below the top: z > 18 + √(144 − (y − 12)²) for y from 0 to 10, the area 12·10 less the integral of that
+    // root, with ∫√(R² − u²) du = (u·√(R² − u²) + R²·asin(u / R)) / 2 over u = y − 12 from −12 to −2.
     let mut world = World::new();
-    let body = cube(&mut world);
-    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 30.0));
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
     let result = fillet(&mut world, body, &[(vec![edge], 12.0)]).expect("the notch");
     assert_eq!(result.faces.len(), 1);
     assert_eq!(
         world.body(body).faces().count(),
-        5,
-        "the blend, the back, the bottom and the two ends"
+        6,
+        "the blend, the front, the back, the bottom and the two ends"
     );
     let primitive = |u: f64| (u * sqrt(144.0 - u * u) + 144.0 * asin(u / 12.0)) / 2.0;
-    let y0 = 12.0 - sqrt(140.0);
-    let area = primitive(-2.0) - primitive(y0 - 12.0) - 2.0 * (10.0 - y0);
-    assert_valid_with_volume(&mut world, body, area * 10.0);
+    let lost = 12.0 * 10.0 - (primitive(-2.0) - primitive(-12.0));
+    assert_valid_with_volume(&mut world, body, (300.0 - lost) * 10.0);
 }
 
 #[test]

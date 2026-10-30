@@ -3431,6 +3431,10 @@ impl<'w> Builder<'w> {
     /// backwards; reversed for a concave blend, whose material lies on the side of the edge. `piece_ends` what lies at
     /// the ends of the piece, `corners` per end the corners of the left and the right contact curve, `closings` per end
     /// the cross curve from left to right.
+    ///
+    /// # Errors
+    /// Those of [`Builder::segments`] and [`Builder::contact_use`]; [`BlendError::TooBig`] where neither contact curve
+    /// lies on its support anywhere beside the edge.
     fn loop_of(
         &mut self,
         others: &[TracedPiece],
@@ -3440,18 +3444,41 @@ impl<'w> Builder<'w> {
         closings: [SheetUse; 2],
         meets: &Meets,
     ) -> Result<SheetPiece, BlendError> {
-        let mut sides: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
-        for (side, uses) in sides.iter_mut().enumerate() {
+        let mut segments: [Vec<Segment>; 2] = [Vec::new(), Vec::new()];
+        for (side, out) in segments.iter_mut().enumerate() {
             let empty = Vec::new();
             let meets = meets.get(&(index, side)).unwrap_or(&empty);
-            for s in self.segments(
+            *out = self.segments(
                 others,
                 (index, piece),
                 side,
                 piece_ends,
                 [corners[0][side], corners[1][side]],
                 meets,
-            )? {
+            )?;
+        }
+        // Decision: where neither contact curve lies on its support anywhere beside the edge, the ball touches the
+        // body nowhere along it: the radius does not fit between the faces (the top edge of a cube of edge 10 with
+        // r = 12 or 20, whose contact curves lie beyond the opposite edges of both faces), TooBig at the middle of the
+        // edge on the piece. The overflow of each side alone would be a notch, after which the support is gone as a
+        // strip and the face behind it grows or shrinks up to the blend; that resolves an overflow over a support
+        // narrower than the radius while the other side bears the ball (a narrow face, kept as it is), but with both
+        // sides notched the sheet is a cut by the surface of the blend, tangent to nothing of the body. Rejected:
+        // TooBig also where one side alone lies off its support everywhere, which would refuse the notch of a narrow
+        // face; Overflow, which says that the options allow no resolution, while they allow the notch on each side
+        // and the radius is what does not fit; an error of its own, while TooBig already says that the ball does not
+        // fit between the faces.
+        let e = self.world.edge(piece.edge);
+        let beside = (piece.range.0.max(e.t0()), piece.range.1.min(e.t1()));
+        if beside.0 < beside.1
+            && !same_parameter(beside.0, beside.1)
+            && !segments.iter().any(|s| touches_within(s, beside))
+        {
+            return Err(BlendError::TooBig(piece.edge, (beside.0 + beside.1) / 2.0));
+        }
+        let mut sides: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
+        for (side, (uses, out)) in sides.iter_mut().zip(segments).enumerate() {
+            for s in out {
                 uses.push(self.contact_use(piece, side, s)?);
             }
         }
@@ -3755,6 +3782,15 @@ fn vertex_at(edge: EdgeRef<'_>, s: f64) -> Option<VertexId> {
     } else {
         None
     }
+}
+
+/// Whether a contact curve, by its `segments`, lies on its support somewhere within `(lo, hi)` of its parameter:
+/// a segment inside the support or along an edge of it overlaps that range by more than a point.
+fn touches_within(segments: &[Segment], (lo, hi): (f64, f64)) -> bool {
+    segments.iter().any(|s| {
+        let (a, b) = (s.t0.max(lo), s.t1.min(hi));
+        matches!(s.kind, SheetCurveKind::Contact(..) | SheetCurveKind::OnEdge(_)) && a < b && !same_parameter(a, b)
+    })
 }
 
 /// Where the contact curves of two joined pieces meet at their shared cross curve, at the point p: inside the face if

@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 10,
     "name": "Fillet 25",
-    "error": "Operation.Blend.ConsumesBody"
+    "error": "Operation.Blend.TooBig"
   },
   "hash": "7538552ecd43bf88",
   "bodies": [
@@ -163,17 +163,12 @@
       "feature": "Fillet 25",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 12763,
-        "CurveSurfaceIntersections": 26,
-        "MarchingSteps": 380,
-        "NewtonSolves": 1084,
-        "NewtonSteps": 1485,
-        "Projections": 2492,
-        "QuadratureIntervals": 171,
-        "RootSteps": 1188,
-        "SubdivisionPairs": 505,
-        "SurfaceEvaluations": 14525,
-        "SurfaceIntersections": 5
+        "CurveEvaluations": 4798,
+        "NewtonSolves": 220,
+        "NewtonSteps": 194,
+        "Projections": 402,
+        "RootSteps": 262,
+        "SurfaceEvaluations": 3130
       }
     }
   ]

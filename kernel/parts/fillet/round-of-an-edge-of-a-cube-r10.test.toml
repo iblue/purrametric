@@ -1,0 +1,16 @@
+description = "One edge of a cube of 10 rounded with r = 10, the width of both its faces: the contact curves run along the opposite edges of both faces, which the blend keeps as its rims, and the two faces are gone as strips. What remains is the quarter cylinder about the edge opposite the rounded one. The largest radius at which the ball still touches a face; above it the round fails with TooBig."
+
+# Checked by hand: the quarter cylinder of radius 10 and length 10 about the edge x = y = 10: the volume π·10²/4·10 =
+# 785.39816; the area of its quarter mantle, its two quarter discs and its two squares, 157.07963 + 157.07963 + 200 =
+# 514.15927; the centroid of the quarter disc 4·10/(3π) = 4.24413 from the axis, 5.75587 in x and y, and 5 in z.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 785.3981633974483
+area = 514.1592653589793
+centroid = [5.755868184216125, 5.755868184216125, 5.0]

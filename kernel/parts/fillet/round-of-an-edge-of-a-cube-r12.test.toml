@@ -1,0 +1,5 @@
+description = "One edge of a cube of 10 rounded with r = 12, more than the width of both its faces: both contact curves lie beyond the opposite edges of their faces over the whole edge, and the ball touches the body nowhere. Each side alone would be a notch over a face narrower than the radius; with both sides notched the sheet would cut the cube by a cylinder tangent to nothing of it (5 faces, the volume 693.2, as the round built before). The radius does not fit between the faces: TooBig."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TooBig"
