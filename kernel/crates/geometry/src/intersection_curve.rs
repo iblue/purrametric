@@ -19,9 +19,10 @@
 //! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
 //! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the seed than
 //! the next step width, after the branch had been further than two step widths away, with a tangent within
-//! [`MARCH_MAX_ANGLE`] of that at the seed): a closed branch then ends exactly on the seed at t = period, an open one
-//! with [`DomainLimit::Loop`]. Where the creator fixed the end of a zone of touch, the branch ends there with
-//! [`DomainLimit::Singular`] also where tracing passes it within the zone ([`TouchZone::end`]).
+//! [`MARCH_MAX_ANGLE`] of that at the seed, and within a step of the seed in both parameter planes): a closed branch
+//! then ends exactly on the seed at t = period, an open one with [`DomainLimit::Loop`]. Where the creator fixed the
+//! end of a zone of touch, the branch ends there with [`DomainLimit::Singular`] also where tracing passes it within
+//! the zone ([`TouchZone::end`]).
 //!
 //! **The pieces.** Between two nodes the curve and both curves in the parameter planes are one quintic polynomial
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
@@ -929,6 +930,26 @@ impl SurfacePair {
         }
         out
     }
+
+    /// True if one step of tracing from `from` can reach `to` in the parameter planes: (u, v) of `to` on each surface
+    /// lies within [`Surface::search_window`] about that of `from`, as far as a step moves the parameters at most
+    /// ([`Self::step_width`]). `to` is unrolled to `from` on the periodic surfaces ([`Self::unrolled`]).
+    ///
+    /// Decision: the return of a guide to its seed asks this as well as the nearness in space. A surface whose range
+    /// reaches past a period of what it follows without being periodic (a blend surface on a closed edge, which ends
+    /// once around from the other end of its range) covers the same points twice, at parameters a period apart: a
+    /// guide that passes the point of its seed there has not come back to it, and a branch made closed there would
+    /// jump by that period in the parameter plane. Rejected: comparing the parameters with a tolerance of their own,
+    /// which would need a scale per surface that the spans already give.
+    ///
+    /// # Cost
+    /// The span widths of each surface at `from`.
+    fn within_step(&self, from: &GuidePoint, to: &GuidePoint) -> bool {
+        [Side::A, Side::B].into_iter().all(|side| {
+            let window = self.surface(side).search_window(from.uv(side));
+            window.contains(to.uv(side))
+        })
+    }
 }
 
 /// The length of a step of the guide from `from` to the point `to` with the tangent `tangent` there: the arc of a
@@ -955,8 +976,15 @@ fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
 /// A chunk of the guide: the nodes of up to [`GUIDE_CHUNK_STEPS`] steps.
 ///
 /// Invariant: at least one node; the first is the last of the predecessor (or the seed); t grows ahead and falls
-/// behind strictly from node to node; at most one of `limit` and `closes`, and with either it is the last chunk.
-/// Established by the tracing of [`IntersectionCurve`].
+/// behind strictly from node to node; with `limit` or `closes` it is the last chunk; `closes` with a limit only on an
+/// open branch, and then with [`DomainLimit::Loop`]. Established by the tracing of [`IntersectionCurve`].
+///
+/// Decision: whether the guide came back to its seed is `closes` on every branch, not the reason of the end on an open
+/// one. [`DomainLimit::Loop`] is also the reason where the range of a surface ends after a period (a blend surface on
+/// a closed edge), at a bound the guide stops at like any other: read as the return to the seed, it made an open
+/// branch that stopped there a closed one, whose guide never came back (a round of r = 524 over a round of a closed
+/// edge). Rejected: a reason of its own for the return, which every caller of a domain would have to tell from the
+/// end of the range after a period, though both say that nothing new lies beyond.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuideChunk {
     nodes: Vec<GuideNode>,
@@ -977,7 +1005,8 @@ impl GuideChunk {
         self.limit
     }
 
-    /// True if the branch is closed and its last node is the seed at t = period.
+    /// True if the guide came back to its seed in this chunk: its last node is the seed, at t = period on a closed
+    /// branch; an open branch ends there with [`DomainLimit::Loop`].
     pub fn closes(&self) -> bool {
         self.closes
     }
@@ -1188,23 +1217,23 @@ impl TracedBranch {
             }
             let h = pair.step_width(&next);
             let gap = next.position.dist(self.seed.position);
-            if away && gap < h && next.tangent.angle(self.seed.tangent) < MARCH_MAX_ANGLE {
-                // Back at the seed: the last step ends exactly on it. A node closer to it than the smallest step
-                // gives way to it, so that no two nodes come closer than that.
-                let before = if gap < MARCH_MIN_STEP { node } else { next };
+            // Back at the seed: the last step ends exactly on it, in space and in the parameter planes. A node closer
+            // to it than the smallest step gives way to it, so that no two nodes come closer than that.
+            let before = if gap < MARCH_MIN_STEP { node } else { next };
+            let near = away && gap < h && next.tangent.angle(self.seed.tangent) < MARCH_MAX_ANGLE;
+            let seed = near.then(|| pair.unrolled(self.seed.point(), &before.point()));
+            if let Some(seed) = seed.filter(|seed| pair.within_step(&next.point(), seed)) {
                 if gap >= MARCH_MIN_STEP {
                     nodes.push(next);
                 }
-                let seed = pair.unrolled(self.seed.point(), &before.point());
                 nodes.push(GuideNode {
                     t: before.t + sign * step_length(&before, seed.position, self.seed.tangent),
                     uv_a: seed.uv_a,
                     uv_b: seed.uv_b,
                     ..self.seed
                 });
-                if self.closed {
-                    closes = true;
-                } else {
+                closes = true;
+                if !self.closed {
                     limit = Some(DomainLimit::Loop);
                 }
                 break;

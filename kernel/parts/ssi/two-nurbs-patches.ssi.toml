@@ -2,8 +2,10 @@ description = """
 The waved patch of `nurbs-patch-and-plane` against a second bicubic patch of 6 × 6 control points standing upright
 across it, x = 5 + 0.5 · sin(0.5 y) · cos(0.7 z) for y in [0, 10] and z in [−5, 5]: they cross in one open curve from
 y = 0 to y = 10, 1 transversal piece with 2 points on the rims of the patches, a curve of two surfaces without a
-closed form. The points of the piece lie on both patches within 10⁻⁵, but the deviation the piece reports is about
-9 mm: a finding for the work on the intersection, kept here as it is.
+closed form. The points of the piece lie on both patches within 10⁻⁵, and so does the deviation the piece reports.
+It was about 9 mm while the return of a guide to its seed was judged in space alone: beyond the patches, 127 mm from
+the seed at v = −13, the step width had grown to 206 mm, so the guide counted as back at its seed, 16 apart in v, and
+its last piece jumped there. A return is within a step of the seed in both parameter planes as well.
 """
 
 [a]
@@ -47,7 +49,7 @@ pieces = 1
 points = 2
 
 [budget]
-surface_evaluations = 340000
+surface_evaluations = 27000
 subdivision_pairs = 1
-newton_solves = 35000
+newton_solves = 2500
 time_ms = 246.0

@@ -1512,9 +1512,13 @@ impl<'s> Search<'s> {
                 }
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
+            // Back at the seed, which the chunk says: the reason Loop alone is also the end of the range of a surface
+            // after a period, a bound like any other.
+            if chunk.closes() {
+                return Ok(Stop::Loop);
+            }
             match chunk.limit() {
                 None => {}
-                Some(DomainLimit::Loop) => return Ok(Stop::Loop),
                 Some(limit) => {
                     if let Some(cut) = self.cut(curve, direction, k) {
                         return Ok(cut);
@@ -3960,5 +3964,54 @@ mod tests {
         };
         assert!(known.holds(&raw, b, TOL));
         assert!(!known.holds(&raw, b + Vec3::Y, TOL), "a point off the branch");
+    }
+
+    #[test]
+    fn a_branch_that_stops_where_a_surface_ends_after_a_period_stays_open() {
+        // The rim blend over [0.5, 2] of the rim (the circle of radius 5 at z = 3, the cross section the circle of
+        // radius 1 about r = 4, z = 2) ends once around from either end of its range, at u = 2 − 2π and 0.5 + 2π,
+        // with the reason Loop; outside [0.5, 2] it covers the ring twice. The plane z = 2.5 cuts it in the circles
+        // of radius 4 ± √0.75 about z: in the parameter plane of the blend two lines of one v each from end to end,
+        // longer than a period. Wherever the search seeds them, at an end of the blend by itself or inside by a hint,
+        // each branch runs from end to end and stays open; where it passes the point of its seed once around, at the
+        // other u, it has not come back. Before, the end at a bound with the reason Loop was read as the return to
+        // the seed, and so was the point of the seed once around: the branch was built closed, and its guide failed
+        // the precondition of a closed one.
+        let blend = crate::surface_test_support::rim_blend();
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 2.5), Vec3::Z)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-6.0, -PI), Vec2::new(8.0, PI)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0)),
+        };
+        let (sin, cos) = sin_cos(1.0);
+        let inside = |r: f64| Vec3::new(r * cos, r * sin, 2.5);
+        let seeded = Hints {
+            through: vec![inside(4.0 + sqrt(0.75)), inside(4.0 - sqrt(0.75))],
+            ..Hints::default()
+        };
+        // The hints end the branches through them, so each line may come in two.
+        let ends = (2.0 - TAU, 0.5 + TAU);
+        for (hints, count) in [(Hints::default(), 2), (seeded, 4)] {
+            let x = blend.intersect(&plane, &region, &hints, TOL).expect("traced");
+            assert_eq!(x.branches.len(), count, "{:?}", x.branches);
+            let (mut lo, mut hi, mut length) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
+            for b in &x.branches {
+                assert!(matches!(b.ends, BranchEnds::Open(..)), "{:?}", b.ends);
+                let (u0, u1) = (b.pcurve_a.eval(b.t0).x, b.pcurve_a.eval(b.t1).x);
+                (lo, hi, length) = (lo.min(u0.min(u1)), hi.max(u0.max(u1)), length + (u1 - u0).abs());
+            }
+            assert!(
+                (lo - ends.0).abs() <= TOL && (hi - ends.1).abs() <= TOL,
+                "from end to end of the blend, got [{lo}, {hi}] through {:?}",
+                hints.through
+            );
+            assert!(
+                (length - 2.0 * (ends.1 - ends.0)).abs() <= TOL,
+                "each line once, got {length} through {:?}",
+                hints.through
+            );
+            on_both(&blend, &plane, &x);
+        }
     }
 }
