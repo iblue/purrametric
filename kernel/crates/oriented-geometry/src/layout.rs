@@ -10,8 +10,12 @@
 //! without a cap). The layout places the loops and bounds the face once, from the windings and the orientation of
 //! its loops, for every algorithm that needs the region: the range of the face, its mesh and its mass.
 
+use std::cmp::Ordering;
+
 use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2};
+use pm_numerics::{
+    Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2, classify, compare_exact,
+};
 use pm_topology::{FaceRef, LoopRef};
 
 use crate::sign;
@@ -72,9 +76,24 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     }
     let size = l.uv_box().area();
     let facing = l.face().facing();
+    // An unbounded box (an infinite or NaN size) decides nothing.
+    if !size.is_finite() {
+        return None;
+    }
     let mut target = LOOP_SIGN_FIRST_TARGET * size;
-    // A NaN or infinite size (an unbounded box) fails the comparison and decides nothing.
-    while target >= LOOP_SIGN_LAST_TARGET * size && target > 0.0 {
+    // The targets are refined from the first to the last by the factor, all of the same origin: the last target is the
+    // bound of the refinement, and a target at it is still tried. A box without area has no target.
+    while compare_exact(
+        target,
+        LOOP_SIGN_LAST_TARGET * size,
+        "targets of one refinement against its last: the last is the bound, a target at it is tried",
+    ) != Ordering::Less
+        && compare_exact(
+            target,
+            0.0,
+            "a target is a factor times the area of the box, 0 for a box without area",
+        ) == Ordering::Greater
+    {
         let (mut area, mut spans) = (0.0, 0.0);
         for lane in l.lanes() {
             let e = lane.edge();
@@ -90,8 +109,12 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
             }
             area += along * sign::uv_tangent(facing, lane.direction());
         }
-        if area.abs() > spans * target {
-            return Some(area > 0.0);
+        // The error of the area is at most the target per span: within it the sign is not certain yet, and the target
+        // is refined.
+        match classify(area, spans * target) {
+            Comparison::Greater => return Some(true),
+            Comparison::Less => return Some(false),
+            Comparison::Within => {}
         }
         target *= LOOP_SIGN_REFINEMENT;
     }

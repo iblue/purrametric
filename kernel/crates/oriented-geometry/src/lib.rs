@@ -27,13 +27,16 @@
 //! Points are `Vec3`. The point of a vertex is the getter of the topology's handle, because reading the stored point
 //! involves no orientation.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod layout;
 mod sign;
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
-use pm_numerics::{Box2, Box3, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, Vec2, Vec3, compare_exact};
 use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World};
 
 pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
@@ -307,7 +310,11 @@ impl OrientedFaceRef for FaceRef<'_> {
     }
 
     fn is_uv_mirrored(&self) -> bool {
-        sign::normal(self.facing()) < 0.0
+        compare_exact(
+            sign::normal(self.facing()),
+            0.0,
+            "a sign of the facing, exactly 1 or −1",
+        ) == Ordering::Less
     }
 
     fn space_box(self) -> Box3 {
@@ -356,7 +363,12 @@ impl OrientedLaneRef for LaneRef<'_> {
 
     fn uv_range(self) -> (f64, f64) {
         let (start, end) = self.range();
-        if sign::normal(self.face().facing()) < 0.0 {
+        if compare_exact(
+            sign::normal(self.face().facing()),
+            0.0,
+            "a sign of the facing, exactly 1 or −1",
+        ) == Ordering::Less
+        {
             (end, start)
         } else {
             (start, end)
@@ -377,7 +389,15 @@ impl OrientedLaneRef for LaneRef<'_> {
         let x = d.dot(inward) / inward.length();
         let y = -d.dot(normal) / normal.length();
         let angle = Vec2::new(x, y).azimuth();
-        if angle < 0.0 { angle + TAU } else { angle }
+        // The representation of the angle in [0, 2π), not a decision about it: either branch names the same direction.
+        match compare_exact(
+            angle,
+            0.0,
+            "the branch of the representation of an angle, which names one direction",
+        ) {
+            Ordering::Less => angle + TAU,
+            Ordering::Equal | Ordering::Greater => angle,
+        }
     }
 
     fn normal_curvature(self, t: f64) -> Option<f64> {
