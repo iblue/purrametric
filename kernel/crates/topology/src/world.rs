@@ -1,12 +1,13 @@
 //! The world: the arenas of all objects of a state, and the methods that create objects, from the bottom up.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_arena::Arena;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Curve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact};
 use pm_trace::Module;
 
 use crate::handles::{
@@ -62,10 +63,21 @@ pub(crate) fn local_invariant<'a>(objects: impl IntoIterator<Item = &'a Name>, d
 #[track_caller]
 pub(crate) fn local_tol(tol: Option<f64>, name: Option<&Name>) -> Option<f64> {
     let tol = tol?;
-    if tol > MAX_LOCAL_TOL || tol.is_nan() {
+    if tol.is_nan()
+        || compare_exact(
+            tol,
+            MAX_LOCAL_TOL,
+            "a tolerance as given against the bound of the model: the bound is the contract, a tolerance at it is kept",
+        ) == Ordering::Greater
+    {
         local_invariant(name, format!("a local tolerance is at most {MAX_LOCAL_TOL}, got {tol}"));
     }
-    (tol > LINEAR_RESOLUTION).then_some(tol)
+    let finer = compare_exact(
+        tol,
+        LINEAR_RESOLUTION,
+        "a tolerance as given against the resolution an empty one means: one at the resolution means the same as none",
+    ) == Ordering::Greater;
+    finer.then_some(tol)
 }
 
 impl World {
@@ -296,7 +308,14 @@ impl World {
         tol: Option<f64>,
         name: Option<Name>,
     ) -> EdgeId {
-        if t0.partial_cmp(&t1) != Some(std::cmp::Ordering::Less) {
+        if t0.is_nan()
+            || t1.is_nan()
+            || compare_exact(
+                t0,
+                t1,
+                "the ends of the range of an edge as given: their order is the precondition, checked as given",
+            ) != Ordering::Less
+        {
             local_invariant(&name, format!("an edge runs over t0 < t1, got [{t0}, {t1}]"));
         }
         if start.is_some() != end.is_some() {

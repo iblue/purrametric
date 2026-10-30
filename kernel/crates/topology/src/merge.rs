@@ -11,7 +11,7 @@
 
 use pm_geometry::PCurve;
 use pm_naming::Name;
-use pm_numerics::same_parameter;
+use pm_numerics::{Comparison, compare_parameters};
 
 use crate::LOOP_LANES_INLINE;
 use crate::ids::{EdgeId, FaceId, LaneId, VertexId};
@@ -247,9 +247,14 @@ impl World {
             fail("edges merged at a vertex reach it at one of their ends only");
         }
         let at_end = k.end == Some(vertex);
-        let beyond = if at_end { t > k.t1 } else { t < k.t0 };
-        let at = if at_end { k.t1 } else { k.t0 };
-        if !beyond || same_parameter(t, at) {
+        // Beyond the end at the vertex by more than the parameter resolution: a parameter within the resolution of the
+        // end is that end, and the edge would not grow.
+        let (at, outward) = if at_end {
+            (k.t1, Comparison::Greater)
+        } else {
+            (k.t0, Comparison::Less)
+        };
+        if compare_parameters(t, at) != outward {
             fail("a merged edge grows beyond its range at the vertex");
         }
         let far = if o.start == Some(vertex) { o.end } else { o.start };

@@ -35,6 +35,8 @@
 //! the objects concerned, and the boundary at the feature catches it, as an access to a removed ID
 //! ([`pm_errors::BugKind::InvalidId`] from the arena).
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod bits;
 mod check;
 mod copy;

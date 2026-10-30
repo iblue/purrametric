@@ -11,10 +11,11 @@
 //! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
 //! the curves in the parameter plane, a property of the stored data.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use pm_geometry::SurfaceEval;
-use pm_numerics::same_parameter;
+use pm_numerics::{Comparison, compare_exact, compare_parameters};
 
 use crate::ids::{EdgeId, FaceId, LaneId, LoopId, VertexId};
 use crate::objects::{Direction, Face, Lane, Loop};
@@ -43,7 +44,13 @@ impl World {
         let e = self.edges.get(edge).clone();
         self.vertices.get(vertex);
         let (Some(start), Some(end)) = (e.start, e.end) else {
-            if !(e.t0 <= t && t < e.t1) {
+            // The caller brings the parameter into the range by whole periods: the half-open range is the
+            // precondition, checked as given.
+            let in_range = compare_exact(e.t0, t, "a parameter brought into the range of a ring by the caller")
+                != Ordering::Greater
+                && compare_exact(t, e.t1, "a parameter brought into the range of a ring by the caller")
+                    == Ordering::Less;
+            if !in_range {
                 local_invariant(
                     &e.name,
                     format!("a ring edge is split in [{}, {}), got {t}", e.t0, e.t1),
@@ -58,7 +65,13 @@ impl World {
             self.vertices.get_mut(vertex).edges.push(edge);
             return None;
         };
-        if !(e.t0 < t && t < e.t1) || same_parameter(t, e.t0) || same_parameter(t, e.t1) {
+        // Inside beyond the parameter resolution of both ends: a parameter within the resolution of an end is that end,
+        // where the edge has its vertex already, and a bug like one outside.
+        let inside = matches!(
+            (compare_parameters(t, e.t0), compare_parameters(t, e.t1)),
+            (Comparison::Greater, Comparison::Less)
+        );
+        if !inside {
             local_invariant(
                 &e.name,
                 format!("an edge is split inside ({}, {}), got {t}", e.t0, e.t1),

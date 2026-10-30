@@ -14,13 +14,16 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, larger_exact, part_bounds, same_parameter};
+use pm_numerics::{
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify, larger_exact, parameter_resolution_at,
+    part_bounds, same_parameter,
+};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 use crate::objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
 use crate::spec::{LanePos, LaneSpec, LoopSpec};
-use crate::world::{World, local_tol};
+use crate::world::{World, local_invariant, local_tol};
 
 /// Points per lane of the polygon whose area decides the orientation of a loop in the parameter plane
 /// ([`LoopRef::encloses_face`]). Only the sign counts: a lane deviates from the polygon at most by the sagitta of its
@@ -350,6 +353,14 @@ impl<'w> LoopRef<'w> {
     /// seen from its normal). Decided by the sign of the area the polygon through [`LOOP_AREA_SAMPLES`] points per lane
     /// encloses; meaningful for a loop of winding (0, 0).
     ///
+    /// The sign is decided against the resolution of the area, a tolerance of the second order: the parameter
+    /// resolution at the magnitude of the corners ([`parameter_resolution_at`]) times the diagonal of their box, a
+    /// length of the parameter plane times a length, like the area itself.
+    ///
+    /// # Preconditions
+    /// The polygon encloses an area beyond that resolution: a loop of winding (0, 0) without area bounds no face.
+    /// Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
     /// # Cost
     /// [`LOOP_AREA_SAMPLES`] evaluations of curves in the parameter plane per lane, one allocation.
     pub fn encloses_face(self) -> bool {
@@ -363,10 +374,23 @@ impl<'w> LoopRef<'w> {
                     .map(|t| pcurve.eval(t)),
             );
         }
-        let area = Vec2::signed_area(corners);
-        match self.face().facing() {
-            Facing::Outward => area > 0.0,
-            Facing::Inward => area < 0.0,
+        // The area of the polygon in the parameter plane, against its resolution: the parameter resolution at the
+        // magnitude of the corners times the extent of the polygon, a length of the parameter plane times a length.
+        let bounds = Box2::from_points(corners.iter().copied());
+        let magnitude = larger_exact(
+            bounds.min.length(),
+            bounds.max.length(),
+            "the farther corner of the box sets the magnitude; a tie changes nothing",
+        );
+        let resolution = parameter_resolution_at(magnitude) * bounds.diagonal();
+        match (classify(Vec2::signed_area(corners), resolution), self.face().facing()) {
+            (Comparison::Greater, Facing::Outward) | (Comparison::Less, Facing::Inward) => true,
+            (Comparison::Less, Facing::Outward) | (Comparison::Greater, Facing::Inward) => false,
+            // A loop that does not wind and bounds no area is no boundary of a face.
+            (Comparison::Within, Facing::Outward | Facing::Inward) => local_invariant(
+                [self.face().name()],
+                "a loop of winding (0, 0) encloses an area beyond the resolution".to_string(),
+            ),
         }
     }
 
