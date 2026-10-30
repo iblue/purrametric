@@ -1,0 +1,22 @@
+description = "Bug report 2026-10-30-010448: two overlapping spheres (circles of radius 71.8 and 78.1 revolved about their diameters) united and cut by two prisms down to a body between two planes and the two spheres; the edge between the planes rounded with r = 36 (Fillet 29). The round notches the face of one plane whole. The sphere at the end of the edge has strips along both planes and an edge with the other sphere that lies in the wedge whole, so no vertex of its loop lies on the sheet; the round cuts it in a ring inside it. It was taken as consumed and went with a third of the body (106,082 mm³ and 3 faces)."
+
+# Checked: the body before the round less the spandrel of the cylinder of the round (outside it, between the planes, on
+# the side of the edge beyond the chord between its contact lines), by a grid of 3 mm classified by the kernel:
+# 221,373 − 82,134 = 139,239 (0.25 % above); by an independent grid of 1 mm over the union of the balls and the
+# planes, 138,879 ± 0.1 %. The lens common to both balls lies in the spandrel whole (the edge between them 36.7 to 44.1
+# from the axis of the cylinder, its radius 36), so the rest falls into two shells: the cap of the second ball inside
+# the cylinder, ∫∫ over the disc of radius 36 about the axis of the chord of the ball, 32,808.6 (none of it in the
+# first ball), and the rest of the first ball, 106,082, which the round kept before as well. 106,082.1 + 32,808.6 =
+# 138,890.7. The band of the cylinder meets the balls in two separate places, a lens in the first ball and an oval in
+# the second: two blend faces, the two balls and the rest of the plane that bears the ball.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 2
+faces = 5
+edges = 4
+vertices = 2
+genus = 0
+volume = 138890.65435697165
+area = 24410.315934682607
+centroid = [-52.75832514816744, -23.813505942269998, -15.245288532586134]

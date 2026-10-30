@@ -1,0 +1,157 @@
+{
+  "test": "bugs/two-united-spheres-cut-by-two-prisms-one-edge-r36",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "fd24378b6ce6af5a",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 2,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 2,
+      "genus": 0,
+      "volume": 138890.65435697165,
+      "area": 24410.315934682607,
+      "centroid": [
+        -52.75832514816744,
+        -23.813505942269998,
+        -15.245288532586134
+      ],
+      "min": [
+        -73.54026517034204,
+        -157.58684773246594,
+        -56.92853402949995
+      ],
+      "max": [
+        -24.164416546511127,
+        59.858704752734965,
+        15.013290326886555
+      ],
+      "faceNames": [
+        "Extrude 5 · Side(Sketch 5 / Line 2)",
+        "Fillet 29 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2))) ‹Fillet 29: Twin, Around(Extrude 5 · Side(Sketch 5 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))›",
+        "Fillet 29 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2))) ‹Fillet 29: Twin, Around(Revolve 2 · Side(Sketch 1 / Circle 2))›",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 2 · Side(Sketch 1 / Circle 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 93,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 110,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 2,
+        "CurveEvaluations": 26470,
+        "FaceIntersections": 1,
+        "Fits": 4,
+        "LeafCopies": 3,
+        "Projections": 14,
+        "QuadratureIntervals": 724,
+        "SurfaceEvaluations": 47442,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 4,
+        "Classifications": 11,
+        "CurveEvaluations": 25897,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 3,
+        "Fits": 6,
+        "LeafCopies": 7,
+        "NewtonSolves": 105,
+        "NewtonSteps": 109,
+        "Projections": 521,
+        "QuadratureIntervals": 1450,
+        "RootSteps": 390,
+        "SurfaceEvaluations": 32483,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 44,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 24,
+        "CurveEvaluations": 65985,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 5,
+        "Fits": 8,
+        "LeafCopies": 11,
+        "NewtonSolves": 292,
+        "NewtonSteps": 201,
+        "Projections": 1035,
+        "QuadratureIntervals": 594,
+        "RootSteps": 686,
+        "SubdivisionPairs": 9,
+        "SurfaceEvaluations": 176359,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 29",
+      "counters": {
+        "Classifications": 20,
+        "CurveEvaluations": 16045,
+        "CurveSurfaceIntersections": 12,
+        "LeafCopies": 14,
+        "MarchingSteps": 424,
+        "NewtonSolves": 1251,
+        "NewtonSteps": 1661,
+        "Projections": 1390,
+        "QuadratureIntervals": 1608,
+        "RootSteps": 1116,
+        "SubdivisionPairs": 144,
+        "SurfaceEvaluations": 19302,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

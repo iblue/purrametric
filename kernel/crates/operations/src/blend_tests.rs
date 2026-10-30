@@ -1358,6 +1358,114 @@ fn an_overflow_without_an_allowed_resolution_fails() {
     assert_eq!(world.body(body).faces().count(), faces, "the body is unchanged");
 }
 
+/// The body of bug report 2026-10-30-010448 before its round, turned about x so that the centres of its balls lie on
+/// the y axis: the balls of radius 71.80 about the origin and 78.13 about (0, −d, 0) united (their outline on x ≥ 0
+/// revolved), intersected with the wedge between the planes through the corners A, B, C and A, B, D. Returns the body
+/// and the edge between the planes, from A to B.
+fn two_balls_in_a_wedge(world: &mut World) -> (BodyId, EdgeId) {
+    let (r1, r2) = (71.80119538446195, 78.12709814413807);
+    let centre = Vec3::new(0.0, -105.69671002761596, 36.5155576718177);
+    // The turn about x that takes the centre of the second ball onto the negative y axis.
+    let (s, c) = sin_cos(atan2(centre.z, -centre.y));
+    let turn = |p: Vec3| Vec3::new(p.x, p.y * c - p.z * s, p.y * s + p.z * c);
+    let d = -turn(centre).y;
+    // Where the circles of the outline cross on x ≥ 0: a along −y from the first centre.
+    let a = (d * d + r1 * r1 - r2 * r2) / (2.0 * d);
+    let cross = Vec3::new(sqrt(r1 * r1 - a * a), -a, 0.0);
+    let arc = |o: Vec3, r: f64, t0: f64, t1: f64, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(Frame::new(o, Vec3::Z, Vec3::X).expect("not parallel"), r)),
+        t0,
+        t1,
+        direction: Direction::Along,
+        name: crate::tests::entity(n),
+    };
+    let (bottom, top) = (Vec3::new(0.0, -d - r2, 0.0), Vec3::new(0.0, r1, 0.0));
+    let o2 = Vec3::new(0.0, -d, 0.0);
+    let outline = [ProfileLoop {
+        segments: vec![
+            arc(o2, r2, -PI / 2.0, atan2(cross.y + d, cross.x), 1),
+            arc(Vec3::ZERO, r1, atan2(cross.y, cross.x), PI / 2.0, 2),
+            segment(top, bottom, 3),
+        ],
+        corners: vec![bottom, cross, top],
+    }];
+    let profile = sheet(world, &outline);
+    let balls = world
+        .revolve(
+            profile,
+            &Line::new(Vec3::ZERO, Vec3::Y),
+            2.0 * PI,
+            Name::numbered(None, Token::Body, 2),
+            |w, cell| match cell {
+                SweepCell::Side(e, _) => Some(Name::created(
+                    Name::numbered(None, Token::Revolve, 1),
+                    Token::Side,
+                    w.edge(e).name().into_iter().cloned().collect(),
+                )),
+                _ => None,
+            },
+        )
+        .expect("the united balls");
+    world.remove_body(profile);
+    let [a, b, c, d] = [
+        Vec3::new(-31.9763118928947, 62.417252712321144, 15.395249274118322),
+        Vec3::new(-33.32174674177528, -169.9637521868976, 7.134408092574031),
+        Vec3::new(-49.51246269691144, -50.74042489316765, 11.372641644993305),
+        Vec3::new(-36.896643791741496, -59.78763773831939, -14.815117590302737),
+    ]
+    .map(turn);
+    // The wedge: a triangle about the edge, apex on it and sides in both planes, extruded along it far beyond the balls.
+    let along = (b - a).normalized().expect("A and B apart");
+    let side = |p: Vec3| {
+        let q = p - a;
+        (q - along * q.dot(along)).normalized().expect("off the edge")
+    };
+    let (to_c, to_d) = (side(c), side(d));
+    let (reach, beyond) = (400.0, 200.0);
+    let apex = a - along * beyond;
+    let frame = Frame::new(apex, along, to_c).expect("not parallel");
+    let mut corners = [apex, apex + to_c * reach, apex + to_d * reach];
+    if to_c.cross(to_d).dot(along) < 0.0 {
+        corners.swap(1, 2);
+    }
+    let wedge_profile = [ProfileLoop {
+        segments: (0..3)
+            .map(|i| segment(corners[i], corners[(i + 1) % 3], i as u32 + 4))
+            .collect(),
+        corners: corners.to_vec(),
+    }];
+    let wedge = crate::boolean_tests::extruded_from(world, 3, frame, &wedge_profile, (b - a).length() + 2.0 * beyond);
+    world
+        .boolean(balls, &[wedge], BoolOp::Intersect)
+        .expect("the body between the planes");
+    name_all(world);
+    let edge = world
+        .body(balls)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Line(_)))
+        .map(|e| e.id())
+        .expect("the edge between the planes");
+    (balls, edge)
+}
+
+#[test]
+fn a_crossing_face_whose_loop_lies_in_the_wedge_keeps_what_a_ring_of_the_round_bounds() {
+    // The edge between the planes rounded with r = 36 (bug report 2026-10-30-010448): the round notches one plane
+    // whole, and the second ball borders both planes along strips and the first ball along an edge in the wedge whole,
+    // no vertex of its loop on the sheet. The round cuts it in a ring inside it; it keeps the cap that the ring bounds,
+    // a shell of its own with the oval of the round in it, since the lens common to both balls lies in the spandrel.
+    // The body less the spandrel, by a grid of 1 mm over the balls and the planes: 138,879 ± 0.1 %.
+    let mut world = World::new();
+    let (body, edge) = two_balls_in_a_wedge(&mut world);
+    fillet(&mut world, body, &[(vec![edge], 36.0)]).expect("the blend succeeds");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let b = world.body(body);
+    assert_eq!((b.faces().count(), b.shells().count()), (5, 2));
+    let volume = b.mass_properties(1e-3).expect("converges").volume;
+    assert!((volume - 138_879.0).abs() <= 1e-3 * 138_879.0, "volume {volume}");
+}
+
 #[test]
 fn a_hole_in_the_strip_is_not_removed_with_it() {
     // A hole of radius 0.5 at (5, 1) through the cube lies in the strip of the top face that r = 2 removes: it ends

@@ -36,6 +36,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
+use pm_face_algorithms::Containment;
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
@@ -1821,10 +1823,23 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
     Ok(world.add_edge(cut.curve.clone(), cut.t0, cut.t1, start, end, Some(tol), None))
 }
 
+/// What a gap in a loop of a crossing face is bounded by (C5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gap {
+    /// A run of lanes from anchor to anchor: vertices on the sheet, reached from the ends of the run of lanes in strips
+    /// by walking away from it.
+    Anchored,
+    /// The whole loop lies on strips: a gap without ends, whose path is a ring.
+    Strip,
+    /// The loop has lanes on strips but no vertex on the sheet: walking from its gap finds no anchor, and the whole
+    /// loop lies in the wedge. Its path is the one ring of the face inside it; without one the face is consumed.
+    Unanchored,
+}
+
 /// C5 for the crossing face `c`: every gap in its loops (a maximal run of lanes whose edges have their other lane in
 /// a strip and are no curves of the sheet) replaced by the path along the cuts of `c` and the edges that lie on it
-/// already (its [`Link`]s) between its anchors. True if `c` was rerouted; false if it is consumed (a gap without an
-/// anchor).
+/// already (its [`Link`]s) between its anchors. True if `c` was rerouted; false if it is consumed (a loop without a
+/// vertex on the sheet and without a ring of `c` inside it).
 ///
 /// Deviation: the links of a path are the cuts of `c` and the continuations of its edges, and also the pieces of the
 /// contact curves of other blends that have left their support `c` (`Off`). At a mitre of two blends on different
@@ -1833,6 +1848,20 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
 /// edge between that cut and the contact curve, which goes on beyond the edge on the surface of the face up to the
 /// mitre. The architecture takes the contact curves of the sheet as rims that never change; beyond its support a
 /// contact curve borders nothing unless its support grows over it.
+///
+/// Decision: a loop with lanes on strips but no vertex on the sheet is a gap without ends ([`Gap::Unanchored`]), as a
+/// loop wholly on strips is. The walk away from its gap goes around the loop to the other end of the gap: the edges
+/// between, which it takes into the gap as it takes them up to an anchor, lie in the wedge with their vertices, and so
+/// does the whole loop. Its path is a ring of the face: of the closed cuts of the face, the one whose middle lies inside
+/// the face as it is before the rerouting, run so that the old rim lies outside it; the face keeps the part of it that
+/// the ring bounds. Without such a ring the face is consumed, as before (the wall of a blind hole shallower than the
+/// blend); with more than one, [`BlendError::Unclosed`]. The rule that the path of a gap without ends is closed held
+/// before only for a loop wholly on strips. Example: a body of two united balls cut by two planes, the edge between the
+/// planes rounded with r = 36 (bug report 2026-10-30-010448). The ball at the end of the edge borders both planes along
+/// strips and the other ball along an edge that lies in the wedge whole (36.7 to 44.1 from the axis of the round), so
+/// no vertex of its loop is on the sheet; the round cuts it in a ring inside it. Taken as consumed, it went with a
+/// third of the body (106,082 instead of 138,891 mm³). Rejected: a ring whatever its place, which would take a ring on
+/// the continuation of the surface beyond the face for a rest of it.
 ///
 /// # Errors
 /// [`BlendError::Unclosed`] if a gap has anchors but not exactly one path between them. No path at all is no
@@ -1865,7 +1894,7 @@ fn reroute(
         let face = world.face(c);
         let in_strip =
             |l: pm_topology::LaneRef<'_>| !sheet_edges.contains(&l.edge().id()) && strip_edges.contains(&l.edge().id());
-        let mut gap: Option<(LaneId, LaneId, bool)> = None;
+        let mut gap: Option<(LaneId, LaneId, Gap)> = None;
         for lp in face.loops() {
             let lanes: Vec<_> = lp.lanes().collect();
             let n = lanes.len();
@@ -1874,7 +1903,7 @@ fn reroute(
                 continue;
             }
             if flags.iter().all(|&f| f) {
-                gap = Some((lanes[0].id(), lanes[n - 1].id(), true));
+                gap = Some((lanes[0].id(), lanes[n - 1].id(), Gap::Strip));
                 break;
             }
             let first = (0..n)
@@ -1898,13 +1927,15 @@ fn reroute(
                 to = (to + 1) % n;
                 steps += 1;
             }
+            // Both walks went around the loop: no vertex of it lies on the sheet, and the whole loop lies in the wedge.
             if !on_sheet(lanes[from].start_vertex()) || !on_sheet(lanes[to].end_vertex()) {
-                return Ok(false);
+                gap = Some((lanes[0].id(), lanes[n - 1].id(), Gap::Unanchored));
+                break;
             }
-            gap = Some((lanes[from].id(), lanes[to].id(), false));
+            gap = Some((lanes[from].id(), lanes[to].id(), Gap::Anchored));
             break;
         }
-        let Some((from, to, whole)) = gap else {
+        let Some((from, to, kind)) = gap else {
             return Ok(true);
         };
         let start = world.lane(from).start_vertex().map(|v| v.id());
@@ -1928,19 +1959,56 @@ fn reroute(
             None => cuts[k].ends.map(|e| points[e[side]].vertex.expect("grouped")),
             Some(j) => ext[j].1[side],
         };
-        let path = if whole {
-            let ring: Vec<usize> = mine
-                .iter()
-                .copied()
-                .filter(|&k| match k.checked_sub(n) {
-                    None => cuts[k].ends.is_none(),
-                    Some(j) => ext[j].1 == [None, None],
-                })
-                .collect();
-            match ring[..] {
+        let rings = || {
+            mine.iter().copied().filter(|&k| match k.checked_sub(n) {
+                None => cuts[k].ends.is_none(),
+                Some(j) => ext[j].1 == [None, None],
+            })
+        };
+        let path = if kind == Gap::Strip {
+            match rings().collect::<Vec<usize>>()[..] {
                 [k] => vec![(k, true)],
                 _ => return Err(BlendError::Unclosed(c)),
             }
+        } else if kind == Gap::Unanchored {
+            // Of the rings only those inside the face as it is: a ring beyond its rim (on the continuation of its
+            // surface) is no rest of it.
+            let face = world.face(c);
+            let inside: Vec<usize> = rings()
+                .filter(|&k| {
+                    let (pcurve, t) = match k.checked_sub(n) {
+                        None => (&cuts[k].on_other, (cuts[k].t0 + cuts[k].t1) / 2.0),
+                        Some(j) => {
+                            let e = world.edge(ext[j].0.edge);
+                            (&ext[j].0.pcurve, (e.t0() + e.t1()) / 2.0)
+                        }
+                    };
+                    face.classify(pcurve.eval(t)) == Containment::Inside
+                })
+                .collect();
+            let k = match inside[..] {
+                [] => return Ok(false),
+                [k] => k,
+                _ => return Err(BlendError::Unclosed(c)),
+            };
+            // The face keeps the side of the ring away from its old rim, which lies in the wedge: run the ring so that
+            // the start of the gap lies outside the region it bounds.
+            let (edge, pcurve) = match k.checked_sub(n) {
+                None => (
+                    cuts[k].edge.expect("every cut is an edge before C5"),
+                    cuts[k].on_other.clone(),
+                ),
+                Some(j) => (ext[j].0.edge, ext[j].0.pcurve.clone()),
+            };
+            let ring = LoopSpec {
+                lanes: vec![LaneSpec {
+                    edge,
+                    direction: Direction::Along,
+                    pcurve,
+                }],
+            };
+            let rim = world.lane(from).start_uv();
+            vec![(k, face.classify_against(&[ring], rim) != Containment::Inside)]
         } else {
             let (Some(start), Some(end)) = (start, end) else {
                 return Err(BlendError::Unclosed(c));
