@@ -1,0 +1,141 @@
+{
+  "test": "fillet/spindle/round-of-an-edge-of-a-spindle-intersected-with-a-partly-revolved-arc-after-a-round-of-another-r2",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "d83b53b231abae3e",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 14,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 552985.9200156464,
+      "area": 46857.93302119498,
+      "centroid": [
+        -23.658743693341762,
+        -22.823082164901315,
+        45.22417402336175
+      ],
+      "min": [
+        -85.91593859257316,
+        -183.82380817175402,
+        -26.352905829602445
+      ],
+      "max": [
+        0.5825837546775421,
+        88.90011420765624,
+        118.11523732966579
+      ],
+      "faceNames": [
+        "Fillet 7 · Blend(Edge(Revolve 3 · Side(Sketch 2 / Arc 1), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)))",
+        "Fillet 8 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 1 / Circle 2)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 2 · Side(Sketch 1 / Circle 2)",
+        "Revolve 3 · Side(Sketch 2 / Arc 1)",
+        "Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 93,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 110,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 2,
+        "CurveEvaluations": 26470,
+        "FaceIntersections": 1,
+        "Fits": 4,
+        "LeafCopies": 3,
+        "Projections": 14,
+        "QuadratureIntervals": 724,
+        "SurfaceEvaluations": 47442,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 3",
+      "counters": {
+        "CandidatePairs": 15,
+        "Classifications": 37,
+        "CurveEvaluations": 39876,
+        "CurveSurfaceIntersections": 13,
+        "FaceIntersections": 6,
+        "Fits": 4,
+        "LeafCopies": 7,
+        "MarchingSteps": 256,
+        "NewtonSolves": 940,
+        "NewtonSteps": 935,
+        "Projections": 1266,
+        "QuadratureIntervals": 4037,
+        "RootSteps": 714,
+        "SubdivisionPairs": 66,
+        "SurfaceEvaluations": 78643,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Fillet 7",
+      "counters": {
+        "Classifications": 20,
+        "CurveEvaluations": 64909,
+        "CurveSurfaceIntersections": 14,
+        "Fits": 8,
+        "LeafCopies": 11,
+        "MarchingSteps": 572,
+        "NewtonSolves": 7430,
+        "NewtonSteps": 9150,
+        "NotConverged": 92,
+        "Projections": 4678,
+        "QuadratureIntervals": 1912,
+        "RootSteps": 997,
+        "SubdivisionPairs": 38,
+        "SurfaceEvaluations": 127920,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 8",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 36510,
+        "CurveSurfaceIntersections": 22,
+        "Fits": 4,
+        "LeafCopies": 19,
+        "MarchingSteps": 128,
+        "NewtonSolves": 939,
+        "NewtonSteps": 812,
+        "Projections": 4379,
+        "QuadratureIntervals": 2165,
+        "RootSteps": 2397,
+        "SubdivisionPairs": 98,
+        "SurfaceEvaluations": 80399,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

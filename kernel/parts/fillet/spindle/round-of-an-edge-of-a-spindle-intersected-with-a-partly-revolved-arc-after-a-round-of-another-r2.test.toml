@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-30-002922: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), intersected with a region revolved by 2.862 about a line on Right; one edge rounded with r = 10 (Fillet 7), then another with r = 2 (Fillet 8). Fillet 8 failed with Unsupported.Overflow at every radius: on a periodic support the strip of one piece was taken from the blended edge to its contact point the long way around, so that it crossed edge 40 in the middle of the chain, a cliff edge of opposite convexity, instead of edge 41 at the end of the chain, a notch. The contact point unrolled to the sheet of the point of the edge before the strip crossing (c912532), the round builds."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.
