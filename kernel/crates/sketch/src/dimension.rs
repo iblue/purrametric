@@ -7,7 +7,7 @@
 //! arc in its direction), through the same functions.
 
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec2};
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, classify};
 
 use crate::PARALLEL_SINE;
 use crate::constraint::{Constraint, ValueConstraint};
@@ -160,9 +160,16 @@ impl Sketch {
             _ => None,
         };
         if let (Some(la), Some(lb)) = (line(a), line(b)) {
-            let (da, db) = (self.direction(la), self.direction(lb));
-            let sine = da.cross(db) / (da.length() * db.length());
-            return if sine.abs() < PARALLEL_SINE {
+            // Lines within the sine a user takes for parallel are offered their distance, not their angle. A line
+            // whose ends lie on each other has no direction and is offered the angles, as one at an angle.
+            let parallel = match (self.direction(la).normalized(), self.direction(lb).normalized()) {
+                (Some(da), Some(db)) => match classify(da.cross(db), PARALLEL_SINE) {
+                    Comparison::Within => true,
+                    Comparison::Less | Comparison::Greater => false,
+                },
+                _ => false,
+            };
+            return if parallel {
                 vec![V::LineLineDistance {
                     line_a: la,
                     line_b: lb,
@@ -193,15 +200,21 @@ impl Sketch {
     /// The aligned, horizontal and vertical distance between two points, those of no extent left out.
     fn distances(&self, a: SketchPointId, b: SketchPointId) -> Vec<ValueConstraint<SketchPointId, EntityId>> {
         use ValueConstraint as V;
-        let d = self.at(b) - self.at(a);
+        let (p, q) = (self.at(a), self.at(b));
+        let d = q - p;
+        // An extent within the linear resolution is none.
+        let extends = |extent: f64| match classify(extent, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Greater => true,
+            Comparison::Within => false,
+        };
         let mut candidates = Vec::new();
-        if d.length() > LINEAR_RESOLUTION {
+        if !p.coincides(q, LINEAR_RESOLUTION) {
             candidates.push(V::PointPointDistance { a, b, value: 0.0 });
         }
-        if d.x.abs() > LINEAR_RESOLUTION {
+        if extends(d.x) {
             candidates.push(V::HorizontalDistance { a, b, value: 0.0 });
         }
-        if d.y.abs() > LINEAR_RESOLUTION {
+        if extends(d.y) {
             candidates.push(V::VerticalDistance { a, b, value: 0.0 });
         }
         candidates
@@ -326,15 +339,20 @@ impl Sketch {
         s + d * ((p - s).dot(d) / d.dot(d))
     }
 
-    /// The intersection of the straight lines through two lines; the start of the first for parallel ones.
+    /// The intersection of the straight lines through two lines; the start of the first for parallel ones, i.e.
+    /// parallel within the linear resolution over the extent of their ends, where the measurement does not place the
+    /// intersection.
     fn vertex(&self, a: EntityId, b: EntityId) -> Vec2 {
         let (pa, da) = (self.at(self.line_ends(a).0), self.direction(a));
         let (pb, db) = (self.at(self.line_ends(b).0), self.direction(b));
-        let denominator = da.cross(db);
-        if denominator == 0.0 {
+        let (Some(ua), Some(ub)) = (da.normalized(), db.normalized()) else {
+            return pa;
+        };
+        let extent = Box2::from_points([pa, pa + da, pb, pb + db]).diagonal();
+        if ua.is_parallel_within(ub, extent, LINEAR_RESOLUTION) {
             return pa;
         }
-        pa + da * ((pb - pa).cross(db) / denominator)
+        pa + da * ((pb - pa).cross(db) / da.cross(db))
     }
 
     /// The centre and the radius of a circle or an arc.

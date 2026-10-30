@@ -14,8 +14,12 @@
 //! [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and a drag that repeats many solves does
 //! not accumulate their errors.
 
+use std::cmp::Ordering;
+
 use pm_naming::Name;
-use pm_numerics::{GaussNewton, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector};
+use pm_numerics::{
+    GaussNewton, LINEAR_RESOLUTION, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector, compare_exact,
+};
 use pm_trace::{Module, Span, Trace};
 
 use crate::DRAG_WEIGHT;
@@ -121,7 +125,14 @@ pub(crate) fn solve(
             |x| {
                 let (r, j) = system.evaluate(x);
                 let norm = r.max_abs();
-                if best.as_ref().is_none_or(|(b, _, _)| norm < *b) {
+                if best.as_ref().is_none_or(|(b, _, _)| {
+                    compare_exact(
+                        norm,
+                        *b,
+                        "the largest residuals of the evaluations, of which the solver keeps the smallest: a tie keeps \
+                         the first, as the solver does",
+                    ) == Ordering::Less
+                }) {
                     best = Some((norm, r.clone(), j.clone()));
                 }
                 (r, j)
@@ -164,7 +175,12 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
     }
     for (id, c) in system.radius_columns() {
         if let EntityGeometry::Circle(circle) = &out.entity(id).geometry
-            && circle.radius != x[c]
+            && compare_exact(
+                circle.radius,
+                x[c],
+                "the stored radius against the solved one: only a changed number is written, an unchanged one keeps \
+                 the leaf shared",
+            ) != Ordering::Equal
         {
             out.set_radius(id, x[c]);
         }
@@ -252,15 +268,15 @@ impl Sketch {
             EntityGeometry::Arc(a) => {
                 let center = at(a.center);
                 let radius = in_plane(target).dist(center);
+                // A point within the linear resolution of the centre has no direction to the radius: it stays.
                 let onto = |p: SketchPointId| {
                     let d = at(p) - center;
-                    let length = d.length();
                     pull(
                         p,
-                        if length == 0.0 {
+                        if at(p).coincides(center, LINEAR_RESOLUTION) {
                             at(p)
                         } else {
-                            center + d * (radius / length)
+                            center + d * (radius / d.length())
                         },
                     )
                 };

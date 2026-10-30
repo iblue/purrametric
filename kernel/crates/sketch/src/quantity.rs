@@ -10,9 +10,10 @@
 //! Every derivative is written out by hand; there are no difference quotients and no dual numbers. The tests check
 //! the assembled rows against central difference quotients.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector, sqrt};
+use pm_numerics::{Matrix, Vec2, Vector, compare_exact, sqrt};
 
 use pm_geometry::representative_from;
 
@@ -317,8 +318,17 @@ pub(crate) fn arc_turn(start: Vec2, mid: Vec2, end: Vec2) -> f64 {
 }
 
 /// Whether an arc from `start` through `mid` to `end` runs counterclockwise: its [`arc_turn`] is positive.
+///
+/// The sense as a branch of the equations and of a measured dimension, taken from the positions as they stand, not a
+/// decision about the arc as a curve: an arc whose points lie on a line within the linear resolution has no curve
+/// (`placed_curve`), and for it both senses lie equally near; the convention is clockwise.
 pub(crate) fn arc_counterclockwise(start: Vec2, mid: Vec2, end: Vec2) -> bool {
-    arc_turn(start, mid, end) > 0.0
+    compare_exact(
+        arc_turn(start, mid, end),
+        0.0,
+        "the sense of an arc as a branch, from its positions as they stand: on a straight arc both senses lie \
+         equally near, and clockwise is the convention",
+    ) == Ordering::Greater
 }
 
 #[cfg(test)]

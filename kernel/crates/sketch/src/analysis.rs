@@ -20,7 +20,9 @@
 //! the sketches of real parts, whose blocks are profiles.
 
 use pm_naming::Name;
-use pm_numerics::{Matrix, SKETCH_RESOLUTION, Vector, max_abs};
+use std::cmp::Ordering;
+
+use pm_numerics::{Comparison, Matrix, SKETCH_RESOLUTION, Vector, classify, compare_exact, max_abs};
 
 use crate::ANALYSIS_RATIO;
 use crate::entity::EntityGeometry;
@@ -117,8 +119,11 @@ fn free_unknowns(jacobian: &Matrix, n: usize) -> Freedom {
             let direction = basis.row(j);
             let scale = max_abs(direction);
             for (&column, motion) in block.columns.iter().zip(direction) {
-                if motion.abs() > ANALYSIS_RATIO * scale {
-                    moves[column] = true;
+                // A component within the analysis ratio of the largest one counts as zero: the unknown does not move
+                // along this direction.
+                match classify(*motion, ANALYSIS_RATIO * scale) {
+                    Comparison::Less | Comparison::Greater => moves[column] = true,
+                    Comparison::Within => {}
                 }
             }
         }
@@ -135,7 +140,11 @@ fn free_unknowns(jacobian: &Matrix, n: usize) -> Freedom {
 pub(crate) fn conflicts(sketch: &Sketch, system: &System, residuals: &Vector, jacobian: &Matrix) -> Vec<Name> {
     let mut names: Vec<Name> = dependent_rows(jacobian)
         .into_iter()
-        .filter(|&row| residuals[row].abs() > SKETCH_RESOLUTION)
+        // A residual within the sketch resolution is met: a solved sketch satisfies its constraints that closely.
+        .filter(|&row| match classify(residuals[row], SKETCH_RESOLUTION) {
+            Comparison::Less | Comparison::Greater => true,
+            Comparison::Within => false,
+        })
         .filter_map(|row| system.owner(row))
         .map(|c| sketch.constraint(c).name.clone())
         .collect();
@@ -172,7 +181,13 @@ pub(crate) fn worst(sketch: &Sketch, system: &System, residuals: &Vector) -> Opt
             continue;
         }
         let r = residuals[row].abs();
-        if best.is_none_or(|(b, _)| r > b) {
+        if best.is_none_or(|(b, _)| {
+            compare_exact(
+                r,
+                b,
+                "the largest of the residuals of one evaluation, which names a constraint: a tie keeps the first",
+            ) == Ordering::Greater
+        }) {
             best = Some((r, row));
         }
     }

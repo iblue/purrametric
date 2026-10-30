@@ -20,8 +20,10 @@
 //! regeneration: an edge that is added to a face adds an entity, and the end points of two edges that meet at a
 //! vertex are one point.
 
+use std::cmp::Ordering;
+
 use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameBody, Reference, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, compare_exact};
 
 use crate::analysis::analyze;
 use crate::entity::EntityGeometry;
@@ -60,7 +62,14 @@ impl DerivationKind {
     /// None if `distance` is zero or not finite: an offset by zero is the projection, and an infinite distance has no
     /// curve.
     pub fn offset(distance: f64) -> Option<DerivationKind> {
-        (distance.is_finite() && distance != 0.0).then_some(DerivationKind::Offset { distance })
+        (distance.is_finite()
+            && compare_exact(
+                distance,
+                0.0,
+                "a distance as the user gives it, checked against the rule of the parameter: an offset by 0 is the \
+                 projection",
+            ) != Ordering::Equal)
+            .then_some(DerivationKind::Offset { distance })
     }
 
     /// The token of the kind, which names a derivation (Sketch 2 / Convert 1).

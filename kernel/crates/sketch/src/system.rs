@@ -22,10 +22,11 @@
 //! there (before the edits, or before the derivations moved with the model), otherwise from the stored state. A
 //! derivation that jumps past a point of the user therefore keeps the side the point was on.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector};
+use pm_numerics::{Matrix, Vec2, Vector, compare_exact, larger_exact};
 
 use pm_geometry::unroll;
 
@@ -409,8 +410,19 @@ impl Equation {
 }
 
 /// −1 for a negative value, otherwise 1: the side or sense a dimension keeps.
+///
+/// The value is one of the state the system is built from, and the sign chooses the branch of an equation, not a
+/// side of a measurement: the solve starts there, and at 0 both branches lie equally near it.
 fn sign_of(value: f64) -> f64 {
-    if value < 0.0 { -1.0 } else { 1.0 }
+    match compare_exact(
+        value,
+        0.0,
+        "a value of the state the system is built from, choosing a branch: at 0 both lie equally near, and 1 is the \
+         convention",
+    ) {
+        Ordering::Less => -1.0,
+        Ordering::Equal | Ordering::Greater => 1.0,
+    }
 }
 
 /// The system of equations of a sketch, built once per solve.
@@ -786,10 +798,24 @@ impl Builder<'_> {
                     None => {
                         let distance = (self.at(ra.center_column()) - self.at(rb.center_column())).length();
                         let (va, vb) = (ra.radius(self.signs).value, rb.radius(self.signs).value);
+                        // Internal if the centre of the smaller round lies inside the larger one in the state the
+                        // system is built from: a branch, chosen where the solve starts. At a tie both branches lie
+                        // equally near (the touch internally or externally is as far as the smaller radius).
+                        let larger = larger_exact(
+                            va,
+                            vb,
+                            "the larger of two radii of the state: at a tie either is the larger, with the same value",
+                        );
+                        let internal = compare_exact(
+                            distance,
+                            larger,
+                            "values of the state the system is built from, choosing a branch: at a tie both lie \
+                             equally near",
+                        ) == Ordering::Less;
                         Equation::RoundsTouch {
                             a: ra,
                             b: rb,
-                            internal: distance < va.max(vb),
+                            internal,
                             sign: sign_of(va - vb),
                         }
                     }

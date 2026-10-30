@@ -9,11 +9,12 @@
 //! Lengths are in mm, angles in rad. Only the constraints of a planar sketch exist; those along z come with spatial
 //! sketches.
 
+use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::f64::consts::{PI, TAU};
 
 use pm_naming::Name;
-use pm_numerics::Vec2;
+use pm_numerics::{Vec2, compare_exact};
 
 use crate::id::{EntityId, SketchPointId};
 
@@ -450,17 +451,33 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         let Constraint::Value(v) = self else {
             return;
         };
+        // Where a finite value lies against a bound of the range of its dimension.
+        let against = |value: f64, bound: f64| {
+            compare_exact(
+                value,
+                bound,
+                "a value as the user gives it, checked against the rule of its dimension: the bound is the rule",
+            )
+        };
         let (valid, value) = match *v {
             ValueConstraint::PointPointDistance { value, .. }
             | ValueConstraint::PointLineDistance { value, .. }
             | ValueConstraint::LineLineDistance { value, .. }
             | ValueConstraint::HorizontalDistance { value, .. }
-            | ValueConstraint::VerticalDistance { value, .. } => (value.is_finite() && value >= 0.0, value),
-            ValueConstraint::Radius { value, .. } | ValueConstraint::Diameter { value, .. } => {
-                (value.is_finite() && value > 0.0, value)
+            | ValueConstraint::VerticalDistance { value, .. } => {
+                (value.is_finite() && against(value, 0.0) != Ordering::Less, value)
             }
-            ValueConstraint::Angle { value, .. } => ((0.0..=PI).contains(&value), value),
-            ValueConstraint::ArcAngle { value, .. } => (value > 0.0 && value < TAU, value),
+            ValueConstraint::Radius { value, .. } | ValueConstraint::Diameter { value, .. } => {
+                (value.is_finite() && against(value, 0.0) == Ordering::Greater, value)
+            }
+            ValueConstraint::Angle { value, .. } => (
+                value.is_finite() && against(value, 0.0) != Ordering::Less && against(value, PI) != Ordering::Greater,
+                value,
+            ),
+            ValueConstraint::ArcAngle { value, .. } => (
+                value.is_finite() && against(value, 0.0) == Ordering::Greater && against(value, TAU) == Ordering::Less,
+                value,
+            ),
         };
         assert!(valid, "the value {value} of the dimension is out of its range");
     }
