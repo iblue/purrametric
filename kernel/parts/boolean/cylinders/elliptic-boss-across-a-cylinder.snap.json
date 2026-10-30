@@ -67,18 +67,18 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 9,
-        "CurveEvaluations": 12227,
+        "CurveEvaluations": 12143,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 1,
         "LeafCopies": 3,
         "MarchingSteps": 380,
         "NewtonSolves": 886,
         "NewtonSteps": 1262,
-        "Projections": 730,
+        "Projections": 718,
         "QuadratureIntervals": 252,
         "RootSteps": 293,
         "SubdivisionPairs": 47,
-        "SurfaceEvaluations": 10695,
+        "SurfaceEvaluations": 10647,
         "SurfaceIntersections": 1
       }
     }

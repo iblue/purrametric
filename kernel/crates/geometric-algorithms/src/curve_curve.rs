@@ -129,14 +129,14 @@ pub(crate) fn closest_approach(
     let mut candidates: Vec<(f64, f64)> = Vec::new();
     scan(
         &spans_a,
-        (&onto_b, &near_b),
+        (&onto_b, &near_b, None),
         (within, Scan::Covered),
         |t, s| candidates.push((t, s)),
         |_, _| {},
     )?;
     scan(
         &spans_b,
-        (&onto_a, &near_a),
+        (&onto_a, &near_a, None),
         (within, Scan::Covered),
         |s, t| candidates.push((t, s)),
         |_, _| {},
@@ -692,7 +692,20 @@ impl Pair<'_> {
     }
 
     /// [`Pair::general`] with each curve prepared and where each lies near the other (`near`, a then b): the scans
-    /// visit only the spans of one curve that meet the reach of the other, the way `way` chooses.
+    /// visit only the spans of one curve that meet the reach of the other, the way `way` chooses. The second scan, of
+    /// `b`, visits only what the first left in its windows: against `a` the spans of `a` that hold a window of the
+    /// scan of `a` ([`Reach::within`]); where the first is the scan of `b` against the line `a` in a common plane, only
+    /// the spans of `b` that hold one of its windows.
+    ///
+    /// Decision: the second scan restricted by the windows of the first. The windows of a scan hold every point of
+    /// its curve within the tolerance of the other curve, and the distance between two curves is symmetric: a point of
+    /// `b` within the tolerance of `a` has its partner on `a` in a window of the scan of `a`, so it lies within the
+    /// tolerance of the box of a span of `a` that holds that window; a point of `b` within the tolerance of the line
+    /// lies within the tolerance of the whole line, in a window of the scan of `b` against it. Where the first scan
+    /// proves the curves apart (no window at all, the common case of a contact curve beside an edge it does not
+    /// cross), the second has nothing to scan, where it took as many projections as the first. Rejected: the scans of
+    /// both curves against the reach of the other alone, as before; the windows of the first as the reach themselves,
+    /// whose boxes cost a box of the curve per window where those of the spans are kept.
     fn general_near(
         &self,
         (onto_a, spans_a): (&Onto<'_>, &SpanBoxes<'_>),
@@ -702,26 +715,38 @@ impl Pair<'_> {
     ) -> Result<CurveIntersection, IntersectionError> {
         let mut candidates: Vec<(f64, f64)> = Vec::new();
         let mut runs: Vec<(f64, f64)> = Vec::new();
-        match (self.a, self.plane) {
-            (Curve::Line(line), Some(normal)) => line_scan(
+        let in_plane = match (self.a, self.plane) {
+            (Curve::Line(line), Some(normal)) => Some((line, normal)),
+            _ => None,
+        };
+        let first = match in_plane {
+            Some((line, normal)) => line_scan(
                 (line, (self.t0, self.t1), near_a),
                 normal,
                 spans_b,
                 (self.tol, way),
                 |t, s| candidates.push((t, s)),
             )?,
-            _ => scan(
+            None => scan(
                 spans_a,
-                (onto_b, near_b),
+                (onto_b, near_b, None),
                 (self.tol, way),
                 |t, s| candidates.push((t, s)),
                 |lo, hi| runs.push((lo, hi)),
             )?,
-        }
+        };
+        let within_a;
+        let (near, within) = match in_plane {
+            Some(_) => (near_a, Some(&first[..])),
+            None => {
+                within_a = Reach::within(spans_a, &first);
+                (&within_a, None)
+            }
+        };
         let mut mapped: Vec<(f64, f64)> = Vec::new();
         scan(
             spans_b,
-            (onto_a, near_a),
+            (onto_a, near, within),
             (self.tol, way),
             |s, t| candidates.push((t, s)),
             |lo, hi| mapped.push((lo, hi)),
@@ -834,15 +859,17 @@ enum Scan {
 }
 
 /// Scans the curve of `a` over its range against `b`, prepared for the projection onto it, for the candidates (t, s)
-/// and the runs (lo, hi) of the general way: the separations at both ends of the range of `a` are candidates; within
-/// every group of spans of `a` near `b` the windows where `a` may come within the tolerance of `b` ([`windows`] with
-/// the distance D(t) of a(t) from `b`) are scanned at their ends and at the start values of the sampled scan in them
-/// ([`scan_values`]). `way` is [`Scan::Covered`] but in the tests.
+/// and the runs (lo, hi) of the general way: the separations at those ends of the range of `a` that lie in a group of
+/// spans near `b` are candidates; within every group the windows where `a` may come within the tolerance of `b`
+/// ([`windows`] with the distance D(t) of a(t) from `b`) are scanned at their ends and at the start values of the
+/// sampled scan in them ([`scan_values`]). Returns the windows, ascending. `way` is [`Scan::Covered`] but in the tests.
 ///
-/// Only the spans of `a` whose box, widened by the tolerance, meets `near`, where `b` lies near `a` ([`Reach`]), are
-/// scanned, each group of such spans in a row for itself: a point of `a` within the tolerance of `b` lies in such a
-/// span, and so does every run, because between two groups `a` lies farther from `b` than the tolerance. A long curve
-/// that comes near the other only in a few spans so costs the start values of those.
+/// Only the spans of `a` whose box, widened by the tolerance, meets `near`, where `b` lies near `a` ([`Reach`]), and
+/// that meet one of the intervals `within` where given, are scanned, each group of such spans in a row for itself
+/// ([`near_groups`]): a point of `a` within the tolerance of `b` lies in such a span, and so does every run, because
+/// between two groups `a` lies farther from `b` than the tolerance. A long curve that comes near the other only in a
+/// few spans so costs the start values of those, and an end of the range outside every group, farther than the
+/// tolerance from `b`, would only be a candidate that the general way drops.
 ///
 /// Why the windows lose no point and no run of the sampled scan (all start values of the group): D is 1-Lipschitz in
 /// a(t), so over a span the bound of the speed of `a` is a Lipschitz constant of D − tol, and a part of a span left
@@ -865,16 +892,19 @@ enum Scan {
 /// the sampled scan took [`DISTANCE_SAMPLES`].
 fn scan(
     a: &SpanBoxes<'_>,
-    (b, near): (&Onto<'_>, &Reach),
+    (b, near, within): (&Onto<'_>, &Reach, Option<&[(f64, f64)]>),
     (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
     mut run: impl FnMut(f64, f64),
-) -> Result<(), IntersectionError> {
+) -> Result<Vec<(f64, f64)>, IntersectionError> {
     let (curve, (t0, t1)) = (a.curve(), a.range());
     let separation = |t: f64| separation(curve, b, t);
-    candidate(t0, separation(t0).s);
-    candidate(t1, separation(t1).s);
-    for group in near_groups(a, near, tol) {
+    let groups = near_groups(a, near, tol, within);
+    for t in group_ends(&groups, t0, t1) {
+        candidate(t, separation(t).s);
+    }
+    let mut scanned = Vec::new();
+    for group in groups {
         let mut known = Known::default();
         let windows = match way {
             Scan::Covered => windows(curve, &group, |t| {
@@ -888,7 +918,7 @@ fn scan(
         let known = known.sorted();
         let samples = known.snapped(distance_samples(&group));
         let evaluate = |t: f64| known.get(t).unwrap_or_else(|| separation(t));
-        for w in windows {
+        for &w in &windows {
             scan_values(
                 curve,
                 (&evaluate, &separation),
@@ -897,8 +927,23 @@ fn scan(
                 (&mut candidate, &mut run),
             )?;
         }
+        scanned.extend(windows);
     }
-    Ok(())
+    Ok(scanned)
+}
+
+/// The ends of the range [t0, t1] of a curve that lie in one of `groups` ([`near_groups`]): the first bound of the
+/// first group and the last of the last where they are the ends of the range.
+///
+/// # Cost
+/// O(1), no allocation.
+fn group_ends(groups: &[Vec<f64>], t0: f64, t1: f64) -> impl Iterator<Item = f64> {
+    let start = groups.first().is_some_and(|g| g[0] == t0);
+    let end = groups.last().is_some_and(|g| g[g.len() - 1] == t1);
+    [(start, t0), (end, t1)]
+        .into_iter()
+        .filter(|&(near, _)| near)
+        .map(|(_, t)| t)
 }
 
 /// The values of a function at the parameters where a cover evaluated it ([`windows`]), so that the scan of its
@@ -1154,6 +1199,34 @@ impl Reach {
         }
     }
 
+    /// Where the curve of `spans` lies near another, known from the windows of its scan against it (`windows`,
+    /// ascending, see [`scan`]), which hold every point of the curve within the tolerance of the other: a line as the
+    /// segment from the start of the first window to the end of the last, any other curve as the boxes of the spans
+    /// that meet a window. Nowhere where there is no window.
+    ///
+    /// # Cost
+    /// For a curve that is no line a test of every span against the windows, which ascend as the spans do, and one
+    /// allocation.
+    fn within(spans: &SpanBoxes<'_>, windows: &[(f64, f64)]) -> Reach {
+        let (Some(first), Some(last)) = (windows.first(), windows.last()) else {
+            return Reach::Boxes(Vec::new());
+        };
+        if let Curve::Line(line) = spans.curve() {
+            return Reach::Segment(line.eval(first.0), line.eval(last.1));
+        }
+        let mut boxes = Vec::new();
+        let mut next = 0;
+        for (w, b) in spans.bounds().windows(2).zip(spans.boxes()) {
+            while next < windows.len() && windows[next].1 < w[0] {
+                next += 1;
+            }
+            if next < windows.len() && windows[next].0 <= w[1] {
+                boxes.push(*b);
+            }
+        }
+        Reach::Boxes(boxes)
+    }
+
     /// True if `b` meets it.
     ///
     /// # Cost
@@ -1166,16 +1239,24 @@ impl Reach {
     }
 }
 
-/// The groups of the spans of `spans` in a row whose boxes, widened by `tol`, meet `near`, each as the bounds of its
-/// spans.
+/// The groups of the spans of `spans` in a row whose boxes, widened by `tol`, meet `near`, and that meet one of the
+/// intervals `within` (ascending) where given, each as the bounds of its spans.
 ///
 /// # Cost
-/// A test of the box of every span against `near`; an allocation per group.
-fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64) -> Vec<Vec<f64>> {
+/// A test of the box of every span against `near` and against the intervals, which ascend as the spans do; an
+/// allocation per group.
+fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64, within: Option<&[(f64, f64)]>) -> Vec<Vec<f64>> {
     let mut groups = Vec::new();
     let mut group: Vec<f64> = Vec::new();
+    let mut next = 0;
     for (w, b) in spans.bounds().windows(2).zip(spans.boxes()) {
-        if near.meets(&b.expanded(tol)) {
+        let inside = within.is_none_or(|within| {
+            while next < within.len() && within[next].1 < w[0] {
+                next += 1;
+            }
+            next < within.len() && within[next].0 <= w[1]
+        });
+        if inside && near.meets(&b.expanded(tol)) {
             if group.is_empty() {
                 group.push(w[0]);
             }
@@ -1217,7 +1298,7 @@ fn line_scan(
     b: &SpanBoxes<'_>,
     (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
-) -> Result<(), IntersectionError> {
+) -> Result<Vec<(f64, f64)>, IntersectionError> {
     let (curve, (s0, s1)) = (b.curve(), b.range());
     let (origin, direction) = (line.origin(), line.direction());
     let across = normal.cross(direction);
@@ -1227,10 +1308,12 @@ fn line_scan(
         let d = curve.derivatives(s, 2);
         [across.dot(d.at(0) - origin), across.dot(d.at(1)), across.dot(d.at(2))]
     };
-    for s in [s0, s1] {
+    let groups = near_groups(b, near, tol, None);
+    for s in group_ends(&groups, s0, s1) {
         candidate(foot(s), s);
     }
-    for group in near_groups(b, near, tol) {
+    let mut scanned = Vec::new();
+    for group in groups {
         let mut known = Known::default();
         let windows = match way {
             Scan::Covered => windows(curve, &group, |s| {
@@ -1244,12 +1327,13 @@ fn line_scan(
         let known = known.sorted();
         let samples = known.snapped(distance_samples(&group));
         let evaluate = |s: f64| known.get(s).unwrap_or_else(|| signed(s));
-        for w in windows {
+        for &w in &windows {
             let values: Vec<f64> = window_values(w, &samples).into_iter().map(|(s, _)| s).collect();
             line_values(curve, &values, (&evaluate, &signed, &foot), tol, &mut candidate)?;
         }
+        scanned.extend(windows);
     }
-    Ok(())
+    Ok(scanned)
 }
 
 /// The candidates of [`line_scan`] among `values`, ascending parameters of the curve `b`, with `signed` g, g′ and g″
@@ -1792,7 +1876,7 @@ mod tests {
     fn visited(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64)) -> [Vec<(f64, f64)>; 2] {
         let (spans_a, spans_b) = (SpanBoxes::new(a, ta.0, ta.1), SpanBoxes::new(b, sb.0, sb.1));
         let spans = |near: &Reach| -> Vec<(f64, f64)> {
-            near_groups(&spans_a, near, TOL)
+            near_groups(&spans_a, near, TOL, None)
                 .iter()
                 .flat_map(|g| g.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
                 .collect()
@@ -1976,10 +2060,10 @@ mod tests {
             candidates: Vec::new(),
             runs: Vec::new(),
         };
-        let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+        let (_, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
             scan(
                 &spans_a,
-                (&onto_b, &near),
+                (&onto_b, &near, None),
                 (TOL, way),
                 |t, s| found.candidates.push((t, s)),
                 |lo, hi| found.runs.push((lo, hi)),
@@ -2022,6 +2106,103 @@ mod tests {
             "{by_windows} projections against {by_samples}"
         );
         [by_windows, by_samples]
+    }
+
+    /// The second scan of the general way, of `b` against `a`, restricted by the windows of the first (the spans of
+    /// `a` holding a window of the scan of `a`, or in a common plane with the line `a` the spans of `b` holding a
+    /// window of the scan of `b` against the line), against the general case, the scan against the reach of `a`
+    /// alone: the same candidates within the tolerance and the same runs, with no more projections. Returns the
+    /// projections of the restricted scan and of the general one.
+    fn second_scans_alike(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64), plane: Option<Vec3>) -> [u64; 2] {
+        let (onto_a, onto_b) = (Onto::new(a, ta.0, ta.1), Onto::new(b, sb.0, sb.1));
+        let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
+        let (near_a, near_b) = (
+            Reach::near(&spans_a, &spans_b, TOL),
+            Reach::near(&spans_b, &spans_a, TOL),
+        );
+        let first = match (a, plane) {
+            (Curve::Line(line), Some(normal)) => {
+                line_scan((line, ta, &near_a), normal, &spans_b, (TOL, Scan::Covered), |_, _| ())
+            }
+            _ => scan(
+                &spans_a,
+                (&onto_b, &near_b, None),
+                (TOL, Scan::Covered),
+                |_, _| (),
+                |_, _| (),
+            ),
+        }
+        .expect("converges");
+        let within_a = Reach::within(&spans_a, &first);
+        let restricted = match plane {
+            Some(_) => (&near_a, Some(&first[..])),
+            None => (&within_a, None),
+        };
+        let second = |(near, within): (&Reach, Option<&[(f64, f64)]>)| {
+            let mut found = Scanned {
+                candidates: Vec::new(),
+                runs: Vec::new(),
+            };
+            let (_, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                scan(
+                    &spans_b,
+                    (&onto_a, near, within),
+                    (TOL, Scan::Covered),
+                    |s, t| found.candidates.push((s, t)),
+                    |lo, hi| found.runs.push((lo, hi)),
+                )
+                .expect("converges")
+            });
+            found.candidates.retain(|&(s, t)| b.eval(s).dist(a.eval(t)) <= TOL);
+            found.candidates.sort_by(|x, y| x.0.total_cmp(&y.0));
+            (found, record.expect("recorded").counters.get(Counter::Projections))
+        };
+        let (narrow, by_windows) = second(restricted);
+        let (wide, by_reach) = second((&near_a, None));
+        assert_eq!(narrow.candidates, wide.candidates, "{narrow:?} against {wide:?}");
+        assert_eq!(narrow.runs, wide.runs, "{narrow:?} against {wide:?}");
+        assert!(by_windows <= by_reach, "{by_windows} projections against {by_reach}");
+        [by_windows, by_reach]
+    }
+
+    #[test]
+    fn the_second_scan_restricted_by_the_windows_of_the_first_finds_what_the_scan_against_the_reach_finds() {
+        // Crossings, touches and overlaps of lines, circles, ellipses and long NURBS, in space and in a common plane.
+        let full = (0.0, TAU);
+        let axis = line(Vec3::ZERO, Vec3::X);
+        let cases = [
+            (long_axis(), (0.0, 17.0), dipping(), (0.0, 17.0)),
+            (dipping(), (0.0, 17.0), long_axis(), (0.0, 17.0)),
+            (axis.clone(), (0.0, 17.0), dipping(), (0.0, 17.0)),
+            (axis.clone(), (2.0, 9.0), long_axis(), (5.0, 15.0)),
+            (circle(0.0, 0.0, 2.0), (-1.0, 5.0), ellipse(0.0, 0.0, 3.0, 1.0), full),
+            (ellipse(0.0, 0.0, 3.0, 1.0), full, circle(3.0, 0.0, 1.0), full),
+            (circle(0.0, 0.0, 2.0), (-1.0, 5.0), circle(0.0, 0.0, 2.0), (2.0, 5.0)),
+            (
+                diagonal(|_| 0.0),
+                (0.0, 17.0),
+                diagonal(|i| if i == 9 { -0.7 } else { 0.7 }),
+                (0.0, 17.0),
+            ),
+        ];
+        for (a, ta, b, sb) in &cases {
+            second_scans_alike(a, *ta, b, *sb, None);
+            if matches!(a, Curve::Line(_)) {
+                second_scans_alike(a, *ta, b, *sb, Some(Vec3::Z));
+            }
+        }
+    }
+
+    #[test]
+    fn a_curve_beside_another_that_it_never_comes_near_takes_no_second_scan() {
+        // The axis of the diagonal and a curve 1.5 beside it all along: the scan of the first proves them apart with
+        // no window, and the second, against the reach alone a projection per span at least, takes none.
+        let axis = diagonal(|_| 0.0);
+        let beside = diagonal(|_| 1.5);
+        let [by_windows, by_reach] = second_scans_alike(&axis, (0.0, 17.0), &beside, (0.0, 17.0), None);
+        assert_eq!(by_windows, 0);
+        assert!(by_reach >= 17, "{by_reach}");
+        assert!(general(&axis, &beside, (0.0, 17.0), (0.0, 17.0)).points.is_empty());
     }
 
     /// A cubic NURBS of 17 spans along the diagonal (1, 1, 1) with control points 2 apart, each moved across it by
