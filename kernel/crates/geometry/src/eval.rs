@@ -68,6 +68,22 @@ pub trait SurfaceEval {
         pu.is_some() && pv.is_some()
     }
 
+    /// `uv` with each periodic direction unrolled to the representative nearest to `near` ([`crate::unroll`]); a
+    /// direction that is not periodic stays as it is. A straight line between two points of the parameter plane is
+    /// the short way between them only after this: on a sphere, u = 5.547 and u = −0.735 lie 0.001 apart across the
+    /// seam, not 6.28.
+    ///
+    /// # Preconditions
+    /// `uv` and `near` are finite.
+    ///
+    /// # Cost
+    /// O(1).
+    fn unrolled(&self, uv: Vec2, near: Vec2) -> Vec2 {
+        let (pu, pv) = self.periods();
+        let along = |x: f64, near: f64, period: Option<f64>| period.map_or(x, |p| crate::unroll(x, near, p));
+        Vec2::new(along(uv.x, near.x, pu), along(uv.y, near.y, pv))
+    }
+
     /// The part of `within` in which the surface is defined and regular, with the reason at each side where it ends.
     /// For the whole range: `within` unbounded.
     fn domain(&self, within: Box2) -> Domain;

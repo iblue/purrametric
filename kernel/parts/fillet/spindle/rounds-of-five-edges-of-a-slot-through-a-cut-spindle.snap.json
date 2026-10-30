@@ -1,42 +1,50 @@
 {
   "test": "fillet/spindle/rounds-of-five-edges-of-a-slot-through-a-cut-spindle",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 9,
-    "name": "Fillet 28",
-    "error": "Operation.Blend.IntersectionFailed"
+    "type": "built"
   },
-  "hash": "03829bac3e89bfe9",
+  "hash": "4c5e90e812a25ded",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 5,
-      "edges": 9,
-      "vertices": 6,
+      "faces": 16,
+      "edges": 34,
+      "vertices": 20,
       "genus": 0,
-      "volume": 315026.5902219533,
-      "area": 40969.923299290764,
+      "volume": 312866.98469648947,
+      "area": 38789.789615081114,
       "centroid": [
-        -44.230957169509395,
-        -31.88461392969345,
-        -11.915262517346136
+        -44.31987584406516,
+        -31.806707743512106,
+        -11.861831563002346
       ],
       "min": [
-        -73.97078636446781,
-        -175.76330511609825,
-        -70.00920770285403
+        -72.9591051690529,
+        -173.15743432387325,
+        -68.74230919386999
       ],
       "max": [
-        -4.247786305300026,
-        69.20518275311943,
-        15.57795194257638
+        -7.166091903720492,
+        67.98281408562778,
+        15.545480058265982
       ],
       "faceNames": [
         "Extrude 3 · Side(Sketch 3 / Line 1)",
         "Extrude 5 · Side(Sketch 5 / Arc 1)",
         "Extrude 5 · Side(Sketch 5 / Line 2)",
+        "Fillet 28 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2)))",
+        "Fillet 28 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 28 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Revolve 2 · Side(Sketch 1 / Circle 2)))",
+        "Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 1 · Side(Sketch 1 / Circle 1))) ‹Fillet 28: Twin, Around(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 2 · Side(Sketch 1 / Circle 2), Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 2 · Side(Sketch 1 / Circle 2))))›",
+        "Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 1 · Side(Sketch 1 / Circle 1))) ‹Fillet 28: Twin, Around(Extrude 5 · Side(Sketch 5 / Line 2), Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))›",
+        "Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 2 · Side(Sketch 1 / Circle 2))) ‹Fillet 28: Twin, Around(Extrude 5 · Side(Sketch 5 / Arc 1), Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 1 · Side(Sketch 1 / Circle 1))))›",
+        "Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Arc 1), Revolve 2 · Side(Sketch 1 / Circle 2))) ‹Fillet 28: Twin, Around(Extrude 5 · Side(Sketch 5 / Line 2), Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Circle 2))))›",
+        "Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 28 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Circle 2)))",
+        "Fillet 28 · Corner(Vertex(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 28 · Corner(Vertex(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Circle 2)))",
         "Revolve 1 · Side(Sketch 1 / Circle 1)",
         "Revolve 2 · Side(Sketch 1 / Circle 2)"
       ]
@@ -142,14 +150,21 @@
     {
       "feature": "Fillet 28",
       "counters": {
-        "Classifications": 44,
-        "CurveEvaluations": 132504,
-        "Fits": 56,
-        "NewtonSolves": 20188,
-        "NewtonSteps": 15701,
-        "Projections": 4368,
-        "RootSteps": 3293,
-        "SurfaceEvaluations": 248441
+        "Classifications": 70,
+        "CurveEvaluations": 224465,
+        "CurveSurfaceIntersections": 175,
+        "Fits": 68,
+        "LeafCopies": 18,
+        "MarchingSteps": 1855,
+        "NewtonSolves": 29376,
+        "NewtonSteps": 27683,
+        "NotConverged": 255,
+        "Projections": 23978,
+        "QuadratureIntervals": 6116,
+        "RootSteps": 7957,
+        "SubdivisionPairs": 3829,
+        "SurfaceEvaluations": 457263,
+        "SurfaceIntersections": 27
       }
     }
   ]

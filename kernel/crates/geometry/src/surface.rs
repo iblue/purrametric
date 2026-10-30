@@ -424,6 +424,33 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_unrolled_across_the_seam_names_the_same_point_next_to_its_reference() {
+        use std::f64::consts::TAU;
+
+        // Equal up to the rounding of adding whole periods.
+        let close = |a: Vec2, b: Vec2| (a - b).length() < 1e-12;
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(Sphere::new(frame, 70.0));
+        // The contact point a period below the point of the edge beside it: unrolled across the seam in u, v stays.
+        let (uv, near) = (Vec2::new(-0.735, 0.3), Vec2::new(5.547, -0.2));
+        let unrolled = sphere.unrolled(uv, near);
+        assert!(close(unrolled, Vec2::new(-0.735 + TAU, 0.3)), "{unrolled:?}");
+        assert!(sphere.eval(unrolled.x, unrolled.y).dist(sphere.eval(uv.x, uv.y)) < 1e-12);
+        // Several periods away, and already next to the reference.
+        assert!(close(
+            sphere.unrolled(Vec2::new(-0.735 - 2.0 * TAU, 0.3), near),
+            unrolled
+        ));
+        assert_eq!(sphere.unrolled(unrolled, near), unrolled);
+        // Periodic in both directions on a ring torus; in none on a plane.
+        let torus = Surface::Torus(Torus::new(frame, 20.0, 2.0));
+        let shifted = Vec2::new(0.1 - TAU, 0.2 + 2.0 * TAU);
+        assert!(close(torus.unrolled(shifted, Vec2::ZERO), Vec2::new(0.1, 0.2)));
+        let plane = Surface::Plane(Plane::new(frame));
+        assert_eq!(plane.unrolled(shifted, Vec2::ZERO), shifted);
+    }
+
+    #[test]
     fn the_bits_name_the_variant_and_every_field() {
         let bits = |s: &Surface| {
             let mut hasher = Bytes::default();

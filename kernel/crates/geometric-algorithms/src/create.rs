@@ -466,14 +466,7 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
                 // point of the range of the knots, unrolled nearest to `near`.
-                Err(_) => {
-                    let (uv, _) = surface_distance::project(surface, p, n.knot_range());
-                    let (pu, pv) = surface.periods();
-                    let unrolled = |x: f64, near: f64, period: Option<f64>| {
-                        period.map_or(x, |period| pm_geometry::unroll(x, near, period))
-                    };
-                    Vec2::new(unrolled(uv.x, near.x, pu), unrolled(uv.y, near.y, pv))
-                }
+                Err(_) => surface.unrolled(surface_distance::project(surface, p, n.knot_range()).0, near),
             }
         }
         (_, _) => surface

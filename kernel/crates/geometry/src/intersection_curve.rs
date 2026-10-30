@@ -73,7 +73,7 @@ use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::fit::FIT_ACCURACY;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
-use crate::periodic::{periods_between, periods_up_to, representative_from, unroll};
+use crate::periodic::{periods_between, periods_up_to, representative_from};
 use crate::surface::Surface;
 
 /// The largest turn of the tangent per step of tracing, in rad. The predictor of second order then meets the branch
@@ -918,15 +918,12 @@ impl SurfacePair {
         })
     }
 
-    /// `point` with (u, v) on each periodic surface unrolled to lie nearest to `near`.
+    /// `point` with (u, v) on each periodic surface unrolled to lie nearest to `near` ([`SurfaceEval::unrolled`]).
     fn unrolled(&self, point: GuidePoint, near: &GuidePoint) -> GuidePoint {
         let mut out = point;
         for side in [Side::A, Side::B] {
-            let (pu, pv) = self.surface(side).periods();
-            let (uv, to) = (point.uv(side), near.uv(side));
-            let u = pu.map_or(uv.x, |p| unroll(uv.x, to.x, p));
-            let v = pv.map_or(uv.y, |p| unroll(uv.y, to.y, p));
-            out = out.with_uv(side, Vec2::new(u, v));
+            let uv = self.surface(side).unrolled(point.uv(side), near.uv(side));
+            out = out.with_uv(side, uv);
         }
         out
     }

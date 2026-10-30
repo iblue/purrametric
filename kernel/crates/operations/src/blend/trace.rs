@@ -2683,7 +2683,9 @@ impl<'w> Builder<'w> {
 
     /// The edge of the support `side` of a piece that its strip crosses at u: the first crossing of the boundary of
     /// the support by the straight line in its parameter plane from the blended edge to the contact curve, or none
-    /// if the line stays inside.
+    /// if the line stays inside. The contact point is unrolled to the point of the edge on a periodic support
+    /// ([`SurfaceEval::unrolled`]): its curve on the support is a fit whose parameters may lie a period away, and the
+    /// line to that representative ran once around a sphere and met an edge of the face far from the strip.
     ///
     /// # Preconditions
     /// The support `side` holds the blended edge: it is no support after a change, which the edge does not bound.
@@ -2700,7 +2702,7 @@ impl<'w> Builder<'w> {
             );
         };
         let from = lane.pcurve().eval(u);
-        let to = piece.contact(side).on_support.eval(u);
+        let to = face.surface().unrolled(piece.contact(side).on_support.eval(u), from);
         let line = PCurve::Line2(Line2::new(from, to - from));
         let curve = Curve::Surface(Arc::new(SurfaceCurve::new(face.surface().clone(), line.clone())));
         let tol = piece.contact(side).deviation.max(LINEAR_RESOLUTION);

@@ -1,8 +1,18 @@
-description = "Bug report 2026-10-30-010336: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), cut by a quadrilateral on Right extruded symmetric 193 and by a slot on Front (two lines and two arcs) extruded symmetric 406, both removed; five edges rounded with r = 2 (Fillet 28). Two contact curves meet at the ends of their pieces; the probe of their contact followed the curves on blend surfaces beyond the chunks of the fits of their surfaces, where a surface has no patches, and the fillet aborted with a bug (the empty box has no distance). A curve on a surface is defined where its surface is, and the probe asks for the domain within its reach. Today the fillet fails with Operation.Blend.IntersectionFailed: the contact curve of the blend of one edge against a face of the slot does not converge (phase B). Expected: the fillet builds, or fails for a reason of the geometry; not analysed yet."
+description = "Bug report 2026-10-30-010336: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), cut by a quadrilateral on Right extruded symmetric 193 and by a slot on Front (two lines and two arcs) extruded symmetric 406, both removed; five edges rounded with r = 2 (Fillet 28). Two contact curves meet at the ends of their pieces; the probe of their contact followed the curves on blend surfaces beyond the chunks of the fits of their surfaces, where a surface has no patches, and the fillet aborted with a bug (the empty box has no distance). A curve on a surface is defined where its surface is, and the probe asks for the domain within its reach. Then it failed with Operation.Blend.IntersectionFailed: the line in the parameter plane of a sphere from the blended edge at u = 5.547 to the contact curve at u = −0.735, the same place a period away, ran once around the sphere, and its crossings with the boundary of the face did not converge (phase B). The contact point is unrolled to the point of the edge first. The fillet builds."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+# Checked by the scaling of the round: built with r = 0.25, 0.5, 1, 1.5, 2 and 2.5 against the body before it, the loss
+# of volume over r² stays 539.8 to 540.1 (the integral of the spandrel along the edges, the corners adding in r³), and
+# the loss of area over r runs from 1081.3 to 1093.0, linear in r towards 1080.1 at r = 0: twice the volume term, as
+# along every edge for a small r: the spandrel of opening α loses r²·(cot(α/2) − (π − α)/2) of its cross section and
+# 2r·(cot(α/2) − (π − α)/2) of its boundary. A blend missing or doubled on any edge would break both.
 
-[fails]
-feature = "Fillet 28"
-error = "Operation.Blend.IntersectionFailed"
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 16
+edges = 34
+vertices = 20
+genus = 0
+volume = 312866.98469648947
+area = 38789.789615081114
+centroid = [-44.31987584406516, -31.806707743512106, -11.861831563002346]
