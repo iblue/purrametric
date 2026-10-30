@@ -2729,8 +2729,8 @@ impl<'s> Search<'s> {
         if compare_exact(
             mean.abs(),
             radius,
-            "the mean against the radius of the eigenvalues: below it Q is indefinite and the arccosine defined, at it an \
-             eigenvalue is zero and no branch crosses",
+            "the mean against the radius of the eigenvalues: below it Q is indefinite and the arccosine defined, at \
+             it an eigenvalue is zero and no branch crosses",
         ) != Ordering::Less
         {
             return Vec::new();
@@ -3003,7 +3003,7 @@ impl<'s> Search<'s> {
             // the crossing to another one through both their zones, where every node lies within one of them.
             if out.rebuilt.iter().any(|&x| {
                 let other = &branches[x];
-                project(&other.curve, seed.position, other.t0, other.t1).1 <= self.tol
+                classify(project(&other.curve, seed.position, other.t0, other.t1).1, self.tol) == Comparison::Within
             }) {
                 continue;
             }
@@ -3011,7 +3011,7 @@ impl<'s> Search<'s> {
             let (mut piece, singular) = self.branch_with(seed, preset)?;
             let (near, far): (Vec<_>, Vec<_>) = singular
                 .into_iter()
-                .partition(|&(e, q)| at_crossing[e] && q.dist(p.position) <= self.tol);
+                .partition(|&(e, q)| at_crossing[e] && q.coincides(p.position, self.tol));
             if (0..2).any(|e| at_crossing[e] && !near.iter().any(|&(x, _)| x == e)) {
                 return Err(IntersectionError::NotConverged(p.position));
             }
@@ -3066,18 +3066,34 @@ impl<'s> Search<'s> {
         let mut stretches = vec![(lo, t), (t, hi)];
         while let Some((a, b)) = stretches.pop() {
             let (from, to) = (a + at.radius, b - at.radius);
-            if from >= to {
+            if compare_exact(
+                from,
+                to,
+                "the ends of a stretch less the radius at both, empty where they meet: a bound of the search",
+            ) != Ordering::Less
+            {
                 continue;
             }
             let (s, distance) = project(&r.curve, at.point.position, from, to);
-            if distance > at.reach || s <= from || s >= to {
+            // The foot is a measured parameter: within the parameter resolution of an end of the stretch it lies at
+            // that end, where the projection stopped, and passes nothing inside.
+            if !within_bound(distance, at.reach)
+                || compare_parameters(s, from) != Comparison::Greater
+                || compare_parameters(s, to) != Comparison::Less
+            {
                 continue;
             }
             found.push(s);
             stretches.push((a, s));
             stretches.push((s, b));
         }
-        found.sort_by(f64::total_cmp);
+        found.sort_by(|x, y| {
+            compare_exact(
+                *x,
+                *y,
+                "parameters along the branch, sorted exactly; places closer than the radius are not found",
+            )
+        });
         found
     }
 
@@ -3122,15 +3138,45 @@ impl<'s> Search<'s> {
                 };
                 for n in chunk.nodes() {
                     let t = period.map_or(n.t, |q| pm_geometry::representative_from(n.t, r.t0, q));
-                    let inside = (t - from) * (to - from) > 0.0 && (to - t) * (to - from) >= 0.0;
-                    if inside && n.position.dist(p) > beyond && best.is_none_or(|(b, _)| (t - from).abs() < b) {
+                    let inside = compare_exact(
+                        (t - from) * (to - from),
+                        0.0,
+                        "parameters of the guide and ends of a piece on its curve",
+                    ) == Ordering::Greater
+                        && compare_exact(
+                            (to - t) * (to - from),
+                            0.0,
+                            "parameters of the guide and ends of a piece on its curve",
+                        ) != Ordering::Less;
+                    // Farther than `beyond` (the tolerance, or the radius of a crossing); within it the node lies at p.
+                    let away = classify(n.position.dist(p), beyond) == Comparison::Greater;
+                    let nearer = best.is_none_or(|(b, _)| {
+                        compare_exact(
+                            (t - from).abs(),
+                            b,
+                            "parameters of nodes from the end, the nearest of which is taken; on a tie the first",
+                        ) == Ordering::Less
+                    });
+                    if inside && away && nearer {
                         best = Some(((t - from).abs(), *n));
                     }
                 }
                 let last = chunk.nodes()[chunk.nodes().len() - 1].t;
                 let past = match direction {
-                    Direction::Ahead => last >= r.t0.max(r.t1),
-                    Direction::Behind => last <= r.t0.min(r.t1),
+                    Direction::Ahead => {
+                        compare_exact(
+                            last,
+                            larger_exact(r.t0, r.t1, "parameters of the guide and ends of a piece on its curve"),
+                            "parameters of the guide and ends of a piece on its curve",
+                        ) != Ordering::Less
+                    }
+                    Direction::Behind => {
+                        compare_exact(
+                            last,
+                            smaller_exact(r.t0, r.t1, "parameters of the guide and ends of a piece on its curve"),
+                            "parameters of the guide and ends of a piece on its curve",
+                        ) != Ordering::Greater
+                    }
                 };
                 if chunk.limit().is_some() || chunk.closes() || (period.is_none() && past) {
                     break;
@@ -3203,7 +3249,14 @@ impl<'s> Search<'s> {
         };
         let eigen = SymmetricEigen2::new(q11, q12, q22);
         let (x, y) = (eigen.smaller(), eigen.larger());
-        if x.abs() <= y.abs() { (x, y) } else { (y, x) }
+        match compare_exact(
+            x.abs(),
+            y.abs(),
+            "magnitudes of the eigenvalues, ordered; on a tie as they come",
+        ) {
+            Ordering::Less | Ordering::Equal => (x, y),
+            Ordering::Greater => (y, x),
+        }
     }
 }
 
@@ -3223,35 +3276,65 @@ fn excursions(points: [f64; GUIDE_PIECE_POINTS], bound: f64, below: bool) -> Vec
     // The signed distance beyond the bound, positive outside.
     let beyond = points.map(|c| if below { bound - c } else { c - bound });
     assert!(
-        beyond[GUIDE_PIECE_POINTS - 1] <= 0.0,
+        compare_exact(
+            beyond[GUIDE_PIECE_POINTS - 1],
+            0.0,
+            "the end of a piece against the bound, as the caller found it within, checked as the precondition",
+        ) != Ordering::Greater,
         "the end of a piece lies within the bound, got {beyond:?}"
     );
-    if beyond.iter().all(|&d| d <= 0.0) {
+    // The convex hull of the Bézier points bounds the piece: within the bound exactly, the piece is too. How far a
+    // piece beyond it reaches decides the caller, in space with the tolerance.
+    if beyond.iter().all(|&d| {
+        compare_exact(d, 0.0, "a Bézier point against the bound, whose hull bounds the piece") != Ordering::Greater
+    }) {
         return Vec::new();
     }
     let mut power = [0.0; GUIDE_PIECE_POINTS];
     bernstein_to_power(&beyond, &mut power);
     let polynomial = Polynomial::new(&power, 0.0, 1.0);
     let slope: Vec<f64> = (1..GUIDE_PIECE_POINTS).map(|j| power[j] * j as f64).collect();
-    let extremes = if slope.iter().any(|&c| c != 0.0) {
+    let extremes = if slope
+        .iter()
+        .any(|&c| compare_exact(c, 0.0, "coefficients, whose zero alone leaves no polynomial") != Ordering::Equal)
+    {
         Polynomial::new(&slope, 0.0, 1.0).real_roots()
     } else {
         Vec::new()
     };
     let mut breaks = vec![0.0];
-    breaks.extend(polynomial.real_roots().into_iter().filter(|&r| r > 0.0 && r < 1.0));
+    breaks.extend(polynomial.real_roots().into_iter().filter(|&r| {
+        compare_exact(r, 0.0, "roots in [0, 1], whose ends are breaks already") == Ordering::Greater
+            && compare_exact(r, 1.0, "roots in [0, 1], whose ends are breaks already") == Ordering::Less
+    }));
     breaks.push(1.0);
     breaks
         .windows(2)
-        .filter(|w| polynomial.eval((w[0] + w[1]) / 2.0) > 0.0)
+        .filter(|w| {
+            compare_exact(
+                polynomial.eval((w[0] + w[1]) / 2.0),
+                0.0,
+                "the sign between neighbouring roots, beyond or within; how deep decides the caller in space with the \
+                 tolerance",
+            ) == Ordering::Greater
+        })
         .map(|w| {
             let deepest = extremes
                 .iter()
                 .copied()
-                .filter(|&x| w[0] < x && x < w[1])
+                .filter(|&x| {
+                    compare_exact(w[0], x, "roots of a polynomial and its derivative, ordered") == Ordering::Less
+                        && compare_exact(x, w[1], "roots of a polynomial and its derivative, ordered") == Ordering::Less
+                })
                 .chain([w[0], (w[0] + w[1]) / 2.0])
                 .map(|x| (polynomial.eval(x), x))
-                .max_by(|x, y| x.0.total_cmp(&y.0))
+                .max_by(|x, y| {
+                    compare_exact(
+                        x.0,
+                        y.0,
+                        "depths beyond the bound, the deepest of which is taken; on a tie the last",
+                    )
+                })
                 .map_or(w[0], |(_, x)| x);
             (w[0], deepest)
         })
@@ -3272,7 +3355,7 @@ fn on_raw(r: &Raw, p: Vec3, tol: f64) -> bool {
 fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
     match queue
         .iter_mut()
-        .find(|m| m.point.position.dist(c.point.position) <= tol)
+        .find(|m| m.point.position.coincides(c.point.position, tol))
     {
         Some(m) => m.ends.extend(c.ends),
         None => queue.push(c),
@@ -3363,7 +3446,12 @@ fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
     let m = piece.center();
     let d = surface.derivatives(m.x, m.y, 1);
     let size = piece.max - piece.min;
-    let axis = if d.at(1, 0).length() * size.x >= d.at(0, 1).length() * size.y {
+    let axis = if compare_exact(
+        d.at(1, 0).length() * size.x,
+        d.at(0, 1).length() * size.y,
+        "the lengths of the sides of a piece, the longer of which is halved; on a tie u",
+    ) != Ordering::Less
+    {
         0
     } else {
         1
@@ -3390,8 +3478,13 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
         contact: Contact::Transversal,
         limits,
         ends: [None, None],
-        deviation: if t0 < t1 {
-            curve.deviation(t0, t1).max(LINEAR_RESOLUTION)
+        deviation: if compare_exact(t0, t1, "the ends of a walk, equal where the guide takes no step") == Ordering::Less
+        {
+            larger_exact(
+                curve.deviation(t0, t1),
+                LINEAR_RESOLUTION,
+                "a deviation and the lower bound of every tolerance, the larger of which; a tie changes nothing",
+            )
         } else {
             LINEAR_RESOLUTION
         },
@@ -3436,8 +3529,14 @@ impl Known {
         let mut nodes: Vec<GuideNode> = Vec::new();
         for (direction, beyond) in [(Direction::Ahead, raw.t1), (Direction::Behind, raw.t0)] {
             let past = |t: f64| match direction {
-                Direction::Ahead => t >= beyond,
-                Direction::Behind => t <= beyond,
+                Direction::Ahead => {
+                    compare_exact(t, beyond, "parameters of the guide and ends of a piece on its curve")
+                        != Ordering::Less
+                }
+                Direction::Behind => {
+                    compare_exact(t, beyond, "parameters of the guide and ends of a piece on its curve")
+                        != Ordering::Greater
+                }
             };
             let mut k = 0;
             while let Some(chunk) = curve.guide_chunk(direction, k) {
@@ -3449,16 +3548,41 @@ impl Known {
                 k += 1;
             }
         }
-        nodes.sort_by(|x, y| x.t.total_cmp(&y.t));
-        nodes.dedup_by(|x, y| x.t == y.t);
+        nodes.sort_by(|x, y| compare_exact(x.t, y.t, "parameters of the guide and ends of a piece on its curve"));
+        // The same node, read from both directions at the seed.
+        nodes.dedup_by(|x, y| {
+            compare_exact(x.t, y.t, "parameters of the guide and ends of a piece on its curve") == Ordering::Equal
+        });
         let limit = tol + raw.deviation;
         let chords: Vec<Chord> = nodes
             .windows(2)
-            .filter(|w| w[1].t > raw.t0 && w[0].t < raw.t1)
+            .filter(|w| {
+                compare_exact(
+                    w[1].t,
+                    raw.t0,
+                    "parameters of the guide and ends of a piece on its curve",
+                ) == Ordering::Greater
+                    && compare_exact(
+                        w[0].t,
+                        raw.t1,
+                        "parameters of the guide and ends of a piece on its curve",
+                    ) == Ordering::Less
+            })
             .map(|w| Chord {
                 a: w[0].position,
                 b: w[1].position,
-                t: (w[0].t.max(raw.t0), w[1].t.min(raw.t1)),
+                t: (
+                    larger_exact(
+                        w[0].t,
+                        raw.t0,
+                        "parameters of the guide and ends of a piece on its curve",
+                    ),
+                    smaller_exact(
+                        w[1].t,
+                        raw.t1,
+                        "parameters of the guide and ends of a piece on its curve",
+                    ),
+                ),
             })
             .collect();
         if chords.is_empty() {
@@ -3486,7 +3610,7 @@ impl Known {
     fn holds(&self, raw: &Raw, p: Vec3, tol: f64) -> bool {
         let limit = tol + raw.deviation;
         match self {
-            Known::Whole => project(&raw.curve, p, raw.t0, raw.t1).1 <= limit,
+            Known::Whole => on_raw(raw, p, tol),
             Known::Chords { chords, tree } => {
                 // The chords within reach, in runs of neighbours: one projection per run, onto the branch along all
                 // of it, from the foot on its nearest chord.
@@ -3494,16 +3618,38 @@ impl Known {
                     .query(&Box3::from_point(p))
                     .into_iter()
                     .map(|i| (i, p.dist_to_segment(chords[i].a, chords[i].b)))
-                    .filter(|&(i, d)| d <= Known::reach(&chords[i], limit))
+                    .filter(|&(i, d)| {
+                        compare_exact(
+                            d,
+                            Known::reach(&chords[i], limit),
+                            "a distance against the reach of a chord, a bound that holds every point within the \
+                             tolerance of the branch: one at it is projected",
+                        ) != Ordering::Greater
+                    })
                     .collect();
                 near.chunk_by(|x, y| y.0 == x.0 + 1).any(|run| {
-                    let (nearest, _) = run.iter().fold(run[0], |m, &x| if x.1 < m.1 { x } else { m });
+                    let (nearest, _) = run.iter().fold(run[0], |m, &x| {
+                        match compare_exact(
+                            x.1,
+                            m.1,
+                            "distances to chords, the nearest of which; on a tie the first",
+                        ) {
+                            Ordering::Less => x,
+                            Ordering::Equal | Ordering::Greater => m,
+                        }
+                    });
                     let c = &chords[nearest];
                     let share = p.segment_parameter(c.a, c.b);
                     // Clamped to the chord: at a share of 1 the rounding of the interpolation can step past its end.
-                    let start = (c.t.0 + (c.t.1 - c.t.0) * share).clamp(c.t.0, c.t.1);
+                    let start = clamp_exact(
+                        c.t.0 + (c.t.1 - c.t.0) * share,
+                        c.t.0,
+                        c.t.1,
+                        "a parameter clamped to its chord, whose ends are the bounds",
+                    );
                     let (lo, hi) = (chords[run[0].0].t.0, chords[run[run.len() - 1].0].t.1);
-                    project_from(&raw.curve, p, lo, hi, start).1 <= limit
+                    // A distance, not negative: within the tolerance and the deviation it lies on the branch.
+                    classify(project_from(&raw.curve, p, lo, hi, start).1, limit) == Comparison::Within
                 })
             }
         }
