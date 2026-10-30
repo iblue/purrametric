@@ -15,6 +15,7 @@
 //!
 //! The verdicts follow the levels of the comparison with a snapshot: `Unchanged` (hash and counters the same),
 //! `Changed` (every check holds, but something differs: to be approved), `Failed` (a check fails; never approved).
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod budget;
 mod featurescript;

@@ -44,6 +44,7 @@
 //! sketch after the other, a tool that adds to no part becomes a body of its own, and an extrude that removes nothing
 //! is suppressed.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -56,8 +57,8 @@ use pm_features::{
 use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2, bridges,
-    sin_cos,
+    ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2,
+    bridges, classify, compare_exact, compare_with_tolerance, larger_exact, sin_cos,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, Entity, EntityGeometry, EntityId, LineEntity, PointEntity, Region, Sketch,
@@ -252,7 +253,7 @@ impl Builder<'_> {
             }),
             "skLineSegment" => {
                 let (start, end) = (point("start")?, point("end")?);
-                if (Vec2::new(start.0, start.1) - Vec2::new(end.0, end.1)).length() <= LINEAR_RESOLUTION {
+                if Vec2::new(start.0, start.1).coincides(Vec2::new(end.0, end.1), LINEAR_RESOLUTION) {
                     // A line not longer than the linear resolution bounds nothing and is no entity of the kernel; its
                     // ends are one point, which the entities meeting there share.
                     sketch.merge(start, end);
@@ -376,7 +377,21 @@ impl Builder<'_> {
             flag("symmetric") || matches!(map.get("endBound"), Some(Expr::Name(n)) if n.ends_with(".SYMMETRIC"));
         // The direction of the program: along the normal of the sketch unless oppositeDirection; a negative depth
         // turns it.
-        let mut flip = flag("oppositeDirection") != (depth < 0.0);
+        let negative = |value: f64| {
+            compare_exact(
+                value,
+                0.0,
+                "a value as the program gives it: its sign is a datum of the program, not a measurement",
+            ) == Ordering::Less
+        };
+        let zero = |value: f64| {
+            compare_exact(
+                value,
+                0.0,
+                "a value as the program gives it: its sign is a datum of the program, not a measurement",
+            ) == Ordering::Equal
+        };
+        let mut flip = flag("oppositeDirection") != negative(depth);
         let extent = if symmetric {
             ExtrudeExtent::Symmetric(depth.abs())
         } else if flag("hasSecondDirection") {
@@ -387,16 +402,16 @@ impl Builder<'_> {
             // The second direction is opposite to the first unless secondDirectionOppositeDirection is false; a
             // negative depth turns it.
             let opposite = map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false));
-            if opposite == (second < 0.0) {
+            if opposite == negative(second) {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
             // Decision: Onshape extrudes two directions of which one has the depth 0 to the other side only; the
             // kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is one side.
             // Rejected: two extrudes, which would split the faces the program names.
-            if depth == 0.0 {
+            if zero(depth) {
                 flip = !flip;
                 ExtrudeExtent::OneSide(EndCondition::Blind(second.abs()))
-            } else if second == 0.0 {
+            } else if zero(second) {
                 ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
             } else {
                 ExtrudeExtent::TwoSides {
@@ -1276,7 +1291,7 @@ impl Builder<'_> {
                         // A vertex of more entities lies on each of them.
                         for c in others {
                             let on_c = intersections(a, c)?;
-                            hits.retain(|h| on_c.iter().any(|o| o.position.dist(h.position) <= LINEAR_RESOLUTION));
+                            hits.retain(|h| on_c.iter().any(|o| o.position.coincides(h.position, LINEAR_RESOLUTION)));
                         }
                         match order(vertex_data) {
                             Some(k) => {
@@ -1302,12 +1317,21 @@ impl Builder<'_> {
                 }
                 vertices.push(ImprintVertex {
                     points,
-                    at_end: vertex_sense > 0.0,
+                    at_end: compare_exact(
+                        vertex_sense,
+                        0.0,
+                        "a value as the program gives it: its sign is a datum of the program, not a measurement",
+                    ) == Ordering::Greater,
                 });
             }
             edges.push(ImprintEdge {
                 entity,
-                side: if sense > 0.0 {
+                side: if compare_exact(
+                    sense,
+                    0.0,
+                    "a value as the program gives it: its sign is a datum of the program, not a measurement",
+                ) == Ordering::Greater
+                {
                     RegionSide::Left
                 } else {
                     RegionSide::Right
@@ -1341,9 +1365,10 @@ impl Builder<'_> {
         let alike = first.as_ref().is_some_and(|f| {
             references[1..].iter().all(|r| {
                 frame(r).is_some_and(|g| {
-                    f.origin().dist(g.origin()) <= LINEAR_RESOLUTION
-                        && f.x().dist(g.x()) <= ANGULAR_RESOLUTION
-                        && f.z().dist(g.z()) <= ANGULAR_RESOLUTION
+                    // The axes as the tips of unit vectors, within the angular resolution.
+                    f.origin().coincides(g.origin(), LINEAR_RESOLUTION)
+                        && f.x().coincides(g.x(), ANGULAR_RESOLUTION)
+                        && f.z().coincides(g.z(), ANGULAR_RESOLUTION)
                 })
             })
         });
@@ -1549,7 +1574,7 @@ impl ImprintEdge {
                     let second = l.corners[(i + 1) % l.corners.len()];
                     let (start, end) = if s.reversed { (second, first) } else { (first, second) };
                     let corner = if v.at_end { end } else { start };
-                    v.points.iter().any(|p| p.dist(corner) <= LINEAR_RESOLUTION)
+                    v.points.iter().any(|p| p.coincides(corner, LINEAR_RESOLUTION))
                 })
             })
         })
@@ -1741,20 +1766,33 @@ fn onshape_turn(frame: &Frame) -> PlaneTurn {
         .into_iter()
         .map(|plane| (normal.dot(plane.normal()).abs(), plane))
         .collect();
-    let nearest = planes.iter().map(|p| p.0).fold(0.0, f64::max);
+    let nearest = planes.iter().map(|p| p.0).fold(0.0, |nearest, p| {
+        larger_exact(
+            nearest,
+            p,
+            "the cosines to the base planes, of which the largest is the nearest; a tie changes nothing",
+        )
+    });
+    // No cosine lies above the largest: Greater does not occur, and those within the angular resolution of it are
+    // equally near, of which the order of the rule takes the first.
     let plane = planes
         .iter()
-        .find(|p| nearest - p.0 <= ANGULAR_RESOLUTION)
+        .find(|p| match compare_with_tolerance(p.0, nearest, ANGULAR_RESOLUTION) {
+            Comparison::Less => false,
+            Comparison::Within | Comparison::Greater => true,
+        })
         .expect("one is nearest")
         .1;
-    let x = Frame::new(
-        frame.origin(),
-        normal,
-        plane.frame(normal.dot(plane.normal()) < 0.0).x(),
-    )
-    .expect("the x axis of the nearest base plane is not parallel to the normal")
-    .x();
-    if x.dist(frame.x()) <= ANGULAR_RESOLUTION {
+    // The normal makes a cosine of at least 1/√3 with the nearest of three perpendicular axes: Within does not occur.
+    let reversed = match classify(normal.dot(plane.normal()), ANGULAR_RESOLUTION) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    };
+    let x = Frame::new(frame.origin(), normal, plane.frame(reversed).x())
+        .expect("the x axis of the nearest base plane is not parallel to the normal")
+        .x();
+    // The axes as the tips of unit vectors, within the angular resolution.
+    if x.coincides(frame.x(), ANGULAR_RESOLUTION) {
         return PlaneTurn::NONE;
     }
     PlaneTurn {
@@ -1778,7 +1816,8 @@ struct ArcPoints {
 
 /// The arc from `start` through `through` to `end` as the kernel's arc of Onshape's: its centre, its ends in the
 /// counterclockwise order, and its middle (the kernel's arc has its middle point halfway along it; the program's third
-/// point lies anywhere on it). Empty for three points on a line.
+/// point lies anywhere on it). Empty for three points on a line: the middle one within the linear resolution of the
+/// chord.
 ///
 /// Decision: Onshape runs every arc of a sketch counterclockwise, whichever way the program draws it, as the kernel
 /// runs its circles: the sense of an imprint edge of an arc and the ends of its pieces refer to that direction. The
@@ -1792,10 +1831,13 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoi
         Vec2::new(through.0, through.1),
         Vec2::new(end.0, end.1),
     );
-    let turn = (b - a).cross(c - b);
-    if turn == 0.0 {
-        return None;
-    }
+    // Twice the signed area of the triangle: |c − a| times the distance of `through` from the chord. Within the linear
+    // resolution of the chord the three points lie on a line and give no arc.
+    let counterclockwise = match classify((b - a).cross(c - b), LINEAR_RESOLUTION * (c - a).length()) {
+        Comparison::Less => false,
+        Comparison::Within => return None,
+        Comparison::Greater => true,
+    };
     // The circumcentre: equidistant from a, b and c.
     let (ab, ac) = (b - a, c - a);
     let d = 2.0 * ab.cross(ac);
@@ -1805,14 +1847,14 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoi
     let angle = |p: Vec2| atan2(p.y - center.y, p.x - center.x);
     let (from, to) = (angle(a), angle(c));
     let tau = std::f64::consts::TAU;
-    let sweep = if turn > 0.0 {
+    let sweep = if counterclockwise {
         (to - from).rem_euclid(tau)
     } else {
         -(from - to).rem_euclid(tau)
     };
     let (sin, cos) = sin_cos(from + sweep / 2.0);
     let mid = center + Vec2::new(cos, sin) * radius;
-    let (start, end) = if turn > 0.0 { (start, end) } else { (end, start) };
+    let (start, end) = if counterclockwise { (start, end) } else { (end, start) };
     Some(ArcPoints {
         center: (center.x, center.y),
         start,

@@ -34,6 +34,7 @@
 //! which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the
 //! files of their chunks in `--out` (by default the library of the repository) and writes and prints the report. The
 //! worker is the hidden command `library worker`.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 use std::io::Read;
 use std::path::PathBuf;
