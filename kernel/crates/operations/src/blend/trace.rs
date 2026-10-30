@@ -25,7 +25,7 @@
 //! it is cut in phase C, like a cap.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
@@ -35,7 +35,7 @@ use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion
 use pm_geometry::{
     BLEND_MARCH_HALVINGS, BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval,
     DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve,
-    SurfaceEval, SurfaceSide, rest_of_period,
+    SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, same_parameter,
@@ -139,25 +139,103 @@ pub(super) struct TracedPiece {
     pub contacts: [Option<ContactCurve>; 2],
 }
 
+/// A curve of the rim of a piece before phase C splits it (see [`TracedPiece::locate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PieceRim {
+    /// The contact curve of a side, 0 left, 1 right.
+    Contact(usize),
+    /// The cross curve at an end of the range, 0 at its start, 1 at its end.
+    End(usize),
+}
+
+/// Where a point of the blend surface lies relative to a piece (see [`TracedPiece::locate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PiecePlace {
+    /// Inside the band of the piece, farther from its rim than the tolerances.
+    Inside,
+    /// On a curve of its rim within the tolerances: the place belongs to that curve.
+    OnRim(PieceRim),
+    /// Outside the band, farther from its rim than the tolerances.
+    Outside,
+}
+
 impl TracedPiece {
-    /// Whether the point of the blend surface at the parameters `uv` (of the surface) lies inside the piece: between its
-    /// cross curves in u and between its contact curves in v. The piece is the band of its blend between them before
-    /// phase C splits it, so the question needs only its place on the blend.
-    pub fn contains(&self, uv: Vec2) -> bool {
-        let place = self.blended.place_of(uv, (self.range.0 + self.range.1) / 2.0);
+    /// Where the point `x` of the blend surface at the parameters `uv` (of the surface), with the tolerance `tol`, lies
+    /// relative to the piece: on a curve of its rim where its distance in space from that curve is at most the
+    /// tolerance of the curve plus `tol`, the two objects falling together; otherwise inside where it lies between the
+    /// cross curves in u and between the contact curves in v, outside elsewhere. The piece is the band of its blend
+    /// between them before phase C splits it, so the question needs only its place on the blend. The distance to a
+    /// curve of the rim is that to its point on the cross section through the point (a contact curve) or at the same
+    /// place v (a cross curve), each clamped to the range of the curve: the nearest point to second order, since both
+    /// families of lines cross at right angles on the blend up to its fit. A ring piece has no cross curves, a side
+    /// whose contact point is a pole no contact curve.
+    ///
+    /// Decision: the rim is decided in space with the tolerances, not by the parameters. A point a micrometre inside a
+    /// cross curve lay inside by the resolution of the parameter and became a place of its own beside the corner of
+    /// the curve, which C3 grouped with that corner or not, depending on the fit; a branch along a contact curve lay
+    /// in the piece or not by the noise of the fit. On the rim, the place belongs to the curve there, whose events
+    /// and corners the table holds already. Rejected: the parameters with a margin, which knows no length.
+    ///
+    /// # Preconditions
+    /// `x` is the point of the surface of the blend at `uv`, within the tolerance; `tol` ≥ 0.
+    ///
+    /// # Cost
+    /// Two evaluations of the contact curves, two of the surface at the ends, and six of the curves on the blend.
+    pub fn locate(&self, uv: Vec2, x: Vec3, tol: f64) -> PiecePlace {
         let (a, b) = self.range;
-        if !(a < place.x && place.x < b) || same_parameter(place.x, a) || same_parameter(place.x, b) {
-            return false;
-        }
+        let place = self.blended.place_of(uv, (a + b) / 2.0);
         let (pole_left, pole_right) = self.blended.contact_places();
-        let v = |side: usize| match &self.contacts[side] {
-            Some(c) => {
-                let on = c.on_blend.eval(place.x);
-                self.blended.place_of(on, place.x).y
-            }
+        let v_at = |side: usize, u: f64| match &self.contacts[side] {
+            Some(c) => self.blended.place_of(c.on_blend.eval(u), u).y,
             None => [pole_left, pole_right][side],
         };
-        v(0) < place.y && place.y < v(1)
+        let at = |u: f64, v: f64| {
+            let s = self.blended.on_surface(u, v);
+            self.blended.surface.eval(s.x, s.y)
+        };
+        let mut nearest: Option<(f64, PieceRim)> = None;
+        let mut near = |d: f64, rim: PieceRim| {
+            if nearest.is_none_or(|(least, _)| d < least) {
+                nearest = Some((d, rim));
+            }
+        };
+        let u = place.x.clamp(a, b);
+        for side in 0..2 {
+            if let Some(c) = &self.contacts[side] {
+                near(
+                    x.dist(c.curve.eval(u)) - c.deviation.max(LINEAR_RESOLUTION),
+                    PieceRim::Contact(side),
+                );
+            }
+        }
+        if !self.is_ring() {
+            for (end, ue) in [(0, a), (1, b)] {
+                let v = place.y.clamp(v_at(0, ue), v_at(1, ue));
+                near(x.dist(at(ue, v)) - LINEAR_RESOLUTION, PieceRim::End(end));
+            }
+        }
+        if let Some((d, rim)) = nearest
+            && d <= tol
+        {
+            return PiecePlace::OnRim(rim);
+        }
+        let between = |lo: f64, t: f64, hi: f64| lo < t && t < hi;
+        if (self.is_ring() || between(a, place.x, b)) && between(v_at(0, place.x), place.y, v_at(1, place.x)) {
+            PiecePlace::Inside
+        } else {
+            PiecePlace::Outside
+        }
+    }
+
+    /// Whether the piece is a ring, closed on itself along its edge: its range covers a period of its blend along
+    /// the edge ([`covers_period`]), and it has no cross curves.
+    pub fn is_ring(&self) -> bool {
+        let period = match self.blended.symmetry {
+            Some(Symmetry::Translation(_)) => None,
+            Some(Symmetry::Rotation(_)) => Some(TAU),
+            None => self.blended.surface.periods().0,
+        };
+        period.is_some_and(|p| covers_period(self.range.0, self.range.1, p))
     }
 
     /// The range in the parameters of its surface that holds the band of the piece between its contact curves over
@@ -3664,5 +3742,174 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
         first * length / shortest
     } else {
         first
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+    use pm_topology::{BodyId, EdgeId, World};
+
+    use super::{PiecePlace, PieceRim, Traced, TracedPiece, Tracing, trace};
+    use crate::BlendChainSpec;
+    use crate::blend::BlendOptions;
+    use crate::blend::definition::chains;
+    use crate::boolean_tests::{block, column};
+
+    /// The radius of the round of the edge of the cube.
+    const RADIUS: f64 = 2.0;
+
+    /// The tolerance of the points located: ten times the linear resolution, so that the tolerance of the point and
+    /// that of the curve of the rim (the linear resolution, the curves of a folded blend are exact) differ.
+    const TOL: f64 = 10.0 * LINEAR_RESOLUTION;
+
+    /// Phase B of the round of radius [`RADIUS`] of the top edge along x at y = 0 of the cube of edge 10: one piece, a
+    /// quarter cylinder, extended beyond both ends of the edge.
+    fn rounded_edge() -> Traced {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let at = |v: Option<pm_topology::VertexRef<'_>>, p: Vec3| v.is_some_and(|v| v.point().dist(p) < 1e-9);
+        let (a, b) = (Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let edge = world
+            .body(body)
+            .edges()
+            .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
+            .map(|e| e.id())
+            .expect("the cube has the edge");
+        traced(&world, body, edge)
+    }
+
+    /// Phase B of the round of radius [`RADIUS`] of `edge` of `body`.
+    fn traced(world: &World, body: BodyId, edge: EdgeId) -> Traced {
+        let spec = BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+            skip_unblendable: false,
+        };
+        let options = BlendOptions::default();
+        let found = chains(world, body, &[spec], |_| options.propagate).expect("the edge can be rounded");
+        match trace(world, &found, &options).expect("phase B succeeds") {
+            Tracing::Traced(traced) => *traced,
+            Tracing::Overlap(..) => panic!("one round overlaps nothing"),
+        }
+    }
+
+    /// The parameters on the surface of the piece and the point at the place (u, v) of its blend.
+    fn at(piece: &TracedPiece, u: f64, v: f64) -> (Vec2, Vec3) {
+        let uv = piece.blended.on_surface(u, v);
+        (uv, piece.blended.surface.eval(uv.x, uv.y))
+    }
+
+    #[test]
+    fn a_point_on_the_band_of_a_piece_lies_inside_it() {
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let (uv, x) = at(piece, (a + b) / 2.0, 0.0);
+        assert_eq!(piece.locate(uv, x, TOL), PiecePlace::Inside);
+    }
+
+    #[test]
+    fn a_point_within_the_tolerances_of_a_contact_curve_lies_on_it_whether_inside_or_outside() {
+        // On a quarter cylinder of radius r, the place v is the angle: an arc of length d is d / r of it; within the
+        // tolerances its chord and its length agree far below the resolution.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let u = (a + b) / 2.0;
+        let (left, right) = piece.blended.contact_places();
+        let both = TOL + LINEAR_RESOLUTION;
+        for (side, v, inward) in [(0, left, 1.0), (1, right, -1.0)] {
+            for (fraction, inside) in [(0.8, true), (0.8, false)] {
+                let offset = if inside { inward } else { -inward } * fraction * both / RADIUS;
+                let (uv, x) = at(piece, u, v + offset);
+                assert_eq!(
+                    piece.locate(uv, x, TOL),
+                    PiecePlace::OnRim(PieceRim::Contact(side)),
+                    "side {side}, {fraction} of the tolerances, inside {inside}"
+                );
+            }
+            let (uv, x) = at(piece, u, v + inward * 1.5 * both / RADIUS);
+            assert_eq!(
+                piece.locate(uv, x, TOL),
+                PiecePlace::Inside,
+                "side {side}, inside beyond the tolerances"
+            );
+            let (uv, x) = at(piece, u, v - inward * 1.5 * both / RADIUS);
+            assert_eq!(
+                piece.locate(uv, x, TOL),
+                PiecePlace::Outside,
+                "side {side}, outside beyond the tolerances"
+            );
+        }
+    }
+
+    #[test]
+    fn a_point_within_the_tolerances_of_an_end_lies_on_its_cross_curve_not_inside() {
+        // The edge is a line along x, so that u runs at unit speed along the cylinder: a length d is d in u. A point
+        // a fraction of the tolerances inside an end lay inside the piece by its parameter before.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let (uv0, x0) = at(piece, a, 0.0);
+        let (uv1, x1) = at(piece, a + 1.0, 0.0);
+        let speed = x0.dist(x1);
+        assert!(uv0 != uv1);
+        let both = TOL + LINEAR_RESOLUTION;
+        for (end, u, inward) in [(0, a, 1.0), (1, b, -1.0)] {
+            let (uv, x) = at(piece, u + inward * 0.5 * both / speed, 0.0);
+            assert_eq!(
+                piece.locate(uv, x, TOL),
+                PiecePlace::OnRim(PieceRim::End(end)),
+                "end {end}"
+            );
+            let (uv, x) = at(piece, u + inward * 1.5 * both / speed, 0.0);
+            assert_eq!(
+                piece.locate(uv, x, TOL),
+                PiecePlace::Inside,
+                "end {end}, beyond the tolerances"
+            );
+            let (uv, x) = at(piece, u - inward * 1.5 * both / speed, 0.0);
+            assert_eq!(piece.locate(uv, x, TOL), PiecePlace::Outside, "end {end}, outside");
+        }
+    }
+
+    #[test]
+    fn a_ring_piece_has_no_cross_curves_at_the_ends_of_its_range() {
+        // The round of the top rim of a cylinder: a torus closed on itself, its start its end.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && e.curve().eval(0.0).z > 5.0)
+            .map(|e| e.id())
+            .expect("the cylinder has its top rim");
+        let traced = traced(&world, body, rim);
+        let piece = &traced.pieces[0];
+        assert!(piece.is_ring());
+        let (a, b) = piece.range;
+        for u in [a, b] {
+            let (uv, x) = at(piece, u, 0.0);
+            assert_eq!(piece.locate(uv, x, TOL), PiecePlace::Inside, "at u = {u}");
+        }
+        assert!(!rounded_edge().pieces[0].is_ring(), "the round of a line is no ring");
+    }
+
+    #[test]
+    fn a_point_near_a_corner_lies_on_the_nearer_curve_of_the_rim() {
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, _) = piece.range;
+        let (left, _) = piece.blended.contact_places();
+        let both = TOL + LINEAR_RESOLUTION;
+        // Beyond the start and beside the left contact curve, nearer to the cross curve.
+        let (uv, x) = at(piece, a - 0.3 * both, left + 0.6 * both / RADIUS);
+        assert_eq!(piece.locate(uv, x, TOL), PiecePlace::OnRim(PieceRim::End(0)));
+        let (uv, x) = at(piece, a + 0.6 * both, left - 0.3 * both / RADIUS);
+        assert_eq!(piece.locate(uv, x, TOL), PiecePlace::OnRim(PieceRim::Contact(0)));
     }
 }

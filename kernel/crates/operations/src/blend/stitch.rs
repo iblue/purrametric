@@ -23,7 +23,7 @@
 //!   edges marked smooth.
 //!
 //! Deviation: a piece before C6 is the band of its blend between its contact and cross curves; whether a point lies in
-//! it follows from its place on the blend ([`TracedPiece::contains`]), and the face algorithms are not asked about
+//! it or on its rim follows from its place on the blend ([`super::trace::TracedPiece::locate`]), and the face algorithms are not asked about
 //! planned faces. Splitting a piece in C6 takes paths of cuts from its rim to its rim and rings of cuts inside it;
 //! a cut that ends inside a piece without reaching its rim (a touching point) splits nothing. The continuations of
 //! edges at the ends of chains (from phase B) are imprinted with the contact curves and join the paths of the faces
@@ -45,7 +45,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{CornerOn, SheetCurveKind};
-use super::trace::{PieceEnd, Traced, mitre_ends};
+use super::trace::{PieceEnd, PiecePlace, Traced, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
@@ -60,6 +60,10 @@ struct SewPoint {
     vertex: Option<VertexId>,
     /// The edge (of the body or a curve of the sheet) in whose interior the point lies, with its parameter there.
     on_edge: Option<(EdgeId, f64)>,
+    /// Whether the point is a hint of the cuts through it. Not a hit on the rim of a piece
+    /// ([`PiecePlace::OnRim`]): its place is that of the curve of the rim there, whose corner or event is a hint of
+    /// the same cuts already; the point stays in the table, and C3 groups it with that corner or event.
+    hint: bool,
 }
 
 /// With what a piece is cut.
@@ -248,6 +252,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             tol: c.tol,
             vertex: Some(vertex),
             on_edge: None,
+            hint: true,
         });
     }
     let corner_vertex = |i: usize, points: &[SewPoint]| points[i].vertex.expect("every corner has a vertex");
@@ -369,12 +374,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     .intersect_surface(&piece.blended.surface, e.t0(), e.t1(), region, tol)
                     .map_err(|why| failed(piece.edge, SewPartner::Edge(e.id()), why))?;
                 for q in x.points {
-                    if is_interior(e.t0(), e.t1(), q.t) && piece.contains(q.uv) {
+                    let place = piece.locate(q.uv, q.position, tol);
+                    if is_interior(e.t0(), e.t1(), q.t) && place != PiecePlace::Outside {
                         points.push(SewPoint {
                             position: q.position,
                             tol,
                             vertex: None,
                             on_edge: Some((e.id(), q.t)),
+                            hint: place == PiecePlace::Inside,
                         });
                         pierced.push((e.id(), q.position, points.len() - 1));
                     }
@@ -402,7 +409,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 }
             }
             for &(e, position, k) in &pierced {
-                if face_edges[&f].contains(&e) {
+                if face_edges[&f].contains(&e) && points[k].hint {
                     through.push((position, k));
                 }
             }
@@ -411,7 +418,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             // piece meets one, its cut with the face ends (two cuts of a mitre of different radii meet there).
             for (&(_, k), found) in events.range((i, 0)..(i + 1, 0)) {
                 if sheet.curves[k].kind.surface_of() == Some(f) {
-                    through.extend(found.iter().map(|&q| (points[q].position, q)));
+                    through.extend(
+                        found
+                            .iter()
+                            .filter(|&&q| points[q].hint)
+                            .map(|&q| (points[q].position, q)),
+                    );
                 }
             }
             for &rim in &rims {
@@ -427,6 +439,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                             tol: c.tol,
                             vertex: None,
                             on_edge: Some((curve_edges[rim], p.t)),
+                            hint: true,
                         });
                         through.push((p.position, points.len() - 1));
                     }
@@ -448,8 +461,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .intersect(face.surface(), &search, &hints, tol)
                 .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
             for branch in x.branches {
-                let middle = branch.pcurve_a.eval((branch.t0 + branch.t1) / 2.0);
-                if !piece.contains(middle) {
+                // A branch whose middle lies on the rim of the piece runs along that curve of the sheet within the
+                // tolerances: it is that curve, no cut.
+                let m = (branch.t0 + branch.t1) / 2.0;
+                let (middle, tol) = (branch.curve.eval(m), branch.deviation.max(LINEAR_RESOLUTION));
+                if piece.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside {
                     continue;
                 }
                 if branch.deviation > MAX_LOCAL_TOL {
@@ -471,6 +487,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                                     tol: branch.deviation.max(LINEAR_RESOLUTION),
                                     vertex: None,
                                     on_edge: None,
+                                    hint: true,
                                 });
                                 points.len() - 1
                             }
@@ -1157,12 +1174,14 @@ fn rim_events(
                     )
                 })?;
             for p in x.points {
-                if is_interior(c.t0, c.t1, p.t) && piece.contains(p.uv) {
+                let place = piece.locate(p.uv, p.position, c.tol);
+                if is_interior(c.t0, c.t1, p.t) && place != PiecePlace::Outside {
                     points.push(SewPoint {
                         position: p.position,
                         tol: c.tol,
                         vertex: None,
                         on_edge: Some((curve_edges[k], p.t)),
+                        hint: place == PiecePlace::Inside,
                     });
                     events.entry((i, k)).or_default().push(points.len() - 1);
                 }
@@ -1288,7 +1307,9 @@ fn cut_pieces(
             for (rims, other) in [(&ci, j), (&cj, i)] {
                 for &rim in rims {
                     for &q in events.get(&(other, rim)).into_iter().flatten() {
-                        through.push((points[q].position, q));
+                        if points[q].hint {
+                            through.push((points[q].position, q));
+                        }
                     }
                 }
             }
@@ -1337,7 +1358,8 @@ fn cut_pieces(
                     Err(why) => return Err(failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why)),
                 };
                 for p in x.points {
-                    if !is_interior(cut.t0, cut.t1, p.t) || !other.contains(p.uv) {
+                    let place = other.locate(p.uv, p.position, cut.deviation);
+                    if !is_interior(cut.t0, cut.t1, p.t) || place == PiecePlace::Outside {
                         continue;
                     }
                     let end = cut
@@ -1355,8 +1377,11 @@ fn cut_pieces(
                             tol: cut.deviation,
                             vertex: None,
                             on_edge: None,
+                            hint: place == PiecePlace::Inside,
                         });
-                        through.push((p.position, points.len() - 1));
+                        if place == PiecePlace::Inside {
+                            through.push((p.position, points.len() - 1));
+                        }
                         splits.push((k, p.t, points.len() - 1));
                     }
                 }
@@ -1377,7 +1402,10 @@ fn cut_pieces(
                 .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
             for branch in x.branches {
                 let m = (branch.t0 + branch.t1) / 2.0;
-                if !a.contains(branch.pcurve_a.eval(m)) || !b.contains(branch.pcurve_b.eval(m)) {
+                let (middle, tol) = (branch.curve.eval(m), branch.deviation.max(LINEAR_RESOLUTION));
+                if a.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside
+                    || b.locate(branch.pcurve_b.eval(m), middle, tol) != PiecePlace::Inside
+                {
                     continue;
                 }
                 let ends = match branch.ends {
@@ -1392,6 +1420,7 @@ fn cut_pieces(
                                     tol: branch.deviation.max(LINEAR_RESOLUTION),
                                     vertex: None,
                                     on_edge: None,
+                                    hint: true,
                                 });
                                 points.len() - 1
                             }

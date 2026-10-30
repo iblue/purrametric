@@ -94,7 +94,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 2268,
+        "CurveEvaluations": 2283,
         "CurveSurfaceIntersections": 24,
         "LeafCopies": 13,
         "MarchingSteps": 128,
@@ -103,7 +103,7 @@
         "Projections": 236,
         "RootSteps": 134,
         "SubdivisionPairs": 57,
-        "SurfaceEvaluations": 3985,
+        "SurfaceEvaluations": 3995,
         "SurfaceIntersections": 3
       }
     }

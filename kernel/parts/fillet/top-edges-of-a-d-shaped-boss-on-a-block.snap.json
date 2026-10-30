@@ -96,7 +96,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 96,
-        "CurveEvaluations": 11829,
+        "CurveEvaluations": 12023,
         "CurveSurfaceIntersections": 116,
         "LeafCopies": 9,
         "MarchingSteps": 1704,
@@ -107,7 +107,7 @@
         "QuadratureIntervals": 166,
         "RootSteps": 1259,
         "SubdivisionPairs": 222,
-        "SurfaceEvaluations": 54725,
+        "SurfaceEvaluations": 54875,
         "SurfaceIntersections": 12
       }
     }
