@@ -62,7 +62,7 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
     Newton, PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
-    power_to_bernstein, sin,
+    power_to_bernstein, same_parameter, sin,
 };
 
 use crate::bernstein::Segment;
@@ -1649,10 +1649,20 @@ impl TracedBranch {
     }
 
     /// The chunk of pieces that holds t, the parameter in it and the number of periods (on a closed branch); on the
-    /// boundary of two chunks the one nearer to the seed.
+    /// boundary of two chunks the one nearer to the seed. A t beyond the end of the reach of an open branch by at most
+    /// the parameter resolution ([`same_parameter`]) is that end.
+    ///
+    /// Decision: parameters within the resolution of each other are the same parameter (the tolerance model), so a t
+    /// that rounding put beside the end of the branch stands for the end, and the branch answers for it instead of
+    /// taking it for one beyond its reach. The last of the stations at which phase A of a blend sampled the opening
+    /// along edge 89 of bug report 2026-10-30-130238, an intersection curve ending at t1 = 94.48670006787317, came out
+    /// two ulp beyond it, and the evaluation aborted. The stations no longer leave their range
+    /// ([`pm_numerics::part_bounds`]); the end holds for every other caller that computes a parameter at the end of a
+    /// range. Rejected: clamping every t into the reach, which would hide a parameter far beyond it, a bug of the
+    /// caller.
     ///
     /// # Preconditions
-    /// t lies in the domain of the branch.
+    /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
     fn locate(&self, t: f64) -> (&PieceChunk, f64, f64) {
         let (direction, local, turns) = if self.closed {
             let (local, turns) = self.first_turn(t);
@@ -1660,14 +1670,29 @@ impl TracedBranch {
         } else {
             (self.direction_of(t), t, 0.0)
         };
+        let mut last: Option<&PieceChunk> = None;
         for k in 0.. {
-            let chunk = self
-                .piece_chunk(direction, k)
-                .unwrap_or_else(|| panic!("t = {t} lies beyond the reach of the intersection curve"));
+            let Some(chunk) = self.piece_chunk(direction, k) else {
+                // Beyond the reach in this direction: its end is the far end of the last chunk, or the seed where the
+                // direction has no chunk, which the other direction holds.
+                match last {
+                    Some(end) => {
+                        let (a, b) = end.spline.range();
+                        let at = if direction == Direction::Ahead { b } else { a };
+                        if same_parameter(local, at) {
+                            return (end, at, turns);
+                        }
+                    }
+                    None if local != 0.0 && same_parameter(local, 0.0) => return self.locate(0.0),
+                    None => {}
+                }
+                panic!("t = {t} lies beyond the reach of the intersection curve");
+            };
             let (a, b) = chunk.spline.range();
             if a <= local && local <= b {
                 return (chunk, local, turns);
             }
+            last = Some(chunk);
         }
         unreachable!("the loop over the chunks returns")
     }
@@ -2579,7 +2604,7 @@ impl BitHash for IntersectionPCurve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cylinder, Frame, Plane};
+    use crate::{Cone, Cylinder, Frame, Plane};
 
     /// The line x = 2, y = 0 where the plane y = 0 cuts the cylinder of radius 2 about z, from its seed (2, 0, 0).
     fn line_of_a_plane_and_a_cylinder() -> IntersectionCurve {
@@ -2623,5 +2648,56 @@ mod tests {
         let d = ended.domain(-1.0, 1.0);
         assert_eq!((d.t0, d.t1, d.end), (-1.0, 0.0, Some(DomainLimit::Singular)));
         assert!(ended.eval(0.0).dist(Vec3::new(2.0, 0.0, 0.0)) < 1e-9);
+    }
+
+    /// The line x = z, y = 0 where the plane y = 0 cuts the cone of half angle π/4 about z with its apex at the
+    /// origin, from its seed (1, 0, 1); ahead it ends at the apex, where the cone is singular.
+    fn line_to_the_apex_of_a_cone() -> IntersectionCurve {
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
+        ));
+        let cone = Surface::Cone(Cone::new(axis, 0.0, std::f64::consts::FRAC_PI_4));
+        let position = Vec3::new(1.0, 0.0, 1.0);
+        let uv = |s: &Surface| s.implicit().expect("analytic").uv_of(position, Vec2::ZERO);
+        let seed = GuidePoint {
+            position,
+            uv_a: uv(&plane),
+            uv_b: uv(&cone),
+        };
+        IntersectionCurve::new(SurfacePair::new(plane, cone, Some(Side::A)), seed, false)
+    }
+
+    /// The reach of the line to the apex ahead: its end.
+    fn end_of_the_reach(curve: &IntersectionCurve) -> f64 {
+        let d = curve.domain(-1.0, 2.0);
+        assert_eq!(d.end, Some(DomainLimit::Singular), "the line ends at the apex: {d:?}");
+        d.t1
+    }
+
+    #[test]
+    fn a_parameter_beyond_the_end_of_the_reach_within_the_resolution_is_the_end() {
+        // Two ulp beyond the end, as a station a + (b − a) · n / n may round: the point, curves and derivatives of
+        // the end itself. The general case is the end; the parameter beside it is the special one.
+        let curve = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&curve);
+        let beside = t1.next_up().next_up();
+        assert!(beside > t1 && same_parameter(beside, t1));
+        assert_eq!(curve.eval(beside), curve.eval(t1));
+        assert_eq!(curve.uv(Side::A, beside), curve.uv(Side::A, t1));
+        assert_eq!(curve.derivatives(beside, 2), curve.derivatives(t1, 2));
+        // The seed of a branch whose chunk ahead has no pieces is its end ahead: a parameter just above it is the
+        // seed.
+        let ended = line_of_a_plane_and_a_cylinder();
+        assert!(ended.branch.pieces_ahead.get(0, |_| None).is_none());
+        assert_eq!(ended.eval(PARAMETER_RESOLUTION / 2.0), ended.eval(0.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "lies beyond the reach of the intersection curve")]
+    fn a_parameter_beyond_the_end_of_the_reach_by_more_than_the_resolution_is_a_bug() {
+        let curve = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&curve);
+        let _ = curve.eval(t1 + 1e-3);
     }
 }

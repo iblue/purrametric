@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
-use pm_numerics::{Box3, Newton, Roots, Vec3, is_finite_range};
+use pm_numerics::{Box3, Newton, Roots, Vec3, is_finite_range, part_bound, part_bounds};
 use pm_trace::{Counter, Trace};
 
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
@@ -235,7 +235,7 @@ pub(crate) fn distance_samples(spans: &[f64]) -> Vec<f64> {
     let mut samples = Vec::with_capacity(spans.len() * DISTANCE_SAMPLES + 1);
     for w in spans.windows(2) {
         for j in 0..DISTANCE_SAMPLES {
-            samples.push(w[0] + (w[1] - w[0]) * (j as f64 / DISTANCE_SAMPLES as f64));
+            samples.push(part_bound(w[0], w[1], DISTANCE_SAMPLES, j));
         }
     }
     samples.push(last);
@@ -395,13 +395,7 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best:
             *best = (t, d);
         }
     };
-    let at = |j: usize| {
-        if j == DISTANCE_SAMPLES {
-            w1
-        } else {
-            w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64)
-        }
-    };
+    let at = |j: usize| part_bound(w0, w1, DISTANCE_SAMPLES, j);
     let mut distances = [0.0; DISTANCE_SAMPLES + 1];
     // Whether the distance falls into the span at its start and at its end.
     let mut inwards = [false; 2];
@@ -630,8 +624,7 @@ pub(crate) fn parameter_map(
         return None;
     }
     let b = tm - a * middle;
-    (0..=PARAMETER_MAP_CHECKS)
-        .map(|k| s0 + (s1 - s0) * k as f64 / PARAMETER_MAP_CHECKS as f64)
+    part_bounds(s0, s1, PARAMETER_MAP_CHECKS)
         .all(|s| curve.eval(a * s + b).dist(other.eval(s)) <= tol)
         .then_some((a, b))
 }

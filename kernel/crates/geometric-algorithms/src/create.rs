@@ -15,7 +15,7 @@ use pm_geometry::{
     Frame2, Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
     SurfaceEval, Torus, periods_between, representative_from,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, part_bound, sin_cos};
 
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 use crate::{check, surface_distance};
@@ -492,7 +492,7 @@ fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f
     let mut table = vec![(t0, start)];
     for w in spans.windows(2) {
         for k in 1..=UNROLL_SAMPLES_PER_SPAN {
-            let t = w[0] + (w[1] - w[0]) * (k as f64 / UNROLL_SAMPLES_PER_SPAN as f64);
+            let t = part_bound(w[0], w[1], UNROLL_SAMPLES_PER_SPAN, k);
             step_to(curve, surface, t0, t1, &mut table, t, 0)?;
         }
     }

@@ -79,7 +79,7 @@ use pm_geometry::{
     Law, Line, NormalSide, NurbsSurface, Plane, Sample, Sphere, Surface, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{BitHash, StableHasher, Vec2, Vec3};
+use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, part_bounds};
 use pm_operations::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
@@ -351,11 +351,8 @@ fn outcome(x: &Intersected) -> IntersectionOutcome {
                         },
                     },
                     deviation: p.deviation,
-                    samples: (0..=PIECE_SAMPLES)
-                        .map(|k| {
-                            let t = p.t0 + (p.t1 - p.t0) * k as f64 / PIECE_SAMPLES as f64;
-                            p.curve.eval(t).into()
-                        })
+                    samples: part_bounds(p.t0, p.t1, PIECE_SAMPLES)
+                        .map(|t| p.curve.eval(t).into())
                         .collect(),
                 })
                 .collect(),

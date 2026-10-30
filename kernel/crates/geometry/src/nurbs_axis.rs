@@ -3,11 +3,10 @@
 //! into spans (the knot intervals divided into equal parts, each transition and each ray one span). The curve and the
 //! surface divide their directions with the same code, so that both have the same pieces and spans for the same knots.
 
-use pm_numerics::is_sliver;
+use pm_numerics::{is_sliver, part_at, part_bound};
 
 use crate::knots::KnotVector;
 use crate::periodic::{periods_between, periods_up_to};
-use crate::span_parts::{part_at, part_bound};
 
 /// An end of a direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

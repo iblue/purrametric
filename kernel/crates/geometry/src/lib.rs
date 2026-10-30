@@ -77,7 +77,6 @@ mod pcurve;
 mod periodic;
 mod plane;
 mod sinusoid2;
-mod span_parts;
 mod sphere;
 mod surface;
 mod surface_curve;

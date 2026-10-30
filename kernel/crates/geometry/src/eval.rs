@@ -6,6 +6,7 @@
 
 use pm_numerics::{
     Box2, Box3, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3,
+    part_bounds,
 };
 
 use crate::chart::Chart;
@@ -236,10 +237,9 @@ pub trait SurfaceEval {
     fn parameter_scales(&self, region: Box2) -> ParameterScales {
         let (us, vs) = self.spans(region);
         let grid = |bounds: &[f64]| {
-            let pieces = (SCALE_SAMPLES - 1) as f64;
             let mut at: Vec<f64> = bounds
                 .windows(2)
-                .flat_map(|w| (0..SCALE_SAMPLES - 1).map(move |i| w[0] + (w[1] - w[0]) * (i as f64 / pieces)))
+                .flat_map(|w| part_bounds(w[0], w[1], SCALE_SAMPLES - 1).take(SCALE_SAMPLES - 1))
                 .collect();
             at.push(bounds[bounds.len() - 1]);
             at

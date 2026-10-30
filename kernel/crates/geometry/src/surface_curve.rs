@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box3, SolveError, Transform, Vec2, Vec3, is_finite_range, is_sliver, same_parameter, total_order_key,
+    BitHash, Box3, SolveError, Transform, Vec2, Vec3, is_finite_range, is_sliver, part_at, part_bound, same_parameter,
+    total_order_key,
 };
 
 use crate::curve::Curve;
@@ -20,7 +21,6 @@ use crate::domain::{CurveDomain, SurfaceSide};
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
-use crate::span_parts::{part_at, part_bound};
 use crate::surface::Surface;
 
 /// The curve surface(pcurve(t)).

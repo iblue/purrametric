@@ -46,7 +46,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Polygon, Triangulation};
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
-use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3, part_bound};
 
 use crate::error::SketchError;
 use crate::graph::Arrangement;
@@ -466,10 +466,10 @@ fn contains(outer: &Cycle, inner: &Cycle) -> bool {
 /// One evaluation per point, lazily: a decision at the first middle evaluates one point.
 fn probes(lane: &SketchLoop) -> impl Iterator<Item = Vec3> + '_ {
     (1..=CONTAINMENT_PROBE_DEPTH).flat_map(move |depth| {
-        let parts = 1_u32 << depth;
+        let parts = 1_usize << depth;
         lane.segments.iter().flat_map(move |segment| {
             (1..parts).step_by(2).map(move |i| {
-                let t = segment.t0 + (segment.t1 - segment.t0) * f64::from(i) / f64::from(parts);
+                let t = part_bound(segment.t0, segment.t1, parts, i);
                 segment.curve.eval(t)
             })
         })

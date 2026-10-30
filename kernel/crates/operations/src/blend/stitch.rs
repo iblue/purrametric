@@ -46,7 +46,7 @@ use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
+    Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3, part_bound,
     second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
@@ -2403,10 +2403,9 @@ fn winds_around(world: &World, lanes: &[PlannedLane], probe: Vec2) -> bool {
     for l in lanes {
         let e = world.edge(l.edge);
         for k in 0..WINDING_SAMPLES {
-            let f = k as f64 / WINDING_SAMPLES as f64;
             let t = match l.direction {
-                Direction::Along => e.t0() + (e.t1() - e.t0()) * f,
-                Direction::Against => e.t1() - (e.t1() - e.t0()) * f,
+                Direction::Along => part_bound(e.t0(), e.t1(), WINDING_SAMPLES, k),
+                Direction::Against => part_bound(e.t1(), e.t0(), WINDING_SAMPLES, k),
             };
             polygon.push(l.pcurve.eval(t));
         }
@@ -2743,7 +2742,7 @@ fn check_sheet(world: &World, sheet: &super::sheet::Sheet) {
         for u in piece.loops.iter().flatten() {
             let c = &sheet.curves[u.curve];
             let at: [f64; SHEET_CHECK_INTERVALS + 1] =
-                std::array::from_fn(|k| c.t0 + (c.t1 - c.t0) * k as f64 / SHEET_CHECK_INTERVALS as f64);
+                std::array::from_fn(|k| part_bound(c.t0, c.t1, SHEET_CHECK_INTERVALS, k));
             let (deviation, t) = c.curve.worst_on_surface(&piece.surface, &u.pcurve, &at);
             if deviation <= c.tol + MODEL_SPACING {
                 continue;
@@ -2816,10 +2815,9 @@ fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
     for l in &region.loops[0] {
         let e = world.edge(l.edge);
         for n in 0..PROBE_SAMPLES {
-            let f = n as f64 / PROBE_SAMPLES as f64;
             let t = match l.direction {
-                Direction::Along => e.t0() + (e.t1() - e.t0()) * f,
-                Direction::Against => e.t1() - (e.t1() - e.t0()) * f,
+                Direction::Along => part_bound(e.t0(), e.t1(), PROBE_SAMPLES, n),
+                Direction::Against => part_bound(e.t1(), e.t0(), PROBE_SAMPLES, n),
             };
             polygon.push(l.pcurve.eval(t));
         }

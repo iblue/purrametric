@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, part_bounds, same_parameter};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -352,7 +352,9 @@ impl<'w> LoopRef<'w> {
             let (t0, t1) = lane.range();
             let pcurve = lane.pcurve();
             corners.extend(
-                (0..LOOP_AREA_SAMPLES).map(|i| pcurve.eval(t0 + (t1 - t0) * i as f64 / LOOP_AREA_SAMPLES as f64)),
+                part_bounds(t0, t1, LOOP_AREA_SAMPLES)
+                    .take(LOOP_AREA_SAMPLES)
+                    .map(|t| pcurve.eval(t)),
             );
         }
         let area = Vec2::signed_area(corners);
