@@ -25,6 +25,7 @@
 //! resolved by a notch needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind
 //! it is cut in phase C, like a cap.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -39,7 +40,8 @@ use pm_geometry::{
     SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, same_parameter,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
@@ -201,31 +203,68 @@ impl TracedPiece {
         };
         let mut nearest: Option<(f64, PieceRim)> = None;
         let mut near = |d: f64, rim: PieceRim| {
-            if nearest.is_none_or(|(least, _)| d < least) {
+            let nearer = nearest.is_none_or(|(least, _)| {
+                compare_exact(
+                    d,
+                    least,
+                    "distances of a point beyond the curves of the rim, the nearest of which wins; on a tie the first \
+                     stays",
+                ) == Ordering::Less
+            });
+            if nearer {
                 nearest = Some((d, rim));
             }
         };
-        let u = place.x.clamp(a, b);
+        let u = clamp_exact(
+            place.x,
+            a,
+            b,
+            "a place on the blend clamped to the range of the piece, whose ends are those of its curves",
+        );
         for side in 0..2 {
             if let Some(c) = &self.contacts[side] {
-                near(
-                    x.dist(c.curve.eval(u)) - c.deviation.max(LINEAR_RESOLUTION),
-                    PieceRim::Contact(side),
+                let curve_tol = larger_exact(
+                    c.deviation,
+                    LINEAR_RESOLUTION,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
                 );
+                near(x.dist(c.curve.eval(u)) - curve_tol, PieceRim::Contact(side));
             }
         }
         if !self.is_ring() {
             for (end, ue) in [(0, a), (1, b)] {
-                let v = place.y.clamp(v_at(0, ue), v_at(1, ue));
+                let v = clamp_exact(
+                    place.y,
+                    v_at(0, ue),
+                    v_at(1, ue),
+                    "a place on the cross section clamped between its contact points, the left one below the right \
+                     one by the invariant of the blend",
+                );
                 near(x.dist(at(ue, v)) - LINEAR_RESOLUTION, PieceRim::End(end));
             }
         }
-        if let Some((d, rim)) = nearest
-            && d <= tol
-        {
-            return PiecePlace::OnRim(rim);
+        if let Some((d, rim)) = nearest {
+            // The distance beyond the tolerance of the nearest curve against `tol`: within it the point lies on the
+            // curve, and one nearer than the tolerance of the curve by more than `tol` lies on it all the more.
+            match classify(d, tol) {
+                Comparison::Less | Comparison::Within => return PiecePlace::OnRim(rim),
+                Comparison::Greater => {}
+            }
         }
-        let between = |lo: f64, t: f64, hi: f64| lo < t && t < hi;
+        // The point lies off the rim in space by more than the tolerances, so its parameters lie off those of the rim
+        // by far more than their resolution: the sides are decided.
+        let between = |lo: f64, t: f64, hi: f64| {
+            compare_exact(
+                lo,
+                t,
+                "a place off the rim by more than the tolerances, against the rim",
+            ) == Ordering::Less
+                && compare_exact(
+                    t,
+                    hi,
+                    "a place off the rim by more than the tolerances, against the rim",
+                ) == Ordering::Less
+        };
         if (self.is_ring() || between(a, place.x, b)) && between(v_at(0, place.x), place.y, v_at(1, place.x)) {
             PiecePlace::Inside
         } else {
@@ -398,7 +437,11 @@ fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 
                 .blended
                 .contact_at(side, t)
                 .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
-            w = w.max(c.dist(p));
+            w = larger_exact(
+                w,
+                c.dist(p),
+                "widths of the strip on both sides, the larger of which is its width; a tie changes nothing",
+            );
         }
         Ok(w)
     };
@@ -610,17 +653,31 @@ fn cap_reach<'w>(
         // the line of x lies along d, x caps nothing and the segments decide the end; outside it the sign of x · c is
         // far from the noise and says whether x itself or its continuation points to the contact curve.
         let towards = tangent.dot(c);
-        if towards.abs() < CAP_MIN_SINE * Vec2::new(tangent.dot(d), towards).length() {
-            tangent_edges.push(x.edge().id());
-            continue;
-        }
-        // exact: outside the tolerance of CAP_MIN_SINE just above, the sign of x · c is decided.
-        let on_edge = towards > 0.0;
+        let on_edge = match classify(towards, CAP_MIN_SINE * Vec2::new(tangent.dot(d), towards).length()) {
+            Comparison::Within => {
+                tangent_edges.push(x.edge().id());
+                continue;
+            }
+            Comparison::Greater => true,
+            Comparison::Less => false,
+        };
         let h = if on_edge { tangent } else { -tangent };
         let (ha, hb) = (h.dot(d), h.dot(c));
-        if ha <= 0.0 {
+        // The cap meets the contact curve w · cot γ beyond v along the chain, about w · (h · d): within the linear
+        // resolution of v, x is perpendicular to d (γ = 90°, the edge at the corner of a box), which the estimate
+        // counts behind v.
+        let behind = match h.side_within(d, w, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if behind {
             // Behind v: the contact curve meets x or its continuation at the end of the chain.
-            need = need.max(w);
+            need = larger_exact(
+                need,
+                w,
+                "places along the chain where a face caps the blend, the farthest of which the sheet needs; a tie \
+                 changes nothing",
+            );
             continue;
         }
         let mut found = w * ha / hb;
@@ -643,11 +700,25 @@ fn cap_reach<'w>(
                     break;
                 };
                 let to = local(q.point());
-                if to.1 >= w {
-                    if l.id() != x.id() {
+                // Where the loop reaches the side of the contact curve: a far vertex within its tolerance of that side
+                // lies on it, and the place is that of the vertex; one beyond it, the place where the chord to it
+                // crosses the side.
+                let reached = match compare_with_tolerance(to.1, w, q.tolerance()) {
+                    Comparison::Less => None,
+                    Comparison::Within => Some(to.0),
+                    Comparison::Greater => {
                         let f = (w - from.1) / (to.1 - from.1);
-                        let a = from.0 + f * (to.0 - from.0);
-                        found = found.max(a);
+                        Some(from.0 + f * (to.0 - from.0))
+                    }
+                };
+                if let Some(a) = reached {
+                    if l.id() != x.id() {
+                        found = larger_exact(
+                            found,
+                            a,
+                            "places along the chain where a face caps the blend, the farthest of which the sheet \
+                             needs; a tie changes nothing",
+                        );
                     }
                     break;
                 }
@@ -658,11 +729,20 @@ fn cap_reach<'w>(
                 l = if forward { l.next() } else { l.previous() };
             }
         }
-        need = need.max(found);
+        need = larger_exact(
+            need,
+            found,
+            "places along the chain where a face caps the blend, the farthest of which the sheet needs; a tie changes \
+             nothing",
+        );
     }
     Ok(CapReach {
         need,
-        reach: (BLEND_EXTENSION_LIMIT * widest).max(need + widest),
+        reach: larger_exact(
+            BLEND_EXTENSION_LIMIT * widest,
+            need + widest,
+            "reaches of the sheet, the larger of which it needs; a tie changes nothing",
+        ),
         tangent: tangent_edges,
     })
 }
@@ -786,8 +866,10 @@ fn sphere_corner(
     let mut touches = Vec::with_capacity(list.len());
     for (&face, (support, near, region)) in list {
         let foot = support.distance(centre, *near, *region).map_err(|_| unsupported())?;
-        if (foot.distance - radius).abs() > LINEAR_RESOLUTION {
-            return Err(unsupported());
+        match compare_with_tolerance(foot.distance, radius, LINEAR_RESOLUTION) {
+            Comparison::Within => {}
+            // The face lies off the sphere: no sphere fits all faces at the vertex.
+            Comparison::Less | Comparison::Greater => return Err(unsupported()),
         }
         touches.push((face, foot.point));
     }
@@ -797,7 +879,7 @@ fn sphere_corner(
         let u = blended
             .section_through(centre, end_of((i, k)))
             .map_err(|_| unsupported())?;
-        if blended.centre_at(u).dist(centre) > LINEAR_RESOLUTION {
+        if !blended.centre_at(u).coincides(centre, LINEAR_RESOLUTION) {
             return Err(unsupported());
         }
         let e = world.edge(edges[i].1);
@@ -922,13 +1004,22 @@ impl Corners<'_> {
         let tol = self.enclosing(position, tol, on);
         let known = self.corners.iter().position(|c| match (c.on, on) {
             (CornerOn::Vertex(a), CornerOn::Vertex(b)) => a == b,
-            (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) => x == y && c.position.dist(position) <= c.tol + tol,
-            (CornerOn::Nothing, CornerOn::Nothing) => c.position.dist(position) <= c.tol + tol,
+            (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) => x == y && c.position.coincides(position, c.tol + tol),
+            (CornerOn::Nothing, CornerOn::Nothing) => c.position.coincides(position, c.tol + tol),
             _ => false,
         });
         if let Some(i) = known {
             let corner = &mut self.corners[i];
-            corner.tol = corner.tol.max(tol).max(corner.position.dist(position));
+            corner.tol = larger_exact(
+                larger_exact(
+                    corner.tol,
+                    tol,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                ),
+                corner.position.dist(position),
+                "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes \
+                 nothing",
+            );
             return i;
         }
         self.corners.push(SheetCorner { position, tol, on });
@@ -943,9 +1034,16 @@ impl Corners<'_> {
     /// # Preconditions
     /// `corner` is a corner of the sheet; `tol` ≥ 0.
     fn enclose(&mut self, corner: usize, position: pm_numerics::Vec3, tol: f64) -> f64 {
-        assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance against zero, a precondition checked as given") != Ordering::Less,
+            "a tolerance is not negative, got {tol}"
+        );
         let c = &mut self.corners[corner];
-        c.tol = c.tol.max(c.position.dist(position) + tol);
+        c.tol = larger_exact(
+            c.tol,
+            c.position.dist(position) + tol,
+            "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes nothing",
+        );
         c.tol
     }
 
@@ -975,7 +1073,16 @@ impl Corners<'_> {
                 position.dist(edge.curve().eval(t)) + edge.tolerance()
             }
         };
-        tol.max(body).max(LINEAR_RESOLUTION)
+        larger_exact(
+            larger_exact(
+                tol,
+                body,
+                "tolerances of the curves and of the body at a corner, the larger of which encloses both; a tie \
+                 changes nothing",
+            ),
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        )
     }
 }
 
@@ -1060,9 +1167,16 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         spheres.push(corner);
     }
     for (i, end) in ends.iter().enumerate() {
-        if let (Some(&a), Some(&b)) = (corner_at.get(&(i, 0)), corner_at.get(&(i, 1)))
-            && (a >= b || same_parameter(a, b))
-        {
+        let (Some(&a), Some(&b)) = (corner_at.get(&(i, 0)), corner_at.get(&(i, 1))) else {
+            continue;
+        };
+        // Where the cross section of the corner at the start lies at that of the corner at the end within the
+        // parameter resolution, the piece between them has no length: it ends at both corners as well.
+        let overlap = match compare_parameters(a, b) {
+            Comparison::Less => false,
+            Comparison::Within | Comparison::Greater => true,
+        };
+        if overlap {
             // The blend of the edge ends at both corners before it reaches the other: their setbacks overlap.
             let PieceEnd::Corner(c) = end[1] else {
                 unreachable!("an end with a parameter at a corner ends there")
@@ -1088,7 +1202,13 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .flat_map(|j| [(j, 0), (j, 1)])
                 .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
                 .map(|(j, l)| widths[j][l])
-                .fold(widths[i][k], f64::max);
+                .fold(widths[i][k], |widest, w| {
+                    larger_exact(
+                        widest,
+                        w,
+                        "widths of strips, the widest of which measures the extension; a tie changes nothing",
+                    )
+                });
             // A next edge almost tangent to the chain caps nothing; the segments decide that end as any other.
             let at_end = cap_reach(world, edge, k, &blends[i], widest)?;
             (need[k], reach[k]) = (at_end.need, at_end.reach);
