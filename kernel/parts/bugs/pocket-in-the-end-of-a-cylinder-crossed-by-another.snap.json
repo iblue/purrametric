@@ -120,16 +120,16 @@
       "counters": {
         "CandidatePairs": 77,
         "Classifications": 321,
-        "CurveEvaluations": 46002,
+        "CurveEvaluations": 46029,
         "CurveSurfaceIntersections": 41,
         "FaceIntersections": 19,
         "LeafCopies": 18,
         "NewtonSolves": 1163,
         "NewtonSteps": 1538,
-        "Projections": 9124,
+        "Projections": 9133,
         "QuadratureIntervals": 152,
         "RootSteps": 7006,
-        "SurfaceEvaluations": 8032,
+        "SurfaceEvaluations": 8050,
         "SurfaceIntersections": 19
       }
     }

@@ -95,7 +95,7 @@
       "counters": {
         "Classifications": 46,
         "CurveEvaluations": 120480,
-        "CurveSurfaceIntersections": 13,
+        "CurveSurfaceIntersections": 12,
         "Fits": 36,
         "LeafCopies": 28,
         "MarchingSteps": 316,

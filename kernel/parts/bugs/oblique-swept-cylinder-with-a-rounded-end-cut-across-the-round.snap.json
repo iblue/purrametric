@@ -85,21 +85,21 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CandidatePairs": 20,
+        "CandidatePairs": 15,
         "Classifications": 33,
-        "CurveEvaluations": 213915,
-        "CurveSurfaceIntersections": 47,
+        "CurveEvaluations": 195809,
+        "CurveSurfaceIntersections": 44,
         "FaceIntersections": 6,
         "LeafCopies": 7,
         "MarchingSteps": 768,
-        "NewtonSolves": 6629,
-        "NewtonSteps": 10857,
+        "NewtonSolves": 6621,
+        "NewtonSteps": 10841,
         "NotConverged": 495,
-        "Projections": 38748,
+        "Projections": 21195,
         "QuadratureIntervals": 1459,
-        "RootSteps": 3141,
+        "RootSteps": 2943,
         "SubdivisionPairs": 158,
-        "SurfaceEvaluations": 289973,
+        "SurfaceEvaluations": 254346,
         "SurfaceIntersections": 6
       }
     }

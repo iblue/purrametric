@@ -98,7 +98,7 @@ impl CurveEval for Curve {
         each!(self, c => c.span_at(t))
     }
 
-    fn span_boxes(&self, t0: f64, t1: f64) -> Vec<Box3> {
+    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box3>) {
         each!(self, c => c.span_boxes(t0, t1))
     }
 

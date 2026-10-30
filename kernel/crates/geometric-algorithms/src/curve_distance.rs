@@ -23,7 +23,7 @@ pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64
 ///
 /// Invariant: `bounds` ascend from the start to the end of the range, as [`CurveEval::spans`] delivers them, and hold
 /// one more value than `boxes`; box i holds the curve over [bounds[i], bounds[i + 1]] (the first and the last may hold
-/// it over the whole span the range cuts them from, see [`CurveEval::span_boxes`]: every use, the order of the general
+/// it over more of the span the range cuts them from, see [`CurveEval::span_boxes`]: every use, the order of the general
 /// projection and the spans near another curve, needs boxes that hold the curve, not tight ones); `whole` is the union
 /// of the boxes. Established by [`SpanBoxes::new`].
 ///
@@ -51,8 +51,7 @@ impl<'c> SpanBoxes<'c> {
             is_finite_range(t0, t1),
             "the boxes of the spans of a curve need a finite range t0 <= t1, got [{t0}, {t1}]"
         );
-        let bounds = curve.spans(t0, t1);
-        let boxes = curve.span_boxes(t0, t1);
+        let (bounds, boxes) = curve.span_boxes(t0, t1);
         assert_eq!(
             boxes.len() + 1,
             bounds.len().max(1),

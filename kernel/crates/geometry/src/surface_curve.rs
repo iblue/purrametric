@@ -38,15 +38,20 @@ use crate::surface::Surface;
 /// projections of every other caller to build them again; the boxes of a range kept as a whole, which the next caller
 /// asks for with another range.
 ///
+/// The box of a span the range cuts at an end is the union of the kept boxes of the [`CUT_BOX_PIECES`] equal pieces of
+/// its part that the cut piece meets ([`SurfaceCurve::cut_box`]); the box of a range is the union of the kept boxes of
+/// its whole parts and the exact boxes of the cut pieces at its ends ([`CurveEval::bounding_box`]).
+///
 /// Invariant: the curve in the parameter plane lies in the domain of the surface over one interval of its parameter,
 /// the domain of the curve ([`CurveEval::domain`]), and wherever it is evaluated (unrolled on a periodic surface).
 /// Established by the creator, who passes it to [`SurfaceCurve::new`]. `spans` holds per span of
-/// the curve in the parameter plane, keyed by its bounds, its division and the boxes of its parts as the definition
-/// gives them. Established by [`SurfaceCurve::natural`].
+/// the curve in the parameter plane, keyed by its bounds, its division, the boxes of its parts and those of the pieces
+/// of a part as the definition gives them. Established by [`SurfaceCurve::natural`].
 ///
 /// # Cost
 /// The surface and the curve in the parameter plane, both cheap to clone. Per span asked for an entry of about 100
-/// bytes and a box (48 bytes) per part once the boxes are asked for.
+/// bytes and a box (48 bytes) per part once the boxes are asked for; per part a range has cut [`CUT_BOX_PIECES`]
+/// boxes more.
 #[derive(Clone, Debug)]
 pub struct SurfaceCurve {
     surface: Surface,
@@ -58,12 +63,47 @@ pub struct SurfaceCurve {
 /// the curve over these parts.
 ///
 /// Invariant: `boxes`, once built, holds `parts` boxes; box k holds the curve over part k of the span
-/// ([`part_bound`]). Established by [`SurfaceCurve::natural`] and [`SurfaceCurve::part_boxes`].
+/// ([`part_bound`]). `pieces` holds per part k asked for [`CUT_BOX_PIECES`] boxes, box j that of the curve over piece j
+/// of the equal division of part k. Established by [`SurfaceCurve::natural`], [`SurfaceCurve::part_boxes`] and
+/// [`SurfaceCurve::piece_boxes`].
 #[derive(Debug)]
 struct SpanParts {
     parts: usize,
     boxes: Cache<Vec<Box3>>,
+    pieces: KeyedCache<usize, Arc<[Box3]>>,
 }
+
+/// How the boxes of the spans of a curve on a surface take the parts a range cuts at its ends
+/// ([`SurfaceCurve::boxes_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CutEnds {
+    /// The union of the kept boxes of the pieces of the part that the cut piece meets ([`SurfaceCurve::cut_box`]).
+    Pieces,
+    /// The kept box of the whole part cut by the box of the surface over the cut piece ([`Box3::common`]).
+    Exact,
+}
+
+/// Into how many equal pieces a part of a span of a curve on a surface is divided for the box of a range that cuts it
+/// ([`SurfaceCurve::cut_box`]): the box of a cut part reaches at most an eighth of the part beyond the cut piece at
+/// either end. As fine as the start values of the general ways divide a span (eight per span), which see the curve at
+/// that resolution anyway; the pieces are built once per part a range cuts, a box of the surface each.
+///
+/// Decision: the boxes of fixed pieces of the part, kept, not the box of the surface over the cut piece. That box was a
+/// pass over the patches of a blend surface twice per range asked, for the boxes of its ends; on the contact curves of
+/// a round it was a third of the time of the boxes of the spans. Rejected: the box of the whole part, which on a long
+/// part (a quarter of a circle in the parameter plane of a cylinder) holds what a short piece never comes near, and
+/// made the intersections of crossing cylinders solve up to three times as often; the box of the cut piece kept per
+/// range, which grows without bound with the ranges asked; a box from points of the curve and a bound of its speed,
+/// whose bound on a surface is a pass over its patches as well.
+pub const CUT_BOX_PIECES: usize = 8;
+
+/// How much longer than the cut piece the pieces of a part that it meets may be before the box of the cut piece is
+/// taken from the surface instead ([`SurfaceCurve::cut_box`]): twice, so that the box of the pieces holds at most as
+/// much again of the curve as the cut piece. A short range on a long part (the window of a probe of a contact, a
+/// hundred-thousandth of a quarter of a circle on a plane) took the box of a whole piece, an eighth of the quarter, and
+/// the booleans of crossing cylinders evaluated their curves more often; the box of the surface over so short a piece
+/// is a pass over few patches.
+pub const CUT_BOX_REACH: f64 = 2.0;
 
 /// A span of the curve over a range ([`CurveEval::spans`]): its bounds and, in `kept`, the part it lies in of a span
 /// [s0, s1] of the curve in the parameter plane: the division of that span, s0, s1 and the index of the part. Empty
@@ -127,6 +167,7 @@ impl SurfaceCurve {
             Arc::new(SpanParts {
                 parts: self.parts(s0, s1),
                 boxes: Cache::new(),
+                pieces: KeyedCache::new(),
             })
         })
     }
@@ -144,9 +185,79 @@ impl SurfaceCurve {
         })
     }
 
-    /// The box of the curve over the part [t0, t1] of a span.
+    /// The boxes of the [`CUT_BOX_PIECES`] equal pieces of part k of the span [s0, s1] of the curve in the parameter
+    /// plane, divided as `kept` says, kept.
+    ///
+    /// # Cost
+    /// A lookup; on the first ask for the part a box per piece ([`SurfaceCurve::part_box`]).
+    fn piece_boxes(&self, kept: &SpanParts, s0: f64, s1: f64, k: usize) -> Arc<[Box3]> {
+        kept.pieces.get_or_build(k, || {
+            let (p0, p1) = (part_bound(s0, s1, kept.parts, k), part_bound(s0, s1, kept.parts, k + 1));
+            (0..CUT_BOX_PIECES)
+                .map(|j| {
+                    self.part_box(
+                        part_bound(p0, p1, CUT_BOX_PIECES, j),
+                        part_bound(p0, p1, CUT_BOX_PIECES, j + 1),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    /// The box of the curve over [lo, hi], cut from part k of the span [s0, s1] of the curve in the parameter plane:
+    /// the union of the kept boxes of the pieces of the part ([`SurfaceCurve::piece_boxes`]) that [lo, hi] meets; the
+    /// box of the whole part where it meets all of them; where the pieces met reach more than [`CUT_BOX_REACH`] times
+    /// as far as [lo, hi], the kept box of the part cut by the box of the surface over [lo, hi] ([`Box3::common`]).
+    /// Bounds of [lo, hi] beyond the part (a sliver of the next part joined to it, see [`SurfaceCurve::pieces`]) count
+    /// as its ends.
+    ///
+    /// # Cost
+    /// A lookup of the part and of its pieces, a union per piece met; on the first ask the boxes of the pieces; for a
+    /// short cut piece a box of the surface.
+    fn cut_box(&self, kept: &SpanParts, (s0, s1, k): (f64, f64, usize), lo: f64, hi: f64) -> Box3 {
+        let (p0, p1) = (part_bound(s0, s1, kept.parts, k), part_bound(s0, s1, kept.parts, k + 1));
+        let bound = |j: usize| part_bound(p0, p1, CUT_BOX_PIECES, j);
+        let first = (0..CUT_BOX_PIECES).rev().find(|&j| bound(j) <= lo).unwrap_or(0);
+        let last = (0..CUT_BOX_PIECES)
+            .find(|&j| bound(j + 1) >= hi)
+            .unwrap_or(CUT_BOX_PIECES - 1);
+        if bound(last + 1) - bound(first) > CUT_BOX_REACH * (hi - lo) {
+            return self.part_boxes(kept, s0, s1)[k].common(&self.part_box(lo, hi));
+        }
+        if first == 0 && last == CUT_BOX_PIECES - 1 {
+            return self.part_boxes(kept, s0, s1)[k];
+        }
+        self.piece_boxes(kept, s0, s1, k)[first..=last]
+            .iter()
+            .fold(Box3::empty(), |b, x| b.union(x))
+    }
+
+    /// The box of the curve over the part [t0, t1] of a span: that of the surface over the box of the curve in the
+    /// parameter plane.
     fn part_box(&self, t0: f64, t1: f64) -> Box3 {
         self.surface.bounding_box(self.pcurve.bounding_box(t0, t1))
+    }
+
+    /// The boxes of `pieces` ([`SurfaceCurve::pieces`]): those of the whole parts kept, at the first and the last the
+    /// box of the cut part as `ends` says; on a span without bounds the box of the piece itself.
+    ///
+    /// # Cost
+    /// A lookup per piece and those of the cut parts as `ends` says; on the first ask for a span of the curve in the
+    /// parameter plane the boxes of its parts.
+    fn boxes_of(&self, pieces: &[Piece], ends: CutEnds) -> Vec<Box3> {
+        let last = pieces.len().saturating_sub(1);
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match &p.kept {
+                Some((kept, s0, s1, k)) if i == 0 || i == last => match ends {
+                    CutEnds::Pieces => self.cut_box(kept, (*s0, *s1, *k), p.lo, p.hi),
+                    CutEnds::Exact => self.part_boxes(kept, *s0, *s1)[*k].common(&self.part_box(p.lo, p.hi)),
+                },
+                Some((kept, s0, s1, k)) => self.part_boxes(kept, *s0, *s1)[*k],
+                None => self.part_box(p.lo, p.hi),
+            })
+            .collect()
     }
 
     /// The spans of the curve over [t0, t1] ([`CurveEval::spans`]), each with the part of a span of the curve in the
@@ -375,9 +486,30 @@ impl CurveEval for SurfaceCurve {
         CurveDomain { t0, t1, start, end }
     }
 
-    /// The box of the surface over the box of the curve in the parameter plane: conservative.
+    /// The union of the boxes of the spans, each that of the surface over a part of the curve in the parameter plane:
+    /// the kept boxes of the whole parts (see [`SurfaceCurve`]), at the ends the kept box of the part cut by the box of
+    /// the surface over the cut piece; over a range that is not finite or has no width the box of the surface over the
+    /// box of the curve in the parameter plane. Conservative.
+    ///
+    /// Decision: from the kept boxes of the parts, not the box of the surface over the whole range. That box was a pass
+    /// over the patches of a blend surface over the whole range per call, and the boxes of the contact curves of a
+    /// round, asked over their whole range by the crossings with the boundary of a face and by the sewing, were a fifth
+    /// of the time of a round over the tangent chains of a hollow torus. The union is no larger, each box holding the
+    /// surface over a part of the region only; what remains per call are the boxes of the surface over the two cut
+    /// pieces at the ends. Rejected: the ends as [`CurveEval::span_boxes`] takes them, from the kept boxes of the pieces
+    /// of the cut parts, which reach beyond the range by up to a piece at each end: a box of a range is compared as a
+    /// whole with others (a curve with the edges of a face), and that round failed 18 more solves of 2184.
+    ///
+    /// # Cost
+    /// The pieces ([`SurfaceCurve::pieces`]), a lookup and a union per span and the boxes of the surface over the
+    /// cut pieces at the ends.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        self.part_box(t0, t1)
+        if !is_finite_range(t0, t1) || t0 == t1 {
+            return self.part_box(t0, t1);
+        }
+        self.boxes_of(&self.pieces(t0, t1), CutEnds::Exact)
+            .iter()
+            .fold(Box3::empty(), |b, x| b.union(x))
     }
 
     /// The spans of the curve in the parameter plane, each divided into as many equal parts as its box there meets
@@ -405,37 +537,25 @@ impl CurveEval for SurfaceCurve {
         part_at(s0, s1, self.natural(s0, s1).parts, t)
     }
 
-    /// The boxes of the parts of the natural spans, kept (see [`SurfaceCurve`]); the box of a span cut by the range
-    /// that of its whole part cut by the box of the surface over the cut span ([`Box3::common`]); on a span without
-    /// bounds the box of the span itself.
+    /// The spans with the boxes of the parts of the natural spans, kept (see [`SurfaceCurve`]); the box of a span cut
+    /// by the range the union of the kept boxes of the pieces of its part that it meets ([`SurfaceCurve::cut_box`]); on
+    /// a span without bounds the box of the span itself.
     ///
-    /// Decision: the ends cut, not the box of the whole part alone, as [`CurveEval::span_boxes`] would allow. A range
-    /// that cuts a small piece from a long span (a quarter of a circle in the parameter plane, a short edge on it)
-    /// took the box of the whole quarter, which came near curves the piece never comes near: the intersections in
-    /// the booleans of crossing cylinders scanned spans they had left out and solved more. The two boxes of the ends
-    /// cost what every box of a span cost before the boxes were kept.
+    /// Decision: the ends narrowed, not the box of the whole part alone, as [`CurveEval::span_boxes`] would allow. A
+    /// range that cuts a small piece from a long span (a quarter of a circle in the parameter plane, a short edge on it)
+    /// took the box of the whole quarter, which came near curves the piece never comes near: the intersections in the
+    /// booleans of crossing cylinders scanned spans they had left out and solved more.
     ///
     /// # Cost
-    /// The spans ([`CurveEval::spans`]) and a lookup per span, the box of the surface over each end; on the first ask
-    /// for a span of the curve in the parameter plane the boxes of its parts.
-    fn span_boxes(&self, t0: f64, t1: f64) -> Vec<Box3> {
+    /// The pieces ([`SurfaceCurve::pieces`]) and a lookup per span, two more for the cut parts at the ends; on the
+    /// first ask for a span of the curve in the parameter plane the boxes of its parts, and on the first cut of a part
+    /// those of its pieces.
+    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box3>) {
         let pieces = self.pieces(t0, t1);
-        let last = pieces.len().saturating_sub(1);
-        pieces
-            .iter()
-            .enumerate()
-            .map(|(i, p)| match &p.kept {
-                Some((kept, s0, s1, k)) => {
-                    let whole = self.part_boxes(kept, *s0, *s1)[*k];
-                    if i == 0 || i == last {
-                        whole.common(&self.part_box(p.lo, p.hi))
-                    } else {
-                        whole
-                    }
-                }
-                None => self.part_box(p.lo, p.hi),
-            })
-            .collect()
+        let mut spans = Vec::with_capacity(pieces.len() + 1);
+        spans.push(t0);
+        spans.extend(pieces.iter().map(|p| p.hi));
+        (spans, self.boxes_of(&pieces, CutEnds::Pieces))
     }
 
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
@@ -531,6 +651,7 @@ mod tests {
             (1.0, 2.0),
             (1.0 - rounding, 2.0 + rounding),
             (0.45, 0.55),
+            (0.5, 0.5001),
             (-0.5, 3.4),
         ]
     }
@@ -565,29 +686,87 @@ mod tests {
         assert_eq!(inner[1..inner.len() - 1], whole[..]);
     }
 
+    /// The box of the surface over the pieces of the division of the span [s0, s1] of [`winding`] that `[lo, hi]`
+    /// meets, computed piece by piece: the general case of the box of a cut part, the box of the whole span where it
+    /// meets every piece; where the pieces met reach more than [`CUT_BOX_REACH`] times as far, the box of the whole
+    /// span cut by that of the cut piece.
+    fn pieces_met(c: &SurfaceCurve, (s0, s1): (f64, f64), lo: f64, hi: f64) -> Box3 {
+        let bound = |j: usize| part_bound(s0, s1, CUT_BOX_PIECES, j);
+        let met: Vec<usize> = (0..CUT_BOX_PIECES)
+            .filter(|&j| bound(j + 1) > lo && bound(j) < hi)
+            .collect();
+        let (first, last) = (met[0], met[met.len() - 1]);
+        if bound(last + 1) - bound(first) > CUT_BOX_REACH * (hi - lo) {
+            return c.part_box(s0, s1).common(&c.part_box(lo, hi));
+        }
+        if met.len() == CUT_BOX_PIECES {
+            return c.part_box(s0, s1);
+        }
+        met.iter()
+            .map(|&j| c.part_box(bound(j), bound(j + 1)))
+            .fold(Box3::empty(), |b, x| b.union(&x))
+    }
+
     #[test]
-    fn the_kept_boxes_of_the_spans_are_those_of_each_span_or_of_the_whole_span_at_the_ends() {
-        // The boxes kept per span against the box of each span by itself, the general case: the same inside the
-        // range, and at its ends the box of the whole span cut by that of the cut one. Asked again, from a clone and
-        // from another range, the same.
+    fn the_kept_boxes_of_the_spans_are_those_of_each_span_or_of_the_pieces_of_the_cut_span_at_the_ends() {
+        // The boxes kept per span against the box of the surface over each span by itself, the general case: the same
+        // inside the range; at its ends the union of the boxes of the pieces of the whole span that the cut span meets,
+        // which holds the curve over it and is no larger than the box of the whole span. The spans are those of
+        // `spans`; asked again, from a clone and from another range, the same.
         let c = winding();
         for (t0, t1) in ranges() {
-            let spans = c.spans(t0, t1);
-            let kept = c.span_boxes(t0, t1);
+            let (spans, kept) = c.span_boxes(t0, t1);
+            assert_eq!(spans, c.spans(t0, t1));
             assert_eq!(kept.len() + 1, spans.len());
             let last = kept.len() - 1;
             for (i, (w, b)) in spans.windows(2).zip(&kept).enumerate() {
-                let own = c.bounding_box(w[0], w[1]);
-                let (s0, s1) = c.span_at(w[0] + (w[1] - w[0]) / 2.0);
+                let own = c.part_box(w[0], w[1]);
+                let whole = c.span_at(w[0] + (w[1] - w[0]) / 2.0);
                 if i == 0 || i == last {
-                    assert_eq!(*b, c.bounding_box(s0, s1).common(&own), "{w:?} over [{t0}, {t1}]");
+                    assert_eq!(*b, pieces_met(&c, whole, w[0], w[1]), "{w:?} over [{t0}, {t1}]");
+                    assert_eq!(b.union(&c.part_box(whole.0, whole.1)), c.part_box(whole.0, whole.1));
                 } else {
                     assert_eq!(*b, own, "{w:?} over [{t0}, {t1}]");
                 }
+                for k in 0..=8 {
+                    let t = w[0] + (w[1] - w[0]) * f64::from(k) / 8.0;
+                    assert!(b.expanded(1e-12).contains(c.eval(t)), "{t} beyond the box of {w:?}");
+                }
             }
-            assert_eq!(c.span_boxes(t0, t1), kept);
-            assert_eq!(c.clone().span_boxes(t0, t1), kept);
+            assert_eq!(c.span_boxes(t0, t1), (spans.clone(), kept.clone()));
+            assert_eq!(c.clone().span_boxes(t0, t1), (spans, kept));
         }
+    }
+
+    #[test]
+    fn the_box_of_a_range_is_the_union_of_the_boxes_of_its_spans() {
+        // The general case, the union of the kept boxes inside and the boxes of the whole spans cut by those of the cut
+        // ones at the ends, against the special cases of a range without width and of a range without end, which take
+        // the box of the surface over the box of the curve in the parameter plane. Over a range of whole parts the
+        // union is no larger than that box over the range, which it replaces.
+        let c = winding();
+        for (t0, t1) in ranges() {
+            let (spans, kept) = c.span_boxes(t0, t1);
+            let last = kept.len() - 1;
+            let union = spans
+                .windows(2)
+                .zip(&kept)
+                .enumerate()
+                .fold(Box3::empty(), |b, (i, (w, x))| {
+                    let (s0, s1) = c.span_at(w[0] + (w[1] - w[0]) / 2.0);
+                    let end = c.part_box(s0, s1).common(&c.part_box(w[0], w[1]));
+                    b.union(if i == 0 || i == last { &end } else { x })
+                });
+            assert_eq!(c.bounding_box(t0, t1), union, "[{t0}, {t1}]");
+            check_curve_bounds(&c, t0, t1);
+        }
+        for (t0, t1) in [(0.0, 3.0), (1.0, 2.0)] {
+            let over_region = c.part_box(t0, t1);
+            assert_eq!(over_region.union(&c.bounding_box(t0, t1)), over_region, "[{t0}, {t1}]");
+        }
+        assert_eq!(c.bounding_box(1.5, 1.5), c.part_box(1.5, 1.5));
+        let h = helix();
+        assert_eq!(h.bounding_box(0.0, f64::INFINITY), h.part_box(0.0, f64::INFINITY));
     }
 
     #[test]
