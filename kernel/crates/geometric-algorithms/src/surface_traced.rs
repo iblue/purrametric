@@ -584,6 +584,20 @@ enum Way {
     General,
 }
 
+/// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
+/// ([`Search::exit`]).
+enum ExitAt {
+    /// By the corrector with the bound `value` of the parameter `axis` as condition, from the point at the fraction of
+    /// the step along the straight way between the nodes (`straight`) or along the piece of the guide.
+    Corrected {
+        straight: bool,
+        axis: ParameterAxis,
+        value: f64,
+    },
+    /// Known: the pole of the surface that the branch runs through, where the bound is one point.
+    Pole(GuidePoint),
+}
+
 /// The search of one call: the pair with its form, the region cut to the domains with the reasons at its sides, and
 /// the tolerance.
 struct Search<'s> {
@@ -1578,9 +1592,23 @@ impl<'s> Search<'s> {
     /// # Cost
     /// The Bézier points of the piece per side; the roots of one component only where its hull reaches over a bound
     /// that both nodes lie within.
+    ///
+    /// Addition: the bound at a pole. Where the range of a surface ends at a pole ([`DomainLimit::Pole`]), the bound
+    /// is one point in space, which a branch cannot pass beyond: it runs through the pole or by it, and beyond the
+    /// pole it comes back into the range at another u. A branch ends there only if it runs through the pole, i.e. if
+    /// the pole lies on the other surface within the tolerance and within the step; the point is then the pole itself,
+    /// without the corrector, whose condition on the parameter fixes nothing at the pole (every u names it). Otherwise
+    /// the bound is no exit, however the nodes and the piece between them lie in (u, v): near the pole u turns fast,
+    /// and the piece of the guide between two nodes, a curve in (u, v), cuts across the pole where the branch goes
+    /// around it. The round of r = 96 of an edge beside a sphere crossed the plane of its poles 0.08 mm from the
+    /// lower one; the piece between nodes 0.4 mm and 0.03 mm from the pole dipped beyond v = −π/2, and the corrector
+    /// on that bound did not converge (it failed as well at 60.5 and 61, and the branch passed the pole within 0.02 to
+    /// 0.14 mm at every radius between 95 and 97). Rejected: the corrector with the bound as condition at the pole,
+    /// which is singular there; ending the branch at every pole it passes near, which cuts a branch in two that goes
+    /// on, as the same intersection does at a radius beside it.
     fn exit(&self, from: &GuideNode, to: &GuideNode) -> Result<Option<(GuidePoint, Side, usize)>, IntersectionError> {
-        // The fraction of the step, whether it is one along the straight way, the side, the axis, the bound, its index.
-        let mut first: Option<(f64, bool, Side, ParameterAxis, f64, usize)> = None;
+        // The fraction of the step, the side, the index of the bound and how the point there is found.
+        let mut first: Option<(f64, Side, usize, ExitAt)> = None;
         for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
             let uv = self.uv(side);
             let (x0, x1) = (from.point().uv(side), to.point().uv(side));
@@ -1595,6 +1623,14 @@ impl<'s> Search<'s> {
                     (uv.min.component(axis), 2 * axis),
                     (uv.max.component(axis), 2 * axis + 1),
                 ] {
+                    if self.limits[i][index] == Some(DomainLimit::Pole) {
+                        if let Some((f, q)) = self.pole_on_step(from, to, side, x0.with_component(axis, bound))
+                            && first.as_ref().is_none_or(|x| f < x.0)
+                        {
+                            first = Some((f, side, index, ExitAt::Pole(q)));
+                        }
+                        continue;
+                    }
                     let below = index % 2 == 0;
                     let outside = if below { c1 < bound } else { c1 > bound };
                     let crossing = if outside {
@@ -1604,15 +1640,24 @@ impl<'s> Search<'s> {
                             .map(|s| (s, false))
                     };
                     if let Some((f, straight)) = crossing
-                        && first.is_none_or(|x| f < x.0)
+                        && first.as_ref().is_none_or(|x| f < x.0)
                     {
-                        first = Some((f, straight, side, line, bound, index));
+                        let at = ExitAt::Corrected {
+                            straight,
+                            axis: line,
+                            value: bound,
+                        };
+                        first = Some((f, side, index, at));
                     }
                 }
             }
         }
-        let Some((f, straight, side, axis, value, index)) = first else {
+        let Some((f, side, index, at)) = first else {
             return Ok(None);
+        };
+        let (straight, axis, value) = match at {
+            ExitAt::Pole(q) => return Ok(Some((q, side, index))),
+            ExitAt::Corrected { straight, axis, value } => (straight, axis, value),
         };
         let start = if straight {
             GuidePoint {
@@ -1628,6 +1673,47 @@ impl<'s> Search<'s> {
             .correct_with(start, Condition::Parameter { side, axis, value })
             .map_err(|_| IntersectionError::NotConverged(start.position))?;
         Ok(Some((q, side, index)))
+    }
+
+    /// The pole at `at` of the surface of `side` as the point where the branch runs through it within the step from
+    /// `from` to `to`, with its fraction of the step: if it lies on the other surface within the tolerance and no
+    /// farther from either node than they lie apart (plus the tolerance); empty otherwise. `at` is any (u, v) of the
+    /// pole, which names it for every value of the other parameter.
+    ///
+    /// # Cost
+    /// An evaluation of the surface and a projection onto the other one.
+    fn pole_on_step(&self, from: &GuideNode, to: &GuideNode, side: Side, at: Vec2) -> Option<(f64, GuidePoint)> {
+        let (own, other, other_uv) = match side {
+            Side::A => (self.a, self.b, self.region.uv_b),
+            Side::B => (self.b, self.a, self.region.uv_a),
+        };
+        let pole = own.eval(at.x, at.y);
+        let step = from.position.dist(to.position) + self.tol;
+        let (before, after) = (from.position.dist(pole), to.position.dist(pole));
+        if before > step || after > step {
+            return None;
+        }
+        let (on_other, distance) = surface_distance::project(other, pole, other_uv);
+        if distance > self.tol {
+            return None;
+        }
+        let (uv_a, uv_b) = match side {
+            Side::A => (at, on_other),
+            Side::B => (on_other, at),
+        };
+        let fraction = if before + after > 0.0 {
+            before / (before + after)
+        } else {
+            0.0
+        };
+        Some((
+            fraction,
+            GuidePoint {
+                position: pole,
+                uv_a,
+                uv_b,
+            },
+        ))
     }
 
     /// Where the piece of the guide from `from` to `to`, whose end lies within the bound `bound` of the range of
@@ -2734,10 +2820,10 @@ mod tests {
 
     use pm_geometry::{Cylinder, Frame, Plane, Sphere, Torus};
     use pm_numerics::Box3;
-    use pm_numerics::{acos, sin_cos};
+    use pm_numerics::{acos, asin, atan2, sin_cos};
 
     use super::*;
-    use crate::surface_test_support::{TOL, frame, on_both};
+    use crate::surface_test_support::{TOL, frame, on_both, region};
     use crate::{BranchEnds, GeometricAlgorithmsSurface, SurfaceIntersection};
 
     /// [`traced`] by the general way of the search for start points also where a side has a signed distance: the
@@ -3297,6 +3383,89 @@ mod tests {
                 "u at the pole continues the curve"
             );
         }
+    }
+
+    /// The node at θ of the circle where the plane x = −`offset` cuts the sphere of radius 10 about z, θ = 0 nearest to
+    /// its lower pole: (−offset, ρ·sin θ, −ρ·cos θ) with ρ = √(100 − offset²), t = ρ·θ its arc length. The rates and
+    /// accelerations on the plane are exact; those on the sphere, (u, v) = (atan2(y, x), asin(z / 10)), are central
+    /// differences of the exact (u, v) over [`POLE_DIFFERENCE`].
+    fn node_by_the_pole(plane: &Surface, offset: f64, theta: f64) -> GuideNode {
+        let rho = sqrt(100.0 - offset * offset);
+        let at = |th: f64| {
+            let (s, c) = sin_cos(th);
+            Vec3::new(-offset, rho * s, -rho * c)
+        };
+        let on_sphere = |th: f64| {
+            let p = at(th);
+            Vec2::new(pm_geometry::unroll(atan2(p.y, p.x), PI, TAU), asin(p.z / 10.0))
+        };
+        let h = POLE_DIFFERENCE;
+        let (before, here, after) = (on_sphere(theta - h), on_sphere(theta), on_sphere(theta + h));
+        let (s, c) = sin_cos(theta);
+        let tangent = Vec3::new(0.0, c, s);
+        let curvature = Vec3::new(0.0, -s, c) * (1.0 / rho);
+        let Surface::Plane(p) = plane else {
+            panic!("a plane");
+        };
+        let (fx, fy) = (p.frame().x(), p.frame().y());
+        GuideNode {
+            t: rho * theta,
+            position: at(theta),
+            tangent,
+            curvature,
+            uv_a: plane.uv_of(at(theta), Vec2::ZERO).expect("a plane"),
+            uv_b: here,
+            rate_a: Vec2::new(tangent.dot(fx), tangent.dot(fy)),
+            rate_b: (after - before) * (1.0 / (2.0 * h * rho)),
+            accel_a: Vec2::new(curvature.dot(fx), curvature.dot(fy)),
+            accel_b: (after - here * 2.0 + before) * (1.0 / (h * h * rho * rho)),
+        }
+    }
+
+    /// The step of the central differences of (u, v) on the sphere in [`node_by_the_pole`], in radians of θ: small
+    /// against the distance of the nodes from the pole over the radius (3·10⁻³), large against the rounding of the
+    /// arc tangent.
+    const POLE_DIFFERENCE: f64 = 1e-6;
+
+    #[test]
+    fn a_step_by_the_pole_of_a_sphere_does_not_leave_its_range() {
+        // Planes 0.01, 0.005 and 0.002 from the lower pole of the sphere and steps of their circles that pass the pole
+        // between nodes 0.4 or 0.1 and 0.03 to 0.007 mm beside it, as the round of r = 96 beside a sphere took one: u
+        // turns by up to 3 over the step, the piece of the guide in (u, v) dips 0.002 to 0.01 below v = −π/2, where
+        // the branch goes around the pole, and the corrector on that bound did not converge. No exit.
+        for (offset, from, to) in [(0.01, -0.04, 0.003), (0.005, -0.04, 0.001), (0.002, -0.01, 0.0005)] {
+            let plane = Surface::Plane(Plane::new(frame(Vec3::new(-offset, 0.0, 0.0), Vec3::X)));
+            let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
+            let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &[], TOL).expect("a search");
+            let (a, b) = (
+                node_by_the_pole(&plane, offset, from),
+                node_by_the_pole(&plane, offset, to),
+            );
+            let lowest = a
+                .uv_piece(&b, Side::B)
+                .iter()
+                .map(|p| p.y)
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                lowest < -FRAC_PI_2,
+                "the piece dips below the pole at {offset}: {lowest}"
+            );
+            assert_eq!(search.exit(&a, &b), Ok(None), "at {offset}");
+        }
+    }
+
+    #[test]
+    fn a_step_through_the_pole_of_a_sphere_ends_at_the_pole() {
+        // The plane through the poles: the branch runs through the lower one within the step and ends there, at the
+        // pole itself, on the bound v = −π/2 of the sphere.
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::X)));
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
+        let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &[], TOL).expect("a search");
+        let from = node_by_the_pole(&plane, 0.0, -0.04);
+        let to = node_by_the_pole(&plane, 0.0, 0.003);
+        let (q, side, index) = search.exit(&from, &to).expect("no failure").expect("an exit");
+        assert_eq!((side, index), (Side::B, 2), "the lower bound of v on the sphere");
+        assert!(q.position.dist(Vec3::new(0.0, 0.0, -10.0)) < TOL, "at the pole: {q:?}");
     }
 
     /// A sphere of radius 10 about z and a cylinder of radius 50 about an axis along x at `at` along the direction
