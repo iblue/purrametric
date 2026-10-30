@@ -5,11 +5,15 @@
 //! Deviation: the cross sections `Chamfer`, `Conic` and `Curvature`, the smooth course and the support `Curve` of a
 //! cliff edge join with the blends that need them.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, larger_exact};
+use pm_numerics::{
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, clamp_exact,
+    classify, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+};
 
 use crate::analytic_box::conic_range;
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
@@ -65,7 +69,12 @@ impl Law {
     /// At least two samples, strictly ascending in `at`.
     pub fn linear(samples: Vec<Sample>) -> Law {
         assert!(
-            samples.len() >= 2 && samples.windows(2).all(|w| w[0].at < w[1].at),
+            samples.len() >= 2
+                && samples.windows(2).all(|w| compare_exact(
+                    w[0].at,
+                    w[1].at,
+                    "fractions of the samples as given, whose strict order is the precondition, checked as given"
+                ) == Ordering::Less),
             "a linear course has at least two samples ascending strictly, got {samples:?}"
         );
         Law::Linear(samples)
@@ -104,14 +113,27 @@ impl Law {
     pub fn is_constant(&self) -> bool {
         match self {
             Law::Constant(_) => true,
-            Law::Linear(samples) => samples.windows(2).all(|w| w[0].value == w[1].value),
+            Law::Linear(samples) => samples.windows(2).all(|w| {
+                compare_exact(
+                    w[0].value,
+                    w[1].value,
+                    "values of the samples as given by the definition, which a constant course repeats exactly",
+                ) == Ordering::Equal
+            }),
             Law::Part(whole, ..) => whole.is_constant(),
         }
     }
 
     /// The two samples of the piece of a linear course that holds `fraction`, the first or the last piece beyond them.
     fn piece(samples: &[Sample], fraction: f64) -> (Sample, Sample) {
-        let i = samples[1..samples.len() - 1].partition_point(|s| s.at <= fraction);
+        let i = samples[1..samples.len() - 1].partition_point(|s| {
+            compare_exact(
+                s.at,
+                fraction,
+                "a fraction against the samples, the knots of the course: on a sample the piece after it, where both \
+                 pieces have the same value",
+            ) != Ordering::Greater
+        });
         (samples[i], samples[i + 1])
     }
 
@@ -125,7 +147,13 @@ impl Law {
                 .iter()
                 .map(|s| s.value)
                 .chain([self.at(0.0), self.at(1.0)])
-                .fold(f64::INFINITY, f64::min),
+                .fold(f64::INFINITY, |a, b| {
+                    smaller_exact(
+                        a,
+                        b,
+                        "values of the course, of which the smallest bounds it; a tie changes nothing",
+                    )
+                }),
             Law::Part(whole, ..) => whole.min(),
         }
     }
@@ -140,7 +168,13 @@ impl Law {
                 .iter()
                 .map(|s| s.value)
                 .chain([self.at(0.0), self.at(1.0)])
-                .fold(f64::NEG_INFINITY, f64::max),
+                .fold(f64::NEG_INFINITY, |a, b| {
+                    larger_exact(
+                        a,
+                        b,
+                        "values of the course, of which the largest bounds it; a tie changes nothing",
+                    )
+                }),
             Law::Part(whole, ..) => whole.max(),
         }
     }
@@ -151,7 +185,10 @@ impl Law {
     /// # Preconditions
     /// f0 < f1.
     pub fn restricted(&self, f0: f64, f1: f64) -> Law {
-        assert!(f0 < f1, "a part of a course has f0 < f1, got {f0} and {f1}");
+        assert!(
+            compare_exact(f0, f1, "the ends of a part as given, whose order is the precondition") == Ordering::Less,
+            "a part of a course has f0 < f1, got {f0} and {f1}"
+        );
         match self {
             Law::Constant(value) => Law::Constant(*value),
             Law::Part(whole, g0, g1) => Law::Part(whole.clone(), g0 + f0 * (g1 - g0), g0 + f1 * (g1 - g0)),
@@ -358,7 +395,10 @@ impl BlendSupport {
         radius: f64,
         start: Vec3,
     ) -> Result<Vec3, SolveError> {
-        assert!(radius > 0.0, "the radius of a ball is positive, got {radius}");
+        assert!(
+            compare_exact(radius, 0.0, "a radius as given, whose sign is the precondition") == Ordering::Greater,
+            "the radius of a ball is positive, got {radius}"
+        );
         let x = Newton::solve(
             |x: &[f64; 3]| {
                 let p = Vec3::new(x[0], x[1], x[2]);
@@ -535,7 +575,8 @@ enum Section2 {
 }
 
 impl Section2 {
-    /// The support moved by `distance` along its normal; empty where a circle shrinks to nothing.
+    /// The support moved by `distance` along its normal; empty where a circle shrinks to nothing, to a radius within
+    /// the linear resolution: a point, about which every direction is a normal and no foot is decided.
     fn offset(self, distance: f64) -> Option<Section2> {
         match self {
             Section2::Line { n, c } => Some(Section2::Line { n, c: c + distance }),
@@ -545,11 +586,14 @@ impl Section2 {
                 outward,
             } => {
                 let moved = radius + outward * distance;
-                (moved > 0.0).then_some(Section2::Circle {
-                    centre,
-                    radius: moved,
-                    outward,
-                })
+                match classify(moved, LINEAR_RESOLUTION) {
+                    Comparison::Greater => Some(Section2::Circle {
+                        centre,
+                        radius: moved,
+                        outward,
+                    }),
+                    Comparison::Less | Comparison::Within => None,
+                }
             }
         }
     }
@@ -708,11 +752,13 @@ impl Surface {
             return no_section;
         };
         let e2 = plane.coordinates(e_point);
-        let Some(m2) = ol
-            .meet(or)
-            .into_iter()
-            .min_by(|p, q| (*p - e2).length().total_cmp(&(*q - e2).length()))
-        else {
+        let Some(m2) = ol.meet(or).into_iter().min_by(|p, q| {
+            compare_exact(
+                (*p - e2).length(),
+                (*q - e2).length(),
+                "distances of the candidates for the centre, the nearer of which is it; on a tie the first stays",
+            )
+        }) else {
             return no_section;
         };
         let (Some(cl), Some(cr)) = (sl.foot(m2), sr.foot(m2)) else {
@@ -720,13 +766,18 @@ impl Surface {
         };
         // About an axis, a centre within the linear resolution of it lies on it: the edge is a circle of the radius
         // of the blend (a designer rounds an arc of radius r with r), and the torus would be a sphere within the
-        // resolution, with a major radius of rounding noise and parameters that degenerate.
-        let on_axis = matches!(symmetry, Symmetry::Rotation(_)) && m2.x.abs() <= LINEAR_RESOLUTION;
+        // resolution, with a major radius of rounding noise and parameters that degenerate. A centre beyond the axis
+        // by more than the resolution has no section: the edge is more tightly curved than the radius.
+        let on_axis = match symmetry {
+            Symmetry::Translation(_) => false,
+            Symmetry::Rotation(_) => match classify(m2.x, LINEAR_RESOLUTION) {
+                Comparison::Less => return no_section,
+                Comparison::Within => true,
+                Comparison::Greater => false,
+            },
+        };
         let m2 = if on_axis { Vec2::new(0.0, m2.y) } else { m2 };
         let centre = plane.point(m2);
-        if matches!(symmetry, Symmetry::Rotation(_)) && m2.x < 0.0 {
-            return no_section;
-        }
         let Some(shoulder) = (e_point - centre).normalized() else {
             return no_section;
         };
@@ -739,7 +790,16 @@ impl Surface {
         let (left_point, right_point) = (plane.point(cl), plane.point(cr));
         let (v_left, v_right) = (place(left_point), place(right_point));
         assert!(
-            v_left < 0.0 && v_right > 0.0,
+            compare_exact(
+                v_left,
+                0.0,
+                "a place of a contact point, whose sign is the precondition, checked as given"
+            ) == Ordering::Less
+                && compare_exact(
+                    v_right,
+                    0.0,
+                    "a place of a contact point, whose sign is the precondition, as given"
+                ) == Ordering::Greater,
             "the left support of a blend lies at negative place on the cross section, the right one at positive, got \
              {v_left} and {v_right}"
         );
@@ -753,9 +813,13 @@ impl Surface {
                 let (rho, h) = (m2.x, m2.y);
                 // A contact point on the axis is a pole of the sphere (the rim of a rod rounded with its own radius),
                 // otherwise it lies off the axis on the side of the edge.
-                let off_axis = |p: Vec3| {
-                    let x = plane.direction(p - frame.origin()).x;
-                    x > 0.0 || (on_axis && x.abs() <= LINEAR_RESOLUTION)
+                // Within the linear resolution of the axis a contact point lies on it, a pole only of the sphere;
+                // about the circle of a torus it would be a pole of a torus that touches its axis, which does not
+                // fold.
+                let off_axis = |p: Vec3| match classify(plane.direction(p - frame.origin()).x, LINEAR_RESOLUTION) {
+                    Comparison::Greater => true,
+                    Comparison::Within => on_axis,
+                    Comparison::Less => false,
                 };
                 if !off_axis(left_point) || !off_axis(right_point) {
                     return None;
@@ -764,14 +828,16 @@ impl Surface {
                 let beta = atan2(s2.y, s2.x);
                 let axis_frame = Frame::new(frame.origin() + frame.z() * h, frame.z(), frame.x())
                     .expect("x of the frame of the edge is perpendicular to its axis");
-                let surface = if rho > 0.0 {
-                    Surface::Torus(Torus::new(axis_frame, rho, radius))
-                } else {
+                // A centre off the axis lies beyond the linear resolution of it (decided above), so the major radius
+                // of the torus is not rounding noise.
+                let surface = if on_axis {
                     Surface::Sphere(Sphere::new(
                         Frame::new(centre, frame.z(), frame.x())
                             .expect("x of the frame of the edge is perpendicular to its axis"),
                         radius,
                     ))
+                } else {
+                    Surface::Torus(Torus::new(axis_frame, rho, radius))
                 };
                 (surface, beta)
             }
@@ -792,7 +858,12 @@ impl Surface {
             beta,
         };
         let s = blended.on_surface(t0, 0.0);
-        blended.normal_reversed = blended.surface.normal(s.x, s.y).dot(shoulder) < 0.0;
+        blended.normal_reversed = compare_exact(
+            blended.surface.normal(s.x, s.y).dot(shoulder),
+            0.0,
+            "the normal of the surface at the shoulder point is parallel to the shoulder direction: the product is ±1, \
+             far from zero",
+        ) == Ordering::Less;
         Some(Ok(blended))
     }
 
@@ -817,7 +888,17 @@ impl Surface {
             (Surface::Torus(torus), Symmetry::Rotation(frame)) => {
                 let d = frame.origin() - torus.frame().origin();
                 let off_axis = d.perpendicular_to(torus.frame().z()).length();
-                off_axis < torus.minor().min(torus.major().abs()) - off_axis
+                let bound = smaller_exact(
+                    torus.minor(),
+                    torus.major().abs(),
+                    "stored radii of the torus, the smaller of which bounds; a tie changes nothing",
+                );
+                // Where the measurement does not decide, the surface counts as not keeping its shape: the blend then
+                // does not fold, and the procedural blend surface holds for every support.
+                match compare_with_tolerance(off_axis, bound - off_axis, LINEAR_RESOLUTION) {
+                    Comparison::Less => true,
+                    Comparison::Within | Comparison::Greater => false,
+                }
             }
             (Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_), Symmetry::Translation(_))
             | (Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_), _) => false,
@@ -1008,7 +1089,11 @@ impl Blended {
         };
         let (v_left, v_right) = self.contact_places();
         let reach = conic_range(major, minor, 0.0, v_left + self.beta, v_right + self.beta);
-        (reach.lo < -LINEAR_RESOLUTION).then_some(u0)
+        // Within the linear resolution of the axis the band touches it in a pole, no fold.
+        match classify(reach.lo, LINEAR_RESOLUTION) {
+            Comparison::Less => Some(u0),
+            Comparison::Within | Comparison::Greater => None,
+        }
     }
 
     /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
@@ -1036,9 +1121,17 @@ impl Blended {
             let edge = b.edge();
             let (t0, t1) = b.range();
             let reach = edge.domain(t0 - (t1 - t0), t1 + (t1 - t0));
-            let start = near_u.clamp(reach.t0, reach.t1);
+            let start = clamp_exact(
+                near_u,
+                reach.t0,
+                reach.t1,
+                "the start of Newton into the range it searches, whose ends are the bounds of the search",
+            );
             let speed = edge.derivative(start).length();
-            if speed == 0.0 {
+            // Only a speed of exactly zero leaves the target of Newton, scaled by it, empty; any other speed scales a
+            // target, and whether Newton meets it decides the convergence.
+            if compare_exact(speed, 0.0, "a length, not negative, whose zero alone leaves no target") == Ordering::Equal
+            {
                 return Err(SolveError::Singular);
             }
             let x = Newton::solve(
@@ -1052,12 +1145,18 @@ impl Blended {
                 [reach.t1],
                 CORRECTOR_TARGET * speed,
             )?;
-            // A foot, not the farthest point: the distance has a minimum there.
+            // A foot, not the farthest point: the distance has a minimum there, its second derivative by the parameter
+            // |C′|² − (q − C) · C″ is positive. It vanishes where q lies at the centre of curvature; an offset of q by
+            // the linear resolution moves (q − C) · C″ by that times |C″|, and within it the foot is not decided.
             let d = edge.derivatives(x[0], 2);
-            if (q - d.at(0)).dot(d.at(2)) >= d.at(1).dot(d.at(1)) {
-                return Err(SolveError::NotConverged);
+            match compare_with_tolerance(
+                (q - d.at(0)).dot(d.at(2)),
+                d.at(1).dot(d.at(1)),
+                LINEAR_RESOLUTION * d.at(2).length(),
+            ) {
+                Comparison::Less => return Ok(x[0]),
+                Comparison::Within | Comparison::Greater => return Err(SolveError::NotConverged),
             }
-            return Ok(x[0]);
         }
         let u = self.t_ref + self.folded().shift(self.contact_ref[0].position, p);
         Ok(match self.folded() {
@@ -1119,7 +1218,11 @@ impl Blended {
         };
         let p = self.contact_ref[side.index()].position;
         let rho = (p - frame.origin()).perpendicular_to(frame.z()).length();
-        (rho <= LINEAR_RESOLUTION).then_some(p)
+        // Within the linear resolution of the axis the contact point lies on it; a distance is not negative.
+        match classify(rho, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => Some(p),
+            Comparison::Greater => None,
+        }
     }
 
     /// The contact curve with the support `side` over [u0, u1], in the parameter of the edge.
@@ -1219,10 +1322,14 @@ impl Blended {
             }
             (_, Symmetry::Rotation(frame)) => {
                 let turn = support.derivatives(point.uv.x, point.uv.y, 1).at(1, 0);
-                let k = if turn.dot(frame.z().cross(point.position - frame.origin())) > 0.0 {
-                    1.0
-                } else {
-                    -1.0
+                let k = match compare_exact(
+                    turn.dot(frame.z().cross(point.position - frame.origin())),
+                    0.0,
+                    "the turn of the support along the circle of a contact point off the axis is parallel to the \
+                     tangent of the rotation: the product is ± their lengths, far from zero",
+                ) {
+                    Ordering::Greater => 1.0,
+                    Ordering::Less | Ordering::Equal => -1.0,
                 };
                 PCurve::Line2(Line2::new(
                     Vec2::new(point.uv.x - k * self.t_ref, point.uv.y),
@@ -1279,12 +1386,17 @@ impl Blended {
     }
 
     /// The circle that `point` describes about the axis of `frame`, with the angle about the axis from the x of the
-    /// frame as its parameter; empty for a point on the axis.
+    /// frame as its parameter; empty for a point on the axis, within the linear resolution of it as the folding and
+    /// [`Blended::pole`] decide.
     fn around_axis(&self, frame: &Frame, point: Vec3) -> Option<Curve> {
         let d = point - frame.origin();
         let h = d.dot(frame.z());
         let rho = d.perpendicular_to(frame.z()).length();
-        (rho > 0.0).then(|| {
+        let off_axis = match classify(rho, LINEAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        off_axis.then(|| {
             Curve::Circle(Circle::new(
                 Frame::from_axes(frame.origin() + frame.z() * h, frame.x(), frame.y(), frame.z()),
                 rho,
