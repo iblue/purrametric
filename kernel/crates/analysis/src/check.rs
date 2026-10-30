@@ -1,6 +1,7 @@
 //! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges and the geometry within
 //! the tolerances; and apart from it, for the tests, faces that fold their surface.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 
@@ -8,7 +9,10 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface, SurfaceEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact,
+    larger_exact,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, LoopId, VertexId, VertexRef, World,
@@ -170,7 +174,13 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     let pole_tol = face.largest_edge_tolerance();
     let mut cells = vec![face.uv_box()];
     while let Some(cell) = cells.pop() {
-        if surface.normal_cone(cell).half_angle() < FRAC_PI_2 {
+        let narrow = compare_exact(
+            surface.normal_cone(cell).half_angle(),
+            FRAC_PI_2,
+            "a bound of the normals against the right angle from which they may point apart: the bound encloses \
+             them, and a cone of a right angle may hold opposite normals at its rim",
+        ) == Ordering::Less;
+        if narrow {
             continue;
         }
         let corners = [
@@ -182,7 +192,13 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
         if corners.iter().any(|&c| surface.is_pole(c, pole_tol)) {
             continue;
         }
-        if surface.bounding_box(cell).diagonal() > minimum {
+        let halve = compare_exact(
+            surface.bounding_box(cell).diagonal(),
+            minimum,
+            "the size of a cell against the minimum size at which the halving stops: the minimum is the decision, a \
+             cell of the minimum size is examined",
+        ) == Ordering::Greater;
+        if halve {
             let mid = cell.center();
             // Pushed in reverse, so that the cells are taken in the order of their quadrants.
             for (lo, hi) in [
@@ -203,7 +219,8 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
 }
 
 /// The point of `face` at the centre of `cell` if the normals S_u × S_v at the `corners` of the cell and at its centre
-/// point apart (a negative product of two of them) and the centre lies inside the face: a fold of the surface there.
+/// point apart (a negative product of two of them, beyond the angular resolution times their lengths: normals
+/// perpendicular within it do not point apart) and the centre lies inside the face: a fold of the surface there.
 fn fold_in(face: FaceRef<'_>, surface: &Surface, cell: Box2, corners: [Vec2; 4]) -> Option<Vec3> {
     let mid = cell.center();
     let normal = |uv: Vec2| {
@@ -211,10 +228,14 @@ fn fold_in(face: FaceRef<'_>, surface: &Surface, cell: Box2, corners: [Vec2; 4])
         d.at(1, 0).cross(d.at(0, 1))
     };
     let normals = [corners[0], corners[1], corners[2], corners[3], mid].map(normal);
-    let apart = normals
-        .iter()
-        .enumerate()
-        .any(|(i, a)| normals[i + 1..].iter().any(|b| a.dot(*b) < 0.0));
+    let apart = normals.iter().enumerate().any(|(i, a)| {
+        normals[i + 1..].iter().any(
+            |b| match classify(a.dot(*b), ANGULAR_RESOLUTION * a.length() * b.length()) {
+                Comparison::Less => true,
+                Comparison::Within | Comparison::Greater => false,
+            },
+        )
+    });
     (apart && face.classify(mid) == Containment::Inside).then(|| surface.eval(mid.x, mid.y))
 }
 
@@ -222,13 +243,36 @@ fn fold_in(face: FaceRef<'_>, surface: &Surface, cell: Box2, corners: [Vec2; 4])
 fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     let edge = world.edge(e);
     let ends = edge.vertices().map(|v| v.tolerance());
-    let largest = ends.fold(edge.tolerance().max(LINEAR_RESOLUTION), f64::max);
+    let largest = ends.fold(
+        larger_exact(
+            edge.tolerance(),
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        ),
+        |largest, tol| {
+            larger_exact(
+                largest,
+                tol,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            )
+        },
+    );
     let length = edge.length();
-    if length < MIN_FEATURE_FACTOR * largest {
+    let too_short = compare_exact(
+        length,
+        MIN_FEATURE_FACTOR * largest,
+        "a length against the minimum size, which is the rule checked: an edge of the minimum size meets it",
+    ) == Ordering::Less;
+    if too_short {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
     let deviation = edge_deviation(edge);
-    if deviation > edge.tolerance() {
+    let off = compare_exact(
+        deviation,
+        edge.tolerance(),
+        "a deviation against the stored tolerance, which is the rule checked: a deviation at it meets it",
+    ) == Ordering::Greater;
+    if off {
         errors.push(DeepCheckError::EdgeOffTolerance {
             edge: e,
             deviation,
@@ -241,7 +285,12 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
 fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
     let vertex = world.vertex(v);
     let deviation = vertex_deviation(vertex);
-    if deviation > vertex.tolerance() {
+    let off = compare_exact(
+        deviation,
+        vertex.tolerance(),
+        "a deviation against the stored tolerance, which is the rule checked: a deviation at it meets it",
+    ) == Ordering::Greater;
+    if off {
         errors.push(DeepCheckError::VertexOffTolerance {
             vertex: v,
             deviation,
@@ -257,7 +306,13 @@ pub(crate) fn edge_deviation(edge: EdgeRef<'_>) -> f64 {
             edge.curve()
                 .deviation_on_surface(l.face().surface(), l.pcurve(), edge.t0(), edge.t1())
         })
-        .fold(0.0, f64::max)
+        .fold(0.0, |largest, d| {
+            larger_exact(
+                largest,
+                d,
+                "deviations of one object, the largest of which is its deviation; a tie changes nothing",
+            )
+        })
 }
 
 /// See [`crate::AnalysisVertexRef::deviation`].
@@ -270,9 +325,18 @@ pub(crate) fn vertex_deviation(vertex: VertexRef<'_>) -> f64 {
             if end.map(|x| x.id()) != Some(v) {
                 continue;
             }
-            deviation = deviation.max(edge.curve().eval(t).dist(p));
+            deviation = larger_exact(
+                deviation,
+                edge.curve().eval(t).dist(p),
+                "deviations of one object, the largest of which is its deviation; a tie changes nothing",
+            );
             for lane in edge.lanes() {
-                deviation = deviation.max(lane.pcurve().eval_on(lane.face().surface(), t).dist(p));
+                let off = lane.pcurve().eval_on(lane.face().surface(), t).dist(p);
+                deviation = larger_exact(
+                    deviation,
+                    off,
+                    "deviations of one object, the largest of which is its deviation; a tie changes nothing",
+                );
             }
         }
     }
@@ -292,7 +356,16 @@ fn is_chained(world: &World, l: LoopId) -> bool {
     lanes.windows(2).all(|w| {
         let (a, b) = (w[0], w[1]);
         let gap = b.start_uv() - a.end_uv();
-        let jumps = |d: f64, p: Option<f64>| p.is_some_and(|p| 2.0 * d.abs() >= p);
+        let jumps = |d: f64, p: Option<f64>| {
+            p.is_some_and(|p| {
+                compare_exact(
+                    2.0 * d.abs(),
+                    p,
+                    "a gap between lanes against half a period: lanes meet within their tolerance or jump by whole \
+                     periods, far from half of one",
+                ) != Ordering::Less
+            })
+        };
         let tol = a.end_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
         !(jumps(gap.x, pu) || jumps(gap.y, pv)) || surface.is_pole(a.end_uv(), tol)
     })

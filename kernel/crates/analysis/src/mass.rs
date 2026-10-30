@@ -34,11 +34,14 @@
 //! a face without a bounding loop covers the rest of a sphere or a torus a second time, all of which the
 //! triangulation already resolves in one place.
 
+use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Integrand, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3};
+use pm_numerics::{
+    Box2, Integrand, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3, compare_exact, larger_exact, smaller_exact,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef};
 use pm_trace::{Module, Span, Trace};
@@ -126,7 +129,7 @@ fn check_mass_target(body: BodyRef<'_>, target: f64) {
         body.id()
     );
     assert!(
-        target > 0.0 && target.is_finite(),
+        is_positive_target(target),
         "the target of the mass properties is positive, got {target}"
     );
 }
@@ -134,15 +137,27 @@ fn check_mass_target(body: BodyRef<'_>, target: f64) {
 /// Raises the precondition of the area: a positive, finite target.
 fn check_area_target(target: f64) {
     assert!(
-        target > 0.0 && target.is_finite(),
+        is_positive_target(target),
         "the target of the area is positive, got {target}"
     );
+}
+
+/// True if `target` is a target of an integral: positive and finite. Finite first, so that a NaN fails the
+/// precondition here instead of the exact comparison.
+fn is_positive_target(target: f64) -> bool {
+    target.is_finite()
+        && compare_exact(target, 0.0, "a target as given, checked as the precondition") == Ordering::Greater
 }
 
 /// The mass properties from the integrals `m` of [`moments`], taken relative to `centre` in units of `size`.
 fn from_moments(body: BodyRef<'_>, m: [f64; MOMENTS], centre: Vec3, size: f64) -> MassProperties {
     let volume = m[0];
-    if volume <= 0.0 {
+    let positive = compare_exact(
+        volume,
+        0.0,
+        "a volume against the invariant of a valid solid, which is checked: a positive volume",
+    ) == Ordering::Greater;
+    if !positive {
         Bug::raise(
             BugKind::Inconsistent,
             Module::Analysis,
@@ -297,7 +312,15 @@ fn face_integral<T: Integrand>(
         let mut column: Option<(f64, Vec2, Vec2, Vec2)> = None;
         let mut between = |tau: f64, s: f64| {
             let (line, across, tangent) = match column {
-                Some((at_tau, line, across, tangent)) if at_tau == tau => (line, across, tangent),
+                Some((at_tau, line, across, tangent))
+                    if compare_exact(
+                        at_tau,
+                        tau,
+                        "nodes of one rule, run column by column: an equal node is the same column",
+                    ) == Ordering::Equal =>
+                {
+                    (line, across, tangent)
+                }
                 _ => {
                     let d = pcurve.derivatives(t0 + tau * dt, 1);
                     let line = start + chord * tau;
@@ -312,9 +335,26 @@ fn face_integral<T: Integrand>(
         // The sides are sampled on the curve of the edge; the curve of the lane may have spans of its own inside a
         // side (a fitted one), where a derivative jumps. The strips between them are smooth, and the rule converges
         // on each.
-        let (lo, hi) = (side.t.0.min(side.t.1), side.t.0.max(side.t.1));
+        let (lo, hi) = (
+            smaller_exact(
+                side.t.0,
+                side.t.1,
+                "the ends of a side on one curve, ordered as given; a tie changes nothing",
+            ),
+            larger_exact(
+                side.t.0,
+                side.t.1,
+                "the ends of a side on one curve, ordered as given; a tie changes nothing",
+            ),
+        );
         let mut taus: Vec<f64> = pcurve.spans(lo, hi).into_iter().map(|t| (t - t0) / dt).collect();
-        taus.sort_by(f64::total_cmp);
+        taus.sort_by(|a, b| {
+            compare_exact(
+                *a,
+                *b,
+                "bounds of the spans of one curve, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         let strips = (taus.len() - 1).max(1);
         for w in taus.windows(2) {
             let strip = Box2::new(Vec2::new(w[0], 0.0), Vec2::new(w[1], 1.0));

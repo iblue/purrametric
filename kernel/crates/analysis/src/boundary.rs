@@ -21,13 +21,14 @@
 //! cracks and T-junctions at the edge); a fixed set of points on every edge for all chords (a seam is a line in the
 //! parameter plane of one face, its neighbour on another surface has none there).
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::TriangulationError;
-use pm_numerics::same_parameter;
+use pm_numerics::{compare_exact, same_parameter, smaller_exact};
 use pm_topology::{EdgeId, EdgeRef, FaceId, World};
 use pm_trace::Module;
 
@@ -191,7 +192,13 @@ impl Boundaries {
                             .get(&f)
                             .expect("every face of the set has a request")
                             .chord();
-                        if chord <= FINEST_BOUNDARY_CHORD {
+                        let finest = compare_exact(
+                            chord,
+                            FINEST_BOUNDARY_CHORD,
+                            "a chord halved from the quality against the finest one, which is the bound of the \
+                             halving: a chord at it is not halved again",
+                        ) != Ordering::Greater;
+                        if finest {
                             let face = world.face(f);
                             Bug::raise(
                                 BugKind::Inconsistent,
@@ -223,15 +230,43 @@ impl Boundaries {
             .filter_map(|l| self.requests.get(&l.face().id()))
             .map(|r| &**r)
             .collect();
-        let chord = requests.iter().map(|r| r.chord()).fold(quality.chord(), f64::min);
+        let chord = requests
+            .iter()
+            .map(|r| r.chord())
+            .fold(quality.chord(), |finest, chord| {
+                smaller_exact(
+                    finest,
+                    chord,
+                    "chords asked for by the faces, the finest of which serves all; a tie changes nothing",
+                )
+            });
         let mut ts = edge_samples(edge, chord, quality.angle());
         let mut seams: Vec<f64> = requests.iter().flat_map(|r| r.seam_samples(world, edge.id())).collect();
-        seams.sort_by(f64::total_cmp);
+        // The samples on the seams are found by their values (a face finds its own by its value), so they compare
+        // exactly: equal values are the same sample.
+        seams.sort_by(|a, b| {
+            compare_exact(
+                *a,
+                *b,
+                "samples of one edge, found again by their values: equal values are the same sample",
+            )
+        });
         seams.dedup();
         for &t in &seams {
             // Within [t0, t1], the samples begin with t0 and end with t1.
-            let i = ts.partition_point(|&s| s < t);
-            if ts[i] == t {
+            let i = ts.partition_point(|&s| {
+                compare_exact(
+                    s,
+                    t,
+                    "samples of one edge, found again by their values: equal values are the same sample",
+                ) == Ordering::Less
+            });
+            if compare_exact(
+                ts[i],
+                t,
+                "samples of one edge, found again by their values: equal values are the same sample",
+            ) == Ordering::Equal
+            {
                 continue;
             }
             let last = ts.len() - 1;

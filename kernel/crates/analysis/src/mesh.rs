@@ -1,10 +1,11 @@
 //! The meshes of the faces of a world, incremental from version to version.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_arena::{ArenaChange, PersistentMap};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, compare_exact};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
@@ -36,7 +37,11 @@ impl MeshQuality {
     /// The quality of [`MeshQuality::new`] for numbers from outside the kernel, e.g. a request of the UI; none if
     /// either is not positive and finite.
     pub fn checked(chord: f64, angle: f64) -> Option<MeshQuality> {
-        let valid = |x: f64| x > 0.0 && x.is_finite();
+        // Finite first: a number from outside may be NaN, which the exact comparison does not take.
+        let valid = |x: f64| {
+            x.is_finite()
+                && compare_exact(x, 0.0, "a quality as given, checked as the precondition") == Ordering::Greater
+        };
         (valid(chord) && valid(angle)).then_some(MeshQuality { chord, angle })
     }
 

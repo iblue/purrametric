@@ -6,11 +6,12 @@
 //! the tessellation, which lies in this layer; a second meshing in the geometry would be a second implementation of
 //! the same algorithm.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use pm_geometric_algorithms::TracedCurve;
 use pm_geometry::Surface;
-use pm_numerics::{Box2, Vec3};
+use pm_numerics::{Box2, Vec3, compare_exact};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{TraceCanvas, TraceObject, TraceValue};
 
@@ -39,7 +40,12 @@ impl TracedSurface {
     /// `uv` is finite, has an extent in both directions and lies in the domain of the surface.
     pub fn new(surface: Surface, uv: Box2) -> TracedSurface {
         assert!(
-            uv.is_finite() && uv.area() > 0.0,
+            uv.is_finite()
+                && compare_exact(
+                    uv.area(),
+                    0.0,
+                    "the area of a rectangle as given, checked as the precondition"
+                ) == Ordering::Greater,
             "a surface is drawn over a finite rectangle with area, got {uv:?}"
         );
         TracedSurface { surface, uv }
