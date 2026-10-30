@@ -1681,11 +1681,16 @@ struct Change {
 
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
 /// the loops of their supports inside the range of the piece that meet a single smooth edge in its interior, across
-/// it. With the crossings of both contact curves, without those in a point at an end of the range of the piece.
-/// A crossing in a point is an end of the range, a corner of its own, where the contact curve from that end up to the
-/// crossing lies on the edge it crosses ([`on_edge_within`]): a piece rolled on from a change of support begins on the
-/// smooth edge, and its contact curve, a fit, crosses the edge there again a little off in the parameter, by more than
-/// the parameter resolution that [`crosses_within`] allows.
+/// it ([`change_place`]). With the crossings of both contact curves, without those in a point that belong to an end of
+/// the range of the piece ([`is_own_end`]).
+///
+/// A crossing lies on its edge from an end of the range where the contact curve lies on the edge it crosses
+/// ([`on_edge_within`]) from that end up to the crossing: for a crossing in a point at the end and halfway to the
+/// crossing, for a place along the boundary where it reaches the end. A piece rolled on from a change of support
+/// begins on the smooth edge, and its contact curve, a fit, crosses the edge there again a little off in the
+/// parameter, by more than the parameter resolution that [`crosses_within`] allows: where it passes back towards that
+/// end, onto the support it lies on beyond the crossing, the crossing is the end's own, a corner of its own. Where it
+/// passes off the edge to the far side, the support changes there, at the end of the place away from the end.
 ///
 /// Decision: on the edge by the distance of the contact curve from the edge, at the end and halfway to the crossing,
 /// not by the distance of the end from the point of the crossing. A round of r = 166 over the narrow faces of earlier
@@ -1693,7 +1698,16 @@ struct Change {
 /// at once whose tiny piece met its neighbours on no edge. Where the contact curve runs nearly along the edge, the
 /// crossing lies far from the end although both lie on the edge. Rejected: the distance in u, which depends on the
 /// parametrization; the end alone, which a contact curve leaving the edge right away also meets.
-/// fixed tolerance, while the offset grows with the radius.
+///
+/// Decision: the end's own only where the contact curve passes back towards the end, by the direction of the
+/// crossing; the counterpart of the same rule. A round of r = 60.7 of a straight edge of the cap of a partly revolved
+/// arc rolled across the circle to the round of radius 3 of its rim at u = 107.41, its contact curve ran within the
+/// largest local tolerance of the circle on that round (about 3 · δ / r ≈ 5·10⁻⁴ beside it, δ the depth by which the
+/// contact passes beyond the circle) and left the round again at 110.10, 2.7 in u later: taken for the start's own
+/// crossing, the walk beyond the first change found no second one, and the piece was too big. Rejected: telling the
+/// two apart by the distance from the end, which the case of r = 166 rules out above; and leaving a place along the
+/// boundary from an end a touch, as one inside the range is, which the crossings report where the contact curve stays
+/// within their tolerance of the edge.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the crossings fail.
@@ -1718,20 +1732,38 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
                 .iter()
                 .any(|span| on_edge_within(face.lane_at(span.lane).edge(), p, tol).is_some())
         };
-        crossings.retain(|c| {
-            c.t1 > c.t0
-                || ![piece.range.0, piece.range.1].into_iter().any(|end| {
+        let (a, b) = piece.range;
+        // The end of the range (0 at a, 1 at b) from which the contact curve lies on the edge of a crossing up to it.
+        let from_an_end = |c: &Crossing| {
+            if in_a_point(c) {
+                return [a, b].into_iter().position(|end| {
                     let halfway = contact.curve.eval((end + c.t0) / 2.0);
                     on_crossed(c, contact.curve.eval(end)) && on_crossed(c, halfway)
-                })
-        });
-        for crossing in &crossings {
-            if !matches!(crossing.kind, Transition::Entering | Transition::Leaving)
-                || !in_a_point(crossing)
-                || !crosses_within(crossing, piece.range)
-            {
-                continue;
+                });
             }
+            let (at_a, at_b) = (
+                c.t0 <= a || same_parameter(c.t0, a),
+                c.t1 >= b || same_parameter(c.t1, b),
+            );
+            match (at_a, at_b) {
+                (true, false) => Some(0),
+                (false, true) => Some(1),
+                (true, true) | (false, false) => None,
+            }
+        };
+        let mut ends: Vec<Option<usize>> = Vec::with_capacity(crossings.len());
+        crossings.retain(|c| {
+            let end = from_an_end(c);
+            let kept = !is_own_end(c, end, piece.range);
+            if kept {
+                ends.push(end);
+            }
+            kept
+        });
+        for (crossing, &from_end) in crossings.iter().zip(&ends) {
+            let Some((t, lane_t)) = change_place(crossing, from_end, piece.range) else {
+                continue;
+            };
             let (beyond, uv_beyond) = match &crossing.lanes[..] {
                 [span] => {
                     let edge = face.lane_at(span.lane).edge();
@@ -1741,7 +1773,7 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
                     let Some(beyond) = edge.lanes().find(|l| l.face().id() != support) else {
                         continue;
                     };
-                    (beyond.face().id(), beyond.pcurve().eval(span.lane_t0))
+                    (beyond.face().id(), beyond.pcurve().eval(lane_t))
                 }
                 _ => {
                     // Through a vertex of the support: onto the face its continuation enters, if every edge it
@@ -1760,7 +1792,7 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
             };
             out.push(Change {
                 side,
-                t: crossing.t0,
+                t,
                 kind: crossing.kind,
                 beyond,
                 uv_beyond,
@@ -3807,6 +3839,55 @@ fn crosses_within(crossing: &Crossing, (a, b): (f64, f64)) -> bool {
     !(same_parameter(crossing.t0, a) || same_parameter(crossing.t1, b) || crossing.t1 <= a || crossing.t0 >= b)
 }
 
+/// The transition by which a contact curve that lies on an edge of its support from the end `end` of the range of its
+/// piece (0 at its start, 1 at its end) passes off that edge to the far side of the support: leaving it after the
+/// start, entering it before the end, in the order of the parameter.
+fn off_the_edge(end: usize) -> Transition {
+    if end == 0 {
+        Transition::Leaving
+    } else {
+        Transition::Entering
+    }
+}
+
+/// Whether a crossing in a point of a contact curve with the loop of its support belongs to the end `from_end` of the
+/// range of its piece, a corner of its own (see [`changes`]): the contact curve lies on the edge from that end up to
+/// the crossing, and passes it towards that end, or the crossing lies at the end itself. False for a crossing along
+/// the boundary and one that no end reaches on its edge.
+fn is_own_end(crossing: &Crossing, from_end: Option<usize>, range: (f64, f64)) -> bool {
+    in_a_point(crossing)
+        && from_end.is_some_and(|end| crossing.kind != off_the_edge(end) || !crosses_within(crossing, range))
+}
+
+/// Where a crossing of a contact curve with the loop of its support changes the support of its piece over the range
+/// (a, b), with the parameter of the edge of its lane there; `from_end` is the end of the range from which the contact
+/// curve lies on that edge up to the crossing (see [`changes`]). The contact curve passes the boundary
+/// ([`Transition::Entering`] or [`Transition::Leaving`]), strictly inside the range:
+///
+/// - from the edge it lies on from an end, off to the far side ([`off_the_edge`]), along a single lane: where it passes
+///   off, the end of the place away from that end of the range, whether the crossings see a place along the edge or a
+///   point;
+/// - otherwise, in a point that no end reaches on its edge: there.
+///
+/// None for a crossing that passes back towards the end it lies on the edge from (the end's own, see
+/// [`is_own_end`]), and for a place along the boundary that no end reaches: a touch along the boundary.
+fn change_place(crossing: &Crossing, from_end: Option<usize>, (a, b): (f64, f64)) -> Option<(f64, f64)> {
+    if !matches!(crossing.kind, Transition::Entering | Transition::Leaving) {
+        return None;
+    }
+    if from_end.is_some_and(|end| crossing.kind != off_the_edge(end)) {
+        return None;
+    }
+    let (t, lane_t) = match (in_a_point(crossing), from_end, &crossing.lanes[..]) {
+        (true, _, [first, ..]) => (crossing.t0, first.lane_t0),
+        (false, Some(0), [span]) => (crossing.t1, span.lane_t1),
+        (false, Some(_), [span]) => (crossing.t0, span.lane_t0),
+        _ => return None,
+    };
+    let inside = a < t && t < b && !same_parameter(t, a) && !same_parameter(t, b);
+    inside.then_some((t, lane_t))
+}
+
 /// The pairs of ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both
 /// end beyond which both reach (`Open`): the two blends meet there in a mitre. None if there is no such vertex, two
 /// where both edges run between the same two vertices (two edges that close a loop, both rounded).
@@ -4113,7 +4194,7 @@ mod tests {
 
     use super::{
         Builder, Change, Containment, CornerOn, Corners, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece,
-        Tracing, first_change, on_edge_within, support_change, trace,
+        Tracing, change_place, first_change, is_own_end, on_edge_within, support_change, trace,
     };
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
@@ -4476,6 +4557,67 @@ mod tests {
         assert_eq!(
             support_change(&world, on_face(&world, a, p), on_face(&world, a, p), p, tol),
             Some(CornerOn::Nothing)
+        );
+    }
+
+    /// A crossing of a contact curve over the range (100, 200) of its piece: along the boundary of one lane over
+    /// [t0, t1] (a point where they are equal), with the parameters of the edge 10 times as large.
+    fn crossing_on_one_lane(t0: f64, t1: f64, kind: Transition) -> pm_face_algorithms::Crossing {
+        let span = pm_face_algorithms::LaneSpan {
+            lane: pm_topology::LanePos { r#loop: 0, index: 0 },
+            t0,
+            t1,
+            lane_t0: 10.0 * t0,
+            lane_t1: 10.0 * t1,
+        };
+        pm_face_algorithms::Crossing {
+            t0,
+            t1,
+            lanes: vec![span],
+            kind,
+        }
+    }
+
+    #[test]
+    fn a_contact_curve_on_the_edge_from_an_end_changes_the_support_where_it_passes_off_to_the_far_side() {
+        let range = (100.0, 200.0);
+        // On the edge from the start up to 110.1, then off it: the change there, whether the crossings see a place
+        // along the edge or a point.
+        let along = crossing_on_one_lane(100.0, 110.1, Transition::Leaving);
+        assert_eq!(change_place(&along, Some(0), range), Some((110.1, 1101.0)));
+        let point = crossing_on_one_lane(110.1, 110.1, Transition::Leaving);
+        assert!(!is_own_end(&point, Some(0), range));
+        assert_eq!(change_place(&point, Some(0), range), Some((110.1, 1101.0)));
+        // Towards the end: on the edge from 190 up to the end, entering before it.
+        let towards = crossing_on_one_lane(190.0, 200.0, Transition::Entering);
+        assert_eq!(change_place(&towards, Some(1), range), Some((190.0, 1900.0)));
+        // Passing back towards the start, onto the support it lies on beyond: the start's own crossing, no change.
+        let own = crossing_on_one_lane(100.00008, 100.00008, Transition::Entering);
+        assert!(is_own_end(&own, Some(0), range));
+        assert_eq!(change_place(&own, Some(0), range), None);
+        assert_eq!(
+            change_place(
+                &crossing_on_one_lane(100.0, 110.1, Transition::Entering),
+                Some(0),
+                range
+            ),
+            None
+        );
+        // At the end itself: a corner of its own, whichever way.
+        let at_start = crossing_on_one_lane(100.0, 100.0, Transition::Leaving);
+        assert!(is_own_end(&at_start, Some(0), range));
+        assert_eq!(change_place(&at_start, Some(0), range), None);
+        // Along the boundary inside the range: a touch; a point that no end reaches on its edge: the change there,
+        // the general case of which the crossing off the edge from an end in a point is the special one.
+        let inside = crossing_on_one_lane(140.0, 150.0, Transition::Leaving);
+        assert_eq!(change_place(&inside, None, range), None);
+        let free = crossing_on_one_lane(110.1, 110.1, Transition::Leaving);
+        assert!(!is_own_end(&free, None, range));
+        assert_eq!(change_place(&free, None, range), change_place(&point, Some(0), range));
+        // Along the whole range: no end of its own away from the ends.
+        assert_eq!(
+            change_place(&crossing_on_one_lane(100.0, 200.0, Transition::Leaving), None, range),
+            None
         );
     }
 

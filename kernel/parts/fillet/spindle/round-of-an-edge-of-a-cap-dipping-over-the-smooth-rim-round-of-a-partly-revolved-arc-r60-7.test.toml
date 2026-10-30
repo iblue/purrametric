@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-30-003424 at r = 60.7 instead of 100: the part of the test at r = 60.8, its straight edge of the cap rounded with r = 60.7 (Fillet 10). The contact curve on the cap dips across the circle of the smooth edge between the cap and the round of its rim, onto the round at u = 107.41 and back at 110.10, about 5e-4 beside the circle in between, within the largest local tolerance of it. The fillet failed as too big: the piece rolled onto the round began on the circle, and its crossing back onto the cap was taken for the start's own crossing, so the walk found no second change. A crossing from the edge an end lies on is the end's own only where the contact curve passes back towards that end; passing off to the far side, it is the change; the fillet now builds."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.
