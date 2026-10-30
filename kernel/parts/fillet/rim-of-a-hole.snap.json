@@ -80,11 +80,11 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 479,
+        "CurveEvaluations": 485,
         "LeafCopies": 7,
         "Projections": 10,
         "SubdivisionPairs": 4,
-        "SurfaceEvaluations": 483,
+        "SurfaceEvaluations": 489,
         "SurfaceIntersections": 4
       }
     }

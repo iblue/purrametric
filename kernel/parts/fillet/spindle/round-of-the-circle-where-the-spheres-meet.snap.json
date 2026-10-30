@@ -71,7 +71,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 22301,
+        "CurveEvaluations": 22307,
         "Fits": 4,
         "LeafCopies": 5,
         "NewtonSolves": 110,
@@ -79,7 +79,7 @@
         "Projections": 352,
         "QuadratureIntervals": 964,
         "RootSteps": 269,
-        "SurfaceEvaluations": 64088
+        "SurfaceEvaluations": 64094
       }
     }
   ]

@@ -343,6 +343,18 @@ pub trait GeometricAlgorithmsCurve {
     /// O(spans · [`DISTANCE_SAMPLES`]) evaluations; one allocation for the spans.
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64;
 
+    /// The measure of [`GeometricAlgorithmsCurve::deviation_on_surface`] at the parameters `at` only, with its place:
+    /// (the largest distance between curve(t) and surface(pcurve(t)), the t where it is measured, the first of equal
+    /// ones), for a check that samples fewer places than the spans ask for and reports where a curve leaves a surface
+    /// it should lie on.
+    ///
+    /// # Preconditions
+    /// `at` is not empty; every parameter is finite.
+    ///
+    /// # Cost
+    /// One evaluation of the curve, of the curve on the surface and of the surface per parameter; no allocation.
+    fn worst_on_surface(&self, surface: &Surface, pcurve: &PCurve, at: &[f64]) -> (f64, f64);
+
     /// What the curve over [t0, t1] becomes when it is projected along the normal into the plane z = 0 of `frame`, in
     /// the coordinates of the frame (see [`Flattened`]): a point, a segment, a circle or an ellipse. A direction (of a
     /// line, of the normal of a conic) counts as parallel to the plane or to its normal if the sine of the angle times
@@ -645,6 +657,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
+    }
+
+    fn worst_on_surface(&self, surface: &Surface, pcurve: &PCurve, at: &[f64]) -> (f64, f64) {
+        check::worst_on_surface(self, surface, pcurve, at)
     }
 
     fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened> {

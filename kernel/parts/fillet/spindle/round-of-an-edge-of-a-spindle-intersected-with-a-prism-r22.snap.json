@@ -82,7 +82,7 @@
       "feature": "Fillet 11",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 21431,
+        "CurveEvaluations": 21437,
         "Fits": 4,
         "LeafCopies": 5,
         "NewtonSolves": 126,
@@ -90,7 +90,7 @@
         "Projections": 379,
         "QuadratureIntervals": 904,
         "RootSteps": 357,
-        "SurfaceEvaluations": 61416
+        "SurfaceEvaluations": 61422
       }
     },
     {

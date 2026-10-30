@@ -93,7 +93,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 19,
-        "CurveEvaluations": 4764,
+        "CurveEvaluations": 4788,
         "CurveSurfaceIntersections": 42,
         "LeafCopies": 12,
         "MarchingSteps": 326,
@@ -103,7 +103,7 @@
         "QuadratureIntervals": 108,
         "RootSteps": 191,
         "SubdivisionPairs": 47,
-        "SurfaceEvaluations": 9727,
+        "SurfaceEvaluations": 9751,
         "SurfaceIntersections": 5
       }
     },
@@ -111,7 +111,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 30,
-        "CurveEvaluations": 4884,
+        "CurveEvaluations": 4932,
         "CurveSurfaceIntersections": 32,
         "LeafCopies": 18,
         "MarchingSteps": 128,
@@ -121,7 +121,7 @@
         "QuadratureIntervals": 116,
         "RootSteps": 377,
         "SubdivisionPairs": 26,
-        "SurfaceEvaluations": 6686,
+        "SurfaceEvaluations": 6734,
         "SurfaceIntersections": 7
       }
     },
@@ -151,7 +151,7 @@
       "feature": "Fillet 5",
       "counters": {
         "Classifications": 11,
-        "CurveEvaluations": 5437,
+        "CurveEvaluations": 5461,
         "CurveSurfaceIntersections": 78,
         "LeafCopies": 8,
         "MarchingSteps": 256,
@@ -161,7 +161,7 @@
         "QuadratureIntervals": 275,
         "RootSteps": 400,
         "SubdivisionPairs": 100,
-        "SurfaceEvaluations": 10039,
+        "SurfaceEvaluations": 10063,
         "SurfaceIntersections": 10
       }
     },
@@ -169,7 +169,7 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 42,
-        "CurveEvaluations": 313174,
+        "CurveEvaluations": 313234,
         "CurveSurfaceIntersections": 129,
         "Fits": 37,
         "LeafCopies": 23,
@@ -181,7 +181,7 @@
         "QuadratureIntervals": 219,
         "RootSteps": 42682,
         "SubdivisionPairs": 219,
-        "SurfaceEvaluations": 691773,
+        "SurfaceEvaluations": 691872,
         "SurfaceIntersections": 34
       }
     }

@@ -91,10 +91,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 5,
-        "CurveEvaluations": 380,
+        "CurveEvaluations": 386,
         "LeafCopies": 4,
         "Projections": 7,
-        "SurfaceEvaluations": 340,
+        "SurfaceEvaluations": 346,
         "SurfaceIntersections": 1
       }
     },

@@ -43,7 +43,9 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
-use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3};
+use pm_numerics::{
+    Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::Module;
@@ -240,6 +242,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
 
     // C1: corners, splits, curves, planned loops.
+    check_sheet(world, sheet);
     let mut points: Vec<SewPoint> = Vec::with_capacity(sheet.corners.len());
     for c in &sheet.corners {
         let vertex = match c.on {
@@ -2606,6 +2609,68 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
         .then(|| d.length() - radius)
 }
 
+/// The intervals into which [`check_sheet`] divides each curve of the sheet, measuring at their ends: two, the ends and
+/// the middle. A curve off a piece it bounds is off at a joint whose two blends disagree, the deviation growing from one
+/// end of the cross curve to the other (0.0011 to 0.213 mm in bug report 2026-10-30-011300), or along the construction
+/// of the curve; both show at an end or the middle. The full check of the result measures at every span. Not more:
+/// the check runs in every blend, and eight intervals added up to 15 % to the evaluations of the small analytic
+/// rounds, whose own work is a few hundred evaluations. Depends on nothing else.
+const SHEET_CHECK_INTERVALS: usize = 2;
+
+/// The invariant of the sheet that phase B establishes and phase C builds on, checked before C1 makes an edge of any
+/// curve: every curve of the rim of a piece lies on the surface of that piece within its tolerance, at the same
+/// parameter on its curve there ([`GeometricAlgorithmsCurve::worst_on_surface`], at the ends of
+/// [`SHEET_CHECK_INTERVALS`] intervals), up to the rounding of a distance computed from coordinates ([`MODEL_SPACING`]):
+/// phase B gives the cross curve of a joint the distance of the second blend from it as its tolerance, measured the same
+/// way along another path of evaluation, and the two differed in the last bit. A curve that bounds two pieces (the cross
+/// curve of a joint, the contact curve of a mitre) lies on both.
+///
+/// Decision: a curve off a piece it bounds is a bug of phase B ([`BugKind::Check`] with the blended edges or vertices of
+/// the pieces it bounds, the curve, the piece, the deviation and the point), not a failure of the sewing. Phase B gives
+/// the cross curve of a joint where the supports change the distance of the two blends as its tolerance and fails the
+/// round where they part farther; a curve beyond its tolerance is a joint or a construction that broke that rule. Before
+/// that rule, the round of r = 21 of bug report 2026-10-30-011300 took the cross curve of a joint built on one blend
+/// over for the next, 4.1 mm beside it at a tolerance of 1e-5, and C5 failed with [`BlendError::Unclosed`] at a face far
+/// from it, whose cuts with the two blends did not meet. Rejected: checking only the curves two pieces share, which
+/// would leave a contact curve beside its own piece to the full check of the result, after the sewing failed on it; a
+/// failure of the operation, which would report a defect of the construction as a property of the part.
+///
+/// # Cost
+/// Per use of a curve in a loop of a piece `SHEET_CHECK_INTERVALS` + 1 evaluations of the curve, of its curve on the
+/// surface and of the surface; no allocation.
+fn check_sheet(world: &World, sheet: &super::sheet::Sheet) {
+    let name = |cell: &BlendCell| match *cell {
+        BlendCell::Blend(e) | BlendCell::End(e, _) => world.edge(e).name().cloned(),
+        BlendCell::Corner(v) => world.vertex(v).name().cloned(),
+    };
+    for (i, piece) in sheet.pieces.iter().enumerate() {
+        for u in piece.loops.iter().flatten() {
+            let c = &sheet.curves[u.curve];
+            let at: [f64; SHEET_CHECK_INTERVALS + 1] =
+                std::array::from_fn(|k| c.t0 + (c.t1 - c.t0) * k as f64 / SHEET_CHECK_INTERVALS as f64);
+            let (deviation, t) = c.curve.worst_on_surface(&piece.surface, &u.pcurve, &at);
+            if deviation <= c.tol + MODEL_SPACING {
+                continue;
+            }
+            let bounded: Vec<usize> = (0..sheet.pieces.len())
+                .filter(|&k| sheet.pieces[k].loops.iter().flatten().any(|x| x.curve == u.curve))
+                .collect();
+            Bug::raise(
+                BugKind::Check,
+                Module::Operations,
+                bounded.iter().filter_map(|&k| name(&sheet.pieces[k].cell)).collect(),
+                format!(
+                    "curve {} of the sheet, a rim of the pieces {bounded:?}, lies {deviation:e} off piece {i} at {:?}, \
+                     beyond its tolerance {:e}",
+                    u.curve,
+                    c.curve.eval(t),
+                    c.tol
+                ),
+            );
+        }
+    }
+}
+
 /// Part of phase D, here because C7 removes the lost faces: every lost face that is no strip (consumed in C5 or lost
 /// with them) lies in the spandrel of a piece of the round, between its strip and its sheet, which the round removes
 /// (convex) or fills (concave). Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_point`]):
@@ -2709,8 +2774,90 @@ mod tests {
     use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Plane, Surface};
     use pm_numerics::{MIN_FEATURE_FACTOR, Vec2, Vec3};
 
-    use super::{CutPlace, SewCut, SewOther, split_cuts};
+    use pm_topology::{Direction, World};
+
+    use super::{CutPlace, SewCut, SewOther, check_sheet, split_cuts};
     use crate::imprint::{GroupMember, PointGroups};
+
+    /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross
+    /// curve x = 2 (y in [0, 1]), the blends of the edges `edges`; the second piece on the plane z = `lift` (its surface
+    /// moved, its curve kept).
+    fn joint(edges: [pm_topology::EdgeId; 2], lift: f64) -> super::super::sheet::Sheet {
+        use super::super::sheet::{Sheet, SheetCurve, SheetCurveKind, SheetPiece, SheetUse};
+        use pm_topology::{BlendKind, Facing};
+        let plane = |z: f64| {
+            Surface::Plane(Plane::new(
+                Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"),
+            ))
+        };
+        let cross = SheetCurve {
+            curve: Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))),
+            t0: 0.0,
+            t1: 1.0,
+            start: None,
+            end: None,
+            tol: pm_numerics::LINEAR_RESOLUTION,
+            kind: SheetCurveKind::Cross,
+        };
+        let piece = |edge, z: f64| SheetPiece {
+            cell: super::super::BlendCell::Blend(edge),
+            surface: plane(z),
+            facing: Facing::Outward,
+            blend: BlendKind::End,
+            loops: vec![vec![SheetUse {
+                curve: 0,
+                direction: Direction::Along,
+                pcurve: PCurve::Line2(Line2::new(Vec2::new(2.0, 0.0), Vec2::new(0.0, 1.0))),
+            }]],
+        };
+        Sheet {
+            pieces: vec![piece(edges[0], 0.0), piece(edges[1], lift)],
+            curves: vec![cross],
+            corners: Vec::new(),
+            blended: edges.to_vec(),
+            supports: Vec::new(),
+        }
+    }
+
+    /// Two named edges for [`joint`].
+    fn two_edges(world: &mut World) -> [pm_topology::EdgeId; 2] {
+        [1, 2].map(|n| {
+            let line = Curve::Line(Line::new(Vec3::new(f64::from(n), 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)));
+            let edge = world.add_edge(line, 0.0, 1.0, None, None, None, None);
+            world
+                .edge_mut(edge)
+                .set_name(pm_naming::Name::numbered(None, pm_naming::Token::Fillet, n));
+            edge
+        })
+    }
+
+    #[test]
+    fn a_cross_curve_on_both_blends_of_a_joint_within_its_tolerance_passes_the_check() {
+        let mut world = World::new();
+        let [a, b] = two_edges(&mut world);
+        check_sheet(&world, &joint([a, b], 0.0));
+        check_sheet(&world, &joint([a, b], pm_numerics::LINEAR_RESOLUTION / 2.0));
+    }
+
+    #[test]
+    fn a_cross_curve_beside_one_of_the_blends_of_its_joint_is_a_bug_of_the_sheet() {
+        let mut world = World::new();
+        let [a, b] = two_edges(&mut world);
+        // Ten times its tolerance beside the second blend: a bug that names the curve, the pieces and the point.
+        let sheet = joint([a, b], 10.0 * pm_numerics::LINEAR_RESOLUTION);
+        let payload = pm_errors::Bug::guard(|| check_sheet(&world, &sheet)).expect_err("a bug of the sheet");
+        assert_eq!(payload.kind, pm_errors::BugKind::Check);
+        assert_eq!(payload.module, Some(pm_trace::Module::Operations));
+        assert!(
+            payload
+                .detail
+                .contains("curve 0 of the sheet, a rim of the pieces [0, 1]")
+                && payload.detail.contains("off piece 1"),
+            "{}",
+            payload.detail
+        );
+        assert_eq!(payload.objects.len(), 2, "the blended edges of both pieces");
+    }
 
     /// The tolerance of every point and cut of the tests.
     const TOL: f64 = 1e-4;
