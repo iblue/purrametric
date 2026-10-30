@@ -3,7 +3,11 @@
 //! into spans (the knot intervals divided into equal parts, each transition and each ray one span). The curve and the
 //! surface divide their directions with the same code, so that both have the same pieces and spans for the same knots.
 
-use pm_numerics::{is_sliver, part_at, part_bound};
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    Comparison, compare_exact, compare_parameters, is_sliver, larger_exact, part_at, part_bound, smaller_exact,
+};
 
 use crate::knots::KnotVector;
 use crate::periodic::{periods_between, periods_up_to};
@@ -142,9 +146,20 @@ impl Axis<'_> {
             return Place::Inside(self.knots.reduce(t));
         }
         let (lo, hi) = self.range();
-        let (end, s) = if t > hi {
+        // The extension continues the curve at the ends with C2: at an end either side gives its value.
+        let (end, s) = if compare_exact(
+            t,
+            hi,
+            "a parameter against an end of the range, at which the extension continues",
+        ) == Ordering::Greater
+        {
             (End::Max, t - hi)
-        } else if t < lo {
+        } else if compare_exact(
+            t,
+            lo,
+            "a parameter against an end of the range, at which the extension continues",
+        ) == Ordering::Less
+        {
             (End::Min, lo - t)
         } else {
             return Place::Inside(t);
@@ -173,7 +188,10 @@ impl Axis<'_> {
     /// # Cost
     /// O(1) per piece, no allocation.
     pub(crate) fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(Piece)) {
-        assert!(t0 <= t1, "a range runs upwards, got [{t0}, {t1}]");
+        assert!(
+            compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
+            "a range runs upwards, got [{t0}, {t1}]"
+        );
         let short = is_sliver(t0, t1);
         let mut visit = |p: Piece| {
             if short || !is_sliver(p.lo, p.hi) {
@@ -189,12 +207,33 @@ impl Axis<'_> {
             let mut turn = periods_up_to(k0, t0, period);
             loop {
                 let base = k0 + turn * period;
-                let (a, b) = (t0.max(base), t1.min(base + period));
-                if a <= b {
+                let (a, b) = (
+                    larger_exact(
+                        t0,
+                        base,
+                        "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
+                    ),
+                    smaller_exact(
+                        t1,
+                        base + period,
+                        "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
+                    ),
+                );
+                if compare_exact(
+                    a,
+                    b,
+                    "the inner bounds of a range and a period: past each other they do not meet",
+                ) != Ordering::Greater
+                {
                     self.intervals(a, b, turn, turn * period, &mut visit);
                 }
                 turn += 1.0;
-                if k0 + turn * period >= t1 {
+                if compare_exact(
+                    k0 + turn * period,
+                    t1,
+                    "a range against the bounds of its pieces: one it meets in a rounding is a sliver, left out",
+                ) != Ordering::Less
+                {
                     break;
                 }
             }
@@ -208,23 +247,52 @@ impl Axis<'_> {
             turn: 0.0,
             shift: 0.0,
         };
+        let before = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "a range against the bounds of its pieces: one it meets in a rounding is a sliver, left out",
+            ) == Ordering::Less
+        };
+        let inner_lo = |a: f64, b: f64| {
+            larger_exact(
+                a,
+                b,
+                "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
+            )
+        };
+        let inner_hi = |a: f64, b: f64| {
+            smaller_exact(
+                a,
+                b,
+                "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
+            )
+        };
         if let Some(l) = self.transition[End::Min.index()] {
-            if t0 < lo - l {
-                visit(piece(Kind::Ray(End::Min), t0, t1.min(lo - l)));
+            if before(t0, lo - l) {
+                visit(piece(Kind::Ray(End::Min), t0, inner_hi(t1, lo - l)));
             }
-            if t0 < lo && t1 > lo - l {
-                visit(piece(Kind::Transition(End::Min), t0.max(lo - l), t1.min(lo)));
+            if before(t0, lo) && before(lo - l, t1) {
+                visit(piece(
+                    Kind::Transition(End::Min),
+                    inner_lo(t0, lo - l),
+                    inner_hi(t1, lo),
+                ));
             }
         }
-        if t1 >= lo && t0 <= hi {
-            self.intervals(t0.max(lo), t1.min(hi), 0.0, 0.0, &mut visit);
+        if !before(t1, lo) && !before(hi, t0) {
+            self.intervals(inner_lo(t0, lo), inner_hi(t1, hi), 0.0, 0.0, &mut visit);
         }
         if let Some(l) = self.transition[End::Max.index()] {
-            if t1 > hi && t0 < hi + l {
-                visit(piece(Kind::Transition(End::Max), t0.max(hi), t1.min(hi + l)));
+            if before(hi, t1) && before(t0, hi + l) {
+                visit(piece(
+                    Kind::Transition(End::Max),
+                    inner_lo(t0, hi),
+                    inner_hi(t1, hi + l),
+                ));
             }
-            if t1 > hi + l {
-                visit(piece(Kind::Ray(End::Max), t0.max(hi + l), t1));
+            if before(hi + l, t1) {
+                visit(piece(Kind::Ray(End::Max), inner_lo(t0, hi + l), t1));
             }
         }
     }
@@ -234,17 +302,44 @@ impl Axis<'_> {
     pub(crate) fn intervals(&self, a: f64, b: f64, turn: f64, shift: f64, visit: &mut impl FnMut(Piece)) {
         for (span, x0, y0) in self.knots.intervals() {
             let (x, y) = (x0 + shift, y0 + shift);
-            if y < a || x > b || (y == a && a < b) {
+            // An interval that ends where a range of positive width starts meets it in a point only.
+            let (ends_at_a, ends_by_b) = (
+                compare_exact(
+                    y,
+                    a,
+                    "a range against the bounds of its pieces: one it meets in a rounding is a sliver, left out",
+                ),
+                compare_exact(
+                    y,
+                    b,
+                    "a range against the bounds of its pieces: one it meets in a rounding is a sliver, left out",
+                ),
+            );
+            let starts_after_b = compare_exact(
+                x,
+                b,
+                "a range against the bounds of its pieces: one it meets in a rounding is a sliver, left out",
+            ) == Ordering::Greater;
+            let positive = compare_exact(a, b, "the ends of a range as given: one of positive width") == Ordering::Less;
+            if ends_at_a == Ordering::Less || starts_after_b || (ends_at_a == Ordering::Equal && positive) {
                 continue;
             }
             visit(Piece {
                 kind: Kind::Interval(span),
-                lo: a.max(x),
-                hi: b.min(y),
+                lo: larger_exact(
+                    a,
+                    x,
+                    "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
+                ),
+                hi: smaller_exact(
+                    b,
+                    y,
+                    "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
+                ),
                 turn,
                 shift,
             });
-            if y >= b {
+            if ends_by_b != Ordering::Less {
                 break;
             }
         }
@@ -275,10 +370,30 @@ impl Axis<'_> {
             }
             Kind::Ray(_) => {}
         });
-        inner.sort_by(f64::total_cmp);
+        inner.sort_by(|a, b| {
+            compare_exact(
+                *a,
+                *b,
+                "boundaries of spans sorted exactly, an order with a tolerance would not be transitive",
+            )
+        });
         let mut spans = vec![t0];
-        spans.extend(inner.into_iter().filter(|&b| b > t0 && b < t1));
-        if t1 > t0 {
+        // A boundary within the parameter resolution of an end of the range would leave a sliver (see
+        // [`is_sliver`]); it is none, and the end is the end.
+        spans.extend(
+            inner
+                .into_iter()
+                .filter(|&b| match (compare_parameters(b, t0), compare_parameters(b, t1)) {
+                    (Comparison::Greater, Comparison::Less) => true,
+                    (Comparison::Less | Comparison::Within, _) | (_, Comparison::Within | Comparison::Greater) => false,
+                }),
+        );
+        if compare_exact(
+            t1,
+            t0,
+            "the ends of a range as given: one of no width is a single place",
+        ) == Ordering::Greater
+        {
             spans.push(t1);
         }
         spans.dedup();
@@ -306,17 +421,29 @@ impl Axis<'_> {
             return (lo + shift, hi + shift);
         }
         let (lo, hi) = self.range();
+        // On the boundary of two spans the one that begins there, by the contract: exact.
+        let from = |t: f64, b: f64| {
+            compare_exact(
+                t,
+                b,
+                "a parameter on the boundary of two spans is in the one that begins there",
+            ) != Ordering::Less
+        };
         if let Some(l) = self.transition[End::Max.index()]
-            && t >= hi
+            && from(t, hi)
         {
             let far = hi + l;
-            return if t >= far { (far, f64::INFINITY) } else { (hi, far) };
+            return if from(t, far) { (far, f64::INFINITY) } else { (hi, far) };
         }
         if let Some(l) = self.transition[End::Min.index()]
-            && t < lo
+            && !from(t, lo)
         {
             let far = lo - l;
-            return if t >= far { (far, lo) } else { (f64::NEG_INFINITY, far) };
+            return if from(t, far) {
+                (far, lo)
+            } else {
+                (f64::NEG_INFINITY, far)
+            };
         }
         inside(t)
     }
@@ -377,6 +504,17 @@ mod tests {
             transition: [None, None],
         };
         assert_eq!(kinds(&bare, 0.0, 1.0), vec![(Kind::Interval(3), 0.0, 1.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_boundary_of_spans_a_rounding_beside_an_end_of_the_range_is_none() {
+        let k = open();
+        let axis = continued(&k);
+        let rounding = 0.5 * pm_numerics::parameter_resolution_at(1.0);
+        assert_eq!(axis.spans(1.0 - rounding, 2.0), vec![1.0 - rounding, 2.0]);
+        assert_eq!(axis.spans(0.5, 1.0 + rounding), vec![0.5, 1.0 + rounding]);
+        // The general case: a boundary farther inside is one.
+        assert_eq!(axis.spans(0.5, 2.0), vec![0.5, 1.0, 2.0]);
     }
 
     #[test]
