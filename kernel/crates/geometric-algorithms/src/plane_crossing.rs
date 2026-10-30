@@ -120,11 +120,12 @@ pub(crate) fn plane_crossings(
     if is_parallel(curve, frame, size, tol) {
         return Ok(Vec::new());
     }
-    // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period. Its extremes h₀ ± R lie |h₀| − R from the
-    // plane on the side nearer to it: a distance, compared with the tolerance. Beyond it the curve does not reach the
-    // plane; within it the curve touches the plane at its extreme (φ where h₀ < 0, φ + π otherwise, where the ratio is
-    // ±1 and the spread 0), as the two crossings of a curve that reaches it by less than the tolerance are one touch;
-    // inside it, it crosses twice, at least √(2 · tol / R) apart in angle, far from the parameter resolution.
+    // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period. Its extremes h₀ ± R lie |h₀| − R from
+    // the plane on the side nearer to it: a distance, compared with the tolerance. Beyond it the curve does not reach
+    // the plane; within it the curve touches the plane at its extreme (φ where h₀ < 0, φ + π otherwise, where the
+    // ratio is ±1 and the spread 0), as the two crossings of a curve that reaches it by less than the tolerance are
+    // one touch; inside it, it crosses twice, at least √(2 · tol / R) apart in angle, far from the parameter
+    // resolution.
     let mut crossings = match height {
         Height::Linear { h0, rate } => vec![-h0 / rate],
         Height::Sinusoid { h0, amplitude, phase } => match compare_with_tolerance(h0.abs(), amplitude, tol) {

@@ -6,6 +6,7 @@
 //! Whoever builds a surface knows its parametrization and therefore the curves of its rims exactly; projecting later
 //! would be slower and only approximate.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use std::f64::consts::{PI, TAU};
@@ -15,7 +16,10 @@ use pm_geometry::{
     Frame2, Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
     SurfaceEval, Torus, periods_between, representative_from,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, part_bound, sin_cos};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_with_tolerance, larger_exact, part_bound, sin_cos, smaller_exact,
+};
 
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 use crate::{check, surface_distance};
@@ -34,6 +38,17 @@ const UNROLL_SAMPLES_PER_SPAN: usize = pm_geometry::FIT_SAMPLES_PER_SPAN;
 /// resolution of any span the kernel builds, so a curve that still turns faster passes through a pole, which is a
 /// precondition violated.
 const UNROLL_MAX_DEPTH: usize = 30;
+
+/// The relative slack of the precondition that the range of a closed curve to fit is one period: |t1 − t0 − p| at most
+/// this times p. The slack of a precondition, checked as a bug of the caller, not the tolerance of a decision: the fit
+/// takes the range as one period either way.
+///
+/// It depends on the digits with which the ranges reach the kernel: writers of STEP files write the parameters of a
+/// closed edge (e.g. 0 and 2π) with 9 to 12 significant digits, so the range of an imported closed edge is a period
+/// only to about 10⁻⁹ relative. The parameter resolution ([`pm_numerics::PARAMETER_RESOLUTION`], 10⁻¹² relative) is the
+/// spacing of parameters the kernel computes itself, and too fine for a range written with fewer digits; this slack is
+/// still far finer than any range that is not meant to be a period.
+const CLOSED_RANGE_SLACK: f64 = 1e-9;
 
 /// The surface a curve sweeps along a vector, with everything an extrude needs for a side face.
 ///
@@ -115,7 +130,10 @@ impl Revolved {
 /// its deviation from that circle, (a − b) / 2, keeps the sum within `tol`. Everything else is an extrusion surface
 /// along the unit vector. Whether the normal is reversed is read at t = 0 from the surface built.
 pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let Some(direction) = vector.normalized() else {
         panic!("a curve is extruded along a vector that is not zero");
     };
@@ -125,11 +143,10 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
         Curve::Circle(circle) => {
             let frame = circle.frame();
             assert_outside_plane(frame, vector);
-            let lateral = vector.cross(frame.z()).length();
-            if lateral <= tol {
-                along_axis(frame, circle.radius(), vector, direction)
-            } else {
-                swept(curve, direction, height)
+            // The lateral offset of the top rim against the tolerance: within it the circle sweeps the cylinder.
+            match classify(vector.cross(frame.z()).length(), tol) {
+                Comparison::Less | Comparison::Within => along_axis(frame, circle.radius(), vector, direction),
+                Comparison::Greater => swept(curve, direction, height),
             }
         }
         Curve::Ellipse(ellipse) => {
@@ -137,10 +154,13 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
             assert_outside_plane(frame, vector);
             let lateral = vector.cross(frame.z()).length();
             let roundness = (ellipse.major() - ellipse.minor()) / 2.0;
-            if lateral + roundness <= tol {
-                along_axis(frame, (ellipse.major() + ellipse.minor()) / 2.0, vector, direction)
-            } else {
-                swept(curve, direction, height)
+            // The lateral offset and the deviation from the round circle together against the tolerance: within it
+            // the ellipse sweeps the cylinder.
+            match classify(lateral + roundness, tol) {
+                Comparison::Less | Comparison::Within => {
+                    along_axis(frame, (ellipse.major() + ellipse.minor()) / 2.0, vector, direction)
+                }
+                Comparison::Greater => swept(curve, direction, height),
             }
         }
         Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => swept(curve, direction, height),
@@ -148,7 +168,7 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
     let (surface, start, end, side_direction) = extruded;
     let uv = start.eval(0.0);
     let swept_normal = curve.derivative(0.0).cross(vector);
-    let normal_reversed = surface.normal(uv.x, uv.y).dot(swept_normal) < 0.0;
+    let normal_reversed = is_reversed(surface.normal(uv.x, uv.y), swept_normal);
     Extruded {
         surface,
         start,
@@ -158,11 +178,26 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
     }
 }
 
+/// True if the normal `normal` of a swept surface points against `swept`, the normal the sweep gives it at the same
+/// point (the tangent of the curve times the velocity of the sweep). The surface is built on the curve and along the
+/// sweep, so the two are parallel or opposite and their dot product is ±|swept|, not zero: its sign is exact.
+fn is_reversed(normal: Vec3, swept: Vec3) -> bool {
+    compare_exact(
+        normal.dot(swept),
+        0.0,
+        "the normal of a swept surface against the normal of the sweep, parallel or opposite by construction",
+    ) == Ordering::Less
+}
+
 /// Asserts that `vector` leaves the plane of a plane curve with the frame `frame`; otherwise the swept surface would
 /// be singular.
 fn assert_outside_plane(frame: &Frame, vector: Vec3) {
     assert!(
-        vector.dot(frame.z()) != 0.0,
+        compare_exact(
+            vector.dot(frame.z()),
+            0.0,
+            "the precondition that the vector leaves the plane, as given"
+        ) != Ordering::Equal,
         "a plane curve is extruded along a vector outside its plane, got {vector:?}"
     );
 }
@@ -222,10 +257,29 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
 /// plane, and its image the line turned about (0, 0). Whether the normal is reversed is read in the middle of the
 /// range, which lies off the axis.
 pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved> {
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
-    assert!(t0 < t1, "a curve is revolved over a range t0 < t1, got [{t0}, {t1}]");
     assert!(
-        angle > 0.0 && angle <= TAU,
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
+    assert!(
+        compare_exact(
+            t0,
+            t1,
+            "the ends of a range, whose order is a precondition checked as given"
+        ) == Ordering::Less,
+        "a curve is revolved over a range t0 < t1, got [{t0}, {t1}]"
+    );
+    assert!(
+        compare_exact(
+            angle,
+            0.0,
+            "an angle of a turn, whose range is a precondition checked as given"
+        ) == Ordering::Greater
+            && compare_exact(
+                angle,
+                TAU,
+                "an angle of a turn, whose range is a precondition checked as given"
+            ) != Ordering::Greater,
         "a curve is revolved by an angle in (0, 2π], got {angle}"
     );
     let a = axis.direction();
@@ -234,7 +288,14 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
     let farthest = [t0, middle, t1]
         .into_iter()
         .map(|t| (curve.eval(t) - o).perpendicular_to(a))
-        .fold(Vec3::ZERO, |best, d| if d.length() > best.length() { d } else { best });
+        .fold(Vec3::ZERO, |best, d| {
+            let farther = compare_exact(
+                d.length(),
+                best.length(),
+                "distances of candidates from the axis, the farthest of which wins; a tie keeps the first",
+            ) == Ordering::Greater;
+            if farther { d } else { best }
+        });
     let Some(frame) = Frame::new(o, a, farthest) else {
         panic!("a curve revolved about an axis does not lie on the axis");
     };
@@ -248,16 +309,24 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
             let centre = meridian(circle.frame().origin());
             let x = meridian(circle.frame().origin() + circle.frame().x()) - centre;
             let y = meridian(circle.frame().origin() + circle.frame().y()) - centre;
-            let turn = if x.cross(y) > 0.0 { 1.0 } else { -1.0 };
+            // The images of the unit axes of a circle in its own meridian plane: their cross product is ±1.
+            let turn = match compare_exact(
+                x.cross(y),
+                0.0,
+                "the cross product of the images of the axes of a circle in its meridian plane, which is ±1",
+            ) {
+                Ordering::Greater => 1.0,
+                Ordering::Less | Ordering::Equal => -1.0,
+            };
             let at_middle = atan2(x.y, x.x) + turn * middle;
             let v0 = representative_from(at_middle, -PI, TAU) - turn * middle;
             let start = PCurve::Line2(Line2::new(Vec2::new(0.0, v0), Vec2::new(0.0, turn)));
             let placed =
                 Frame::new(frame.origin() + a * centre.y, a, frame.x()).expect("x is perpendicular to the axis");
-            let surface = if centre.x.abs() <= tol {
-                Surface::Sphere(Sphere::new(placed, circle.radius()))
-            } else {
-                Surface::Torus(Torus::new(placed, centre.x, circle.radius()))
+            // The distance of the centre from the axis against the tolerance: within it the circle sweeps a sphere.
+            let surface = match classify(centre.x, tol) {
+                Comparison::Within => Surface::Sphere(Sphere::new(placed, circle.radius())),
+                Comparison::Less | Comparison::Greater => Surface::Torus(Torus::new(placed, centre.x, circle.radius())),
             };
             let end = start.shifted(Vec2::new(angle, 0.0));
             (surface, start, end)
@@ -267,7 +336,7 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
     let p = curve.eval(middle);
     let swept = curve.derivative(middle).cross(a.cross(p - o));
     let uv = start.eval(middle);
-    let normal_reversed = surface.normal(uv.x, uv.y).dot(swept) < 0.0;
+    let normal_reversed = is_reversed(surface.normal(uv.x, uv.y), swept);
     Some(Revolved {
         surface,
         start,
@@ -285,14 +354,16 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
     let length = t1 - t0;
     let local = |t: f64| frame.local(line.eval(t));
     let shifted = |start: &PCurve| start.shifted(Vec2::new(angle, 0.0));
-    if d_rho.abs() * length <= tol {
+    // How far the distance from the axis and the height change over the line, against the tolerance: within it the
+    // line sweeps a cylinder or a plane.
+    if classify(d_rho * length, tol) == Comparison::Within {
         let radius = local((t0 + t1) / 2.0).x;
         let cylinder = Cylinder::new(*frame, radius);
         let start = PCurve::Line2(Line2::new(Vec2::new(0.0, local(0.0).z), Vec2::new(0.0, d_h)));
         let end = shifted(&start);
         return (Surface::Cylinder(cylinder), start, end);
     }
-    if d_h.abs() * length <= tol {
+    if classify(d_h * length, tol) == Comparison::Within {
         let height = local((t0 + t1) / 2.0).z;
         let plane =
             Plane::new(Frame::new(frame.origin() + a * height, a, frame.x()).expect("x is perpendicular to the axis"));
@@ -305,9 +376,32 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
         return (Surface::Plane(plane), start, end);
     }
     // The cone about the end farther from the axis, so that its radius there is positive.
-    let far = if local(t0).x >= local(t1).x { t0 } else { t1 };
-    let rho_sign = if d_rho > 0.0 { 1.0 } else { -1.0 };
-    let z = if d_rho * d_h > 0.0 { a } else { -a };
+    // Neither the distance from the axis nor the height is constant along the line beyond the tolerance (decided
+    // above): the ends lie at different distances, and d_rho and d_h are not zero, so their signs are exact.
+    let far = match compare_exact(
+        local(t0).x,
+        local(t1).x,
+        "distances of the ends from the axis, which differ by more than the tolerance (no cylinder)",
+    ) {
+        Ordering::Greater | Ordering::Equal => t0,
+        Ordering::Less => t1,
+    };
+    let rho_sign = match compare_exact(
+        d_rho,
+        0.0,
+        "a change of the distance from the axis, not zero (no cylinder)",
+    ) {
+        Ordering::Greater => 1.0,
+        Ordering::Less | Ordering::Equal => -1.0,
+    };
+    let z = match compare_exact(
+        d_rho * d_h,
+        0.0,
+        "changes of distance and height, neither zero (no cylinder or plane)",
+    ) {
+        Ordering::Greater => a,
+        Ordering::Less | Ordering::Equal => -a,
+    };
     let apex_side = Frame::from_axes(frame.origin() + a * local(far).z, frame.x(), frame.y(), z);
     let half_angle = atan2(d_rho.abs(), d_h.abs());
     let cone = Cone::new(apex_side, local(far).x, half_angle);
@@ -328,10 +422,15 @@ fn frame_in(plane: &Plane, frame: &Frame) -> Frame2 {
         .normalized()
         .expect("the axes of a curve in a plane lie in the plane");
     let turned = x.perpendicular();
-    let y = if along(plane, frame.y()).dot(turned) >= 0.0 {
-        turned
-    } else {
-        -turned
+    // The y axis of a curve in the plane lies in the plane, perpendicular to x: its dot product with the turned x is
+    // ±1.
+    let y = match compare_exact(
+        along(plane, frame.y()).dot(turned),
+        0.0,
+        "the y axis of a curve in the plane against its turned x axis, which is ±1",
+    ) {
+        Ordering::Greater | Ordering::Equal => turned,
+        Ordering::Less => -turned,
     };
     Frame2::new(plane.uv_of(frame.origin(), Vec2::ZERO), x, y)
 }
@@ -347,7 +446,10 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
     let (height, tilt) = match curve {
         Curve::Intersection(_) | Curve::Surface(_) => return false,
         Curve::Nurbs(n) => {
-            return n.points().iter().all(|&p| f.local(p).z.abs() <= LINEAR_RESOLUTION);
+            return n
+                .points()
+                .iter()
+                .all(|&p| classify(f.local(p).z, LINEAR_RESOLUTION) == Comparison::Within);
         }
         Curve::Line(line) => (f.local(line.origin()).z, line.direction().dot(f.z()).abs()),
         Curve::Circle(circle) => (
@@ -359,7 +461,8 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
             ellipse.frame().z().cross(f.z()).length(),
         ),
     };
-    height.abs() <= LINEAR_RESOLUTION && tilt <= ANGULAR_RESOLUTION
+    classify(height, LINEAR_RESOLUTION) == Comparison::Within
+        && classify(tilt, ANGULAR_RESOLUTION) == Comparison::Within
 }
 
 /// The projection of `line` onto `plane` in its coordinates, with the parameter of the line: exact for a line in the
@@ -372,7 +475,11 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
 pub(crate) fn line_on_plane(line: &Line, plane: &Plane) -> PCurve {
     let direction = along(plane, line.direction());
     assert!(
-        direction.length() > 0.0,
+        compare_exact(
+            direction.length(),
+            0.0,
+            "the precondition that the line is not perpendicular, as given"
+        ) == Ordering::Greater,
         "a line perpendicular to the plane has no curve on it: {line:?}"
     );
     PCurve::Line2(Line2::new(plane.uv_of(line.origin(), Vec2::ZERO), direction))
@@ -433,11 +540,14 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
             return None;
         }
     };
-    if frame.local(p).radial_distance() > LINEAR_RESOLUTION {
-        return None;
+    // The distance of the point from the axis against the linear resolution: within it the point lies at the pole.
+    match classify(frame.local(p).radial_distance(), LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return None,
     }
     let d = frame.local_vector(direction).xy();
-    (d.length() > 0.0).then(|| d.azimuth())
+    let leaves = compare_exact(d.length(), 0.0, "a length, of which only zero has no azimuth") == Ordering::Greater;
+    leaves.then(|| d.azimuth())
 }
 
 /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
@@ -473,7 +583,19 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
             .uv_of(p, reference)
             .expect("the curve in the parameter plane is fitted on an analytic or a NURBS surface"),
     };
-    let inward = if t >= t1 && t > t0 {
+    // The parameters of the table and of the fit reach the end of the range exactly (`part_bound`, the breaks of the
+    // spans), so the end is recognized exactly.
+    let at_end = compare_exact(
+        t,
+        t1,
+        "a parameter of the table or of the fit, which reaches the end exactly",
+    ) != Ordering::Less
+        && compare_exact(
+            t,
+            t0,
+            "a parameter of the table or of the fit, which reaches the end exactly",
+        ) == Ordering::Greater;
+    let inward = if at_end {
         -curve.derivative(t)
     } else {
         curve.derivative(t)
@@ -512,7 +634,16 @@ fn step_to(
     let (last_t, last) = *table.last().expect("the table starts with the start");
     let uv = inverse_at(curve, surface, t, t0, t1, Some(last));
     let step = uv - last;
-    if step.x.abs().max(step.y.abs()) <= UNROLL_MAX_STEP {
+    let fine = compare_exact(
+        larger_exact(
+            step.x.abs(),
+            step.y.abs(),
+            "changes of the coordinates of one step; a tie changes nothing",
+        ),
+        UNROLL_MAX_STEP,
+        "a step of the table against its bound, which is the decision of the refinement",
+    ) != Ordering::Greater;
+    if fine {
         table.push((t, uv));
         return Ok(());
     }
@@ -526,7 +657,9 @@ fn step_to(
 
 /// The reference of the table at t: linear between the samples around it.
 fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
-    let i = table.partition_point(|&(x, _)| x <= t);
+    let i = table.partition_point(|&(x, _)| {
+        compare_exact(x, t, "parameters of the table, ascending; a sample at t lies before it") != Ordering::Greater
+    });
     if i == 0 {
         return table[0].1;
     }
@@ -584,10 +717,16 @@ pub(crate) fn distance_along(
         let uv = inverse_at(curve, surface, t, t0, t1, Some(near));
         let p = curve.eval(t);
         let d = p.dist(surface.eval(uv.x, uv.y));
-        if d > limit {
-            return DistanceCheck::Exceeds(p, d);
+        // A distance against the limit, the tolerance of the check: within it the point lies on the surface.
+        match classify(d, limit) {
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => return DistanceCheck::Exceeds(p, d),
         }
-        largest = largest.max(d);
+        largest = larger_exact(
+            largest,
+            d,
+            "distances at the samples, of which the largest is the deviation",
+        );
         near = uv;
     }
     DistanceCheck::Within(largest)
@@ -602,15 +741,35 @@ pub(crate) fn uv_box_on(
     reach: f64,
 ) -> Result<Box2, IntersectionError> {
     assert!(
-        t0 < t1 && t0.is_finite() && t1.is_finite(),
+        compare_exact(
+            t0,
+            t1,
+            "the ends of a range, whose order is a precondition checked as given"
+        ) == Ordering::Less
+            && t0.is_finite()
+            && t1.is_finite(),
         "a curve is followed into the parameter plane over a finite range, got [{t0}, {t1}]"
     );
-    assert!(reach >= 0.0, "a reach is not negative, got {reach}");
+    assert!(
+        compare_exact(reach, 0.0, "a reach, whose sign is a precondition checked as given") != Ordering::Less,
+        "a reach is not negative, got {reach}"
+    );
     let table = unrolled(curve, surface, t0, t1)?;
     let mut slowest = Vec2::new(f64::INFINITY, f64::INFINITY);
     for &(_, uv) in &table {
         let d = surface.derivatives(uv.x, uv.y, 1);
-        slowest = Vec2::new(slowest.x.min(d.at(1, 0).length()), slowest.y.min(d.at(0, 1).length()));
+        slowest = Vec2::new(
+            smaller_exact(
+                slowest.x,
+                d.at(1, 0).length(),
+                "speeds of the surface at the samples, of which the slowest bounds the growth; a tie changes nothing",
+            ),
+            smaller_exact(
+                slowest.y,
+                d.at(0, 1).length(),
+                "speeds of the surface at the samples, of which the slowest bounds the growth; a tie changes nothing",
+            ),
+        );
     }
     let uv = Box2::from_points(table.into_iter().map(|(_, uv)| uv));
     let grow = Vec2::new(reach / slowest.x, reach / slowest.y);
@@ -626,12 +785,20 @@ pub(crate) fn pcurve_on(
     closed: bool,
 ) -> Result<(PCurve, f64), IntersectionError> {
     assert!(
-        t0 < t1 && t0.is_finite() && t1.is_finite(),
+        compare_exact(
+            t0,
+            t1,
+            "the ends of a range, whose order is a precondition checked as given"
+        ) == Ordering::Less
+            && t0.is_finite()
+            && t1.is_finite(),
         "a curve in the parameter plane is fitted over a finite range, got [{t0}, {t1}]"
     );
     if closed {
         assert!(
-            curve.period().is_some_and(|p| (t1 - t0 - p).abs() <= 1e-9 * p),
+            curve
+                .period()
+                .is_some_and(|p| compare_with_tolerance(t1 - t0, p, CLOSED_RANGE_SLACK * p) == Comparison::Within),
             "a closed curve is fitted over one period, got [{t0}, {t1}] for {curve}"
         );
     }
@@ -665,13 +832,19 @@ pub(crate) fn continued_pcurve(
     tol: f64,
 ) -> Result<(PCurve, f64), IntersectionError> {
     assert!(
-        t0 <= at && at <= t1,
+        compare_exact(t0, at, "a parameter in a range, a precondition checked as given") != Ordering::Greater
+            && compare_exact(at, t1, "a parameter in a range, a precondition checked as given") != Ordering::Greater,
         "the curve holds at {at} inside the range [{t0}, {t1}]"
     );
-    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") != Ordering::Less,
+        "a tolerance is not negative, got {tol}"
+    );
     let deviation = check::deviation_on_surface(curve, surface, pcurve, t0, t1);
-    if deviation <= tol {
-        return Ok((pcurve.clone(), deviation));
+    // The deviation of the curve held against the tolerance: within it the curve stays.
+    match classify(deviation, tol) {
+        Comparison::Less | Comparison::Within => return Ok((pcurve.clone(), deviation)),
+        Comparison::Greater => {}
     }
     let (fitted, _) = pcurve_on(curve, surface, t0, t1, false)?;
     let (pu, pv) = surface.periods();
@@ -698,13 +871,27 @@ pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Option<PCurve> 
     let (a, b) = (e.x() * ellipse.major(), e.y() * ellipse.minor());
     let across = |v: Vec3| Vec2::new(v.dot(f.x()), v.dot(f.y()));
     let (centre, a2, b2) = (across(e.origin() - f.origin()), across(a), across(b));
-    let sense = a2.cross(b2).signum();
+    // The sense of the turn: the sign of the area spanned by the projected semi-axes, ±r² for a section of the
+    // cylinder. A projection that spans no area is no section; a sign taken from a near zero yields an expected B′ of
+    // length r opposite to a B′ near zero, which the offset below refuses.
+    let sense = match compare_exact(
+        a2.cross(b2),
+        0.0,
+        "the area spanned by the projected semi-axes, ±r² for a section; a wrong sign near zero is refused by the \
+         offset",
+    ) {
+        Ordering::Greater => 1.0,
+        Ordering::Less => -1.0,
+        Ordering::Equal => return None,
+    };
     let phi = a2.azimuth();
     let (sin, cos) = sin_cos(phi);
     let expected_b = Vec2::new(-sin, cos) * (sense * r);
     let off = centre.length() + (a2.length() - r).abs() + (b2 - expected_b).length();
-    if sense == 0.0 || off > LINEAR_RESOLUTION {
-        return None;
+    // The offset of the ellipse from a section, a sum of distances, against the linear resolution.
+    match classify(off, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return None,
     }
     let height = (e.origin() - f.origin()).dot(f.z());
     Some(PCurve::Sinusoid2(Sinusoid2::new(
