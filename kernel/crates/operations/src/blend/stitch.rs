@@ -209,7 +209,7 @@ pub(super) struct Sewn {
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] (C2); [`BlendError::ToleranceExceeded`], [`BlendError::BelowMinimumSize`] (C3);
-/// [`BlendError::Unclosed`] (C5); [`BlendError::NotManifold`] (C6).
+/// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5); [`BlendError::NotManifold`] (C6).
 ///
 /// # Cost
 /// C2 one intersection of surfaces per piece and face near it and per pair of pieces near each other, the rims
@@ -775,6 +775,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }
     }
     let lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &on_paths, &rerouted)?;
+    // Decision: a blend that loses every face of the body fails here, once the lost faces are known, with the edge of
+    // its first piece. No region of the sheet can bound the result alone: a piece stays only where a face of the body
+    // or another region partners it at each of its edges, and its contact curves border faces of the body. The round
+    // of r = 330 of an edge of two united balls of r = 72 and 78 went on with no face left and no region chosen, an
+    // empty body that the check after the blend took for a bug. Rejected: TooBig, which names the place where no ball
+    // fits; here the ball fits everywhere, and only the body is too small for it.
+    if world.body(body).faces().all(|f| lost.contains(&f.id())) {
+        let first = traced.pieces.first().expect("a blend with strips has pieces");
+        return Err(BlendError::ConsumesBody(first.edge));
+    }
 
     // C6, step 2: the regions chosen, with the topology read anew after C5. The rims that border nothing: the free
     // curves, the pieces of contact curves beyond their supports that no face grew over in C5, and every edge of a

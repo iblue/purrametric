@@ -116,6 +116,21 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
     assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * 4.0 * 10.0);
 }
 
+#[test]
+fn a_round_that_loses_every_face_of_the_body_fails() {
+    // A top edge of the cube of edge 10 rounded with a radius five and twenty times its size: the strips cover both
+    // supports, and every other face of the cube lies in the material the round removes. Not r = 20: there faces of the
+    // cube stay, so this rule does not apply; that its contact curves touch their supports nowhere is the question
+    // of the tracing of the contact curves.
+    for r in [50.0, 200.0] {
+        let mut world = World::new();
+        let body = cube(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let error = fillet(&mut world, body, &[(vec![edge], r)]).expect_err("nothing of the cube is left");
+        assert_eq!(error, BlendError::ConsumesBody(edge), "r = {r}");
+    }
+}
+
 /// The area (1 − π/4)·r² a blend of radius `r` takes from or adds to the cross section of a right-angled edge.
 fn spandrel(r: f64) -> f64 {
     (1.0 - PI / 4.0) * r * r

@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-30-005728: two overlapping spheres (circles of radius 71.8 and 78.1 revolved about their diameters) united, the edge between them rounded with r = 7, intersected with a prism and cut by a second; the edge between the sides of the two prisms rounded with r = 330 (Fillet 25). The round loses every face of the body: its strips and every face it consumes. It aborted with Internal.Check (an empty body after the blend); expected is the clean failure that the radius does not fit the body."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
+
+[fails]
+feature = "Fillet 25"
+error = "Operation.Blend.ConsumesBody"

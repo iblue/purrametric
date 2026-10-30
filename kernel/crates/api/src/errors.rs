@@ -371,6 +371,9 @@ impl Coded for BlendError {
             BlendError::Unclosed(_) => {
                 data.segment("Unclosed");
             }
+            BlendError::ConsumesBody(_) => {
+                data.segment("ConsumesBody");
+            }
             BlendError::NotManifold(_) => {
                 data.segment("NotManifold");
             }

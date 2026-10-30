@@ -296,6 +296,16 @@ pub enum BlendError {
     /// For a gap in the rim of a crossing face there is no single path along its cuts with the sheet, or the face
     /// would be lost and rerouted at once.
     Unclosed(FaceId),
+    /// Every face of the body is lost to the blend along the edge: its strips, the faces it consumes and what hangs on
+    /// them only. No face of the body is left to bound the result; the radius does not fit the body.
+    ///
+    /// Supplement to the errors of the architecture, which do not know it: decided in C5 once the lost faces are
+    /// known, the second defence after the phases before it. Without it a round of r = 330 on two united balls of
+    /// r = 72 and 78 went on with no face left and no region chosen, an empty body that the check after the blend
+    /// took for a bug. It does not cover a round whose contact curve touches a support nowhere while faces of the body
+    /// remain (the top edge of the cube of edge 10 with r = 20): that is decided where the contact curves are traced.
+    /// Rejected: `TooBig`, which names the place where no ball fits, while here the ball fits everywhere.
+    ConsumesBody(EdgeId),
     /// After the choice of the pieces, edges would have one or three lanes; the middles of those edges.
     NotManifold(Vec<Vec3>),
     /// An intersection of a piece of the sheet failed.
@@ -591,6 +601,7 @@ impl Lineage {
             BlendError::TooSmall(x) => BlendError::TooSmall(e(x)),
             BlendError::ChainConflict(x) => BlendError::ChainConflict(v(x)),
             BlendError::Consumed(x) => BlendError::Consumed(e(x)),
+            BlendError::ConsumesBody(x) => BlendError::ConsumesBody(e(x)),
             BlendError::TooBig(x, t) => BlendError::TooBig(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
