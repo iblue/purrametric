@@ -48,7 +48,9 @@ use super::sheet::{
     CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses, band_region,
     centre_side, inside, mitre_limit, param_reach, reversed,
 };
-use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget};
+use super::{
+    BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, is_on_a_support,
+};
 
 /// The blend of an edge between the faces of its lanes: its surface with its contact and cross curves, and which face
 /// is the left and the right support.
@@ -595,13 +597,9 @@ fn cap_reach<'w>(
                 // The face beyond the lane is the next face of the cap; a support of the blend, or a face on the
                 // surface of one (a support cut in two by a hole), caps nothing: the sheet touches it along the
                 // contact curve, and beyond it the loop runs along the strip.
-                let on_support = |f: FaceRef<'_>| {
-                    blend
-                        .faces
-                        .iter()
-                        .any(|&s| s == f.id() || world.face(s).surface() == f.surface())
-                };
-                if l.partner().is_none_or(|o| on_support(o.face())) {
+                if l.partner()
+                    .is_none_or(|o| is_on_a_support(world, &blend.faces, o.face().id()))
+                {
                     break;
                 }
                 let Some(q) = far(l) else {

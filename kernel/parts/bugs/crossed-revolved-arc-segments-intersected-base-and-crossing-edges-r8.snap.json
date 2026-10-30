@@ -99,7 +99,7 @@
         "NewtonSteps": 11779,
         "NotConverged": 2,
         "Projections": 8818,
-        "QuadratureIntervals": 2450,
+        "QuadratureIntervals": 2346,
         "RootSteps": 3673,
         "SubdivisionPairs": 149,
         "SurfaceEvaluations": 141612,

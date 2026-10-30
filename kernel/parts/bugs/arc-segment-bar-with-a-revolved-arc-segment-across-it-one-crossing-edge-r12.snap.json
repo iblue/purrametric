@@ -1,42 +1,40 @@
 {
   "test": "bugs/arc-segment-bar-with-a-revolved-arc-segment-across-it-one-crossing-edge-r12",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "Fillet 1",
-    "error": "Operation.Blend.IntersectionFailed"
+    "type": "built"
   },
-  "hash": "a136c99c05429a6c",
+  "hash": "d604827439cb1f65",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 18,
-      "vertices": 12,
+      "faces": 9,
+      "edges": 21,
+      "vertices": 14,
       "genus": 0,
-      "volume": 3307209.9911944834,
-      "area": 240796.76629967126,
+      "volume": 3309865.285186744,
+      "area": 240590.68690770786,
       "centroid": [
-        3.050098174582126,
-        -44.53005368662032,
-        19.299629546712644
+        3.0035417492238725,
+        -44.58086497888008,
+        19.29497841581169
       ],
       "min": [
         -203.68575547048835,
         -250.0,
-        -1.5524495374579672
+        -4.25963557728464
       ],
       "max": [
         203.68575547048835,
         250.0,
-        47.786722740959284
+        50.93403098093278
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
         "Extrude 1 · Side(Sketch 1 / Arc 1)",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 1: Twin, Around(Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›))›))",
         "Merged(Extrude 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 2 / Line 1))",
         "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
         "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 1: Twin, Around(Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›))›",
@@ -96,19 +94,19 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 17,
-        "CurveEvaluations": 70835,
-        "CurveSurfaceIntersections": 18,
-        "Fits": 10,
-        "LeafCopies": 6,
+        "CurveEvaluations": 70678,
+        "CurveSurfaceIntersections": 12,
+        "Fits": 8,
+        "LeafCopies": 22,
         "MarchingSteps": 296,
         "NewtonSolves": 8063,
         "NewtonSteps": 8658,
-        "Projections": 22240,
-        "QuadratureIntervals": 177,
-        "RootSteps": 754,
-        "SubdivisionPairs": 11893,
-        "SurfaceEvaluations": 163230,
-        "SurfaceIntersections": 2
+        "Projections": 5683,
+        "QuadratureIntervals": 3481,
+        "RootSteps": 654,
+        "SubdivisionPairs": 19,
+        "SurfaceEvaluations": 178503,
+        "SurfaceIntersections": 1
       }
     }
   ]

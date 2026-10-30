@@ -1,8 +1,4 @@
-description = "Bug report 2026-10-28-184538: a circular segment of radius 65.89 on Front, extruded symmetrically by 500, with a circular segment on Right revolved by 179° about a line 228 away added across it; one of the two edges where they cross rounded with r = 12 (Fillet 1). The reporter notes that r = 11 builds. Today Fillet 1 fails with Operation.Blend.IntersectionFailed after 2.4 s in the release build (measured 2026-10-28; target below 100 ms). Expected: the fillet builds; the failure is the bug."
+description = "Bug report 2026-10-28-184538: a circular segment of radius 65.89 on Front, extruded symmetrically by 500, with a circular segment on Right revolved by 179° about a line 228 away added across it; one of the two edges where they cross rounded with r = 12 (Fillet 1). The reporter notes that r = 11 builds. Fillet 1 failed with Operation.Blend.IntersectionFailed after 2.4 s in the release build (measured 2026-10-28): the sewing intersected the sheet with the other half of the revolved side, a face on the surface of a support, and with its edges; the sheet touches that surface only along its contact curve. The faces on the surface of a support are no longer intersected with the sheet, like the supports themselves; the round builds in about 0.1 s, the volume growing by 18.4 · r², between 18.3 · r² at r = 11 and 18.6 · r² at r = 13. The result is not checked by hand."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.IntersectionFailed"
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

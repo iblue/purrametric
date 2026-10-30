@@ -174,6 +174,53 @@ fn a_round_of_a_cube_edge_wider_than_both_its_faces_does_not_fit() {
     }
 }
 
+#[test]
+fn a_face_lies_on_a_support_where_it_is_one_or_shares_the_surface_of_one() {
+    // The cube with a slot 2 wide and 5 deep across its top: the top is cut into two faces on one plane, z = 10.
+    // With the left half of the top and the front as the supports, the right half of the top lies on a support (it
+    // shares the surface of the left half bit for bit); the floor of the slot, on a parallel plane, the walls of the
+    // slot and the back do not.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let slot = block(&mut world, 2, Vec3::new(4.0, -1.0, 5.0), Vec3::new(6.0, 11.0, 11.0));
+    world.boolean(body, &[slot], BoolOp::Subtract).expect("the slot");
+    name_all(&mut world);
+    let face_at = |p: Vec3| {
+        world
+            .body(body)
+            .faces()
+            .find(|f| {
+                f.surface().uv_of(p, Vec2::ZERO).is_some_and(|uv| {
+                    f.surface().eval(uv.x, uv.y).dist(p) <= LINEAR_RESOLUTION && f.classify(uv) == Containment::Inside
+                })
+            })
+            .map(|f| f.id())
+            .expect("a face through the point")
+    };
+    let left = face_at(Vec3::new(2.0, 5.0, 10.0));
+    let right = face_at(Vec3::new(8.0, 5.0, 10.0));
+    let front = face_at(Vec3::new(2.0, 0.0, 5.0));
+    let floor = face_at(Vec3::new(5.0, 5.0, 5.0));
+    let wall = face_at(Vec3::new(4.0, 5.0, 8.0));
+    let back = face_at(Vec3::new(2.0, 10.0, 5.0));
+    assert_ne!(left, right, "the slot cuts the top in two");
+    let supports = [left, front];
+    for (face, on) in [
+        (left, true),
+        (front, true),
+        (right, true),
+        (floor, false),
+        (wall, false),
+        (back, false),
+    ] {
+        assert_eq!(
+            crate::blend::is_on_a_support(&world, &supports, face),
+            on,
+            "{face:?} on the surface of a support"
+        );
+    }
+}
+
 /// The area (1 − π/4)·r² a blend of radius `r` takes from or adds to the cross section of a right-angled edge.
 fn spandrel(r: f64) -> f64 {
     (1.0 - PI / 4.0) * r * r

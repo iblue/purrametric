@@ -399,6 +399,39 @@ fn single_convexity(tracing: Tracing) -> Traced {
     }
 }
 
+/// Whether `face` lies on the surface of one of `supports`, the supports of a blend: it is one of them, or another
+/// face on the same surface, such as a support cut in two by a hole, or the piece of the mantle of a cylinder that a
+/// hollow torus around it cuts off its support. The blend surface touches the surface of each of its supports
+/// tangentially along its contact curve and meets it nowhere else (where the ball would cut it elsewhere, no ball of
+/// the radius fits, which phase B decides). So the sheet meets such a face, its edges and the curves on it at most in
+/// a touch on the contact curve: they cap nothing at the end of a chain (B4), and the sewing does not cut the sheet
+/// with them (C2), as it does not cut it with the supports. Where the contact curve reaches such a face, it leaves its
+/// support across an edge, which phase B sees as a change of support or a cap.
+///
+/// Decision: the surfaces compared for equality, bit for bit. The pieces of a face keep its surface when a boolean or
+/// an imprint splits it, so the faces of one surface share it exactly; whether two faces with different surfaces lie
+/// on one surface geometrically (coplanar faces of two features) is the question of coincidence, which the face
+/// algorithms answer with a tolerance, and a different one. Before this rule, phase C asked the supports themselves
+/// only, and the round of r = 1 of the edge between a cylinder and the outer wall of a hollow torus of bug report
+/// 2026-10-30-122649 intersected the sheet with the piece of the cylinder inside the hollow, on the surface of its
+/// support: the sheet touches that surface along the contact curve, which lies in the parameter range of the piece
+/// although the piece lies 20 mm away in space, and the intersection failed with `NotConverged` at every radius.
+/// Rejected: handing the contact curve to the intersection as a known branch, machinery for an answer that is known;
+/// and a test of the boxes in space instead of the parameter ranges, which the piece passes, since its box meets that
+/// of the sheet.
+///
+/// # Preconditions
+/// `face` and every face of `supports` are faces of `world`.
+///
+/// # Cost
+/// Per support a comparison of the surfaces: O(1) for an analytic surface, O(data) for a fitted one of the same kind.
+pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) -> bool {
+    let surface = world.face(face).surface();
+    supports
+        .iter()
+        .any(|&s| s == face || world.face(s).surface() == surface)
+}
+
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and
 /// propagated over the tangential edges of the body if the options ask for it, and in any case over those the first
 /// round created, which the caller could not name; then B, C and D. Its errors name the objects of the call where

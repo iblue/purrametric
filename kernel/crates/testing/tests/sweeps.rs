@@ -215,9 +215,9 @@ const CROSSED_STEP: f64 = 0.1;
 /// within the time of the gate.
 const CROSSED_GATE_STEP: f64 = 1.0;
 
-/// The largest radius of the sweeps of the crossed rounds: 26.2, the largest before the rounds fail beyond the geometry
+/// The largest radius of the sweeps of the crossed rounds: 27.9, the largest before the rounds fail beyond the geometry
 /// they fit in (see [`CROSSED_BEYOND`]).
-const CROSSED_LARGEST: f64 = 26.2;
+const CROSSED_LARGEST: f64 = 27.9;
 
 /// The radius from which the round of the crossing edge has consumed the rest of the arc face between both rounds:
 /// one face less. It is known to the step of the fine sweep.
@@ -226,17 +226,25 @@ const CROSSED_CONSUMED: f64 = 23.9;
 /// The faces of the body with both rounds while the arc face between them is left, and once they consumed it.
 const CROSSED_FACES: (u32, u32) = (7, 6);
 
-/// Radii beyond the sweep, where the rounds no longer fit the body (an intersection that fails from 26.3, no cap from
-/// 28, a surface that cannot grow far enough from 28.3): the fillet fails cleanly there, never as a bug.
-const CROSSED_BEYOND: [f64; 5] = [26.5, 27.5, 28.0, 29.0, 30.0];
+/// Radii beyond the sweep, where the rounds no longer fit the body (no cap from 28, a surface that cannot grow far
+/// enough from 28.3): the fillet fails cleanly there, never as a bug. An intersection failed from 26.3 on until the
+/// sewing stopped intersecting the rounds with the faces on the surfaces of their supports.
+const CROSSED_BEYOND: [f64; 5] = [28.0, 28.2, 28.3, 29.0, 30.0];
 
-/// Sweeps the crossed rounds in steps of `step` up to [`CROSSED_LARGEST`]: they build at every radius with a falling
-/// volume and the faces of [`CROSSED_FACES`], and fail cleanly at the radii of [`CROSSED_BEYOND`].
+/// Sweeps the crossed rounds in steps of `step` up to the last multiple at or below [`CROSSED_LARGEST`]: they build at
+/// every radius with a falling volume and the faces of [`CROSSED_FACES`], and fail cleanly at the radii of
+/// [`CROSSED_BEYOND`].
 fn sweep_crossed(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(CROSSED_TEST);
+    // Half a fine step beyond the largest radius, to which it is known, so that the rounding of k · step does not
+    // decide; a coarse step that would round up to 28 stops below.
+    let swept: Vec<f64> = radii(step, CROSSED_LARGEST)
+        .into_iter()
+        .filter(|&r| r < CROSSED_LARGEST + CROSSED_STEP / 2.0)
+        .collect();
     let points = runner
-        .sweep_fillet(&test, CROSSED_FILLET, &radii(step, CROSSED_LARGEST))
+        .sweep_fillet(&test, CROSSED_FILLET, &swept)
         .expect("the part has the fillet");
     let (kept, consumed) = CROSSED_FACES;
     assert_builds_following(&points, 1, Volume::Falls);

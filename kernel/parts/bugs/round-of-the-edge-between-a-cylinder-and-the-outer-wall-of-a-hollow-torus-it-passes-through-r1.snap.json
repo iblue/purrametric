@@ -1,0 +1,113 @@
+{
+  "test": "bugs/round-of-the-edge-between-a-cylinder-and-the-outer-wall-of-a-hollow-torus-it-passes-through-r1",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "570c36c5a911dead",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 30,
+      "vertices": 16,
+      "genus": 2,
+      "volume": 23367649.331883356,
+      "area": 1120519.1302287478,
+      "centroid": [
+        226.11575716004867,
+        3.761615632814808,
+        -0.2670631657833425
+      ],
+      "min": [
+        -77.97991511367138,
+        -92.67176219863661,
+        -272.0406014973397
+      ],
+      "max": [
+        501.0,
+        104.89397429627029,
+        272.0406014973397
+      ],
+      "faceNames": [
+        "Extrude 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Extrude 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Circle 1))›",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Circle 2)), Rank 1›",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Circle 2)), Rank 2›",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Revolve 1 · Side(Sketch 1 / Circle 2)), Rank 1›",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Revolve 1 · Side(Sketch 1 / Circle 2)), Rank 2›",
+        "Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Fillet 4 · Blend(Edge(Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Extrude 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Circle 1))›, Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 3: Piece, Around(Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›) ‹Extrude 3: Twin›)",
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 3: Piece, Around(Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›",
+        "Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 3: Piece, Around(Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›",
+        "Revolve 1 · Side(Sketch 1 / Circle 2) ‹Extrude 3: Piece, Around(Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›",
+        "Revolve 1 · Side(Sketch 1 / Circle 2) ‹Extrude 3: Piece, Around(Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›",
+        "Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 18,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 296,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 24,
+        "Classifications": 124,
+        "CurveEvaluations": 65703,
+        "CurveSurfaceIntersections": 57,
+        "FaceIntersections": 8,
+        "LeafCopies": 8,
+        "MarchingSteps": 2362,
+        "NewtonSolves": 7732,
+        "NewtonSteps": 9476,
+        "NotConverged": 2,
+        "Projections": 6364,
+        "QuadratureIntervals": 1092,
+        "RootSteps": 5567,
+        "SubdivisionPairs": 586,
+        "SurfaceEvaluations": 74970,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 86823,
+        "Fits": 5,
+        "LeafCopies": 10,
+        "NewtonSolves": 7005,
+        "NewtonSteps": 7728,
+        "Projections": 987,
+        "QuadratureIntervals": 2475,
+        "RootSteps": 202,
+        "SubdivisionPairs": 31,
+        "SurfaceEvaluations": 204172,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

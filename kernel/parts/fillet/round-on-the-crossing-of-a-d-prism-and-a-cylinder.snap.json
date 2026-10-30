@@ -91,13 +91,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 2114,
+        "CurveEvaluations": 2110,
         "LeafCopies": 8,
-        "Projections": 28,
+        "Projections": 26,
         "QuadratureIntervals": 122,
         "SubdivisionPairs": 18,
-        "SurfaceEvaluations": 2089,
-        "SurfaceIntersections": 8
+        "SurfaceEvaluations": 2085,
+        "SurfaceIntersections": 7
       }
     },
     {
