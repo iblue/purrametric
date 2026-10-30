@@ -66,7 +66,7 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
         .collect();
     let mut sections = Vec::new();
     for s in &x.sections {
-        let places = crossings(face, curve, &s.pcurve, s.t0, s.t1, s.deviation)?;
+        let places = crossings(face, curve, &s.pcurve, s.t0, s.t1, s.tolerance())?;
         let mut at = s.t0;
         // A stretch between places on the edge: a piece of its own only where it is longer than the parameter
         // resolution, a sliver otherwise; where places overlap, it is empty.
@@ -80,7 +80,7 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
                     t0: from,
                     t1: to,
                     pcurve: s.pcurve.clone(),
-                    deviation: s.deviation,
+                    deviation: s.tolerance(),
                     along: None,
                 });
             }
@@ -97,7 +97,7 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
                     t0: span.t0,
                     t1: span.t1,
                     pcurve: s.pcurve.clone(),
-                    deviation: s.deviation,
+                    deviation: s.tolerance(),
                     along: Some(span.lane),
                 });
             }
