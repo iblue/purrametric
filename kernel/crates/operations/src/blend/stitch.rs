@@ -35,6 +35,7 @@
 //! of the sheet or an edge of the body. Their rims on the supports end the strips of the blends they close, and an end
 //! face that a face of the body grows over is merged into that face in C7.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
@@ -46,8 +47,8 @@ use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3, part_bound,
-    second_order_reach,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
+    classify, compare_exact, larger_exact, part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -256,7 +257,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for c in &sheet.corners {
         let vertex = match c.on {
             CornerOn::Vertex(v) => {
-                if c.tol > world.vertex(v).tolerance() {
+                let coarser = compare_exact(
+                    c.tol,
+                    world.vertex(v).tolerance(),
+                    "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
+                ) == Ordering::Greater;
+                if coarser {
                     world.vertex_mut(v).set_tol(c.tol);
                 }
                 v
@@ -399,7 +405,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 {
                     continue;
                 }
-                let tol = e.tolerance().max(LINEAR_RESOLUTION);
+                let tol = larger_exact(
+                    e.tolerance(),
+                    LINEAR_RESOLUTION,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                );
                 let x = e
                     .curve()
                     .intersect_surface(&piece.blended.surface, e.t0(), e.t1(), region, tol)
@@ -468,7 +478,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     // both) is no hint of its own: the corner is the place, and C3 groups the two.
                     let at_corner = [c.start, c.end].into_iter().flatten().any(|k| {
                         through.iter().any(|&(_, q)| q == k)
-                            && sheet.corners[k].position.dist(p.position) <= sheet.corners[k].tol + c.tol
+                            && sheet.corners[k]
+                                .position
+                                .coincides(p.position, sheet.corners[k].tol + c.tol)
                     });
                     points.push(SewPoint {
                         position: p.position,
@@ -490,7 +502,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             // The face lies on the surface of no support of the piece and continues no support across a joint, the
             // faces the piece touches by its construction; it touches the piece only beside a smooth edge of a support that
             // the contact curve passes without crossing it, at the points after those of `through`.
-            let tol = face.largest_edge_tolerance().max(LINEAR_RESOLUTION);
+            let tol = face.largest_edge_tolerance();
             let touches =
                 touches_beyond(world, piece, f, tol).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
             let hints = Hints {
@@ -507,11 +519,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 // A branch whose middle lies on the rim of the piece runs along that curve of the sheet within the
                 // tolerances: it is that curve, no cut.
                 let m = (branch.t0 + branch.t1) / 2.0;
-                let (middle, tol) = (branch.curve.eval(m), branch.deviation.max(LINEAR_RESOLUTION));
+                let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
                 if piece.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside {
                     continue;
                 }
-                if branch.deviation > MAX_LOCAL_TOL {
+                let beyond = compare_exact(
+                    tol,
+                    MAX_LOCAL_TOL,
+                    "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+                ) == Ordering::Greater;
+                if beyond {
                     return Err(failed(
                         piece.edge,
                         SewPartner::Face(f),
@@ -529,7 +546,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                             Some(_) | None => {
                                 points.push(SewPoint {
                                     position: p.position,
-                                    tol: branch.deviation.max(LINEAR_RESOLUTION),
+                                    tol,
                                     vertex: None,
                                     on_edge: None,
                                     hint: true,
@@ -549,7 +566,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     t0: branch.t0,
                     t1: branch.t1,
                     ends,
-                    deviation: branch.deviation.max(LINEAR_RESOLUTION),
+                    deviation: tol,
                     edge: None,
                 });
             }
@@ -562,7 +579,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .iter()
         .map(|p| GroupMember {
             position: p.position,
-            tol: p.tol.max(LINEAR_RESOLUTION),
+            tol: larger_exact(
+                p.tol,
+                LINEAR_RESOLUTION,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            ),
             vertex: p.vertex,
             owner: None,
         })
@@ -596,7 +617,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 world.merge_vertices(keep, v, g.tol);
             }
         }
-        if g.tol > world.vertex(keep).tolerance() {
+        let coarser = compare_exact(
+            g.tol,
+            world.vertex(keep).tolerance(),
+            "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
+        ) == Ordering::Greater;
+        if coarser {
             world.vertex_mut(keep).set_tol(g.tol);
         }
         group_vertex.push(keep);
@@ -618,7 +644,13 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         })
         .filter(|s| world.edges().try_get(s.edge).is_some())
         .collect();
-    late_splits.sort_by(|a, b| a.edge.cmp(&b.edge).then(a.t.total_cmp(&b.t)));
+    late_splits.sort_by(|a, b| {
+        a.edge.cmp(&b.edge).then(compare_exact(
+            a.t,
+            b.t,
+            "parameters on one edge, sorted exactly: a tolerance is not transitive",
+        ))
+    });
     let late = split_edges(world, &late_splits);
     for r in &mut regions {
         for l in &mut r.loops {
@@ -992,13 +1024,21 @@ fn merge_extension(
     } else {
         (t1, (edge.t0(), t1), edge.t0())
     };
-    let mut tol = edge.tolerance().max(world.edge(extension).tolerance());
+    let mut tol = larger_exact(
+        edge.tolerance(),
+        world.edge(extension).tolerance(),
+        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+    );
     let mut pcurves = Vec::with_capacity(edge.lanes().count());
     for lane in edge.lanes() {
         let (pcurve, deviation) =
             edge.curve()
                 .continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
-        tol = tol.max(deviation);
+        tol = larger_exact(
+            tol,
+            deviation,
+            "a tolerance and a measured deviation, of which the largest bounds all; a tie changes nothing",
+        );
         pcurves.push(pcurve);
     }
     world.merge_edges_at(v, piece, far, pcurves, tol);
@@ -1068,8 +1108,10 @@ fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Re
                 continue;
             };
             let on_edge = edge.curve().eval(s);
-            if piece.blended.surface.project(on_edge, piece.band()).1 <= tol {
-                touches.push(on_edge);
+            match classify(piece.blended.surface.project(on_edge, piece.band()).1, tol) {
+                // On the blend within the tolerance: a touch. A distance is not negative.
+                Comparison::Less | Comparison::Within => touches.push(on_edge),
+                Comparison::Greater => {}
             }
         }
     }
@@ -1152,9 +1194,24 @@ fn grown(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
         Vec2::new(uv.max.x, uv.min.y),
     ] {
         let d = surface.derivatives(p.x, p.y, 1);
-        least = Vec2::new(least.x.min(d.at(1, 0).length()), least.y.min(d.at(0, 1).length()));
+        let slowest = |least: f64, speed: f64| {
+            smaller_exact(
+                least,
+                speed,
+                "speeds at the corners, of which the slowest bounds the step; a tie changes nothing",
+            )
+        };
+        least = Vec2::new(
+            slowest(least.x, d.at(1, 0).length()),
+            slowest(least.y, d.at(0, 1).length()),
+        );
     }
-    let step = |l: f64| if l > 0.0 { reach / l } else { 0.0 };
+    // A speed of exactly zero (a pole at a corner) gives no step; any other speed gives the step that covers the reach,
+    // conservatively large where the speed is small.
+    let step = |l: f64| match compare_exact(l, 0.0, "a length, not negative: only zero leaves the step undefined") {
+        Ordering::Greater => reach / l,
+        Ordering::Less | Ordering::Equal => 0.0,
+    };
     let (pu, pv) = surface.periods();
     let grow = |lo: f64, hi: f64, d: f64, period: Option<f64>| match period {
         Some(p) if covers_period(lo - d, hi + d, p) => (lo, lo + p),
@@ -1219,9 +1276,14 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
         }
         for l in world.face(f).lanes() {
             if let Some(v) = l.start_vertex() {
-                let near = points
-                    .iter()
-                    .any(|p| p.position.dist(v.point()) <= p.tol.max(LINEAR_RESOLUTION) + v.tolerance());
+                let near = points.iter().any(|p| {
+                    let tol = larger_exact(
+                        p.tol,
+                        LINEAR_RESOLUTION,
+                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                    );
+                    p.position.coincides(v.point(), tol + v.tolerance())
+                });
                 if near {
                     out.insert(v.id());
                 }
@@ -1383,12 +1445,25 @@ fn wedged(
                 continue;
             }
             // At a mitre the end nearest to the event: two edges that close a loop meet in a mitre at either end.
-            let nearest = mitre_ends
-                .iter()
-                .min_by(|p, q| (p.1 - t).abs().total_cmp(&(q.1 - t).abs()));
+            let nearest = mitre_ends.iter().min_by(|p, q| {
+                compare_exact(
+                    (p.1 - t).abs(),
+                    (q.1 - t).abs(),
+                    "distances in parameter from one event, the nearer end of which wins; a tie keeps the first",
+                )
+            });
             let forward = match nearest {
                 Some(&(e, _)) => e == 1,
-                None => c.curve.derivative(t).dot(side_of_edge(traced, i, point.position)) > 0.0,
+                None => {
+                    let side = side_of_edge(traced, i, point.position);
+                    match toward_wedge(&traced.pieces[i], c.curve.derivative(t), side) {
+                        Comparison::Greater => true,
+                        Comparison::Less => false,
+                        // The curve leaves the event along the rim of the wedge: on neither side within the
+                        // tolerance, it enters the wedge with neither of its pieces there.
+                        Comparison::Within => continue,
+                    }
+                }
             };
             let next = pieces_of(split_pieces, curve_edges[k]).into_iter().find(|&e| {
                 let x = world.edge(e);
@@ -1563,7 +1638,7 @@ fn cut_pieces(
                 .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
             for branch in x.branches {
                 let m = (branch.t0 + branch.t1) / 2.0;
-                let (middle, tol) = (branch.curve.eval(m), branch.deviation.max(LINEAR_RESOLUTION));
+                let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
                 if a.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside
                     || b.locate(branch.pcurve_b.eval(m), middle, tol) != PiecePlace::Inside
                 {
@@ -1578,7 +1653,7 @@ fn cut_pieces(
                             None => {
                                 points.push(SewPoint {
                                     position: point.position,
-                                    tol: branch.deviation.max(LINEAR_RESOLUTION),
+                                    tol,
                                     vertex: None,
                                     on_edge: None,
                                     hint: true,
@@ -1598,7 +1673,7 @@ fn cut_pieces(
                     t0: branch.t0,
                     t1: branch.t1,
                     ends,
-                    deviation: branch.deviation.max(LINEAR_RESOLUTION),
+                    deviation: tol,
                     edge: None,
                 });
             }
@@ -1639,7 +1714,13 @@ struct CutPlace {
 fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> Vec<SewCut> {
     let group = |point: usize| groups.group_of[point];
     let mut sorted = places.to_vec();
-    sorted.sort_by(|p, q| p.cut.cmp(&q.cut).then(p.t.total_cmp(&q.t)));
+    sorted.sort_by(|p, q| {
+        p.cut.cmp(&q.cut).then(compare_exact(
+            p.t,
+            q.t,
+            "parameters on one cut, sorted exactly: a tolerance is not transitive",
+        ))
+    });
     let mut out = Vec::with_capacity(cuts.len() + sorted.len());
     for (k, cut) in cuts.into_iter().enumerate() {
         let ends = cut.ends.map(|e| e.map(group));
@@ -1689,7 +1770,13 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
             Some([a, b]) if group(a) == group(b) => {
                 let least = MIN_FEATURE_FACTOR * groups.groups[group(a)].tol;
                 // A length the curve cannot give is no stretch within the place.
-                !c.curve.length(c.t0, c.t1).is_ok_and(|length| length < least)
+                !c.curve.length(c.t0, c.t1).is_ok_and(|length| {
+                    compare_exact(
+                        length,
+                        least,
+                        "a length against the minimum size, which is the rule: a cut of the minimum size meets it",
+                    ) == Ordering::Less
+                })
             }
             _ => true,
         }));
@@ -1729,11 +1816,13 @@ fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
     let short = |p: usize| {
         let piece = &traced.pieces[p];
         let (a, b) = piece.range;
-        world
-            .edge(piece.edge)
-            .curve()
-            .length(a, b)
-            .is_ok_and(|length| length < piece.width)
+        world.edge(piece.edge).curve().length(a, b).is_ok_and(|length| {
+            compare_exact(
+                length,
+                piece.width,
+                "a length against the width of its strip, which is the rule: a piece that long turns the bands",
+            ) == Ordering::Less
+        })
     };
     let target = crosses(j);
     let mut seen: BTreeSet<usize> = BTreeSet::from([i]);
@@ -1780,7 +1869,7 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
         .collect();
     shared_corners(sheet, ci, cj).into_iter().all(|k| {
         let corner = &sheet.corners[k];
-        touches.iter().any(|t| t.dist(corner.position) <= corner.tol)
+        touches.iter().any(|t| t.coincides(corner.position, corner.tol))
     })
 }
 
@@ -1927,9 +2016,18 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
         .iter()
         .zip(lanes)
         .fold(cut.deviation, |tol, (surface, pcurve)| {
-            tol.max(cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1))
+            larger_exact(
+                tol,
+                cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1),
+                "a tolerance and measured deviations, of which the largest bounds all; a tie changes nothing",
+            )
         });
-    if tol > MAX_LOCAL_TOL {
+    let beyond = compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater;
+    if beyond {
         return Err(BlendError::ToleranceExceeded(
             cut.curve.eval((cut.t0 + cut.t1) / 2.0),
             tol,
@@ -2423,13 +2521,29 @@ fn winds_around(world: &World, lanes: &[PlannedLane], probe: Vec2) -> bool {
             polygon.push(l.pcurve.eval(t));
         }
     }
+    // The winding number of the polygon itself, exactly: the polygon stands in for the loop, and its winding number is
+    // a property of its points, which a tolerance would make inconsistent between neighbouring chords. A chord counts
+    // where it runs upwards through the height of the probe (its lower end included, its upper end not, so that a
+    // corner at that height counts once) and the probe lies strictly to its left, downwards alike to its right; a probe
+    // on a chord is counted by neither.
     let mut winding = 0i32;
+    let below = |y: f64| {
+        compare_exact(
+            y,
+            probe.y,
+            "heights of the corners of a polygon, whose winding number is exact",
+        ) != Ordering::Greater
+    };
     for (k, &a) in polygon.iter().enumerate() {
         let b = polygon[(k + 1) % polygon.len()];
-        let cross = (b - a).cross(probe - a);
-        if a.y <= probe.y && b.y > probe.y && cross > 0.0 {
+        let side = compare_exact(
+            (b - a).cross(probe - a),
+            0.0,
+            "the side of a point against a chord of a polygon, whose winding number is exact",
+        );
+        if below(a.y) && !below(b.y) && side == Ordering::Greater {
             winding += 1;
-        } else if a.y > probe.y && b.y <= probe.y && cross < 0.0 {
+        } else if !below(a.y) && below(b.y) && side == Ordering::Less {
             winding -= 1;
         }
     }
@@ -2552,7 +2666,13 @@ fn choose(
                     -tangent
                 };
                 let inward = normal.cross(along);
-                if inward.dot(other_normal) > 0.0 && state[k].is_none() {
+                let in_wedge = match toward_wedge(&traced.pieces[other], inward, other_normal) {
+                    Comparison::Greater => true,
+                    // Along the rim of the wedge of the other within the tolerance, the region lies in it no more
+                    // than beside it: this rule does not decide it, and it stays open for the others.
+                    Comparison::Within | Comparison::Less => false,
+                };
+                if in_wedge && state[k].is_none() {
                     state[k] = Some(false);
                 }
             }
@@ -2676,12 +2796,11 @@ fn in_another_wedge(world: &World, traced: &Traced, region: &Region) -> bool {
     traced.pieces.iter().enumerate().any(|(j, other)| {
         j != region.piece
             && other.edge != me.edge
-            && beside_ball(other, x).is_some_and(|off| {
-                if other.convex {
-                    off > LINEAR_RESOLUTION
-                } else {
-                    off < -LINEAR_RESOLUTION
-                }
+            && beside_ball(other, x).is_some_and(|off| match classify(off, LINEAR_RESOLUTION) {
+                // On the sphere of the ball within the resolution, the point lies neither beyond nor inside it.
+                Comparison::Within => false,
+                Comparison::Greater => other.convex,
+                Comparison::Less => !other.convex,
             })
     })
 }
@@ -2707,13 +2826,28 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
     let d = x - centre;
     // Between both contact directions: d = α·(left − centre) + β·(right − centre) with α, β ≥ 0, in their plane.
     let (l, r) = (left - centre, right - centre);
-    let n = l.cross(r);
-    if n.length() == 0.0 || d.cross(r).dot(n) < 0.0 || l.cross(d).dot(n) < 0.0 {
+    // Contact directions without an angle between them span no wedge.
+    let n = l.cross(r).normalized()?;
+    // (d × r) · n is the offset of x from the line of the contact direction r in their plane times |r|, and alike
+    // (l × d) · n for l: within the linear resolution of either line, x lies on the rim of the wedge, which belongs to
+    // it.
+    let between = |a: Vec3, b: Vec3, lever: f64| match classify(a.cross(b).dot(n), LINEAR_RESOLUTION * lever) {
+        Comparison::Within | Comparison::Greater => true,
+        Comparison::Less => false,
+    };
+    if !between(d, r, r.length()) || !between(l, d, l.length()) {
         return None;
     }
+    // (x − c) · (centre − c) is the distance of x from the tangent plane of the support at c, towards the centre, times
+    // the radius. On that plane within the resolution, x lies on the support, not between it and the ball.
     [left, right]
         .iter()
-        .all(|&c| (x - c).dot(centre - c) > LINEAR_RESOLUTION * radius)
+        .all(
+            |&c| match classify((x - c).dot(centre - c), LINEAR_RESOLUTION * radius) {
+                Comparison::Greater => true,
+                Comparison::Within | Comparison::Less => false,
+            },
+        )
         .then(|| d.length() - radius)
 }
 
@@ -2757,7 +2891,13 @@ fn check_sheet(world: &World, sheet: &super::sheet::Sheet) {
             let at: [f64; SHEET_CHECK_INTERVALS + 1] =
                 std::array::from_fn(|k| part_bound(c.t0, c.t1, SHEET_CHECK_INTERVALS, k));
             let (deviation, t) = c.curve.worst_on_surface(&piece.surface, &u.pcurve, &at);
-            if deviation <= c.tol + MODEL_SPACING {
+            let held = compare_exact(
+                deviation,
+                c.tol + MODEL_SPACING,
+                "a deviation against the tolerance it is checked against: the tolerance is the contract, a deviation at \
+                 it holds",
+            ) != Ordering::Greater;
+            if held {
                 continue;
             }
             let bounded: Vec<usize> = (0..sheet.pieces.len())
@@ -2801,11 +2941,13 @@ fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &
         }
         let face = world.face(f);
         let x = face.point(face.inner_point());
-        if !traced
-            .pieces
-            .iter()
-            .any(|piece| beside_ball(piece, x).is_some_and(|off| off > -LINEAR_RESOLUTION))
-        {
+        if !traced.pieces.iter().any(|piece| {
+            // Within the resolution of the sphere of the ball, the point lies on the rim of the spandrel.
+            beside_ball(piece, x).is_some_and(|off| match classify(off, LINEAR_RESOLUTION) {
+                Comparison::Within | Comparison::Greater => true,
+                Comparison::Less => false,
+            })
+        }) {
             Bug::raise(
                 BugKind::Check,
                 Module::Operations,
@@ -2842,7 +2984,14 @@ fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
         area += w;
         sum = sum + (a + b) * w;
     }
-    if area == 0.0 {
+    // Only an area of exactly zero leaves the centroid undefined; a tiny one gives a centroid far off, which the test of
+    // the loop below rejects.
+    let empty = compare_exact(
+        area,
+        0.0,
+        "a divisor, undefined only at zero; the test of the loop decides the rest",
+    );
+    if empty == Ordering::Equal {
         return None;
     }
     let centroid = sum * (1.0 / (3.0 * area));
@@ -2872,6 +3021,17 @@ fn side_of_edge(traced: &Traced, piece: usize, p: Vec3) -> Vec3 {
     let convex = traced.pieces[piece].convex;
 
     if convex { n } else { -n }
+}
+
+/// The side of the direction `direction` against the side `side` of the edge of `piece` ([`side_of_edge`]): `Greater`
+/// where it points into the wedge of the piece, `Less` out of it, `Within` where it runs along the rim of the wedge
+/// within the linear resolution over the radius of the piece ([`Vec3::side_within`]), the extent over which the wedge
+/// reaches from the edge; also for a direction of length zero, which points nowhere.
+fn toward_wedge(piece: &TracedPiece, direction: Vec3, side: Vec3) -> Comparison {
+    match direction.normalized() {
+        Some(d) => d.side_within(side, piece.radius, LINEAR_RESOLUTION),
+        None => Comparison::Within,
+    }
 }
 
 #[cfg(test)]
