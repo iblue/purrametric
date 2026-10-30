@@ -6,7 +6,7 @@
     "name": "Fillet 28",
     "error": "Operation.Blend.IntersectionFailed"
   },
-  "hash": "7473d5a143c288b2",
+  "hash": "03829bac3e89bfe9",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -123,7 +123,7 @@
       "counters": {
         "CandidatePairs": 19,
         "Classifications": 35,
-        "CurveEvaluations": 65868,
+        "CurveEvaluations": 65865,
         "CurveSurfaceIntersections": 11,
         "FaceIntersections": 8,
         "Fits": 8,
@@ -131,9 +131,9 @@
         "MarchingSteps": 256,
         "NewtonSolves": 1153,
         "NewtonSteps": 1236,
-        "Projections": 2326,
+        "Projections": 2324,
         "QuadratureIntervals": 495,
-        "RootSteps": 1653,
+        "RootSteps": 1652,
         "SubdivisionPairs": 108,
         "SurfaceEvaluations": 90082,
         "SurfaceIntersections": 8
@@ -143,12 +143,12 @@
       "feature": "Fillet 28",
       "counters": {
         "Classifications": 44,
-        "CurveEvaluations": 132494,
+        "CurveEvaluations": 132516,
         "Fits": 56,
         "NewtonSolves": 20188,
         "NewtonSteps": 15701,
-        "Projections": 4332,
-        "RootSteps": 3281,
+        "Projections": 4342,
+        "RootSteps": 3293,
         "SurfaceEvaluations": 248439
       }
     }
