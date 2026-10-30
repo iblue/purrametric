@@ -42,6 +42,7 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3,
     clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
@@ -1466,15 +1467,33 @@ fn first_change(changes: &[Change]) -> Option<Change> {
     let highest_entering = changes
         .iter()
         .filter(|c| c.kind == Transition::Entering)
-        .max_by(|a, b| a.t.total_cmp(&b.t));
-    let lowest_leaving = changes
-        .iter()
-        .filter(|c| c.kind == Transition::Leaving)
-        .min_by(|a, b| a.t.total_cmp(&b.t));
+        .max_by(|a, b| {
+            compare_exact(
+                a.t,
+                b.t,
+                "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
+                 split the piece at the same place",
+            )
+        });
+    let lowest_leaving = changes.iter().filter(|c| c.kind == Transition::Leaving).min_by(|a, b| {
+        compare_exact(
+            a.t,
+            b.t,
+            "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
+                 split the piece at the same place",
+        )
+    });
     highest_entering
         .into_iter()
         .chain(lowest_leaving)
-        .min_by(|a, b| a.t.total_cmp(&b.t))
+        .min_by(|a, b| {
+            compare_exact(
+                a.t,
+                b.t,
+                "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
+                 split the piece at the same place",
+            )
+        })
         .copied()
 }
 
@@ -1487,11 +1506,17 @@ fn run_to_free_end(piece: &TracedPiece, ends: &[PieceEnd; 2], crossings: &[Vec<C
     (0..2).find(|&k| {
         matches!(ends[k], PieceEnd::Open(_))
             && crossings.iter().flatten().any(|c| {
-                c.t1 > c.t0
+                // A place along the boundary from the end into the range, by more than the parameter resolution: a
+                // run within it has no length inside the range.
+                compare_exact(
+                    c.t1,
+                    c.t0,
+                    "the ends of the place of a crossing, equal by construction for a hit in a point",
+                ) == Ordering::Greater
                     && if k == 0 {
-                        same_parameter(c.t0, a) && c.t1 > a
+                        same_parameter(c.t0, a) && compare_parameters(c.t1, a) == Comparison::Greater
                     } else {
-                        same_parameter(c.t1, b) && c.t0 < b
+                        same_parameter(c.t1, b) && compare_parameters(c.t0, b) == Comparison::Less
                     }
             })
     })
@@ -1644,6 +1669,9 @@ fn walk_beyond(
         seeds[1 - at.side] = kept_seed;
         // From the change to `t`, in the order of u.
         let toward = |t: f64| if upper { (at.t, t) } else { (t, at.t) };
+        // The side away from the old support, as the comparison of parameters answers it: a place within the
+        // parameter resolution of another lies at it, not beyond it.
+        let ahead = if upper { Comparison::Greater } else { Comparison::Less };
         let blend = |(lo, hi): (f64, f64)| {
             Surface::blend(
                 &support(0),
@@ -1661,8 +1689,9 @@ fn walk_beyond(
         // the end of the edge.
         let range_end = if upper { piece.range.1 } else { piece.range.0 };
         let edge_end = if upper { e.t1() } else { e.t0() };
-        let on_edge = (edge_end > at.t) == upper && !same_parameter(edge_end, at.t);
-        let piece_end = if (range_end > edge_end) == upper {
+        let on_edge = compare_parameters(edge_end, at.t) == ahead;
+        // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
+        let piece_end = if compare_parameters(range_end, edge_end) == ahead {
             edge_end
         } else {
             range_end
@@ -1672,8 +1701,22 @@ fn walk_beyond(
                 // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
                 // does, and the segments decide whether the faces at the vertex cap it before.
                 let domain = blended.surface.domain(Box2::new(
-                    Vec2::new(range_end.min(at.t), -PI),
-                    Vec2::new(range_end.max(at.t), PI),
+                    Vec2::new(
+                        smaller_exact(
+                            range_end,
+                            at.t,
+                            "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
+                        ),
+                        -PI,
+                    ),
+                    Vec2::new(
+                        larger_exact(
+                            range_end,
+                            at.t,
+                            "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
+                        ),
+                        PI,
+                    ),
                 ));
                 let side = if upper { SurfaceSide::UMax } else { SurfaceSide::UMin };
                 let Some(limit) = domain.limit(side) else {
@@ -1683,7 +1726,9 @@ fn walk_beyond(
                         last: None,
                     });
                 };
-                if (range_end > edge_end) != upper || same_parameter(range_end, edge_end) {
+                // The blend ends before the range: beyond the end of the chain the sheet reaches as far as it does;
+                // on the edge, up to its end within the parameter resolution, it cannot extend.
+                if compare_parameters(range_end, edge_end) != ahead {
                     return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
                 }
                 let ended = if upper { domain.range.max.x } else { domain.range.min.x };
@@ -1708,7 +1753,7 @@ fn walk_beyond(
         };
         // Without a cross section on the edge the ball does not fit; beyond the end of the chain the blend does not
         // reach as far as its extension asks, as where the blend of a whole piece ends early.
-        let failed = if (ended > edge_end) == upper && !same_parameter(ended, edge_end) {
+        let failed = if compare_parameters(ended, edge_end) == ahead {
             BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection)
         } else {
             BlendError::TooBig(piece.edge, ended)
@@ -1720,8 +1765,10 @@ fn walk_beyond(
         for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
             let end = ended + (at.t - ended) / f64::from(1u32 << depth);
             let reach = toward(end);
-            if reach.0 >= reach.1 {
-                break;
+            match compare_parameters(reach.0, reach.1) {
+                Comparison::Less => {}
+                // A range not longer than the parameter resolution is a sliver (`is_sliver`), no blend of its own.
+                Comparison::Within | Comparison::Greater => break,
             }
             if let Ok(blended) = blend(reach) {
                 reaching = Some(rolled_piece(piece, blended, reach, supports)?);
@@ -1733,8 +1780,14 @@ fn walk_beyond(
         let next = asked
             .changes
             .iter()
-            .filter(|c| c.kind == leaving && (c.t > at.t) == upper && !same_parameter(c.t, at.t))
-            .min_by(|a, b| (a.t - at.t).abs().total_cmp(&(b.t - at.t).abs()))
+            .filter(|c| c.kind == leaving && compare_parameters(c.t, at.t) == ahead)
+            .min_by(|a, b| {
+                compare_exact(
+                    (a.t - at.t).abs(),
+                    (b.t - at.t).abs(),
+                    "distances in u from the change, the nearest of which is the next; a tie is the same place",
+                )
+            })
             .copied();
         let Some(next) = next else {
             // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended:
@@ -1879,7 +1932,11 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
         let support = piece.supports[side];
         let face = world.face(support);
         let contact = piece.contact(side);
-        let tol = contact.deviation.max(LINEAR_RESOLUTION);
+        let tol = larger_exact(
+            contact.deviation,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        );
         let mut crossings = face
             .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
             .map_err(|why| {
@@ -1899,9 +1956,16 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
                     on_crossed(c, contact.curve.eval(end)) && on_crossed(c, halfway)
                 });
             }
+            // At an end within the parameter resolution, or beyond it.
             let (at_a, at_b) = (
-                c.t0 <= a || same_parameter(c.t0, a),
-                c.t1 >= b || same_parameter(c.t1, b),
+                match compare_parameters(c.t0, a) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                },
+                match compare_parameters(c.t1, b) {
+                    Comparison::Within | Comparison::Greater => true,
+                    Comparison::Less => false,
+                },
             );
             match (at_a, at_b) {
                 (true, false) => Some(0),
@@ -2024,8 +2088,14 @@ fn caps_beyond_end(world: &World, piece: &TracedPiece, crossing: &Crossing, beyo
     let e = world.edge(piece.edge);
     // Three values with the parameter resolution (`same_parameter`): before or after the end of the edge, or at it,
     // which counts as beyond, since the piece beyond a crossing there lies wholly in the extension.
-    let before = |t: f64| t < e.t0() || same_parameter(t, e.t0());
-    let after = |t: f64| t > e.t1() || same_parameter(t, e.t1());
+    let before = |t: f64| match compare_parameters(t, e.t0()) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    let after = |t: f64| match compare_parameters(t, e.t1()) {
+        Comparison::Within | Comparison::Greater => true,
+        Comparison::Less => false,
+    };
     let vertex = if before(crossing.t1) {
         e.start()
     } else if after(crossing.t0) {
@@ -2097,11 +2167,12 @@ fn through_vertex(
         .collect();
     let t = crossing.t0;
     let speed = contact.curve.derivative(t).length();
-    let step = if speed > 0.0 {
-        VERTEX_PROBE_SHARE * width / speed
-    } else {
-        0.0
-    };
+    let moves = compare_exact(
+        speed,
+        0.0,
+        "a speed, not negative, against zero only to guard the division: zero only where the curve stands still",
+    ) == Ordering::Greater;
+    let step = if moves { VERTEX_PROBE_SHARE * width / speed } else { 0.0 };
     let probe = contact.curve.eval(match crossing.kind {
         Transition::Entering => t - step,
         Transition::Leaving | Transition::Touching => t + step,
@@ -2308,10 +2379,19 @@ impl<'w> Builder<'w> {
                 if let Some(period) = e.curve().period() {
                     let apart = param_reach(e.curve(), t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
                     let share = (rest_of_period(t0, t1, period) - apart) / open as f64;
-                    if contact_reach(&blend.blended, e.curve(), t, sign, need[k]) > share {
-                        return Err(BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::Loop));
+                    // Within the parameter resolution of its share the end reaches its farthest cap: the range ends
+                    // at the share.
+                    match compare_parameters(contact_reach(&blend.blended, e.curve(), t, sign, need[k]), share) {
+                        Comparison::Less | Comparison::Within => {}
+                        Comparison::Greater => {
+                            return Err(BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::Loop));
+                        }
                     }
-                    reach = reach.min(share);
+                    reach = smaller_exact(
+                        reach,
+                        share,
+                        "reaches in the parameter, the smaller of which bounds the range; a tie changes nothing",
+                    );
                 }
                 if k == 0 {
                     range.0 = t0 - reach;
@@ -2389,7 +2469,11 @@ impl<'w> Builder<'w> {
             blended: blend.blended.clone(),
             range,
             supports: blend.faces,
-            width: widths[0].max(widths[1]),
+            width: larger_exact(
+                widths[0],
+                widths[1],
+                "widths of the strip at both ends of the edge, the larger of which measures it; a tie changes nothing",
+            ),
             radius: self.chains[c].radius,
             convex: self.chains[c].convex,
             contacts,
@@ -2486,7 +2570,11 @@ impl<'w> Builder<'w> {
                 }
                 for (side, corner) in corners[k].iter_mut().enumerate() {
                     let p = piece.contact(side).curve.eval(u);
-                    let tol = piece.contact(side).deviation.max(LINEAR_RESOLUTION);
+                    let tol = larger_exact(
+                        piece.contact(side).deviation,
+                        LINEAR_RESOLUTION,
+                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                    );
                     let on = match ends[i][k] {
                         PieceEnd::Joint(j, kj) => {
                             let other = if k != kj { side } else { 1 - side };
@@ -2534,9 +2622,7 @@ impl<'w> Builder<'w> {
         let mut out: Meets = BTreeMap::new();
         for c in crossed {
             let [(i, si, t), (j, sj, s)] = c.at;
-            let interior =
-                |t: f64, (lo, hi): (f64, f64)| lo < t && t < hi && !same_parameter(t, lo) && !same_parameter(t, hi);
-            if !interior(t, pieces[i].range) || !interior(s, pieces[j].range) {
+            if !inside(pieces[i].range.0, pieces[i].range.1, t) || !inside(pieces[j].range.0, pieces[j].range.1, s) {
                 continue;
             }
             // Where the sphere of a corner at which both end touches their common face, their contact curves end, and
@@ -2545,7 +2631,11 @@ impl<'w> Builder<'w> {
                 (0..2).any(|l| {
                     matches!((ends[i][k], ends[j][l]), (PieceEnd::Corner(x), PieceEnd::Corner(y)) if x == y) && {
                         let u = if k == 0 { pieces[i].range.0 } else { pieces[i].range.1 };
-                        pieces[i].contact(si).curve.eval(u).dist(c.position) <= c.tol + LINEAR_RESOLUTION
+                        pieces[i]
+                            .contact(si)
+                            .curve
+                            .eval(u)
+                            .coincides(c.position, c.tol + LINEAR_RESOLUTION)
                     }
                 })
             });
@@ -2560,9 +2650,12 @@ impl<'w> Builder<'w> {
             // begins the mitre only at an end of its own.
             let (a, b) = pieces[i].range;
             let mitre = mitre_ends(&edge_ends(pieces, ends, i), &edge_ends(pieces, ends, j)).min_by(|p, q| {
-                (if p.0 == 0 { a } else { b } - t)
-                    .abs()
-                    .total_cmp(&(if q.0 == 0 { a } else { b } - t).abs())
+                compare_exact(
+                    (if p.0 == 0 { a } else { b } - t).abs(),
+                    (if q.0 == 0 { a } else { b } - t).abs(),
+                    "distances in u of the ends from the meeting, the nearer of which begins the mitre; a tie keeps \
+                     the first",
+                )
             });
             let own = |p: usize, k: usize| reaches_end(pieces, ends, p, k).then_some(k);
             out.entry((i, si)).or_default().push(Meeting {
@@ -2607,7 +2700,15 @@ impl<'w> Builder<'w> {
                         let (Some(ca), Some(cb)) = (&a.contacts[si], &b.contacts[sj]) else {
                             continue;
                         };
-                        let tol = ca.deviation.max(cb.deviation).max(LINEAR_RESOLUTION);
+                        let tol = larger_exact(
+                            larger_exact(
+                                ca.deviation,
+                                cb.deviation,
+                                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                            ),
+                            LINEAR_RESOLUTION,
+                            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                        );
                         let x = ca
                             .curve
                             .intersect_curve(&cb.curve, a.range.0, a.range.1, b.range.0, b.range.1, tol)
@@ -2653,11 +2754,15 @@ impl<'w> Builder<'w> {
             t1: v(1),
             start: Some(corners[0]),
             end: Some(corners[1]),
-            tol: piece
-                .contact(0)
-                .deviation
-                .max(piece.contact(1).deviation)
-                .max(LINEAR_RESOLUTION),
+            tol: larger_exact(
+                larger_exact(
+                    piece.contact(0).deviation,
+                    piece.contact(1).deviation,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                ),
+                LINEAR_RESOLUTION,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            ),
             kind,
         });
         self.curves.len() - 1
@@ -2708,14 +2813,32 @@ impl<'w> Builder<'w> {
     ) -> Option<()> {
         let c = &mut self.curves[curve];
         let apart = c.curve.deviation_on_surface(&piece.blended.surface, pcurve, c.t0, c.t1);
-        if apart > MAX_LOCAL_TOL {
+        if compare_exact(
+            apart,
+            MAX_LOCAL_TOL,
+            "a tolerance against its upper bound, which the world checks exactly: at the bound it is allowed",
+        ) == Ordering::Greater
+        {
             return None;
         }
-        c.tol = c.tol.max(apart);
+        c.tol = larger_exact(
+            c.tol,
+            apart,
+            "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes nothing",
+        );
         for (side, &corner) in corners.iter().enumerate() {
             let contact = piece.contact(side);
-            let tol = contact.deviation.max(LINEAR_RESOLUTION);
-            if self.corners.enclose(corner, contact.curve.eval(u), tol) > MAX_LOCAL_TOL {
+            let tol = larger_exact(
+                contact.deviation,
+                LINEAR_RESOLUTION,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            );
+            if compare_exact(
+                self.corners.enclose(corner, contact.curve.eval(u), tol),
+                MAX_LOCAL_TOL,
+                "a tolerance against its upper bound, which the world checks exactly: at the bound it is allowed",
+            ) == Ordering::Greater
+            {
                 return None;
             }
         }
@@ -2745,15 +2868,23 @@ impl<'w> Builder<'w> {
         }
         let (support, contact) = (piece.supports[side], piece.contact(side));
         let u = if k == 0 { piece.range.0 } else { piece.range.1 };
-        let tol = contact.deviation.max(LINEAR_RESOLUTION);
+        let tol = larger_exact(
+            contact.deviation,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        );
         let crossings = self
             .world
             .face(support)
             .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
             .ok()?;
-        let nearest = crossings
-            .iter()
-            .min_by(|a, b| (a.t0 - u).abs().total_cmp(&(b.t0 - u).abs()))?;
+        let nearest = crossings.iter().min_by(|a, b| {
+            compare_exact(
+                (a.t0 - u).abs(),
+                (b.t0 - u).abs(),
+                "distances in u from the end, the nearest of which is the crossing; a tie keeps the first",
+            )
+        })?;
         let crossed = self.crossed_edge(support, contact, nearest, piece.width);
         (!crossed.is_smooth()).then(|| crossed.id())
     }
@@ -2775,7 +2906,11 @@ impl<'w> Builder<'w> {
             (crossing.t0, span.lane_t0)
         };
         let position = contact.curve.eval(t);
-        let tol = contact.deviation.max(edge.tolerance());
+        let tol = larger_exact(
+            contact.deviation,
+            edge.tolerance(),
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        );
         let on = match vertex_at(edge, s) {
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(edge.id(), s),
