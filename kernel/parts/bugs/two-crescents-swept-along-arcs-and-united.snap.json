@@ -68,7 +68,7 @@
       "counters": {
         "CurveEvaluations": 326,
         "Projections": 8,
-        "QuadratureIntervals": 16,
+        "QuadratureIntervals": 24,
         "SurfaceEvaluations": 260
       }
     },
@@ -86,7 +86,7 @@
         "NewtonSolves": 3024,
         "NewtonSteps": 3855,
         "Projections": 9095,
-        "QuadratureIntervals": 1942,
+        "QuadratureIntervals": 2345,
         "RootSteps": 3993,
         "SubdivisionPairs": 1698,
         "SurfaceEvaluations": 38509,

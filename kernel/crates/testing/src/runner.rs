@@ -23,6 +23,7 @@ use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monoto
 use pm_face_algorithms::prelude::*;
 use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Part, State};
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
+use pm_oriented_geometry::prelude::*;
 use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
     TimeCheck, Verdict,
@@ -642,7 +643,7 @@ pub(crate) fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
     for shell in body.shells() {
         genus += shell
             .genus()
-            .map_err(|e| failure(format!("{name}: the genus of a shell is {e}")))?;
+            .map_err(|e| failure(format!("{name}: a shell has no genus: {e:?}")))?;
     }
     let mut face_names: Vec<String> = body.faces().map(|f| f.name().to_text()).collect();
     face_names.sort();

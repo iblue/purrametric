@@ -75,7 +75,7 @@
         "CurveEvaluations": 2070,
         "LeafCopies": 14,
         "Projections": 250,
-        "QuadratureIntervals": 32,
+        "QuadratureIntervals": 48,
         "SurfaceEvaluations": 1305
       }
     }

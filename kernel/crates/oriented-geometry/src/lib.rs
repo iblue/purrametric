@@ -37,7 +37,9 @@ use std::f64::consts::TAU;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{Box2, Box3, Vec2, Vec3, compare_exact};
-use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World};
+use pm_topology::{
+    Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
+};
 
 pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
 
@@ -49,6 +51,25 @@ pub trait OrientedShellRef {
     /// # Cost
     /// O(lanes of the shell), no allocation besides that of the ranges of the faces.
     fn space_box(self) -> Box3;
+
+    /// The genus of the shell: the Euler–Poincaré formula of the topology ([`ShellRef::genus_by`]) with the one
+    /// decision whether a loop of winding (0, 0) bounds its face from outside, the sign of the area it encloses with
+    /// the face on its left ([`OrientedLoopRef::surrounds_face`]).
+    ///
+    /// Decision: the genus lives in this layer because the counts of the formula are combinatorial and stay in the
+    /// topology, while the sign of a loop of winding (0, 0) is a decision of the geometry of its curves in the
+    /// parameter plane, made here with a bound of its error. Rejected: a polygon through eight points per lane in the
+    /// topology, an approximation without a bound (each piece off the curve by its sagitta), which is no special case
+    /// of the quadrature within the tolerance and a second answer to the same question.
+    ///
+    /// # Errors
+    /// [`GenusError::UndecidedLoop`] for a loop whose sign [`OrientedLoopRef::surrounds_face`] leaves open (too thin,
+    /// or a quadrature that does not converge); [`GenusError::Characteristic`] if the formula yields no genus.
+    ///
+    /// # Cost
+    /// That of [`ShellRef::genus_by`], plus [`OrientedLoopRef::surrounds_face`] per loop of winding (0, 0) on a
+    /// surface periodic in both directions.
+    fn genus(self) -> Result<usize, GenusError>;
 }
 
 /// A conservative box in space of `faces` together, e.g. of the faces of a body: the union of their boxes
@@ -63,6 +84,10 @@ pub fn faces_space_box<'w>(faces: impl IntoIterator<Item = FaceRef<'w>>) -> Box3
 impl OrientedShellRef for ShellRef<'_> {
     fn space_box(self) -> Box3 {
         faces_space_box(self.faces())
+    }
+
+    fn genus(self) -> Result<usize, GenusError> {
+        self.genus_by(|l| l.surrounds_face())
     }
 }
 

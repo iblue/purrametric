@@ -14,22 +14,22 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify, larger_exact, parameter_resolution_at,
-    part_bounds, same_parameter,
-};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, larger_exact, same_parameter};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 use crate::objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
 use crate::spec::{LanePos, LaneSpec, LoopSpec};
-use crate::world::{World, local_invariant, local_tol};
+use crate::world::{World, local_tol};
 
-/// Points per lane of the polygon whose area decides the orientation of a loop in the parameter plane
-/// ([`LoopRef::encloses_face`]). Only the sign counts: a lane deviates from the polygon at most by the sagitta of its
-/// pieces, and with eight pieces a quarter arc, the most curved lane of the smallest loops (a piece of a torus between
-/// four quarter arcs, a loop of two half circles), stays within 2 % of its radius, far from changing the sign.
-pub const LOOP_AREA_SAMPLES: usize = 8;
+/// Why a shell has no genus ([`ShellRef::genus_by`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenusError {
+    /// The Euler–Poincaré formula yields no genus G ≥ 0: its left side V − E + Σ_f (2 − L_f − 2 g_f).
+    Characteristic(i64),
+    /// The decision whether this loop of winding (0, 0) bounds its face from outside was left open.
+    UndecidedLoop(LoopId),
+}
 
 /// Reading handle of a body.
 #[derive(Clone, Copy, Debug)]
@@ -187,26 +187,55 @@ impl<'w> ShellRef<'w> {
     /// genus g_f of every face from the windings of its loops: 1 on a surface periodic in both directions whose loops
     /// all have winding (0, 0) and are all holes, otherwise 0. A loop of winding (0, 0) that is no hole bounds the
     /// face from outside: the face is the disc inside it (e.g. a piece of a torus between four edges), not the torus
-    /// around it ([`LoopRef::encloses_face`]). E counts edges with vertices only (ring edges contribute nothing), B
-    /// the boundaries (closed chains of edges with one lane). Not stored, like `closedness`.
+    /// around it. E counts edges with vertices only (ring edges contribute nothing), B the boundaries (closed chains
+    /// of edges with one lane). Not stored, like `closedness`.
+    ///
+    /// Whether a loop of winding (0, 0) bounds its face from outside is a question of the geometry of its curves in
+    /// the parameter plane, which the topology does not decide (it decides nothing with a tolerance): it asks
+    /// `bounds_from_outside`, the decision of the layer that evaluates the curves, for each such loop of a face on a
+    /// surface periodic in both directions, and for no other loop. An empty answer, where that layer cannot decide,
+    /// becomes [`GenusError::UndecidedLoop`].
+    ///
+    /// Decision: the formula stays here and takes the decision as an argument. The counts are combinatorial and
+    /// belong to the topology, and the tests of its operators check the genus without the layers above. Rejected:
+    /// the whole genus in the layer of the decision, which would take the counts away from the topology.
     ///
     /// # Errors
-    /// The left side of the formula if it yields no G ≥ 0.
+    /// [`GenusError::UndecidedLoop`] for the first loop `bounds_from_outside` leaves undecided;
+    /// [`GenusError::Characteristic`] with the left side of the formula if it yields no G ≥ 0.
     ///
     /// # Cost
-    /// O(faces of the world + lanes of the shell); reads the ends of the curves in the parameter plane.
-    pub fn genus(self) -> Result<usize, i64> {
+    /// O(faces of the world + lanes of the shell); reads the ends of the curves in the parameter plane, and calls
+    /// `bounds_from_outside` once per loop of winding (0, 0) on a surface periodic in both directions, until the first
+    /// that bounds its face from outside.
+    pub fn genus_by(
+        self,
+        mut bounds_from_outside: impl FnMut(LoopRef<'w>) -> Option<bool>,
+    ) -> Result<usize, GenusError> {
         let terms = euler_terms(self);
         let mut left = terms.vertices - terms.edges + terms.face_term;
         for face in self.faces() {
-            if face.surface().is_doubly_periodic() && face.loops().all(|l| l.winding() == (0, 0) && !l.encloses_face())
-            {
+            if !face.surface().is_doubly_periodic() || face.loops().any(|l| l.winding() != (0, 0)) {
+                continue;
+            }
+            let mut all_holes = true;
+            for l in face.loops() {
+                match bounds_from_outside(l) {
+                    Some(true) => {
+                        all_holes = false;
+                        break;
+                    }
+                    Some(false) => {}
+                    None => return Err(GenusError::UndecidedLoop(l.id())),
+                }
+            }
+            if all_holes {
                 left -= 2;
             }
         }
         let twice = 2 - terms.boundaries - left;
         if twice < 0 || twice % 2 != 0 {
-            return Err(left);
+            return Err(GenusError::Characteristic(left));
         }
         Ok((twice / 2) as usize)
     }
@@ -346,52 +375,6 @@ impl<'w> LoopRef<'w> {
     pub fn lanes(self) -> impl Iterator<Item = LaneRef<'w>> + 'w {
         let world = self.world;
         self.data().lanes.iter().map(move |l| LaneRef::new(world, l))
-    }
-
-    /// True if the loop bounds its face from outside in the parameter plane: the face lies inside it, so it runs
-    /// counterclockwise in (u, v) for a face `Outward` and clockwise for one `Inward` (the face lies left of its loops
-    /// seen from its normal). Decided by the sign of the area the polygon through [`LOOP_AREA_SAMPLES`] points per lane
-    /// encloses; meaningful for a loop of winding (0, 0).
-    ///
-    /// The sign is decided against the resolution of the area, a tolerance of the second order: the parameter
-    /// resolution at the magnitude of the corners ([`parameter_resolution_at`]) times the diagonal of their box, a
-    /// length of the parameter plane times a length, like the area itself.
-    ///
-    /// # Preconditions
-    /// The polygon encloses an area beyond that resolution: a loop of winding (0, 0) without area bounds no face.
-    /// Otherwise [`pm_errors::BugKind::LocalInvariant`].
-    ///
-    /// # Cost
-    /// [`LOOP_AREA_SAMPLES`] evaluations of curves in the parameter plane per lane, one allocation.
-    pub fn encloses_face(self) -> bool {
-        let mut corners = Vec::with_capacity(self.data().lanes().len() * LOOP_AREA_SAMPLES);
-        for lane in self.lanes() {
-            let (t0, t1) = lane.range();
-            let pcurve = lane.pcurve();
-            corners.extend(
-                part_bounds(t0, t1, LOOP_AREA_SAMPLES)
-                    .take(LOOP_AREA_SAMPLES)
-                    .map(|t| pcurve.eval(t)),
-            );
-        }
-        // The area of the polygon in the parameter plane, against its resolution: the parameter resolution at the
-        // magnitude of the corners times the extent of the polygon, a length of the parameter plane times a length.
-        let bounds = Box2::from_points(corners.iter().copied());
-        let magnitude = larger_exact(
-            bounds.min.length(),
-            bounds.max.length(),
-            "the farther corner of the box sets the magnitude; a tie changes nothing",
-        );
-        let resolution = parameter_resolution_at(magnitude) * bounds.diagonal();
-        match (classify(Vec2::signed_area(corners), resolution), self.face().facing()) {
-            (Comparison::Greater, Facing::Outward) | (Comparison::Less, Facing::Inward) => true,
-            (Comparison::Less, Facing::Outward) | (Comparison::Greater, Facing::Inward) => false,
-            // A loop that does not wind and bounds no area is no boundary of a face.
-            (Comparison::Within, Facing::Outward | Facing::Inward) => local_invariant(
-                [self.face().name()],
-                "a loop of winding (0, 0) encloses an area beyond the resolution".to_string(),
-            ),
-        }
     }
 
     /// The winding number per periodic direction of the surface: the end of the chain of the curves in the parameter

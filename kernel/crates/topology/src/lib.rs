@@ -53,8 +53,8 @@ mod world;
 
 pub use check::{CheckError, CheckScope};
 pub use handles::{
-    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, LOOP_AREA_SAMPLES, LaneMut, LaneRef, LoopRef, ShellRef,
-    VertexMut, VertexRef,
+    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, GenusError, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,
+    VertexRef,
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 pub use objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};

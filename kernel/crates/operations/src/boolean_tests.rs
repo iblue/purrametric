@@ -12,6 +12,7 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, asin, sin_cos, sqrt};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;

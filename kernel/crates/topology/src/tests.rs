@@ -241,7 +241,7 @@ fn a_cube_is_valid_closed_and_of_genus_zero() {
     assert_eq!(world.edges().live(), 12);
     let shell = world.body(body).outer_shell().expect("one shell");
     assert_eq!(shell.closedness(), Closedness::Closed);
-    assert_eq!(shell.genus(), Ok(0));
+    assert_eq!(shell.genus_by(no_loop_to_decide), Ok(0));
     assert_eq!(shell.faces().count(), 6);
     let errors = world.check_topology(CheckScope::Feature);
     assert_eq!(errors.len(), 20, "12 edges and 8 vertices without names");
@@ -397,7 +397,14 @@ fn a_cylinder_has_rings_windings_and_genus_zero() {
     let mantle = world.body(body).faces().next().expect("the mantle");
     let windings: Vec<(i32, i32)> = mantle.loops().map(|l| l.winding()).collect();
     assert_eq!(windings, vec![(1, 0), (-1, 0)]);
-    assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+    assert_eq!(
+        world
+            .body(body)
+            .outer_shell()
+            .expect("a shell")
+            .genus_by(no_loop_to_decide),
+        Ok(0)
+    );
     let ring = mantle.lanes().next().expect("a lane");
     assert!(ring.start_vertex().is_none());
     assert_eq!(ring.next().id(), ring.id());
@@ -533,7 +540,7 @@ fn a_torus_without_loops_has_genus_one() {
         vec![],
     );
     assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
-    assert_eq!(world.shell(shell).genus(), Ok(1));
+    assert_eq!(world.shell(shell).genus_by(no_loop_to_decide), Ok(1));
 }
 
 #[test]
@@ -1054,7 +1061,7 @@ fn a_sheet_with_a_boundary_satisfies_the_formula() {
     world.add_face(shell, plane(), Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     assert_eq!(world.shell(shell).closedness(), Closedness::Open);
-    assert_eq!(world.shell(shell).genus(), Ok(0));
+    assert_eq!(world.shell(shell).genus_by(no_loop_to_decide), Ok(0));
 }
 
 #[test]
@@ -1088,13 +1095,35 @@ fn face_at_height(world: &World, body: BodyId, z: f64) -> FaceId {
         .id()
 }
 
-/// Asserts that the world is valid and every shell of the body closed and of genus `genus`.
+/// Asserts that the world is valid and every shell of the body closed and of genus `genus`, for a body without a loop
+/// of winding (0, 0) on a surface periodic in both directions ([`no_loop_to_decide`]).
 fn assert_valid(world: &World, body: BodyId, genus: usize) {
+    assert_valid_by(world, body, genus, no_loop_to_decide);
+}
+
+/// [`assert_valid`] with the decision whether a loop of winding (0, 0) bounds its face from outside, as
+/// [`ShellRef::genus_by`] asks it.
+fn assert_valid_by(
+    world: &World,
+    body: BodyId,
+    genus: usize,
+    mut bounds_from_outside: impl FnMut(LoopRef<'_>) -> Option<bool>,
+) {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     for shell in world.body(body).shells() {
         assert_eq!(shell.closedness(), Closedness::Closed);
-        assert_eq!(shell.genus(), Ok(genus));
+        assert_eq!(shell.genus_by(&mut bounds_from_outside), Ok(genus));
     }
+}
+
+/// The decision of [`ShellRef::genus_by`] for the shells of these tests that have no loop of winding (0, 0) on a
+/// surface periodic in both directions: the formula never asks it, and a question is a failure of the test. The
+/// decision itself is one of the geometry of the curves, made in the layers above.
+fn no_loop_to_decide(l: LoopRef<'_>) -> Option<bool> {
+    panic!(
+        "no loop of winding (0, 0) on a surface periodic in both directions here, asked for {:?}",
+        l.id()
+    )
 }
 
 #[test]
@@ -1428,10 +1457,20 @@ fn a_ring_closed_on_a_whole_torus_cuts_out_a_disc_of_genus_zero() {
         }],
     };
     let disc = world.cut_ring(face, spec, &[]).expect("a new face left of the ring");
-    let loop_of = |f: FaceId| world.face(f).loops().next().expect("a loop");
-    assert!(loop_of(disc).encloses_face(), "the disc lies inside its loop");
-    assert!(!loop_of(face).encloses_face(), "the rest lies outside its loop");
-    assert_valid(&world, body, 1);
+    // Whether a loop bounds its face from outside is a decision of the geometry; here the construction gives it:
+    // cut_ring puts the new face left of the ring, so the loop of the disc bounds it from outside, and the loop of the
+    // rest, on the other side of the same ring, is a hole of the torus.
+    assert_valid_by(&world, body, 1, |l| Some(l.face().id() == disc));
+    // Left undecided, the genus is not decided either, at the first loop asked.
+    let loops: Vec<LoopId> = [face, disc]
+        .iter()
+        .map(|&f| world.face(f).loops().next().expect("a loop").id())
+        .collect();
+    let shell = world.body(body).outer_shell().expect("a shell");
+    assert!(
+        matches!(shell.genus_by(|_| None), Err(GenusError::UndecidedLoop(l)) if loops.contains(&l)),
+        "an undecided loop leaves the genus open"
+    );
 }
 
 #[test]
@@ -1512,7 +1551,7 @@ fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
     assert_eq!(sides, vec![top, top]);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     let shell = world.body(body).outer_shell().expect("a shell");
-    assert_eq!(shell.genus(), Ok(0));
+    assert_eq!(shell.genus_by(no_loop_to_decide), Ok(0));
 }
 
 /// The top of a cube and an edge without lanes from its corner 4 to the vertex at `end` on it.
@@ -1713,7 +1752,14 @@ fn removing_a_bridge_leaves_the_rim_and_the_hole() {
     };
     world.remove_slit(bridge);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
-    assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+    assert_eq!(
+        world
+            .body(body)
+            .outer_shell()
+            .expect("a shell")
+            .genus_by(no_loop_to_decide),
+        Ok(0)
+    );
     assert_eq!(cycles(&world, top), before, "two loops again, the rim and the hole");
     assert!(world.edges().try_get(bridge).is_none());
     assert!(

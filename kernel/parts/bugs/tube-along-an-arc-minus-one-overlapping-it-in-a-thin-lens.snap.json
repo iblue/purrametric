@@ -81,7 +81,7 @@
         "FaceIntersections": 5,
         "LeafCopies": 12,
         "Projections": 1513,
-        "QuadratureIntervals": 16,
+        "QuadratureIntervals": 24,
         "SurfaceEvaluations": 865,
         "SurfaceIntersections": 5
       }

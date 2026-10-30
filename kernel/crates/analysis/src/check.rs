@@ -15,7 +15,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, LoopId, VertexId, VertexRef, World,
+    BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, GenusError, LoopId, VertexId, VertexRef, World,
 };
 use pm_trace::Module;
 
@@ -63,6 +63,13 @@ pub enum DeepCheckError {
         /// The loop.
         r#loop: LoopId,
     },
+    /// The sign of the area a loop of winding (0, 0) on a surface periodic in both directions encloses is not
+    /// certain (the loop is too thin, or a quadrature does not converge), so the genus of its face, and with it the
+    /// full Euler–Poincaré formula of its shell, is not decided.
+    LoopUndecided {
+        /// The loop.
+        r#loop: LoopId,
+    },
     /// The surface of a face folds over itself inside the face: S_u × S_v vanishes along a curve and turns over, so that
     /// the face covers a part of space twice with opposite normals, e.g. a blend whose ball runs along a path more
     /// tightly bent than its radius. Found by [`crate::AnalysisWorld::fold_check`], not by the full check.
@@ -89,13 +96,17 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
     let mut faces: Vec<FaceId> = Vec::new();
     for &b in &bodies {
         for shell in world.body(b).shells() {
-            if let Err(characteristic) = shell.genus() {
-                let doubly_periodic = shell.faces().filter(|f| f.surface().is_doubly_periodic()).count();
-                errors.push(DeepCheckError::Topology(CheckError::EulerPoincare {
-                    shell: shell.id(),
-                    characteristic,
-                    doubly_periodic,
-                }));
+            match shell.genus() {
+                Ok(_) => {}
+                Err(GenusError::Characteristic(characteristic)) => {
+                    let doubly_periodic = shell.faces().filter(|f| f.surface().is_doubly_periodic()).count();
+                    errors.push(DeepCheckError::Topology(CheckError::EulerPoincare {
+                        shell: shell.id(),
+                        characteristic,
+                        doubly_periodic,
+                    }));
+                }
+                Err(GenusError::UndecidedLoop(r#loop)) => errors.push(DeepCheckError::LoopUndecided { r#loop }),
             }
         }
         faces.extend(world.body(b).faces().map(|f| f.id()));

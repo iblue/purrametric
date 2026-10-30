@@ -74,7 +74,7 @@
         "NewtonSolves": 811,
         "NewtonSteps": 900,
         "Projections": 663,
-        "QuadratureIntervals": 355,
+        "QuadratureIntervals": 474,
         "RootSteps": 508,
         "SubdivisionPairs": 19,
         "SurfaceEvaluations": 8389,

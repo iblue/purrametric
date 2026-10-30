@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Circle2, Curve, Cylinder, Frame, Frame2, Law, Line,
-    Line2, NormalSide, PCurve, PCurveEval, ParameterAxis, Plane, Sphere, Surface, SurfaceEval, Torus,
+    Line2, NormalSide, PCurve, PCurveEval, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
@@ -599,4 +599,45 @@ fn a_cap_of_a_sphere_reaches_from_its_circle_to_the_pole() {
             "{direction:?}: {b:?}"
         );
     }
+}
+
+#[test]
+fn a_ring_on_a_whole_torus_surrounds_the_disc_it_cuts_out_and_the_shell_keeps_genus_one() {
+    // A circle of radius 0.5 in the parameter plane about (1, 1): the face left of it is the disc, the rest the torus
+    // with a hole; together the torus, of genus one.
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Extrude, 1));
+    let shell = world.add_shell(body);
+    let torus = Surface::Torus(Torus::new(frame(0.0), 3.0, 1.0));
+    let face = world.add_face(
+        shell,
+        torus.clone(),
+        Facing::Outward,
+        Name::numbered(None, Token::Extrude, 2),
+        None,
+        vec![],
+    );
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 1.0), Vec2::X, Vec2::Y), 0.5));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(torus, circle.clone())));
+    let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve: circle,
+        }],
+    };
+    let disc = world.cut_ring(face, spec, &[]).expect("a new face left of the ring");
+    let loop_of = |f: FaceId| world.face(f).loops().next().expect("a loop");
+    assert_eq!(
+        loop_of(disc).surrounds_face(),
+        Some(true),
+        "the disc lies inside its loop"
+    );
+    assert_eq!(
+        loop_of(face).surrounds_face(),
+        Some(false),
+        "the rest lies outside its loop"
+    );
+    assert_eq!(world.shell(shell).genus(), Ok(1));
 }
