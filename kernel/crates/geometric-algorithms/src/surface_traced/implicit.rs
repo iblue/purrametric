@@ -8,7 +8,7 @@ use pm_numerics::{
     Box2, Box3, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Roots, SolveError, Vec2, parameter_resolution_at,
 };
 
-use super::{Ball, Candidate, Rim, SUBDIVISION_MAX_PAIRS, Search, Strip, halves, rims_on, swapped};
+use super::{Candidate, KnownTouch, Rim, SUBDIVISION_MAX_PAIRS, Search, halves, rims_on, swapped};
 use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
 use crate::{Contact, IntersectionError, PROJECTION_TARGET, surface_distance};
@@ -30,10 +30,10 @@ impl Search<'_> {
     ///   within h + tol of its centre; or where d stays beyond the tolerance by its first order along the gradients
     ///   over the box ([`Search::beyond_tolerance`]). These replace the overlap of the boxes of the general way and
     ///   its parting along tangents and normals ([`Search::parted`]).
-    /// - It falls away where its box lies in one of `strips` or in one of the balls of `balls`: every point at which P
+    /// - It falls away where its box lies in one of the zones `zones` (see [`KnownTouch`]): every point at which P
     ///   meets the implicit surface over the piece lies in the box, and in a strip the surfaces meet only on its known
-    ///   curve, in a ball only along the half branches of its crossing, which the crossing traces itself (see [`Strip`],
-    ///   [`Ball`]). The box of P alone decides, because the implicit side has no piece.
+    ///   curve, in a ball only along the half branches of its crossing, which the crossing traces itself, in a capsule
+    ///   only in the touch about its point. The box of P alone decides, because the implicit side has no piece.
     /// - It is a leaf where its normal cone is separated from the cone of the gradients of d over its box
     ///   ([`Implicit::gradient_cone`]). ∇f = (∇d · S_u, ∇d · S_v) vanishes exactly where the normal of P is parallel to
     ///   the gradient of d at its point, so f has no critical point over a leaf: no closed branch, which would enclose
@@ -60,8 +60,7 @@ impl Search<'_> {
     pub(super) fn implicit_start_points(
         &self,
         implicit: Side,
-        strips: &[Strip],
-        balls: &[(GuidePoint, Ball)],
+        zones: &[KnownTouch],
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let side = implicit.other();
@@ -96,7 +95,7 @@ impl Search<'_> {
             if self.beyond_tolerance(surface, piece, &space, at_centre, &gradients) {
                 continue;
             }
-            if strips.iter().any(|s| s.holds(&space)) || balls.iter().any(|(_, ball)| ball.holds(&space)) {
+            if zones.iter().any(|z| z.holds(&space)) {
                 continue;
             }
             if surface.normal_cone(piece).is_separated(&gradients) {

@@ -72,7 +72,10 @@
 //! - Likewise it drops a pair whose pieces both lie in the ball about a point of the hints `through` at which the
 //!   surfaces touch, in which the gradient of their distance follows its second order (see [`Ball`]): about a shallow
 //!   crossing the normal cones separate only far down, and the pairs on the way exceed [`SUBDIVISION_MAX_PAIRS`]. The
-//!   point is a candidate for a singular point, resolved as in step 5.
+//!   point is a candidate for a singular point, resolved as in step 5. Where the ball has no radius about a point of
+//!   the hints `touching` because Q has an eigenvalue zero, the pair falls away in the capsule about the point along
+//!   the null direction instead (see [`Capsule`]); a start or a candidate in a capsule is one isolated touch with its
+//!   point, a point `Touching`, whatever its second order says.
 //! - A branch learns the zone of touch at an end where it runs into a crossing while it is traced, not when the
 //!   crossing is resolved: the pieces of its last chunk need it, because the corrector fails within the zone.
 //! - A seed in a zone of touch (see [`Search::in_touch_zone`]) is no seed: tangent and curvature of the intersection
@@ -334,7 +337,7 @@ const BALL_MODEL_FRACTION: f64 = 0.5;
 /// of the inverse of the angle. As for the strip, the ball is checked at samples, not with the guarantee of the normal
 /// cones.
 ///
-/// Invariant: `radius` > 0. Established by [`Search::balls`].
+/// Invariant: `radius` > 0. Established by [`Search::point_zones`].
 #[derive(Clone, Copy, Debug)]
 struct Ball {
     centre: Vec3,
@@ -345,6 +348,108 @@ impl Ball {
     /// True if the box lies in the ball.
     fn holds(&self, b: &Box3) -> bool {
         b.center().dist(self.centre) + b.diagonal() / 2.0 <= self.radius
+    }
+}
+
+/// A capsule about a point at which both surfaces touch while Q has an eigenvalue zero, known before the search from
+/// the hints `touching`: a cylinder of `radius` about the segment through `centre` along the null direction `along` of
+/// Q, reaching `reach[0]` behind and `reach[1]` ahead of the point, with flat ends. Within it the distance of the
+/// surfaces falls across the segment towards a valley by its second order, and along the valley it lies within the
+/// tolerance only about the point (checked at samples, see [`Search::verified_capsule`]), so they meet in it only
+/// there, in the zone in which they lie within the tolerance of each other: one isolated touch, the point `Touching`
+/// of the hint. The subdivision drops a pair whose pieces both lie in a capsule, as in a [`Ball`].
+///
+/// The case: a round whose contact curve passes a smooth circular edge of its support beside it, the edge to a round
+/// of the rim (r = 60.5 of a straight edge of the cap of a partly revolved arc, its contact 0.017 mm beside the circle
+/// to a round of radius 3), touches the face beyond that edge at the point of the circle nearest to the contact. All
+/// three surfaces have the normal curvature zero along the circle there (the plane, the round of the rim at its tangent
+/// edge, and the round along its contact on the plane), so Q has the eigenvalue zero along the circle: the distance of
+/// the round from the face beyond grows across by its second order and along the tangent of the circle by the fourth,
+/// as the circle bends away from it, and they lie within the tolerance of each other over a zone of about 3.4 ×
+/// 0.04 mm. A [`Ball`] needs the second order in every direction and has no radius there, the normal cones of the
+/// pieces in the zone never separate, and the subdivision exceeded [`SUBDIVISION_MAX_PAIRS`].
+///
+/// Decision: a zone of its own along the null direction, measured at samples in both directions separately, as the
+/// ball is measured about its point. It reaches as far as the surfaces part as the model says, not only as far as
+/// they lie within the tolerance: a capsule that ends where the distance first exceeds the tolerance leaves the pieces
+/// across its ends that still hold points within the tolerance, and those are halved down to the minimum size as about
+/// a touch nobody knows. Rejected: a ball with the radius of the zone along the null direction, which holds the pieces
+/// across the narrow zone far beside it where the surfaces need not part; a strip about the segment ([`Strip`]), whose
+/// curve is a touch over its whole length and whose width is checked on the parameter range of a, while the point of
+/// such a touch lies on the rim of the range of the face beyond (the circle of the smooth edge), with the zone on both
+/// sides; and a larger limit of pairs, which grows with the length of the zone over the minimum size.
+///
+/// Invariant: `along` is a unit vector, `reach` both > 0, `radius` > 0. Established by [`Search::verified_capsule`].
+#[derive(Clone, Copy, Debug)]
+struct Capsule {
+    centre: Vec3,
+    along: Vec3,
+    reach: [f64; 2],
+    radius: f64,
+}
+
+impl Capsule {
+    /// True if the box lies in the capsule.
+    fn holds(&self, b: &Box3) -> bool {
+        self.within(b.center(), b.diagonal() / 2.0)
+    }
+
+    /// True if the point lies in the capsule.
+    fn contains(&self, x: Vec3) -> bool {
+        self.within(x, 0.0)
+    }
+
+    /// True if the ball of radius `margin` about `x` lies in the capsule: its foot on the axis at least `margin` inside
+    /// the ends, and `x` at least `margin` inside the radius.
+    fn within(&self, x: Vec3, margin: f64) -> bool {
+        let d = x - self.centre;
+        let t = d.dot(self.along);
+        -self.reach[0] + margin <= t
+            && t <= self.reach[1] - margin
+            && (d - self.along * t).length() + margin <= self.radius
+    }
+}
+
+/// The heights of both surfaces over the tangent plane of a at a point at which they touch: along the normal `normal`
+/// of a there, the normal of b turned by `sign`, the sign σ of n_a · n_b, so that both rise the same way. Their
+/// difference g = f_b − f_a is the distance of the surfaces about the point (see [`Search::height_gradient`]).
+#[derive(Clone, Copy, Debug)]
+struct Heights {
+    normal: Vec3,
+    sign: f64,
+}
+
+/// A zone about a touch known before the search from the hints, in which the subdivision drops a pair whose pieces
+/// both lie: a [`Strip`] about a tangential branch of `known`, a [`Ball`] about a point of `through` at which the
+/// surfaces touch with a definite or indefinite Q, a [`Capsule`] about a point of `touching` at which Q has an
+/// eigenvalue zero.
+///
+/// Decision: one list of the three forms, asked in one place per pair, instead of one list per form: the test per pair
+/// is the same test of the same zones, a match instead of a call through a reference, and a new form of a known touch
+/// needs no new list through the search.
+#[derive(Clone, Debug)]
+enum KnownTouch {
+    Strip(Strip),
+    Ball(Ball),
+    Capsule(Capsule),
+}
+
+impl KnownTouch {
+    /// True if the box lies in the zone.
+    fn holds(&self, b: &Box3) -> bool {
+        match self {
+            KnownTouch::Strip(s) => s.holds(b),
+            KnownTouch::Ball(ball) => ball.holds(b),
+            KnownTouch::Capsule(c) => c.holds(b),
+        }
+    }
+
+    /// The capsule, if the zone is one.
+    fn capsule(&self) -> Option<&Capsule> {
+        match self {
+            KnownTouch::Capsule(c) => Some(c),
+            KnownTouch::Strip(_) | KnownTouch::Ball(_) => None,
+        }
     }
 }
 
@@ -566,7 +671,7 @@ pub(crate) fn traced_from(
         return Ok(Geometry::default());
     };
     let starts = starts.iter().map(|&p| search.through(p)).collect();
-    search.trace(starts, Vec::new(), Vec::new(), hints)
+    search.trace(starts, Vec::new(), Vec::new(), hints, &[])
 }
 
 /// Which way the search for start points takes (see the module): the implicit way, with the side that enters by its
@@ -685,21 +790,26 @@ impl<'s> Search<'s> {
         Some(search)
     }
 
-    /// The intersection, see [`traced`]: the strips and the balls of the hints, the start points by the way of the
-    /// search, then tracing.
+    /// The intersection, see [`traced`]: the zones of the touches known from the hints (see [`KnownTouch`]), the start
+    /// points by the way of the search, then tracing.
     ///
     /// # Errors
     /// As for [`traced`].
     fn traced(&self, hints: &Hints) -> Result<Geometry, IntersectionError> {
-        let strips = self.strips(hints);
-        let balls = self.balls(hints);
+        let about_points = self.point_zones(hints);
+        let zones: Vec<KnownTouch> = self
+            .strips(hints)
+            .into_iter()
+            .map(KnownTouch::Strip)
+            .chain(about_points.iter().map(|(_, zone)| zone.clone()))
+            .collect();
         let mut touches = Vec::new();
-        let (starts, mut candidates) = self.start_points(&strips, &balls, &mut touches)?;
-        candidates.extend(balls.into_iter().map(|(point, _)| Candidate {
+        let (starts, mut candidates) = self.start_points(&zones, &mut touches)?;
+        candidates.extend(about_points.into_iter().map(|(point, _)| Candidate {
             point,
             ends: Vec::new(),
         }));
-        self.trace(starts, candidates, touches, hints)
+        self.trace(starts, candidates, touches, hints, &zones)
     }
 
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then
@@ -711,6 +821,7 @@ impl<'s> Search<'s> {
         mut candidates: Vec<Candidate>,
         mut touches: Vec<Raw>,
         hints: &Hints,
+        zones: &[KnownTouch],
     ) -> Result<Geometry, IntersectionError> {
         // The points of the hints first: of two starts within the tolerance the earlier one is kept, and a point of
         // the hints is the exact event where a rim of a face crosses the other surface.
@@ -724,7 +835,13 @@ impl<'s> Search<'s> {
             if on_known(start.position, &branches) {
                 continue;
             }
-            let Some(seed) = self.seed(&start) else {
+            // In a capsule the surfaces meet only in the touch about its point: a start there is one with it.
+            let in_capsule = zones
+                .iter()
+                .filter_map(KnownTouch::capsule)
+                .any(|c| c.contains(start.position));
+            let seed = if in_capsule { None } else { self.seed(&start) };
+            let Some(seed) = seed else {
                 candidates.push(Candidate {
                     point: start,
                     ends: Vec::new(),
@@ -767,7 +884,7 @@ impl<'s> Search<'s> {
             known.push(Known::of(&raw, self.tol));
             branches.push(raw);
         }
-        let points = self.singular_points(candidates, &mut branches, &mut touches, hints)?;
+        let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones)?;
         Ok(Geometry {
             branches,
             regions: Vec::new(),
@@ -853,26 +970,23 @@ impl<'s> Search<'s> {
     /// those of the intersections of the rims.
     fn start_points(
         &self,
-        strips: &[Strip],
-        balls: &[(GuidePoint, Ball)],
+        zones: &[KnownTouch],
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         match self.way {
-            Way::Implicit(side) => self.implicit_start_points(side, strips, balls, touches),
-            Way::General => self.general_start_points(strips, balls, touches),
+            Way::Implicit(side) => self.implicit_start_points(side, zones, touches),
+            Way::General => self.general_start_points(zones, touches),
         }
     }
 
     /// The start points of the general way (step 3 of the module): the subdivision of both surfaces into pairs. A pair
-    /// whose pieces both lie in one of `strips` (see [`Search::strips`]) or in one of the balls of `balls` (see
-    /// [`Search::balls`]) falls away.
+    /// whose pieces both lie in one of the zones `zones` (see [`KnownTouch`]) falls away.
     ///
     /// # Errors
     /// As for [`Search::start_points`].
     fn general_start_points(
         &self,
-        strips: &[Strip],
-        balls: &[(GuidePoint, Ball)],
+        zones: &[KnownTouch],
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
@@ -898,9 +1012,7 @@ impl<'s> Search<'s> {
             {
                 continue;
             }
-            if strips.iter().any(|s| s.holds(&box_a) && s.holds(&box_b))
-                || balls.iter().any(|(_, ball)| ball.holds(&box_a) && ball.holds(&box_b))
-            {
+            if zones.iter().any(|z| z.holds(&box_a) && z.holds(&box_b)) {
                 continue;
             }
             let cone = |i: usize, surface: &Surface, piece: Box2| {
@@ -1087,33 +1199,59 @@ impl<'s> Search<'s> {
         reach
     }
 
-    /// The balls about the points of the hints `through` at which both surfaces touch, see [`Ball`]: per point the
-    /// critical point of the distance near it ([`Search::critical_near`]), if the surfaces lie within the tolerance
-    /// there and their normals are parallel or it lies in a zone of touch ([`Search::in_touch_zone`]), with its ball
-    /// up to half the diagonal of the space of the region ([`Search::verified_ball`]); none where the ball has no
-    /// radius. Each with its point, which is a candidate for a singular point.
+    /// The zones about the points of the hints `through` at which both surfaces touch: per point the critical point
+    /// of the distance near it ([`Search::critical_near`]), if the surfaces lie within the tolerance there, with
+    ///
+    /// - a [`Ball`] ([`Search::verified_ball`]) where their normals are parallel or it lies in a zone of touch
+    ///   ([`Search::in_touch_zone`]), and the gradient of their distance follows its second order about it;
+    /// - otherwise a [`Capsule`] ([`Search::verified_capsule`]) where the point is one of the hints `touching`;
+    ///
+    /// none where the zone has no extent. Both reach up to half the diagonal of the space of the region. Each with its
+    /// point, which is a candidate for a singular point.
+    ///
+    /// Decision (when Q has an eigenvalue zero): where the ball finds no radius, a decision by measurement, not by a
+    /// number. The ball holds where the second order describes the gradient about the point in every direction, down
+    /// to the zone of the touch; where the higher orders outweigh it along the eigenvector of λ₁ already at the first
+    /// circle, λ₁ is zero for the search, whatever its value. At a round passing the circle of a smooth edge λ₁ was
+    /// exactly zero at the point on the circle for a radius of 60.5, and 6·10⁻⁶ at the critical point beside it for
+    /// 60.38 (against λ₂ = 0.35: w₁ = 1.8 mm, more than the zone along the circle), with the same zone. Rejected: a
+    /// named bound of the eigenvalue, a resolution of curvatures that the case does not determine; the bound of the
+    /// failure `Tangential`, w₁ at least half the diagonal of the region, which the second of the two misses; and
+    /// asking a point `touching` whether the normals are parallel or it lies in a zone of touch, as for a ball: the
+    /// hint makes it superfluous, since the caller knows the touch, and its point may lie on the rim of a range while
+    /// the critical point of the whole surfaces lies just beyond it (the circle of a smooth edge, where the normals of
+    /// a round passing it and of the face beyond are 3·10⁻⁴ apart), and the tangent n_a × n_b runs along the null
+    /// direction, where the angle does not grow, so that no zone of touch holds it.
     ///
     /// # Cost
-    /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`].
-    fn balls(&self, hints: &Hints) -> Vec<(GuidePoint, Ball)> {
+    /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`], for a point
+    /// `touching` without a ball [`Search::verified_capsule`].
+    fn point_zones(&self, hints: &Hints) -> Vec<(GuidePoint, KnownTouch)> {
         let half = self.region.space.diagonal() / 2.0;
         hints
             .through
             .iter()
-            .filter_map(|&p| {
+            .enumerate()
+            .filter_map(|(i, &p)| {
                 let c = self.critical_near(p);
-                let touching = self.tangent(&c).is_none_or(|t| self.in_touch_zone(&c, t));
-                if self.gap(&c) > self.tol || !touching {
+                if self.gap(&c) > self.tol {
                     return None;
                 }
-                let radius = self.verified_ball(&c, half);
-                (radius > 0.0).then_some((
-                    c,
-                    Ball {
-                        centre: c.position,
-                        radius,
-                    },
-                ))
+                if self.tangent(&c).is_none_or(|t| self.in_touch_zone(&c, t)) {
+                    let radius = self.verified_ball(&c, half);
+                    if radius > 0.0 {
+                        let ball = Ball {
+                            centre: c.position,
+                            radius,
+                        };
+                        return Some((c, KnownTouch::Ball(ball)));
+                    }
+                }
+                if !hints.touching.contains(&i) {
+                    return None;
+                }
+                self.verified_capsule(&c, half)
+                    .map(|capsule| (c, KnownTouch::Capsule(capsule)))
             })
             .collect()
     }
@@ -1140,17 +1278,7 @@ impl<'s> Search<'s> {
         if l1 == 0.0 {
             return 0.0;
         }
-        let na = self.a.normal(p.uv_a.x, p.uv_a.y);
-        let sigma = if na.dot(self.b.normal(p.uv_b.x, p.uv_b.y)) >= 0.0 {
-            1.0
-        } else {
-            -1.0
-        };
-        // The gradient of the height over the tangent plane of a surface with the normal n there.
-        let slope = |n: Vec3| -> Option<Vec2> {
-            let up = n.dot(na);
-            (up > 0.0).then(|| Vec2::new(-n.dot(e1) / up, -n.dot(e2) / up))
-        };
+        let heights = self.heights(p);
         let directions: Vec<Vec3> = (0..BALL_DIRECTIONS)
             .map(|k| {
                 let (s, c) = sin_cos(std::f64::consts::TAU * k as f64 / BALL_DIRECTIONS as f64);
@@ -1164,23 +1292,14 @@ impl<'s> Search<'s> {
         loop {
             let s = circle.min(limit);
             for (d, last) in directions.iter().zip(near.iter_mut()) {
-                let q = p.position + *d * s;
-                let (Ok(uv_a), Ok(uv_b)) = (self.pair.foot(Side::A, q, last.0), self.pair.foot(Side::B, q, last.1))
-                else {
-                    return verified;
-                };
-                let (Some(ga), Some(gb)) = (
-                    slope(self.a.normal(uv_a.x, uv_a.y)),
-                    slope(self.b.normal(uv_b.x, uv_b.y) * sigma),
-                ) else {
+                let Some(g) = self.height_gradient(heights, [e1, e2], p.position + *d * s, last) else {
                     return verified;
                 };
                 let (c, t) = (d.dot(e1) * s, d.dot(e2) * s);
                 let model = Vec2::new(q11 * c + q12 * t, q12 * c + q22 * t);
-                if (gb - ga - model).length() > BALL_MODEL_FRACTION * l1.abs() * s {
+                if (g - model).length() > BALL_MODEL_FRACTION * l1.abs() * s {
                     return verified;
                 }
-                *last = (uv_a, uv_b);
             }
             verified = s;
             if s >= limit {
@@ -1188,6 +1307,173 @@ impl<'s> Search<'s> {
             }
             circle *= MODEL_GROWTH;
         }
+    }
+
+    /// The heights of both surfaces over the tangent plane of a at `p`, see [`Heights`].
+    fn heights(&self, p: &GuidePoint) -> Heights {
+        let normal = self.a.normal(p.uv_a.x, p.uv_a.y);
+        let sign = if normal.dot(self.b.normal(p.uv_b.x, p.uv_b.y)) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        Heights { normal, sign }
+    }
+
+    /// The gradient at the point `q` of the difference g = f_b − f_a of the heights `heights` of both surfaces, in the
+    /// orthonormal basis `axes` of their plane: the slopes of both surfaces at the feet of q, found from the feet
+    /// `near`, which the feet found replace. The surfaces are evaluated over their whole domains. Empty where a foot is
+    /// not found or a normal there turns away from that of the heights by a right angle or more.
+    ///
+    /// # Cost
+    /// Two feet and two normals.
+    fn height_gradient(&self, heights: Heights, axes: [Vec3; 2], q: Vec3, near: &mut (Vec2, Vec2)) -> Option<Vec2> {
+        let (Ok(uv_a), Ok(uv_b)) = (self.pair.foot(Side::A, q, near.0), self.pair.foot(Side::B, q, near.1)) else {
+            return None;
+        };
+        // The gradient of the height over the plane of a surface with the normal n at its foot.
+        let slope = |n: Vec3| -> Option<Vec2> {
+            let up = n.dot(heights.normal);
+            (up > 0.0).then(|| Vec2::new(-n.dot(axes[0]) / up, -n.dot(axes[1]) / up))
+        };
+        let ga = slope(self.a.normal(uv_a.x, uv_a.y))?;
+        let gb = slope(self.b.normal(uv_b.x, uv_b.y) * heights.sign)?;
+        *near = (uv_a, uv_b);
+        Some(gb - ga)
+    }
+
+    /// The capsule about the point `p` at which both surfaces touch while the second order does not hold along the
+    /// eigenvector of the smaller eigenvalue λ₁ of Q (see [`Capsule`]), up to `limit`. With the gradient G of the
+    /// difference of the heights of both surfaces over their tangent plane at p ([`Search::height_gradient`]), split
+    /// into its parts along that eigenvector e and across it, and λ₂ the other eigenvalue (of [`Search::separation`]),
+    /// G across follows its second order at an offset s across where it deviates from λ₂ · s by at most
+    /// [`BALL_MODEL_FRACTION`] · |λ₂| · |s|. Then:
+    ///
+    /// - The offsets across are w₂ (of [`Search::reaches`]) and [`MODEL_GROWTH`] times as far each time, as far as G
+    ///   across follows to both sides of p; the last is the width.
+    /// - The places along e, behind and ahead each on its own, are w₂ from p and as often [`MODEL_GROWTH`] times as
+    ///   far. At each, the valley lies where G across vanishes, one step of the second order from the axis, and the
+    ///   least distance of the surfaces across there is at least the distance at that step less the part that a
+    ///   curvature across of at least (1 − [`BALL_MODEL_FRACTION`]) · |λ₂| allows for the slope left there. G across
+    ///   follows at every offset to both sides of the valley, and the valley lies within the width of the axis.
+    /// - The reach is the last place at which all of this holds, as far as the model holds at the samples, beyond the
+    ///   zone of the touch (where the valley lies within the tolerance): the zone lies in the capsule. It ends before
+    ///   the surfaces come near each other again: at the last place before one where the valley, farther apart than
+    ///   the tolerance at a place before, lies within it once more, the next touch.
+    /// - The radius is the width less the farthest the valley strays from the axis within the reaches.
+    ///
+    /// Decision: the reach as far as the model holds, as for the ball, not as far as the valley lies within the
+    /// tolerance: a piece that reaches over the end of the capsule and holds points within the tolerance would be
+    /// halved down to the minimum size.
+    ///
+    /// The surfaces are evaluated over their whole domains, as for the ball: the point of such a touch lies on the rim
+    /// of the range of the face beyond a smooth edge, with the zone on both sides of it. Empty where Q is not defined,
+    /// λ₂ is zero too, G across does not follow at w₂, or the valley stays within the tolerance up to a reach: the
+    /// surfaces touch along a curve there (a plane on the flat circle of a torus), see [`Strip`].
+    ///
+    /// # Cost
+    /// Two feet and two normals per sample: 2 · k samples for the width, k = log₂(width / w₂) + 1 offsets, and
+    /// 2 · (k + 1) per place along, at most log₂(`limit` / w₂) + 1 places each way.
+    fn verified_capsule(&self, p: &GuidePoint, limit: f64) -> Option<Capsule> {
+        let ([e1, e2], [q11, q12, q22]) = self.second_order(p)?;
+        let (_, l2) = self.separation(p);
+        let w2 = self.reaches(p).1;
+        if !w2.is_finite() {
+            return None;
+        }
+        // The eigenvector of λ₂ in the basis (e₁, e₂), and the null direction perpendicular to it.
+        let eigen = SymmetricEigen2::new(q11, q12, q22);
+        let across = if eigen.larger().abs() >= eigen.smaller().abs() {
+            eigen.axis()
+        } else {
+            eigen.axis().perpendicular()
+        };
+        let along = across.perpendicular();
+        let in_space = |x: Vec2| e1 * x.x + e2 * x.y;
+        let heights = self.heights(p);
+        let follows = |g: Vec2, s: f64| (g.dot(across) - l2 * s).abs() <= BALL_MODEL_FRACTION * l2.abs() * s.abs();
+        let at_p = (p.uv_a, p.uv_b);
+        // True if G across follows its second order at `offset` to both sides of `centre`, with the feet there found
+        // from `feet` (per side), which they replace.
+        let across_holds = |centre: Vec3, offset: f64, feet: &mut [(Vec2, Vec2); 2]| {
+            [1.0, -1.0].into_iter().zip(feet.iter_mut()).all(|(sign, last)| {
+                self.height_gradient(heights, [e1, e2], centre + in_space(across) * (sign * offset), last)
+                    .is_some_and(|g| follows(g, sign * offset))
+            })
+        };
+        // The offsets across at which G is checked, as far as it follows at p, each with its feet at p: where the feet
+        // at the next place along start.
+        let mut offsets: Vec<(f64, [(Vec2, Vec2); 2])> = Vec::new();
+        let mut last = [at_p; 2];
+        let mut s = w2;
+        loop {
+            let offset = s.min(limit);
+            if !across_holds(p.position, offset, &mut last) {
+                break;
+            }
+            offsets.push((offset, last));
+            if offset >= limit {
+                break;
+            }
+            s *= MODEL_GROWTH;
+        }
+        let width = offsets.last()?.0;
+        // How far the surfaces lie apart at the place of the feet `feet`, positive the way they part across the axis.
+        let apart = |feet: (Vec2, Vec2)| {
+            let (uv_a, uv_b) = feet;
+            (self.b.eval(uv_b.x, uv_b.y) - self.a.eval(uv_a.x, uv_a.y)).dot(heights.normal) * l2.signum()
+        };
+        let mut reach = [0.0; 2];
+        // The farthest the valley strays from the axis within the reaches.
+        let mut strays = 0.0_f64;
+        for (end, sign) in reach.iter_mut().zip([-1.0, 1.0]) {
+            let mut on_axis_feet = at_p;
+            let mut beside: Vec<[(Vec2, Vec2); 2]> = offsets.iter().map(|&(_, feet)| feet).collect();
+            // Whether the valley lies farther apart than the tolerance at the reach.
+            let mut parted = false;
+            let mut t = w2;
+            loop {
+                let offset = t.min(limit);
+                let on_axis = p.position + in_space(along) * (sign * offset);
+                let Some(g) = self.height_gradient(heights, [e1, e2], on_axis, &mut on_axis_feet) else {
+                    break;
+                };
+                // The valley across the axis, where G across vanishes: one step of the second order from the axis,
+                // and there the least distance that a curvature across of at least (1 − fraction) · |λ₂| allows.
+                let off_axis = -g.dot(across) / l2;
+                let in_valley = on_axis + in_space(across) * off_axis;
+                let mut feet = on_axis_feet;
+                let Some(g) = self.height_gradient(heights, [e1, e2], in_valley, &mut feet) else {
+                    break;
+                };
+                let slope = g.dot(across);
+                let valley = apart(feet) - slope * slope / (2.0 * (1.0 - BALL_MODEL_FRACTION) * l2.abs());
+                let holds = offsets
+                    .iter()
+                    .zip(beside.iter_mut())
+                    .all(|(&(s, _), feet)| across_holds(in_valley, s, feet));
+                if !holds || off_axis.abs() >= width || (parted && valley <= self.tol) {
+                    break;
+                }
+                (*end, parted) = (offset, valley > self.tol);
+                strays = strays.max(off_axis.abs());
+                if offset >= limit {
+                    break;
+                }
+                t *= MODEL_GROWTH;
+            }
+            // The zone of the touch ends within the reach. Otherwise the surfaces touch along the valley as far as
+            // the capsule is checked: a touch along a curve (see [`Strip`]), no isolated one.
+            if !parted {
+                return None;
+            }
+        }
+        Some(Capsule {
+            centre: p.position,
+            along: in_space(along),
+            reach,
+            radius: width - strays,
+        })
     }
 
     /// The start points on the rims `rims` of leaves on the parameter line `rim`, see the module: the line over the
@@ -1823,6 +2109,7 @@ impl<'s> Search<'s> {
         branches: &mut Vec<Raw>,
         touches: &mut Vec<Raw>,
         hints: &Hints,
+        zones: &[KnownTouch],
     ) -> Result<Vec<IntersectionPoint>, IntersectionError> {
         let mut rims_searched = false;
         let mut queue: Vec<Candidate> = Vec::new();
@@ -1830,6 +2117,7 @@ impl<'s> Search<'s> {
             merge(&mut queue, c, self.tol);
         }
         let half = self.region.space.diagonal() / 2.0;
+        let capsules: Vec<&Capsule> = zones.iter().filter_map(KnownTouch::capsule).collect();
         let mut points: Vec<IntersectionPoint> = Vec::new();
         // The crossings resolved: their point, the radius of their zone and the index of their point.
         let mut crossings: Vec<(Vec3, f64, usize)> = Vec::new();
@@ -1854,6 +2142,32 @@ impl<'s> Search<'s> {
                 for &(b, end) in &c.ends {
                     end_at_junction(&mut branches[b], end, junction, p);
                 }
+                continue;
+            }
+            if let Some(capsule) = capsules.iter().find(|k| k.contains(c.point.position)) {
+                // In a capsule the surfaces meet only in the touch about its point: the candidates in it are one
+                // isolated touch, at the point of the hints `touching` it was built from. No branch ends there.
+                let mut j = next;
+                while j < queue.len() {
+                    if capsule.contains(queue[j].point.position) {
+                        c.ends.extend(queue.remove(j).ends);
+                    } else {
+                        j += 1;
+                    }
+                }
+                let p = self
+                    .touching_hint(hints, capsule.centre, |x| capsule.contains(x))
+                    .unwrap_or(c.point);
+                if !c.ends.is_empty() {
+                    return Err(IntersectionError::NotConverged(p.position));
+                }
+                points.push(IntersectionPoint {
+                    position: p.position,
+                    uv_a: p.uv_a,
+                    uv_b: p.uv_b,
+                    kind: PointKind::Touching,
+                    hint: None,
+                });
                 continue;
             }
             let p = c.point;
@@ -3831,7 +4145,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ball_about_a_crossing_reaches_beyond_its_zone_and_there_is_none_about_a_touch_along_a_line() {
+    fn the_ball_about_a_crossing_reaches_beyond_its_zone_and_there_is_no_zone_about_a_touch_along_a_curve() {
         let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
         let search = Search::new(&a, &b, &region, &[], TOL).expect("the ranges overlap");
         let hints = Hints {
@@ -3839,9 +4153,11 @@ mod tests {
             known: Vec::new(),
             touching: Vec::new(),
         };
-        let balls = search.balls(&hints);
-        assert_eq!(balls.len(), 1);
-        let (point, ball) = balls[0];
+        let zones = search.point_zones(&hints);
+        assert_eq!(zones.len(), 1);
+        let (point, KnownTouch::Ball(ball)) = zones[0].clone() else {
+            panic!("a ball: {:?}", zones[0].1);
+        };
         assert!(
             point.position.length() <= TOL,
             "at the critical point: {:?}",
@@ -3853,7 +4169,8 @@ mod tests {
             ball.radius,
             search.zone_radius(&point)
         );
-        // A cylinder on the plane z = 0 touches it along a line: Q has an eigenvalue zero, a strip's case.
+        // The torus on the plane z = 0 touches it along its bottom circle (v = −π/2): Q has an eigenvalue zero along
+        // the circle, a strip's case.
         let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
         let region = SearchRegion {
             uv_a: Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0)),
@@ -3861,7 +4178,74 @@ mod tests {
             space: region.space,
         };
         let search = Search::new(&plane, &a, &region, &[], TOL).expect("the ranges overlap");
-        assert!(search.balls(&hints).is_empty());
+        assert!(search.point_zones(&hints).is_empty());
+        // Nor a capsule where the caller gives the point as touching: the circle bends away from the null direction,
+        // but the valley across it is the circle, along which the surfaces never part.
+        let touching = Hints {
+            touching: vec![0],
+            ..hints
+        };
+        assert!(search.point_zones(&touching).is_empty());
+    }
+
+    /// A torus (R = 20, r = 3) about z and a cylinder of radius 60 below it whose axis runs along y through (20, 0,
+    /// −63): the cylinder touches the bottom circle of the tube (v = −π/2) at (20, 0, −3), along the tangent of the
+    /// circle there. Along that tangent both surfaces have the normal curvature zero, so Q has an eigenvalue zero; the
+    /// surfaces part across it by their second order (1/3 + 1/60), along it by the fourth: in the valley between the
+    /// tangent and the circle, y²/42 beside the tangent, by about 5·10⁻⁶ · y⁴, within the tolerance over about ±1.2
+    /// along y and ±0.008 across. The ranges hold the touch with about ±2 around it.
+    fn cylinder_on_a_flat_circle() -> (Surface, Surface, SearchRegion) {
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 20.0, 3.0));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(20.0, 0.0, -63.0), Vec3::Y), 60.0));
+        let touch = Vec3::new(20.0, 0.0, -3.0);
+        let whole = Box2::new(Vec2::new(-PI, -PI), Vec2::new(PI, PI));
+        let on_torus = surface_distance::project(&torus, touch, whole).0;
+        let on_cylinder =
+            surface_distance::project(&cylinder, touch, Box2::new(Vec2::new(-PI, -10.0), Vec2::new(PI, 10.0))).0;
+        let around = |uv: Vec2, du: f64, dv: f64| Box2::new(uv - Vec2::new(du, dv), uv + Vec2::new(du, dv));
+        let region = SearchRegion {
+            uv_a: around(on_torus, 0.1, 0.5),
+            uv_b: around(on_cylinder, 0.03, 2.0),
+            space: Box3::new(touch - Vec3::new(2.5, 2.5, 2.5), touch + Vec3::new(2.5, 2.5, 2.5)),
+        };
+        (torus, cylinder, region)
+    }
+
+    #[test]
+    fn a_touch_along_whose_tangent_both_surfaces_are_flat_is_one_point_touching() {
+        // Without the capsule about the point of the hints both ways exceed the limit of pairs in the zone of the
+        // touch, where the normal cones never separate; with it, the touch is the point of the hints.
+        let (torus, cylinder, region) = cylinder_on_a_flat_circle();
+        let touch = Vec3::new(20.0, 0.0, -3.0);
+        let hints = Hints {
+            through: vec![touch],
+            known: Vec::new(),
+            touching: vec![0],
+        };
+        let search = Search::new(&torus, &cylinder, &region, &hints.through, TOL).expect("the ranges overlap");
+        let zones = search.point_zones(&hints);
+        let [(_, KnownTouch::Capsule(capsule))] = zones.as_slice() else {
+            panic!("a capsule: {zones:?}");
+        };
+        assert!(
+            capsule.along.cross(Vec3::Y).length() <= ANGULAR_RESOLUTION,
+            "{:?}",
+            capsule.along
+        );
+        assert!(
+            capsule.reach.iter().all(|&r| r > 1.2) && capsule.radius > 1.2,
+            "beyond the zone: {capsule:?}"
+        );
+        for x in [
+            traced(&torus, &cylinder, &region, &hints, TOL),
+            traced_generally(&torus, &cylinder, &region, &hints, TOL),
+        ] {
+            let x = x.expect("a touch");
+            assert!(x.branches.is_empty(), "{:?}", x.branches);
+            assert_eq!(x.points.len(), 1, "{:?}", x.points);
+            assert_eq!(x.points[0].kind, PointKind::Touching);
+            assert_eq!(x.points[0].position, touch);
+        }
     }
 
     #[test]
@@ -3877,6 +4261,63 @@ mod tests {
             "its centre inside, but not half its diagonal from the sphere"
         );
         assert!(!ball.holds(&cube(0.0, 1.0)), "around the centre, larger than the ball");
+    }
+
+    #[test]
+    fn a_capsule_holds_boxes_inside_it_with_flat_ends() {
+        // Along x from −1 to 3 about the origin, of radius 0.5.
+        let capsule = Capsule {
+            centre: Vec3::ZERO,
+            along: Vec3::X,
+            reach: [1.0, 3.0],
+            radius: 0.5,
+        };
+        let cube = |at: Vec3, half: f64| Box3::new(at - Vec3::new(half, half, half), at + Vec3::new(half, half, half));
+        assert!(capsule.holds(&cube(Vec3::new(2.5, 0.0, 0.2), 0.1)));
+        assert!(
+            capsule.holds(&cube(Vec3::new(-0.7, 0.2, 0.0), 0.1)),
+            "behind as far as its own reach"
+        );
+        assert!(
+            !capsule.holds(&cube(Vec3::new(2.9, 0.0, 0.0), 0.1)),
+            "its centre inside, but not half its diagonal from the flat end"
+        );
+        assert!(
+            !capsule.holds(&cube(Vec3::new(1.0, 0.0, 0.45), 0.1)),
+            "its centre inside, but not half its diagonal from the side"
+        );
+        assert!(capsule.contains(Vec3::new(3.0, 0.0, 0.5)), "a corner of the flat end");
+        assert!(!capsule.contains(Vec3::new(3.1, 0.0, 0.0)), "beyond the flat end");
+        assert!(!capsule.contains(Vec3::new(-1.1, 0.0, 0.0)), "beyond the end behind");
+    }
+
+    #[test]
+    fn known_touches_hold_a_box_as_their_forms_do() {
+        let ball = Ball {
+            centre: Vec3::ZERO,
+            radius: 1.0,
+        };
+        let capsule = Capsule {
+            centre: Vec3::ZERO,
+            along: Vec3::X,
+            reach: [1.0, 3.0],
+            radius: 0.5,
+        };
+        let line = Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X));
+        let strip = Strip {
+            curve: line,
+            samples: vec![(-1.0, 0.5), (3.0, 0.5)],
+        };
+        for at in [
+            Vec3::new(0.5, 0.0, 0.0),
+            Vec3::new(2.5, 0.0, 0.0),
+            Vec3::new(0.0, 0.7, 0.0),
+        ] {
+            let b = Box3::new(at - Vec3::new(0.1, 0.1, 0.1), at + Vec3::new(0.1, 0.1, 0.1));
+            assert_eq!(KnownTouch::Ball(ball).holds(&b), ball.holds(&b));
+            assert_eq!(KnownTouch::Capsule(capsule).holds(&b), capsule.holds(&b));
+            assert_eq!(KnownTouch::Strip(strip.clone()).holds(&b), strip.holds(&b));
+        }
     }
 
     /// The parameter range of a test surface: the band of a blend between its contacts, a quarter turn about its
