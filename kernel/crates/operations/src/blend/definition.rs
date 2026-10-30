@@ -34,6 +34,9 @@ pub(super) struct Chain {
     pub radius: f64,
     /// The faces bend outwards at the edges: the ball lies in the material.
     pub convex: bool,
+    /// Per end of an edge of the chain where the chain ends although an edge continues it there, which propagation
+    /// admitted but whose own check failed: that failure, the reason why the chain does not go on ([`grow`]).
+    pub refused: BTreeMap<End, BlendError>,
 }
 
 impl Chain {
@@ -168,9 +171,17 @@ pub(super) fn chains(
             );
         }
     }
-    grow(world, &mut edges, propagate);
+    let refused = grow(world, &mut edges, propagate);
     let links = links(world, &edges)?;
-    Ok(order(world, &edges, &links))
+    let mut chains = order(world, &edges, &links);
+    for chain in &mut chains {
+        chain.refused = refused
+            .iter()
+            .filter(|((e, _), _)| chain.edges.contains(e))
+            .map(|(&end, error)| (end, error.clone()))
+            .collect();
+    }
+    Ok(chains)
 }
 
 /// The checks of one edge: two lanes in different faces, the radius above its minimum size, and an opening of one
@@ -267,8 +278,23 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
 }
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
-/// until none is added. An edge whose own check fails ends the chain there.
-fn grow(world: &World, edges: &mut BTreeMap<EdgeId, Chosen>, admit: impl Fn(EdgeId) -> bool) {
+/// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
+/// the failure of the check is returned (see [`Chain::refused`]).
+///
+/// Decision: the failure is kept, not raised. The end of the chain there is decided in phase B like every other end,
+/// and only where no face caps it and no end face closes it does the blend fail, with this failure: the reason why the
+/// chain does not go on, not the symptom at its end. The round of r = 1 of an edge between a plane and a torus after
+/// rounds of r = 29 and 11 (bug report 2026-10-30-130238) ends at a vertex where the edge between the round of r = 11
+/// and the torus continues it tangentially, its opening falling from 1.5708 at its start to 2.48e-7 at its far end, a
+/// run-out phase A does not support; the edge caps nothing, no face caps the blend, and it failed with `NoCap` at the
+/// vertex, which names no reason. Rejected: raising the failure here at once, which would fail chains whose end a face
+/// caps; and leaving the failure out, which leaves the user with the symptom.
+fn grow(
+    world: &World,
+    edges: &mut BTreeMap<EdgeId, Chosen>,
+    admit: impl Fn(EdgeId) -> bool,
+) -> BTreeMap<End, BlendError> {
+    let mut refused = BTreeMap::new();
     let mut queue: Vec<EdgeId> = edges.keys().copied().collect();
     while let Some(e) = queue.pop() {
         let blended = edges[&e].clone();
@@ -280,24 +306,34 @@ fn grow(world: &World, edges: &mut BTreeMap<EdgeId, Chosen>, admit: impl Fn(Edge
                 .map(|f| f.id())
                 .filter(|&f| f != e && !edges.contains_key(&f) && continues(world, e, f, v, blended.radius))
                 .collect();
-            if let [f] = candidates[..]
-                && admit(f)
-                && let Ok(opening) = check(world, f, blended.radius, blended.section.min_size())
-                && opening.convex == blended.opening.convex
-            {
-                edges.insert(
-                    f,
-                    Chosen {
-                        opening,
-                        ..blended.clone()
-                    },
-                );
-                queue.push(f);
+            let [f] = candidates[..] else {
+                continue;
+            };
+            if !admit(f) {
+                continue;
+            }
+            match check(world, f, blended.radius, blended.section.min_size()) {
+                Ok(opening) if opening.convex == blended.opening.convex => {
+                    edges.insert(
+                        f,
+                        Chosen {
+                            opening,
+                            ..blended.clone()
+                        },
+                    );
+                    queue.push(f);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let at_end = world.edge(e).end().is_some_and(|x| x.id() == v);
+                    refused.insert((e, at_end), error);
+                }
             }
         }
         queue.sort_unstable_by(|a, b| b.cmp(a));
         queue.dedup();
     }
+    refused
 }
 
 /// An end of an edge: the edge and whether it is its end (t1) rather than its start (t0).
@@ -417,6 +453,7 @@ fn chain(edges: &BTreeMap<EdgeId, Chosen>, list: Vec<EdgeId>, joints: Vec<Joint>
         edges: list,
         joints,
         closed,
+        refused: BTreeMap::new(),
     }
 }
 

@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 4,
     "name": "Fillet 3",
-    "error": "Operation.Blend.NoCap"
+    "error": "Operation.Blend.Unsupported.RunOut"
   },
   "hash": "d7d403e37e36b858",
   "bodies": [

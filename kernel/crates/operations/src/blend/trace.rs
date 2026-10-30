@@ -1136,10 +1136,16 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 // cap that the tangent edge cannot give, and the edge belongs into the chain (the straight top edge of
                 // a block with rounded corners without propagation rolls on around the arc of the corner beyond its
                 // end until its blend has no cross section). Rejected: `CannotExtend` there, which names the blend
-                // surface where the cause is the next edge.
+                // surface where the cause is the next edge. Where the chain ends there because the edge that
+                // continues it failed its own check in phase A ([`Chain::refused`]), that failure names the reason.
                 let edge = traced[i].edge;
                 let tangent = builder.tangent.iter().any(|&(e, end, _)| e == edge && end == k);
-                let failure = if tangent { BlendError::NoCap(v) } else { failure };
+                let refused = chains[traced[i].chain].refused.get(&(edge, k == 1));
+                let failure = match refused {
+                    Some(reason) => reason.clone(),
+                    None if tangent => BlendError::NoCap(v),
+                    None => failure,
+                };
                 let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
                     Ok(Some(section)) => section,
                     // The end face cannot close the blend either: the failure of the search for a cap stands.
