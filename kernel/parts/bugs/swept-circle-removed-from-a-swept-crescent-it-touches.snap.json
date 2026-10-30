@@ -78,7 +78,7 @@
       "feature": "Boolean 1",
       "counters": {
         "CandidatePairs": 34,
-        "Classifications": 43,
+        "Classifications": 42,
         "CurveEvaluations": 93571,
         "CurveSurfaceIntersections": 61,
         "FaceIntersections": 8,
@@ -87,11 +87,11 @@
         "MarchingSteps": 640,
         "NewtonSolves": 1913,
         "NewtonSteps": 2302,
-        "Projections": 8164,
+        "Projections": 8163,
         "QuadratureIntervals": 844,
         "RootSteps": 2909,
         "SubdivisionPairs": 1654,
-        "SurfaceEvaluations": 57239,
+        "SurfaceEvaluations": 57238,
         "SurfaceIntersections": 8
       }
     }

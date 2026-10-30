@@ -90,7 +90,7 @@
       "feature": "Revolve 1",
       "counters": {
         "CandidatePairs": 141,
-        "Classifications": 82,
+        "Classifications": 78,
         "CurveEvaluations": 681092,
         "CurveSurfaceIntersections": 168,
         "FaceIntersections": 30,
@@ -99,10 +99,10 @@
         "NewtonSolves": 2418,
         "NewtonSteps": 6985,
         "NotConverged": 56,
-        "Projections": 38729,
+        "Projections": 38725,
         "RootSteps": 2488,
         "SubdivisionPairs": 17742,
-        "SurfaceEvaluations": 62987,
+        "SurfaceEvaluations": 62983,
         "SurfaceIntersections": 30
       }
     }

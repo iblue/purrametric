@@ -7,7 +7,12 @@ use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, Line};
 use pm_naming::Name;
-use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3,
+    classify as classify_value, compare_exact, compare_with_tolerance,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef, ShellRef, World};
 use pm_trace::{Counter, Module, Trace};
@@ -167,7 +172,8 @@ fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Contain
 fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceIndex) -> Option<Containment3> {
     let q = target.point(uv);
     let length = p.dist(q);
-    if length <= LINEAR_RESOLUTION {
+    // The distance of two points within the linear resolution: the same point, as `Vec3::coincides` decides.
+    if classify_value(length, LINEAR_RESOLUTION) == Comparison::Within {
         return Some(Containment3::OnFace(target.id(), uv));
     }
     let direction = (q - p) * (1.0 / length);
@@ -178,7 +184,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         uv,
         tol: LINEAR_RESOLUTION,
         boundary: false,
-        grazing: direction.dot(target.normal(uv)).abs() <= ANGULAR_RESOLUTION,
+        grazing: grazes(direction, target.normal(uv)),
     }];
     for i in index.tree.query_segment(p, q) {
         let face = world.face(index.faces[i]);
@@ -189,7 +195,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
             return None;
         }
         for point in &x.points {
-            if face.id() == target.id() && point.position.dist(q) <= LINEAR_RESOLUTION {
+            if face.id() == target.id() && point.position.coincides(q, LINEAR_RESOLUTION) {
                 continue;
             }
             let (boundary, tol) = match classify_in_face(face, point.uv) {
@@ -198,7 +204,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
                 Containment::Outside => continue,
             };
             let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential
-                || direction.dot(face.normal(point.uv)).abs() <= ANGULAR_RESOLUTION;
+                || grazes(direction, face.normal(point.uv));
             hits.push(Hit {
                 t: point.t,
                 face: face.id(),
@@ -209,19 +215,50 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
             });
         }
     }
-    hits.sort_by(|a, b| a.t.total_cmp(&b.t).then(a.face.cmp(&b.face)));
+    hits.sort_by(|a, b| {
+        compare_exact(
+            a.t,
+            b.t,
+            "arc lengths of hits along one segment, sorted exactly: a tolerance would not be transitive",
+        )
+        .then(a.face.cmp(&b.face))
+    });
     let nearest = hits[0];
-    if nearest.t <= nearest.tol {
-        return Some(Containment3::OnFace(nearest.face, nearest.uv));
+    match classify_value(nearest.t, nearest.tol) {
+        // The nearest hit lies within its tolerance of p: p lies on that face. The intersection reports hits on the
+        // segment [0, length], so none lies before p by more than the tolerance; were one there, it would lie at p
+        // as well.
+        Comparison::Less | Comparison::Within => return Some(Containment3::OnFace(nearest.face, nearest.uv)),
+        Comparison::Greater => {}
     }
-    let twin = hits[1..].iter().any(|h| h.t - nearest.t <= nearest.tol + h.tol);
+    let twin = hits[1..]
+        .iter()
+        .any(|h| match compare_with_tolerance(h.t, nearest.t, nearest.tol + h.tol) {
+            // Another hit as near within the sum of the tolerances; the hits are sorted, so none lies before the
+            // nearest.
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        });
     if nearest.boundary || nearest.grazing || twin {
         return None;
     }
     let outward = direction.dot(world.face(nearest.face).normal(nearest.uv));
-    Some(if outward > 0.0 {
-        Containment3::Inside
-    } else {
-        Containment3::Outside
-    })
+    // The nearest hit does not graze (tested before): the dot product of the segment and the normal exceeds the
+    // angular resolution in magnitude, so its sign is decided.
+    Some(
+        match compare_exact(
+            outward,
+            0.0,
+            "the dot product of a segment and the normal of a face it does not graze, which is not zero",
+        ) {
+            Ordering::Greater => Containment3::Inside,
+            Ordering::Less | Ordering::Equal => Containment3::Outside,
+        },
+    )
+}
+
+/// True if the segment along the unit `direction` grazes a surface with the unit `normal`: it runs within the angular
+/// resolution of the tangent plane, the dot product being the sine of the angle between them.
+fn grazes(direction: Vec3, normal: Vec3) -> bool {
+    classify_value(direction.dot(normal), ANGULAR_RESOLUTION) == Comparison::Within
 }

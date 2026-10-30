@@ -6,6 +6,7 @@
 //! point.
 
 use std::cell::Cell;
+use std::cmp::Ordering;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
@@ -13,7 +14,10 @@ use pm_geometric_algorithms::{
     SearchRegion,
 };
 use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
+use pm_numerics::{
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact, larger_exact,
+    same_parameter,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 use pm_trace::{Counter, Trace};
@@ -34,7 +38,11 @@ use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, Fa
 /// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
 /// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
 pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
-    a.largest_edge_tolerance().max(b.largest_edge_tolerance()) + LINEAR_RESOLUTION
+    larger_exact(
+        a.largest_edge_tolerance(),
+        b.largest_edge_tolerance(),
+        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+    ) + LINEAR_RESOLUTION
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
@@ -147,7 +155,7 @@ fn in_both(
     let mut kept = Vec::with_capacity(points.len());
     for (i, p) in points.into_iter().enumerate() {
         let on = |face: FaceRef<'_>, uv: Vec2| {
-            face.surface().eval(uv.x, uv.y).dist(p.position) <= tol && classify(face, uv) != Containment::Outside
+            face.surface().eval(uv.x, uv.y).coincides(p.position, tol) && classify(face, uv) != Containment::Outside
         };
         let in_faces = || match p.kind {
             PointKind::Touching => on(a, p.uv_a) && on(b, p.uv_b),
@@ -245,17 +253,23 @@ pub(crate) fn coincidence(
         return None;
     }
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
-    let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
+    let smaller_b = compare_exact(
+        size(b, indices[1]),
+        size(a, indices[0]),
+        "diagonals of boxes, the smaller of which is tried first; both are tried, so a tie changes nothing",
+    ) == Ordering::Less;
+    let (small, large) = if smaller_b {
         ((b, indices[1], ring_b, on_b), (a, indices[0], ring_a, on_a))
     } else {
         ((a, indices[0], ring_a, on_a), (b, indices[1], ring_b, on_b))
     };
-    let orientation = |from: FaceRef<'_>, onto: FaceRef<'_>, p: Vec2, q: Vec2| {
-        if from.normal(p).dot(onto.normal(q)) > 0.0 {
-            Orientation::Same
-        } else {
-            Orientation::Opposite
-        }
+    let orientation = |from: FaceRef<'_>, onto: FaceRef<'_>, p: Vec2, q: Vec2| match compare_exact(
+        from.normal(p).dot(onto.normal(q)),
+        0.0,
+        "the dot product of the normals of faces lying on each other, which are parallel: ±1, far from zero",
+    ) {
+        Ordering::Greater => Orientation::Same,
+        Ordering::Less | Ordering::Equal => Orientation::Opposite,
     };
     for (from, onto) in [(small, large), (large, small)] {
         match lying_on((from.0, from.1, from.2), (onto.0, onto.1), tol) {
@@ -345,7 +359,11 @@ pub(crate) fn shares_surface_with(
     if a.surface() == b.surface() {
         return Ok(same_facing);
     }
-    let tol = ea.tolerance.max(eb.tolerance) + LINEAR_RESOLUTION;
+    let tol = larger_exact(
+        ea.tolerance,
+        eb.tolerance,
+        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+    ) + LINEAR_RESOLUTION;
     let space = ea.space.union(&eb.space).expanded(tol);
     let range = |f: FaceRef<'_>, uv: Box2| f.surface().principal_region(uv.expanded(space.diagonal()));
     let ranges = || [range(a, ea.uv), range(b, eb.uv)];
@@ -419,8 +437,10 @@ pub(crate) fn lying_on_at(
             continue;
         };
         let (_, distance) = onto.surface().project(from.surface().eval(uv.x, uv.y), uv_onto);
-        if distance > tol {
-            return Lying::Apart;
+        match classify_value(distance, tol) {
+            Comparison::Greater => return Lying::Apart,
+            // Within the tolerance of the other face; a distance is not negative.
+            Comparison::Less | Comparison::Within => {}
         }
         first.get_or_insert((uv, on));
     }

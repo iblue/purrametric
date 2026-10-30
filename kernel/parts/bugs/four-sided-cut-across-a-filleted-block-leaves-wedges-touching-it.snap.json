@@ -151,17 +151,17 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 126,
-        "Classifications": 441,
-        "CurveEvaluations": 5721,
+        "Classifications": 440,
+        "CurveEvaluations": 5717,
         "CurveSurfaceIntersections": 61,
         "FaceIntersections": 22,
         "LeafCopies": 27,
         "NewtonSolves": 121,
         "NewtonSteps": 84,
-        "Projections": 1398,
+        "Projections": 1397,
         "QuadratureIntervals": 5,
         "RootSteps": 428,
-        "SurfaceEvaluations": 2306,
+        "SurfaceEvaluations": 2305,
         "SurfaceIntersections": 22
       }
     }

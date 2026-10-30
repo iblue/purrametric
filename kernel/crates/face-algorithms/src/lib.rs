@@ -19,6 +19,8 @@
 //! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face of its own surface join with
 //! the blend, the first operation that classifies faces before it creates them, as another source.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod body;
 mod classify;
 mod convexity;

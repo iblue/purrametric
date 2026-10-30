@@ -75,14 +75,14 @@
       "feature": "Boolean 1",
       "counters": {
         "CandidatePairs": 17,
-        "Classifications": 347,
+        "Classifications": 345,
         "CurveEvaluations": 3242,
         "CurveSurfaceIntersections": 8,
         "FaceIntersections": 5,
         "LeafCopies": 12,
-        "Projections": 1515,
+        "Projections": 1513,
         "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 867,
+        "SurfaceEvaluations": 865,
         "SurfaceIntersections": 5
       }
     }

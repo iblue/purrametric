@@ -113,14 +113,14 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 56,
-        "Classifications": 201,
-        "CurveEvaluations": 2930,
+        "Classifications": 199,
+        "CurveEvaluations": 2926,
         "CurveSurfaceIntersections": 26,
         "FaceIntersections": 13,
         "LeafCopies": 21,
-        "Projections": 932,
+        "Projections": 930,
         "QuadratureIntervals": 12,
-        "SurfaceEvaluations": 1385,
+        "SurfaceEvaluations": 1383,
         "SurfaceIntersections": 13
       }
     },

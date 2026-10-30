@@ -4,7 +4,9 @@
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval};
-use pm_numerics::LINEAR_RESOLUTION;
+use std::cmp::Ordering;
+
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_exact, compare_parameters, larger_exact};
 use pm_topology::LanePos;
 
 use crate::classify::classify;
@@ -28,14 +30,30 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
     t1: f64,
     tol: f64,
 ) -> Result<Vec<Crossing>, IntersectionError> {
-    assert!(t0 <= t1, "crossings need a range t0 <= t1, got [{t0}, {t1}]");
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
+        "crossings need a range t0 <= t1, got [{t0}, {t1}]"
+    );
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let mut joined: Vec<Crossing> = Vec::new();
     for hit in hits(source, curve, t0, t1, tol)? {
         let joint = tol + joint_tolerance(source, hit.span.lane);
+        // A hit that begins before the last place ends, or at its end within the parameter resolution (the same
+        // point of the curve), belongs to it; else it belongs to it if its start lies within the joint tolerance.
+        let joins = |last: &Crossing| match compare_parameters(hit.t0, last.t1) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => curve.eval(last.t1).coincides(curve.eval(hit.t0), joint),
+        };
         match joined.last_mut() {
-            Some(last) if hit.t0 <= last.t1 || curve.eval(last.t1).dist(curve.eval(hit.t0)) <= joint => {
-                last.t1 = last.t1.max(hit.t1);
+            Some(last) if joins(last) => {
+                last.t1 = larger_exact(
+                    last.t1,
+                    hit.t1,
+                    "ends of hits on one curve, the later of which ends the joined place; a tie changes nothing",
+                );
                 last.lanes.push(hit.span);
             }
             _ => joined.push(Crossing {
@@ -85,7 +103,7 @@ fn sides_between<'w, S: FaceSource<'w>>(
     if joined.is_empty() {
         return vec![None];
     }
-    let at = |a: f64, b: f64| curve.eval(a).dist(curve.eval(b)) <= tol;
+    let at = |a: f64, b: f64| curve.eval(a).coincides(curve.eval(b), tol);
     'classify: loop {
         let n = joined.len();
         let mut sides = Vec::with_capacity(n + 1);
@@ -133,7 +151,13 @@ fn joint_tolerance<'w, S: FaceSource<'w>>(source: S, lane: LanePos) -> f64 {
         .lane_edge(lane)
         .vertices()
         .map(|v| v.tolerance())
-        .fold(LINEAR_RESOLUTION, f64::max)
+        .fold(LINEAR_RESOLUTION, |largest, tol| {
+            larger_exact(
+                largest,
+                tol,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            )
+        })
 }
 
 /// The hits of the curve over [t0, t1] on every lane whose edge, grown by the sum of the tolerances, meets the box of
@@ -183,6 +207,13 @@ fn hits<'w, S: FaceSource<'w>>(
             });
         }
     }
-    hits.sort_by(|a, b| a.t0.total_cmp(&b.t0).then(a.span.lane.cmp(&b.span.lane)));
+    hits.sort_by(|a, b| {
+        compare_exact(
+            a.t0,
+            b.t0,
+            "parameters of hits on one curve, sorted exactly: a tolerance would not be transitive",
+        )
+        .then(a.span.lane.cmp(&b.span.lane))
+    });
     Ok(hits)
 }

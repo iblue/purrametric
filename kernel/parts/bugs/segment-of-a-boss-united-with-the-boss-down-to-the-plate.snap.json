@@ -90,7 +90,7 @@
       "counters": {
         "CandidatePairs": 50,
         "Classifications": 302,
-        "CurveEvaluations": 5457,
+        "CurveEvaluations": 5449,
         "CurveSurfaceIntersections": 27,
         "FaceIntersections": 8,
         "LeafCopies": 6,
