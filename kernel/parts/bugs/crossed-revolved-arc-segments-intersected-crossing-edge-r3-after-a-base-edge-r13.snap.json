@@ -125,11 +125,11 @@
         "NewtonSteps": 12158,
         "NotConverged": 30,
         "Projections": 5557,
-        "QuadratureIntervals": 4516,
+        "QuadratureIntervals": 4526,
         "RootSteps": 3243,
-        "SubdivisionPairs": 376,
-        "SurfaceEvaluations": 188299,
-        "SurfaceIntersections": 13
+        "SubdivisionPairs": 362,
+        "SurfaceEvaluations": 188277,
+        "SurfaceIntersections": 11
       }
     }
   ]

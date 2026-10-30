@@ -516,7 +516,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let places = cut_pieces(traced, &events, &mut points, &mut cuts)?;
+    let places = cut_pieces(world, traced, &events, &mut points, &mut cuts)?;
 
     // C3: groups of all points with the vertices of the body near them.
     let mut members: Vec<GroupMember> = points
@@ -1279,6 +1279,7 @@ fn wedged(
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
 fn cut_pieces(
+    world: &World,
     traced: &Traced,
     events: &BTreeMap<(usize, usize), Vec<usize>>,
     points: &mut Vec<SewPoint>,
@@ -1297,10 +1298,7 @@ fn cut_pieces(
                 continue;
             }
             let (ci, cj) = (curves_of(i), curves_of(j));
-            let shared_cross = ci
-                .intersection(&cj)
-                .any(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Cross));
-            if shared_cross || touch_only_at_a_corner(traced, i, j, &ci, &cj) {
+            if joined_closely(world, traced, i, j) || touch_only_at_a_corner(traced, i, j, &ci, &cj) {
                 continue;
             }
             let mut through: Vec<(Vec3, usize)> = Vec::new();
@@ -1542,6 +1540,62 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
         }));
     }
     out
+}
+
+/// Whether the blends `i` and `j` are joined closely in their chain: they share a cross curve, or they are joined
+/// through cross curves by pieces each shorter than its strip width. Such pieces continue each other tangentially and
+/// meet along their cross curves; they are not cut against each other.
+///
+/// Decision: not only the direct neighbours, which the cut of two pieces leaves out by the architecture ("pieces that
+/// share no cross curve"), but also the neighbours through short pieces. Two pieces joined through a piece a few
+/// millimetres long between two changes of support (supports 35, 32, 35 under the round of r = 25 of a bug report)
+/// continue each other G1 across it, and their surfaces lie within the tolerance of each other over more than half of
+/// the region of their cut: the cut is a touch, a question of second order, which the tracer answered with
+/// `Tangential` after 1000 starts on lines and five seconds. For two pieces of a chain to cut each other beyond their
+/// joints, the chain between them has to turn their bands into each other, over at least a strip width; through
+/// shorter pieces they meet only at the joints. Rejected: every pair of pieces of a chain joined through cross curves,
+/// which leaves out the notch between the two straight rounds of a narrow slot whose arc joins them, a real cut
+/// (B6); and the cut with the touch along the joint as known, which the tracer cannot follow through a short piece
+/// whose surface is a third one.
+///
+/// # Cost
+/// A search over the pieces joined at cross curves, a handful; per short piece the length of its edge over its range.
+fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
+    let sheet = &traced.sheet;
+    let crosses = |p: usize| -> BTreeSet<usize> {
+        sheet.pieces[p]
+            .loops
+            .iter()
+            .flatten()
+            .map(|u| u.curve)
+            .filter(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Cross))
+            .collect()
+    };
+    let short = |p: usize| {
+        let piece = &traced.pieces[p];
+        let (a, b) = piece.range;
+        world
+            .edge(piece.edge)
+            .curve()
+            .length(a, b)
+            .is_ok_and(|length| length < piece.width)
+    };
+    let target = crosses(j);
+    let mut seen: BTreeSet<usize> = BTreeSet::from([i]);
+    let mut stack = vec![i];
+    while let Some(p) = stack.pop() {
+        let own = crosses(p);
+        if !own.is_disjoint(&target) {
+            return true;
+        }
+        for q in 0..traced.pieces.len() {
+            if q != j && !seen.contains(&q) && !own.is_disjoint(&crosses(q)) && short(q) {
+                seen.insert(q);
+                stack.push(q);
+            }
+        }
+    }
+    false
 }
 
 /// Whether the blends `i` and `j` (their curves `ci` and `cj`) meet only at the sphere of a corner face where both end:
