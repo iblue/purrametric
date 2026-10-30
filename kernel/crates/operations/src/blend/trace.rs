@@ -40,9 +40,8 @@ use pm_geometry::{
     SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3,
-    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter,
-    smaller_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
@@ -3292,7 +3291,12 @@ impl<'w> Builder<'w> {
             return false;
         }
         let e = self.world.edge(piece.edge).curve().eval(u);
-        p.dist(e) < contact.curve.eval(u).dist(e)
+        let tol = contact.tolerance();
+        match compare_with_tolerance(p.dist(e), contact.curve.eval(u).dist(e), tol) {
+            Comparison::Less => true,
+            // On the contact curve within its tolerance: on the rim of the strip, not inside it.
+            Comparison::Within | Comparison::Greater => false,
+        }
     }
 
     /// The edge of the support `side` of a piece that its strip crosses at u: the first crossing of the boundary of
@@ -3319,7 +3323,7 @@ impl<'w> Builder<'w> {
         let to = face.surface().unrolled(piece.contact(side).on_support.eval(u), from);
         let line = PCurve::Line2(Line2::new(from, to - from));
         let curve = Curve::Surface(Arc::new(SurfaceCurve::new(face.surface().clone(), line.clone())));
-        let tol = piece.contact(side).deviation.max(LINEAR_RESOLUTION);
+        let tol = piece.contact(side).tolerance();
         let crossings = face.crossings(&curve, &line, 0.0, 1.0, tol).map_err(|why| {
             BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
         })?;
@@ -3359,7 +3363,7 @@ impl<'w> Builder<'w> {
                 }
                 continue;
             };
-            let tol = contact.deviation.max(LINEAR_RESOLUTION);
+            let tol = contact.tolerance();
             let crossings = face
                 .crossings(&contact.curve, &contact.on_support, a, b, tol)
                 .map_err(|why| {
@@ -3438,7 +3442,13 @@ impl<'w> Builder<'w> {
         let at_v = self
             .corners
             .add(vertex.point(), vertex.tolerance(), CornerOn::Vertex(v));
-        let (t0, t1, start, end) = if c.s > c.s_v {
+        let ascending = compare_exact(
+            c.s,
+            c.s_v,
+            "parameters on the curve of one edge, the crossing beyond the vertex by more than the parameter \
+             resolution",
+        ) == Ordering::Greater;
+        let (t0, t1, start, end) = if ascending {
             (c.s_v, c.s, at_v, corner)
         } else {
             (c.s, c.s_v, corner, at_v)
@@ -3449,7 +3459,11 @@ impl<'w> Builder<'w> {
             t1,
             start: Some(start),
             end: Some(end),
-            tol: e.tolerance().max(LINEAR_RESOLUTION),
+            tol: larger_exact(
+                e.tolerance(),
+                LINEAR_RESOLUTION,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            ),
             kind: SheetCurveKind::Extension(e.id()),
         });
         Ok(Some((c.t, corner)))
@@ -3531,29 +3545,63 @@ impl<'w> Builder<'w> {
         let edge = self.world.edge(piece.edge);
         let middle = (edge.t0() + edge.t1()) / 2.0;
         let (c0, c1) = if k == 0 {
-            (within.0, middle.min(within.1))
+            (
+                within.0,
+                smaller_exact(
+                    middle,
+                    within.1,
+                    "bounds of the search on the contact curve, the inner of which bounds it; a tie changes nothing",
+                ),
+            )
         } else {
-            (middle.max(within.0), within.1)
+            (
+                larger_exact(
+                    middle,
+                    within.0,
+                    "bounds of the search on the contact curve, the inner of which bounds it; a tie changes nothing",
+                ),
+                within.1,
+            )
         };
-        if c0 >= c1 {
-            return Ok(None);
+        match compare_parameters(c0, c1) {
+            Comparison::Less => {}
+            // A stretch not longer than the parameter resolution is a sliver (`is_sliver`), which no continuation
+            // crosses strictly inside.
+            Comparison::Within | Comparison::Greater => return Ok(None),
         }
         let contact = piece.contact(side);
-        let tol = contact.deviation.max(e.tolerance()).max(LINEAR_RESOLUTION);
+        let tol = larger_exact(
+            contact.tolerance(),
+            e.tolerance(),
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        );
         let x = contact
             .curve
             .intersect_curve(e.curve(), c0, c1, s0, s1, tol)
             .map_err(|why| {
                 BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Edge(e.id()), why)
             })?;
-        let beyond = |s: f64| if at_start { s < s_v } else { s > s_v } && !same_parameter(s, s_v);
+        // Beyond the vertex by more than the parameter resolution; within it, at the vertex.
+        let outwards = if at_start {
+            Comparison::Less
+        } else {
+            Comparison::Greater
+        };
+        let beyond = |s: f64| compare_parameters(s, s_v) == outwards;
         // Strictly inside the segment, the nearest to the end of the chain.
         let end = if k == 0 { edge.t0() } else { edge.t1() };
         let nearest = x
             .points
             .iter()
             .filter(|p| beyond(p.s) && inside(within.0, within.1, p.t))
-            .min_by(|p, q| (p.t - end).abs().total_cmp(&(q.t - end).abs()));
+            .min_by(|p, q| {
+                compare_exact(
+                    (p.t - end).abs(),
+                    (q.t - end).abs(),
+                    "distances in u from the end of the chain, the nearest of which ends the contact curve; a tie \
+                     keeps the first",
+                )
+            });
         Ok(nearest.map(|p| Continued {
             t: p.t,
             s: p.s,
@@ -3580,7 +3628,7 @@ impl<'w> Builder<'w> {
         let support = piece.supports[side];
         let contact = piece.contact(side);
         let (a, b) = piece.range;
-        let tol = contact.deviation.max(LINEAR_RESOLUTION);
+        let tol = contact.tolerance();
         let crossings = self
             .world
             .face(support)
@@ -3651,10 +3699,17 @@ impl<'w> Builder<'w> {
             }
             // Nothing ends it beyond v: the end face crosses it at the end of the chain, where it must lie inside its
             // support still (not along its boundary, where the rim from v would run along an edge).
+            // Up to the end of the chain within the parameter resolution, or beyond it.
             let reaches = if k == 0 {
-                to >= u || same_parameter(to, u)
+                match compare_parameters(to, u) {
+                    Comparison::Within | Comparison::Greater => true,
+                    Comparison::Less => false,
+                }
             } else {
-                from <= u || same_parameter(from, u)
+                match compare_parameters(from, u) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
             };
             if containment != Containment::Inside || !reaches {
                 return Err(BlendError::NoCap(v));
@@ -3697,16 +3752,29 @@ impl<'w> Builder<'w> {
             return Err(BlendError::NoCap(v));
         };
         let vertex = self.world.vertex(v);
-        let deviation = piece.contact(0).deviation.max(piece.contact(1).deviation);
-        let tol = vertex.tolerance() + deviation.max(LINEAR_RESOLUTION);
-        if (vertex.point() - centre).dot(normal).abs() > tol {
-            return Err(BlendError::NoCap(v));
+        let tol = vertex.tolerance()
+            + larger_exact(
+                piece.contact(0).tolerance(),
+                piece.contact(1).tolerance(),
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            );
+        match classify((vertex.point() - centre).dot(normal), tol) {
+            Comparison::Within => {}
+            // The vertex lies off the plane of the cross section: the end face cannot close the blend.
+            Comparison::Less | Comparison::Greater => return Err(BlendError::NoCap(v)),
         }
         // Out of the material: towards the chain where the blend takes material away, beyond the end where it adds.
-        let tangent = edge.curve().derivative(u);
+        // The plane of the cross section crosses the edge; where its normal is perpendicular to the edge within the
+        // tolerance over the width of the strip, the plane runs along the edge: a degenerate end face.
+        let tangent = edge.curve().derivative(u).normalized().ok_or(BlendError::NoCap(v))?;
         let towards_chain = if k == 0 { tangent } else { -tangent };
         let outward = if piece.convex { towards_chain } else { -towards_chain };
-        let normal = if normal.dot(outward) > 0.0 { normal } else { -normal };
+        let normal = match normal.side_within(outward, piece.width, tol) {
+            Comparison::Greater => normal,
+            Comparison::Less => -normal,
+            // A degenerate end face.
+            Comparison::Within => return Err(BlendError::NoCap(v)),
+        };
         // A face beyond an edge the end face meets that lies in its plane, with its normal out of the material on the
         // same side, grows over the end face instead.
         let grows = along.iter().flatten().find_map(|&x| {
@@ -3723,8 +3791,15 @@ impl<'w> Builder<'w> {
                 Facing::Outward => plane.frame().z(),
                 Facing::Inward => -plane.frame().z(),
             };
-            let on_plane = (centre - plane.frame().origin()).dot(out).abs() <= tol;
-            (on_plane && out.angle(normal) <= ANGULAR_RESOLUTION).then(|| (beyond.id(), *plane, beyond.facing()))
+            let on_plane = match classify((centre - plane.frame().origin()).dot(out), tol) {
+                Comparison::Within => true,
+                Comparison::Less | Comparison::Greater => false,
+            };
+            // The same normal by the rule for directions: they part by at most the tolerance over the width of the
+            // strip, the extent of the end face, and point the same way (a face whose normal is opposite lies on the
+            // other side and does not grow over it).
+            let same_normal = out.is_same_direction_within(normal, piece.width, tol);
+            (on_plane && same_normal).then(|| (beyond.id(), *plane, beyond.facing()))
         });
         let (plane, facing, grows) = match grows {
             Some((face, plane, facing)) => (plane, facing, Some(face)),
@@ -3778,7 +3853,13 @@ impl<'w> Builder<'w> {
                             unreachable!("a contact curve that leaves its support along an edge has its corner on it")
                         }
                     };
-                    let (t0, t1, start, end) = if s_v < s {
+                    let ascending = compare_exact(
+                        s_v,
+                        s,
+                        "parameters on one edge, the corner off the vertex by more than the parameter resolution \
+                         (`vertex_at`)",
+                    ) == Ordering::Less;
+                    let (t0, t1, start, end) = if ascending {
                         (s_v, s, at_v, to)
                     } else {
                         (s, s_v, to, at_v)
@@ -3789,13 +3870,21 @@ impl<'w> Builder<'w> {
                         t1,
                         start: Some(start),
                         end: Some(end),
-                        tol: e.tolerance().max(LINEAR_RESOLUTION),
+                        tol: larger_exact(
+                            e.tolerance(),
+                            LINEAR_RESOLUTION,
+                            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                        ),
                         kind: SheetCurveKind::OnEdge(x),
                     }
                 }
                 None => {
                     let support = self.world.face(piece.supports[side]);
-                    let tol = vertex.tolerance().max(target.tol);
+                    let tol = larger_exact(
+                        vertex.tolerance(),
+                        target.tol,
+                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                    );
                     let rim =
                         section_rim(&section.plane, support, vertex.point(), target.position, tol).map_err(|why| {
                             BlendError::IntersectionFailed(
@@ -3811,7 +3900,11 @@ impl<'w> Builder<'w> {
                         t1: rim.t1,
                         start: Some(start),
                         end: Some(end),
-                        tol: tol.max(rim.deviation),
+                        tol: larger_exact(
+                            tol,
+                            rim.deviation,
+                            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                        ),
                         kind: SheetCurveKind::EndOn(support.id(), rim.on_support),
                     }
                 }
@@ -3860,8 +3953,15 @@ impl<'w> Builder<'w> {
             Facing::Outward => section.plane.frame().z(),
             Facing::Inward => -section.plane.frame().z(),
         };
-        if c0.cross(c1).dot(out) < 0.0 {
-            uses = reversed(&uses);
+        // The orientation of the triangle of the vertex and both corners, twice its signed area: a corner moved by its
+        // tolerance changes it by that times the side opposite, so its tolerance is the sum of the tolerances of the
+        // three points times the sum of the sides from the vertex. Within it, the vertex lies on the cross curve and
+        // the end face has no area: a degenerate end face.
+        let points_tol = vertex.tolerance() + corners.iter().map(|&c| self.corners.corners[c].tol).sum::<f64>();
+        match classify(c0.cross(c1).dot(out), points_tol * (c0.length() + c1.length())) {
+            Comparison::Greater => {}
+            Comparison::Less => uses = reversed(&uses),
+            Comparison::Within => return Err(BlendError::NoCap(v)),
         }
         Ok(SheetPiece {
             cell: BlendCell::End(piece.edge, v),
@@ -3917,11 +4017,19 @@ impl<'w> Builder<'w> {
                     why,
                 )
             })?;
-            let tol = self.curves[curve].tol.max(deviation);
+            let tol = larger_exact(
+                self.curves[curve].tol,
+                deviation,
+                "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes nothing",
+            );
             self.curves[curve].tol = tol;
             for end in [self.curves[curve].start, self.curves[curve].end].into_iter().flatten() {
                 let corner = &mut self.corners.corners[end];
-                corner.tol = corner.tol.max(tol);
+                corner.tol = larger_exact(
+                    corner.tol,
+                    tol,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                );
             }
             uses.push(SheetUse {
                 curve,
