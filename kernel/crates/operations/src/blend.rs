@@ -305,6 +305,13 @@ pub enum BlendError {
     /// took for a bug. It does not cover a round whose contact curve touches a support nowhere while faces of the body
     /// remain (the top edge of the cube of edge 10 with r = 20): that is decided where the contact curves are traced.
     /// Rejected: `TooBig`, which names the place where no ball fits, while here the ball fits everywhere.
+    ///
+    /// No test reaches it since the tracing fails a round whose contact curves touch their supports nowhere as
+    /// `TooBig` (that round of r = 330 among them). Where a contact curve lies on its support, the rest of the support
+    /// beyond it bounds material the round keeps, so a valid sewing never loses every face. It stays as the second
+    /// defence for a wrong decision of C5 that loses that rest with the faces it hangs on, so that an empty body never
+    /// passes for a result; the check that every lost face lies in a spandrel of the round names such a decision first
+    /// where it can.
     ConsumesBody(EdgeId),
     /// After the choice of the pieces, edges would have one or three lanes; the middles of those edges.
     NotManifold(Vec<Vec3>),

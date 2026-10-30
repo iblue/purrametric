@@ -36,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
+use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
@@ -45,6 +46,7 @@ use pm_naming::Name;
 use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
+use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
 use super::trace::{PieceEnd, PiecePlace, Traced, mitre_ends};
@@ -807,6 +809,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
 
     let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;
+    check_lost(world, traced, &lost, &strips);
 
     // C7: assembly.
     for &f in &lost {
@@ -2560,39 +2563,84 @@ fn in_another_wedge(world: &World, traced: &Traced, region: &Region) -> bool {
     };
     let x = me.blended.surface.eval(uv.x, uv.y);
     traced.pieces.iter().enumerate().any(|(j, other)| {
-        if j == region.piece || other.edge == me.edge {
-            return false;
-        }
-        let (a, b) = other.range;
-        let Ok(u) = other.blended.section_through(x, (a + b) / 2.0) else {
-            return false;
-        };
-        if !inside(a, b, u) {
-            return false;
-        }
-        let centre = other.blended.centre_at(u);
-        let contacts = [pm_geometry::SupportSide::Left, pm_geometry::SupportSide::Right]
-            .map(|side| other.blended.contact_at(side, u));
-        let [Ok(left), Ok(right)] = contacts else {
-            return false;
-        };
-        let radius = left.dist(centre);
-        let d = x - centre;
-        let beyond = d.length() > radius + LINEAR_RESOLUTION;
-        let within = d.length() < radius - LINEAR_RESOLUTION;
-        if (other.convex && !beyond) || (!other.convex && !within) {
-            return false;
-        }
-        // Between both contact directions: d = α·(left − centre) + β·(right − centre) with α, β ≥ 0, in their plane.
-        let (l, r) = (left - centre, right - centre);
-        let n = l.cross(r);
-        if n.length() == 0.0 || d.cross(r).dot(n) < 0.0 || l.cross(d).dot(n) < 0.0 {
-            return false;
-        }
-        [left, right]
-            .iter()
-            .all(|&c| (x - c).dot(centre - c) > LINEAR_RESOLUTION * radius)
+        j != region.piece
+            && other.edge != me.edge
+            && beside_ball(other, x).is_some_and(|off| {
+                if other.convex {
+                    off > LINEAR_RESOLUTION
+                } else {
+                    off < -LINEAR_RESOLUTION
+                }
+            })
     })
+}
+
+/// Where `x` lies against the ball of `piece`, as far as its cross section through `x` sees it: the distance of `x`
+/// from the centre less the radius, if the cross section lies inside the range of the piece and `x` lies in it between
+/// the centre and both contact points as seen from the centre and on the side of the centre of the tangent plane of
+/// each support at its contact point; none elsewhere. Beyond the ball (positive) that is the spandrel between strip and
+/// sheet, inside it (negative) the region the ball sweeps.
+///
+/// # Cost
+/// The cross section through the point and its centre and contact points.
+fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
+    let (a, b) = piece.range;
+    let u = piece.blended.section_through(x, (a + b) / 2.0).ok()?;
+    if !inside(a, b, u) {
+        return None;
+    }
+    let centre = piece.blended.centre_at(u);
+    let left = piece.blended.contact_at(pm_geometry::SupportSide::Left, u).ok()?;
+    let right = piece.blended.contact_at(pm_geometry::SupportSide::Right, u).ok()?;
+    let radius = left.dist(centre);
+    let d = x - centre;
+    // Between both contact directions: d = α·(left − centre) + β·(right − centre) with α, β ≥ 0, in their plane.
+    let (l, r) = (left - centre, right - centre);
+    let n = l.cross(r);
+    if n.length() == 0.0 || d.cross(r).dot(n) < 0.0 || l.cross(d).dot(n) < 0.0 {
+        return None;
+    }
+    [left, right]
+        .iter()
+        .all(|&c| (x - c).dot(centre - c) > LINEAR_RESOLUTION * radius)
+        .then(|| d.length() - radius)
+}
+
+/// Part of phase D, here because C7 removes the lost faces: every lost face that is no strip (consumed in C5 or lost
+/// with them) lies in the spandrel of a piece of the round, between its strip and its sheet, which the round removes
+/// (convex) or fills (concave). Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_point`]):
+/// beyond the ball of some piece in its cross section ([`beside_ball`]).
+///
+/// Decision: a lost face outside every spandrel is a wrong decision of C5 and a bug ([`BugKind::Check`] with the face
+/// and the point), not a result: the round of r = 36 of bug report 2026-10-30-010448 took a ball that it cuts in a
+/// ring for consumed and lost a third of the body without a word. Rejected: lost faces that are neither strips nor
+/// consumed by the rule of the anchors, which that report did not show, the ball being consumed by that rule; a bound
+/// of the change of the volume by the spandrels, which needs the quadrature or a bound of a spandrel on curved
+/// supports. The limit: one point per face, so that a face only partly outside the spandrels is found only where its
+/// point lies there.
+///
+/// # Cost
+/// Per lost face that is no strip an inner point and a cross section per piece.
+fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &[FaceId]) {
+    for &f in lost {
+        if strips.binary_search(&f).is_ok() || world.faces().try_get(f).is_none() {
+            continue;
+        }
+        let face = world.face(f);
+        let x = face.point(face.inner_point());
+        if !traced
+            .pieces
+            .iter()
+            .any(|piece| beside_ball(piece, x).is_some_and(|off| off > -LINEAR_RESOLUTION))
+        {
+            Bug::raise(
+                BugKind::Check,
+                Module::Operations,
+                vec![face.name().clone()],
+                format!("the blend loses {f:?}, which lies outside every spandrel of the round at {x:?}"),
+            );
+        }
+    }
 }
 
 /// Points per lane of the outer loop of a region whose polygon in the parameter plane of its surface gives the point
