@@ -19,10 +19,14 @@
 //! A closed curve gets a periodic B-spline: its control points run around, each one past the period the same as one
 //! within it moved by the winding, so that the least squares run over the control points of one period.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pm_numerics::{InnerProductSpace, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, TENTH, Vec2, Vec3, Vector};
+use pm_numerics::{
+    InnerProductSpace, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, TENTH, Vec2, Vec3, Vector, compare_exact,
+    larger_exact,
+};
 
 use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
@@ -137,7 +141,12 @@ struct Places<'f, F, P> {
 impl<P: FitPoint, F: Fn(f64) -> Result<P, SolveError>> Places<'_, F, P> {
     /// The parameter of a place; at the start of an interval its break itself.
     fn t(&self, p: Place) -> f64 {
-        if p.fraction == 0.0 {
+        if compare_exact(
+            p.fraction,
+            0.0,
+            "a dyadic fraction, exact: 0 is the start of its interval",
+        ) == Ordering::Equal
+        {
             self.breaks[p.interval]
         } else {
             let (a, b) = (self.breaks[p.interval], self.breaks[p.interval + 1]);
@@ -298,7 +307,10 @@ fn refine<P: FitPoint>(
     deviation: impl Fn(f64, P, P) -> f64,
 ) -> Result<(Nurbs<P>, f64), SolveError> {
     assert!(
-        breaks.len() >= 2 && breaks.windows(2).all(|w| w[0] < w[1]),
+        breaks.len() >= 2
+            && breaks
+                .windows(2)
+                .all(|w| compare_exact(w[0], w[1], "breaks as given, checked as the precondition") == Ordering::Less),
         "a fit needs ascending breaks, got {breaks:?}"
     );
     pm_trace::Trace::count(pm_trace::Counter::Fits, 1);
@@ -352,17 +364,36 @@ fn refine<P: FitPoint>(
             for k in 0..FIT_SAMPLES_PER_SPAN {
                 let p = within(w[0], w[1], k, true);
                 let t = places.t(p);
-                worst = worst.max(deviation(t, spline.eval(t), places.exact(p)?));
+                worst = larger_exact(
+                    worst,
+                    deviation(t, spline.eval(t), places.exact(p)?),
+                    "deviations of one span, the largest of which is its error; a tie changes nothing",
+                );
             }
             errors.push(worst);
         }
-        let error = errors.iter().fold(0.0, |m: f64, &e| m.max(e));
-        if error <= FIT_ACCURACY {
+        let error = errors.iter().fold(0.0, |m: f64, &e| {
+            larger_exact(
+                m,
+                e,
+                "errors of the spans of one fit, the largest of which is its error; a tie changes nothing",
+            )
+        });
+        // The deviation against the accuracy of the fit is the decision, no measurement with a tolerance: a deviation
+        // at the accuracy meets it, and the refinement has no third answer.
+        let meets = |e: f64| {
+            compare_exact(
+                e,
+                FIT_ACCURACY,
+                "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
+            ) != Ordering::Greater
+        };
+        if meets(error) {
             return Ok((spline, error));
         }
         let mut span = 0;
         spans = halved(&spans, |_| {
-            let bad = errors[span] > FIT_ACCURACY;
+            let bad = !meets(errors[span]);
             span += 1;
             bad
         });

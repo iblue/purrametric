@@ -1,7 +1,9 @@
 //! A point and its derivatives up to an order, evaluated in one call: for surfaces, curves in space and curves in the
 //! parameter plane, with what follows from them (normal, fundamental forms, curvature).
 
-use pm_numerics::{Vec2, Vec3};
+use std::cmp::Ordering;
+
+use pm_numerics::{Vec2, Vec3, compare_exact};
 
 use crate::domain::ParameterAxis;
 
@@ -125,7 +127,13 @@ impl SurfaceDerivatives {
         let (su, sv) = (self.at(1, 0), self.at(0, 1));
         let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
         let det = e * g - f * f;
-        if det <= 0.0 || su.cross(sv).normalized().is_none() {
+        let positive = compare_exact(
+            det,
+            0.0,
+            "a Gram determinant as computed, not negative but by rounding: a positive one divides, and parallel \
+             derivatives have no normal",
+        ) == Ordering::Greater;
+        if !positive || su.cross(sv).normalized().is_none() {
             return None;
         }
         let (a, b) = (su.dot(w), sv.dot(w));
@@ -210,7 +218,10 @@ impl FundamentalForms {
     pub fn normal_curvature(&self, direction: Vec2) -> f64 {
         let (du, dv) = (direction.x, direction.y);
         let first = self.e * du * du + 2.0 * self.f * du * dv + self.g * dv * dv;
-        assert!(first > 0.0, "a normal curvature needs a direction, got {direction:?}");
+        assert!(
+            compare_exact(first, 0.0, "a squared length as computed, checked as the precondition") == Ordering::Greater,
+            "a normal curvature needs a direction, got {direction:?}"
+        );
         (self.l * du * du + 2.0 * self.m * du * dv + self.n * dv * dv) / first
     }
 }
@@ -294,7 +305,12 @@ impl CurveDerivatives {
         assert!(self.order >= 2, "the curvature needs the order 2, got {}", self.order);
         let (d1, d2) = (self.at(1), self.at(2));
         let speed = d1.length();
-        (speed > 0.0).then(|| d1.cross(d2).dot(axis) / (speed * speed * speed))
+        let moves = compare_exact(
+            speed,
+            0.0,
+            "a length as computed: only a derivative of length 0 has no direction, any other one divides",
+        ) == Ordering::Greater;
+        moves.then(|| d1.cross(d2).dot(axis) / (speed * speed * speed))
     }
 
     /// The first and second derivative of D(t) = ½·|C(t) − p|² at the point: ((C − p) · C′, C′ · C′ + (C − p) · C″).
@@ -380,7 +396,12 @@ impl PCurveDerivatives {
         assert!(self.order >= 2, "the curvature needs the order 2, got {}", self.order);
         let (d1, d2) = (self.at(1), self.at(2));
         let speed = d1.length();
-        (speed > 0.0).then(|| d1.cross(d2) / (speed * speed * speed))
+        let moves = compare_exact(
+            speed,
+            0.0,
+            "a length as computed: only a derivative of length 0 has no direction, any other one divides",
+        ) == Ordering::Greater;
+        moves.then(|| d1.cross(d2) / (speed * speed * speed))
     }
 }
 

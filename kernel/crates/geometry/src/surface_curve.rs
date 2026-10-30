@@ -5,14 +5,15 @@
 //! geometric algorithms fold it when they create it; what remains are curves without such an image, e.g. a side of an
 //! intersection curve carried onto a plane to be intersected there.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box3, SolveError, Transform, Vec2, Vec3, is_finite_range, is_sliver, part_at, part_bound, same_parameter,
-    total_order_key,
+    BitHash, Box3, Comparison, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters, is_finite_range,
+    is_sliver, part_at, part_bound, same_parameter, total_order_key,
 };
 
 use crate::curve::Curve;
@@ -217,11 +218,31 @@ impl SurfaceCurve {
     fn cut_box(&self, kept: &SpanParts, (s0, s1, k): (f64, f64, usize), lo: f64, hi: f64) -> Box3 {
         let (p0, p1) = (part_bound(s0, s1, kept.parts, k), part_bound(s0, s1, kept.parts, k + 1));
         let bound = |j: usize| part_bound(p0, p1, CUT_BOX_PIECES, j);
-        let first = (0..CUT_BOX_PIECES).rev().find(|&j| bound(j) <= lo).unwrap_or(0);
+        let first = (0..CUT_BOX_PIECES)
+            .rev()
+            .find(|&j| {
+                compare_exact(
+                    bound(j),
+                    lo,
+                    "a bound of a piece against an end of the range: at a tie either piece beside it encloses the end",
+                ) != Ordering::Greater
+            })
+            .unwrap_or(0);
         let last = (0..CUT_BOX_PIECES)
-            .find(|&j| bound(j + 1) >= hi)
+            .find(|&j| {
+                compare_exact(
+                    bound(j + 1),
+                    hi,
+                    "a bound of a piece against an end of the range: at a tie either piece beside it encloses the end",
+                ) != Ordering::Less
+            })
             .unwrap_or(CUT_BOX_PIECES - 1);
-        if bound(last + 1) - bound(first) > CUT_BOX_REACH * (hi - lo) {
+        let reaches_far = compare_exact(
+            bound(last + 1) - bound(first),
+            CUT_BOX_REACH * (hi - lo),
+            "a reach against its bound, a choice between two boxes that both enclose the curve: at the bound either",
+        ) == Ordering::Greater;
+        if reaches_far {
             return self.part_boxes(kept, s0, s1)[k].common(&self.part_box(lo, hi));
         }
         if first == 0 && last == CUT_BOX_PIECES - 1 {
@@ -285,17 +306,33 @@ impl SurfaceCurve {
             let mut lo = w0;
             for k in 0..n {
                 let end = part_bound(a, b, n, k + 1);
-                if end <= lo && k + 1 < n {
+                // A part that ends within the parameter resolution of the start of the piece would leave a sliver;
+                // the next part takes it. One that ends within it of the end of the span reaches that end: the end
+                // of the span is the end.
+                let before = match compare_parameters(end, lo) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+                if before && k + 1 < n {
                     continue;
                 }
-                let hi = if end >= w1 || k + 1 == n { w1 } else { end };
+                let reaches = match compare_parameters(end, w1) {
+                    Comparison::Within | Comparison::Greater => true,
+                    Comparison::Less => false,
+                };
+                let hi = if reaches || k + 1 == n { w1 } else { end };
                 out.push(Piece {
                     lo,
                     hi,
                     kept: kept.as_ref().map(|kept| (Arc::clone(kept), a, b, k)),
                 });
                 lo = hi;
-                if hi == w1 {
+                if compare_exact(
+                    hi,
+                    w1,
+                    "the end of a piece, the end of the span itself where it reaches it",
+                ) == Ordering::Equal
+                {
                     break;
                 }
             }
@@ -371,7 +408,17 @@ impl CurveEval for SurfaceCurve {
         let winding = self.pcurve.repeat_shift()?;
         let (pu, pv) = self.surface.periods();
         let whole = |w: f64, period: Option<f64>| {
-            w == 0.0 || period.is_some_and(|p| (w / p).round() != 0.0 && w == (w / p).round() * p)
+            let none =
+                compare_exact(w, 0.0, "a winding as stored: a closure only up to rounding is none") == Ordering::Equal;
+            none || period.is_some_and(|p| {
+                let count = (w / p).round();
+                compare_exact(count, 0.0, "a count of periods, a whole number") != Ordering::Equal
+                    && compare_exact(
+                        w,
+                        count * p,
+                        "a winding as stored: a closure only up to rounding is none",
+                    ) == Ordering::Equal
+            })
         };
         (whole(winding.x, pu) && whole(winding.y, pv)).then_some(repeat)
     }
@@ -437,12 +484,22 @@ impl CurveEval for SurfaceCurve {
             let p = self.pcurve.eval(t);
             let r = on.range;
             SurfaceSide::ALL.into_iter().find(|&side| {
+                // Exact: the bisection below finds the end to the parameter resolution from the inside, so that the
+                // domain never reaches beyond the side; a tolerance here would move its end out by the resolution
+                // (beyond the apex of a cone, onto the other nappe).
+                let beyond = |a: f64, b: f64| {
+                    compare_exact(
+                        a,
+                        b,
+                        "a point against a side of the domain, the end the bisection approaches",
+                    ) == Ordering::Less
+                };
                 on.limit(side).is_some()
                     && match side {
-                        SurfaceSide::UMin => p.x < r.min.x,
-                        SurfaceSide::UMax => p.x > r.max.x,
-                        SurfaceSide::VMin => p.y < r.min.y,
-                        SurfaceSide::VMax => p.y > r.max.y,
+                        SurfaceSide::UMin => beyond(p.x, r.min.x),
+                        SurfaceSide::UMax => beyond(r.max.x, p.x),
+                        SurfaceSide::VMin => beyond(p.y, r.min.y),
+                        SurfaceSide::VMax => beyond(r.max.y, p.y),
                     }
             })
         };
@@ -504,7 +561,13 @@ impl CurveEval for SurfaceCurve {
     /// The pieces ([`SurfaceCurve::pieces`]), a lookup and a union per span and the boxes of the surface over the
     /// cut pieces at the ends.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        if !is_finite_range(t0, t1) || t0 == t1 {
+        if !is_finite_range(t0, t1)
+            || compare_exact(
+                t0,
+                t1,
+                "the ends of a range as given: only one of no width has no pieces",
+            ) == Ordering::Equal
+        {
             return self.part_box(t0, t1);
         }
         self.boxes_of(&self.pieces(t0, t1), CutEnds::Exact)
@@ -575,7 +638,14 @@ impl CurveEval for SurfaceCurve {
 /// parameter: their product, 0 if either is 0 (a direction the curve does not move in adds nothing, also against an
 /// infinite bound, where the product would be NaN).
 fn weighed(surface: f64, pcurve: f64) -> f64 {
-    if surface == 0.0 || pcurve == 0.0 {
+    let still = |bound: f64| {
+        compare_exact(
+            bound,
+            0.0,
+            "a bound as computed: only one of 0 is no motion, which adds nothing",
+        ) == Ordering::Equal
+    };
+    if still(surface) || still(pcurve) {
         0.0
     } else {
         surface * pcurve
