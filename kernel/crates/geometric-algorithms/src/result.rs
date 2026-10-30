@@ -1,7 +1,11 @@
 //! The results and errors of intersections and distances.
 
+use std::cmp::Ordering;
+
 use pm_geometry::{Curve, DomainLimit, PCurve, representative_from};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, larger_exact};
+use pm_numerics::{
+    Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, same_parameter, smaller_exact,
+};
 
 /// How two objects meet at a point or along a branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -128,18 +132,27 @@ impl CurveOverlap {
     pub fn second_range(&self, period: Option<f64>) -> (f64, f64) {
         let end = match period {
             Some(p) => {
-                assert!(p > 0.0 && p.is_finite(), "a period is positive and finite, got {p}");
+                assert!(
+                    compare_exact(p, 0.0, "a period, whose sign is a precondition checked as given")
+                        == Ordering::Greater
+                        && p.is_finite(),
+                    "a period is positive and finite, got {p}"
+                );
                 if self.same_direction {
-                    // A section is longer than the tolerance, so an end at s0 itself is a whole turn.
+                    // A section is longer than the tolerance, so an end at s0 itself, within the parameter
+                    // resolution, is a whole turn.
                     let end = representative_from(self.s1, self.s0, p);
-                    if end == self.s0 { self.s0 + p } else { end }
+                    if same_parameter(end, self.s0) { self.s0 + p } else { end }
                 } else {
                     representative_from(self.s1, self.s0 - p, p)
                 }
             }
             None => self.s1,
         };
-        (self.s0.min(end), self.s0.max(end))
+        (
+            smaller_exact(self.s0, end, "the ends of a section, ordered; a tie changes nothing"),
+            larger_exact(self.s0, end, "the ends of a section, ordered; a tie changes nothing"),
+        )
     }
 }
 
@@ -168,7 +181,13 @@ impl CurveIntersection {
             .iter()
             .map(|p| CurvePoint { t: p.s, s: p.t, ..*p })
             .collect();
-        points.sort_by(|a, b| a.t.total_cmp(&b.t));
+        points.sort_by(|a, b| {
+            compare_exact(
+                a.t,
+                b.t,
+                "parameters of points, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         let mut overlaps: Vec<CurveOverlap> = self
             .overlaps
             .iter()
@@ -192,7 +211,13 @@ impl CurveIntersection {
                 }
             })
             .collect();
-        overlaps.sort_by(|a, b| a.t0.total_cmp(&b.t0));
+        overlaps.sort_by(|a, b| {
+            compare_exact(
+                a.t0,
+                b.t0,
+                "starts of sections, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         CurveIntersection { points, overlaps }
     }
 }

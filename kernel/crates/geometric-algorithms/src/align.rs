@@ -7,7 +7,9 @@
 //! topology, because it evaluates geometry (the periods of the surface, the ends of the curves).
 
 use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, periods_between, periods_from};
-use pm_numerics::Vec2;
+use std::cmp::Ordering;
+
+use pm_numerics::{Vec2, compare_exact};
 
 /// A lane before it exists: without topology, only what aligning needs.
 ///
@@ -52,7 +54,11 @@ pub(crate) fn align_loop(surface: &Surface, pieces: &[LoopPiece], anchor: Option
     }
     for piece in pieces {
         assert!(
-            piece.t0 <= piece.t1,
+            compare_exact(
+                piece.t0,
+                piece.t1,
+                "the ends of a piece, whose order its invariant states as given"
+            ) != Ordering::Greater,
             "a piece runs over t0 <= t1, got [{}, {}]",
             piece.t0,
             piece.t1
@@ -88,7 +94,10 @@ pub(crate) fn align_loop(surface: &Surface, pieces: &[LoopPiece], anchor: Option
         .zip(counts)
         .map(|(piece, (cu, cv))| {
             let (nu, nv) = (cu + normal.0, cv + normal.1);
-            if nu == 0.0 && nv == 0.0 {
+            // Whole numbers of periods: no shift exactly where both are zero.
+            let unshifted = compare_exact(nu, 0.0, "a whole number of periods, exact in f64") == Ordering::Equal
+                && compare_exact(nv, 0.0, "a whole number of periods, exact in f64") == Ordering::Equal;
+            if unshifted {
                 piece.pcurve.clone()
             } else {
                 piece.pcurve.shifted(Vec2::new(nu * period.x, nv * period.y))

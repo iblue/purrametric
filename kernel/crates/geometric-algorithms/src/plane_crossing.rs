@@ -6,10 +6,13 @@
 //! times the size of the piece. An intersection curve, whose height has no closed form, crosses where the general way
 //! of a curve against a surface finds it piercing or touching the plane.
 
-use std::f64::consts::TAU;
+use std::cmp::Ordering;
+use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface, representative_from};
-use pm_numerics::{Box2, acos, atan2, cos, sqrt};
+use pm_numerics::{
+    Box2, Comparison, Placement, Range, acos, atan2, clamp_exact, compare_exact, compare_with_tolerance, cos, sqrt,
+};
 
 use crate::IntersectionError;
 use crate::curve_surface::intersect_surface;
@@ -94,10 +97,19 @@ pub(crate) fn plane_crossings(
     tol: f64,
 ) -> Result<Vec<f64>, IntersectionError> {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        compare_exact(
+            t0,
+            t1,
+            "the ends of a piece, whose order is a precondition checked as given"
+        ) != Ordering::Greater
+            && t0.is_finite()
+            && t1.is_finite(),
         "a piece of a curve has a finite range t0 <= t1, got {t0} and {t1}"
     );
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let Some(height) = Height::of(curve, frame) else {
         // The general way: the points of the curve × the plane as a surface, without its sections.
         let plane = Surface::Plane(Plane::new(*frame));
@@ -108,26 +120,56 @@ pub(crate) fn plane_crossings(
     if is_parallel(curve, frame, size, tol) {
         return Ok(Vec::new());
     }
-    // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period; nowhere if it does not reach the
-    // plane.
+    // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period. Its extremes h₀ ± R lie |h₀| − R from the
+    // plane on the side nearer to it: a distance, compared with the tolerance. Beyond it the curve does not reach the
+    // plane; within it the curve touches the plane at its extreme (φ where h₀ < 0, φ + π otherwise, where the ratio is
+    // ±1 and the spread 0), as the two crossings of a curve that reaches it by less than the tolerance are one touch;
+    // inside it, it crosses twice, at least √(2 · tol / R) apart in angle, far from the parameter resolution.
     let mut crossings = match height {
         Height::Linear { h0, rate } => vec![-h0 / rate],
-        Height::Sinusoid { h0, amplitude, phase } => {
-            let ratio = -h0 / amplitude;
-            if ratio.abs() > 1.0 {
-                return Ok(Vec::new());
+        Height::Sinusoid { h0, amplitude, phase } => match compare_with_tolerance(h0.abs(), amplitude, tol) {
+            Comparison::Greater => return Ok(Vec::new()),
+            Comparison::Within => {
+                let extreme = if compare_exact(h0, 0.0, "the side of the centre, which a tie leaves at either extreme")
+                    == Ordering::Less
+                {
+                    phase
+                } else {
+                    phase + PI
+                };
+                vec![representative_from(extreme, t0, TAU)]
             }
-            let spread = acos(ratio);
-            let first = representative_from(phase - spread, t0, TAU);
-            if spread == 0.0 {
-                vec![first]
-            } else {
-                vec![first, representative_from(phase + spread, t0, TAU)]
+            Comparison::Less => {
+                let spread = acos(-h0 / amplitude);
+                vec![
+                    representative_from(phase - spread, t0, TAU),
+                    representative_from(phase + spread, t0, TAU),
+                ]
             }
-        }
+        },
     };
-    crossings.retain(|&t| t0 <= t && t <= t1);
-    crossings.sort_by(f64::total_cmp);
+    // Parameters from the closed form, compared with the range by the parameter resolution; one within it at an end
+    // is that end, moved onto it, so that the parameters lie in [t0, t1] as the caller evaluates them.
+    let range = Range::new(t0, t1);
+    crossings.retain(|&t| match range.holds(t) {
+        Placement::Within => true,
+        Placement::Before | Placement::Beyond => false,
+    });
+    for t in &mut crossings {
+        *t = clamp_exact(
+            *t,
+            t0,
+            t1,
+            "a parameter within the range by its resolution, moved onto it",
+        );
+    }
+    crossings.sort_by(|a, b| {
+        compare_exact(
+            *a,
+            *b,
+            "parameters of crossings, sorted exactly: a tolerance would not be transitive, and equal ones are merged",
+        )
+    });
     crossings.dedup();
     Ok(crossings)
 }
@@ -192,6 +234,39 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_circle_reaching_the_plane_within_the_tolerance_touches_it_once_at_its_extreme() {
+        // Radius 2 in the plane y = 0 about (0, 0, h), its y axis along −z: its height is h − 2·sin t, lowest at π/2.
+        let circle_at = |h: f64| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, h), Vec3::Y, Vec3::X).expect("not parallel");
+            Curve::Circle(Circle::new(frame, 2.0))
+        };
+        let tol = LINEAR_RESOLUTION;
+        // Short of the plane, or into it, by less than the tolerance: one touch at the lowest point.
+        for h in [2.0 + 0.5 * tol, 2.0 - 0.5 * tol, 2.0] {
+            let crossings = plane_crossings(&circle_at(h), 0.0, TAU, &ground(), tol)
+                .expect("a line or a conic crosses in closed form");
+            assert_eq!(crossings.len(), 1, "{h}: {crossings:?}");
+            assert!((crossings[0] - FRAC_PI_2).abs() <= 1e-12, "{h}: {crossings:?}");
+        }
+        // Beyond the tolerance: nothing above the plane, two crossings into it.
+        let crossings = |h: f64| {
+            plane_crossings(&circle_at(h), 0.0, TAU, &ground(), tol).expect("a line or a conic crosses in closed form")
+        };
+        assert!(crossings(2.0 + 2.0 * tol).is_empty());
+        assert_eq!(crossings(2.0 - 2.0 * tol).len(), 2);
+    }
+
+    #[test]
+    fn a_crossing_within_the_parameter_resolution_of_an_end_lies_at_the_end() {
+        // The line crosses at t = 3.75; a range ending a rounding before it holds the crossing, moved onto its end.
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, -3.0), Vec3::new(0.0, 0.6, 0.8)));
+        let end = 3.75 - 1e-15;
+        let crossings = plane_crossings(&line, 0.0, end, &ground(), LINEAR_RESOLUTION)
+            .expect("a line or a conic crosses in closed form");
+        assert_eq!(crossings, vec![end]);
     }
 
     #[test]

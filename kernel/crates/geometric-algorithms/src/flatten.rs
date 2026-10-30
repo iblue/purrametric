@@ -8,10 +8,11 @@
 //! parallel if the sine of its angle times the size of the piece is at most the tolerance, because that is how far the
 //! image can be off.
 
+use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, contains_angle};
-use pm_numerics::{SymmetricEigen2, Vec2, Vec3, atan2, sqrt};
+use pm_numerics::{SymmetricEigen2, Vec2, Vec3, atan2, compare_exact, larger_exact, smaller_exact, sqrt};
 
 /// What a piece of a curve becomes in a plane, in the coordinates of the plane (the plane z = 0 of a frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,10 +38,19 @@ pub enum Flattened {
 /// See [`crate::GeometricAlgorithmsCurve::flatten`].
 pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened> {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        compare_exact(
+            t0,
+            t1,
+            "the ends of a piece, whose order is a precondition checked as given"
+        ) != Ordering::Greater
+            && t0.is_finite()
+            && t1.is_finite(),
         "a piece of a curve has a finite range t0 <= t1, got {t0} and {t1}"
     );
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let size = curve.bounding_box(t0, t1).diagonal();
     let image = |p: Vec3| frame.local(p).xy();
     let parallel = |d: Vec3| d.is_parallel_within(frame.z(), size, tol);
@@ -84,9 +94,27 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
 fn ellipse_of(center: Vec2, u: Vec2, v: Vec2) -> Ellipse2 {
     let eigen = SymmetricEigen2::new(u.x * u.x + v.x * v.x, u.x * u.y + v.x * v.y, u.y * u.y + v.y * v.y);
     let major = sqrt(eigen.larger());
-    let minor = sqrt(eigen.smaller().max(0.0)).min(major);
+    let smaller = larger_exact(
+        eigen.smaller(),
+        0.0,
+        "an eigenvalue of a positive semi-definite matrix, below zero only by rounding; a tie changes nothing",
+    );
+    let minor = smaller_exact(
+        sqrt(smaller),
+        major,
+        "the semi-axes of one eigen-decomposition, the minor not above the major; a tie changes nothing",
+    );
     let axis = eigen.axis();
-    let turn = if u.cross(v) >= 0.0 { 1.0 } else { -1.0 };
+    // The conic is not seen edge-on (decided by the caller with the tolerance): u × v, the area of its image spanned by
+    // the semi-diameters, is not zero, and its sign is the sense of the image.
+    let turn = match compare_exact(
+        u.cross(v),
+        0.0,
+        "the area spanned by the images of the semi-diameters of a conic not seen edge-on, which is not zero",
+    ) {
+        Ordering::Greater | Ordering::Equal => 1.0,
+        Ordering::Less => -1.0,
+    };
     Ellipse2::new(Frame2::new(center, axis, axis.perpendicular() * turn), major, minor)
 }
 
@@ -94,14 +122,34 @@ fn ellipse_of(center: Vec2, u: Vec2, v: Vec2) -> Ellipse2 {
 /// The segment reaches from the smallest to the largest s over [t0, t1], at ±R where the piece turns and at its ends
 /// otherwise, from the end nearer to the image of the start.
 fn edge_on(curve: &Curve, center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64, frame: &Frame) -> Flattened {
-    let Some(w) = (if u.length() >= v.length() { u } else { v }).normalized() else {
+    let longer = match compare_exact(
+        u.length(),
+        v.length(),
+        "lengths of the images of parallel semi-diameters, of which the longer gives the direction; on a tie either \
+         gives the same line",
+    ) {
+        Ordering::Greater | Ordering::Equal => u,
+        Ordering::Less => v,
+    };
+    let Some(w) = longer.normalized() else {
         return Flattened::Point(center);
     };
     let along = |t: f64| (frame.local(curve.eval(t)).xy() - center).dot(w);
     let (p, q) = (u.dot(w), v.dot(w));
     let radius = sqrt(p * p + q * q);
     let phase = atan2(q, p);
-    let (mut lo, mut hi) = (along(t0).min(along(t1)), along(t0).max(along(t1)));
+    let (mut lo, mut hi) = (
+        smaller_exact(
+            along(t0),
+            along(t1),
+            "positions of the ends along the image, the lower of which bounds it",
+        ),
+        larger_exact(
+            along(t0),
+            along(t1),
+            "positions of the ends along the image, the higher of which bounds it",
+        ),
+    );
     if contains_angle(t0, t1, phase) {
         hi = radius;
     }
@@ -109,10 +157,15 @@ fn edge_on(curve: &Curve, center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64, fram
         lo = -radius;
     }
     let start = along(t0);
-    let (first, second) = if (start - lo).abs() <= (hi - start).abs() {
-        (lo, hi)
-    } else {
-        (hi, lo)
+    // The end nearer to the image of the start comes first; where the start lies midway, either order is the same
+    // segment, and the lower end comes first.
+    let (first, second) = match compare_exact(
+        (start - lo).abs(),
+        (hi - start).abs(),
+        "distances of the start from the two ends of the segment, the nearer first; a tie gives the same segment",
+    ) {
+        Ordering::Less | Ordering::Equal => (lo, hi),
+        Ordering::Greater => (hi, lo),
     };
     Flattened::Segment(center + w * first, center + w * second)
 }

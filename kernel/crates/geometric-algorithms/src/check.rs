@@ -2,7 +2,9 @@
 //! same parameter. Without topology: it gets the geometry, and the caller compares with the tolerance.
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface};
-use pm_numerics::is_finite_range;
+use std::cmp::Ordering;
+
+use pm_numerics::{compare_exact, is_finite_range};
 
 use crate::curve_distance::distance_samples;
 
@@ -14,7 +16,13 @@ pub(crate) fn deviation_on_surface(curve: &Curve, surface: &Surface, pcurve: &PC
     );
     let mut bounds = CurveEval::spans(curve, t0, t1);
     bounds.extend(PCurveEval::spans(pcurve, t0, t1));
-    bounds.sort_by(f64::total_cmp);
+    bounds.sort_by(|a, b| {
+        compare_exact(
+            *a,
+            *b,
+            "bounds of spans, sorted exactly: a tolerance would not be transitive, and equal ones are merged",
+        )
+    });
     bounds.dedup();
     worst_on_surface(curve, surface, pcurve, &distance_samples(&bounds)).0
 }
@@ -24,7 +32,12 @@ pub(crate) fn worst_on_surface(curve: &Curve, surface: &Surface, pcurve: &PCurve
     assert!(!at.is_empty(), "a deviation is measured at one place at least");
     at.iter().fold((0.0, at[0]), |worst, &t| {
         let d = pcurve.eval_on(surface, t).dist(curve.eval(t));
-        if d > worst.0 { (d, t) } else { worst }
+        let farther = compare_exact(
+            d,
+            worst.0,
+            "distances at the samples, of which the largest is the deviation; on a tie the first place stays",
+        ) == Ordering::Greater;
+        if farther { (d, t) } else { worst }
     })
 }
 

@@ -63,7 +63,11 @@ pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3, classify, compare_exact,
+};
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
 ///
@@ -636,10 +640,19 @@ impl GeometricAlgorithmsCurve for Curve {
         s1: f64,
         tol: f64,
     ) -> usize {
-        assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
+        // A distance against the tolerance: within it the point lies on the other curve. A distance is not negative.
         parameters
             .into_iter()
-            .take_while(|&t| curve_distance::project(other, self.eval(t), s0, s1).1 <= tol)
+            .take_while(
+                |&t| match classify(curve_distance::project(other, self.eval(t), s0, s1).1, tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                },
+            )
             .count()
     }
 

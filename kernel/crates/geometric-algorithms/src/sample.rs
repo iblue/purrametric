@@ -6,7 +6,9 @@
 //! regions, the trace the curves of lanes.
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
-use pm_numerics::{Vec3, is_finite_range, same_parameter};
+use std::cmp::Ordering;
+
+use pm_numerics::{Vec3, compare_exact, is_finite_range, same_parameter};
 
 /// Where inside a piece of the curve its deviation from the chord is measured, as fractions of the piece: the middle
 /// and the quarters. The middle alone misses a piece that crosses its chord there (an S), the quarters catch it; more
@@ -80,15 +82,28 @@ impl Sampled for OnSurface<'_> {
 
 /// True if the piece over [x, y] needs no further point: every probe lies within `chord` of the chord, and the
 /// tangents at the ends lie within `angle`.
+///
+/// The deviations and the angle are compared with their targets exactly: the targets are the decision of the caller
+/// (how fine a polyline it wants), not a tolerance of the model, so a value at the target has met it, and one beyond
+/// it by a rounding is halved once more at no cost to the result.
 fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) -> bool {
     let (px, py) = (c.point(x), c.point(y));
-    if PROBES
-        .iter()
-        .any(|&s| c.point(x + (y - x) * s).dist_to_segment(px, py) > chord)
-    {
+    if PROBES.iter().any(|&s| {
+        compare_exact(
+            c.point(x + (y - x) * s).dist_to_segment(px, py),
+            chord,
+            "a deviation from the chord against the target of the sampling, which is the decision",
+        ) == Ordering::Greater
+    }) {
         return false;
     }
-    angle.is_none_or(|limit| c.derivative(x).angle(c.derivative(y)) <= limit)
+    angle.is_none_or(|limit| {
+        compare_exact(
+            c.derivative(x).angle(c.derivative(y)),
+            limit,
+            "an angle between tangents against the target of the sampling, which is the decision",
+        ) != Ordering::Greater
+    })
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::sample`]. Each span of the curve is halved until every piece is fine or
@@ -103,9 +118,22 @@ fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -
         is_finite_range(t0, t1),
         "a curve is sampled over a finite range t0 <= t1, got [{t0}, {t1}]"
     );
-    assert!(chord > 0.0, "the deviation of a chord is positive, got {chord}");
     assert!(
-        angle.is_none_or(|a| a > 0.0),
+        compare_exact(
+            chord,
+            0.0,
+            "a target of the sampling, whose sign is a precondition checked as given"
+        ) == Ordering::Greater,
+        "the deviation of a chord is positive, got {chord}"
+    );
+    assert!(
+        angle.is_none_or(|a| {
+            compare_exact(
+                a,
+                0.0,
+                "a target of the sampling, whose sign is a precondition checked as given",
+            ) == Ordering::Greater
+        }),
         "the angle between tangents is positive, got {angle:?}"
     );
     let spans = c.spans(t0, t1);
