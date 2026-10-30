@@ -9,7 +9,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Placement, Range, Vec2, compare_exact, same_parameter};
+use pm_numerics::{Vec2, compare_exact, larger_exact, parameter_resolution_at, same_parameter};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
 use crate::periodic::representative_from;
@@ -291,8 +291,24 @@ impl KnotVector {
     /// t lies in the range within the parameter resolution; periodic: already reduced.
     pub fn span(&self, t: f64) -> usize {
         let (lo, hi) = self.range();
+        // The precondition by the rule of Range::holds, written out: the range widened by the parameter resolution
+        // at its larger end. Range::holds is not inlined across crates, and this check runs on every evaluation.
+        let slack = parameter_resolution_at(larger_exact(
+            lo.abs(),
+            hi.abs(),
+            "magnitudes of the ends of one range, the larger of which sets the resolution; a tie changes nothing",
+        ));
         assert!(
-            Range::new(lo, hi).holds(t) == Placement::Within,
+            compare_exact(
+                t,
+                lo - slack,
+                "a parameter against its range widened by the resolution, the precondition"
+            ) != Ordering::Less
+                && compare_exact(
+                    t,
+                    hi + slack,
+                    "a parameter against its range widened by the resolution, the precondition"
+                ) != Ordering::Greater,
             "a NURBS is evaluated in its range [{lo}, {hi}], got {t}"
         );
         let (first, last) = if self.periodic {
