@@ -20,13 +20,14 @@
 //! like a wound side of an intersection curve. Rejected: a clamped curve over one turn, which would end where its
 //! edge continues across the seam.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, binomial,
-    parameter_resolution_at, same_parameter, sqrt,
+    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, binomial,
+    compare_exact, compare_parameters, larger_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -38,7 +39,7 @@ use crate::knots::{KnotVector, NurbsError};
 use crate::normal_cone::NormalCone;
 use crate::nurbs_axis::{Axis, End, Kind, Place};
 use crate::pcurve::PCurve;
-use crate::periodic::periods_between;
+use crate::periodic::{covers_period, periods_between};
 
 /// The length ℓ of the transition of the extension, in widths of the last knot interval. The transition fades the
 /// curvature over the same stretch over which the geometry fixes its shape at the end. Shorter would mean fast
@@ -55,7 +56,12 @@ pub const REGULARITY_MAX_DEPTH: usize = 10;
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
 pub(crate) fn fade(s: f64, ell: f64) -> [f64; 4] {
-    if s <= ell {
+    if compare_exact(
+        s,
+        ell,
+        "a place against the end of the transition, at which the fade is C2: either piece holds it",
+    ) != Ordering::Greater
+    {
         [
             s * s / 2.0 - s * s * s / (6.0 * ell),
             s - s * s / (2.0 * ell),
@@ -96,11 +102,24 @@ impl<P: InnerProductSpace> Extension<P> {
     pub(crate) fn new(base: P, outward: P, bend: P, width: f64) -> Extension<P> {
         let length = EXTENSION_TRANSITION_SPANS * width;
         let (dd, ed) = (outward.dot(outward), bend.dot(outward));
-        let reach = if dd + length / 2.0 * ed.min(0.0) > 0.0 {
+        let decrease = smaller_exact(ed, 0.0, "a dot product and 0, the smaller of which bounds the decrease");
+        // The bound of the speed is the decision of the formula: at 0 the derivative vanishes from s = ℓ on, and the
+        // reach below is ℓ there, continuous with every negative bound.
+        let regular = compare_exact(
+            dd + length / 2.0 * decrease,
+            0.0,
+            "a bound of the speed as the formula gives it: positive is regular for every s, else the reach follows",
+        ) == Ordering::Greater;
+        let reach = if regular {
             f64::INFINITY
         } else {
             let c = dd / -ed;
-            length * (1.0 - sqrt((1.0 - 2.0 * c / length).max(0.0)))
+            let radicand = larger_exact(
+                1.0 - 2.0 * c / length,
+                0.0,
+                "a radicand and 0, below which only rounding puts it; a tie changes nothing",
+            );
+            length * (1.0 - sqrt(radicand))
         };
         Extension {
             base,
@@ -209,7 +228,12 @@ impl<P: InnerProductSpace> Nurbs<P> {
         winding: P,
     ) -> Result<Nurbs<P>, NurbsError> {
         assert!(
-            knots.is_periodic() || winding.dot(winding) == 0.0,
+            knots.is_periodic()
+                || compare_exact(
+                    winding.dot(winding),
+                    0.0,
+                    "a winding as given: zero where the curve does not wind"
+                ) == Ordering::Equal,
             "only a periodic curve winds"
         );
         if points.len() != knots.count() {
@@ -412,7 +436,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     pub(crate) fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Segment<P>, P)) -> Reach {
         let axis = self.axis();
         let (t0, t1) = match self.period() {
-            Some(period) if t1 - t0 >= period => {
+            Some(period) if covers_period(t0, t1, period) => {
                 let (k0, _) = self.knots.range();
                 (k0, k0 + period)
             }
@@ -463,7 +487,13 @@ impl<P: InnerProductSpace> Nurbs<P> {
             return norm(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
         }
         let mut bound: f64 = 0.0;
-        self.pieces(t0, t1, |s, _| bound = bound.max(s.derivative_bound(norm)));
+        self.pieces(t0, t1, |s, _| {
+            bound = larger_exact(
+                bound,
+                s.derivative_bound(norm),
+                "bounds of the pieces of one curve, the largest of which bounds all; a tie changes nothing",
+            );
+        });
         bound
     }
 
@@ -492,17 +522,43 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let [start, end] = self.ends.map(|e| e.expect("an open curve has its extensions"));
         let (lo, hi) = self.knots.range();
         let (from, to) = (lo - start.reach, hi + end.reach);
+        // An end of the request within the parameter resolution of the fold reaches it, and the end of the domain is
+        // the fold; an extension regular for every s folds nowhere.
+        let folds_before = from.is_finite()
+            && match compare_parameters(t0, from) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+        let folds_after = to.is_finite()
+            && match compare_parameters(t1, to) {
+                Comparison::Within | Comparison::Greater => true,
+                Comparison::Less => false,
+            };
         CurveDomain {
-            t0: t0.max(from),
-            t1: t1.min(to),
-            start: (t0 < from).then_some(DomainLimit::Folds),
-            end: (t1 > to).then_some(DomainLimit::Folds),
+            t0: larger_exact(
+                t0,
+                from,
+                "ends of ranges of one parameter, the inner of which bounds their overlap; a tie changes nothing",
+            ),
+            t1: smaller_exact(
+                t1,
+                to,
+                "ends of ranges of one parameter, the inner of which bounds their overlap; a tie changes nothing",
+            ),
+            start: folds_before.then_some(DomainLimit::Folds),
+            end: folds_after.then_some(DomainLimit::Folds),
         }
     }
 
     /// The period of a closed curve: periodic without winding.
     pub fn period(&self) -> Option<f64> {
-        self.knots.period().filter(|_| self.winding.dot(self.winding) == 0.0)
+        self.knots.period().filter(|_| {
+            compare_exact(
+                self.winding.dot(self.winding),
+                0.0,
+                "a winding as given: zero where the curve does not wind",
+            ) == Ordering::Equal
+        })
     }
 }
 
@@ -515,7 +571,13 @@ impl<P: InnerProductSpace> Nurbs<P> {
 /// [`NurbsError::Singular`] at the middle of the first piece that stays unproven.
 fn prove_regular<P: InnerProductSpace>(segment: &Segment<P>, depth: usize) -> Result<(), NurbsError> {
     let (coefficients, n) = segment.derivative_coefficients();
-    let all_present = coefficients[..n].iter().all(|c| c.dot(*c) > 0.0);
+    let all_present = coefficients[..n].iter().all(|c| {
+        compare_exact(
+            c.dot(*c),
+            0.0,
+            "a squared length as computed: only a coefficient of length 0 is missing",
+        ) == Ordering::Greater
+    });
     if all_present && coefficient_cone(coefficients[..n].iter().copied()).is_some() {
         return Ok(());
     }
@@ -667,7 +729,15 @@ impl PCurveEval for NurbsCurve2 {
         });
         match reach {
             Reach::Bounded => {
-                let size = b.min.x.abs().max(b.min.y.abs()).max(b.max.x.abs()).max(b.max.y.abs());
+                let size = [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()]
+                    .into_iter()
+                    .fold(b.min.x.abs(), |m, x| {
+                        larger_exact(
+                            m,
+                            x,
+                            "coordinates of one box, the largest of which scales it; a tie changes nothing",
+                        )
+                    });
                 b.expanded(parameter_resolution_at(size))
             }
             Reach::Unbounded => Box2::unbounded(),
@@ -856,6 +926,12 @@ mod tests {
         assert!((d.t1 - 1.0 - s).abs() < 1e-14, "within the transition, got {}", d.t1);
         let tangent = c.curve_derivatives(d.t1 - 1e-9, 1).at(1);
         assert!(tangent.length() > 0.0);
+        // A request that ends a rounding before the fold reaches it; one that ends farther before does not.
+        let fold = d.t1;
+        let near = c.domain(0.0, fold - 0.5 * parameter_resolution_at(fold));
+        assert_eq!(near.end, Some(DomainLimit::Folds));
+        assert_eq!(near.t1, fold - 0.5 * parameter_resolution_at(fold));
+        assert_eq!(c.domain(0.0, fold - 1e-6).end, None);
     }
 
     #[test]
