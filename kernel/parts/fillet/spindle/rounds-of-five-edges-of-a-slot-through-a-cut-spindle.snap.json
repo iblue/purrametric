@@ -151,7 +151,7 @@
       "feature": "Fillet 28",
       "counters": {
         "Classifications": 70,
-        "CurveEvaluations": 224499,
+        "CurveEvaluations": 224293,
         "CurveSurfaceIntersections": 175,
         "Fits": 68,
         "LeafCopies": 18,

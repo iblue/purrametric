@@ -41,6 +41,7 @@ use pm_numerics::{
     same_parameter, sin, sin_cos, solve_small, sqrt, total_order_key,
 };
 
+use crate::analytic_box::conic_range;
 use crate::bernstein::{Patch, Segment};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
 use crate::circle::Circle;
@@ -1342,6 +1343,47 @@ impl BlendSurface {
         self.solve(u, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
             .and_then(|s| self.cross_section(&s))
             .map_err(|_| BlendSurfaceError::NoSection(u))
+    }
+
+    /// The first knot of the fit in [u0, u1] at which the band between the contact points does not move forward
+    /// everywhere: a point of the cross section between them whose derivative by u has no positive component along
+    /// the direction a in which the cross section moves, the normal of its plane. There the band folds over itself
+    /// (a swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos θ), κ the curvature of the
+    /// path M of the centre and θ the angle between the radius vector to the point and the principal normal of M,
+    /// so it vanishes where the path of the centre is curved more tightly than the radius reaches towards its centre
+    /// of curvature. At the contact points it is the check that a contact curve runs backwards; between them a full
+    /// round of a curved wall folds at its shoulder while both contact curves still run forward. Empty where the band
+    /// moves forward at every knot or a knot has no cross section (where the fit ends, which the domain reports).
+    ///
+    /// Along u the component is A + B · cos v + C · sin v with A = M′ · a, B = X′ · a, C = Y′ · a, the derivatives of
+    /// the fit at the knot, over the arc of v between the exact contact points: its least value in closed form
+    /// ([`conic_range`]). A band that moves forward by a small margin is regular but badly conditioned: |S_u| is
+    /// small, and the parameters of a point on it move fast along u. A round of r = 18 over the rounds of a cut
+    /// spindle folds at a knot where 1 − r · κ · cos θ = −0.022, and beside it, where the factor was about 0.05, the
+    /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
+    /// forward everywhere passes.
+    ///
+    /// # Cost
+    /// Per knot an exact cross section and the first derivatives of the fit.
+    pub fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
+        self.knots(u0, u1).into_iter().find(|&u| {
+            let Ok(c) = self.section_at(u) else {
+                return false;
+            };
+            // x = ρ·e and y = ρ·(e × a), so x × y = −ρ²·a.
+            let Some(a) = (-c.x.cross(c.y)).normalized() else {
+                return false;
+            };
+            let rate = self.fitted(u, 1)[1];
+            let forward = conic_range(
+                rate.centre.dot(a),
+                rate.x.dot(a),
+                rate.y.dot(a),
+                c.contacts[0].v,
+                c.contacts[1].v,
+            );
+            forward.lo <= 0.0
+        })
     }
 
     /// The exact point at (u, v), for checks and for building the fit: the cross section at u from the system, the

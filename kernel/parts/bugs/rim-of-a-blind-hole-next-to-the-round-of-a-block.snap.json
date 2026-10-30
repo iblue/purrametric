@@ -102,7 +102,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 24,
-        "CurveEvaluations": 29313,
+        "CurveEvaluations": 29188,
         "Fits": 33,
         "NewtonSolves": 3793,
         "NewtonSteps": 3838,

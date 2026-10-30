@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 9,
     "name": "Fillet 18",
-    "error": "Operation.Blend.Unsupported.Support"
+    "error": "Operation.Blend.TooBig"
   },
   "hash": "e7c4742e312de262",
   "bodies": [
@@ -152,15 +152,14 @@
     {
       "feature": "Fillet 18",
       "counters": {
-        "Classifications": 110,
-        "CurveEvaluations": 385248,
-        "Fits": 182,
-        "NewtonSolves": 45795,
-        "NewtonSteps": 52299,
-        "NotConverged": 319,
-        "Projections": 9067,
-        "RootSteps": 4668,
-        "SurfaceEvaluations": 734078
+        "Classifications": 16,
+        "CurveEvaluations": 74226,
+        "Fits": 57,
+        "NewtonSolves": 12186,
+        "NewtonSteps": 13419,
+        "Projections": 970,
+        "RootSteps": 585,
+        "SurfaceEvaluations": 211631
       }
     }
   ]

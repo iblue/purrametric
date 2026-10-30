@@ -1,0 +1,141 @@
+{
+  "test": "fillet/spindle/round-of-an-edge-of-a-spindle-intersected-with-a-prism-r22",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 8,
+    "name": "Fillet 22",
+    "error": "Operation.Blend.TooBig"
+  },
+  "hash": "90a91657c1a094b7",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 1969684.5971020581,
+      "area": 97177.97284785574,
+      "centroid": [
+        8.715584553520272e-13,
+        -78.95300020990416,
+        47.74165762832489
+      ],
+      "min": [
+        -78.12709814413807,
+        -183.82380817175402,
+        6.84970940179786
+      ],
+      "max": [
+        78.12709814413807,
+        70.86431512452006,
+        114.64265581595578
+      ],
+      "faceNames": [
+        "Extrude 3 · Side(Sketch 3 / Line 1)",
+        "Fillet 11 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 1 / Circle 2)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 2 · Side(Sketch 1 / Circle 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 93,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 110,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 2,
+        "CurveEvaluations": 26470,
+        "FaceIntersections": 1,
+        "Fits": 4,
+        "LeafCopies": 3,
+        "Projections": 14,
+        "QuadratureIntervals": 724,
+        "SurfaceEvaluations": 47442,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Fillet 11",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 21431,
+        "Fits": 4,
+        "LeafCopies": 5,
+        "NewtonSolves": 126,
+        "NewtonSteps": 79,
+        "Projections": 379,
+        "QuadratureIntervals": 904,
+        "RootSteps": 357,
+        "SurfaceEvaluations": 61416
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 6,
+        "Classifications": 17,
+        "CurveEvaluations": 30522,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 4,
+        "Fits": 6,
+        "LeafCopies": 7,
+        "MarchingSteps": 256,
+        "NewtonSolves": 824,
+        "NewtonSteps": 813,
+        "Projections": 599,
+        "QuadratureIntervals": 1975,
+        "RootSteps": 409,
+        "SubdivisionPairs": 11,
+        "SurfaceEvaluations": 45359,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Fillet 22",
+      "counters": {
+        "CurveEvaluations": 6606,
+        "Fits": 1,
+        "NewtonSolves": 1278,
+        "NewtonSteps": 1406,
+        "SurfaceEvaluations": 12966
+      }
+    }
+  ]
+}

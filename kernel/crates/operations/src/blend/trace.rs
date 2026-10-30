@@ -68,7 +68,8 @@ pub(super) struct EdgeBlended {
 /// one. The side of the centre of each support follows from the convexity and the facing of its face.
 ///
 /// # Errors
-/// [`BlendError::TooBig`] where there is no cross section, or where a contact curve runs backwards along the edge.
+/// [`BlendError::TooBig`] where there is no cross section, or where the band between the contact curves folds
+/// ([`Blended::band_folds`]).
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
@@ -107,7 +108,7 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
         BlendStart::Edge([left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())]),
     )
     .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
-    if let Some(t) = blended.contact_reverses(e.t0(), e.t1()) {
+    if let Some(t) = blended.band_folds(e.t0(), e.t1()) {
         return Err(BlendError::TooBig(edge, t));
     }
     Ok(EdgeBlended {
@@ -1449,7 +1450,7 @@ fn replace_piece(traced: &mut Vec<TracedPiece>, ends: &mut Vec<[PieceEnd; 2]>, i
 ///
 /// # Errors
 /// [`BlendError::TooBig`] where a blend has no cross section on the edge and its contact curve does not leave its
-/// support before, or a contact curve runs backwards; [`BlendError::CannotExtend`] where a blend ends on the edge
+/// support before, or its band folds; [`BlendError::CannotExtend`] where a blend ends on the edge
 /// beyond the change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a
 /// contact curve fail.
 ///
@@ -1607,7 +1608,7 @@ fn walk_beyond(
 /// curves over that range.
 ///
 /// # Errors
-/// [`BlendError::TooBig`] where a contact curve runs backwards; [`BlendError::CannotExtend`] where the blend ends
+/// [`BlendError::TooBig`] where the band of the blend folds; [`BlendError::CannotExtend`] where the blend ends
 /// before the end of the range.
 ///
 /// # Cost
@@ -1618,7 +1619,7 @@ fn rolled_piece(
     range: (f64, f64),
     supports: [FaceId; 2],
 ) -> Result<TracedPiece, BlendError> {
-    if let Some(t) = blended.contact_reverses(range.0, range.1) {
+    if let Some(t) = blended.band_folds(range.0, range.1) {
         return Err(BlendError::TooBig(piece.edge, t));
     }
     let domain = blended

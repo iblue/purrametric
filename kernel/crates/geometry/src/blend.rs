@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2};
 
+use crate::analytic_box::conic_range;
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
@@ -965,24 +966,33 @@ impl Blended {
         Vec2::new(u, unroll(v, 0.0, TAU))
     }
 
-    /// The first u in [u0, u1] at which a contact curve runs backwards along the edge (its motion against the tangent
-    /// of the edge), at the knots of the fit of a blend surface: there the support on the side of the ball is more
-    /// tightly curved than the radius, and the contact curve forms a loop. Never for a folded blend, whose contact
-    /// curves are lines and circles in the direction of the edge.
+    /// The first u in [u0, u1] at which the band between the contact curves folds over itself (a swallowtail): a point
+    /// of its cross section moves backwards against the motion of the cross section, 1 − r · κ · cos θ ≤ 0 for a
+    /// constant radius r, κ the curvature of the path of the centre and θ the angle of the point from its principal
+    /// normal. At a contact point it is a contact curve that runs backwards and forms a loop on its support; between
+    /// them the shoulder of a full round of a tightly curved wall. A blend surface is checked at the knots of its fit
+    /// ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere folds along its whole length where
+    /// the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of the path of the centre, w the place
+    /// on the circle of the torus), and touches it in a pole where that is 0 within the linear resolution, no fold.
     ///
-    /// Addition: the check of the operation for the second self-intersection, from the rates the cross sections know.
+    /// Addition: the check of the operation for the second self-intersection over the whole band, not only at its
+    /// contact curves.
     ///
     /// # Cost
-    /// An exact cross section per knot of the fit.
-    pub fn contact_reverses(&self, u0: f64, u1: f64) -> Option<f64> {
-        let b = self.procedural()?;
-        b.knots(u0, u1).into_iter().find(|&u| match b.section_at(u) {
-            Ok(c) => {
-                let t = b.edge().derivative(u);
-                c.contact_rates.iter().any(|r| r.dot(t) < 0.0)
+    /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
+    pub fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
+        let (major, minor) = match (&self.surface, self.symmetry) {
+            (Surface::Blend(b), _) => return b.band_folds(u0, u1),
+            (_, Some(Symmetry::Translation(_)) | None) => return None,
+            (Surface::Torus(t), Some(Symmetry::Rotation(_))) => (t.major(), t.minor()),
+            (Surface::Sphere(s), Some(Symmetry::Rotation(_))) => (0.0, s.radius()),
+            (other, Some(Symmetry::Rotation(_))) => {
+                unreachable!("a blend folded about an axis is a torus or a sphere, got {other:?}")
             }
-            Err(_) => false,
-        })
+        };
+        let (v_left, v_right) = self.contact_places();
+        let reach = conic_range(major, minor, 0.0, v_left + self.beta, v_right + self.beta);
+        (reach.lo < -LINEAR_RESOLUTION).then_some(u0)
     }
 
     /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
@@ -1594,6 +1604,82 @@ mod tests {
         let h = 15.0 - radius * sqrt(2.0);
         assert!(ball.centre_at(1.0).dist(Vec3::new(0.0, 0.0, h)) < 1e-13);
         check_against_definition(&ball, [&mantle, &tip], &[0.0, 2.0]);
+    }
+
+    /// The tilt of the contact points of [`channel`] from the vertical towards the axis, in rad: enough that the cones
+    /// through them are no planes, small enough that the cones of a path of 2 at the radius 5 keep a positive radius.
+    const CHANNEL_TILT: f64 = 0.35;
+
+    /// The procedural blend of radius `radius` whose ball runs on the circle of radius `path` about z at z = 0 between
+    /// two cones about z that touch it above and below, tilted by [`CHANNEL_TILT`] towards the axis, along a quarter of
+    /// the circle of radius `path` / 2 inside it as its edge: the band runs from the upper cone over the side towards
+    /// the axis to the lower one, a channel about the circle of the centres.
+    fn channel(path: f64, radius: f64) -> Blended {
+        let (s, c) = (sin(CHANNEL_TILT), cos(CHANNEL_TILT));
+        let centre = Vec3::new(path, 0.0, 0.0);
+        // The cone through the contact point centre + r · d, perpendicular to d, about z: its radius grows by cot γ per
+        // unit along its axis, away from the side of the ball.
+        let cone = |up: f64| {
+            let contact = centre + Vec3::new(-s, 0.0, up * c) * radius;
+            let frame = Frame::new(Vec3::new(0.0, 0.0, contact.z), Vec3::Z * up, Vec3::X).expect("frame");
+            let surface = Surface::Cone(Cone::new(frame, contact.x, FRAC_PI_2 - CHANNEL_TILT));
+            let uv = surface.uv_of(contact, Vec2::ZERO).expect("a cone has a closed form");
+            let side = if surface.normal(uv.x, uv.y).dot(centre - contact) > 0.0 {
+                NormalSide::Positive
+            } else {
+                NormalSide::Negative
+            };
+            (surface, side, uv)
+        };
+        let ((upper, upper_side, upper_uv), (lower, lower_side, lower_uv)) = (cone(1.0), cone(-1.0));
+        let edge = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            path / 2.0,
+        ));
+        Surface::blend(
+            &support(&upper, upper_side),
+            &support(&lower, lower_side),
+            &section(radius),
+            &edge,
+            0.0,
+            FRAC_PI_2,
+            false,
+            BlendStart::Section(0.0, [upper_uv, lower_uv]),
+        )
+        .expect("the ball fits between the cones")
+    }
+
+    #[test]
+    fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_radius_towards_it() {
+        // At the side towards the axis, θ = 0, the band moves forward by 1 − r · κ = 1 − r / path: the tipping point
+        // is a path as wide as the radius, while both contact curves run forward on their planes either way.
+        let radius = 5.0;
+        for (path, folds) in [(4.9, true), (5.1, false), (2.0, true), (8.0, false)] {
+            let b = channel(path, radius);
+            assert!(matches!(b.surface, Surface::Blend(_)), "procedural");
+            assert_eq!(b.band_folds(0.0, FRAC_PI_2).is_some(), folds, "path {path}");
+        }
+        // Folded blends: a cylinder never folds, a torus and a sphere whose band reaches the axis only in a pole
+        // neither.
+        let (rim, sphere) = (pencil(5.0, 2.0).0, pencil(5.0, 5.0).0);
+        assert!(matches!(rim.surface, Surface::Torus(_)) && matches!(sphere.surface, Surface::Sphere(_)));
+        assert_eq!(rim.band_folds(0.0, 1.0), None);
+        assert_eq!(sphere.band_folds(0.0, 1.0), None);
+        let top = plane(Vec3::ZERO, Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let cylinder = Surface::blend(
+            &support(&front, NormalSide::Negative),
+            &support(&top, NormalSide::Negative),
+            &section(R),
+            &line,
+            0.0,
+            1.0,
+            true,
+            SEEDS,
+        )
+        .expect("folds");
+        assert_eq!(cylinder.band_folds(0.0, 1.0), None);
     }
 
     #[test]

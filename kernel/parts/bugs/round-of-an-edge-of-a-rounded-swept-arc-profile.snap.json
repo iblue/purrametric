@@ -102,7 +102,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 64,
-        "CurveEvaluations": 108129,
+        "CurveEvaluations": 107812,
         "Fits": 54,
         "NewtonSolves": 14631,
         "NewtonSteps": 15630,

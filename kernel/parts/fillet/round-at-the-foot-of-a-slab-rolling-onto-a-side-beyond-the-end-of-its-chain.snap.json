@@ -145,7 +145,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 54,
-        "CurveEvaluations": 142612,
+        "CurveEvaluations": 142442,
         "CurveSurfaceIntersections": 127,
         "Fits": 77,
         "LeafCopies": 28,
