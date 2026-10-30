@@ -4171,7 +4171,17 @@ impl<'w> Builder<'w> {
     ) -> Result<Segment, BlendError> {
         // The spans along which it lies; those of a single point are the vertices at the ends of the run, where it
         // touches the edges beyond.
-        let runs: Vec<_> = crossing.lanes.iter().filter(|l| l.t1 > l.t0).collect();
+        let runs: Vec<_> = crossing
+            .lanes
+            .iter()
+            .filter(|l| {
+                compare_exact(
+                    l.t1,
+                    l.t0,
+                    "the ends of the span of a lane, equal by construction for a hit in a point",
+                ) == Ordering::Greater
+            })
+            .collect();
         let first = runs.first().map_or(crossing.lanes[0], |l| **l);
         let edge = face.lane_at(first.lane).edge();
         let unsupported = BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, edge.id()));
@@ -4185,9 +4195,17 @@ impl<'w> Builder<'w> {
                 from.0,
                 to.0,
                 edge.curve(),
-                span.lane_t0.min(span.lane_t1),
-                span.lane_t0.max(span.lane_t1),
-                edge.tolerance() + contact.deviation.max(LINEAR_RESOLUTION),
+                smaller_exact(
+                    span.lane_t0,
+                    span.lane_t1,
+                    "the ends of a span on one edge in either order, ordered; a tie changes nothing",
+                ),
+                larger_exact(
+                    span.lane_t0,
+                    span.lane_t1,
+                    "the ends of a span on one edge in either order, ordered; a tie changes nothing",
+                ),
+                edge.tolerance() + contact.tolerance(),
             )
             .ok_or(unsupported)?;
         Ok(Segment {
@@ -4243,11 +4261,24 @@ impl<'w> Builder<'w> {
         // and the radius is what does not fit; an error of its own, while TooBig already says that the ball does not
         // fit between the faces.
         let e = self.world.edge(piece.edge);
-        let beside = (piece.range.0.max(e.t0()), piece.range.1.min(e.t1()));
-        if beside.0 < beside.1
-            && !same_parameter(beside.0, beside.1)
-            && !segments.iter().any(|s| touches_within(s, beside))
-        {
+        let beside = (
+            larger_exact(
+                piece.range.0,
+                e.t0(),
+                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
+            ),
+            smaller_exact(
+                piece.range.1,
+                e.t1(),
+                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
+            ),
+        );
+        // A piece beside the edge not longer than the parameter resolution is a sliver, with no strip of its own.
+        let on_edge = match compare_parameters(beside.0, beside.1) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        };
+        if on_edge && !segments.iter().any(|s| touches_within(s, beside)) {
             return Err(BlendError::TooBig(piece.edge, (beside.0 + beside.1) / 2.0));
         }
         let mut sides: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
@@ -4289,14 +4320,31 @@ impl<'w> Builder<'w> {
                 .iter()
                 .position(|c| matches!(c.kind, SheetCurveKind::OnEdge(x) if x == edge));
             let (s0, s1) = ((s.t0 - beta) / alpha, (s.t1 - beta) / alpha);
+            let along = compare_exact(
+                alpha,
+                0.0,
+                "the slope of an affine map between the parameters of two curves, never zero: its sign is the direction",
+            ) == Ordering::Greater;
             let curve = known.unwrap_or_else(|| {
                 self.curves.push(SheetCurve {
                     curve: e.curve().clone(),
-                    t0: s0.min(s1),
-                    t1: s0.max(s1),
-                    start: Some(if alpha > 0.0 { s.start } else { s.end }),
-                    end: Some(if alpha > 0.0 { s.end } else { s.start }),
-                    tol: e.tolerance().max(LINEAR_RESOLUTION),
+                    t0: smaller_exact(
+                        s0,
+                        s1,
+                        "the ends of a segment on an edge in either order, ordered; a tie changes nothing",
+                    ),
+                    t1: larger_exact(
+                        s0,
+                        s1,
+                        "the ends of a segment on an edge in either order, ordered; a tie changes nothing",
+                    ),
+                    start: Some(if along { s.start } else { s.end }),
+                    end: Some(if along { s.end } else { s.start }),
+                    tol: larger_exact(
+                        e.tolerance(),
+                        LINEAR_RESOLUTION,
+                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                    ),
                     kind: s.kind.clone(),
                 });
                 self.curves.len() - 1
@@ -4306,24 +4354,21 @@ impl<'w> Builder<'w> {
             };
             return Ok(SheetUse {
                 curve,
-                direction: if alpha > 0.0 {
-                    Direction::Along
-                } else {
-                    Direction::Against
-                },
+                direction: if along { Direction::Along } else { Direction::Against },
                 pcurve: PCurve::Line2(line.reparametrized(alpha, beta)),
             });
         }
         if let (SheetCurveKind::Contact(face, _), PCurve::Line2(line)) = (&s.kind, &contact.on_blend)
             && let Some((curve, alpha, beta)) = self.shared_contact(*face, contact, &s)
         {
+            let along = compare_exact(
+                alpha,
+                0.0,
+                "the slope of an affine map between the parameters of two curves, never zero: its sign is the direction",
+            ) == Ordering::Greater;
             return Ok(SheetUse {
                 curve,
-                direction: if alpha > 0.0 {
-                    Direction::Along
-                } else {
-                    Direction::Against
-                },
+                direction: if along { Direction::Along } else { Direction::Against },
                 pcurve: PCurve::Line2(line.reparametrized(alpha, beta)),
             });
         }
@@ -4333,7 +4378,7 @@ impl<'w> Builder<'w> {
             t1: s.t1,
             start: Some(s.start),
             end: Some(s.end),
-            tol: contact.deviation.max(LINEAR_RESOLUTION),
+            tol: contact.tolerance(),
             kind: s.kind,
         });
         Ok(SheetUse {
@@ -4360,14 +4405,7 @@ impl<'w> Builder<'w> {
             match c.kind {
                 SheetCurveKind::Contact(f, _) if f == face && other == ends => contact
                     .curve
-                    .parameter_map(
-                        s.t0,
-                        s.t1,
-                        &c.curve,
-                        c.t0,
-                        c.t1,
-                        c.tol + contact.deviation.max(LINEAR_RESOLUTION),
-                    )
+                    .parameter_map(s.t0, s.t1, &c.curve, c.t0, c.t1, c.tol + contact.tolerance())
                     .map(|(alpha, beta)| (i, alpha, beta)),
                 _ => None,
             }
@@ -4378,13 +4416,24 @@ impl<'w> Builder<'w> {
 /// Whether a crossing is one in a point: every lane it meets it meets in a point (in a vertex, at the ends of two
 /// lanes, whose hits the crossing joined within the tolerance of the vertex, their parameters a little apart).
 fn in_a_point(crossing: &Crossing) -> bool {
-    crossing.lanes.iter().all(|span| span.t1 <= span.t0)
+    crossing.lanes.iter().all(|span| {
+        compare_exact(
+            span.t1,
+            span.t0,
+            "the ends of the span of a lane, equal by construction for a hit in a point",
+        ) != Ordering::Greater
+    })
 }
 
 /// Whether the place of a crossing lies inside the range (a, b) of a piece: not at its ends, which are corners of
 /// their own, and not beyond them.
+///
+/// A place that ends at the start within the parameter resolution, or begins at the end, lies at that end.
 fn crosses_within(crossing: &Crossing, (a, b): (f64, f64)) -> bool {
-    !(same_parameter(crossing.t0, a) || same_parameter(crossing.t1, b) || crossing.t1 <= a || crossing.t0 >= b)
+    !same_parameter(crossing.t0, a)
+        && !same_parameter(crossing.t1, b)
+        && compare_parameters(crossing.t1, a) == Comparison::Greater
+        && compare_parameters(crossing.t0, b) == Comparison::Less
 }
 
 /// The transition by which a contact curve that lies on an edge of its support from the end `end` of the range of its
@@ -4432,8 +4481,7 @@ fn change_place(crossing: &Crossing, from_end: Option<usize>, (a, b): (f64, f64)
         (false, Some(_), [span]) => (crossing.t0, span.lane_t0),
         _ => return None,
     };
-    let inside = a < t && t < b && !same_parameter(t, a) && !same_parameter(t, b);
-    inside.then_some((t, lane_t))
+    inside(a, b, t).then_some((t, lane_t))
 }
 
 /// The pairs of ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both
@@ -4495,10 +4543,22 @@ fn edge_ends(pieces: &[TracedPiece], ends: &[[PieceEnd; 2]], p: usize) -> [Piece
     let edge = pieces[p].edge;
     let parts = || (0..pieces.len()).filter(|&q| pieces[q].edge == edge);
     let first = parts()
-        .min_by(|&x, &y| pieces[x].range.0.total_cmp(&pieces[y].range.0))
+        .min_by(|&x, &y| {
+            compare_exact(
+                pieces[x].range.0,
+                pieces[y].range.0,
+                "the ends of the parts of one edge, split at shared parameters: the extreme one is unique",
+            )
+        })
         .expect("the piece is a part of its edge");
     let last = parts()
-        .max_by(|&x, &y| pieces[x].range.1.total_cmp(&pieces[y].range.1))
+        .max_by(|&x, &y| {
+            compare_exact(
+                pieces[x].range.1,
+                pieces[y].range.1,
+                "the ends of the parts of one edge, split at shared parameters: the extreme one is unique",
+            )
+        })
         .expect("the piece is a part of its edge");
     [ends[first][0], ends[last][1]]
 }
@@ -4537,7 +4597,14 @@ fn mitre_extensions(world: &World, pieces: &mut [TracedPiece], ends: &[[PieceEnd
                 }
             }
             for ts in crossings.values() {
-                let Some(&first) = ts.iter().min_by(|p, q| (*p - end).abs().total_cmp(&(*q - end).abs())) else {
+                let Some(&first) = ts.iter().min_by(|p, q| {
+                    compare_exact(
+                        (*p - end).abs(),
+                        (*q - end).abs(),
+                        "distances in u from the end of the chain, the nearest of which begins the mitre; a tie \
+                         keeps the first",
+                    )
+                }) else {
                     continue;
                 };
                 let Some(limit) = mitre_limit(end, sign, first, ts.iter().copied()) else {
@@ -4545,9 +4612,17 @@ fn mitre_extensions(world: &World, pieces: &mut [TracedPiece], ends: &[[PieceEnd
                 };
                 let range = &mut pieces[i].range;
                 if k == 0 {
-                    range.0 = range.0.max(limit);
+                    range.0 = larger_exact(
+                        range.0,
+                        limit,
+                        "an end of a range and a limit on it, the inner of which bounds it; a tie changes nothing",
+                    );
                 } else {
-                    range.1 = range.1.min(limit);
+                    range.1 = smaller_exact(
+                        range.1,
+                        limit,
+                        "an end of a range and a limit on it, the inner of which bounds it; a tie changes nothing",
+                    );
                 }
             }
         }
@@ -4574,11 +4649,25 @@ fn end_range(range: (f64, f64), crossings: &[Crossing], meets: &[Meeting], k: us
         );
     if k == 0 {
         places
-            .min_by(|p, q| p.0.total_cmp(&q.0))
+            .min_by(|p, q| {
+                compare_exact(
+                    p.0,
+                    q.0,
+                    "parameters on one contact curve, the first place of which bounds the last segment; a tie keeps \
+                     the first",
+                )
+            })
             .map_or((a, b, false), |p| (a, p.0, p.2))
     } else {
         places
-            .max_by(|p, q| p.1.total_cmp(&q.1))
+            .max_by(|p, q| {
+                compare_exact(
+                    p.1,
+                    q.1,
+                    "parameters on one contact curve, the last place of which bounds the last segment; a tie keeps \
+                     the last",
+                )
+            })
             .map_or((a, b, false), |p| (p.1, b, p.2))
     }
 }
@@ -4611,8 +4700,24 @@ fn vertex_at(edge: EdgeRef<'_>, s: f64) -> Option<VertexId> {
 /// a segment inside the support or along an edge of it overlaps that range by more than a point.
 fn touches_within(segments: &[Segment], (lo, hi): (f64, f64)) -> bool {
     segments.iter().any(|s| {
-        let (a, b) = (s.t0.max(lo), s.t1.min(hi));
-        matches!(s.kind, SheetCurveKind::Contact(..) | SheetCurveKind::OnEdge(_)) && a < b && !same_parameter(a, b)
+        let (a, b) = (
+            larger_exact(
+                s.t0,
+                lo,
+                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
+            ),
+            smaller_exact(
+                s.t1,
+                hi,
+                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
+            ),
+        );
+        // An overlap not longer than the parameter resolution is a point.
+        let overlaps = match compare_parameters(a, b) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        };
+        matches!(s.kind, SheetCurveKind::Contact(..) | SheetCurveKind::OnEdge(_)) && overlaps
     })
 }
 
@@ -4692,15 +4797,28 @@ fn on_support(world: &World, (support, uv): (FaceId, Vec2)) -> bool {
 /// A projection onto the edge; beyond the tolerances one onto every other edge of its faces.
 fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, tol: f64) -> Option<f64> {
     let (t, d) = edge.curve().project(p, edge.t0(), edge.t1());
-    if d <= tol + edge.tolerance() {
-        return Some(t);
+    // A distance is not negative: within the sum of the tolerances the point lies on the edge.
+    match classify(d, tol + edge.tolerance()) {
+        Comparison::Less | Comparison::Within => return Some(t),
+        Comparison::Greater => {}
     }
-    if !edge.is_smooth() || d > MAX_LOCAL_TOL {
+    let beyond_bound = compare_exact(
+        d,
+        MAX_LOCAL_TOL,
+        "a gap that a corner takes into its tolerance against the upper bound of a tolerance, which the world checks \
+         exactly: at the bound it is allowed",
+    ) == Ordering::Greater;
+    if !edge.is_smooth() || beyond_bound {
         return None;
     }
     let nearer = edge.lanes().flat_map(|lane| lane.face().lanes()).any(|lane| {
         let other = lane.edge();
-        other.id() != edge.id() && other.curve().project(p, other.t0(), other.t1()).1 < d
+        other.id() != edge.id()
+            && compare_exact(
+                other.curve().project(p, other.t0(), other.t1()).1,
+                d,
+                "distances of a point from edges, the nearer of which it belongs to; on a tie it stays with this one",
+            ) == Ordering::Less
     });
     (!nearer).then_some(t)
 }
@@ -4724,12 +4842,26 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
             let b = blended.contact_at(side, t + sign * first).ok()?;
             Some(a.dist(b))
         })
-        .fold(f64::INFINITY, f64::min);
-    if shortest > 0.0 && shortest < length {
-        first * length / shortest
-    } else {
-        first
-    }
+        .fold(f64::INFINITY, |least, chord| {
+            smaller_exact(
+                least,
+                chord,
+                "chords of the contact curves, the shortest of which scales the reach; a tie changes nothing",
+            )
+        });
+    // The reach is scaled only by a chord shorter than the length; at a tie both branches give the same reach, and
+    // a chord of no length only guards the division.
+    let scaled = compare_exact(
+        shortest,
+        0.0,
+        "a length, not negative, against zero only to guard the division",
+    ) == Ordering::Greater
+        && compare_exact(
+            shortest,
+            length,
+            "a chord against the length it is to cover: at a tie both branches give the same reach",
+        ) == Ordering::Less;
+    if scaled { first * length / shortest } else { first }
 }
 
 #[cfg(test)]
