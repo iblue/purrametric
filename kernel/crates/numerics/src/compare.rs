@@ -1,0 +1,383 @@
+//! Comparisons of floating-point numbers: the only place of the kernel where `f64` meets a comparison operator on
+//! behalf of a decision. Every other layer compares through these functions.
+//!
+//! A comparison of measured quantities (distances, angles, parameters from projections and intersections, signs of
+//! dot products of measured directions) has three answers: less, within the tolerance, greater
+//! ([`compare_with_tolerance`], [`classify`] against zero). `Within` means the measurement does not decide; the caller
+//! handles it explicitly, with the knowledge of the construction (the end of a range is the end; the edge is its own)
+//! or as a clean failure, never as one of the sides. A two-valued comparison (`a < b`, or `a < b − ε`) turns the noise
+//! into a side: an ε only moves the point where the answer flips.
+//!
+//! Some quantities are not measurements: knots of the same curve, values of the same origin whose order the
+//! construction guarantees, the nearer of two candidates where a tie changes nothing. They are compared exactly
+//! ([`compare_exact`] and [`smaller_exact`], [`larger_exact`], [`clamp_exact`] built on it), and the call says why. An
+//! ε there makes the comparison intransitive (a ≈ b, b ≈ c, but a ≉ c), breaks sorting and hides that one question is
+//! asked twice.
+//!
+//! Decision: one function for each kind of comparison, with the tolerance as an argument named at the call and derived
+//! from the tolerance model (linear, angle times lever, parameter resolution, second order). Rejected: an ε on every
+//! operator (a comparison `a < b + ε` per call), which chooses a number at each call, still answers with two values and
+//! leaves the noise to decide inside the ε; and a newtype for measured quantities whose comparison operators are
+//! three-valued, which would have to carry every operation of the arithmetic of `f64` for no gain at the comparison.
+//!
+//! The functions for the kinds of quantities live beside the types they compare: [`crate::Vec3::coincides`] and
+//! [`crate::Vec3::side_within`] for points and directions (and those of [`crate::Vec2`]),
+//! [`crate::compare_parameters`] and [`crate::Range`] for parameters, [`crate::touch_zone`] for touches.
+
+use std::cmp::Ordering;
+
+/// The answer of a comparison of measured quantities: one side, or within the tolerance, where the measurement does not
+/// decide.
+///
+/// # Cost
+/// One byte, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Comparison {
+    /// Less than the other by more than the tolerance.
+    Less,
+    /// Within the tolerance of the other: the measurement does not tell the sides apart.
+    Within,
+    /// Greater than the other by more than the tolerance.
+    Greater,
+}
+
+impl Comparison {
+    /// The answer of the comparison the other way round: `Less` and `Greater` swap, `Within` stays. The comparison is
+    /// antisymmetric: `compare_with_tolerance(b, a, tol)` is `compare_with_tolerance(a, b, tol).reverse()`.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn reverse(self) -> Comparison {
+        match self {
+            Comparison::Less => Comparison::Greater,
+            Comparison::Within => Comparison::Within,
+            Comparison::Greater => Comparison::Less,
+        }
+    }
+}
+
+/// Compares the measured quantities `a` and `b` with the tolerance `tol`: `Within` exactly if |a − b| ≤ tol,
+/// otherwise the side on which `a` lies. Equal infinities are `Within`; an infinity against a finite value or the
+/// opposite infinity lies on its side.
+///
+/// The tolerance is that of the model for the kind of quantity and its order, named and derived at the call, never a
+/// literal: the linear resolution or a local tolerance for distances (the sum of the tolerances of two objects), angle
+/// times lever for directions, [`crate::parameter_resolution_at`] for parameters, [`crate::second_order_reach`] for
+/// touches. The caller handles `Within` explicitly (a `match` without a default arm): with the knowledge of the
+/// construction or as a clean failure.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN; `tol` ≥ 0 and finite.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn compare_with_tolerance(a: f64, b: f64, tol: f64) -> Comparison {
+    if a.is_nan() || b.is_nan() {
+        not_numbers("measured quantities", a, b, "");
+    }
+    if !(tol >= 0.0 && tol.is_finite()) {
+        not_a_tolerance(tol);
+    }
+    // The operators here are the comparison itself: |a − b| against the tolerance, then the side. Equal infinities
+    // have no difference (∞ − ∞ is NaN), and are equal.
+    if a == b || (a - b).abs() <= tol {
+        Comparison::Within
+    } else if a < b {
+        Comparison::Less
+    } else {
+        Comparison::Greater
+    }
+}
+
+/// Classifies the measured quantity `value` against zero with the tolerance `tol`: the sign of `value`, `Within` where
+/// |value| ≤ tol. [`compare_with_tolerance`] against 0, with the same contract.
+///
+/// E.g. the orientation of three points by the signed area of their triangle: an area, so its tolerance is a length
+/// times a length, the linear resolution (or the tolerance of the points) times the size of the triangle,
+/// `classify(signed_area, tol * size)`; the sign of a determinant alike, with the tolerance of its order.
+///
+/// # Preconditions
+/// `value` is not NaN; `tol` ≥ 0 and finite.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn classify(value: f64, tol: f64) -> Comparison {
+    compare_with_tolerance(value, 0.0, tol)
+}
+
+/// Compares `a` and `b` exactly, for quantities that are exactly comparable: knots of the same curve, values of the
+/// same origin whose order the construction guarantees, the nearer of two candidates where a tie changes nothing.
+/// −0 and +0 are `Equal`.
+///
+/// `reason` says at the call why the quantities are exactly comparable, as a non-empty string literal (a lint of the
+/// kernel checks that). It is not evaluated; it appears only in the message of a violated precondition.
+///
+/// Decision: the reason is a parameter, not a comment. A comment may be missing or drift away from its call; a
+/// parameter is part of the call, a lint can require it, and a search for `compare_exact` lists every reason. The
+/// function is inlined, and the literal is only referenced on the path of the panic, so the reason costs nothing at
+/// run time. Measured in the release build for x86-64: a function returning `compare_exact(a, b, reason) ==
+/// Ordering::Less` compiles to the same instructions as one returning `a < b` behind a check for NaN (`ucomisd`,
+/// `jp`, `ucomisd`, `seta`), the reason loaded only in the cold branch that aborts; [`smaller_exact`] compiles to
+/// `minsd`. With the message formatted by an `assert!` in place, the same function kept a stack frame and stored the
+/// operands and the reason on the path of the comparison, hence the abort out of line, in a cold function. Rejected: an `allow` attribute with a reason at every exact comparison, which marks an exception where
+/// the exact comparison is a rule of its own.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN: NaN is a bug, not `Equal`.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn compare_exact(a: f64, b: f64, reason: &'static str) -> Ordering {
+    if a.is_nan() || b.is_nan() {
+        not_numbers("exactly comparable quantities", a, b, reason);
+    }
+    // The operators here are the exact comparison itself.
+    if a < b {
+        Ordering::Less
+    } else if a > b {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// The smaller of `a` and `b`, compared exactly ([`compare_exact`]); `a` where they are equal. Instead of `f64::min`,
+/// with the reason why they are exactly comparable at the call.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn smaller_exact(a: f64, b: f64, reason: &'static str) -> f64 {
+    match compare_exact(a, b, reason) {
+        Ordering::Less | Ordering::Equal => a,
+        Ordering::Greater => b,
+    }
+}
+
+/// The larger of `a` and `b`, compared exactly ([`compare_exact`]); `a` where they are equal. Instead of `f64::max`,
+/// with the reason why they are exactly comparable at the call.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn larger_exact(a: f64, b: f64, reason: &'static str) -> f64 {
+    match compare_exact(a, b, reason) {
+        Ordering::Greater | Ordering::Equal => a,
+        Ordering::Less => b,
+    }
+}
+
+/// `value` restricted to [lo, hi], compared exactly ([`compare_exact`]): lo below it, hi above it, `value` itself
+/// within. Instead of `f64::clamp`, with the reason why they are exactly comparable at the call.
+///
+/// # Preconditions
+/// `value`, `lo` and `hi` are not NaN; lo ≤ hi.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn clamp_exact(value: f64, lo: f64, hi: f64, reason: &'static str) -> f64 {
+    if compare_exact(lo, hi, reason) == Ordering::Greater {
+        backwards(lo, hi, reason);
+    }
+    larger_exact(lo, smaller_exact(value, hi, reason), reason)
+}
+
+/// Aborts on a comparison of quantities that are no numbers, naming them and, for an exact comparison, its reason.
+///
+/// Decision: the violated preconditions of the comparisons abort out of line, in cold functions, instead of with an
+/// `assert!` and its message in place. The comparisons are inlined into every caller, and with the message formatted
+/// in place the optimizer kept the operands and the reason on the stack on the path of the comparison itself (a stack
+/// frame and three stores in the release build); out of line, an inlined [`compare_exact`] is the two comparisons and
+/// the branch of the bare operator, and its reason costs nothing.
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn not_numbers(what: &str, a: f64, b: f64, reason: &str) -> ! {
+    if reason.is_empty() {
+        panic!("{what} are numbers, got {a} and {b}")
+    }
+    panic!("{what} are numbers, got {a} and {b} ({reason})")
+}
+
+/// Aborts on a tolerance that is negative, infinite or NaN; out of line for the reason of [`not_numbers`].
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn not_a_tolerance(tol: f64) -> ! {
+    panic!("a tolerance is finite and not negative, got {tol}")
+}
+
+/// Aborts on a range [lo, hi] with lo > hi to clamp to; out of line for the reason of [`not_numbers`].
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn backwards(lo: f64, hi: f64, reason: &str) -> ! {
+    panic!("a value is clamped to a range [lo, hi] with lo ≤ hi, got [{lo}, {hi}] ({reason})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REASON: &str = "values of a test";
+
+    #[test]
+    fn a_comparison_has_three_answers_and_the_bounds_are_within() {
+        let tol = 0.25;
+        assert_eq!(compare_with_tolerance(1.0, 2.0, tol), Comparison::Less);
+        assert_eq!(compare_with_tolerance(2.0, 2.1, tol), Comparison::Within);
+        assert_eq!(compare_with_tolerance(3.0, 2.0, tol), Comparison::Greater);
+        // |a − b| = tol exactly (all three numbers are exact in binary) is within, on both sides.
+        assert_eq!(compare_with_tolerance(2.25, 2.0, tol), Comparison::Within);
+        assert_eq!(compare_with_tolerance(1.75, 2.0, tol), Comparison::Within);
+        // One ulp beyond the bound is outside.
+        assert_eq!(compare_with_tolerance(2.25f64.next_up(), 2.0, tol), Comparison::Greater);
+        assert_eq!(compare_with_tolerance(1.75f64.next_down(), 2.0, tol), Comparison::Less);
+    }
+
+    #[test]
+    fn the_comparison_the_other_way_round_is_the_reverse() {
+        let values = [-3.0, -1e-9, -0.0, 0.0, 1e-9, 0.5, 2.0, f64::INFINITY, f64::NEG_INFINITY];
+        for tol in [0.0, 1e-9, 1.0] {
+            for a in values {
+                for b in values {
+                    assert_eq!(
+                        compare_with_tolerance(b, a, tol),
+                        compare_with_tolerance(a, b, tol).reverse(),
+                        "{a} against {b} with {tol}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_comparison_without_tolerance_is_the_exact_one() {
+        let values = [
+            -3.0,
+            -1e-300,
+            -0.0,
+            0.0,
+            1e-300,
+            0.5,
+            2.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for a in values {
+            for b in values {
+                let exact = match compare_exact(a, b, REASON) {
+                    Ordering::Less => Comparison::Less,
+                    Ordering::Equal => Comparison::Within,
+                    Ordering::Greater => Comparison::Greater,
+                };
+                assert_eq!(compare_with_tolerance(a, b, 0.0), exact, "{a} against {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn infinities_are_equal_to_themselves_and_lie_on_their_side() {
+        let inf = f64::INFINITY;
+        assert_eq!(compare_with_tolerance(inf, inf, 1.0), Comparison::Within);
+        assert_eq!(compare_with_tolerance(-inf, -inf, 1.0), Comparison::Within);
+        assert_eq!(compare_with_tolerance(-inf, inf, 1.0), Comparison::Less);
+        assert_eq!(compare_with_tolerance(inf, 1e300, 1.0), Comparison::Greater);
+    }
+
+    #[test]
+    fn classify_is_the_comparison_against_zero() {
+        let tol = 1e-5;
+        assert_eq!(classify(-1.0, tol), Comparison::Less);
+        assert_eq!(classify(1e-6, tol), Comparison::Within);
+        assert_eq!(classify(-1e-5, tol), Comparison::Within);
+        assert_eq!(classify(2e-5, tol), Comparison::Greater);
+        for value in [-2.0, -1e-5, -1e-6, -0.0, 0.0, 1e-6, 1e-5, 1.1e-5, 3.0] {
+            for tol in [0.0, 1e-5, 1.0] {
+                assert_eq!(
+                    classify(value, tol),
+                    compare_with_tolerance(value, 0.0, tol),
+                    "{value} with {tol}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "measured quantities are numbers")]
+    fn comparing_nan_is_a_bug() {
+        let _ = compare_with_tolerance(f64::NAN, 1.0, 1e-5);
+    }
+
+    #[test]
+    #[should_panic(expected = "a tolerance is finite and not negative")]
+    fn a_negative_tolerance_is_a_bug() {
+        let _ = classify(1.0, -1e-5);
+    }
+
+    #[test]
+    #[should_panic(expected = "a tolerance is finite and not negative")]
+    fn an_infinite_tolerance_is_a_bug() {
+        let _ = classify(1.0, f64::INFINITY);
+    }
+
+    #[test]
+    fn the_exact_comparison_is_the_order_of_the_numbers() {
+        assert_eq!(compare_exact(1.0, 2.0, REASON), Ordering::Less);
+        assert_eq!(compare_exact(2.0, 2.0, REASON), Ordering::Equal);
+        assert_eq!(compare_exact(2.0f64.next_up(), 2.0, REASON), Ordering::Greater);
+        assert_eq!(compare_exact(-0.0, 0.0, REASON), Ordering::Equal, "the zeros are equal");
+        let values = [-3.0, -1e-300, 0.0, 1e-300, 0.5, f64::INFINITY, f64::NEG_INFINITY];
+        for a in values {
+            for b in values {
+                assert_eq!(Some(compare_exact(a, b, REASON)), a.partial_cmp(&b), "{a} against {b}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly comparable quantities are numbers, got NaN and 1 (values of a test)")]
+    fn comparing_nan_exactly_is_a_bug_and_names_the_reason() {
+        let _ = compare_exact(f64::NAN, 1.0, REASON);
+    }
+
+    #[test]
+    fn smaller_larger_and_clamp_are_those_of_f64() {
+        let values = [-3.0, -1e-300, 0.0, 1e-300, 0.5, 2.0, f64::INFINITY, f64::NEG_INFINITY];
+        for a in values {
+            for b in values {
+                assert_eq!(smaller_exact(a, b, REASON), a.min(b), "the smaller of {a} and {b}");
+                assert_eq!(larger_exact(a, b, REASON), a.max(b), "the larger of {a} and {b}");
+            }
+        }
+        for value in values {
+            for (lo, hi) in [(-1.0, 1.0), (0.0, 0.0), (0.5, f64::INFINITY), (f64::NEG_INFINITY, 2.0)] {
+                assert_eq!(
+                    clamp_exact(value, lo, hi, REASON),
+                    value.clamp(lo, hi),
+                    "{value} into [{lo}, {hi}]"
+                );
+            }
+        }
+        // Where they are equal, the first; the zeros tell which.
+        assert!(smaller_exact(-0.0, 0.0, REASON).is_sign_negative());
+        assert!(larger_exact(0.0, -0.0, REASON).is_sign_positive());
+    }
+
+    #[test]
+    #[should_panic(expected = "with lo ≤ hi, got [1, 0]")]
+    fn clamping_to_an_empty_range_is_a_bug() {
+        let _ = clamp_exact(0.5, 1.0, 0.0, REASON);
+    }
+}

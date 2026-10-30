@@ -8,6 +8,7 @@
 //! Every threshold in the kernel is derived from these constants or from a local tolerance, never written as an
 //! absolute number, so that it is clear what it depends on.
 
+use crate::compare::{Comparison, classify, compare_with_tolerance};
 use crate::math::sqrt;
 
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
@@ -89,13 +90,35 @@ pub fn parameter_resolution_at(magnitude: f64) -> f64 {
     PARAMETER_RESOLUTION * (1.0 + magnitude.abs())
 }
 
+/// Compares the parameters `a` and `b` with the parameter resolution at the larger of them:
+/// [`compare_with_tolerance`]\(a, b, [`parameter_resolution_at`]\(max(|a|, |b|))). `Within` exactly where
+/// [`same_parameter`] holds; otherwise the side on which `a` lies. An infinite parameter (the open end of an unbounded
+/// range) is equal only to itself: its resolution would be infinite.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn compare_parameters(a: f64, b: f64) -> Comparison {
+    let magnitude = a.abs().max(b.abs());
+    if magnitude.is_infinite() {
+        return compare_with_tolerance(a, b, 0.0);
+    }
+    compare_with_tolerance(a, b, parameter_resolution_at(magnitude))
+}
+
 /// True if the parameters `a` and `b` are equal within the parameter resolution at the larger of them: |a − b| ≤
-/// [`parameter_resolution_at`]\(max(|a|, |b|)).
+/// [`parameter_resolution_at`]\(max(|a|, |b|)), i.e. [`compare_parameters`] is `Within`.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
 ///
 /// # Cost
 /// O(1).
 pub fn same_parameter(a: f64, b: f64) -> bool {
-    (a - b).abs() <= parameter_resolution_at(a.abs().max(b.abs()))
+    compare_parameters(a, b) == Comparison::Within
 }
 
 /// True if the piece [lo, hi] of a range is a sliver: not longer than the parameter resolution ([`same_parameter`]),
@@ -142,7 +165,7 @@ pub fn total_order_key(x: f64) -> i64 {
 pub fn is_tangent_within(angle: f64, curvature_difference: f64, tol: f64) -> bool {
     assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
     let open = sqrt(curvature_difference.abs() * tol / 2.0);
-    angle.abs() <= open.max(ANGULAR_RESOLUTION)
+    classify(angle, open.max(ANGULAR_RESOLUTION)) == Comparison::Within
 }
 
 /// How far from a point where two curves or surfaces touch they stay within the tolerance `tol` of each other by
@@ -163,6 +186,28 @@ pub fn second_order_reach(curvature_difference: f64, tol: f64) -> f64 {
         return f64::INFINITY;
     }
     sqrt(2.0 * tol / curvature_difference.abs())
+}
+
+/// Where the offset `gap` from a point at which two curves or surfaces touch lies against the zone of the touch, along
+/// a direction in which their curvatures differ by `curvature_difference`: [`classify`]\(gap, d) with the width
+/// d = √(2 · tol / |Δκ|) of the zone ([`second_order_reach`]). `Within` where |gap| ≤ d, there the two stay within
+/// the tolerance `tol` of each other by their second order and the measurement does not part them; otherwise the side
+/// of the point on which `gap` lies (`Greater` for a distance beyond the zone). Everywhere `Within` where the
+/// curvatures do not differ.
+///
+/// # Preconditions
+/// `gap` and `curvature_difference` are not NaN; `tol` ≥ 0 and finite.
+///
+/// # Cost
+/// O(1), one square root.
+pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
+    assert!(tol.is_finite(), "a tolerance is finite, got {tol}");
+    let reach = second_order_reach(curvature_difference, tol);
+    if reach.is_infinite() {
+        assert!(!gap.is_nan(), "an offset from a touch is a number");
+        return Comparison::Within;
+    }
+    classify(gap, reach)
 }
 
 #[cfg(test)]
@@ -259,6 +304,65 @@ mod tests {
         assert!(is_sliver(k, k + 1.8e-11) && is_sliver(k - 0.5 * step, k));
         assert!(!is_sliver(k, k + 2.0 * step));
         assert_eq!(is_sliver(k, k + step), same_parameter(k, k + step));
+    }
+
+    #[test]
+    fn parameters_compare_with_the_resolution_at_the_larger_one() {
+        let (a, step) = (-50.0, parameter_resolution_at(50.0));
+        assert_eq!(compare_parameters(a, a + 0.5 * step), Comparison::Within);
+        assert_eq!(compare_parameters(a, a + 2.0 * step), Comparison::Less);
+        assert_eq!(compare_parameters(a + 2.0 * step, a), Comparison::Greater);
+        // At the bound: the resolution at the larger parameter itself is within, the next number beyond it not.
+        let bound = parameter_resolution_at(PARAMETER_RESOLUTION);
+        assert_eq!(compare_parameters(0.0, bound), Comparison::Within);
+        assert_eq!(compare_parameters(0.0, 2.0 * bound), Comparison::Less);
+        // The special case (same_parameter) against the general one.
+        for (x, y) in [
+            (1.0, 1.0 + 1e-13),
+            (1.0, 1.0 + 1e-11),
+            (0.0, 1e-12),
+            (0.0, 1e-11),
+            (-7.0, 7.0),
+            (3.0, 3.0),
+        ] {
+            assert_eq!(
+                same_parameter(x, y),
+                compare_parameters(x, y) == Comparison::Within,
+                "{x} and {y}"
+            );
+            assert_eq!(
+                compare_parameters(y, x),
+                compare_parameters(x, y).reverse(),
+                "{x} and {y}"
+            );
+        }
+        // The open ends of an unbounded range are equal only to themselves.
+        let inf = f64::INFINITY;
+        assert_eq!(compare_parameters(inf, inf), Comparison::Within);
+        assert_eq!(compare_parameters(-inf, inf), Comparison::Less);
+        assert_eq!(compare_parameters(1e300, inf), Comparison::Less);
+    }
+
+    #[test]
+    fn a_gap_within_the_reach_of_the_second_order_is_in_the_zone_of_the_touch() {
+        let (dk, tol) = (1.0 / 60.0, 1e-5);
+        let reach = second_order_reach(dk, tol);
+        assert_eq!(touch_zone(0.5 * reach, dk, tol), Comparison::Within);
+        assert_eq!(touch_zone(reach, dk, tol), Comparison::Within, "the bound is within");
+        assert_eq!(touch_zone(reach.next_up(), dk, tol), Comparison::Greater);
+        assert_eq!(
+            touch_zone(-2.0 * reach, -dk, tol),
+            Comparison::Less,
+            "the sign of the curvature does not matter"
+        );
+        for gap in [-1.0, -reach, 0.0, 0.01, reach, 0.1] {
+            assert_eq!(touch_zone(gap, dk, tol), classify(gap, reach), "{gap}");
+        }
+        assert_eq!(
+            touch_zone(1e6, 0.0, tol),
+            Comparison::Within,
+            "equal curvatures never part"
+        );
     }
 
     #[test]

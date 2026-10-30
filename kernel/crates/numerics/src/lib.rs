@@ -1,7 +1,8 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
 //! polynomials in Bernstein form, the isolation of zeros by a Lipschitz constant, boxes, disjoint sets, the bridges of
-//! a graph, the hasher, the hash of bits, the division of ranges into equal parts and the global accuracy. Numerics
-//! knows nothing of curves, surfaces, topology or sketches; what it computes it receives through callbacks.
+//! a graph, the hasher, the hash of bits, the division of ranges into equal parts, the global accuracy and the
+//! comparisons of floating-point numbers. Numerics knows nothing of curves, surfaces, topology or sketches; what it
+//! computes it receives through callbacks.
 //!
 //! # Determinism
 //!
@@ -39,6 +40,7 @@ mod bernstein;
 mod bit_hash;
 mod box_tree;
 mod boxes;
+mod compare;
 mod graphs;
 mod hasher;
 mod linalg;
@@ -47,6 +49,7 @@ mod math;
 mod matrix3;
 mod parts;
 mod quadrature;
+mod range;
 mod roots;
 mod sets;
 mod solve;
@@ -56,8 +59,8 @@ mod vector;
 
 pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
-    PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, is_sliver, is_tangent_within,
-    parameter_resolution_at, same_parameter, second_order_reach, total_order_key,
+    PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, compare_parameters, is_sliver,
+    is_tangent_within, parameter_resolution_at, same_parameter, second_order_reach, total_order_key, touch_zone,
 };
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
@@ -66,6 +69,9 @@ pub use bernstein::{
 pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
+pub use compare::{
+    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+};
 pub use graphs::bridges;
 pub use hasher::StableHasher;
 pub use linalg::{
@@ -78,6 +84,7 @@ pub use math::{
 pub use matrix3::Mat3;
 pub use parts::{part_at, part_bound, part_bounds};
 pub use quadrature::{Integrand, QUADRATURE_MAX_INTERVALS, Quadrature};
+pub use range::{Placement, Range};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use sets::DisjointSets;
 pub use solve::{

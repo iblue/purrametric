@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};
 
 use crate::accuracy::ANGULAR_RESOLUTION;
+use crate::compare::{Comparison, classify};
 use crate::math::{atan2, sqrt};
 
 /// A vector in the plane, e.g. a point (u, v) in the parameter space of a surface.
@@ -220,6 +221,82 @@ impl Vec2 {
     pub fn angle(self, other: Vec2) -> f64 {
         atan2(self.cross(other), self.dot(other))
     }
+
+    /// True if the points `self` and `other` are the same point within the tolerance `tol`: |self − other| ≤ tol, as
+    /// [`Vec3::coincides`]. For two objects with tolerances of their own, `tol` is the **sum** of their tolerances.
+    ///
+    /// # Preconditions
+    /// Both points are finite; `tol` ≥ 0 and finite.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    #[inline]
+    pub fn coincides(self, other: Vec2, tol: f64) -> bool {
+        classify((self - other).length(), tol) == Comparison::Within
+    }
+
+    /// True if the directions `self` and `other` are parallel (or opposite) within the tolerance `tol` over the extent
+    /// `size`: |self × other| · size ≤ tol, the sine of the angle between them times the extent, as
+    /// [`Vec3::is_parallel_within`] with the cross product of the plane.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec2::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn is_parallel_within(self, other: Vec2, size: f64, tol: f64) -> bool {
+        assert!(
+            self.is_unit() && other.is_unit(),
+            "directions are compared as unit vectors, got {self:?} and {other:?}"
+        );
+        classify(self.cross(other) * size, tol) == Comparison::Within
+    }
+
+    /// True if the directions `self` and `other` are perpendicular within the tolerance `tol` over the extent `size`:
+    /// |self · other| · size ≤ tol, as [`Vec3::is_perpendicular_within`]. Exactly where [`Vec2::side_within`] is
+    /// `Within`.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec2::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn is_perpendicular_within(self, other: Vec2, size: f64, tol: f64) -> bool {
+        self.side_within(other, size, tol) == Comparison::Within
+    }
+
+    /// The side of the direction `self` against the line perpendicular to the direction `other`, within the tolerance
+    /// `tol` over the extent `size`: the sign of self · other, `Within` where |self · other| · size ≤ tol, as
+    /// [`Vec3::side_within`].
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec2::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn side_within(self, other: Vec2, size: f64, tol: f64) -> Comparison {
+        assert!(
+            self.is_unit() && other.is_unit(),
+            "directions are compared as unit vectors, got {self:?} and {other:?}"
+        );
+        classify(self.dot(other) * size, tol)
+    }
+
+    /// True if the directions `self` and `other` point the same way within the tolerance `tol` over the extent `size`:
+    /// parallel ([`Vec2::is_parallel_within`]) and self · other > 0, as [`Vec3::is_same_direction_within`].
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec2::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_same_direction_within(self, other: Vec2, size: f64, tol: f64) -> bool {
+        // The sign of the dot product of parallel directions: ±1 within the angle the parallel test leaves open.
+        self.is_parallel_within(other, size, tol) && self.dot(other) > 0.0
+    }
 }
 
 impl Add for Vec2 {
@@ -327,6 +404,20 @@ impl Vec3 {
         (self - other).length()
     }
 
+    /// True if the points `self` and `other` are the same point within the tolerance `tol`: |self − other| ≤ tol
+    /// ([`classify`] of the distance is `Within`). For two objects with tolerances of their own (two vertices, a
+    /// vertex and an edge), `tol` is the **sum** of their tolerances: each may lie that far from where it is.
+    ///
+    /// # Preconditions
+    /// Both points are finite; `tol` ≥ 0 and finite.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    #[inline]
+    pub fn coincides(self, other: Vec3, tol: f64) -> bool {
+        classify(self.dist(other), tol) == Comparison::Within
+    }
+
     /// The parameter s ∈ [0, 1] of the point a + s·(b − a) of the segment from `a` to `b` nearest to `self`: the foot
     /// on its line, clamped to the segment where it lies beyond an end; 0 if the segment has no length.
     ///
@@ -398,12 +489,13 @@ impl Vec3 {
             self.is_unit() && other.is_unit(),
             "directions are compared as unit vectors, got {self:?} and {other:?}"
         );
-        self.cross(other).length() * size <= tol
+        classify(self.cross(other).length() * size, tol) == Comparison::Within
     }
 
     /// True if the directions `self` and `other` are perpendicular within the tolerance `tol` over the extent `size`:
     /// |self · other| · size ≤ tol, the sine of the angle by which they miss the right angle times the extent, by the
-    /// same rule as [`Vec3::is_parallel_within`], e.g. a line that lies in a plane with this normal.
+    /// same rule as [`Vec3::is_parallel_within`], e.g. a line that lies in a plane with this normal. Exactly where
+    /// [`Vec3::side_within`] is `Within`.
     ///
     /// # Preconditions
     /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
@@ -412,11 +504,50 @@ impl Vec3 {
     /// O(1).
     #[inline]
     pub fn is_perpendicular_within(self, other: Vec3, size: f64, tol: f64) -> bool {
+        self.side_within(other, size, tol) == Comparison::Within
+    }
+
+    /// The side of the direction `self` against the plane perpendicular to the direction `other`, within the tolerance
+    /// `tol` over the extent `size`: the sign of self · other, `Within` where |self · other| · size ≤ tol (they are
+    /// perpendicular by [`Vec3::is_perpendicular_within`], and the measurement does not tell the sides apart).
+    /// `Greater` where `self` points to the side of `other`, e.g. a tangent leaving a face to the side of its normal.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn side_within(self, other: Vec3, size: f64, tol: f64) -> Comparison {
         assert!(
             self.is_unit() && other.is_unit(),
             "directions are compared as unit vectors, got {self:?} and {other:?}"
         );
-        self.dot(other).abs() * size <= tol
+        classify(self.dot(other) * size, tol)
+    }
+
+    /// True if the directions `self` and `other` point the same way within the tolerance `tol` over the extent `size`:
+    /// parallel ([`Vec3::is_parallel_within`]) and self · other > 0, e.g. a tangent that continues along another one.
+    /// For the opposite direction ask with `-other`.
+    ///
+    /// Over an extent greater than √2 · `tol`, parallel directions have |self · other| ≥ √(1 − (tol / size)²) > 1/√2,
+    /// so the sign is far from the rounding and the answer is decided. Over an extent of at most √2 · `tol`, every two
+    /// directions are parallel by the rule of the tolerance model, and the answer is the sign of self · other alone:
+    /// the lever is shorter than the tolerance, and no direction differs from another over it. A caller that compares
+    /// directions there has no extent to decide by; that is its precondition to keep, not a third answer.
+    ///
+    /// Decision: two-valued like [`Vec3::is_parallel_within`]. Rejected: a three-valued answer whose `Within` occurs
+    /// only where the extent is shorter than √2 · `tol`, which would name a violated premise of the caller as an
+    /// outcome to handle at every call.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    pub fn is_same_direction_within(self, other: Vec3, size: f64, tol: f64) -> bool {
+        // The sign of the dot product of parallel directions: ±1 within the angle the parallel test leaves open.
+        self.is_parallel_within(other, size, tol) && self.dot(other) > 0.0
     }
 
     /// A unit vector perpendicular to the direction `self`, e.g. the first axis of a basis of the plane with normal
@@ -569,6 +700,7 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::{FRAC_PI_2, PI};
 
     #[test]
     fn two_lines_meet_in_one_point_unless_parallel() {
@@ -950,5 +1082,125 @@ mod tests {
     #[should_panic(expected = "axes 0, 1 and 2")]
     fn component_out_of_range_is_a_bug() {
         Vec3::ZERO.component(3);
+    }
+
+    #[test]
+    fn points_coincide_within_the_tolerance_and_its_bound_is_within() {
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        // 0.25 is exact in binary, and so is the distance along an axis.
+        assert!(p.coincides(p + Vec3::X * 0.25, 0.25), "the bound is within");
+        assert!(p.coincides(p + Vec3::Y * 0.125, 0.25));
+        assert!(!p.coincides(p + Vec3::Z * 0.5, 0.25));
+        assert!(p.coincides(p, 0.0));
+        let q = Vec2::new(-1.0, 4.0);
+        assert!(q.coincides(q + Vec2::X * 0.25, 0.25) && !q.coincides(q + Vec2::Y * 0.5, 0.25));
+        // The special case (coincidence) against the general one (the distance classified against zero).
+        for offset in [
+            Vec3::ZERO,
+            Vec3::new(3e-6, 4e-6, 0.0),
+            Vec3::new(6e-6, 8e-6, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ] {
+            let tol = 1e-5;
+            let (p1, q1) = (p + offset, q + offset.xy());
+            assert_eq!(
+                p.coincides(p1, tol),
+                classify((p1 - p).length(), tol) == Comparison::Within
+            );
+            assert_eq!(
+                q.coincides(q1, tol),
+                classify((q1 - q).length(), tol) == Comparison::Within
+            );
+        }
+    }
+
+    /// Unit directions in the plane z = 0 at the angles of the test, from x.
+    fn turned(angle: f64) -> (Vec3, Vec2) {
+        let (sine, cosine) = crate::math::sin_cos(angle);
+        (Vec3::new(cosine, sine, 0.0), Vec2::new(cosine, sine))
+    }
+
+    #[test]
+    fn the_side_of_a_direction_is_the_sign_of_the_dot_product_with_within() {
+        let (size, tol) = (50.0, 1e-3);
+        for angle in [
+            0.0,
+            1.0,
+            FRAC_PI_2 - 3e-5,
+            FRAC_PI_2 - 1e-5,
+            FRAC_PI_2,
+            FRAC_PI_2 + 3e-5,
+            3.0,
+            -FRAC_PI_2,
+            -3.0,
+        ] {
+            let (d3, d2) = turned(angle);
+            let dot = d3.dot(Vec3::X);
+            let expected = classify(dot * size, tol);
+            assert_eq!(Vec3::X.side_within(d3, size, tol), expected, "{angle}");
+            assert_eq!(Vec2::X.side_within(d2, size, tol), expected, "{angle}");
+            // Perpendicular exactly where the side is within.
+            assert_eq!(
+                Vec3::X.is_perpendicular_within(d3, size, tol),
+                expected == Comparison::Within
+            );
+            assert_eq!(
+                Vec2::X.is_perpendicular_within(d2, size, tol),
+                expected == Comparison::Within
+            );
+        }
+        assert_eq!(Vec3::X.side_within(Vec3::Y, 1.0, 0.0), Comparison::Within);
+        assert_eq!(Vec3::X.side_within(-Vec3::X, 1.0, 0.5), Comparison::Less);
+        assert_eq!(Vec2::X.side_within(Vec2::X, 1.0, 0.5), Comparison::Greater);
+        // Over no extent every side is within.
+        assert_eq!(Vec2::X.side_within(-Vec2::X, 0.0, 0.0), Comparison::Within);
+    }
+
+    #[test]
+    fn directions_in_the_plane_are_parallel_by_the_same_rule_as_in_space() {
+        let (size, tol) = (50.0, 1e-3);
+        for angle in [0.0, 1e-6, 1.9e-5, 2.1e-5, 1e-3, PI - 1e-5, -1.9e-5] {
+            let (d3, d2) = turned(angle);
+            assert_eq!(
+                Vec2::X.is_parallel_within(d2, size, tol),
+                Vec3::X.is_parallel_within(d3, size, tol),
+                "{angle}"
+            );
+        }
+        assert!(
+            Vec2::X.is_parallel_within(-Vec2::X, 1.0, 0.0),
+            "opposite directions are parallel"
+        );
+        assert!(!Vec2::X.is_parallel_within(Vec2::Y, 1.0, 0.5) && Vec2::X.is_perpendicular_within(Vec2::Y, 1.0, 0.0));
+    }
+
+    #[test]
+    fn the_same_direction_is_parallel_and_on_the_side_of_the_other() {
+        let (size, tol) = (50.0, 1e-3);
+        for angle in [0.0, 1.9e-5, 2.1e-5, 1.0, FRAC_PI_2, 3.0, PI - 1e-5, -1.9e-5] {
+            let (d3, d2) = turned(angle);
+            // The special case against the general one: parallel, and on the side of the other.
+            let expected =
+                Vec3::X.is_parallel_within(d3, size, tol) && Vec3::X.side_within(d3, size, tol) == Comparison::Greater;
+            assert_eq!(Vec3::X.is_same_direction_within(d3, size, tol), expected, "{angle}");
+            assert_eq!(Vec2::X.is_same_direction_within(d2, size, tol), expected, "{angle}");
+        }
+        assert!(Vec3::X.is_same_direction_within(Vec3::X, size, tol));
+        assert!(!Vec3::X.is_same_direction_within(-Vec3::X, size, tol), "opposite");
+        assert!(!Vec3::X.is_same_direction_within(Vec3::Y, size, tol), "across");
+        assert!(!Vec2::X.is_same_direction_within(-Vec2::X, size, tol), "opposite");
+        // Over an extent of at most √2 · tol every two directions are parallel, and only the sign of the dot product
+        // is left: a direction 60° off is the same, a perpendicular one is not, an opposite one is not.
+        let (d3, d2) = turned(PI / 3.0);
+        assert!(Vec3::X.is_parallel_within(Vec3::Y, tol, tol));
+        assert!(Vec3::X.is_same_direction_within(d3, tol, tol) && Vec2::X.is_same_direction_within(d2, tol, tol));
+        assert!(!Vec3::X.is_same_direction_within(Vec3::Y, tol, tol));
+        assert!(!Vec2::X.is_same_direction_within(-Vec2::X, 0.0, tol));
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vectors")]
+    fn the_side_of_a_direction_that_is_no_unit_is_a_bug() {
+        let _ = Vec2::X.side_within(Vec2::new(0.0, 2.0), 1.0, 1e-5);
     }
 }
