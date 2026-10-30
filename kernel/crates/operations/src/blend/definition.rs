@@ -9,7 +9,10 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, cos, part_bounds};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos,
+    larger_exact, part_bounds,
+};
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
 use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
@@ -202,21 +205,36 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
         return Err(BlendError::SmoothEdge(edge));
     }
     let tol = e.tolerance();
-    let largest = e
-        .vertices()
-        .map(|v| v.tolerance())
-        .fold(tol.max(LINEAR_RESOLUTION), f64::max);
-    if smallest < MIN_FEATURE_FACTOR * largest {
-        return Err(BlendError::TooSmall(edge));
+    let largest = e.vertices().map(|v| v.tolerance()).fold(
+        larger_exact(
+            tol,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        ),
+        |largest, v| {
+            larger_exact(
+                largest,
+                v,
+                "stored tolerances, of which the largest bounds all; a tie changes nothing",
+            )
+        },
+    );
+    // A measured length: within the tolerance (of the edge and its vertices) of the minimum size it does not surely
+    // reach it, and fails as below it.
+    match compare_with_tolerance(smallest, MIN_FEATURE_FACTOR * largest, largest) {
+        Comparison::Less | Comparison::Within => return Err(BlendError::TooSmall(edge)),
+        Comparison::Greater => {}
     }
     let (t0, t1) = (e.t0(), e.t1());
     let mut convex = 0usize;
     let mut concave = 0usize;
     let mut zero = 0usize;
     for t in part_bounds(t0, t1, CONVEXITY_SAMPLES - 1) {
+        // Within the tolerance of the edge the opening is zero: the contact points lie closer than it.
+        let opens = |angle: f64| classify(angle * radius, tol) == Comparison::Greater;
         match e.convexity(t) {
-            Convexity::Convex(angle) if angle * radius > tol => convex += 1,
-            Convexity::Concave(angle) if angle * radius > tol => concave += 1,
+            Convexity::Convex(angle) if opens(angle) => convex += 1,
+            Convexity::Concave(angle) if opens(angle) => concave += 1,
             _ => zero += 1,
         }
     }
@@ -252,9 +270,15 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
         _ => return false,
     };
     let lever = radius / cos(phi / 2.0);
-    let allowed = (world.vertex(v).tolerance() / lever).max(ANGULAR_RESOLUTION);
-    if de.angle(-df) > allowed {
-        return false;
+    let allowed = larger_exact(
+        world.vertex(v).tolerance() / lever,
+        ANGULAR_RESOLUTION,
+        "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
+    );
+    match classify(de.angle(-df), allowed) {
+        // Within the angle the tolerance allows, the tangents continue each other. An angle is not negative.
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return false,
     }
     let (fe, ff) = (faces(ea), faces(fa));
     let smooth_neighbours = |face: FaceId| {

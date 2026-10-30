@@ -7,10 +7,12 @@
 //! the concept of the documentation. Rejected: the types in `trace`, which would make the sewing depend on the
 //! internals of the tracing.
 
+use std::cmp::Ordering;
+
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, CurveEval, NormalSide, PCurve, PCurveEval, Surface};
-use pm_numerics::{Box2, Vec2, Vec3, same_parameter};
+use pm_numerics::{Box2, Comparison, Vec2, Vec3, compare_exact, compare_parameters, larger_exact, smaller_exact};
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
@@ -230,16 +232,28 @@ pub(super) fn centre_side(facing: Facing, convex: bool) -> NormalSide {
 
 /// True if t lies inside (t0, t1), beyond the parameter resolution from both ends.
 pub(super) fn inside(t0: f64, t1: f64, t: f64) -> bool {
-    t0 < t && t < t1 && !same_parameter(t, t0) && !same_parameter(t, t1)
+    compare_parameters(t, t0) == Comparison::Greater && compare_parameters(t, t1) == Comparison::Less
 }
 
 /// The change of the parameter of `curve` at t that covers the length `length`, from the speed there; for a closed
 /// curve at most half a period, so that a range about t does not wind.
 pub(super) fn param_reach(curve: &Curve, t: f64, length: f64) -> f64 {
     let speed = curve.derivative(t).length();
-    let d = if speed > 0.0 { length / speed } else { length };
+    // A speed of exactly zero gives no change from the speed; any other gives the change that covers the length.
+    let d = match compare_exact(
+        speed,
+        0.0,
+        "a length, not negative: only zero leaves the change undefined",
+    ) {
+        Ordering::Greater => length / speed,
+        Ordering::Less | Ordering::Equal => length,
+    };
     match curve.period() {
-        Some(p) => d.min(p / 2.0),
+        Some(p) => smaller_exact(
+            d,
+            p / 2.0,
+            "a change of the parameter and the half period that bounds it; a tie changes nothing",
+        ),
         None => d,
     }
 }
@@ -258,10 +272,22 @@ pub(super) fn param_reach(curve: &Curve, t: f64, length: f64) -> f64 {
 pub(super) fn mitre_limit(end: f64, sign: f64, first: f64, others: impl IntoIterator<Item = f64>) -> Option<f64> {
     let next = others
         .into_iter()
-        .filter(|&t| sign * (t - first) > 0.0 && !same_parameter(t, first))
-        .min_by(|p, q| (sign * p).total_cmp(&(sign * q)))?;
+        // Beyond `first` by more than the parameter resolution, in the direction of `sign` (±1, which keeps the
+        // resolution).
+        .filter(|&t| compare_parameters(sign * t, sign * first) == Comparison::Greater)
+        .min_by(|p, q| {
+            compare_exact(
+                sign * p,
+                sign * q,
+                "parameters on one contact curve, the nearest beyond the first of which wins; a tie is one meeting",
+            )
+        })?;
     let halfway = (first + next) / 2.0;
-    Some(if sign * (halfway - end) < 0.0 { end } else { halfway })
+    Some(match compare_parameters(sign * halfway, sign * end) {
+        Comparison::Greater => halfway,
+        // Short of the end, or at it within the parameter resolution: the end of the chain.
+        Comparison::Less | Comparison::Within => end,
+    })
 }
 
 /// The margin of the band of a blend in the region of its cut with another sheet, on each side as a fraction of the
@@ -292,7 +318,18 @@ pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (
     ]
     .map(|s| blended.place_of(s, middle).y);
     let (v0, v1) = across.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
-        (lo.min(v), hi.max(v))
+        (
+            smaller_exact(
+                lo,
+                v,
+                "places across of the corners of a box, the lowest of which bounds the band",
+            ),
+            larger_exact(
+                hi,
+                v,
+                "places across of the corners of a box, the highest of which bounds the band",
+            ),
+        )
     });
     let margin = BAND_MARGIN * (v1 - v0);
     let (v0, v1) = (v0 - margin, v1 + margin);
