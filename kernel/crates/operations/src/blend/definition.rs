@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, cos};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, cos, part_bounds};
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
 use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
@@ -202,8 +202,7 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
     let mut convex = 0usize;
     let mut concave = 0usize;
     let mut zero = 0usize;
-    for i in 0..CONVEXITY_SAMPLES {
-        let t = t0 + (t1 - t0) * i as f64 / (CONVEXITY_SAMPLES - 1) as f64;
+    for t in part_bounds(t0, t1, CONVEXITY_SAMPLES - 1) {
         match e.convexity(t) {
             Convexity::Convex(angle) if angle * radius > tol => convex += 1,
             Convexity::Concave(angle) if angle * radius > tol => concave += 1,
