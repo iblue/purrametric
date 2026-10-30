@@ -631,6 +631,12 @@ impl<'w> EdgeRef<'w> {
         self.data().lanes().map(move |l| LaneRef::new(world, l))
     }
 
+    /// The lane of the edge in the loops of `face`, the first of the two of a seam; none if the edge does not bound
+    /// the face.
+    pub fn lane_in(self, face: FaceId) -> Option<LaneRef<'w>> {
+        self.lanes().find(|l| l.face().id() == face)
+    }
+
     /// The vertex at t0, empty for a ring edge.
     pub fn start(self) -> Option<VertexRef<'w>> {
         self.data().start.map(|v| VertexRef::new(self.world, v))

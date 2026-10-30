@@ -2518,10 +2518,18 @@ impl<'w> Builder<'w> {
         }
         // A contact curve outside its support beside the edge itself without a crossing where it left (it never lay
         // on the support there): the strip overflows the edge of the support between the blended edge and it.
+        //
+        // Decision: asked only of a support that holds the blended edge. On a support after a change the edge does
+        // not lie, and the strip enters it across the smooth edge of the change, where the contact curve begins on
+        // the support: off it, the curve lies only beyond a crossing whose edge the overflow above decided, and between
+        // the edge and the curve no rim of that support lies but the smooth edge it begins at. Rejected: the line on
+        // the new support from the smooth edge of the change, whose point at u would first have to be found as the cut
+        // of the cross section with that edge, and which brings no other edge than the crossing where the curve left.
+        let holds_edge = e.lane_in(support).is_some();
         for segment in &out {
             let (lo, hi) = (segment.t0.max(t0), segment.t1.min(t1));
             let unbounded = same_parameter(segment.t0, a) || same_parameter(segment.t1, b);
-            if !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded || lo >= hi {
+            if !holds_edge || !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded || lo >= hi {
                 continue;
             }
             if let Some(crossed) = self.strip_crossing(piece, side, (lo + hi) / 2.0)? {
@@ -2632,17 +2640,20 @@ impl<'w> Builder<'w> {
     /// the support by the straight line in its parameter plane from the blended edge to the contact curve, or none
     /// if the line stays inside.
     ///
+    /// # Preconditions
+    /// The support `side` holds the blended edge: it is no support after a change, which the edge does not bound.
+    ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the crossings fail.
     fn strip_crossing(&self, piece: &TracedPiece, side: usize, u: f64) -> Result<Option<EdgeId>, BlendError> {
         let support = piece.supports[side];
         let face = self.world.face(support);
-        let lane = self
-            .world
-            .edge(piece.edge)
-            .lanes()
-            .find(|l| l.face().id() == support)
-            .expect("the blended edge has a lane in each of its supports");
+        let Some(lane) = self.world.edge(piece.edge).lane_in(support) else {
+            panic!(
+                "the strip crossing of edge {:?} is asked of its support {support:?}, which does not hold it",
+                piece.edge
+            );
+        };
         let from = lane.pcurve().eval(u);
         let to = piece.contact(side).on_support.eval(u);
         let line = PCurve::Line2(Line2::new(from, to - from));

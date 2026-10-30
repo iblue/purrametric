@@ -916,6 +916,62 @@ fn a_round_changes_its_support_beyond_the_end_of_its_chain_before_the_cap() {
     assert!(on_side > 0, "the ball rolls on the side");
 }
 
+/// The cross section of the prism of [`slope_under_a_rim`] in (x, z), counterclockwise seen from +y: a bottom that
+/// rises by 0.1 per unit of length from (2, 4.5) to (19, 6.2) below the top from x = 0 to 20, and an end that leans
+/// back from (20, 10) down to the bottom, so that it reaches less far the lower it is.
+const SLOPE_PROFILE: [(f64, f64); 5] = [(0.0, 10.0), (20.0, 10.0), (19.0, 6.2), (2.0, 4.5), (0.0, 4.5)];
+
+/// The radius of the round of the edge between the front and the rising bottom of [`slope_under_a_rim`]: larger than
+/// the radius of the round along the top, so that the ball of that round fits inside the cylinder of this one.
+const SLOPE_ROUND: f64 = 3.0;
+
+/// The radius of the round along the top edge of the front of [`slope_under_a_rim`].
+const TOP_ROUND: f64 = 1.0;
+
+/// The prism of [`SLOPE_PROFILE`] extruded along y from 0 to 10, the edge between its front y = 0 and its rising
+/// bottom rounded with [`SLOPE_ROUND`]: the front goes over into the cylinder of that round across a smooth edge that
+/// rises with the bottom, 3 above it. With the top edge of the front, from (0, 0, 10) to (20, 0, 10).
+fn slope_under_a_rim(world: &mut World) -> (BodyId, EdgeId) {
+    let at = |(x, z): (f64, f64)| Vec3::new(x, 0.0, z);
+    let corners: Vec<Vec3> = SLOPE_PROFILE.iter().map(|&p| at(p)).collect();
+    let count = corners.len();
+    let loops = [ProfileLoop {
+        segments: (0..count)
+            .map(|i| segment(corners[i], corners[(i + 1) % count], i as u32 + 1))
+            .collect(),
+        corners: corners.clone(),
+    }];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
+    let body = crate::boolean_tests::extruded_from(world, 1, frame, &loops, 10.0);
+    name_all(world);
+    let slope = edge_between(world, body, corners[2], corners[3]);
+    fillet(world, body, &[(vec![slope], SLOPE_ROUND)]).expect("the round of the bottom");
+    name_all(world);
+    let top = edge_between(world, body, corners[0], corners[1]);
+    (body, top)
+}
+
+#[test]
+fn a_contact_curve_off_its_support_after_a_change_asks_nothing_of_that_support() {
+    // The top edge of the front of `slope_under_a_rim` rounded with r = 1. Its contact curve on the front, at z = 9,
+    // crosses the smooth edge to the round of the bottom at x = 17: the support changes to that cylinder, which the
+    // blended edge does not bound. Near x = 19.7, before the end of the edge at 20, the contact curve leaves the
+    // cylinder across its sharp edge with the leaning end and lies off its support up to the end of the range. Beside
+    // the edge there the strip enters the cylinder across the smooth edge of the change, not from the blended edge:
+    // the crossing where the curve left is the overflow, and no line from the blended edge in the parameter plane of
+    // the cylinder is asked for, which has none.
+    let mut world = World::new();
+    let (body, top) = slope_under_a_rim(&mut world);
+    let result = fillet(&mut world, body, &[(vec![top], TOP_ROUND)]).expect("the blend succeeds");
+    assert!(
+        result.faces.len() >= 2,
+        "a piece beyond the change of support: {}",
+        result.faces.len()
+    );
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+}
+
 /// The half angle of the arc of the D-shaped prism: the arc of radius 5 about the origin from −60° to 60°.
 const D_HALF_ANGLE: f64 = PI / 3.0;
 

@@ -500,6 +500,25 @@ fn a_face_finds_a_lane_by_its_place_and_its_largest_edge_tolerance() {
 }
 
 #[test]
+fn an_edge_finds_its_lane_in_each_of_its_faces_and_none_in_another() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let lane = world.face(faces[0]).lanes().next().expect("a lane");
+    let edge = world.edge(lane.edge().id());
+    assert_eq!(edge.lane_in(faces[0]).map(|l| l.id()), Some(lane.id()));
+    for &face in &faces[1..] {
+        let bounds = edge.lanes().any(|l| l.face().id() == face);
+        assert_eq!(edge.lane_in(face).map(|l| l.face().id()), bounds.then_some(face));
+    }
+    assert_eq!(
+        faces.iter().filter(|&&f| edge.lane_in(f).is_some()).count(),
+        2,
+        "an edge of a cube bounds two faces"
+    );
+}
+
+#[test]
 fn a_torus_without_loops_has_genus_one() {
     let mut world = World::new();
     let body = world.add_body(BodyKind::Solid, name(1));
