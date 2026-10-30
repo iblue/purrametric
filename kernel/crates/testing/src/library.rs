@@ -24,7 +24,7 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, compare_exact};
 use pm_protocol::testing::BodySnapshot;
 use pm_topology::World;
 use serde::{Deserialize, Serialize};
@@ -518,7 +518,13 @@ fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> 
                 free.iter()
                     .enumerate()
                     .map(|(i, b)| (i, Vec3::from(b.centroid).dist(at)))
-                    .min_by(|a, b| a.1.total_cmp(&b.1))?
+                    .min_by(|a, b| {
+                        compare_exact(
+                            a.1,
+                            b.1,
+                            "the nearest of the candidate solids: a tie takes the first, and the figures decide after",
+                        )
+                    })?
                     .0
             }
         };
@@ -573,8 +579,8 @@ fn unrepeated(theirs: &[BodySnapshot], ours: usize) -> Vec<&BodySnapshot> {
     let k = theirs.len() / ours;
     let same = |a: &BodySnapshot, b: &BodySnapshot| {
         figure_difference(a, b).is_none()
-            && Vec3::from(a.min).dist(Vec3::from(b.min)) <= box_tolerance(a)
-            && Vec3::from(a.max).dist(Vec3::from(b.max)) <= box_tolerance(a)
+            && Vec3::from(a.min).coincides(Vec3::from(b.min), box_tolerance(a))
+            && Vec3::from(a.max).coincides(Vec3::from(b.max), box_tolerance(a))
     };
     let mut classes: Vec<(&BodySnapshot, usize)> = Vec::new();
     for t in theirs {
@@ -676,7 +682,14 @@ pub fn report(results: &[LibraryResult], previous: &[LibraryResult]) -> String {
         }
     }
     let mut slowest: Vec<&LibraryResult> = results.iter().collect();
-    slowest.sort_by(|a, b| b.time.total_cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
+    slowest.sort_by(|a, b| {
+        compare_exact(
+            b.time,
+            a.time,
+            "measured times sorted for a report, exactly: an order with a tolerance would not be transitive",
+        )
+        .then_with(|| a.id.cmp(&b.id))
+    });
     let _ = writeln!(
         out,
         "\n## Slowest parts\n\n| Part | Time (ms) | Outcome |\n|---|---|---|"

@@ -65,6 +65,7 @@
 //! Deviation: the test is the boundary of its intersection, as the part is of its features: it catches a bug of the
 //! kernel ([`Bug::guard`]) and reports it as the outcome `bug` with its kind, since no feature holds the call.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
@@ -79,7 +80,7 @@ use pm_geometry::{
     Law, Line, NormalSide, NurbsSurface, Plane, Sample, Sphere, Surface, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, part_bounds};
+use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, compare_exact, part_bounds};
 use pm_operations::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
@@ -472,7 +473,12 @@ fn compare(new: &IntersectionSnapshot, approved: Option<&IntersectionSnapshot>) 
     ) = (&old.outcome, &new.outcome)
     {
         for (i, (b, a)) in before.iter().zip(after).enumerate() {
-            if b.deviation != a.deviation {
+            let same = compare_exact(
+                b.deviation,
+                a.deviation,
+                "deviations of two snapshots, written and read back exactly: every change is one to report",
+            );
+            if same != Ordering::Equal {
                 changes.push(format!("piece {i}: deviation {} → {}", b.deviation, a.deviation));
             }
         }

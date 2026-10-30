@@ -8,6 +8,7 @@
 //! they are judged against the budget of the test, checked only where the run asks for it ([`Timing::Checked`]), and
 //! reported (see [`crate::Budget`]).
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::hash::Hasher;
@@ -21,7 +22,7 @@ use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_face_algorithms::prelude::*;
 use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Part, State};
-use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3};
+use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
 use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
     TimeCheck, Verdict,
@@ -735,6 +736,14 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
 /// most 2 · A · `SHAPE_DISTANCE` · D / V.
 pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
     let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
+    let beyond = |deviation: f64, tolerance: f64| {
+        compare_exact(
+            deviation,
+            tolerance,
+            "a deviation against the tolerance of the expectation: the tolerance is the decision, a deviation at it \
+                 meets it",
+        ) == Ordering::Greater
+    };
     match expectation {
         Expectation::Fails { .. } => None,
         Expectation::Count { kind, count, .. } => {
@@ -752,18 +761,18 @@ pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<S
         Expectation::Volume { volume, .. } => {
             let target = MASS_TARGET * diagonal * diagonal * diagonal;
             let tolerance = b.area * SHAPE_DISTANCE + 2.0 * target;
-            ((b.volume - volume).abs() > tolerance)
+            beyond((b.volume - volume).abs(), tolerance)
                 .then(|| format!("volume {} instead of {volume} (tolerance {tolerance})", b.volume))
         }
         Expectation::Area { area, .. } => {
             let tolerance = AREA_TOLERANCE * area;
-            ((b.area - area).abs() > tolerance)
+            beyond((b.area - area).abs(), tolerance)
                 .then(|| format!("area {} instead of {area} (tolerance {tolerance})", b.area))
         }
         Expectation::Centroid { centroid, .. } => {
             let tolerance = 2.0 * b.area * SHAPE_DISTANCE * diagonal / b.volume;
             let distance = Vec3::from(b.centroid).dist(Vec3::from(*centroid));
-            (!b.solid || distance > tolerance).then(|| {
+            (!b.solid || beyond(distance, tolerance)).then(|| {
                 format!(
                     "centroid {:?} instead of {centroid:?} (distance {distance}, tolerance {tolerance})",
                     b.centroid
@@ -846,7 +855,13 @@ pub(crate) fn compare_counters(new: &[FeatureCounters], old: &[FeatureCounters])
                 continue;
             }
             let text = format!("{}: {name} {was} → {is}", f.feature);
-            if is as f64 > was as f64 * (1.0 + COUNTER_TOLERANCE) && was > 0 {
+            let grown = compare_exact(
+                is as f64,
+                was as f64 * (1.0 + COUNTER_TOLERANCE),
+                "a counter against the bound the snapshot and its tolerance give: the bound is the decision, a count \
+                 at it meets it",
+            );
+            if grown == Ordering::Greater && was > 0 {
                 failures.push(TestFailure {
                     counter: true,
                     ..failure(format!(

@@ -37,6 +37,9 @@
 //! larger tolerance, which would let a regression pass on a quiet machine and still fail by chance on a busy one;
 //! checking times only above a larger shortest time, which would leave the short intersections unchecked everywhere.
 
+use std::cmp::Ordering;
+
+use pm_numerics::compare_exact;
 use pm_protocol::testing::{CounterBudget, FeatureCounters, FeatureTime, TestFailure, TimeCheck};
 use pm_trace::Counter;
 
@@ -100,7 +103,14 @@ impl Budget {
                         .as_float()
                         .or_else(|| v.as_integer().map(|i| i as f64))
                         .ok_or_else(|| format!("the time budget of {name} is a number of ms, got {v}"))?;
-                    if ms >= 0.0 {
+                    // TOML writes nan, which is no bound.
+                    let not_negative = !ms.is_nan()
+                        && compare_exact(
+                            ms,
+                            0.0,
+                            "a budget as its file writes it, checked against its rule: a budget of 0 ms is one",
+                        ) != Ordering::Less;
+                    if not_negative {
                         Ok((name.to_string(), ms))
                     } else {
                         Err(format!("the time budget of {name} is not negative, got {ms}"))
@@ -183,6 +193,14 @@ impl Budget {
         timing: Timing,
     ) -> (Vec<FeatureTime>, Vec<TestFailure>) {
         let mut failures = Vec::new();
+        let over = |time: f64, ms: f64| {
+            compare_exact(
+                time,
+                ms * (1.0 + PERF_TOLERANCE),
+                "a time against its budget and the tolerance of the budget: the budget is the decision, a time at it \
+                 meets it",
+            ) == Ordering::Greater
+        };
         let judged = times
             .iter()
             .map(|t| {
@@ -190,9 +208,18 @@ impl Budget {
                 let check = match budget {
                     None => TimeCheck::Unbudgeted,
                     Some(_) if !release => TimeCheck::Debug,
-                    Some(_) if t.time < PERF_MIN_TIME => TimeCheck::Short,
-                    Some(ms) if t.time > ms * (1.0 + PERF_TOLERANCE) && timing == Timing::Reported => TimeCheck::Over,
-                    Some(ms) if t.time > ms * (1.0 + PERF_TOLERANCE) => {
+                    Some(_)
+                        if compare_exact(
+                            t.time,
+                            PERF_MIN_TIME,
+                            "a time against the shortest time that is checked: the bound is the decision, a time at \
+                             it is checked",
+                        ) == Ordering::Less =>
+                    {
+                        TimeCheck::Short
+                    }
+                    Some(ms) if over(t.time, ms) && timing == Timing::Reported => TimeCheck::Over,
+                    Some(ms) if over(t.time, ms) => {
                         failures.push(failure(format!(
                             "{}: {:.1} ms, more than {} % above its budget of {ms} ms",
                             t.feature,
@@ -225,7 +252,13 @@ impl Budget {
 /// `values` is not empty.
 pub fn median(mut values: Vec<f64>) -> f64 {
     assert!(!values.is_empty(), "a median needs values");
-    values.sort_by(f64::total_cmp);
+    values.sort_by(|a, b| {
+        compare_exact(
+            *a,
+            *b,
+            "measured times sorted for their median, exactly: an order with a tolerance would not be transitive",
+        )
+    });
     let n = values.len();
     if n % 2 == 1 {
         values[n / 2]
