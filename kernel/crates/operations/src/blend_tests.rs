@@ -438,7 +438,7 @@ fn the_foot_of_a_boss_gains_a_concave_torus() {
 }
 
 /// A rectangle from (0, 0) to (20, 10) with corners rounded by 3, extruded 10 up from z = 0.
-fn rounded_block(world: &mut World) -> BodyId {
+pub(crate) fn rounded_block(world: &mut World) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let arc = |cx: f64, cy: f64, t0: f64, n: u32| ProfileSegment {
         curve: Curve::Circle(Circle::new(
@@ -1004,6 +1004,73 @@ fn a_round_changes_its_support_beyond_the_end_of_its_chain_before_the_cap() {
     }
     assert!(checked > FACE_SAMPLES, "points inside the faces: {checked}");
     assert!(on_side > 0, "the ball rolls on the side");
+}
+
+/// The radius of the round of the top edge of the mouth of [`rounded_mouth`].
+pub(crate) const MOUTH_ROUND: f64 = 2.0;
+
+/// The radius of the round of the cap edge of [`rounded_mouth`] on the flank y = −10.
+pub(crate) const CAP_EDGE_ROUND: f64 = 1.0;
+
+/// The block from (0, −20, 0) to (30, 20, 20) with a pocket from its front x = 0, 15 deep, between the flanks
+/// y = ±10 and from z = 5 to 15, the top edge of its mouth rounded with [`MOUTH_ROUND`]: the flanks cap the round and
+/// grow up to it, each along a quarter circle, its cap edge, from the contact curve on the top of the pocket at
+/// (2, ±10, 15) to the one on the front at (0, ±10, 17), where it runs tangentially into the convex edge between the
+/// front and the flank. With the cap edge on the flank y = −10, a concave edge between the flank and the round, from
+/// the end where its chain ends at (0, −10, 17).
+pub(crate) fn rounded_mouth(world: &mut World) -> (BodyId, EdgeId) {
+    let body = block(world, 1, Vec3::new(0.0, -20.0, 0.0), Vec3::new(30.0, 20.0, 20.0));
+    let pocket = block(world, 2, Vec3::new(-5.0, -10.0, 5.0), Vec3::new(15.0, 10.0, 15.0));
+    world.boolean(body, &[pocket], BoolOp::Subtract).expect("the pocket");
+    name_all(world);
+    let mouth = edge_between(world, body, Vec3::new(0.0, -10.0, 15.0), Vec3::new(0.0, 10.0, 15.0));
+    fillet(world, body, &[(vec![mouth], MOUTH_ROUND)]).expect("the round of the mouth");
+    name_all(world);
+    let cap = edge_between(world, body, Vec3::new(0.0, -10.0, 17.0), Vec3::new(2.0, -10.0, 15.0));
+    (body, cap)
+}
+
+#[test]
+fn the_round_of_the_cap_edge_of_a_round_ends_in_a_notch_the_front_caps() {
+    // The cap edge of `rounded_mouth` rounded with r = 1, propagated along the concave edge between the flank and the
+    // top of the pocket to the back of the pocket. At the front end of the chain the cap edge runs into the edge
+    // between the front and the flank along the extension of the chain: that edge caps nothing. The contact curve on
+    // the flank leaves it across that edge before the end of the chain, a notch, and the contact curve on the round
+    // of the mouth crosses its smooth edge to the front beyond the end, into the front, which caps the blend there.
+    //
+    // By hand: the block of 30 · 40 · 20 without the pocket of 15 · 20 · 10 is 21000; the round of the mouth takes
+    // the spandrel of r = 2 over the width 20 of the pocket. The round of the cap edge is a torus about the axis of
+    // the round of the mouth, the foot round of a quarter cylinder standing on the flank: it adds the spandrel of
+    // r = 1 by revolution, in the plane through the axis at the distance ρ from it the height h(ρ) over ρ from 2 to
+    // 3, at the angle φ from the top of the pocket towards the front as far as the front, which lies at x = 2 − ρ·sin
+    // φ = 0: ∫ ρ · asin(2/ρ) · h(ρ) dρ. Along the edge of the flank and the top of the pocket from x = 2 to the back at
+    // x = 15 the spandrel of r = 1 over 13. The front cuts the torus away before x = 0: nothing of the body lies in
+    // front of it.
+    let mut world = World::new();
+    let (body, cap) = rounded_mouth(&mut world);
+    fillet(&mut world, body, &[(vec![cap], CAP_EDGE_ROUND)]).expect("the blend succeeds");
+    let (r, a) = (CAP_EDGE_ROUND, MOUTH_ROUND);
+    // ρ = a + r − r·sin α over α from 0 to π/2, where the height is h = r·(1 − cos α) and dρ = r·cos α·dα.
+    let torus = Quadrature::integrate(
+        |alpha: f64| {
+            let (s, c) = sin_cos(alpha);
+            let rho = a + r - r * s;
+            rho * asin(a / rho) * r * (1.0 - c) * r * c
+        },
+        0.0,
+        PI / 2.0,
+        VOLUME_TARGET,
+    )
+    .expect("a smooth integrand converges");
+    let volume = 21000.0 - spandrel(a) * 20.0 + spandrel(r) * 13.0 + torus;
+    for (_, v) in world.vertices().iter() {
+        assert!(
+            v.point().x > -LINEAR_RESOLUTION,
+            "nothing in front of the front: {:?}",
+            v.point()
+        );
+    }
+    assert_valid_with_volume(&mut world, body, volume);
 }
 
 /// The cross section of the prism of [`slope_under_a_rim`] in (x, z), counterclockwise seen from +y: a bottom that

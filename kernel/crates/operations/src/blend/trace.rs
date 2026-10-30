@@ -18,7 +18,8 @@
 //! crosses the boundary of its support or the contact curve of another piece fail here with
 //! [`BlendError::Unsupported`]. A contact curve that crosses a smooth edge, on the edge or beyond the end of the chain,
 //! changes the support of its piece there ([`change_supports`]), and so does one that crosses the loop of its support
-//! in a vertex whose edges on its way are smooth ([`through_vertex`]). At a joint the support
+//! in a vertex whose edges on its way are smooth ([`through_vertex`]); beyond the end of the chain not into a face at
+//! its vertex, which caps the blend instead ([`caps_beyond_end`]). At a joint the support
 //! may change across the smooth edge through the vertex; the corners of the shared cross curve then lie on that edge.
 //! The piece of a ring edge is an annulus between its two closed contact curves. The overflow over a sharp edge
 //! resolved by a notch needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind
@@ -496,15 +497,29 @@ fn section_rim(
 }
 
 /// The smallest sine of the angle at which the edge of a support at the end of a chain (or its continuation) may meet
-/// the contact curve beyond the end, below which no face caps the blend there ([`BlendError::NoCap`]). The face through
+/// the contact curve beyond the end, below which that edge caps nothing there ([`CapReach::tangent`]). The face through
 /// that edge cuts the sheet at about that angle, and an error of the linear resolution in either surface moves the cut
 /// by it divided by the sine; a vertex there could hold at most [`MAX_LOCAL_TOL`]. So the sine must reach the linear
 /// resolution over the largest local tolerance, a hundredth: an angle of about 0.57°. Depends on both.
 pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
 
+/// How far the sheet of an edge reaches beyond an end of its chain, and which edges at the vertex cap nothing there
+/// ([`cap_reach`]).
+#[derive(Clone, Debug)]
+struct CapReach {
+    /// The farthest place where a face caps the blend, as a length along the edge beyond the vertex.
+    need: f64,
+    /// The reach of the sheet: one width beyond `need`, at least [`BLEND_EXTENSION_LIMIT`] widths.
+    reach: f64,
+    /// The edges x of the supports at the vertex whose line lies almost along the extension of the chain, the sine of
+    /// their angle to it below [`CAP_MIN_SINE`]: neither they nor their continuations cap the blend.
+    tangent: Vec<EdgeId>,
+}
+
 /// How far the sheet of `edge` reaches beyond the end `k` of its chain (0 at t0, 1 at t1) at its vertex v, as a length
-/// along the edge (B4): from the geometry at v, not a fixed multiple of the width. As (need, reach): the farthest place
-/// where a face caps the blend, and the reach of the sheet one width beyond it, at least the least reach.
+/// along the edge (B4): from the geometry at v, not a fixed multiple of the width. The farthest place where a face caps
+/// the blend, and the reach of the sheet one width beyond it, at least the least reach; with the edges at v that cap
+/// nothing.
 ///
 /// Derivation: the face that caps the blend is the one that crosses the band of the sheet between both contact curves
 /// completely; its cut ends on each contact curve where that curve leaves its support across an edge x of the support
@@ -519,16 +534,30 @@ pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
 /// contact curve. Beyond the farthest of these places the sheet reaches one more width (of the widest strip at v,
 /// `widest`, for a mitre): everything a sheet meets lies within one width of the strip from it, so the cut across the
 /// band lies inside the sheet and not on its rim. At least [`BLEND_EXTENSION_LIMIT`] widths, the reach of a cap
-/// across the edge. On a closed edge the piece bounds both by the rest of the period ([`Builder::piece`]).
+/// across the edge. On a closed edge the piece bounds both by the rest of the period ([`Builder::piece`]). A smooth x
+/// counts as a sharp one: beyond the end of the chain the face beyond it caps the blend ([`caps_beyond_end`]).
 ///
 /// The estimate is that of planes; a support or an edge that curves away from the contact curve may never meet it
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
 /// then no face caps the blend, which the segments find ([`BlendError::NoCap`]).
 ///
+/// Decision: an edge x whose line lies almost along d (the sine of its angle to d below [`CAP_MIN_SINE`], whichever
+/// way x points) caps nothing through x: the estimate has no answer there, neither a place beyond v nor one behind it,
+/// and the end is left to the segments, which see where the contact curve leaves its support before the end of the
+/// chain (an overflow, B2), where the other side is capped, or, failing both, the end at the cross section; only then
+/// `NoCap`. Neither x nor its continuation is asked for a cap there ([`Builder::continued`]). Before, the half line
+/// of x was taken by the sign of x · c: forward it failed the end with `NoCap` before the segments, backward it was a
+/// cap at the end of the chain. The concave round of r = 7 over the cap edge of a convex round of the mouth of a bowl
+/// (bug report 2026-10-30-123308): the chain ends where that cap edge runs tangentially into the convex edge x between
+/// the front face and the flank of the pocket, x exactly along d, and x · c = −6.9·10⁻¹⁰, the sign of a rounding error,
+/// failed the end with `NoCap`, while the contact curve on the flank leaves it across x at t = −4.457, well before the
+/// end of the chain at t = −11.813: a notch at the end of the chain, the front face crossing the band. Rejected:
+/// changing [`CAP_MIN_SINE`], while x lies exactly along d; leaving the cap edges of the first round out of the chain,
+/// which the specification asks to take and which would leave the step at the flank standing; and keeping the end
+/// decided before the segments, a second answer to the question that the segments answer for every other end.
+///
 /// # Errors
-/// [`BlendError::NoCap`] where the half line meets the contact curve at an angle whose sine lies below
-/// [`CAP_MIN_SINE`]: a next edge almost tangent to the chain; [`BlendError::TooBig`] where the blend has no cross
-/// section at the end of the edge.
+/// [`BlendError::TooBig`] where the blend has no cross section at the end of the edge.
 ///
 /// # Cost
 /// Per side a contact point and a walk along the loop of the support, O(lanes of the loop).
@@ -538,17 +567,22 @@ fn cap_reach<'w>(
     k: usize,
     blend: &EdgeBlended,
     widest: f64,
-) -> Result<(f64, f64), BlendError> {
+) -> Result<CapReach, BlendError> {
     let e = world.edge(edge);
     let v = if k == 0 { e.start() } else { e.end() }
         .expect("an open end of a chain lies at a vertex")
         .id();
     let (t, into) = e.leaving(v);
     let Some(d) = (-into).normalized() else {
-        return Ok((0.0, BLEND_EXTENSION_LIMIT * widest));
+        return Ok(CapReach {
+            need: 0.0,
+            reach: BLEND_EXTENSION_LIMIT * widest,
+            tangent: Vec::new(),
+        });
     };
     let origin = world.vertex(v).point();
     let mut need: f64 = 0.0;
+    let mut tangent_edges = Vec::new();
     for side in 0..2 {
         let at = blend
             .blended
@@ -565,26 +599,29 @@ fn cap_reach<'w>(
         let lane = world.lane(blend.lanes[side]);
         let forward = lane.end_vertex().is_some_and(|x| x.id() == v);
         let x = if forward { lane.next() } else { lane.previous() };
-        if x.edge().id() == edge || x.edge().is_smooth() {
-            // A smooth edge caps nothing: the contact curve crossing it changes its support there (B2) and the face
-            // beyond is a support of the next piece.
+        if x.edge().id() == edge {
             continue;
         }
         let (_, tangent) = x.edge().leaving(v);
         let Some(tangent) = tangent.normalized() else {
             continue;
         };
-        let on_edge = tangent.dot(c) >= 0.0;
+        // The side of x against the contact curve, in three values: within the sine CAP_MIN_SINE of its angle to d
+        // the line of x lies along d, x caps nothing and the segments decide the end; outside it the sign of x · c is
+        // far from the noise and says whether x itself or its continuation points to the contact curve.
+        let towards = tangent.dot(c);
+        if towards.abs() < CAP_MIN_SINE * Vec2::new(tangent.dot(d), towards).length() {
+            tangent_edges.push(x.edge().id());
+            continue;
+        }
+        // exact: outside the tolerance of CAP_MIN_SINE just above, the sign of x · c is decided.
+        let on_edge = towards > 0.0;
         let h = if on_edge { tangent } else { -tangent };
         let (ha, hb) = (h.dot(d), h.dot(c));
         if ha <= 0.0 {
             // Behind v: the contact curve meets x or its continuation at the end of the chain.
             need = need.max(w);
             continue;
-        }
-        let slope = Vec2::new(ha, hb).length();
-        if hb < CAP_MIN_SINE * slope {
-            return Err(BlendError::NoCap(v));
         }
         let mut found = w * ha / hb;
         if on_edge {
@@ -623,7 +660,11 @@ fn cap_reach<'w>(
         }
         need = need.max(found);
     }
-    Ok((need, (BLEND_EXTENSION_LIMIT * widest).max(need + widest)))
+    Ok(CapReach {
+        need,
+        reach: (BLEND_EXTENSION_LIMIT * widest).max(need + widest),
+        tangent: tangent_edges,
+    })
 }
 
 /// What lies at an end of a piece.
@@ -815,8 +856,7 @@ fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) -> bool {
 /// The end of a chain at a vertex that no face of the body caps (B4, the fallback after the search for a cap): the
 /// contact curve on at least one support stays on it beyond the vertex within the reach of the sheet ([`cap_reach`]),
 /// and nothing ends it there, neither the boundary of the support, nor the contact curve of another blend, nor the
-/// continuation of an edge; or the next edge at the vertex is almost tangent to the chain ([`CAP_MIN_SINE`]), so that
-/// no face can cap the blend there.
+/// continuation of an edge (which an edge almost tangent to the chain does not have, [`CAP_MIN_SINE`]).
 ///
 /// Why: the arc of a D-shaped boss whose lines meet it at a kink: the contact curve on the top face is the arc moved
 /// inwards by the radius, which turns away from the side face of the line beyond the corner and never meets its edge.
@@ -1049,15 +1089,10 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
                 .map(|(j, l)| widths[j][l])
                 .fold(widths[i][k], f64::max);
-            // A next edge almost tangent to the chain caps nothing; the end at the cross section may still close the
-            // blend there, and only if it cannot does the blend fail with `NoCap` (the fallback below).
-            (need[k], reach[k]) = match cap_reach(world, edge, k, &blends[i], widest) {
-                Err(BlendError::NoCap(_)) => {
-                    builder.tangent_ends.insert((edge, k));
-                    (0.0, BLEND_EXTENSION_LIMIT * widest)
-                }
-                reach => reach?,
-            };
+            // A next edge almost tangent to the chain caps nothing; the segments decide that end as any other.
+            let at_end = cap_reach(world, edge, k, &blends[i], widest)?;
+            (need[k], reach[k]) = (at_end.need, at_end.reach);
+            builder.tangent.extend(at_end.tangent.into_iter().map(|x| (edge, k, x)));
             builder.reaches.insert((edge, k), reach[k]);
         }
         let at_corner = [0, 1].map(|k| corner_at.get(&(i, k)).copied());
@@ -1079,24 +1114,9 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     let meets = builder.meets(&traced, &ends, &crossed);
     builder.beyond = beyond_mitres(&traced, &ends, &meets);
     // B4, the fallback after the search for a cap: an end no face caps ends at its cross section at the vertex,
-    // closed by an end face ([`SectionEnd`]). Where the next edge at the vertex is almost tangent to the chain no face
-    // can cap the blend, and the end is decided before the loops; elsewhere only where the loops find no cap
-    // ([`Builder::uncapped`]), and the loops are built again from the state before them.
+    // closed by an end face ([`SectionEnd`]), where the loops find no cap ([`Builder::uncapped`]); the loops are then
+    // built again from the state before them.
     let mut sections: BTreeMap<(usize, usize), SectionEnd> = BTreeMap::new();
-    for (i, (piece, end)) in traced.iter_mut().zip(ends.iter_mut()).enumerate() {
-        for (k, at) in end.iter_mut().enumerate() {
-            let PieceEnd::Open(v) = *at else {
-                continue;
-            };
-            if builder.tangent_ends.contains(&(piece.edge, k)) {
-                let Some(section) = builder.section_end((i, piece), k, v, &meets)? else {
-                    return Err(BlendError::NoCap(v));
-                };
-                end_at_section(world, piece, at, k);
-                sections.insert((i, k), section);
-            }
-        }
-    }
     let before = (
         builder.corners.corners.clone(),
         builder.curves.clone(),
@@ -1111,6 +1131,15 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 let PieceEnd::Open(v) = ends[i][k] else {
                     unreachable!("only an open end of a chain is left uncapped")
                 };
+                // Decision: where an edge at that end lies almost along the chain, the end fails with `NoCap`, also
+                // where the search for a cap ran out of the blend surface first: the sheet reached on in search of a
+                // cap that the tangent edge cannot give, and the edge belongs into the chain (the straight top edge of
+                // a block with rounded corners without propagation rolls on around the arc of the corner beyond its
+                // end until its blend has no cross section). Rejected: `CannotExtend` there, which names the blend
+                // surface where the cause is the next edge.
+                let edge = traced[i].edge;
+                let tangent = builder.tangent.iter().any(|&(e, end, _)| e == edge && end == k);
+                let failure = if tangent { BlendError::NoCap(v) } else { failure };
                 let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
                     Ok(Some(section)) => section,
                     // The end face cannot close the blend either: the failure of the search for a cap stands.
@@ -1683,8 +1712,9 @@ struct Change {
 
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
 /// the loops of their supports inside the range of the piece that meet a single smooth edge in its interior, across
-/// it ([`change_place`]). With the crossings of both contact curves, without those in a point that belong to an end of
-/// the range of the piece ([`is_own_end`]).
+/// it ([`change_place`]), or a vertex whose edges on the way are smooth ([`smooth_beyond`]), unless the face beyond
+/// caps the blend ([`caps_beyond_end`]). With the crossings of both contact curves, without those in a point that
+/// belong to an end of the range of the piece ([`is_own_end`]).
 ///
 /// A crossing lies on its edge from an end of the range where the contact curve lies on the edge it crosses
 /// ([`on_edge_within`]) from that end up to the crossing: for a crossing in a point at the end and halfway to the
@@ -1766,32 +1796,15 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
             let Some((t, lane_t)) = change_place(crossing, from_end, piece.range) else {
                 continue;
             };
-            let (beyond, uv_beyond) = match &crossing.lanes[..] {
-                [span] => {
-                    let edge = face.lane_at(span.lane).edge();
-                    if !edge.is_smooth() {
-                        continue;
-                    }
-                    let Some(beyond) = edge.lanes().find(|l| l.face().id() != support) else {
-                        continue;
-                    };
-                    (beyond.face().id(), beyond.pcurve().eval(lane_t))
-                }
-                _ => {
-                    // Through a vertex of the support: onto the face its continuation enters, if every edge it
-                    // crosses on the way there is smooth; otherwise an overflow, which the segments resolve.
-                    let Some(through) = through_vertex(world, support, contact, crossing, piece.width) else {
-                        continue;
-                    };
-                    let Some((entered, uv)) = through.entered else {
-                        continue;
-                    };
-                    if !through.crossed.iter().all(|&e| world.edge(e).is_smooth()) {
-                        continue;
-                    }
-                    (entered, uv)
-                }
+            let Some((beyond, uv_beyond)) = smooth_beyond(world, support, contact, crossing, piece.width, lane_t)
+            else {
+                continue;
             };
+            if caps_beyond_end(world, piece, crossing, beyond) {
+                // The face beyond caps the blend: the contact curve leaves its support there, which the segments
+                // resolve as a cap.
+                continue;
+            }
             out.push(Change {
                 side,
                 t,
@@ -1806,6 +1819,98 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
         changes: out,
         crossings: all,
     })
+}
+
+/// The face a contact curve enters where it crosses the loop of its support `support` across smooth edges only, with
+/// the parameters of the crossing on it: across a single smooth edge the face beyond it (`lane_t` the parameter of the
+/// crossing on that edge), through a vertex the face its continuation enters if every edge it crosses on the way there
+/// is smooth ([`through_vertex`]). None where it crosses a sharp edge (an overflow, which the segments resolve) or
+/// enters no face. `width` is the width of the strip of the piece.
+///
+/// # Cost
+/// Across an edge one point of a pcurve; through a vertex that of [`through_vertex`].
+fn smooth_beyond(
+    world: &World,
+    support: FaceId,
+    contact: &ContactCurve,
+    crossing: &Crossing,
+    width: f64,
+    lane_t: f64,
+) -> Option<(FaceId, Vec2)> {
+    let face = world.face(support);
+    match &crossing.lanes[..] {
+        [span] => {
+            let edge = face.lane_at(span.lane).edge();
+            if !edge.is_smooth() {
+                return None;
+            }
+            let beyond = edge.lanes().find(|l| l.face().id() != support)?;
+            Some((beyond.face().id(), beyond.pcurve().eval(lane_t)))
+        }
+        _ => {
+            // Through a vertex of the support: onto the face its continuation enters, if every edge it crosses on
+            // the way there is smooth; otherwise an overflow.
+            let through = through_vertex(world, support, contact, crossing, width)?;
+            let entered = through.entered?;
+            through
+                .crossed
+                .iter()
+                .all(|&e| world.edge(e).is_smooth())
+                .then_some(entered)
+        }
+    }
+}
+
+/// Whether the face `beyond` that a contact curve of `piece` enters across smooth edges at `crossing`
+/// ([`smooth_beyond`]) caps the blend there instead of becoming its support: the crossing lies at an end of the edge or
+/// wholly beyond it, so that the piece beyond it would lie in the extension beyond the end of the chain, and `beyond`
+/// is a face at the vertex where the chain ends that is no support of the piece. The contact curve then leaves its
+/// support there as across a sharp edge at the end of the chain (B2), and the face beyond is cut against the sheet in
+/// phase C like every face that caps it.
+///
+/// Why: beyond the end of the chain the sheet is only an extension, and the faces at the vertex other than the
+/// supports cap it (B4): the cut of a cap ends on each contact curve where that curve leaves its support across an
+/// edge x of the support at the vertex, smooth or sharp. A change of support onto such a face rolls the ball on beyond
+/// the cap. The concave round of r = 7 over the cap edge of a convex round of the mouth of a bowl (bug report
+/// 2026-10-30-123308): the chain ends where that cap edge meets the front face of the bowl, on the circle where the
+/// convex round touches the front face, G1. The contact curve on the convex round crosses that circle 1.95 beyond the
+/// end of the chain (t = −13.763) into the front face, which also crosses the band from the notch of the other contact
+/// curve over the edge of the front face and the flank (t = −4.457): the front face caps the blend, and its cut ends
+/// tangentially on the contact curve at the circle. As a change of support, the next piece rolled in front of the
+/// bowl (x ≤ 0), between the front face and the continuation of the flank, its contact curve on the front face ran to
+/// the outer edge of its rim and notched it, and the outer face, which the sheet does not reach, failed to close
+/// ([`BlendError::Unclosed`]).
+///
+/// Decision: only at or beyond the end of the chain and only for a face at its vertex; a change of support in the
+/// extension onto any other face stays one (the rounds of the long edges of a prism, propagated to its end face under
+/// a slanted slab, roll onto the sides below them before the end face caps them), and so does one before the end. At
+/// the end itself, because the piece beyond lies wholly in the extension as well: where the round of the mouth is a
+/// cylinder along a straight edge, the concave round of its cap edge is a torus whose contact curve meets the line
+/// where the cylinder touches the front exactly at the end of the chain (r = 2 and 1 in a block: at t = 5.4978, the
+/// start t0 of the cap edge); taken for a change of support there, the piece beyond rolled up the front to its top
+/// edge and the top failed to close. Rejected: a change onto every face that a cap cuts, which would need the cap
+/// before the changes that decide the pieces it cuts; and the change kept, with the piece beyond it found to lie
+/// beyond the cap afterwards, a second answer to where the sheet ends.
+///
+/// # Cost
+/// The edges at the vertex and their lanes.
+fn caps_beyond_end(world: &World, piece: &TracedPiece, crossing: &Crossing, beyond: FaceId) -> bool {
+    let e = world.edge(piece.edge);
+    // Three values with the parameter resolution (`same_parameter`): before or after the end of the edge, or at it,
+    // which counts as beyond, since the piece beyond a crossing there lies wholly in the extension.
+    let before = |t: f64| t < e.t0() || same_parameter(t, e.t0());
+    let after = |t: f64| t > e.t1() || same_parameter(t, e.t1());
+    let vertex = if before(crossing.t1) {
+        e.start()
+    } else if after(crossing.t0) {
+        e.end()
+    } else {
+        None
+    };
+    let Some(v) = vertex else {
+        return false;
+    };
+    !piece.supports.contains(&beyond) && v.edges().any(|x| x.lanes().any(|l| l.face().id() == beyond))
 }
 
 /// How far beyond a vertex of its support a contact curve is followed to find the face its continuation enters
@@ -1954,10 +2059,10 @@ struct Builder<'w> {
     /// Per blended edge and end, why the range of its blend surface ends before the reach there: a contact curve that
     /// nothing ends up to that place fails with [`BlendError::CannotExtend`] instead of [`BlendError::NoCap`].
     bounded: BTreeMap<(EdgeId, usize), DomainLimit>,
-    /// The blended edges and ends (0 at t0, 1 at t1) of their chains where the next edge at the vertex is almost
-    /// tangent to the chain ([`CAP_MIN_SINE`]): no face caps the blend there, and unless it ends at its cross section
-    /// ([`SectionEnd`]) the blend fails with [`BlendError::NoCap`].
-    tangent_ends: BTreeSet<(EdgeId, usize)>,
+    /// Per blended edge and end (0 at t0, 1 at t1) of its chain, the edges of its supports at the vertex whose line
+    /// lies almost along the extension of the chain ([`CapReach::tangent`]): neither they nor their continuations cap
+    /// the blend there ([`Builder::continued`]).
+    tangent: BTreeSet<(EdgeId, usize, EdgeId)>,
     /// The piece and end (0 at the start of its range, 1 at its end) at which the loops found no cap: a contact curve
     /// that stays on its support beyond the end of the chain and that nothing ends there. Set where the loops fail with
     /// [`BlendError::NoCap`] or [`BlendError::CannotExtend`] for that reason, taken by the fallback ([`SectionEnd`]).
@@ -2018,7 +2123,7 @@ impl<'w> Builder<'w> {
             beyond: BTreeSet::new(),
             reaches: BTreeMap::new(),
             bounded: BTreeMap::new(),
-            tangent_ends: BTreeSet::new(),
+            tangent: BTreeSet::new(),
             uncapped: None,
         }
     }
@@ -2708,7 +2813,12 @@ impl<'w> Builder<'w> {
                 continue;
             }
             let crossed = self.crossed_edge(support, contact, crossing, piece.width);
-            if crossed.is_smooth() {
+            let caps = || {
+                let lane_t = crossing.lanes[0].lane_t0;
+                smooth_beyond(self.world, support, contact, crossing, piece.width, lane_t)
+                    .is_some_and(|(beyond, _)| caps_beyond_end(self.world, piece, crossing, beyond))
+            };
+            if crossed.is_smooth() && !caps() {
                 return Err(BlendError::Unsupported(BlendUnsupported::Support(
                     piece.edge,
                     crossed.id(),
@@ -3027,7 +3137,8 @@ impl<'w> Builder<'w> {
     /// the piece) meets the contact curve beyond v: the edge of the loop of the support at v other than the blended
     /// one, its curve intersected with the contact curve, within the reach of the sheet at that end from v
     /// ([`cap_reach`]); of the crossings strictly inside the segment `within` at that end and in the half of the edge
-    /// at that end or beyond it, the one nearest to the end of the chain. None if there is none. Builds nothing; the
+    /// at that end or beyond it, the one nearest to the end of the chain. None if there is none, and for an edge whose
+    /// line lies almost along the extension of the chain ([`CapReach::tangent`]). Builds nothing; the
     /// answer for the end of the piece `index` is kept (see [`Builder::continued`]).
     ///
     /// The crossing may lie before the end of the chain: where the edge leans back from the side of the contact
@@ -3078,6 +3189,10 @@ impl<'w> Builder<'w> {
             return Ok(None);
         };
         let e = lane.edge();
+        if self.tangent.contains(&(piece.edge, k, e.id())) {
+            // Its line lies along the extension of the chain: its continuation caps nothing.
+            return Ok(None);
+        }
         let at_start = e.start().is_some_and(|x| x.id() == v);
         let s_v = if at_start { e.t0() } else { e.t1() };
         let length = self
@@ -4193,15 +4308,17 @@ mod tests {
 
     use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
     use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
-    use pm_topology::{BodyId, EdgeId, FaceId, World};
+    use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
         Builder, Change, Containment, CornerOn, Corners, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece,
-        Tracing, change_place, first_change, is_own_end, on_edge_within, support_change, trace,
+        Tracing, blend_of_edge, cap_reach, caps_beyond_end, change_place, end_widths, first_change, is_own_end,
+        on_edge_within, support_change, trace,
     };
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
+    use crate::blend_tests::{CAP_EDGE_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use pm_face_algorithms::Transition;
     use pm_face_algorithms::prelude::*;
@@ -4666,5 +4783,181 @@ mod tests {
         let (edge, ..) = kinked_prism(&mut sharp, false);
         assert_eq!(on_edge_within(sharp.edge(edge), beside(gap), tol), None);
         assert!(on_edge_within(sharp.edge(edge), within, tol).is_some());
+    }
+
+    /// The chain of the round of [`CAP_EDGE_ROUND`] of the cap edge of [`rounded_mouth`], with that edge and the
+    /// vertex where the chain ends at the front of the pocket.
+    fn cap_edge_chain(world: &World, body: BodyId, cap: EdgeId) -> (crate::blend::definition::Chain, VertexId) {
+        let spec = BlendChainSpec {
+            edges: vec![cap],
+            section: Arc::new(BlendSection::Circular(Law::Constant(CAP_EDGE_ROUND))),
+            skip_unblendable: false,
+        };
+        let options = BlendOptions::default();
+        let found = chains(world, body, &[spec], |_| options.propagate).expect("the cap edge can be rounded");
+        let front = world
+            .edge(cap)
+            .vertices()
+            .find(|v| v.point().x.abs() < LINEAR_RESOLUTION)
+            .expect("the cap edge ends at the front")
+            .id();
+        let chain = found.into_iter().next().expect("one chain");
+        (chain, front)
+    }
+
+    #[test]
+    fn an_edge_along_the_extension_of_the_chain_caps_nothing_whichever_way_it_points() {
+        // At the front end of the chain of the cap edge of `rounded_mouth` the edge between the front and the flank
+        // leaves the vertex downwards, exactly along the cap edge, which arrives there from below: the line of that
+        // edge is the extension of the chain, which the contact curve on the flank runs beside at the width of the
+        // strip and never meets. It caps nothing, and the reach is that of the other side. At the back end of the
+        // chain the edges of the back of the pocket stand across it: they cap the blend there at the end of the chain,
+        // one width beyond, and none is tangent.
+        let mut world = World::new();
+        let (body, cap) = rounded_mouth(&mut world);
+        let (chain, front) = cap_edge_chain(&world, body, cap);
+        let blend = blend_of_edge(&world, cap, &chain).expect("the blend of the cap edge");
+        let widths = end_widths(&world, cap, &blend).expect("the widths at its ends");
+        let k = usize::from(world.edge(cap).end().is_some_and(|v| v.id() == front));
+        let reach = cap_reach(&world, cap, k, &blend, widths[k]).expect("the end has cross sections");
+        let along: Vec<EdgeId> = world
+            .vertex(front)
+            .edges()
+            .filter(|e| e.id() != cap && !e.is_smooth())
+            .filter(|e| {
+                let (_, tangent) = e.leaving(front);
+                tangent
+                    .normalized()
+                    .is_some_and(|t| t.dot(Vec3::Z) < -1.0 + LINEAR_RESOLUTION)
+            })
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(reach.tangent, along, "the edge along the extension and only it");
+        assert!(
+            reach.reach >= reach.need + widths[k],
+            "one width beyond the need: {reach:?}"
+        );
+        // The general case: the edge of the chain along the top of the pocket, at the back.
+        let last = *chain
+            .edges
+            .iter()
+            .find(|&&x| x != cap)
+            .expect("the chain runs on along the top of the pocket");
+        let blend = blend_of_edge(&world, last, &chain).expect("the blend of the last edge");
+        let widths = end_widths(&world, last, &blend).expect("the widths at its ends");
+        let back = usize::from(world.edge(last).end().is_some_and(|v| v.point().x > 10.0));
+        let reach = cap_reach(&world, last, back, &blend, widths[back]).expect("the end has cross sections");
+        assert!(reach.tangent.is_empty(), "the back stands across the chain: {reach:?}");
+        assert!(
+            (reach.need - widths[back]).abs() < LINEAR_RESOLUTION,
+            "a cap across: {reach:?}"
+        );
+        // The other way: at the end of the straight top edge of `rounded_block` the arc of the corner on the top face
+        // leaves the vertex forwards, along the extension of the edge, and caps nothing either.
+        let mut world = World::new();
+        let body = rounded_block(&mut world);
+        let (a, b) = (Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+        let top = world
+            .body(body)
+            .edges()
+            .find(|e| {
+                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
+                ends.len() == 2
+                    && ends.iter().any(|p| p.dist(a) < LINEAR_RESOLUTION)
+                    && ends.iter().any(|p| p.dist(b) < LINEAR_RESOLUTION)
+            })
+            .expect("the straight top edge")
+            .id();
+        let spec = BlendChainSpec {
+            edges: vec![top],
+            section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            skip_unblendable: false,
+        };
+        let found = chains(&world, body, &[spec], |_| false).expect("the top edge can be rounded");
+        let blend = blend_of_edge(&world, top, &found[0]).expect("the blend of the top edge");
+        let widths = end_widths(&world, top, &blend).expect("the widths at its ends");
+        let k = usize::from(
+            world
+                .edge(top)
+                .end()
+                .is_some_and(|v| v.point().dist(b) < LINEAR_RESOLUTION),
+        );
+        let reach = cap_reach(&world, top, k, &blend, widths[k]).expect("the end has cross sections");
+        let v = world.vertex(
+            world
+                .edge(top)
+                .vertices()
+                .find(|v| v.point().dist(b) < LINEAR_RESOLUTION)
+                .expect("b")
+                .id(),
+        );
+        let arc: Vec<EdgeId> = v
+            .edges()
+            .filter(|e| matches!(e.curve(), pm_geometry::Curve::Circle(_)))
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(reach.tangent, arc, "the arc on the top face along the extension");
+    }
+
+    #[test]
+    fn a_smooth_edge_crossed_at_or_beyond_the_end_into_a_face_at_its_vertex_caps_the_blend() {
+        // The piece of the cap edge of `rounded_mouth` on the flank and the round of the mouth: the contact curve on
+        // the round crosses the smooth edge to the front, a face at the vertex where the chain ends. At the end of
+        // the chain or beyond it the front caps the blend; before the end, on the edge, the support changes there, the
+        // general case. A face away from the vertex (the back of the pocket) and a support are never caps.
+        let mut world = World::new();
+        let (body, cap) = rounded_mouth(&mut world);
+        let (chain, front) = cap_edge_chain(&world, body, cap);
+        let blend = blend_of_edge(&world, cap, &chain).expect("the blend of the cap edge");
+        let e = world.edge(cap);
+        let piece = TracedPiece {
+            edge: cap,
+            chain: 0,
+            blended: blend.blended.clone(),
+            range: (e.t0() - 1.0, e.t1() + 1.0),
+            supports: blend.faces,
+            width: CAP_EDGE_ROUND,
+            radius: CAP_EDGE_ROUND,
+            convex: false,
+            contacts: [None, None],
+        };
+        let at_v: Vec<FaceId> = world
+            .vertex(front)
+            .edges()
+            .flat_map(|x| x.lanes().map(|l| l.face().id()).collect::<Vec<_>>())
+            .filter(|f| !blend.faces.contains(f))
+            .collect();
+        let face_of_front = at_v[0];
+        assert!(
+            at_v.iter().all(|&f| f == face_of_front),
+            "one face at the vertex besides the supports"
+        );
+        let back = world
+            .body(body)
+            .faces()
+            .find(|f| !f.lanes().any(|l| l.edge().vertices().any(|v| v.id() == front)))
+            .expect("a face away from the vertex")
+            .id();
+        // The end of the edge at the front, and a step of a tenth of the edge beyond it and before it.
+        let (end, step) = if e.start().is_some_and(|v| v.id() == front) {
+            (e.t0(), -(e.t1() - e.t0()) / 10.0)
+        } else {
+            (e.t1(), (e.t1() - e.t0()) / 10.0)
+        };
+        let point = |t: f64| crossing_on_one_lane(t, t, Transition::Leaving);
+        assert!(caps_beyond_end(&world, &piece, &point(end + step), face_of_front));
+        assert!(caps_beyond_end(&world, &piece, &point(end), face_of_front));
+        assert!(!caps_beyond_end(&world, &piece, &point(end - step), face_of_front));
+        assert!(!caps_beyond_end(&world, &piece, &point(end + step), back));
+        assert!(!caps_beyond_end(&world, &piece, &point(end + step), blend.faces[1]));
+        // A place along the boundary that begins before the end and reaches beyond it: no cap, the part on the edge
+        // decides.
+        let (lo, hi) = if step < 0.0 {
+            (end + step, end - step)
+        } else {
+            (end - step, end + step)
+        };
+        let along = crossing_on_one_lane(lo, hi, Transition::Leaving);
+        assert!(!caps_beyond_end(&world, &piece, &along, face_of_front));
     }
 }

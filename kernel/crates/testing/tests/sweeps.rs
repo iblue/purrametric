@@ -578,3 +578,21 @@ fn the_round_of_an_edge_of_a_cap_over_the_smooth_rim_round_builds_every_half_mil
 fn the_round_of_an_edge_of_a_cap_over_the_smooth_rim_round_builds_every_tenth_of_a_millimetre_from_59_to_63() {
     sweep_smooth_rim(SMOOTH_RIM_STEP);
 }
+
+/// The test of bug reports 2026-10-30-123308 and 123359: the rounds of the edges of the upper wall of the pocket of a
+/// bowl, the convex arc of its mouth first, then the concave edges with the cap edges of the first round. The second
+/// round failed with `NoCap` at every whole radius from 1 to 9 where its chain ends at the front.
+const BOWL_TEST: &str = "bugs/rounds-of-the-mouth-and-the-pocket-edges-of-a-bowl-r7";
+
+/// The radii of the sweep of the rounds of the bowl: every millimetre below the wall of 10, the radius at which the
+/// contact curve of the round of the mouth on the front reaches its outer edge.
+const BOWL_RADII: [f64; 9] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+
+#[test]
+fn the_rounds_of_the_pocket_of_a_bowl_build_at_every_millimetre_below_its_wall() {
+    // The concave rounds add more than the convex round of the mouth takes away: the volume rises.
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(BOWL_TEST), "Fillet 2", &BOWL_RADII)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Rises);
+}

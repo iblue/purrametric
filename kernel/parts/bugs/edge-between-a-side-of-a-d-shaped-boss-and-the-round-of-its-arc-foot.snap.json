@@ -1,27 +1,24 @@
 {
   "test": "bugs/edge-between-a-side-of-a-d-shaped-boss-and-the-round-of-its-arc-foot",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 9,
-    "name": "Fillet 6",
-    "error": "Operation.Blend.Unclosed"
+    "type": "built"
   },
-  "hash": "2e3680293941112d",
+  "hash": "18ae3ef2367666a5",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 18,
-      "edges": 39,
-      "vertices": 24,
+      "faces": 20,
+      "edges": 45,
+      "vertices": 28,
       "genus": 0,
-      "volume": 197893.91867220323,
-      "area": 23491.363652197935,
+      "volume": 197833.50414579458,
+      "area": 23487.814952484165,
       "centroid": [
-        0.16734069712607377,
-        1.9752292628463262,
-        16.920785275002885
+        0.17009780842910355,
+        1.9727093964570561,
+        16.91502186196818
       ],
       "min": [
         -31.0,
@@ -51,7 +48,9 @@
         "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
         "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
         "Fillet 3 · Blend(Edge(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))",
-        "Fillet 5 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)))"
+        "Fillet 5 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)))",
+        "Fillet 6 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · Side(Sketch 3 / Arc 1)))",
+        "Fillet 6 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 2), Fillet 5 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Arc 1)))))"
       ]
     }
   ],
@@ -168,21 +167,21 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "Classifications": 35,
-        "CurveEvaluations": 306800,
-        "CurveSurfaceIntersections": 129,
-        "Fits": 37,
-        "LeafCopies": 23,
-        "MarchingSteps": 1575,
-        "NewtonSolves": 31005,
-        "NewtonSteps": 33562,
-        "NotConverged": 271,
-        "Projections": 114390,
-        "QuadratureIntervals": 219,
-        "RootSteps": 42682,
-        "SubdivisionPairs": 219,
-        "SurfaceEvaluations": 686069,
-        "SurfaceIntersections": 34
+        "Classifications": 21,
+        "CurveEvaluations": 135815,
+        "CurveSurfaceIntersections": 88,
+        "Fits": 10,
+        "LeafCopies": 20,
+        "MarchingSteps": 3590,
+        "NewtonSolves": 13001,
+        "NewtonSteps": 14994,
+        "NotConverged": 49,
+        "Projections": 90910,
+        "QuadratureIntervals": 1055,
+        "RootSteps": 15735,
+        "SubdivisionPairs": 221,
+        "SurfaceEvaluations": 327230,
+        "SurfaceIntersections": 16
       }
     }
   ]
