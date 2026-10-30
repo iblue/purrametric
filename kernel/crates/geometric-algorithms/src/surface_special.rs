@@ -13,13 +13,17 @@
 //! Lines and circles have exact curves in the parameter planes (generators and circles of the tube are parameter
 //! lines); an ellipse on a cylinder or a cone has a fitted one.
 
+use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     Circle, Cone, Curve, CurveEval, Cylinder, DomainLimit, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane,
     Surface, Torus,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_with_tolerance, larger_exact, sin_cos, sqrt,
+};
 
 use crate::create::{lies_in_plane, on_plane};
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
@@ -60,14 +64,18 @@ fn size(region: &SearchRegion) -> f64 {
 }
 
 /// The ellipse in which `plane` cuts `cylinder` obliquely; empty where the plane runs along the axis (the family of the
-/// parallel direction) or across it (the common axis).
+/// parallel direction, its normal perpendicular to the axis within the angular resolution) or across it (the common
+/// axis).
 fn ellipse_of(plane: &Plane, cylinder: &Cylinder) -> Option<Ellipse> {
     let (n, f) = (plane.frame().z(), cylinder.frame());
     let z = f.z();
     let cos = n.dot(z);
     let minor = z.cross(n).normalized()?;
-    if cos.abs() <= ANGULAR_RESOLUTION {
-        return None;
+    // The cosine of the angle between the unit normal and the axis against the angular resolution: within it the plane
+    // runs along the axis, and there is no ellipse.
+    match classify(cos, ANGULAR_RESOLUTION) {
+        Comparison::Within => return None,
+        Comparison::Less | Comparison::Greater => {}
     }
     let centre = f.origin() + z * ((plane.frame().origin() - f.origin()).dot(n) / cos);
     let major = n.cross(minor);
@@ -173,7 +181,12 @@ fn generators(
             lifts,
             stops: &[Stop::Shared(0.0, point)],
             contact,
-            deviation: (off * reach).max(LINEAR_RESOLUTION),
+            deviation: larger_exact(
+                off * reach,
+                LINEAR_RESOLUTION,
+                "a bound of the deviation and the floor of every tolerance, the larger of which bounds it; a tie changes \
+                 nothing",
+            ),
         };
         emit(pair, &lifted, geometry)?;
     }
@@ -199,15 +212,18 @@ fn common_directions(z1: Vec3, c1: f64, z2: Vec3, c2: f64, slack: f64) -> (Vec<V
     let base = z1 * l1 + z2 * l2;
     let across = z1.cross(z2);
     let rest = 1.0 - base.dot(base);
-    if rest < -slack {
-        return (Vec::new(), Contact::Transversal);
+    match classify(rest, slack) {
+        Comparison::Less => (Vec::new(), Contact::Transversal),
+        // Within the slack the circles touch: one direction, between the two they would give.
+        Comparison::Within => {
+            let d = base.normalized().expect("a direction of length near one");
+            (vec![d], Contact::Tangential)
+        }
+        Comparison::Greater => {
+            let m = sqrt(rest / across.dot(across));
+            (vec![base + across * m, base - across * m], Contact::Transversal)
+        }
     }
-    if rest <= slack {
-        let d = base.normalized().expect("a direction of length near one");
-        return (vec![d], Contact::Tangential);
-    }
-    let m = sqrt(rest / across.dot(across));
-    (vec![base + across * m, base - across * m], Contact::Transversal)
 }
 
 /// A plane against a cone: through the apex the generators, otherwise the ellipse where it meets every generator of
@@ -228,7 +244,12 @@ fn plane_cone(
     let top = apex(cone);
     let (sin, cos) = sin_cos(cone.half_angle());
     let mut geometry = Geometry::default();
-    if (top - plane.frame().origin()).dot(n).abs() <= tol {
+    // The distance of the apex from the plane against the tolerance: within it the plane runs through the apex.
+    let through_apex = match classify((top - plane.frame().origin()).dot(n), tol) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
+    };
+    if through_apex {
         // Through the apex: the generators in the plane, at the half angle from the axis. Two generators at ±θ from
         // the one between them leave 1 − |base|² = sin²α · θ² to `common_directions`, and the plane then misses the
         // plane tangent along the middle one by the angle φ = θ² · sin α · cos α / 2, so lies off the cone by φ · L
@@ -252,10 +273,23 @@ fn plane_cone(
     let steepest = (z - n * along)
         .normalized()
         .expect("the plane is not perpendicular to the axis");
-    let opening = along.abs() > sin;
-    if opening && along.abs() * s > tol {
+    // The plane closes around the cone (an ellipse) where the angle of its normal to the axis is smaller than that of
+    // the normal of a plane along a generator: |n · z| above sin α, by the rule for directions over the size of the
+    // region. Within it the plane runs along a generator, a parabola by the rule, and a plane perpendicular to the
+    // axis direction is a hyperbola: both are traced from the vertex, the general way of the conics.
+    let opening = match classify((along.abs() - sin) * s, tol) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    };
+    if opening && !n.is_perpendicular_within(z, s, tol) {
         let q = (plane.frame().origin() - top).dot(n) / along;
-        if q <= 0.0 {
+        if compare_exact(
+            q,
+            0.0,
+            "the place of the plane on the axis, the distance of the apex from it (beyond the tolerance) over n · z: its \
+             sign is far from the rounding",
+        ) != Ordering::Greater
+        {
             // The ellipse lies on the other half of the cone, which is not part of the surface.
             return Ok(Some(geometry));
         }
@@ -287,7 +321,16 @@ fn plane_cone(
             let generator = z * cos + w * sin;
             // top + λ · generator in the plane: (top + λ g − p0) · n = 0.
             let lambda = (plane.frame().origin() - top).dot(n) / generator.dot(n);
-            (lambda.is_finite() && lambda > 0.0).then(|| top + generator * lambda)
+            // The distance of the apex from the plane is beyond the tolerance, and |g · n| ≤ 1: λ is too, so its sign
+            // is far from the rounding.
+            (lambda.is_finite()
+                && compare_exact(
+                    lambda,
+                    0.0,
+                    "a distance along a generator to a plane that misses the apex beyond the tolerance: its sign is far \
+                     from the rounding",
+                ) == Ordering::Greater)
+                .then(|| top + generator * lambda)
         })
         .collect();
     Ok(Some(traced_from(pair.a, pair.b, pair.region, hints, tol, &vertices)?))
@@ -316,8 +359,15 @@ fn cone_ellipse(top: Vec3, z: Vec3, sin: f64, cos: f64, q: Vec3, m: Vec3, n: Vec
     let h = (centre - top).dot(z);
     let off = (centre - top - z * h).length();
     let rho = h * tan;
-    let b = sqrt((rho * rho - off * off).max(0.0));
-    if !(b > 0.0 && a >= b) {
+    let b = sqrt(larger_exact(
+        rho * rho - off * off,
+        0.0,
+        "a square, below 0 only by rounding; a tie changes nothing",
+    ));
+    // The precondition of the ellipse, exact: a degenerate one gives no closed form, and the pair is traced.
+    let valid = compare_exact(b, 0.0, "a semi-axis against the exact precondition of the ellipse") == Ordering::Greater
+        && compare_exact(a, b, "the semi-axes against the exact precondition of the ellipse") != Ordering::Less;
+    if !valid {
         return None;
     }
     let minor = n.cross(m);
@@ -341,7 +391,12 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
     let (n, f) = (plane.frame().z(), torus.frame());
     let s = size(pair.region);
     let offset = (f.origin() - plane.frame().origin()).dot(n);
-    if !n.is_perpendicular_within(f.z(), s, tol) || offset.abs() > tol {
+    // The distance of the centre from the plane against the tolerance: within it the axis lies in the plane.
+    let centred = match classify(offset, tol) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
+    };
+    if !n.is_perpendicular_within(f.z(), s, tol) || !centred {
         return Ok(None);
     }
     // The axis moved into the plane, and the direction w in the plane across it, perpendicular to both axes.
@@ -352,7 +407,11 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
     let w = n.cross(f.z()).normalized().expect("the plane runs along the axis");
     let u0 = f.local_vector(w).xy().azimuth();
     let reach = torus.major().abs() + torus.minor();
-    let deviation = LINEAR_RESOLUTION.max(offset.abs() + f.z().cross(axis).length() * reach);
+    let deviation = larger_exact(
+        LINEAR_RESOLUTION,
+        offset.abs() + f.z().cross(axis).length() * reach,
+        "the floor of every tolerance and a bound of the deviation, the larger of which bounds it; a tie changes nothing",
+    );
     let circles = [(u0, w), (u0 + PI, -w)].map(|(u, r)| {
         let frame = Frame::from_axes(origin + r * torus.major(), r, axis, r.cross(axis));
         (u, Curve::Circle(Circle::new(frame, torus.minor())))
@@ -401,7 +460,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
 /// Two cones with a common apex, not about a common axis: their common generators.
 fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (zx, zy) = (x.frame().z(), y.frame().z());
-    if apex(x).dist(apex(y)) > tol || zx.is_parallel_within(zy, size(pair.region), tol) {
+    if !apex(x).coincides(apex(y), tol) || zx.is_parallel_within(zy, size(pair.region), tol) {
         return Ok(None);
     }
     let (_, cx) = sin_cos(x.half_angle());
@@ -427,7 +486,12 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
     let (fx, fy) = (x.frame(), y.frame());
     let (d1, d2) = (fx.z(), fy.z());
     let across = d1.cross(d2);
-    if (x.radius() - y.radius()).abs() > tol || across.length() * size(pair.region) <= tol {
+    // Radii, measured lengths: within the tolerance they are equal.
+    let equal_radii = match compare_with_tolerance(x.radius(), y.radius(), tol) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
+    };
+    if !equal_radii || d1.is_parallel_within(d2, size(pair.region), tol) {
         return Ok(None);
     }
     // The point of each axis nearest to the other: the axes cross if they are within the tolerance.
@@ -437,7 +501,7 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
     let s1 = (w.dot(d1) - c * w.dot(d2)) / det;
     let s2 = (c * w.dot(d1) - w.dot(d2)) / det;
     let (p1, p2) = (fx.origin() + d1 * s1, fy.origin() + d2 * s2);
-    if p1.dist(p2) > tol {
+    if !p1.coincides(p2, tol) {
         return Ok(None);
     }
     let o = p1;
@@ -474,7 +538,12 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
             contact: Contact::Transversal,
             // Equal radii and crossing axes within the tolerance: the curves lie on the second cylinder within the
             // difference.
-            deviation: LINEAR_RESOLUTION.max((x.radius() - y.radius()).abs() + p1.dist(p2)),
+            deviation: larger_exact(
+                LINEAR_RESOLUTION,
+                (x.radius() - y.radius()).abs() + p1.dist(p2),
+                "the floor of every tolerance and a bound of the deviation, the larger of which bounds it; a tie \
+                 changes nothing",
+            ),
         };
         emit(pair, &lifted, &mut geometry)?;
     }

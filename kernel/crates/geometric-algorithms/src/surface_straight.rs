@@ -15,7 +15,7 @@ use pm_geometry::{
     AnalyticSurface, Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface,
     SurfaceEval, covers_period,
 };
-use pm_numerics::{Box2, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Comparison, Transform, Vec2, Vec3, classify, compare_parameters, larger_exact, smaller_exact};
 
 use crate::create::{along, lies_in_plane, on_plane};
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
@@ -137,7 +137,20 @@ fn section(
             let across = |points: &mut dyn Iterator<Item = Vec3>| {
                 points.fold(None, |range: Option<(f64, f64)>, x| {
                     let s = (x - q).dot(w);
-                    Some(range.map_or((s, s), |(lo, hi)| (lo.min(s), hi.max(s))))
+                    Some(range.map_or((s, s), |(lo, hi)| {
+                        (
+                            smaller_exact(
+                                lo,
+                                s,
+                                "places of points on the section, the outermost of which bound them",
+                            ),
+                            larger_exact(
+                                hi,
+                                s,
+                                "places of points on the section, the outermost of which bound them",
+                            ),
+                        )
+                    }))
                 })
             };
             let in_space = across(&mut region.space.corners().into_iter());
@@ -196,8 +209,12 @@ fn moved_profile(e: &ExtrusionSurface, origin: Vec3, region: &SearchRegion, tol:
         Curve::Circle(c) => c.frame().z().is_parallel_within(d, size, tol),
         Curve::Ellipse(el) => el.frame().z().is_parallel_within(d, size, tol),
         Curve::Nurbs(n) => {
+            // The offset of each control point along d from the first against the tolerance: within it the hull, and
+            // so the profile, lies in the plane through the first; beyond it the profile is traced.
             let base = n.points()[0];
-            n.points().iter().all(|&p| (p - base).dot(d).abs() <= tol)
+            n.points()
+                .iter()
+                .all(|&p| classify((p - base).dot(d), tol) == Comparison::Within)
         }
         Curve::Intersection(_) | Curve::Surface(_) => false,
     };
@@ -209,11 +226,26 @@ fn moved_profile(e: &ExtrusionSurface, origin: Vec3, region: &SearchRegion, tol:
         .transformed(&Transform::from_translation(d * (origin - base).dot(d))))
 }
 
-/// The meet of two optional ranges.
+/// The meet of two optional ranges of the parameter of a line; empty where they do not overlap by more than the
+/// parameter resolution (a sliver, where the line only grazes the region, is no range).
 fn clip(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> Option<(f64, f64)> {
     let ((a0, a1), (b0, b1)) = (a?, b?);
-    let (lo, hi) = (a0.max(b0), a1.min(b1));
-    (lo < hi).then_some((lo, hi))
+    let (lo, hi) = (
+        larger_exact(
+            a0,
+            b0,
+            "starts of ranges, the later of which starts their meet; a tie changes nothing",
+        ),
+        smaller_exact(
+            a1,
+            b1,
+            "ends of ranges, the earlier of which ends their meet; a tie changes nothing",
+        ),
+    );
+    match compare_parameters(lo, hi) {
+        Comparison::Less => Some((lo, hi)),
+        Comparison::Within | Comparison::Greater => None,
+    }
 }
 
 /// The curve in the parameter plane of a straight surface of the line x + t · d, where x is the point of its section
