@@ -1,0 +1,19 @@
+description = "A ring of radii 57.475 and 77.98 about the origin in the ground plane, revolved by 5.69 rad about the line x = 194.06 parallel to y: a tube on a torus, open by 0.59 rad. A cylinder of radius 98.78 about the line y = 6.11 parallel to x, from x = 0 to 70, removed: it cuts through the tube at its start and, near its end, the inner torus in two lenses beside the inner rim."
+
+# Checked by a Monte Carlo integration (4·10⁸ points in the box of the cylinder, membership by the definitions of the
+# ring, its sweep and the cylinder): the cylinder removes 280 062 ± 41, so 5.69 · 194.06 · π · (77.98² − 57.475²) −
+# 280 062 = 9 354 410 ± 41 remain, against 9 354 369 here. With the centroid of the removed part from the same points,
+# (40.861, 3.414, −36.388), and that of the sweep by Pappus, the centroid is (219.514, −0.1022, −5.290). The tube
+# keeps its hole: genus 1. Before, the lens near the end and the rest of the inner torus were one region, inside at
+# the seams of the lens and outside at those near the start: a bug of the boolean.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 34
+vertices = 22
+genus = 1
+volume = 9354368.909723388
+area = 940233.397252046
+centroid = [219.5151668162894, -0.10226029977294787, -5.29006111349695]

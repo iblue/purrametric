@@ -1,13 +1,13 @@
 //! Tests of the world: building, removing, rearranging, copying, compacting and checking, on a cube, a cylinder and
 //! a torus built by hand.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{
-    Circle, Circle2, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
-    SurfaceCurve, Torus,
+    Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
+    SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
@@ -2578,4 +2578,96 @@ fn an_edge_leaves_each_of_its_vertices_along_its_curve_away_from_it() {
     let (t, d) = edge.leaving(end);
     assert_eq!(t, edge.t1());
     assert_eq!(d, -edge.curve().derivative(edge.t1()));
+}
+
+/// A cone (radius 1 at v = 0, half angle π/4) as a face with one loop: the arc of the circle at v = 0 from u = 0 to
+/// π, the generator at u = π down to the apex, and the generator at u = 0 back up, so that the third lane begins half
+/// a turn from where the second ends, at the apex. `shift` moves the curve of the second lane in the parameter plane.
+/// Returns the face.
+fn cone_triangle(world: &mut World, shift: Vec2) -> FaceId {
+    let body = world.add_body(BodyKind::Solid, name(1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let cone = Cone::new(frame, 1.0, FRAC_PI_4);
+    let apex_v = cone.apex_v();
+    let surface = Surface::Cone(cone);
+    let (a, b, apex) = (surface.eval(0.0, 0.0), surface.eval(PI, 0.0), surface.eval(0.0, apex_v));
+    let [va, vb, vapex] = [a, b, apex].map(|p| world.add_vertex(p, None, None));
+    let arc = world.add_edge(
+        Curve::Circle(Circle::new(frame, 1.0)),
+        0.0,
+        PI,
+        Some(va),
+        Some(vb),
+        None,
+        None,
+    );
+    let mut line = |from: Vec3, to: Vec3, s: VertexId, e: VertexId| {
+        let direction = (to - from).normalized().expect("apart");
+        world.add_edge(
+            Curve::Line(Line::new(from, direction)),
+            0.0,
+            from.dist(to),
+            Some(s),
+            Some(e),
+            None,
+            None,
+        )
+    };
+    let down = line(b, apex, vb, vapex);
+    let up = line(apex, a, vapex, va);
+    // Along a generator v changes as fast as the length of the line: from v = 0 down to the apex and back.
+    let generator = |u: f64, from: f64, sign: f64| PCurve::Line2(Line2::new(Vec2::new(u, from), Vec2::new(0.0, sign)));
+    let lanes = vec![
+        LaneSpec {
+            edge: arc,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+        },
+        LaneSpec {
+            edge: down,
+            direction: Direction::Along,
+            pcurve: generator(PI + shift.x, shift.y, -1.0),
+        },
+        LaneSpec {
+            edge: up,
+            direction: Direction::Along,
+            pcurve: generator(0.0, apex_v, 1.0),
+        },
+    ];
+    world.add_face(shell, surface, Facing::Outward, name(2), None, vec![LoopSpec { lanes }])
+}
+
+#[test]
+fn a_loop_is_aligned_where_its_curves_form_a_chain_and_anywhere_along_a_pole() {
+    let mut world = World::new();
+    let triangle = cone_triangle(&mut world, Vec2::ZERO);
+    let at_apex = world.face(triangle).loops().next().expect("a loop");
+    assert!(at_apex.is_aligned(), "the jump of half a turn lies at the apex");
+    assert_eq!(at_apex.winding(), (0, 0));
+    world.check_aligned(triangle);
+    let body = cube(&mut world, 3);
+    let top = face_at_height(&world, body, 1.0);
+    assert!(
+        world.face(top).loops().all(|l| l.is_aligned()),
+        "a plane has no periods"
+    );
+}
+
+#[test]
+fn a_loop_whose_lane_lies_a_period_off_is_not_aligned_and_a_bug_to_check() {
+    let mut world = World::new();
+    let triangle = cone_triangle(&mut world, Vec2::new(TAU, 0.0));
+    let shifted = world.face(triangle).loops().next().expect("a loop");
+    assert!(
+        !shifted.is_aligned(),
+        "the second lane begins a turn from where the first ends"
+    );
+    assert_eq!(
+        shifted.winding(),
+        (0, 0),
+        "read from its ends the loop does not show it"
+    );
+    let payload = Bug::guard(move || world.check_aligned(triangle)).expect_err("a lane a period off");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
 }

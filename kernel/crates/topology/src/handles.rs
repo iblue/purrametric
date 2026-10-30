@@ -367,12 +367,53 @@ impl<'w> LoopRef<'w> {
     /// circles of a cylinder mantle, 0 in directions that are not periodic. Read from the ends of the curves, without
     /// evaluating a surface; not stored.
     ///
+    /// # Preconditions
+    /// The loop is aligned ([`LoopRef::is_aligned`]); otherwise the answer is off by the periods between its lanes.
+    ///
     /// # Cost
     /// Two evaluations of curves in the parameter plane.
     pub fn winding(self) -> (i32, i32) {
         let first = self.lanes().next().expect("a loop has a lane, kept by every method");
         let last = self.lanes().last().expect("a loop has a lane, kept by every method");
         winding(self.face().surface(), first.start_uv(), last.end_uv())
+    }
+
+    /// True if the curves of the lanes in the parameter plane form a chain: every lane begins where the one before it
+    /// ends, not whole periods away from it. On a surface without periods every loop is aligned. Every created loop
+    /// is, established by whoever creates or changes it (with `align_loop` of the geometric algorithms), and
+    /// [`LoopRef::winding`] reads its answer from that: from a loop whose lanes lie periods apart it reads those
+    /// periods as turns. Nearest whole periods, because a lane may begin up to the tolerance of its vertex away from
+    /// where the one before ends, far less than half a period.
+    ///
+    /// A lane that begins at a pole of the surface (within the tolerance of its vertex, [`Surface::is_pole`]) may
+    /// begin anywhere along the coordinate that contracts there: every value of it is the same point, e.g. the two
+    /// sides of a triangle on a cone that meet at its apex, half a turn apart. Such a junction says nothing about
+    /// the chain and is not tested.
+    ///
+    /// # Cost
+    /// O(1) on a surface without periods, else two evaluations of curves in the parameter plane per lane, and at a
+    /// junction whose ends lie periods apart the test for a pole.
+    pub fn is_aligned(self) -> bool {
+        let surface = self.face().surface();
+        if surface.periods() == (None, None) {
+            return true;
+        }
+        let mut lanes = self.lanes();
+        let Some(first) = lanes.next() else {
+            return true;
+        };
+        let mut end = first.end_uv();
+        for lane in lanes {
+            let start = lane.start_uv();
+            if winding(surface, end, start) != (0, 0) {
+                let tol = lane.start_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
+                if !surface.is_pole(start, tol) {
+                    return false;
+                }
+            }
+            end = lane.end_uv();
+        }
+        true
     }
 }
 

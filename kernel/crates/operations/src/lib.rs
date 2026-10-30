@@ -282,6 +282,9 @@ pub trait OperationsWorld {
     ///    of every other loop; inside means the loop falls into the new piece.
     /// 5. **Pieces of the chains:** after a split, every remaining chain lies in one of the two pieces, tested at the
     ///    middle of its first edge.
+    /// 6. **Alignment:** after every insertion the loops along the inserted edges are aligned in place, and every loop
+    ///    of the pieces concerned is checked to be ([`pm_topology::World::check_aligned`]), so that the windings and
+    ///    classifications of the next step see curves that form a chain; at the end every loop is put into [0, P).
     ///
     /// Afterwards every edge has in this face as many lanes as it has sides in the face: two where both sides belong
     /// to the face, also in the same piece (a slit after `join_loops` or `insert_slit`).

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_arena::Arena;
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{Curve, Surface};
+use pm_geometry::{Curve, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_trace::Module;
@@ -381,6 +381,32 @@ impl World {
         let b = self.bodies.get(body);
         if b.kind == BodyKind::Sheet && !b.shells.is_empty() {
             local_invariant([&b.name], "a sheet has exactly one shell".to_string());
+        }
+    }
+
+    /// Raises [`BugKind::LocalInvariant`] if a loop of `face` is not aligned ([`crate::LoopRef::is_aligned`]): the
+    /// methods that split and join faces take the curves of their lanes as given, so a caller that splits a face on a
+    /// periodic surface step by step checks after each step that it aligned the loops it changed, before a decision
+    /// reads their windings.
+    ///
+    /// # Preconditions
+    /// `face` exists.
+    ///
+    /// # Cost
+    /// O(1) on a surface without periods, else two evaluations of curves in the parameter plane per lane of the face.
+    pub fn check_aligned(&self, face: FaceId) {
+        let f = self.face(face);
+        if f.surface().periods() == (None, None) {
+            return;
+        }
+        if let Some(l) = f.loops().find(|l| !l.is_aligned()) {
+            local_invariant(
+                [&f.data().name],
+                format!(
+                    "the curves of the lanes of a loop form a chain in (u, v), not so loop {:?}",
+                    l.id()
+                ),
+            );
         }
     }
 

@@ -300,32 +300,88 @@ fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> 
 /// the lanes of a loop come from the old loops and from the chains, and a chain that winds around the surface ends a
 /// period away from where the old lanes continue.
 pub(crate) fn align_loops(world: &mut World, face: FaceId) {
-    let surface = world.face(face).surface().clone();
-    if surface.periods() == (None, None) {
+    if world.face(face).surface().periods() == (None, None) {
         return;
     }
     let loops: Vec<LoopId> = world.face(face).loops().map(|l| l.id()).collect();
     for l in loops {
-        let lanes: Vec<(LaneId, LoopPiece)> = world
-            .r#loop(l)
-            .lanes()
-            .map(|lane| {
-                let e = lane.edge();
-                let piece = LoopPiece {
-                    pcurve: lane.pcurve().clone(),
-                    t0: e.t0(),
-                    t1: e.t1(),
-                    reversed: lane.direction() == Direction::Against,
-                };
-                (lane.id(), piece)
-            })
-            .collect();
-        let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
-        for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, None)) {
-            if aligned != piece.pcurve {
-                world.lane_mut(id).set_pcurve(aligned);
-            }
+        align_loop(world, l, false);
+    }
+}
+
+/// Aligns one loop as [`align_loops`] does every loop of a face, or with `in_place` only so that its curves form a
+/// chain, the first lane where it lies: between the steps of [`imprint_face`] a loop stays in the copy of the
+/// parameter plane its piece was tested in, and only the end puts every loop of every piece into [0, P).
+///
+/// # Cost
+/// O(1) on a surface without periods, else O(lanes of the loop) evaluations and a clone of every curve.
+fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
+    let surface = world.r#loop(l).face().surface().clone();
+    if surface.periods() == (None, None) {
+        return;
+    }
+    let anchor = in_place.then(|| world.r#loop(l).lanes().next().expect("a loop has a lane").start_uv());
+    let lanes: Vec<(LaneId, LoopPiece)> = world
+        .r#loop(l)
+        .lanes()
+        .map(|lane| {
+            let e = lane.edge();
+            let piece = LoopPiece {
+                pcurve: lane.pcurve().clone(),
+                t0: e.t0(),
+                t1: e.t1(),
+                reversed: lane.direction() == Direction::Against,
+            };
+            (lane.id(), piece)
+        })
+        .collect();
+    let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
+    for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, anchor)) {
+        if aligned != piece.pcurve {
+            world.lane_mut(id).set_pcurve(aligned);
         }
+    }
+}
+
+/// Aligns the loops that run along the edges just inserted into `pieces` (the piece split or joined and the new one,
+/// if any) in place and checks that every loop of these pieces is aligned ([`World::check_aligned`]), so that every
+/// decision of the next step reads windings and tests points against aligned loops.
+///
+/// Decision: right after each insertion, not once at the end. The methods of the topology take the curves of a chain
+/// as given, and one chain cannot be aligned in both loops it enters: attached where it leaves its loop, it ends
+/// whole periods away from where the rest of the loop continues as soon as the split changes a winding (a pocket cut
+/// off the rim circle of a band on a torus leaves the rim loop winding once, but read from the ends of its curves it
+/// did not wind). The next split of the band at its other rim then found no loop winding against it, moved none into
+/// the new band, and left the rim with the piece on the far side of the chain: a region that was inside at one seam
+/// and outside at another. Only the loops along the inserted edges change their lanes; a moved loop keeps its own.
+/// Rejected: reading [`pm_topology::LoopRef::winding`] as the sum of the moves of the lanes, which answered that one
+/// question but left every other decision of the step (attachment, classification) on loops lying periods apart.
+/// Rejected: aligning every loop of both pieces, which costs as much as the check without being needed; normalizing
+/// the loops into [0, P) at each step, which moved them away from the probes of the pending chains and cost the
+/// classifications of crossed cylinders a fifth more work.
+/// Rejected: taking the contradicting seams in the classification of the boolean as a failure of the model; they
+/// showed a wrong imprint, which is a bug.
+///
+/// # Cost
+/// O(1) on a surface without periods (a plate with thousands of holes imprinted at once costs nothing here); else
+/// O(lanes of the loops along the edges) for the alignment and O(lanes of the pieces) for the check, as for the
+/// classification of the loops of the next step.
+fn align_inserted(world: &mut World, edges: &[EdgeId], pieces: &[FaceId]) {
+    let surface_has_periods = world.face(pieces[0]).surface().periods() != (None, None);
+    if !surface_has_periods {
+        return;
+    }
+    let loops: BTreeSet<LoopId> = edges
+        .iter()
+        .flat_map(|&e| world.edge(e).lanes())
+        .filter(|lane| pieces.contains(&lane.face().id()))
+        .map(|lane| lane.r#loop().id())
+        .collect();
+    for l in loops {
+        align_loop(world, l, true);
+    }
+    for &piece in pieces {
+        world.check_aligned(piece);
     }
 }
 
@@ -957,11 +1013,16 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
             .iter()
             .filter_map(|&c| insertion(world, piece_of[c], &chains[c]).map(|kind| (kind, c)))
             .min();
-        let (piece, new) = match next {
+        let edges_of = |lanes: &[LaneSpec]| -> Vec<EdgeId> { lanes.iter().map(|l| l.edge).collect() };
+        let (piece, new, inserted) = match next {
             Some((kind, c)) => {
                 pending.retain(|&x| x != c);
                 let piece = piece_of[c];
-                (piece, insert(world, piece, &chains[c], kind))
+                (
+                    piece,
+                    insert(world, piece, &chains[c], kind),
+                    edges_of(&chains[c].lanes),
+                )
             }
             None => {
                 let piece = piece_of[pending[0]];
@@ -971,12 +1032,16 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
                         pending.retain(|c| !used.contains(c));
                         let chain = Chain { lanes, closed: false };
                         let kind = insertion(world, piece, &chain).expect("a path runs from a loop to a loop");
-                        (piece, insert(world, piece, &chain, kind))
+                        (piece, insert(world, piece, &chain, kind), edges_of(&chain.lanes))
                     }
                     Some(NetPart::Slit(lanes, used)) => {
                         pending.retain(|c| !used.contains(c));
                         let chain = Chain { lanes, closed: false };
-                        (piece, insert(world, piece, &chain, Insertion::Slit))
+                        (
+                            piece,
+                            insert(world, piece, &chain, Insertion::Slit),
+                            edges_of(&chain.lanes),
+                        )
                     }
                     part => {
                         let (ring, used) = match part {
@@ -995,11 +1060,16 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
                         )
                         .lanes;
                         let loops = loops_inside(world, piece, &ring, None);
-                        (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
+                        let edges = edges_of(&ring);
+                        (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops), edges)
                     }
                 }
             }
         };
+        match new {
+            Some(new) => align_inserted(world, &inserted, &[piece, new]),
+            None => align_inserted(world, &inserted, &[piece]),
+        }
         if let Some(new) = new {
             pieces.push(new);
             let moved = moved_chains(
@@ -1757,6 +1827,122 @@ mod tests {
             let inside = loops_inside(&world, mantle, &planned, None);
             assert_eq!(inside, classified(&world, mantle, &region));
             assert_eq!(inside.len(), expected);
+        }
+    }
+
+    /// A circle of radius 1 about (3, 0, 0) in the ground plane revolved about the y axis by 5 rad: the face on the
+    /// torus, a band between the two rim circles, each a loop of one ring edge.
+    fn torus_band(world: &mut World) -> FaceId {
+        let frame = Frame::new(Vec3::new(3.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = [ProfileLoop {
+            segments: vec![ProfileSegment {
+                curve: Curve::Circle(Circle::new(frame, 1.0)),
+                t0: 0.0,
+                t1: TAU,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            }],
+            corners: vec![],
+        }];
+        let name = |t| Name::numbered(None, t, 1);
+        let sheet = world
+            .planar_sheet(Plane::new(frame), &profile, name(Token::Region), name(Token::Body))
+            .expect("valid");
+        let body = world
+            .revolve(
+                sheet,
+                &Line::new(Vec3::ZERO, Vec3::Y),
+                5.0,
+                name(Token::Body),
+                |w, cell| match cell {
+                    SweepCell::Side(e, _) => w.edge(e).name().cloned(),
+                    SweepCell::Cap(_, SweepEnd::Start) => Some(name(Token::Start)),
+                    SweepCell::Cap(_, SweepEnd::End) => Some(name(Token::End)),
+                    _ => None,
+                },
+            )
+            .expect("a piece of a torus");
+        world.remove_body(sheet);
+        world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Torus(_)))
+            .expect("the band")
+            .id()
+    }
+
+    /// Splits the ring edge of the rim loop `rim` of `face` where the parameter plane has (u, v) = (`u`, `v` ∓ 1/2)
+    /// and returns an edge on the surface from one place to the other: half a circle in (u, v), bulging into the face
+    /// along u by `into` · 1/2, run from v − 1/2 to v + 1/2 or, with `up` false, the other way.
+    fn chain_at_rim(world: &mut World, face: FaceId, rim: LoopId, u: f64, v: f64, into: f64, up: bool) -> ImprintEdge {
+        let surface = world.face(face).surface().clone();
+        let ring = world.r#loop(rim).lanes().next().expect("a rim lane").edge().id();
+        let half = 0.5;
+        let flip = if up { 1.0 } else { -1.0 };
+        let around = pm_geometry::Frame2::new(Vec2::new(u, v), Vec2::new(into, 0.0), Vec2::new(0.0, flip));
+        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(around, half));
+        let (t0, t1) = (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        let ends = [t0, t1].map(|t| {
+            let uv = pcurve.eval(t);
+            let p = surface.eval(uv.x, uv.y);
+            let vertex = world.add_vertex(p, None, None);
+            let e = world.edge(ring);
+            let (at, _) = e.curve().project(p, e.t0(), e.t1());
+            (vertex, at)
+        });
+        world.split_edges(&ends.map(|(vertex, t)| EdgeSplit { edge: ring, t, vertex }));
+        let curve = Curve::Surface(std::sync::Arc::new(pm_geometry::SurfaceCurve::new(
+            surface,
+            pcurve.clone(),
+        )));
+        let edge = world.add_edge(curve, t0, t1, Some(ends[0].0), Some(ends[1].0), None, None);
+        ImprintEdge { edge, pcurve }
+    }
+
+    #[test]
+    fn a_band_on_a_torus_keeps_both_rims_when_a_pocket_and_a_lens_are_cut_off_them() {
+        // A pocket cut off one rim of the band, then a lens off the other: the band between them keeps what is left of
+        // both rims, each piece cut off keeps its arc of its rim. Inserted one after the other, the rim that lost the
+        // pocket still winds once around the tube, and the lens must leave it with the band, whichever way the chains
+        // run. Read from the ends of the curves of an unaligned rim it did not wind, and the band took no rim along.
+        for up in [true, false] {
+            let mut world = World::new();
+            let face = torus_band(&mut world);
+            let rims: Vec<(LoopId, f64)> = world
+                .face(face)
+                .loops()
+                .map(|l| (l.id(), l.lanes().next().expect("a lane").start_uv().x))
+                .collect();
+            assert_eq!(rims.len(), 2, "a band between two rims");
+            let ((first, u0), (second, u1)) = (rims[0], rims[1]);
+            let into = (u1 - u0).signum();
+            let pocket = chain_at_rim(&mut world, face, first, u0, 1.0, into, up);
+            let lens = chain_at_rim(&mut world, face, second, u1, 1.0, -into, !up);
+            let pieces = world.imprint_face(face, &[pocket, lens]);
+            assert_eq!(world.check_topology(CheckScope::Operation), vec![], "up = {up}");
+            assert_eq!(pieces.len(), 3, "up = {up}");
+            let windings: Vec<Vec<(i32, i32)>> = pieces
+                .iter()
+                .map(|&f| world.face(f).loops().map(|l| l.winding()).collect())
+                .collect();
+            let band: Vec<FaceId> = pieces
+                .iter()
+                .zip(&windings)
+                .filter(|(_, w)| w.len() == 2 && w.iter().all(|&w| w != (0, 0)))
+                .map(|(&f, _)| f)
+                .collect();
+            assert_eq!(
+                band.len(),
+                1,
+                "up = {up}: one band with both rims, windings {windings:?}"
+            );
+            let others = windings.iter().filter(|w| w.as_slice() == [(0, 0)]).count();
+            assert_eq!(
+                others, 2,
+                "up = {up}: two discs cut off the rims, windings {windings:?}"
+            );
+            let middle = Vec2::new((u0 + u1) / 2.0, 1.0);
+            assert_eq!(world.face(band[0]).classify(middle), Containment::Inside, "up = {up}");
         }
     }
 }
