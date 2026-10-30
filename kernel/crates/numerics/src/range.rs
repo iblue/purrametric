@@ -40,6 +40,7 @@ impl Range {
     ///
     /// # Cost
     /// O(1).
+    #[inline]
     pub fn new(t0: f64, t1: f64) -> Range {
         assert!(
             compare_exact(
@@ -74,6 +75,7 @@ impl Range {
     ///
     /// # Cost
     /// O(1), two comparisons of parameters.
+    #[inline]
     pub fn holds(self, t: f64) -> Placement {
         match (compare_parameters(t, self.t0), compare_parameters(t, self.t1)) {
             (Comparison::Less, _) => Placement::Before,
