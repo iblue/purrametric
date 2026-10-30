@@ -243,8 +243,8 @@ impl<'g> Job<'g> {
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
         let offset = d.at(0) - foot;
-        // The offset from the foot lies along the normal, so its dot product with it is ±distance; at a distance of zero
-        // both signs give the same value.
+        // The offset from the foot lies along the normal, so its dot product with it is ±distance; at a distance of
+        // zero both signs give the same value.
         let below = compare_exact(
             offset.dot(normal),
             0.0,
@@ -473,8 +473,8 @@ impl<'g> Job<'g> {
                             let below = compare_exact(
                                 h0,
                                 0.0,
-                                "the side of the centre, of which the nearer extreme is taken; a tie, a conic within the \
-                                 tolerance of its centre, touches at either",
+                                "the side of the centre, of which the nearer extreme is taken; a tie, a conic within \
+                                 the tolerance of its centre, touches at either",
                             ) != Ordering::Greater;
                             let nearest = if below { phase } else { phase + PI };
                             candidates.push((nearest, Contact::Tangential));
@@ -1025,12 +1025,16 @@ impl<'g> Job<'g> {
                 points.push(p);
             }
         };
-        let on = |p: &Probe| p.signed.abs() <= PROJECTION_TARGET;
+        // A start value on the surface within the target of the root search.
+        let on = |p: &Probe| classify(p.signed, PROJECTION_TARGET) == Comparison::Within;
         for i in 0..n {
             if on(&probes[i]) {
                 add(ts[i], self.contact(ts[i]));
-            } else if probes[i].rate == 0.0 && probes[i].signed.abs() <= self.tol {
-                // An extremum on the start value itself.
+            } else if sign(probes[i].rate) == Ordering::Equal
+                && classify(probes[i].signed, self.tol) == Comparison::Within
+            {
+                // An extremum on the start value itself: the rate is zero there exactly; one beside zero is found by
+                // the search between the start values.
                 add(ts[i], Contact::Tangential);
             }
             if i + 1 == n {
@@ -1046,14 +1050,14 @@ impl<'g> Job<'g> {
             } else {
                 (ts[i + 1], probes[i + 1])
             };
-            if a.signed != 0.0 && b.signed != 0.0 && (a.signed < 0.0) != (b.signed < 0.0) {
+            if opposite(a.signed, b.signed) {
                 let signed = |x: f64| {
                     let p = self.probe(x);
                     (p.signed, p.rate)
                 };
                 let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
                 add(t, Contact::Transversal);
-            } else if a.signed != 0.0 && a.rate != 0.0 && b.rate != 0.0 && (a.rate < 0.0) != (b.rate < 0.0) {
+            } else if sign(a.signed) != Ordering::Equal && opposite(a.rate, b.rate) {
                 // An extremum of the signed distance between the start values: towards the surface a touch within the
                 // tolerance, or, beyond it, two piercings, one on each side of the extremum.
                 let rate = |x: f64| {
@@ -1063,8 +1067,16 @@ impl<'g> Job<'g> {
                 let m = Roots::find_in(rate, ta, tb, 0.0).map_err(|_| fail(ta))?;
                 let extremum = self.probe(m);
                 // Towards the surface: a minimum of the distance, below the farther end (a maximum lies above both).
-                let towards = extremum.signed.abs() < a.signed.abs().max(b.signed.abs());
-                if extremum.signed != 0.0 && (extremum.signed < 0.0) != (a.signed < 0.0) {
+                let towards = compare_exact(
+                    extremum.signed.abs(),
+                    larger_exact(
+                        a.signed.abs(),
+                        b.signed.abs(),
+                        "distances at the ends of a bracket, the farther of which bounds a minimum",
+                    ),
+                    "the distance at an extremum against the farther end of its bracket: a maximum lies above both",
+                ) == Ordering::Less;
+                if opposite(extremum.signed, a.signed) {
                     for (lo, hi) in [(ta, m), (m, tb)] {
                         let signed = |x: f64| {
                             let p = self.probe(x);
@@ -1073,7 +1085,7 @@ impl<'g> Job<'g> {
                         let t = Roots::find_in(signed, lo, hi, PROJECTION_TARGET).map_err(|_| fail(lo))?;
                         add(t, Contact::Transversal);
                     }
-                } else if towards && extremum.signed.abs() <= self.tol {
+                } else if towards && classify(extremum.signed, self.tol) == Comparison::Within {
                     add(m, Contact::Tangential);
                 }
             }
@@ -1092,12 +1104,21 @@ impl<'g> Job<'g> {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let half = (toward - t) / 2.0;
         let speed = self.curve.derivative(t).length();
-        if speed > 0.0 {
+        if compare_exact(speed, 0.0, "a speed, divided by where it is not zero") == Ordering::Greater {
+            let direction = match sign(half) {
+                Ordering::Less => -1.0,
+                Ordering::Equal | Ordering::Greater => 1.0,
+            };
             let mut step = self.tol / speed;
-            while step < half.abs() {
-                let x = t + step * half.signum();
+            while compare_exact(
+                step,
+                half.abs(),
+                "a step against the half gap, the bound of the stepping",
+            ) == Ordering::Less
+            {
+                let x = t + step * direction;
                 let p = self.probe(x);
-                if p.signed.abs() >= probe {
+                if has_left(p.signed, probe) {
                     return (x, p);
                 }
                 step *= PROBE_GROWTH;
@@ -1113,22 +1134,28 @@ impl<'g> Job<'g> {
     fn contact(&self, t: f64) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.curve.derivative(t).length();
-        if speed == 0.0 {
+        if compare_exact(speed, 0.0, "a speed, divided by where it is not zero") == Ordering::Equal {
             return Contact::Transversal;
         }
         let mut sides = [0.0, 0.0];
-        for (side, sign) in sides.iter_mut().zip([-1.0, 1.0]) {
+        for (side, direction) in sides.iter_mut().zip([-1.0, 1.0]) {
             let mut step = self.tol / speed;
-            while step * speed <= 2.0 * MODEL_EXTENT {
-                let signed = self.probe(t + sign * step).signed;
-                if signed.abs() >= probe {
+            while compare_exact(
+                step * speed,
+                2.0 * MODEL_EXTENT,
+                "a way along the curve against the model space, the bound of the stepping",
+            ) != Ordering::Greater
+            {
+                let signed = self.probe(t + direction * step).signed;
+                if has_left(signed, probe) {
                     *side = signed;
                     break;
                 }
                 step *= PROBE_GROWTH;
             }
         }
-        if sides[0] * sides[1] > 0.0 {
+        // The sides are signed distances of at least the probe distance, or zero where a side never left.
+        if sign(sides[0]) != Ordering::Equal && sign(sides[0]) == sign(sides[1]) {
             Contact::Tangential
         } else {
             Contact::Transversal
@@ -1154,12 +1181,18 @@ impl<'g> Job<'g> {
     /// surface. On a NURBS surface between, a Newton solve per start value up to the first beyond the tolerance. For a
     /// curve that lies on the surface, the fit.
     fn lying_on(&self, ts: &[f64], probes: &[Probe]) -> Result<Option<CurveSurfaceSection>, IntersectionError> {
-        let within = |p: &Probe| p.signed.abs() <= self.tol;
+        let within = |p: &Probe| classify(p.signed, self.tol) == Comparison::Within;
         if !probes.iter().any(within) {
             return Ok(None);
         }
         let largest = if probes.iter().all(within) {
-            probes.iter().map(|p| p.signed.abs()).fold(0.0, f64::max)
+            probes.iter().map(|p| p.signed.abs()).fold(0.0, |a, b| {
+                larger_exact(
+                    a,
+                    b,
+                    "distances at the start values, the largest of which is the deviation",
+                )
+            })
         } else if !self.probes_whole_surface() {
             match distance_along(
                 self.curve,
@@ -1186,7 +1219,9 @@ impl<'g> Job<'g> {
     /// # Errors
     /// [`IntersectionError::Unsupported`] at the middle of the range if the curve lies on the surface.
     fn check_whole(&self, probes: &[Probe]) -> Result<(), IntersectionError> {
-        let within = probes.iter().all(|p| p.signed.abs() <= self.tol);
+        let within = probes
+            .iter()
+            .all(|p| classify(p.signed, self.tol) == Comparison::Within);
         if within && is_longer_than(self.curve, self.t0, self.t1, self.tol) && self.stays_within(self.t0, self.t1) {
             return Err(IntersectionError::Unsupported(
                 self.curve.eval((self.t0 + self.t1) / 2.0),
@@ -1199,13 +1234,19 @@ impl<'g> Job<'g> {
     fn stays_within(&self, lo: f64, hi: f64) -> bool {
         samples(self.curve, lo, hi)
             .into_iter()
-            .all(|t| self.probe(t).signed.abs() <= self.tol + PROJECTION_TARGET)
+            .all(|t| classify(self.probe(t).signed, self.tol + PROJECTION_TARGET) == Comparison::Within)
     }
 
     /// Joins points between which the curve stays within the tolerance into one touch in the middle of the chain: the
     /// curve cuts the surface less deeply than the tolerance there, the case the closed forms report as one touch.
     fn join_shallow(&self, mut points: Vec<CurveSurfacePoint>) -> Vec<CurveSurfacePoint> {
-        points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        points.sort_by(|x, y| {
+            compare_exact(
+                x.t,
+                y.t,
+                "parameters of points, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         let mut joined: Vec<CurveSurfacePoint> = Vec::with_capacity(points.len());
         let mut chain_start = self.t0;
         for p in points {
@@ -1234,6 +1275,33 @@ fn section(t0: f64, t1: f64, pcurve: PCurve, deviation: f64) -> CurveSurfaceSect
         pcurve,
         deviation,
     }
+}
+
+/// The sign of a signed distance or of its rate at a start value, exactly: the root searches bracket a sign change of
+/// the value itself ([`Roots::find_in`]), so the brackets are decided by the same exact signs the searches need.
+fn sign(x: f64) -> Ordering {
+    compare_exact(
+        x,
+        0.0,
+        "a signed distance or its rate, whose exact sign the bracket of a root search needs",
+    )
+}
+
+/// True if `a` and `b` have opposite signs, neither zero: they bracket a root.
+fn opposite(a: f64, b: f64) -> bool {
+    let (sa, sb) = (sign(a), sign(b));
+    sa != Ordering::Equal && sb != Ordering::Equal && sa != sb
+}
+
+/// True if the curve has left the surface at a point with the signed distance `signed`: at least `probe` from it, the
+/// distance the stepping of the contact uses as its bound. The bound is the decision of the stepping, not a measured
+/// tolerance: a point at it has left.
+fn has_left(signed: f64, probe: f64) -> bool {
+    compare_exact(
+        signed.abs(),
+        probe,
+        "a distance against the probe distance, the bound of the stepping, which a point at it has reached",
+    ) != Ordering::Less
 }
 
 /// The frame of a conic, empty for every other curve.
