@@ -4,6 +4,7 @@
 //! Present is the reading of the solids of a STEP file ([`read_step`]): the exchange structure ([`Part21`]), its
 //! entities mapped onto the geometry of the kernel and a boundary description, built by
 //! `OperationsWorld::import_solids`. Writing files joins with its first use.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod part21;
 mod step;

@@ -32,6 +32,7 @@
 //! file fails with the number of the placement, and the import of single parts, the use the feature has, stays
 //! exact. Rejected: ignoring the placements (the solids of an assembly overlap at the origin of each part).
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -40,7 +41,7 @@ use pm_geometry::{
     Sphere, Surface, Torus,
 };
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, same_parameter};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, same_parameter};
 use pm_operations::prelude::*;
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 use pm_topology::{BodyId, Direction, Facing, World};
@@ -628,7 +629,12 @@ impl Reader<'_> {
         };
         let z = optional(position::AXIS, Vec3::Z)?;
         let x = optional(position::REF_DIRECTION, Vec3::X)?;
-        if z.length() == 0.0 {
+        if compare_exact(
+            z.length(),
+            0.0,
+            "a direction as the file writes it: only the zero vector has length 0, any other one normalizes",
+        ) == Ordering::Equal
+        {
             return Err(StepError::Malformed(number, "an axis of nonzero length"));
         }
         Frame::new(origin, z, x).ok_or(StepError::Malformed(number, "a reference direction off the axis"))
@@ -643,7 +649,13 @@ impl Reader<'_> {
         name: &'static str,
     ) -> Result<f64, StepError> {
         let value = real(parameters, index, number, name)? * self.units.length;
-        if !(value > 0.0 && value.is_finite()) {
+        if !value.is_finite()
+            || compare_exact(
+                value,
+                0.0,
+                "a length as the file gives it, checked against the rule of its entity: a length of 0 is none",
+            ) != Ordering::Greater
+        {
             return Err(StepError::Malformed(number, "a positive length"));
         }
         Ok(value)
@@ -672,7 +684,22 @@ impl Reader<'_> {
                     real(params, position::FIRST_SIZE, number, "the parameters of a surface")? * self.units.length;
                 let half_angle =
                     real(params, position::SECOND_SIZE, number, "the parameters of a surface")? * self.units.angle;
-                if !(radius >= 0.0 && half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
+                let valid = compare_exact(
+                    radius,
+                    0.0,
+                    "a radius as the file gives it, checked against the rule of the cone: 0 is its apex",
+                ) != Ordering::Less
+                    && compare_exact(
+                        half_angle,
+                        0.0,
+                        "an angle as the file gives it, checked against the rule of the cone: 0 is a cylinder",
+                    ) == Ordering::Greater
+                    && compare_exact(
+                        half_angle,
+                        std::f64::consts::FRAC_PI_2,
+                        "an angle as the file gives it, checked against the rule of the cone: a right angle is a plane",
+                    ) == Ordering::Less;
+                if !valid {
                     return Err(StepError::Malformed(
                         number,
                         "a cone with radius >= 0 and an angle in (0, 90°)",
@@ -689,7 +716,12 @@ impl Reader<'_> {
                 let inner = name == "DEGENERATE_TOROIDAL_SURFACE"
                     && !flag(params, position::SELECT_OUTER, number, "the parameters of a surface")?;
                 let major = if inner { -major } else { major };
-                if major <= -minor {
+                if compare_exact(
+                    major,
+                    -minor,
+                    "radii as the file gives them, checked against the rule of the torus: at R = -r it is a point",
+                ) != Ordering::Greater
+                {
                     return Err(StepError::Malformed(number, "a torus with R > -r"));
                 }
                 Surface::Torus(Torus::new(frame()?, major, minor))
@@ -727,7 +759,12 @@ impl Reader<'_> {
                 };
                 let direction = self.direction(d)?;
                 let length = direction.length();
-                if length == 0.0 {
+                if compare_exact(
+                    length,
+                    0.0,
+                    "a direction as the file writes it: only the zero vector has length 0, any other one normalizes",
+                ) == Ordering::Equal
+                {
                     return Err(StepError::Malformed(d, "a direction of nonzero length"));
                 }
                 Curve::Line(Line::new(origin, direction * (1.0 / length)))
@@ -736,7 +773,13 @@ impl Reader<'_> {
             "ELLIPSE" => {
                 let f = frame()?;
                 let (a, b) = (size(position::FIRST_SIZE)?, size(position::SECOND_SIZE)?);
-                if a >= b {
+                let larger = compare_exact(
+                    a,
+                    b,
+                    "semi-axes as the file gives them: which one is the major axis is a choice, and where they are equal \
+                     either frame describes the same curve",
+                );
+                if larger != Ordering::Less {
                     Curve::Ellipse(Ellipse::new(f, a, b))
                 } else {
                     // The kernel's ellipse has its major axis along x: turn the frame by a quarter about z.
@@ -792,7 +835,7 @@ impl Reader<'_> {
                 values: knots.get(position::KNOT_VALUES),
             },
             |i, k| {
-                points[i].dist(points[k]) <= LINEAR_RESOLUTION
+                points[i].coincides(points[k], LINEAR_RESOLUTION)
                     && (weights.is_empty() || same_weight(weights[i], weights[k]))
             },
         )?;
@@ -851,7 +894,7 @@ impl Reader<'_> {
         }
         // The control points (i, j) and (k, l) and their weights agree.
         let agree = |(i, j): (usize, usize), (k, l): (usize, usize)| {
-            rows[i][j].dist(rows[k][l]) <= LINEAR_RESOLUTION
+            rows[i][j].coincides(rows[k][l], LINEAR_RESOLUTION)
                 && (weights.is_empty() || same_weight(weights[i][j], weights[k][l]))
         };
         let axis = |degree: usize, count: usize, closed: usize, own: [usize; 2]| -> Result<SplineAxis<'_>, StepError> {
@@ -947,7 +990,7 @@ fn reals(list: &[Parameter], number: u64, name: &'static str) -> Result<Vec<f64>
 
 /// True if two weights agree within the linear resolution relative to the first: weights are ratios without unit.
 fn same_weight(a: f64, b: f64) -> bool {
-    (a - b).abs() <= LINEAR_RESOLUTION * a.abs()
+    compare_with_tolerance(a, b, LINEAR_RESOLUTION * a.abs()) == Comparison::Within
 }
 
 /// One direction of a B-spline as a file states it: the degree, the number of control points (or rows of them)
@@ -1006,10 +1049,20 @@ fn spline_knots(
         knots.extend(std::iter::repeat_n(k, m));
     }
     let clamped = knots.len() > 2 * degree
-        && knots[..=degree].iter().all(|&k| k == knots[0])
-        && knots[knots.len() - degree - 1..]
-            .iter()
-            .all(|&k| k == knots[knots.len() - 1]);
+        && knots[..=degree].iter().all(|&k| {
+            compare_exact(
+                k,
+                knots[0],
+                "knots of one spline as the file gives them: a clamped end repeats one value",
+            ) == Ordering::Equal
+        })
+        && knots[knots.len() - degree - 1..].iter().all(|&k| {
+            compare_exact(
+                k,
+                knots[knots.len() - 1],
+                "knots of one spline as the file gives them: a clamped end repeats one value",
+            ) == Ordering::Equal
+        });
     let periodic = axis.closed && !clamped;
     let (knots, first) = if periodic {
         if n <= degree || knots.len() != most {
