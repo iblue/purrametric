@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 9,
     "name": "Fillet 18",
-    "error": "Operation.Blend.Unsupported.Support"
+    "error": "Operation.Blend.IntersectionFailed"
   },
   "hash": "e7c4742e312de262",
   "bodies": [
@@ -152,15 +152,21 @@
     {
       "feature": "Fillet 18",
       "counters": {
-        "Classifications": 104,
-        "CurveEvaluations": 384654,
-        "Fits": 182,
-        "NewtonSolves": 45782,
-        "NewtonSteps": 52285,
-        "NotConverged": 319,
-        "Projections": 8981,
-        "RootSteps": 4623,
-        "SurfaceEvaluations": 734011
+        "Classifications": 160,
+        "CurveEvaluations": 451155,
+        "CurveSurfaceIntersections": 198,
+        "Fits": 195,
+        "LeafCopies": 9,
+        "MarchingSteps": 1805,
+        "NewtonSolves": 55954,
+        "NewtonSteps": 64363,
+        "NotConverged": 428,
+        "Projections": 20588,
+        "QuadratureIntervals": 1116,
+        "RootSteps": 8123,
+        "SubdivisionPairs": 1197,
+        "SurfaceEvaluations": 870358,
+        "SurfaceIntersections": 73
       }
     }
   ]

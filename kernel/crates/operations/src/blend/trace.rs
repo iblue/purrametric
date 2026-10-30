@@ -264,6 +264,16 @@ impl TracedPiece {
             .as_ref()
             .expect("only the side of a ring piece whose contact point is a pole has no contact curve")
     }
+
+    /// The support `side` and the place of the contact point on it at the end `k` (0 the start, 1 the end) of the
+    /// range: where the piece meets the next of its chain at a joint ([`support_change`]).
+    ///
+    /// # Preconditions
+    /// The side has a contact curve.
+    pub fn contact_at_end(&self, side: usize, k: usize) -> (FaceId, Vec2) {
+        let u = if k == 0 { self.range.0 } else { self.range.1 };
+        (self.supports[side], self.contact(side).on_support.eval(u))
+    }
 }
 
 /// The result of phase B: the sheet and its pieces.
@@ -2148,7 +2158,8 @@ impl<'w> Builder<'w> {
                     for (side, &corner) in corners[k].iter().enumerate() {
                         let other = if same { side } else { 1 - side };
                         let on_edge = !matches!(self.corners.corners[corner].on, CornerOn::Nothing);
-                        if traced[j].supports[other] != piece.supports[side] && !on_edge {
+                        let (a, b) = (piece.contact_at_end(side, k), traced[j].contact_at_end(other, kj));
+                        if a.0 != b.0 && !on_edge && on_support(self.world, a) && on_support(self.world, b) {
                             return Err(BlendError::Unsupported(BlendUnsupported::Support(
                                 piece.edge,
                                 traced[j].edge,
@@ -2172,7 +2183,7 @@ impl<'w> Builder<'w> {
                     let on = match ends[i][k] {
                         PieceEnd::Joint(j, kj) => {
                             let other = if k != kj { side } else { 1 - side };
-                            let (a, b) = (piece.supports[side], traced[j].supports[other]);
+                            let (a, b) = (piece.contact_at_end(side, k), traced[j].contact_at_end(other, kj));
                             support_change(self.world, a, b, p, tol).ok_or(BlendError::Unsupported(
                                 BlendUnsupported::Support(piece.edge, traced[j].edge),
                             ))?
@@ -3844,12 +3855,29 @@ fn touches_within(segments: &[Segment], (lo, hi): (f64, f64)) -> bool {
 /// both lie on the same support; on the smooth edge between their supports if the support changes there (the arcs
 /// and lines of a rounded rim, whose faces continue each other tangentially at the vertex of the joint), a vertex at
 /// an end of that edge; none if the supports differ without such an edge through p, a change of support the sheet
-/// does not resolve. On the edge as [`on_edge_within`] decides.
-fn support_change(world: &World, a: FaceId, b: FaceId, p: Vec3, tol: f64) -> Option<CornerOn> {
+/// does not resolve. On the edge as [`on_edge_within`] decides. Without such an edge the supports are compared only
+/// where both contact points lie on them, `uv_a` on `a` and `uv_b` on `b` inside or on the boundary: where one lies off
+/// its support, the joint is no change of support, its corner lies on nothing, and the segments of each piece decide
+/// the part off its support as everywhere (an overflow, a notch or too big).
+///
+/// Decision: off a support the joint is no change. The two joints that failed as a change no edge resolves had no
+/// crossing at all: at the vertex between a round of r = 18 along an edge on a cylinder and one along the next edge
+/// on a plane, the contact curve on the cylinder ran 0.69 to 0.74 beside the smooth edge between them, parallel to it
+/// over its whole piece, while that on the plane lay outside the plane over the whole of its piece; at another, both
+/// contact curves lay outside their faces up to the joint, from u = −45 on one edge and up to 1.9 on the other.
+/// Rejected: carrying the change on across the joint until a contact curve crosses the smooth edge, as none does;
+/// growing the tolerance of the joint to the 0.78 and 4.2 the contact points lie apart, which would be tuning.
+fn support_change(
+    world: &World,
+    (a, uv_a): (FaceId, Vec2),
+    (b, uv_b): (FaceId, Vec2),
+    p: Vec3,
+    tol: f64,
+) -> Option<CornerOn> {
     if a == b {
         return Some(CornerOn::Nothing);
     }
-    world.face(a).lanes().find_map(|lane| {
+    let on_edge = world.face(a).lanes().find_map(|lane| {
         let e = lane.edge();
         let between = e.lanes().any(|o| o.face().id() == b);
         let smooth = e.is_smooth() || e.convexity((e.t0() + e.t1()) / 2.0) == Convexity::Smooth;
@@ -3860,7 +3888,20 @@ fn support_change(world: &World, a: FaceId, b: FaceId, p: Vec3, tol: f64) -> Opt
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(e.id(), t),
         })
+    });
+    on_edge.or_else(|| {
+        let off = !on_support(world, (a, uv_a)) || !on_support(world, (b, uv_b));
+        off.then_some(CornerOn::Nothing)
     })
+}
+
+/// Whether the contact point at the place `uv` of the face `support` lies on it, inside or on its boundary, not off
+/// it beyond an edge.
+///
+/// # Cost
+/// A classification of `uv` in the face.
+fn on_support(world: &World, (support, uv): (FaceId, Vec2)) -> bool {
+    world.face(support).classify(uv) != Containment::Outside
 }
 
 /// The parameter of `edge` at which the contact point `p` lies on it: within the tolerance `tol` of the contact curve
@@ -3935,14 +3976,15 @@ mod tests {
     use pm_topology::{BodyId, EdgeId, FaceId, World};
 
     use super::{
-        Change, CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, first_change, on_edge_within,
-        support_change, trace,
+        Change, Containment, CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, first_change,
+        on_edge_within, support_change, trace,
     };
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
     use crate::boolean_tests::{block, column, prism};
     use pm_face_algorithms::Transition;
+    use pm_face_algorithms::prelude::*;
 
     /// The radius of the round of the edge of the cube.
     const RADIUS: f64 = 2.0;
@@ -4216,6 +4258,47 @@ mod tests {
         (id, a, b)
     }
 
+    /// The face `f` with the place of the foot of `p` on its plane, inside the face or beyond it: a contact point on
+    /// its support.
+    fn on_face(world: &World, f: FaceId, p: Vec3) -> (FaceId, Vec2) {
+        let uv = world
+            .face(f)
+            .surface()
+            .uv_of(p, Vec2::ZERO)
+            .expect("a side of a prism is a plane");
+        (f, uv)
+    }
+
+    #[test]
+    fn a_joint_whose_contact_point_lies_off_its_support_is_no_change_of_support() {
+        let mut world = World::new();
+        let (_, first, second) = kinked_prism(&mut world, true);
+        let tol = LINEAR_RESOLUTION;
+        // Both contact points inside their sides, far from the smooth edge between them: a change no edge resolves.
+        let (p, q) = (
+            Vec3::new(0.5 * SIDE, 0.0, 0.0),
+            Vec3::new(1.5 * SIDE, 0.5 * SIDE * KINK, 0.0),
+        );
+        let (f, uv) = on_face(&world, first, p);
+        let (a, b) = if world.face(f).classify(uv) == Containment::Inside {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        assert!(support_change(&world, on_face(&world, a, p), on_face(&world, b, q), p, tol).is_none());
+        // The contact point of the next piece above the prism, off its side: no change, the corner lies on nothing.
+        let above = q + Vec3::new(0.0, 0.0, 40.0);
+        let off = support_change(&world, on_face(&world, a, p), on_face(&world, b, above), p, tol);
+        assert_eq!(off, Some(CornerOn::Nothing));
+        let off = support_change(&world, on_face(&world, b, above), on_face(&world, a, p), p, tol);
+        assert_eq!(off, Some(CornerOn::Nothing));
+        // On the same support the joint is inside it, off or not.
+        assert_eq!(
+            support_change(&world, on_face(&world, a, p), on_face(&world, a, p), p, tol),
+            Some(CornerOn::Nothing)
+        );
+    }
+
     #[test]
     fn a_contact_point_off_a_smooth_edge_by_a_gap_up_to_the_largest_local_tolerance_lies_on_it() {
         let mut world = World::new();
@@ -4231,7 +4314,14 @@ mod tests {
         let t = on_edge(&world, beside(gap)).expect("on the smooth edge");
         assert!(world.edge(edge).curve().eval(t).dist(beside(0.0)) < LINEAR_RESOLUTION);
         // The corner there takes the gap into its tolerance.
-        let on = support_change(&world, a, b, beside(gap), tol).expect("the support changes on the smooth edge");
+        let on = support_change(
+            &world,
+            on_face(&world, a, beside(gap)),
+            on_face(&world, b, beside(gap)),
+            beside(gap),
+            tol,
+        )
+        .expect("the support changes on the smooth edge");
         assert!(matches!(on, CornerOn::Edge(e, _) if e == edge), "{on:?}");
         let mut corners = Corners {
             world: &world,
@@ -4241,7 +4331,8 @@ mod tests {
         assert!(corners.corners[corner].tol >= gap, "{}", corners.corners[corner].tol);
         // Above the largest local tolerance: off the edge, no change there.
         assert_eq!(on_edge(&world, beside(2.0 * MAX_LOCAL_TOL)), None);
-        assert!(support_change(&world, a, b, beside(2.0 * MAX_LOCAL_TOL), tol).is_none());
+        let far = beside(2.0 * MAX_LOCAL_TOL);
+        assert!(support_change(&world, on_face(&world, a, far), on_face(&world, b, far), far, tol).is_none());
         // Nearer to the top edge of a side than to the smooth edge: not on it, though within the gap.
         let near_top = Vec3::new(SIDE - 0.6 * MAX_LOCAL_TOL, 0.0, 30.0 - 0.1 * MAX_LOCAL_TOL);
         assert_eq!(on_edge(&world, near_top), None);
