@@ -1313,10 +1313,29 @@ impl TracedBranch {
     }
 
     /// The direction from the seed in which t lies on an open branch: ahead for t > 0, behind for t < 0; the seed
-    /// itself ahead, unless the branch ends there ahead (it starts at a singular point).
+    /// itself ahead, unless the branch ends there ahead ([`TracedBranch::has_pieces`] of the first chunk ahead).
+    ///
+    /// Decision: the seed belongs ahead by the same question by which the reach ends the branch there, the pieces of
+    /// that chunk, not by the nodes of its guide. Where the pieces of the first chunk ahead cannot be refined, the reach
+    /// ends the branch at the seed with [`DomainLimit::Singular`], and the seed is the end of the pieces behind; asked
+    /// by the nodes of the guide, the seed lay ahead, where there are no pieces, and its evaluation panicked although
+    /// it lay in the domain (a cut of two rounds of a spindle, r = 25).
     fn direction_of(&self, t: f64) -> Direction {
-        let ahead = t > 0.0 || (t == 0.0 && self.chunk(Direction::Ahead, 0).is_some_and(|c| c.nodes.len() >= 2));
-        if ahead { Direction::Ahead } else { Direction::Behind }
+        if t > 0.0 || (t == 0.0 && self.has_pieces(Direction::Ahead, 0)) {
+            Direction::Ahead
+        } else {
+            Direction::Behind
+        }
+    }
+
+    /// Whether chunk `k` in `direction` has pieces: its guide has two nodes at least and they can be refined
+    /// ([`TracedBranch::refine`]). Where it has none the branch ends at the start of the chunk: the one question for
+    /// the reach of the branch ([`TracedBranch::reach`]) and for the side of the seed ([`TracedBranch::direction_of`]).
+    ///
+    /// # Cost
+    /// The pieces of the chunk and those before it, built on first use.
+    fn has_pieces(&self, direction: Direction, k: usize) -> bool {
+        self.piece_chunk(direction, k).is_some()
     }
 
     /// True if t lies in a zone of touch, see [`TracedBranch::zone_ranges`].
@@ -1522,7 +1541,7 @@ impl TracedBranch {
             let chunk = self
                 .chunk(direction, k)
                 .expect("an open branch ends with a reason in its last chunk");
-            if self.piece_chunk(direction, k).is_none() {
+            if !self.has_pieces(direction, k) {
                 return (chunk.nodes[0].t, Some(DomainLimit::Singular));
             }
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
@@ -2476,5 +2495,55 @@ impl BitHash for IntersectionPCurve {
         };
         side.bit_hash(state);
         self.shift.bit_hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cylinder, Frame, Plane};
+
+    /// The line x = 2, y = 0 where the plane y = 0 cuts the cylinder of radius 2 about z, from its seed (2, 0, 0).
+    fn line_of_a_plane_and_a_cylinder() -> IntersectionCurve {
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
+        ));
+        let cylinder = Surface::Cylinder(Cylinder::new(axis, 2.0));
+        let position = Vec3::new(2.0, 0.0, 0.0);
+        let uv = |s: &Surface| s.implicit().expect("analytic").uv_of(position, Vec2::ZERO);
+        let seed = GuidePoint {
+            position,
+            uv_a: uv(&plane),
+            uv_b: uv(&cylinder),
+        };
+        IntersectionCurve::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false)
+    }
+
+    #[test]
+    fn a_seed_belongs_ahead_exactly_where_the_reach_goes_on_ahead() {
+        // The general case: the pieces ahead exist, the seed lies ahead and the reach goes on.
+        let curve = line_of_a_plane_and_a_cylinder();
+        assert_eq!(curve.branch.direction_of(0.0), Direction::Ahead);
+        assert_eq!(curve.branch.reach(Direction::Ahead, 1.0), (1.0, None));
+        // The first chunk ahead has nodes but no pieces, as where its refinement fails: simulated by building its
+        // link of the pieces empty before anything asks for it. The reach ends the branch at the seed, and the seed
+        // belongs behind, where it is evaluated.
+        let ended = line_of_a_plane_and_a_cylinder();
+        assert!(ended.branch.pieces_ahead.get(0, |_| None).is_none());
+        assert!(
+            ended
+                .branch
+                .chunk(Direction::Ahead, 0)
+                .is_some_and(|c| c.nodes.len() >= 2)
+        );
+        assert_eq!(ended.branch.direction_of(0.0), Direction::Behind);
+        assert_eq!(
+            ended.branch.reach(Direction::Ahead, 1.0),
+            (0.0, Some(DomainLimit::Singular))
+        );
+        let d = ended.domain(-1.0, 1.0);
+        assert_eq!((d.t0, d.t1, d.end), (-1.0, 0.0, Some(DomainLimit::Singular)));
+        assert!(ended.eval(0.0).dist(Vec3::new(2.0, 0.0, 0.0)) < 1e-9);
     }
 }

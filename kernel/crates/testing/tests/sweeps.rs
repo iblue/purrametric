@@ -54,14 +54,15 @@ enum Volume {
     Falls,
 }
 
-/// Checks a sweep of a round: every point built one valid body, and its volume follows the radius as `volume` says.
-fn assert_builds_following(points: &[SweepPoint], volume: Volume) {
+/// Checks a sweep of a round: every point built `bodies` valid bodies, and their volume follows the radius as `volume`
+/// says.
+fn assert_builds_following(points: &[SweepPoint], bodies: usize, volume: Volume) {
     let mut last: Option<f64> = None;
     for p in points {
         assert_eq!(p.outcome, TestOutcome::Built, "r = {}", p.radius);
         assert!(p.failures.is_empty(), "r = {}: {:?}", p.radius, p.failures);
-        assert_eq!(p.bodies.len(), 1, "r = {}", p.radius);
-        let now = p.bodies[0].volume;
+        assert_eq!(p.bodies.len(), bodies, "r = {}", p.radius);
+        let now: f64 = p.bodies.iter().map(|b| b.volume).sum();
         if let Some(before) = last {
             let follows = match volume {
                 Volume::Rises => now > before,
@@ -78,8 +79,8 @@ fn assert_builds_following(points: &[SweepPoint], volume: Volume) {
 }
 
 /// Asserts that the fillet `fillet` fails cleanly at every point of `points`: a failure of the feature, not a bug, with
-/// the valid body before it.
-fn assert_fails_cleanly(points: &[SweepPoint], fillet: &str) {
+/// the `bodies` valid bodies before it.
+fn assert_fails_cleanly(points: &[SweepPoint], bodies: usize, fillet: &str) {
     for p in points {
         assert!(
             matches!(&p.outcome, TestOutcome::FeatureFailed { name, .. } if name == fillet),
@@ -88,7 +89,7 @@ fn assert_fails_cleanly(points: &[SweepPoint], fillet: &str) {
             p.outcome
         );
         assert!(p.failures.is_empty(), "r = {}: {:?}", p.radius, p.failures);
-        assert_eq!(p.bodies.len(), 1, "r = {}: the body before the fillet", p.radius);
+        assert_eq!(p.bodies.len(), bodies, "r = {}: the body before the fillet", p.radius);
     }
 }
 
@@ -109,7 +110,7 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
     let points = TestRunner::new(repository_parts(), Timing::Reported)
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &FOOT_RADII)
         .expect("the part has the fillet");
-    assert_builds_following(&points, Volume::Rises);
+    assert_builds_following(&points, 1, Volume::Rises);
 }
 
 #[test]
@@ -119,7 +120,7 @@ fn a_sweep_reports_a_radius_at_which_the_fillet_fails_with_the_body_before_it() 
     let points = runner
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &[12.0])
         .expect("the part has the fillet");
-    assert_fails_cleanly(&points, "Fillet 4");
+    assert_fails_cleanly(&points, 1, "Fillet 4");
 }
 
 #[test]
@@ -152,7 +153,7 @@ fn sweep_spindle(test: &str, fillet: &str, step: f64, volume: Volume) {
     let points = TestRunner::new(repository_parts(), Timing::Reported)
         .sweep_fillet(&part_test(test), fillet, &radii(step, SPINDLE_LARGEST))
         .expect("the part has the fillet");
-    assert_builds_following(&points, volume);
+    assert_builds_following(&points, 1, volume);
 }
 
 #[test]
@@ -238,7 +239,7 @@ fn sweep_crossed(step: f64) {
         .sweep_fillet(&test, CROSSED_FILLET, &radii(step, CROSSED_LARGEST))
         .expect("the part has the fillet");
     let (kept, consumed) = CROSSED_FACES;
-    assert_builds_following(&points, Volume::Falls);
+    assert_builds_following(&points, 1, Volume::Falls);
     // Half a fine step below the radius, to which it is known, so that the rounding of k · step does not decide.
     assert_faces(&points, |r| {
         if r < CROSSED_CONSUMED - CROSSED_STEP / 2.0 {
@@ -250,7 +251,7 @@ fn sweep_crossed(step: f64) {
     let beyond = runner
         .sweep_fillet(&test, CROSSED_FILLET, &CROSSED_BEYOND)
         .expect("the part has the fillet");
-    assert_fails_cleanly(&beyond, CROSSED_FILLET);
+    assert_fails_cleanly(&beyond, 1, CROSSED_FILLET);
 }
 
 #[test]
@@ -296,12 +297,12 @@ fn sweep_corner(step: f64) {
     let points = runner
         .sweep_fillet(&test, CORNER_FILLET, &radii(step, CORNER_LARGEST))
         .expect("the part has the fillet");
-    assert_builds_following(&points, Volume::Falls);
+    assert_builds_following(&points, 1, Volume::Falls);
     assert_faces(&points, |_| CORNER_FACES);
     let reported = runner
         .sweep_fillet(&test, CORNER_FILLET, &[CORNER_REPORTED])
         .expect("the part has the fillet");
-    assert_fails_cleanly(&reported, CORNER_FILLET);
+    assert_fails_cleanly(&reported, 1, CORNER_FILLET);
 }
 
 #[test]
@@ -349,7 +350,7 @@ fn sweep_spheres(step: f64) {
     let points = TestRunner::new(repository_parts(), Timing::Reported)
         .sweep_fillet(&part_test(SPHERES_TEST), SPHERES_FILLET, &swept)
         .expect("the part has the fillet");
-    assert_builds_following(&points, Volume::Rises);
+    assert_builds_following(&points, 1, Volume::Rises);
 }
 
 #[test]
@@ -361,4 +362,56 @@ fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_
 #[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
 fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_quarter_millimetre_up_to_twelve() {
     sweep_spheres(SPHERES_STEP);
+}
+
+/// The test of bug report 2026-10-30-003819 at r = 24: the rim of a cut through the round of the waist of the
+/// spindle.
+const RIM_TEST: &str = "fillet/spindle/round-of-the-rim-of-a-cut-through-the-waist-round-of-a-spindle-r24";
+
+/// The bodies of [`RIM_TEST`]: the cut parts the spindle in three before the round.
+const RIM_BODIES: usize = 3;
+
+/// The fillet of [`RIM_TEST`].
+const RIM_FILLET: &str = "Fillet 12";
+
+/// The step of the fine sweep of the round of the rim, in mm: a millimetre, five times finer than the step of the
+/// report, which built from 5 to 20 and aborted at 25.
+const RIM_STEP: f64 = 1.0;
+
+/// The step of the coarse sweep of the round of the rim in the gate, in mm: four, at which it stays within a few
+/// seconds.
+const RIM_GATE_STEP: f64 = 4.0;
+
+/// The largest radius of the sweeps of the round of the rim: 24, below the band from 25.0 to 25.2 in which the
+/// fillet builds a body whose area does not converge, where two pieces of the sheet meet G1 across a third.
+const RIM_LARGEST: f64 = 24.0;
+
+/// Radii beyond the sweep, where the ball no longer fits between the faces of the rim (Operation.Blend.TooBig from
+/// 25.4): the fillet fails cleanly there, never as a bug.
+const RIM_BEYOND: [f64; 3] = [25.5, 27.0, 30.0];
+
+/// Sweeps the round of the rim in steps of `step` up to [`RIM_LARGEST`]: it builds at every radius with a falling
+/// volume, and fails cleanly at the radii of [`RIM_BEYOND`].
+fn sweep_rim(step: f64) {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(RIM_TEST);
+    let points = runner
+        .sweep_fillet(&test, RIM_FILLET, &radii(step, RIM_LARGEST))
+        .expect("the part has the fillet");
+    assert_builds_following(&points, RIM_BODIES, Volume::Falls);
+    let beyond = runner
+        .sweep_fillet(&test, RIM_FILLET, &RIM_BEYOND)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&beyond, RIM_BODIES, RIM_FILLET);
+}
+
+#[test]
+fn the_round_of_the_rim_of_a_cut_through_the_waist_round_of_a_spindle_builds_every_four_millimetres() {
+    sweep_rim(RIM_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_round_of_the_rim_of_a_cut_through_the_waist_round_of_a_spindle_builds_every_millimetre() {
+    sweep_rim(RIM_STEP);
 }
