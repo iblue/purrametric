@@ -1,10 +1,11 @@
 //! The circular cone: S(u, v) = o + ρ(v)·r(u) + v·cos α·z with ρ(v) = radius + v·sin α, u the angle, v the arc
 //! length along the generator.
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, sin_cos};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact, larger_exact, sin_cos};
 
 use crate::analytic_box::{Range, box3, conic_box, union3};
 use crate::circle::Circle;
@@ -40,11 +41,21 @@ impl Cone {
     /// `radius` ≥ 0 and finite; 0 < `half_angle` < π/2.
     pub fn new(frame: Frame, radius: f64, half_angle: f64) -> Cone {
         assert!(
-            radius >= 0.0 && radius.is_finite(),
+            compare_exact(radius, 0.0, "a radius as given, checked as the invariant of the type") != Ordering::Less
+                && radius.is_finite(),
             "the radius of a cone is not negative, got {radius}"
         );
         assert!(
-            half_angle > 0.0 && half_angle < FRAC_PI_2,
+            compare_exact(
+                half_angle,
+                0.0,
+                "an angle as given, checked as the invariant of the type"
+            ) == Ordering::Greater
+                && compare_exact(
+                    half_angle,
+                    FRAC_PI_2,
+                    "an angle as given, checked as the invariant of the type"
+                ) == Ordering::Less,
             "the half angle of a cone lies in (0, π/2), got {half_angle}"
         );
         Cone {
@@ -134,14 +145,23 @@ impl SurfaceEval for Cone {
     /// # Cost
     /// O(1).
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let (v0, v1) = (region.min.y.max(self.apex_v()), region.max.y);
+        let v0 = larger_exact(
+            region.min.y,
+            self.apex_v(),
+            "the region cut at the apex, where the surface ends; a tie changes nothing",
+        );
+        let v1 = region.max.y;
         if !v1.is_finite() {
             return box3([Range::ALL; 3]);
         }
         let (s, c) = sin_cos(self.half_angle);
         let f = &self.frame;
         let arc = |v: f64| {
-            let rho = (self.radius + v * s).max(0.0);
+            let rho = larger_exact(
+                self.radius + v * s,
+                0.0,
+                "a radius a rounding beyond the apex is that of the apex; a tie changes nothing",
+            );
             conic_box(
                 f.origin() + f.z() * (v * c),
                 f.x() * rho,
@@ -157,7 +177,13 @@ impl SurfaceEval for Cone {
     /// on, the axis −σ·z with the half angle π/2 − α. Grown by the angular resolution.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (u0, u1) = (region.min.x, region.max.x);
-        if u1 - u0 >= PI {
+        if compare_exact(
+            u1 - u0,
+            PI,
+            "a width of a range of angles as computed: the wide cone holds for every width, the narrow one below half \
+             a period, so the threshold decides only which bound is taken",
+        ) != Ordering::Less
+        {
             return NormalCone::rounded(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
         }
         let axis = self.normal((u0 + u1) / 2.0, 0.0);
@@ -181,10 +207,12 @@ impl SurfaceEval for Cone {
     /// (max |ρ(v)| over [v0, v1], 1): S_u = ρ(v)·r′(u) with ρ linear in v, largest at an end of the range (∞ towards
     /// v = ∞), and S_v = sin α·r(u) + cos α·z, a unit vector. Exact.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
-        let rho = self
-            .radius_at(region.min.y)
-            .abs()
-            .max(self.radius_at(region.max.y).abs());
+        let rho = larger_exact(
+            self.radius_at(region.min.y).abs(),
+            self.radius_at(region.max.y).abs(),
+            "magnitudes of a linear factor at the ends of the range, the larger of which bounds it; a tie changes \
+             nothing",
+        );
         Some(Vec2::new(rho, 1.0))
     }
 
@@ -192,15 +220,7 @@ impl SurfaceEval for Cone {
         let f = &self.frame;
         let (s, c) = sin_cos(self.half_angle);
         match axis {
-            ParameterAxis::U => {
-                let rho = self.radius + at * s;
-                (rho > LINEAR_RESOLUTION).then(|| {
-                    Curve::Circle(Circle::new(
-                        Frame::from_axes(f.origin() + f.z() * (at * c), f.x(), f.y(), f.z()),
-                        rho,
-                    ))
-                })
-            }
+            ParameterAxis::U => Circle::about_axis(f, at * c, self.radius + at * s).map(Curve::Circle),
             ParameterAxis::V => {
                 let r = f.radial(at);
                 Some(Curve::Line(Line::new(f.origin() + r * self.radius, r * s + f.z() * c)))
@@ -241,7 +261,11 @@ impl AnalyticSurface for Cone {
     /// and v is the apex (the foot on the opposite generator lies beyond the apex too).
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        let v = self.generator_foot(l.radial_distance(), l.z).max(self.apex_v());
+        let v = larger_exact(
+            self.generator_foot(l.radial_distance(), l.z),
+            self.apex_v(),
+            "a foot beyond the apex is the apex, where the surface ends; a tie changes nothing",
+        );
         Vec2::new(unroll(l.azimuth(), near.x, TAU), v)
     }
 

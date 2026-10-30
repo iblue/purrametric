@@ -1,9 +1,10 @@
 //! The circle in space: C(t) = o + ρ·r(t), t the angle.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
+use pm_numerics::{BitHash, Box3, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec3, classify, compare_exact};
 
 use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
@@ -35,10 +36,31 @@ impl Circle {
     /// `radius` > 0 and finite.
     pub fn new(frame: Frame, radius: f64) -> Circle {
         assert!(
-            radius > 0.0 && radius.is_finite(),
+            compare_exact(radius, 0.0, "a radius as given, checked as the invariant of the type") == Ordering::Greater
+                && radius.is_finite(),
             "the radius of a circle is positive, got {radius}"
         );
         Circle { frame, radius }
+    }
+
+    /// The circle about the axis of `frame` at the height `height` along z with the radius `radius`, its axes those of
+    /// `frame`: the u line of a surface of revolution about that axis (sphere, cone, torus). Empty where the radius is
+    /// within [`LINEAR_RESOLUTION`] of 0, where the line shrinks to a point on the axis, and below that, where it lies
+    /// beyond the domain of the surface.
+    ///
+    /// Decision: the linear resolution, because the radius is a length in space and a circle within it of the axis is
+    /// a point by the tolerance model. One place for that rule for every surface of revolution.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn about_axis(frame: &Frame, height: f64, radius: f64) -> Option<Circle> {
+        match classify(radius, LINEAR_RESOLUTION) {
+            Comparison::Greater => Some(Circle::new(
+                Frame::from_axes(frame.origin() + frame.z() * height, frame.x(), frame.y(), frame.z()),
+                radius,
+            )),
+            Comparison::Within | Comparison::Less => None,
+        }
     }
 
     /// The frame: origin in the centre, z the axis, x at t = 0.
@@ -142,6 +164,23 @@ mod tests {
         }
         let cone = circle().tangent_cone(0.0, 1.0);
         assert!((cone.half_angle() - 0.5).abs() < 1e-10);
+    }
+
+    #[test]
+    fn a_circle_about_an_axis_is_empty_where_it_shrinks_to_the_axis() {
+        let frame = *circle().frame();
+        let about = Circle::about_axis(&frame, 1.5, 3.0).expect("a radius beyond the resolution");
+        assert_eq!(about.radius(), 3.0);
+        assert!((about.frame().origin() - (frame.origin() + frame.z() * 1.5)).length() < 1e-15);
+        assert_eq!(about.frame().x(), frame.x());
+        assert_eq!(about.frame().z(), frame.z());
+        assert!(Circle::about_axis(&frame, 1.5, 2.0 * LINEAR_RESOLUTION).is_some());
+        assert!(
+            Circle::about_axis(&frame, 1.5, LINEAR_RESOLUTION).is_none(),
+            "on the axis"
+        );
+        assert!(Circle::about_axis(&frame, 1.5, 0.0).is_none(), "on the axis");
+        assert!(Circle::about_axis(&frame, 1.5, -1.0).is_none(), "beyond the domain");
     }
 
     #[test]

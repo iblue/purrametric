@@ -5,9 +5,10 @@
 //! profile). The extrusion computes from its profile: derivatives by the chain rule, boxes and cones from those of the
 //! profile, conservative where the profile's are; nothing is sampled.
 
+use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::curve::Curve;
@@ -98,7 +99,12 @@ impl SurfaceEval for ExtrusionSurface {
         let mut limits = [None; 4];
         limits[SurfaceSide::UMin.index()] = curve.start;
         limits[SurfaceSide::UMax.index()] = curve.end;
-        let range = if curve.t0 <= curve.t1 {
+        let range = if compare_exact(
+            curve.t0,
+            curve.t1,
+            "the ends of a range as cut: past each other it is empty, at a tie a line",
+        ) != Ordering::Greater
+        {
             Box2::new(Vec2::new(curve.t0, within.min.y), Vec2::new(curve.t1, within.max.y))
         } else {
             Box2::empty()

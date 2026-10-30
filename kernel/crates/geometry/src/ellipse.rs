@@ -1,9 +1,12 @@
 //! The ellipse in space: C(t) = o + a·cos t·x + b·sin t·y.
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3, atan2, cos_sin_derivative, sin_cos, sqrt};
+use pm_numerics::{
+    BitHash, Box3, SolveError, Transform, Vec3, atan2, compare_exact, cos_sin_derivative, larger_exact, sin_cos, sqrt,
+};
 
 use crate::analytic_box::{box3, conic_box, conic_range};
 use crate::curve::Curve;
@@ -19,7 +22,13 @@ use crate::periodic::{angle_span_at, angle_spans, representative_up_to};
 /// half a period; the cone has the tangent at the middle angle as axis and half the turn as half angle. From a width of
 /// π on, the axis z with the half angle π/2, because every tangent lies in the plane. Grown by the angular resolution.
 pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64) -> NormalCone {
-    if t1 - t0 >= PI {
+    if compare_exact(
+        t1 - t0,
+        PI,
+        "a width of a range of angles as computed: the wide cone holds for every width, the narrow one below half a \
+         period, so the threshold decides only which bound is taken",
+    ) != Ordering::Less
+    {
         return NormalCone::rounded(frame.z(), FRAC_PI_2);
     }
     let psi = |t: f64| {
@@ -29,7 +38,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
     let psi0 = psi(t0);
     let turn = representative_up_to(psi(t1) - psi0, PI, TAU);
     // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
-    let turn = turn.max(0.0);
+    let turn = larger_exact(turn, 0.0, "a turn of rounding below 0 is none; a tie changes nothing");
     NormalCone::rounded(frame.radial(psi0 + turn / 2.0), turn / 2.0)
 }
 
@@ -44,8 +53,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
 /// # Cost
 /// O(1): two evaluations of sine and cosine.
 pub(crate) fn conic_speed(a: f64, b: f64, t0: f64, t1: f64) -> f64 {
-    let sine = conic_range(0.0, 0.0, 1.0, t0, t1);
-    let s = sine.lo.abs().max(sine.hi.abs());
+    let s = conic_range(0.0, 0.0, 1.0, t0, t1).largest_magnitude();
     sqrt(b * b + (a * a - b * b) * (s * s))
 }
 
@@ -70,7 +78,10 @@ impl Ellipse {
     /// `major` ≥ `minor` > 0, both finite.
     pub fn new(frame: Frame, major: f64, minor: f64) -> Ellipse {
         assert!(
-            major >= minor && minor > 0.0 && major.is_finite(),
+            compare_exact(major, minor, "semi-axes as given, checked as the invariant of the type") != Ordering::Less
+                && compare_exact(minor, 0.0, "a semi-axis as given, checked as the invariant of the type")
+                    == Ordering::Greater
+                && major.is_finite(),
             "the semi-axes of an ellipse satisfy major >= minor > 0, got {major} and {minor}"
         );
         Ellipse { frame, major, minor }

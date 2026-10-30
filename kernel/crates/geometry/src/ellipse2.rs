@@ -1,9 +1,10 @@
 //! The ellipse in the parameter plane: c(t) = o + a·cos t·x + b·sin t·y.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Vec2, compare_exact, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
@@ -35,7 +36,10 @@ impl Ellipse2 {
     /// `major` ≥ `minor` > 0, both finite.
     pub fn new(frame: Frame2, major: f64, minor: f64) -> Ellipse2 {
         assert!(
-            major >= minor && minor > 0.0 && major.is_finite(),
+            compare_exact(major, minor, "semi-axes as given, checked as the invariant of the type") != Ordering::Less
+                && compare_exact(minor, 0.0, "a semi-axis as given, checked as the invariant of the type")
+                    == Ordering::Greater
+                && major.is_finite(),
             "the semi-axes of an ellipse satisfy major >= minor > 0, got {major} and {minor}"
         );
         Ellipse2 { frame, major, minor }

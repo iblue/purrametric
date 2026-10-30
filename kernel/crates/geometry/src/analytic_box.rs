@@ -7,9 +7,11 @@
 
 use std::f64::consts::{PI, TAU};
 
-use pm_numerics::{Box2, Box3, Vec2, Vec3, atan2, sin_cos};
+use std::cmp::Ordering;
 
-use crate::periodic::contains_angle;
+use pm_numerics::{Box2, Box3, Vec2, Vec3, atan2, compare_exact, larger_exact, sin_cos, smaller_exact};
+
+use crate::periodic::{contains_angle, covers_period};
 
 /// A closed interval [lo, hi] of one coordinate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,9 +35,30 @@ impl Range {
     /// The smallest interval containing both.
     pub(crate) fn union(self, other: Range) -> Range {
         Range {
-            lo: self.lo.min(other.lo),
-            hi: self.hi.max(other.hi),
+            lo: smaller_exact(
+                self.lo,
+                other.lo,
+                "lower bounds of two ranges, the lower of which bounds the union; a tie changes nothing",
+            ),
+            hi: larger_exact(
+                self.hi,
+                other.hi,
+                "upper bounds of two ranges, the higher of which bounds the union; a tie changes nothing",
+            ),
         }
+    }
+
+    /// The largest absolute value of the numbers in the interval: max(|lo|, |hi|), e.g. the bound of a factor whose
+    /// values range over it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn largest_magnitude(self) -> f64 {
+        larger_exact(
+            self.lo.abs(),
+            self.hi.abs(),
+            "magnitudes of the ends of one range, the larger of which bounds it; a tie changes nothing",
+        )
     }
 
     /// The Minkowski sum, {a + b}.
@@ -50,19 +73,33 @@ impl Range {
 /// The values of `factor · s` for s in [a, b]. A zero factor gives exactly 0, also for an unbounded range (where the
 /// product would be NaN).
 pub(crate) fn scaled(a: f64, b: f64, factor: f64) -> Range {
-    if factor == 0.0 {
+    if compare_exact(
+        factor,
+        0.0,
+        "a factor as given: exactly 0 contributes nothing, any other is a product, also of an unbounded range",
+    ) == Ordering::Equal
+    {
         return Range::point(0.0);
     }
     let (x, y) = (a * factor, b * factor);
     Range {
-        lo: x.min(y),
-        hi: x.max(y),
+        lo: smaller_exact(
+            x,
+            y,
+            "ends of a scaled range in either order, ordered; a tie changes nothing",
+        ),
+        hi: larger_exact(
+            x,
+            y,
+            "ends of a scaled range in either order, ordered; a tie changes nothing",
+        ),
     }
 }
 
 /// The values of c + p·cos t + q·sin t for t in [t0, t1], exact up to rounding: the ends and, where the range contains
-/// them, the extremes c ± √(p² + q²) at t = atan2(q, p) and t + π; the range contains the rounded values of both. A range of a full period or more, also an unbounded one,
-/// gives both extremes.
+/// them, the extremes c ± √(p² + q²) at t = atan2(q, p) and t + π; the range contains the rounded values of both. A
+/// range that covers a period ([`covers_period`], within the parameter resolution), also an unbounded one, gives both
+/// extremes.
 ///
 /// # Preconditions
 /// t0 ≤ t1.
@@ -71,10 +108,15 @@ pub(crate) fn scaled(a: f64, b: f64, factor: f64) -> Range {
 /// O(1): two evaluations of sine and cosine and one `atan2`.
 pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
     let amplitude = Vec2::new(p, q).length();
-    if amplitude == 0.0 {
+    if compare_exact(
+        amplitude,
+        0.0,
+        "a length as computed: only 0 leaves the arc a point, any other has its extremes",
+    ) == Ordering::Equal
+    {
         return Range::point(c);
     }
-    if t1 - t0 >= TAU {
+    if covers_period(t0, t1, TAU) {
         return Range {
             lo: c - amplitude,
             hi: c + amplitude,
@@ -89,10 +131,18 @@ pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
     // The extremes widen the range of the ends, never narrow it: near an extreme the rounded value at an end may lie
     // an ulp beyond the rounded extreme, and the range must contain both.
     if contains_angle(t0, t1, top) {
-        range.hi = range.hi.max(c + amplitude);
+        range.hi = larger_exact(
+            range.hi,
+            c + amplitude,
+            "the value at an end and the extreme, the larger of which bounds the range; a tie changes nothing",
+        );
     }
     if contains_angle(t0, t1, top + PI) {
-        range.lo = range.lo.min(c - amplitude);
+        range.lo = smaller_exact(
+            range.lo,
+            c - amplitude,
+            "the value at an end and the extreme, the smaller of which bounds the range; a tie changes nothing",
+        );
     }
     range
 }
@@ -114,10 +164,7 @@ pub(crate) fn conic_derivative_extent<const N: usize>(
     t1: f64,
 ) -> [f64; N] {
     let (p, q) = (p.into(), q.into());
-    std::array::from_fn(|k| {
-        let r = conic_range(0.0, q[k], -p[k], t0, t1);
-        r.lo.abs().max(r.hi.abs())
-    })
+    std::array::from_fn(|k| conic_range(0.0, q[k], -p[k], t0, t1).largest_magnitude())
 }
 
 /// The box of the coordinate ranges of space.

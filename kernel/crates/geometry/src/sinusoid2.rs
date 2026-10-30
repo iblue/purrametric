@@ -6,10 +6,11 @@
 //! exact points in several rounds of least squares), evaluates with one sine and cosine instead of the basis of a
 //! B-spline, and has an exact box and spans.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Vec2, compare_exact, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{Range, box2, conic_derivative_extent, conic_range, scaled};
 use crate::derivatives::PCurveDerivatives;
@@ -40,7 +41,10 @@ impl Sinusoid2 {
     /// `rate` is finite and not zero; `cos` and `sin` are finite.
     pub fn new(origin: Vec2, rate: f64, cos: f64, sin: f64) -> Sinusoid2 {
         assert!(
-            rate != 0.0 && rate.is_finite() && cos.is_finite() && sin.is_finite(),
+            compare_exact(rate, 0.0, "a rate as given, checked as the invariant of the type") != Ordering::Equal
+                && rate.is_finite()
+                && cos.is_finite()
+                && sin.is_finite(),
             "a sinusoid runs along u at a finite rate with a finite wave, got rate {rate}, wave ({cos}, {sin})"
         );
         Sinusoid2 { origin, rate, cos, sin }

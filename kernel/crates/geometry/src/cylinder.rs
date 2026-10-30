@@ -1,9 +1,10 @@
 //! The circular cylinder: S(u, v) = o + ρ·r(u) + v·z, u the angle, v the arc length along the axis.
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3};
 use crate::circle::Circle;
@@ -37,7 +38,8 @@ impl Cylinder {
     /// `radius` > 0 and finite.
     pub fn new(frame: Frame, radius: f64) -> Cylinder {
         assert!(
-            radius > 0.0 && radius.is_finite(),
+            compare_exact(radius, 0.0, "a radius as given, checked as the invariant of the type") == Ordering::Greater
+                && radius.is_finite(),
             "the radius of a cylinder is positive, got {radius}"
         );
         Cylinder { frame, radius }
@@ -105,7 +107,13 @@ impl SurfaceEval for Cylinder {
     /// half angle π/2, because every normal is perpendicular to z. Grown by the angular resolution.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (u0, u1) = (region.min.x, region.max.x);
-        if u1 - u0 >= PI {
+        if compare_exact(
+            u1 - u0,
+            PI,
+            "a width of a range of angles as computed: the wide cone holds for every width, the narrow one below half \
+             a period, so the threshold decides only which bound is taken",
+        ) != Ordering::Less
+        {
             return NormalCone::rounded(self.frame.z(), FRAC_PI_2);
         }
         NormalCone::rounded(self.normal((u0 + u1) / 2.0, 0.0), (u1 - u0) / 2.0)

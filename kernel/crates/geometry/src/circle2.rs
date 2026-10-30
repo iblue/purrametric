@@ -1,9 +1,10 @@
 //! The circle in the parameter plane: c(t) = o + ρ·(cos t·x + sin t·y).
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2};
+use pm_numerics::{BitHash, Box2, Vec2, compare_exact};
 
 use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
@@ -35,7 +36,8 @@ impl Circle2 {
     /// `radius` > 0 and finite.
     pub fn new(frame: Frame2, radius: f64) -> Circle2 {
         assert!(
-            radius > 0.0 && radius.is_finite(),
+            compare_exact(radius, 0.0, "a radius as given, checked as the invariant of the type") == Ordering::Greater
+                && radius.is_finite(),
             "the radius of a circle is positive, got {radius}"
         );
         Circle2 { frame, radius }
