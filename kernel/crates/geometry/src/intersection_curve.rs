@@ -63,8 +63,8 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, Newton, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
-    clamp_exact, classify, compare_exact, compare_parameters, larger_exact, power_to_bernstein, same_parameter, sin,
-    smaller_exact,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, power_to_bernstein,
+    same_parameter, sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -1152,6 +1152,34 @@ pub struct TouchZone {
     pub end: Option<GuidePoint>,
 }
 
+impl TouchZone {
+    /// True if a point at the distance `distance` from the end of the zone (in space, or in t along the guide) lies in
+    /// the zone: nearer to the end than the length of the zone by more than the linear resolution. A distance within
+    /// the resolution of the length lies at the border of the zone, and the border lies outside: the zone ends at the
+    /// first node of the guide at least its length from the end ([`TracedBranch::zone_ranges`]), from where the
+    /// corrector gives the exact points, so a point at the border belongs to the part the corrector serves, and a node
+    /// there is the one at which the zone ends. The one place of this rule for every question whether something lies
+    /// in the zone.
+    ///
+    /// # Cost
+    /// O(1).
+    fn holds(&self, distance: f64) -> bool {
+        match compare_with_tolerance(distance, self.length, LINEAR_RESOLUTION) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        }
+    }
+}
+
+/// True if the point `to` lies ahead of `from` along the direction `direction` by more than the linear resolution:
+/// (to − from) · direction against it. Within it the point lies beside `from`, not ahead.
+fn lies_ahead(from: Vec3, to: Vec3, direction: Vec3) -> bool {
+    match classify((to - from).dot(direction), LINEAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
 /// The period of a closed branch and how far (u, v) wind on each surface over it.
 #[derive(Clone, Copy, Debug)]
 struct Closure {
@@ -1229,9 +1257,16 @@ impl TracedBranch {
         while nodes.len() > 1 {
             let last = nodes[nodes.len() - 1];
             let towards = end.position - last.position;
-            let ahead = towards.dot(last.tangent) * sign > 0.0;
-            let within = towards.length() < zone.length;
-            if ahead && !(within && (last.tangent * sign).angle(towards) >= MARCH_MAX_ANGLE) {
+            let ahead = lies_ahead(last.position, end.position, last.tangent * sign);
+            // Within the angle of a step: a bound of the march, as for every step, not a measurement at its edge.
+            let off_tangent = || {
+                compare_exact(
+                    (last.tangent * sign).angle(towards),
+                    MARCH_MAX_ANGLE,
+                    "a turn against the bound of the march, with its margin",
+                ) != Ordering::Less
+            };
+            if ahead && !(zone.holds(towards.length()) && off_tangent()) {
                 break;
             }
             nodes.pop();
@@ -1239,8 +1274,9 @@ impl TracedBranch {
         let last = *nodes.last().expect("a chunk has a node");
         let at = self.pair.unrolled(end, &last.point());
         let t = last.t + sign * at.position.dist(last.position);
-        if t == last.t {
-            // The end lies on the last node within the spacing of the parameter: that node is the end.
+        if same_parameter(t, last.t) {
+            // The end lies on the last node within the parameter resolution: that node is the end, and a piece between
+            // them would be a sliver.
             return;
         }
         nodes.push(GuideNode {
@@ -1259,8 +1295,17 @@ impl TracedBranch {
     fn passes_end(&self, direction: Direction, node: &GuideNode, next: &GuideNode, sign: f64) -> bool {
         self.zones[direction.index()].is_some_and(|zone| {
             zone.end.is_some_and(|end| {
-                let ahead = |n: &GuideNode| (end.position - n.position).dot(n.tangent) * sign > 0.0;
-                ahead(node) && !ahead(next) && end.position.dist_to_segment(node.position, next.position) <= zone.length
+                let ahead = |n: &GuideNode| lies_ahead(n.position, end.position, n.tangent * sign);
+                // The step comes within the zone, or to its border, which a step passing the end reaches as well.
+                let comes_near = match compare_with_tolerance(
+                    end.position.dist_to_segment(node.position, next.position),
+                    zone.length,
+                    LINEAR_RESOLUTION,
+                ) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+                ahead(node) && !ahead(next) && comes_near
             })
         })
     }
@@ -1316,12 +1361,23 @@ impl TracedBranch {
             let h = pair.step_width(&next);
             let gap = next.position.dist(self.seed.position);
             // Back at the seed: the last step ends exactly on it, in space and in the parameter planes. A node closer
-            // to it than the smallest step gives way to it, so that no two nodes come closer than that.
-            let before = if gap < MARCH_MIN_STEP { node } else { next };
-            let near = away && gap < h && next.tangent.angle(self.seed.tangent) < MARCH_MAX_ANGLE;
+            // to it than the smallest step gives way to it, so that no two nodes come closer than that. The smallest
+            // step, the next step width and the angle of a step are bounds of the march, not measurements at their
+            // edge: the bound is the decision.
+            let gives_way =
+                compare_exact(gap, MARCH_MIN_STEP, "a distance against the bound of the march") == Ordering::Less;
+            let before = if gives_way { node } else { next };
+            let near = away
+                && compare_exact(gap, h, "a distance against the next step width, a bound of the march")
+                    == Ordering::Less
+                && compare_exact(
+                    next.tangent.angle(self.seed.tangent),
+                    MARCH_MAX_ANGLE,
+                    "a turn against the bound of the march",
+                ) == Ordering::Less;
             let seed = near.then(|| pair.unrolled(self.seed.point(), &before.point()));
             if let Some(seed) = seed.filter(|seed| pair.within_step(&next.point(), seed)) {
-                if gap >= MARCH_MIN_STEP {
+                if !gives_way {
                     nodes.push(next);
                 }
                 nodes.push(GuideNode {
@@ -1336,9 +1392,19 @@ impl TracedBranch {
                 }
                 break;
             }
-            away = away || gap > RETURN_DISTANCE_STEPS * h;
+            away = away
+                || compare_exact(
+                    gap,
+                    RETURN_DISTANCE_STEPS * h,
+                    "a distance against a bound of the march",
+                ) == Ordering::Greater;
             nodes.push(next);
-            if next.position.max_norm() > MODEL_EXTENT {
+            if compare_exact(
+                next.position.max_norm(),
+                MODEL_EXTENT,
+                "a coordinate against the edge of the model space, a bound and no measurement",
+            ) == Ordering::Greater
+            {
                 limit = Some(DomainLimit::ModelExtent);
                 break;
             }
@@ -1385,26 +1451,49 @@ impl TracedBranch {
             return step;
         };
         let border = zone.length + MARCH_MIN_STEP;
-        if next.position.dist(end.position) >= zone.length || node.position.dist(end.position) <= border {
+        // A node within the linear resolution of the border has reached it, as the shortened step below puts its end
+        // there: a step that ends there is outside, and from a node there the plain step goes on, since no step ends
+        // outside the border from it. The border already lies the smallest step beyond the zone.
+        let at_border =
+            |n: &GuideNode| compare_with_tolerance(n.position.dist(end.position), border, LINEAR_RESOLUTION);
+        let outside_border = |n: &GuideNode| match at_border(n) {
+            Comparison::Greater | Comparison::Within => true,
+            Comparison::Less => false,
+        };
+        let short_of_border = match at_border(node) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if !zone.holds(next.position.dist(end.position)) || short_of_border {
             return step;
         }
         // First the width that ends at the border where the branch runs straight at the end, then halving below it.
-        let chord = (node.position.dist(end.position) - border).min(width);
-        if chord >= MARCH_MIN_STEP
+        // The widths are bounds of the march, not measurements: the bound is the decision.
+        let chord = smaller_exact(
+            node.position.dist(end.position) - border,
+            width,
+            "widths of a step, the smallest of which bounds it",
+        );
+        if compare_exact(chord, MARCH_MIN_STEP, "a width against the bound of the march") != Ordering::Less
             && let Step::Node(n) = self.pair.step(node, sign, chord)
-            && n.position.dist(end.position) >= border
+            && outside_border(&n)
         {
             return Step::Node(n);
         }
         let (mut short, mut long) = (0.0, chord);
         let mut outside = None;
-        while long - short > MARCH_MIN_STEP {
+        while compare_exact(
+            long - short,
+            MARCH_MIN_STEP,
+            "the width of a bisection against its bound",
+        ) == Ordering::Greater
+        {
             let middle = (short + long) / 2.0;
-            if middle < MARCH_MIN_STEP {
+            if compare_exact(middle, MARCH_MIN_STEP, "a width against the bound of the march") == Ordering::Less {
                 break;
             }
             match self.pair.step(node, sign, middle) {
-                Step::Node(n) if n.position.dist(end.position) >= border => {
+                Step::Node(n) if outside_border(&n) => {
                     outside = Some(n);
                     short = middle;
                 }
@@ -1421,15 +1510,32 @@ impl TracedBranch {
     /// # Preconditions
     /// t lies between the first and the last node.
     fn guide_at(nodes: &[GuideNode], t: f64) -> (GuidePoint, Vec3, [Vec2; 2]) {
-        let ascending = nodes[nodes.len() - 1].t >= nodes[0].t;
+        let ascending = compare_exact(
+            nodes[nodes.len() - 1].t,
+            nodes[0].t,
+            "t of the nodes of one chunk, strictly monotone by its invariant",
+        ) != Ordering::Less;
         let i = nodes
-            .partition_point(|n| if ascending { n.t <= t } else { n.t >= t })
+            .partition_point(|n| {
+                let order = compare_exact(
+                    n.t,
+                    t,
+                    "t against the nodes, the knots of the guide: on a node either piece, which join C2 there",
+                );
+                if ascending {
+                    order != Ordering::Greater
+                } else {
+                    order != Ordering::Less
+                }
+            })
             .clamp(1, nodes.len() - 1);
         let (n0, n1) = (&nodes[i - 1], &nodes[i]);
         let l = n1.t - n0.t;
         let s = (t - n0.t) / l;
         let [value, derivative, ..] = polynomial(&piece_polynomial(n0, n1), s, 1);
-        let tangent = (derivative.xyz * l.signum()).normalized().unwrap_or(n0.tangent);
+        // The nodes run the way of the chunk, so l has the sign of that way.
+        let forward = if ascending { 1.0 } else { -1.0 };
+        let tangent = (derivative.xyz * forward).normalized().unwrap_or(n0.tangent);
         let point = GuidePoint {
             position: value.xyz,
             uv_a: value.a,
@@ -1448,10 +1554,14 @@ impl TracedBranch {
     /// by the nodes of the guide, the seed lay ahead, where there are no pieces, and its evaluation panicked although
     /// it lay in the domain (a cut of two rounds of a spindle, r = 25).
     fn direction_of(&self, t: f64) -> Direction {
-        if t > 0.0 || (t == 0.0 && self.has_pieces(Direction::Ahead, 0)) {
-            Direction::Ahead
-        } else {
-            Direction::Behind
+        match compare_exact(
+            t,
+            0.0,
+            "a parameter against the seed, which lies at exactly 0, where both directions meet",
+        ) {
+            Ordering::Greater => Direction::Ahead,
+            Ordering::Equal if self.has_pieces(Direction::Ahead, 0) => Direction::Ahead,
+            Ordering::Equal | Ordering::Less => Direction::Behind,
         }
     }
 
@@ -1467,7 +1577,20 @@ impl TracedBranch {
 
     /// True if t lies in a zone of touch, see [`TracedBranch::zone_ranges`].
     fn in_zone(&self, t: f64) -> bool {
-        self.zone_ranges().iter().flatten().any(|&(lo, hi)| lo <= t && t <= hi)
+        // The ends of the ranges are nodes of the guide, where the foot of the guide and the corrector agree: a tie
+        // changes nothing.
+        self.zone_ranges().iter().flatten().any(|&(lo, hi)| {
+            compare_exact(
+                lo,
+                t,
+                "t against nodes of the guide, where both ways to the exact point agree",
+            ) != Ordering::Greater
+                && compare_exact(
+                    t,
+                    hi,
+                    "t against nodes of the guide, where both ways to the exact point agree",
+                ) != Ordering::Greater
+        })
     }
 
     /// The ranges in t of the zones of touch (behind, ahead): from the end of the guide to its first node at least
@@ -1479,15 +1602,18 @@ impl TracedBranch {
     fn zone_ranges(&self) -> [Option<(f64, f64)>; 2] {
         *self.zone_ranges.get_or_build(|| {
             [Direction::Behind, Direction::Ahead].map(|direction| {
-                let zone = self.zones[direction.index()]?.length;
+                let zone = self.zones[direction.index()]?;
                 let nodes = self.nodes_from_end(direction);
                 let end = nodes[0];
                 let border = nodes
                     .iter()
                     .copied()
-                    .find(|t| (t - end).abs() >= zone)
+                    .find(|t| !zone.holds((t - end).abs()))
                     .unwrap_or(nodes[nodes.len() - 1]);
-                Some((end.min(border), end.max(border)))
+                Some((
+                    smaller_exact(end, border, "t of two nodes of the guide, ordered; a tie is one node"),
+                    larger_exact(end, border, "t of two nodes of the guide, ordered; a tie is one node"),
+                ))
             })
         })
     }
