@@ -224,11 +224,7 @@ impl TracedPiece {
         );
         for side in 0..2 {
             if let Some(c) = &self.contacts[side] {
-                let curve_tol = larger_exact(
-                    c.deviation,
-                    LINEAR_RESOLUTION,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                );
+                let curve_tol = c.tolerance();
                 near(x.dist(c.curve.eval(u)) - curve_tol, PieceRim::Contact(side));
             }
         }
@@ -665,8 +661,9 @@ fn cap_reach<'w>(
         let h = if on_edge { tangent } else { -tangent };
         let (ha, hb) = (h.dot(d), h.dot(c));
         // The cap meets the contact curve w · cot γ beyond v along the chain, about w · (h · d): within the linear
-        // resolution of v, x is perpendicular to d (γ = 90°, the edge at the corner of a box), which the estimate
-        // counts behind v.
+        // resolution of v, x is perpendicular to d (γ = 90°, the edge at the corner of a box). That is the case
+        // "behind v" of the derivation (γ ≥ 90°), and the reach is the same either way: need = w or need ≈ 0 both lie
+        // within the least reach of BLEND_EXTENSION_LIMIT widths.
         let behind = match h.side_within(d, w, LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => true,
             Comparison::Greater => false,
@@ -1932,11 +1929,7 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
         let support = piece.supports[side];
         let face = world.face(support);
         let contact = piece.contact(side);
-        let tol = larger_exact(
-            contact.deviation,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        );
+        let tol = contact.tolerance();
         let mut crossings = face
             .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
             .map_err(|why| {
@@ -2570,11 +2563,7 @@ impl<'w> Builder<'w> {
                 }
                 for (side, corner) in corners[k].iter_mut().enumerate() {
                     let p = piece.contact(side).curve.eval(u);
-                    let tol = larger_exact(
-                        piece.contact(side).deviation,
-                        LINEAR_RESOLUTION,
-                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                    );
+                    let tol = piece.contact(side).tolerance();
                     let on = match ends[i][k] {
                         PieceEnd::Joint(j, kj) => {
                             let other = if k != kj { side } else { 1 - side };
@@ -2701,12 +2690,8 @@ impl<'w> Builder<'w> {
                             continue;
                         };
                         let tol = larger_exact(
-                            larger_exact(
-                                ca.deviation,
-                                cb.deviation,
-                                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                            ),
-                            LINEAR_RESOLUTION,
+                            ca.tolerance(),
+                            cb.tolerance(),
                             "stored tolerances, of which the largest bounds all; a tie changes nothing",
                         );
                         let x = ca
@@ -2755,12 +2740,8 @@ impl<'w> Builder<'w> {
             start: Some(corners[0]),
             end: Some(corners[1]),
             tol: larger_exact(
-                larger_exact(
-                    piece.contact(0).deviation,
-                    piece.contact(1).deviation,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                ),
-                LINEAR_RESOLUTION,
+                piece.contact(0).tolerance(),
+                piece.contact(1).tolerance(),
                 "stored tolerances, of which the largest bounds all; a tie changes nothing",
             ),
             kind,
@@ -2828,11 +2809,7 @@ impl<'w> Builder<'w> {
         );
         for (side, &corner) in corners.iter().enumerate() {
             let contact = piece.contact(side);
-            let tol = larger_exact(
-                contact.deviation,
-                LINEAR_RESOLUTION,
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            );
+            let tol = contact.tolerance();
             if compare_exact(
                 self.corners.enclose(corner, contact.curve.eval(u), tol),
                 MAX_LOCAL_TOL,
@@ -2868,11 +2845,7 @@ impl<'w> Builder<'w> {
         }
         let (support, contact) = (piece.supports[side], piece.contact(side));
         let u = if k == 0 { piece.range.0 } else { piece.range.1 };
-        let tol = larger_exact(
-            contact.deviation,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        );
+        let tol = contact.tolerance();
         let crossings = self
             .world
             .face(support)
@@ -2987,10 +2960,19 @@ impl<'w> Builder<'w> {
             let m = meets
                 .iter()
                 .filter(|m| m.mitre == Some(k) && inside(a, b, m.t))
-                .min_by(|p, q| (p.t - end).abs().total_cmp(&(q.t - end).abs()))?;
+                .min_by(|p, q| {
+                    compare_exact(
+                        (p.t - end).abs(),
+                        (q.t - end).abs(),
+                        "distances in u from the end of the chain, the nearest of which begins the mitre; a tie \
+                         keeps the first",
+                    )
+                })?;
             // The next place beyond the meeting, where the contact curve meets the boundary of its support or the
-            // contact curve of another blend, or the end of the range.
-            let outward = |t: f64| if k == 0 { t < m.t } else { t > m.t } && !same_parameter(t, m.t);
+            // contact curve of another blend, or the end of the range; a place within the parameter resolution of the
+            // meeting lies at it, not beyond it.
+            let outwards = if k == 0 { Comparison::Less } else { Comparison::Greater };
+            let outward = |t: f64| compare_parameters(t, m.t) == outwards;
             let next = crossings
                 .iter()
                 .filter(|c| crosses_within(c, (a, b)))
@@ -2998,16 +2980,18 @@ impl<'w> Builder<'w> {
                 .chain(meets.iter().map(|x| x.t))
                 .filter(|&t| outward(t) && inside(a, b, t))
                 .chain([if k == 0 { a } else { b }])
-                .min_by(|p, q| (p - m.t).abs().total_cmp(&(q - m.t).abs()))
+                .min_by(|p, q| {
+                    compare_exact(
+                        (p - m.t).abs(),
+                        (q - m.t).abs(),
+                        "distances in u from the meeting, the nearest of which is the next place; a tie is the same \
+                         place",
+                    )
+                })
                 .unwrap_or(if k == 0 { a } else { b });
-            let leaves = crossings.iter().any(|c| {
-                crosses_within(c, (a, b))
-                    && if k == 0 {
-                        c.t1 < m.t && !same_parameter(c.t1, m.t)
-                    } else {
-                        c.t0 > m.t && !same_parameter(c.t0, m.t)
-                    }
-            });
+            let leaves = crossings
+                .iter()
+                .any(|c| crosses_within(c, (a, b)) && outward(if k == 0 { c.t1 } else { c.t0 }));
             let beyond = contact.curve.eval((m.t + next) / 2.0);
             (!leaves || !self.in_strip(&others[m.partner], support, beyond)).then_some(m)
         };
@@ -3026,7 +3010,9 @@ impl<'w> Builder<'w> {
                 continue;
             }
             let end = if k == 0 { t0 } else { t1 };
-            let outward = |t: f64| if k == 0 { t < end } else { t > end } && !same_parameter(t, end);
+            // Beyond the end of the chain by more than the parameter resolution; within it, at the end.
+            let outwards = if k == 0 { Comparison::Less } else { Comparison::Greater };
+            let outward = |t: f64| compare_parameters(t, end) == outwards;
             if meets.iter().any(|m| inside(a, b, m.t) && outward(m.t)) {
                 // The contact curve of another blend meets this one beyond the end of the chain: a mitre or a notch
                 // between the blends decides there.
@@ -3036,30 +3022,55 @@ impl<'w> Builder<'w> {
                 .iter()
                 .filter(|c| crosses_within(c, (a, b)))
                 .map(|c| (c.t0, c.t1));
+            // The stretch of the contact curve that holds the end of the chain: between the last place that ends at
+            // or before it (within the parameter resolution, at it) and the first that begins beyond it.
             let (mut lo, mut hi) = (a, b);
             for (c0, c1) in places {
-                if c1 <= end || same_parameter(c1, end) {
-                    lo = lo.max(c1);
+                match compare_parameters(c1, end) {
+                    Comparison::Less | Comparison::Within => {
+                        lo = larger_exact(
+                            lo,
+                            c1,
+                            "parameters on one contact curve, the last of which before the end bounds the stretch; \
+                             a tie changes nothing",
+                        );
+                    }
+                    Comparison::Greater => {}
                 }
-                if c0 > end && !same_parameter(c0, end) {
-                    hi = hi.min(c0);
+                match compare_parameters(c0, end) {
+                    Comparison::Greater => {
+                        hi = smaller_exact(
+                            hi,
+                            c0,
+                            "parameters on one contact curve, the first of which beyond the end bounds the stretch; \
+                             a tie changes nothing",
+                        );
+                    }
+                    Comparison::Less | Comparison::Within => {}
                 }
             }
             let outermost = if k == 0 { lo } else { hi };
             let range_end = if k == 0 { a } else { b };
-            if same_parameter(outermost, range_end) || lo >= hi {
+            if same_parameter(outermost, range_end) {
                 continue;
+            }
+            match compare_parameters(lo, hi) {
+                Comparison::Less => {}
+                // A stretch not longer than the parameter resolution is a sliver (`is_sliver`), which no
+                // continuation crosses strictly inside.
+                Comparison::Within | Comparison::Greater => continue,
             }
             if face.classify(contact.on_support.eval((lo + hi) / 2.0)) != Containment::Inside {
                 continue;
             }
             capped[k] = self.continuation((index, piece), side, v, k, (lo, hi))?;
         }
+        // Beyond a mitre or a cap by more than the parameter resolution; within it, at the mitre or the cap.
         let beyond = |c0: f64, c1: f64| {
-            mitres[0].is_some_and(|m| c1 < m.t && !same_parameter(c1, m.t))
-                || mitres[1].is_some_and(|m| c0 > m.t && !same_parameter(c0, m.t))
-                || capped[0].is_some_and(|(t, _)| c1 < t && !same_parameter(c1, t))
-                || capped[1].is_some_and(|(t, _)| c0 > t && !same_parameter(c0, t))
+            mitres[0].is_some_and(|m| compare_parameters(c1, m.t) == Comparison::Less)
+                || mitres[1].is_some_and(|m| compare_parameters(c0, m.t) == Comparison::Greater)
+                || capped[0].is_some_and(|(t, _)| compare_parameters(c1, t) == Comparison::Less)
+                || capped[1].is_some_and(|(t, _)| compare_parameters(c0, t) == Comparison::Greater)
         };
         // Per place: its range on the contact curve, its corners, and the crossing it comes from (none for a meeting
         // with the contact curve of another blend, B6). A meeting beyond an end cut back to its cross section lies
@@ -3085,33 +3096,66 @@ impl<'w> Builder<'w> {
                     crossed.id(),
                 )));
             }
-            let at_chain_end =
-                crossed.vertices().any(|v| chain_ends.contains(&v.id())) || crossing.t1 < t0 || crossing.t0 > t1;
+            // A crossing at an end of the edge within the parameter resolution, or beyond it, lies at the end of the
+            // chain.
+            let beyond_edge = match (compare_parameters(crossing.t1, t0), compare_parameters(crossing.t0, t1)) {
+                (Comparison::Less | Comparison::Within, _) | (_, Comparison::Within | Comparison::Greater) => true,
+                (Comparison::Greater, Comparison::Less) => false,
+            };
+            let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id())) || beyond_edge;
             self.overflow(piece, chain, crossed, at_chain_end)?;
             let first = self.crossing_corner(support, contact, crossing, false);
-            let last = if crossing.t1 > crossing.t0 {
+            let along = compare_exact(
+                crossing.t1,
+                crossing.t0,
+                "the ends of the place of a crossing, equal by construction for a hit in a point",
+            ) == Ordering::Greater;
+            let last = if along {
                 self.crossing_corner(support, contact, crossing, true)
             } else {
                 first
             };
             places.push((crossing.t0, crossing.t1, first, last, Some(crossing)));
         }
-        places.sort_by(|p, q| p.0.total_cmp(&q.0));
+        places.sort_by(|p, q| {
+            compare_exact(
+                p.0,
+                q.0,
+                "parameters along one contact curve, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         let mut out = Vec::new();
         let mut from = (a, ends[0]);
         for &(c0, c1, first, last, crossing) in &places {
-            if c0 > from.0 && first != from.1 {
+            // The corners decide whether two places are one, the parameters only their order.
+            let after = compare_exact(
+                c0,
+                from.0,
+                "places along one contact curve in their order, whose corners decide whether they are one",
+            ) == Ordering::Greater;
+            if after && first != from.1 {
                 out.push(self.inside_or_off(face, contact, from, (c0, first)));
             }
+            let along = compare_exact(
+                c1,
+                c0,
+                "the ends of the place of a crossing, equal by construction for a hit in a point",
+            ) == Ordering::Greater;
             if let Some(crossing) = crossing
-                && c1 > c0
+                && along
                 && first != last
             {
                 out.push(self.along_edge(face, piece, contact, crossing, (c0, first), (c1, last))?);
             }
             from = (c1, last);
         }
-        if b > from.0 {
+        let open = compare_exact(
+            b,
+            from.0,
+            "the end of the range against the last place, which lies inside the range by more than the parameter \
+             resolution (`crosses_within`), or is its start",
+        ) == Ordering::Greater;
+        if open {
             out.push(self.inside_or_off(face, contact, from, (b, ends[1])));
         }
         // A contact curve outside its support beside the edge itself without a crossing where it left (it never lay
@@ -3125,9 +3169,26 @@ impl<'w> Builder<'w> {
         // of the cross section with that edge, and which brings no other edge than the crossing where the curve left.
         let holds_edge = e.lane_in(support).is_some();
         for segment in &out {
-            let (lo, hi) = (segment.t0.max(t0), segment.t1.min(t1));
+            let (lo, hi) = (
+                larger_exact(
+                    segment.t0,
+                    t0,
+                    "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
+                ),
+                smaller_exact(
+                    segment.t1,
+                    t1,
+                    "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
+                ),
+            );
             let unbounded = same_parameter(segment.t0, a) || same_parameter(segment.t1, b);
-            if !holds_edge || !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded || lo >= hi {
+            // An overlap of the segment with the edge not longer than the parameter resolution is a sliver
+            // (`is_sliver`), with no strip beside the edge of its own.
+            let over_edge = match compare_parameters(lo, hi) {
+                Comparison::Less => true,
+                Comparison::Within | Comparison::Greater => false,
+            };
+            if !holds_edge || !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded || !over_edge {
                 continue;
             }
             if let Some(crossed) = self.strip_crossing(piece, side, (lo + hi) / 2.0)? {
