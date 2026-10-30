@@ -6,9 +6,12 @@
 //! A periodic parameter is unbounded (see the crate documentation): u and u + P name the same point, and whoever
 //! creates parameters picks the representative next to the previous one instead of reducing into [0, P).
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_numerics::{is_finite_range, is_sliver, same_parameter};
+use pm_numerics::{
+    Comparison, clamp_exact, compare_exact, compare_parameters, is_finite_range, is_sliver, larger_exact,
+};
 
 /// The representative of `value` modulo `period` that lies nearest to `near`: `value + k · period` with the integer
 /// k that minimizes the distance (ties rounded away from zero).
@@ -31,7 +34,10 @@ pub fn unroll(value: f64, near: f64, period: f64) -> f64 {
 /// # Cost
 /// O(1).
 pub fn periods_between(from: f64, to: f64, period: f64) -> f64 {
-    assert!(period > 0.0, "a period is positive, got {period}");
+    assert!(
+        compare_exact(period, 0.0, "a period as given, checked as the precondition") == Ordering::Greater,
+        "a period is positive, got {period}"
+    );
     ((to - from) / period).round()
 }
 
@@ -45,8 +51,21 @@ pub fn periods_between(from: f64, to: f64, period: f64) -> f64 {
 /// # Cost
 /// O(1).
 pub fn representative_from(value: f64, lo: f64, period: f64) -> f64 {
-    let r = (value + period * periods_from(value, lo, period)).max(lo);
-    if r >= lo + period { lo } else { r }
+    let r = larger_exact(
+        value + period * periods_from(value, lo, period),
+        lo,
+        "a representative and the start of its range, below which only rounding puts it; a tie changes nothing",
+    );
+    if compare_exact(
+        r,
+        lo + period,
+        "a representative at the end of its period by rounding is the start, one period on",
+    ) == Ordering::Less
+    {
+        r
+    } else {
+        lo
+    }
 }
 
 /// The whole number of periods that brings `value` to its smallest representative at or above `lo`: ⌈(lo − value) /
@@ -58,7 +77,10 @@ pub fn representative_from(value: f64, lo: f64, period: f64) -> f64 {
 /// # Cost
 /// O(1).
 pub fn periods_from(value: f64, lo: f64, period: f64) -> f64 {
-    assert!(period > 0.0, "a period is positive, got {period}");
+    assert!(
+        compare_exact(period, 0.0, "a period as given, checked as the precondition") == Ordering::Greater,
+        "a period is positive, got {period}"
+    );
     ((lo - value) / period).ceil()
 }
 
@@ -83,7 +105,10 @@ pub fn representative_up_to(value: f64, hi: f64, period: f64) -> f64 {
 /// # Cost
 /// O(1).
 pub fn periods_up_to(value: f64, hi: f64, period: f64) -> f64 {
-    assert!(period > 0.0, "a period is positive, got {period}");
+    assert!(
+        compare_exact(period, 0.0, "a period as given, checked as the precondition") == Ordering::Greater,
+        "a period is positive, got {period}"
+    );
     ((hi - value) / period).floor()
 }
 
@@ -100,7 +125,18 @@ pub fn representative_in(value: f64, lo: f64, hi: f64, period: Option<f64>) -> O
         Some(p) if lo.is_finite() => representative_from(value, lo, p),
         _ => value,
     };
-    (lo <= candidate && candidate <= hi).then_some(candidate)
+    // The contract is exact: a representative returned lies in the range as given.
+    let inside = compare_exact(
+        lo,
+        candidate,
+        "a representative in a range as given, the contract of the function",
+    ) != Ordering::Greater
+        && compare_exact(
+            candidate,
+            hi,
+            "a representative in a range as given, the contract of the function",
+        ) != Ordering::Greater;
+    inside.then_some(candidate)
 }
 
 /// The representative of `value` in [lo, hi] if one lies there ([`representative_in`]); otherwise the end of the
@@ -113,7 +149,10 @@ pub fn representative_in(value: f64, lo: f64, hi: f64, period: Option<f64>) -> O
 /// # Cost
 /// O(1).
 pub fn clamp_periodic(value: f64, lo: f64, hi: f64, period: Option<f64>) -> f64 {
-    assert!(lo <= hi, "a range runs upwards, got [{lo}, {hi}]");
+    assert!(
+        compare_exact(lo, hi, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
+        "a range runs upwards, got [{lo}, {hi}]"
+    );
     if let Some(inside) = representative_in(value, lo, hi, period) {
         return inside;
     }
@@ -124,15 +163,28 @@ pub fn clamp_periodic(value: f64, lo: f64, hi: f64, period: Option<f64>) -> f64 
                 "a periodic value is clamped to a finite range, got [{lo}, {hi}]"
             );
             let above = representative_from(value, lo, p);
-            if above - hi <= lo + p - above { hi } else { lo }
+            match compare_exact(
+                above - hi,
+                lo + p - above,
+                "the distances to the ends of the range, the nearer of which is taken: on a tie `hi`, as either is as \
+                 near",
+            ) {
+                Ordering::Less | Ordering::Equal => hi,
+                Ordering::Greater => lo,
+            }
         }
-        None => value.clamp(lo, hi),
+        None => clamp_exact(
+            value,
+            lo,
+            hi,
+            "a value clamped into its range as given, the contract of the function",
+        ),
     }
 }
 
 /// True if the range [lo, hi] of a periodic parameter covers a whole period, so that it bounds nothing in that
 /// direction: an end is unbounded, or `hi` reaches `lo + period` within the parameter resolution
-/// ([`same_parameter`]).
+/// ([`pm_numerics::same_parameter`]).
 ///
 /// Decision: within the parameter resolution, not by hi − lo ≥ period. A range of one period is built as
 /// [lo, lo + P], and its width rounds below P where lo is not a multiple of it: from lo = 5.542037194078969 the width
@@ -147,13 +199,19 @@ pub fn clamp_periodic(value: f64, lo: f64, hi: f64, period: Option<f64>) -> f64 
 /// # Cost
 /// O(1).
 pub fn covers_period(lo: f64, hi: f64, period: f64) -> bool {
-    assert!(period > 0.0, "a period is positive, got {period}");
+    assert!(
+        compare_exact(period, 0.0, "a period as given, checked as the precondition") == Ordering::Greater,
+        "a period is positive, got {period}"
+    );
     assert!(!lo.is_nan() && !hi.is_nan(), "a range has ends, got [{lo}, {hi}]");
     if !(lo.is_finite() && hi.is_finite()) {
         return true;
     }
     let end = lo + period;
-    hi >= end || same_parameter(end, hi)
+    match compare_parameters(hi, end) {
+        Comparison::Within | Comparison::Greater => true,
+        Comparison::Less => false,
+    }
 }
 
 /// The part of one period that the range [lo, hi] of a periodic parameter leaves free: lo + period − hi, none where
@@ -167,7 +225,8 @@ pub fn covers_period(lo: f64, hi: f64, period: f64) -> bool {
 /// O(1).
 pub fn rest_of_period(lo: f64, hi: f64, period: f64) -> f64 {
     assert!(
-        lo <= hi && is_finite_range(lo, hi),
+        compare_exact(lo, hi, "the ends of a range as given, checked as the precondition") != Ordering::Greater
+            && is_finite_range(lo, hi),
         "a range runs upwards and is finite, got [{lo}, {hi}]"
     );
     if covers_period(lo, hi, period) {
@@ -176,7 +235,8 @@ pub fn rest_of_period(lo: f64, hi: f64, period: f64) -> f64 {
     lo + period - hi
 }
 
-/// True if some representative `angle + 2π·k` lies in [t0, t1].
+/// True if some representative `angle + 2π·k` lies in [t0, t1], its ends within the parameter resolution; every one
+/// where the range covers the period ([`covers_period`]).
 ///
 /// # Preconditions
 /// t0 ≤ t1; `angle` is finite.
@@ -184,11 +244,18 @@ pub fn rest_of_period(lo: f64, hi: f64, period: f64) -> f64 {
 /// # Cost
 /// O(1).
 pub fn contains_angle(t0: f64, t1: f64, angle: f64) -> bool {
-    assert!(t0 <= t1, "a range runs upwards, got [{t0}, {t1}]");
-    if t1 - t0 >= TAU {
+    assert!(
+        compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
+        "a range runs upwards, got [{t0}, {t1}]"
+    );
+    if covers_period(t0, t1, TAU) {
         return true;
     }
-    representative_from(angle, t0, TAU) <= t1
+    // The representative from t0 lies at or after it; within the parameter resolution of t1 it lies on the end.
+    match compare_parameters(representative_from(angle, t0, TAU), t1) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
 }
 
 /// The width of a span of an angle: a quarter period, so that a circle has four spans, as many as its extremes per
@@ -223,15 +290,30 @@ pub(crate) fn angle_spans(t0: f64, t1: f64) -> Vec<f64> {
     let mut k = (t0 / ANGLE_SPAN).floor() + 1.0;
     loop {
         let boundary = k * ANGLE_SPAN;
-        if boundary >= t1 {
+        if compare_exact(
+            boundary,
+            t1,
+            "a multiple of a quarter at or after the end ends the spans; a sliver is below",
+        ) != Ordering::Less
+        {
             break;
         }
-        if boundary > t0 && !is_sliver(t0, boundary) && !is_sliver(boundary, t1) {
+        let after_start = compare_exact(
+            boundary,
+            t0,
+            "the first multiple of a quarter after the start, but by rounding",
+        ) == Ordering::Greater;
+        if after_start && !is_sliver(t0, boundary) && !is_sliver(boundary, t1) {
             spans.push(boundary);
         }
         k += 1.0;
     }
-    if t1 > t0 {
+    if compare_exact(
+        t1,
+        t0,
+        "the ends of a range as given: one of no width is a single place",
+    ) == Ordering::Greater
+    {
         spans.push(t1);
     }
     spans
@@ -239,13 +321,27 @@ pub(crate) fn angle_spans(t0: f64, t1: f64) -> Vec<f64> {
 
 /// The spans of a parameter that is an arc length: the whole range, one span.
 pub(crate) fn single_span(t0: f64, t1: f64) -> Vec<f64> {
-    assert!(t0 <= t1, "a range runs upwards, got [{t0}, {t1}]");
-    if t1 > t0 { vec![t0, t1] } else { vec![t0] }
+    assert!(
+        compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
+        "a range runs upwards, got [{t0}, {t1}]"
+    );
+    if compare_exact(
+        t1,
+        t0,
+        "the ends of a range as given: one of no width is a single place",
+    ) == Ordering::Greater
+    {
+        vec![t0, t1]
+    } else {
+        vec![t0]
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
+
+    use pm_numerics::parameter_resolution_at;
 
     use super::*;
 
@@ -391,6 +487,16 @@ mod tests {
         assert!(!contains_angle(0.5, 1.0, 2.0));
         assert!(contains_angle(0.0, 7.0, 100.0));
         assert!(contains_angle(1.0, 1.0, 1.0 + TAU));
+    }
+
+    #[test]
+    fn contains_angle_takes_the_ends_within_the_parameter_resolution() {
+        let resolution = parameter_resolution_at(1.0);
+        assert!(
+            contains_angle(0.5, 1.0, 1.0 + 0.5 * resolution),
+            "a rounding beyond the end"
+        );
+        assert!(!contains_angle(0.5, 1.0, 1.0 + 4.0 * resolution), "beyond the end");
     }
 
     #[test]

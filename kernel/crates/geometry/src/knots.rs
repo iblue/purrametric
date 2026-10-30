@@ -7,7 +7,9 @@
 //! degree − 2, in a periodic direction every knot, also k_0 joined with k_N, so that every NURBS is C2 in its
 //! parametrization, at the seam too.
 
-use pm_numerics::{Vec2, parameter_resolution_at, same_parameter};
+use std::cmp::Ordering;
+
+use pm_numerics::{Placement, Range, Vec2, compare_exact, same_parameter};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
 use crate::periodic::representative_from;
@@ -122,7 +124,9 @@ impl KnotVector {
         if degree == 0 || degree > MAX_NURBS_DEGREE {
             return Err(NurbsError::Degree(degree));
         }
-        if let Some(i) = (1..knots.len()).find(|&i| knots[i] < knots[i - 1]) {
+        if let Some(i) = (1..knots.len()).find(|&i| {
+            compare_exact(knots[i], knots[i - 1], "knots as given, checked against the invariant") == Ordering::Less
+        }) {
             return Err(NurbsError::KnotOrder(i));
         }
         let n = knots.len();
@@ -134,25 +138,34 @@ impl KnotVector {
         if count < degree + 1 {
             return Err(NurbsError::TooFewPoints(count));
         }
+        let same = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+            ) == Ordering::Equal
+        };
+        let empty =
+            compare_exact(knots[n - 1], knots[0], "knots as given, checked against the invariant") != Ordering::Greater;
         if periodic {
-            if knots[n - 1] <= knots[0] {
+            if empty {
                 return Err(NurbsError::EmptyRange);
             }
         } else {
             // Clamped: exactly degree + 1 equal knots at each end.
-            let clamped = knots[..=degree].iter().all(|&k| k == knots[0])
-                && knots[n - degree - 1..].iter().all(|&k| k == knots[n - 1])
-                && knots[degree + 1] != knots[0]
-                && knots[n - degree - 2] != knots[n - 1];
+            let clamped = knots[..=degree].iter().all(|&k| same(k, knots[0]))
+                && knots[n - degree - 1..].iter().all(|&k| same(k, knots[n - 1]))
+                && !same(knots[degree + 1], knots[0])
+                && !same(knots[n - degree - 2], knots[n - 1]);
             if !clamped {
                 return Err(NurbsError::NotClamped);
             }
-            if knots[n - 1] <= knots[0] {
+            if empty {
                 return Err(NurbsError::EmptyRange);
             }
         }
         check_multiplicities(degree, &knots, periodic)?;
-        if let Some(i) = (0..n - 1).find(|&i| knots[i] != knots[i + 1] && same_parameter(knots[i], knots[i + 1])) {
+        if let Some(i) = (0..n - 1).find(|&i| !same(knots[i], knots[i + 1]) && same_parameter(knots[i], knots[i + 1])) {
             return Err(NurbsError::KnotsTooClose(i));
         }
         Ok(KnotVector {
@@ -243,7 +256,13 @@ impl KnotVector {
             (self.degree, self.count() - 1)
         };
         (first..=last)
-            .filter(|&i| self.knots[i] < self.knots[i + 1])
+            .filter(|&i| {
+                compare_exact(
+                    self.knots[i],
+                    self.knots[i + 1],
+                    "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+                ) == Ordering::Less
+            })
             .map(|i| (i, self.knots[i], self.knots[i + 1]))
     }
 
@@ -272,9 +291,8 @@ impl KnotVector {
     /// t lies in the range within the parameter resolution; periodic: already reduced.
     pub fn span(&self, t: f64) -> usize {
         let (lo, hi) = self.range();
-        let slack = parameter_resolution_at(lo.abs().max(hi.abs()));
         assert!(
-            t >= lo - slack && t <= hi + slack,
+            Range::new(lo, hi).holds(t) == Placement::Within,
             "a NURBS is evaluated in its range [{lo}, {hi}], got {t}"
         );
         let (first, last) = if self.periodic {
@@ -282,16 +300,33 @@ impl KnotVector {
         } else {
             (self.degree, self.count() - 1)
         };
-        if t >= self.knots[last + 1] {
+        // The intervals are half-open, so at a knot the one after it holds the parameter; the basis is continuous
+        // there, and either interval gives its value.
+        if compare_exact(
+            t,
+            self.knots[last + 1],
+            "a parameter against a knot: the basis is continuous at it",
+        ) != Ordering::Less
+        {
             return self.last_interval(last);
         }
-        if t <= self.knots[first] {
+        if compare_exact(
+            t,
+            self.knots[first],
+            "a parameter against a knot: the basis is continuous at it",
+        ) != Ordering::Greater
+        {
             return self.first_interval(first);
         }
         let (mut low, mut high) = (first, last + 1);
         while high - low > 1 {
             let mid = (low + high) / 2;
-            if t < self.knots[mid] {
+            if compare_exact(
+                t,
+                self.knots[mid],
+                "a parameter against a knot: the basis is continuous at it",
+            ) == Ordering::Less
+            {
                 high = mid;
             } else {
                 low = mid;
@@ -304,7 +339,12 @@ impl KnotVector {
     /// multiplicity above one.
     fn last_interval(&self, last: usize) -> usize {
         let mut i = last;
-        while self.knots[i] == self.knots[i + 1] {
+        while compare_exact(
+            self.knots[i],
+            self.knots[i + 1],
+            "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+        ) == Ordering::Equal
+        {
             i -= 1;
         }
         i
@@ -313,7 +353,12 @@ impl KnotVector {
     /// The first interval of positive width at or after `first`.
     fn first_interval(&self, first: usize) -> usize {
         let mut i = first;
-        while self.knots[i] == self.knots[i + 1] {
+        while compare_exact(
+            self.knots[i],
+            self.knots[i + 1],
+            "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+        ) == Ordering::Equal
+        {
             i += 1;
         }
         i
@@ -476,7 +521,9 @@ pub(crate) fn check_weights(weights: &[f64], count: usize) -> Result<(), NurbsEr
     if weights.len() != count {
         return Err(NurbsError::WeightCount(count, weights.len()));
     }
-    match weights.iter().position(|&w| !(w > 0.0 && w.is_finite())) {
+    match weights.iter().position(|&w| {
+        !w.is_finite() || compare_exact(w, 0.0, "a weight as given, checked against the invariant") != Ordering::Greater
+    }) {
         Some(i) => Err(NurbsError::Weight(i)),
         None => Ok(()),
     }
@@ -494,13 +541,30 @@ fn check_multiplicities(degree: usize, knots: &[f64], periodic: bool) -> Result<
     let mut i = from;
     while i < to {
         let mut m = 1;
-        while i + m < to && knots[i + m] == knots[i] {
+        while i + m < to
+            && compare_exact(
+                knots[i + m],
+                knots[i],
+                "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+            ) == Ordering::Equal
+        {
             m += 1;
         }
         let mut total = m;
         if periodic && i == 0 {
             // k_0 joins the knots equal to k_N at the end of the period.
-            total += knots.iter().rev().take_while(|&&k| k == knots[n - 1]).count() - 1;
+            total += knots
+                .iter()
+                .rev()
+                .take_while(|&&k| {
+                    compare_exact(
+                        k,
+                        knots[n - 1],
+                        "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+                    ) == Ordering::Equal
+                })
+                .count()
+                - 1;
         }
         if total + 2 > degree {
             return Err(NurbsError::Multiplicity(knots[i], total));
