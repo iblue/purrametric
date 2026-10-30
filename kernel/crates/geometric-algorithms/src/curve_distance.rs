@@ -6,10 +6,14 @@
 //! span of its foot ([`Onto::project_near`]).
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
-use pm_numerics::{Box3, Newton, Roots, Vec3, is_finite_range, part_bound, part_bounds};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, Newton, Roots, Vec3, clamp_exact, classify, compare_exact, is_finite_range,
+    larger_exact, part_bound, part_bounds,
+};
 use pm_trace::{Counter, Trace};
 
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
@@ -122,7 +126,10 @@ impl<'c> Onto<'c> {
     /// # Preconditions
     /// t0 <= t1; the range is finite for a curve without a closed form.
     pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> Onto<'c> {
-        assert!(t0 <= t1, "a projection needs t0 <= t1, got [{t0}, {t1}]");
+        assert!(
+            compare_exact(t0, t1, "the ends of a range as given, a precondition") != Ordering::Greater,
+            "a projection needs t0 <= t1, got [{t0}, {t1}]"
+        );
         match curve {
             Curve::Line(_) | Curve::Circle(_) => Onto {
                 curve,
@@ -185,7 +192,12 @@ impl<'c> Onto<'c> {
 
 /// The foot (p − o) · d, clamped into the range: the squared distance is a convex quadratic in t.
 fn project_line(line: &Line, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
-    let t = (point - line.origin()).dot(line.direction()).clamp(t0, t1);
+    let t = clamp_exact(
+        (point - line.origin()).dot(line.direction()),
+        t0,
+        t1,
+        "the foot on the whole line clamped into the range, where the convex quadratic is least at the nearer end",
+    );
     (t, point.dist(line.eval(t)))
 }
 
@@ -198,12 +210,27 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
         "a projection onto a circle needs a finite range t0 <= t1, got [{t0}, {t1}]"
     );
     let l = circle.frame().local(point);
-    if l.x == 0.0 && l.y == 0.0 {
+    // Only on the axis itself has the point no azimuth; beside it every azimuth gives a foot, and near the axis all
+    // points of the circle lie at about the same distance.
+    let on_axis = |x: f64| {
+        compare_exact(
+            x,
+            0.0,
+            "a coordinate against the axis, where alone the azimuth is undefined",
+        )
+    };
+    if on_axis(l.x) == Ordering::Equal && on_axis(l.y) == Ordering::Equal {
         return (t0, point.dist(circle.eval(t0)));
     }
     let angle = l.azimuth();
     let first = representative_from(angle, t0, TAU);
-    if first <= t1 {
+    if compare_exact(
+        first,
+        t1,
+        "the representative against the end of the range, which the foot must not pass: beyond it the nearer end is the \
+         foot",
+    ) != Ordering::Greater
+    {
         return (first, point.dist(circle.eval(first)));
     }
     nearer_end(circle, point, t0, t1)
@@ -212,14 +239,60 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
 /// The nearer of the two ends; on equal distances t0.
 fn nearer_end(curve: &impl CurveEval, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
     let (d0, d1) = (point.dist(curve.eval(t0)), point.dist(curve.eval(t1)));
-    if d1 < d0 { (t1, d1) } else { (t0, d0) }
+    if is_nearer((t1, d1), (t0, d0)) {
+        (t1, d1)
+    } else {
+        (t0, d0)
+    }
+}
+
+/// True if the candidate `(t, d)` of a projection, at the parameter t and the distance d, is nearer than the best so
+/// far, `best`: at a smaller distance, or at the same distance at a smaller parameter. Compared exactly: the distances
+/// of the candidates of one projection, of which the nearest is the foot, and on a tie the smaller parameter, so that
+/// the foot does not depend on the order in which the candidates are visited.
+///
+/// # Cost
+/// O(1).
+fn is_nearer((t, d): (f64, f64), best: (f64, f64)) -> bool {
+    match compare_exact(
+        d,
+        best.1,
+        "distances of the candidates of one projection, the nearest of which is the foot",
+    ) {
+        Ordering::Less => true,
+        Ordering::Equal => {
+            compare_exact(
+                t,
+                best.0,
+                "parameters of candidates at the same distance, the smaller taken so that the foot does not depend on \
+                 the order of the visit",
+            ) == Ordering::Less
+        }
+        Ordering::Greater => false,
+    }
+}
+
+/// The sign of the second derivative D″ = C′ · C′ + (C − p) · C″ of D = ½·d², half the squared distance of a point p
+/// from a curve C, at a parameter where the second derivative of the curve is `acceleration`: `Greater` where the
+/// distance is convex there (a foot there is a minimum), `Less` where it is concave, `Within` where p lies within the
+/// linear resolution of a point where it changes (a centre of curvature of C), and the measurement does not decide.
+///
+/// The tolerance is the linear resolution times |C″|: D″ changes by at most |C″| per unit of the displacement of p,
+/// so within it a displacement of p by the linear resolution may change the sign. On a line (C″ = 0) D″ = |C′|² is
+/// never within it but at a standstill.
+///
+/// # Cost
+/// O(1), a square root.
+fn convexity(second_derivative: f64, acceleration: Vec3) -> Comparison {
+    classify(second_derivative, LINEAR_RESOLUTION * acceleration.length())
 }
 
 /// True if the piece of `curve` over [t0, t1] is longer than `tol`: its end or its middle lies farther than `tol`
-/// from its start. The middle counts too, so that a whole closed curve, whose ends are one point, is long.
+/// from its start. The middle counts too, so that a whole closed curve, whose ends are one point, is long. Within
+/// the tolerance of the start a point is the start, and a piece whose end and middle are is not longer.
 pub(crate) fn is_longer_than(curve: &Curve, t0: f64, t1: f64, tol: f64) -> bool {
     let start = curve.eval(t0);
-    start.dist(curve.eval(t1)) > tol || start.dist(curve.eval((t0 + t1) / 2.0)) > tol
+    !start.coincides(curve.eval(t1), tol) || !start.coincides(curve.eval((t0 + t1) / 2.0), tol)
 }
 
 /// The start values of the general ways (projections, distances, checks) on a range divided into `spans`:
@@ -290,9 +363,23 @@ impl Onto<'_> {
             .enumerate()
             .map(|(i, b)| (b.distance_to(point), i))
             .collect();
-        order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        order.sort_by(|x, y| {
+            compare_exact(
+                x.0,
+                y.0,
+                "distances of the boxes of the spans, sorted exactly for the order of the visit; a tie by the index",
+            )
+            .then(x.1.cmp(&y.1))
+        });
         for (reach, i) in order {
-            if reach > best.1 {
+            // Every candidate of a span lies in its box: one farther than the best so far holds no nearer candidate,
+            // one at its distance may hold one at the same distance with a smaller parameter.
+            if compare_exact(
+                reach,
+                best.1,
+                "the distance of a box against the best distance, a bound of the candidates in it",
+            ) == Ordering::Greater
+            {
                 break;
             }
             visit_span(curve, spans, i, point, &mut best);
@@ -344,35 +431,71 @@ impl Onto<'_> {
         };
         Trace::count(Counter::Projections, 1);
         let (curve, t0, t1) = (self.curve, self.t0, self.t1);
-        let start = near.clamp(t0, t1);
+        let start = clamp_exact(
+            near,
+            t0,
+            t1,
+            "a start clamped into the range, an end where it lies beyond: Newton is bounded by the range",
+        );
         let at_start = curve.derivatives(start, 1);
-        let mut best = if (start == t0 || start == t1) && !falls_into(&at_start, point, start == t0) {
+        let at_end = |end: f64| {
+            compare_exact(
+                start,
+                end,
+                "a start clamped into the range against its end, the end itself where it was clamped",
+            ) == Ordering::Equal
+        };
+        let mut best = if (at_end(t0) || at_end(t1)) && !falls_into(&at_start, point, at_end(t0)) {
             (start, point.dist(at_start.at(0)))
         } else {
             let t = newton_foot_at_speed(curve, point, start, at_start.at(1).length(), t0, t1)?;
             let at_foot = curve.derivatives(t, 2);
             let (_, curvature) = at_foot.squared_distance_derivatives(point);
-            if curvature <= 0.0 {
-                return None;
+            match convexity(curvature, at_foot.at(2)) {
+                Comparison::Greater => {}
+                // No minimum of the distance, or none the measurement proves: the general projection decides.
+                Comparison::Within | Comparison::Less => return None,
             }
             (t, point.dist(at_foot.at(0)))
         };
         let bounds = spans.bounds();
         let last = spans.boxes().len() - 1;
-        // The spans whose closed range holds the foot: two where it lies on a bound.
-        let lowest = bounds[1..].partition_point(|&b| b < best.0).min(last);
-        let highest = bounds[..=last].partition_point(|&b| b <= best.0).saturating_sub(1);
+        // The spans whose closed range holds the foot: two where it lies on a bound. The bounds only choose the spans
+        // that are not visited, and a foot on a bound lies in both.
+        let below = |b: f64, inclusive: bool| match compare_exact(
+            b,
+            best.0,
+            "the bounds of the spans against the foot, which choose the spans not visited; on a bound both",
+        ) {
+            Ordering::Less => true,
+            Ordering::Equal => inclusive,
+            Ordering::Greater => false,
+        };
+        let lowest = bounds[1..].partition_point(|&b| below(b, false)).min(last);
+        let highest = bounds[..=last].partition_point(|&b| below(b, true)).saturating_sub(1);
         let foot = best.0;
         for (t, i) in [(t0, 0), (t1, last)] {
-            if (lowest..=highest).contains(&i) && t != foot {
+            if (lowest..=highest).contains(&i)
+                && compare_exact(
+                    t,
+                    foot,
+                    "an end of the range against the foot, no other candidate where it is the foot",
+                ) != Ordering::Equal
+            {
                 let d = point.dist(curve.eval(t));
-                if d < best.1 || (d == best.1 && t < best.0) {
+                if is_nearer((t, d), best) {
                     best = (t, d);
                 }
             }
         }
         for (i, b) in spans.boxes().iter().enumerate() {
-            if !(lowest..=highest).contains(&i) && b.distance_to(point) <= best.1 {
+            if !(lowest..=highest).contains(&i)
+                && compare_exact(
+                    b.distance_to(point),
+                    best.1,
+                    "the distance of a box against the best distance, a bound of the candidates in it",
+                ) != Ordering::Greater
+            {
                 visit_span(curve, spans, i, point, &mut best);
             }
         }
@@ -391,7 +514,7 @@ impl Onto<'_> {
 fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best: &mut (f64, f64)) {
     let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
     let mut consider = |t: f64, d: f64| {
-        if d < best.1 || (d == best.1 && t < best.0) {
+        if is_nearer((t, d), *best) {
             *best = (t, d);
         }
     };
@@ -413,8 +536,18 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best:
         consider(start, distances[j]);
         // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
         // neighbouring span.
-        let falling = j == 0 || distances[j] <= distances[j - 1];
-        let rising = j == DISTANCE_SAMPLES || distances[j] < distances[j + 1];
+        let falling = j == 0
+            || compare_exact(
+                distances[j],
+                distances[j - 1],
+                "distances at start values, whose local minima choose the starts of Newton; a tie starts one more",
+            ) != Ordering::Greater;
+        let rising = j == DISTANCE_SAMPLES
+            || compare_exact(
+                distances[j],
+                distances[j + 1],
+                "distances at start values, whose local minima choose the starts of Newton; a tie starts the later one",
+            ) == Ordering::Less;
         let into = match j {
             0 => inwards[0],
             DISTANCE_SAMPLES => inwards[1],
@@ -434,9 +567,19 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best:
 /// of order 1): D′ = (C − p) · C′ of D = ½·distance² is negative at its start (`start`), positive at its end. Where it
 /// grows into the range instead, the end is the foot over the range near it, and Newton from it would step across the
 /// end and stay held there ([`Newton::solve`]).
+///
+/// The sign is compared exactly: it only chooses between Newton from the end and the end itself as the foot. Where D′
+/// lies within the target of that Newton ([`PROJECTION_TARGET`] times the speed, see [`newton_foot`]), Newton stops at
+/// the end at once, so both answers give the end, and a tolerance would only move the place where the one gives way to
+/// the other.
 fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
     let slope = (at.at(0) - point).dot(at.at(1));
-    if start { slope < 0.0 } else { slope > 0.0 }
+    let inwards = if start { Ordering::Less } else { Ordering::Greater };
+    compare_exact(
+        slope,
+        0.0,
+        "the sign of D′ at an end, choosing between Newton from it and the end: within its target both give the end",
+    ) == inwards
 }
 
 /// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
@@ -447,7 +590,12 @@ fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Opti
 
 /// [`newton_foot`] with the speed |C′| at `start` known.
 fn newton_foot_at_speed(curve: &Curve, point: Vec3, start: f64, speed: f64, w0: f64, w1: f64) -> Option<f64> {
-    if speed == 0.0 {
+    if compare_exact(
+        speed,
+        0.0,
+        "a speed, of which only zero gives Newton the target zero; any other a positive one",
+    ) == Ordering::Equal
+    {
         return None;
     }
     let gradient = |x: &[f64; 1]| {
@@ -471,13 +619,15 @@ fn newton_foot_at_speed(curve: &Curve, point: Vec3, start: f64, speed: f64, w0: 
 /// # Cost
 /// Newton from one start value and two evaluations at the ends; [`project`] where it fails.
 pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64) -> (f64, f64) {
+    let order = |a: f64, b: f64| compare_exact(a, b, "a start against the ends of its range, as given");
     assert!(
-        t0 <= start && start <= t1,
+        order(t0, start) != Ordering::Greater && order(start, t1) != Ordering::Greater,
         "a projection starts in its range [{t0}, {t1}], got {start}"
     );
-    if start == t0 || start == t1 {
+    let (at_t0, at_t1) = (order(start, t0) == Ordering::Equal, order(start, t1) == Ordering::Equal);
+    if at_t0 || at_t1 {
         let d = curve.derivatives(start, 1);
-        if !falls_into(&d, point, start == t0) {
+        if !falls_into(&d, point, at_t0) {
             return (start, point.dist(d.at(0)));
         }
     }
@@ -486,7 +636,14 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
     };
     let foot = (t, point.dist(curve.eval(t)));
     let end = nearer_end(curve, point, t0, t1);
-    if end.1 < foot.1 { end } else { foot }
+    match compare_exact(
+        end.1,
+        foot.1,
+        "distances of the candidates of one projection, the nearest of which is the foot; a tie keeps the foot",
+    ) {
+        Ordering::Less => end,
+        Ordering::Equal | Ordering::Greater => foot,
+    }
 }
 
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, and D′ and D″ of D(t) = ½·d².
@@ -506,10 +663,13 @@ pub(crate) struct Separation {
 impl Separation {
     /// The derivative of the distance d itself: D′ / d, since D = ½·d²; 0 where the curves meet, where d has none.
     pub(crate) fn distance_slope(&self) -> f64 {
-        if self.distance > 0.0 {
-            self.slope / self.distance
-        } else {
-            0.0
+        match compare_exact(
+            self.distance,
+            0.0,
+            "a distance as the divisor of D′, undefined only at zero",
+        ) {
+            Ordering::Greater => self.slope / self.distance,
+            Ordering::Equal | Ordering::Less => 0.0,
         }
     }
 }
@@ -522,7 +682,13 @@ pub(crate) fn separation(a: &Curve, b: &Onto<'_>, t: f64) -> Separation {
     let offset = da.at(0) - db.at(0);
     let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
     let denominator = db.at(1).dot(db.at(1)) - offset.dot(db.at(2));
-    if s > s0 && s < s1 && denominator > 0.0 {
+    // The projection returns an end of the range itself where the foot lies there.
+    let inside = compare_exact(s, s0, "a foot against the start of its range, the start itself at it")
+        == Ordering::Greater
+        && compare_exact(s, s1, "a foot against the end of its range, the end itself at it") == Ordering::Less;
+    // The denominator is D″ of the projection onto b. Where it is not positive, or within the resolution of zero (A at
+    // a centre of curvature of b, where the term would be its rounding over nothing), the term is left out.
+    if inside && convexity(denominator, db.at(2)) == Comparison::Greater {
         let coupling = da.at(1).dot(db.at(1));
         curvature -= coupling * coupling / denominator;
     }
@@ -541,6 +707,21 @@ pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
     (s.slope, s.curvature)
 }
 
+/// The sign of the value of a function at an end of a bracket of the safeguarded root search ([`Roots::find_in`]),
+/// whose precondition is that the signs at both ends differ: compared exactly, as the root search compares them. A
+/// value within the rounding of zero brackets a root beside it, which the search finds within its target as the end
+/// itself, and at zero the end is the root, which the callers take as a candidate of its own.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn bracket_sign(value: f64) -> Ordering {
+    compare_exact(
+        value,
+        0.0,
+        "the sign at an end of a bracket of the root search, which compares it exactly as its precondition",
+    )
+}
+
 /// The largest distance of `a` over [t0, t1] from `b`, prepared over its range: at every start value, and at the
 /// local maxima between start values where D′ changes from positive to negative, found by the safeguarded root search
 /// on D′. Stops at the first point farther than `tol`, in the order of the start values. A bracket whose root search
@@ -550,26 +731,40 @@ pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
 /// # Cost
 /// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum.
 pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let ts = samples(a, t0, t1);
     let mut largest: f64 = 0.0;
     let mut previous: Option<(f64, Separation)> = None;
+    // A distance, not negative, against the tolerance: within it the curves meet there.
+    let beyond = |d: f64| classify(d, tol) == Comparison::Greater;
+    let largest_of = |x: f64, y: f64| {
+        larger_exact(
+            x,
+            y,
+            "distances found, the largest of which is the result; a tie changes nothing",
+        )
+    };
+    // The signs of D′ at neighbouring start values bracket a maximum; at a zero the start value is the extreme itself
+    // and counts as one.
     for &t in &ts {
         let here = separation(a, b, t);
-        if here.distance > tol {
+        if beyond(here.distance) {
             return DistanceCheck::Exceeds(a.eval(t), here.distance);
         }
-        largest = largest.max(here.distance);
+        largest = largest_of(largest, here.distance);
         if let Some((tp, before)) = previous
-            && before.slope > 0.0
-            && here.slope < 0.0
+            && bracket_sign(before.slope) == Ordering::Greater
+            && bracket_sign(here.slope) == Ordering::Less
             && let Ok(x) = Roots::find_in(|x| separation_slope(a, b, x), tp, t, 0.0)
         {
             let d = separation(a, b, x).distance;
-            if d > tol {
+            if beyond(d) {
                 return DistanceCheck::Exceeds(a.eval(x), d);
             }
-            largest = largest.max(d);
+            largest = largest_of(largest, d);
         }
         previous = Some((t, here));
     }
@@ -611,21 +806,29 @@ pub(crate) fn parameter_map(
     (s0, s1): (f64, f64),
     tol: f64,
 ) -> Option<(f64, f64)> {
-    assert!(s0 < s1, "a map of parameters needs s0 < s1, got [{s0}, {s1}]");
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(s0, s1, "the ends of a range as given, a precondition") == Ordering::Less,
+        "a map of parameters needs s0 < s1, got [{s0}, {s1}]"
+    );
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let middle = (s0 + s1) / 2.0;
     let (tm, d) = project(curve, other.eval(middle), t0, t1);
-    if d > tol {
+    // Distances, not negative, against the tolerance: within it the curves lie on each other there.
+    if classify(d, tol) == Comparison::Greater {
         return None;
     }
     let along = curve.derivative(tm);
     let a = other.derivative(middle).dot(along) / along.dot(along);
-    if a == 0.0 || !a.is_finite() {
+    // Only a slope of zero maps every parameter onto one; any other is checked at the samples below.
+    if compare_exact(a, 0.0, "a slope of the map, degenerate only at zero") == Ordering::Equal || !a.is_finite() {
         return None;
     }
     let b = tm - a * middle;
     part_bounds(s0, s1, PARAMETER_MAP_CHECKS)
-        .all(|s| curve.eval(a * s + b).dist(other.eval(s)) <= tol)
+        .all(|s| classify(curve.eval(a * s + b).dist(other.eval(s)), tol) == Comparison::Within)
         .then_some((a, b))
 }
 
@@ -761,6 +964,34 @@ mod tests {
         let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect(""), 1.0));
         let tangent = Curve::Line(Line::new(Vec3::new(1.0, -1.0, 0.0), Vec3::Y));
         assert_eq!(parameter_map(&circle, (0.0, TAU), &tangent, (0.0, 2.0), 1e-9), None);
+    }
+
+    /// The distance from points on the normal of a circle at a point of it: convex nearer than the centre, concave
+    /// beyond it, and within the linear resolution of the centre undecided.
+    #[test]
+    fn the_distance_from_a_curve_changes_its_convexity_at_the_centre_of_curvature() {
+        let circle = Circle::new(frame(), 2.0);
+        let d = Curve::Circle(circle).derivatives(0.7, 2);
+        let towards = (frame().origin() - d.at(0)).normalized().expect("off the centre");
+        let at = |depth: f64| {
+            let (_, second) = d.squared_distance_derivatives(d.at(0) + towards * depth);
+            convexity(second, d.at(2))
+        };
+        assert_eq!(at(0.0), Comparison::Greater, "on the curve");
+        assert_eq!(at(1.5), Comparison::Greater, "inside");
+        assert_eq!(at(2.0), Comparison::Within, "the centre");
+        assert_eq!(
+            at(2.0 + 0.5 * LINEAR_RESOLUTION),
+            Comparison::Within,
+            "beside the centre"
+        );
+        assert_eq!(at(2.0 - 2.0 * LINEAR_RESOLUTION), Comparison::Greater);
+        assert_eq!(at(2.0 + 2.0 * LINEAR_RESOLUTION), Comparison::Less);
+        assert_eq!(at(3.0), Comparison::Less, "beyond");
+        // A line is convex everywhere.
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).derivatives(0.3, 2);
+        let (_, second) = line.squared_distance_derivatives(Vec3::new(5.0, 7.0, -1.0));
+        assert_eq!(convexity(second, line.at(2)), Comparison::Greater);
     }
 
     #[test]
