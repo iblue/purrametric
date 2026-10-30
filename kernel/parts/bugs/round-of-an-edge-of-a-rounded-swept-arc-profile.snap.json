@@ -1,0 +1,115 @@
+{
+  "test": "bugs/round-of-an-edge-of-a-rounded-swept-arc-profile",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Fillet 4",
+    "error": "Operation.Blend.Unsupported.Support"
+  },
+  "hash": "6ccdff0e207f7af6",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 40,
+      "vertices": 24,
+      "genus": 0,
+      "volume": 5164048.0965546975,
+      "area": 402960.57149149897,
+      "centroid": [
+        36.6527365095113,
+        -59.96529724079808,
+        87.97649533370391
+      ],
+      "min": [
+        -68.81706034252161,
+        -211.429701626194,
+        -82.56538041486274
+      ],
+      "max": [
+        112.69932982837989,
+        124.15886450089187,
+        231.24772607618118
+      ],
+      "faceNames": [
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right)›)))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right)›)))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right)›)))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right)›)))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 74,
+        "Projections": 22
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 10,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 1182,
+        "Projections": 26,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 1064
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 88,
+        "CurveEvaluations": 82240,
+        "CurveSurfaceIntersections": 322,
+        "LeafCopies": 18,
+        "MarchingSteps": 2432,
+        "NewtonSolves": 7650,
+        "NewtonSteps": 7814,
+        "NotConverged": 3,
+        "Projections": 11177,
+        "QuadratureIntervals": 281,
+        "RootSteps": 5825,
+        "SubdivisionPairs": 1514,
+        "SurfaceEvaluations": 83176,
+        "SurfaceIntersections": 22
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "Classifications": 56,
+        "CurveEvaluations": 103757,
+        "Fits": 54,
+        "NewtonSolves": 14469,
+        "NewtonSteps": 15389,
+        "Projections": 2067,
+        "RootSteps": 840,
+        "SurfaceEvaluations": 193626
+      }
+    }
+  ]
+}

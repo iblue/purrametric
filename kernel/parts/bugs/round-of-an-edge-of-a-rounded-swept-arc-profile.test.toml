@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-30-011300: a profile of two arcs and two lines on Top swept along a line, an arc and a line on Right; four edges rounded with r = 32, then one with r = 21 (Fillet 4). Two contact curves of Fillet 4 meet at the ends of their pieces; the probe of their contact followed the curves on blend surfaces beyond the chunks of the fits of their surfaces, where a surface has no patches, and the fillet aborted with a bug (the empty box has no distance). A curve on a surface is defined where its surface is, and the probe asks for the domain within its reach. Today the fillet fails with Operation.Blend.Unsupported.Support (phase B). Expected: the fillet builds, or fails for a reason of the geometry; not analysed yet."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 4"
+error = "Operation.Blend.Unsupported.Support"

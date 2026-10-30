@@ -41,7 +41,8 @@ impl<'c> SpanBoxes<'c> {
     /// The spans of `curve` over [t0, t1] with their boxes.
     ///
     /// # Preconditions
-    /// t0 <= t1, both finite.
+    /// t0 <= t1, both finite; the range lies in the domain of the curve ([`CurveEval::domain`]), where every span has
+    /// points and so a box that is not empty.
     ///
     /// # Cost
     /// The spans and their boxes ([`CurveEval::span_boxes`], kept by a curve that keeps them), two allocations.
@@ -56,6 +57,11 @@ impl<'c> SpanBoxes<'c> {
             boxes.len() + 1,
             bounds.len().max(1),
             "a box per span of a curve over [{t0}, {t1}]"
+        );
+        assert!(
+            boxes.iter().all(|b| !b.is_empty()),
+            "the range [{t0}, {t1}] of the boxes of the spans of a curve lies in its domain, {:?}",
+            curve.domain(t0, t1)
         );
         let whole = boxes.iter().fold(Box3::empty(), |w, b| w.union(b));
         SpanBoxes {

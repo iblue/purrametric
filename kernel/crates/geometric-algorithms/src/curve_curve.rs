@@ -183,12 +183,71 @@ fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
-/// The range around t that the probe of the contact may follow: half a repeat to each side of a closed or a wound
-/// curve, otherwise the domain.
-fn local_range(curve: &Curve, t: f64) -> (f64, f64) {
+/// The range within `reach` of t that the probe of the contact may follow: on a closed or a wound curve less than half
+/// a repeat to each side, otherwise the domain of the curve over [t − reach, t + reach]; the ends where it stops: an
+/// end at half a repeat or at an end of the domain is excluded, an end at the reach is not.
+///
+/// Decision: the domain within the reach of the probe, never over the whole parameter line. A curve on a blend surface
+/// is defined as far as the chunks of the fit of its surface reach, and its domain over the whole line fitted them up
+/// to the end of the model space; the probe needs only the part it steps over.
+///
+/// # Preconditions
+/// `reach` is finite and positive.
+///
+/// # Cost
+/// O(1) on a closed or a wound curve; otherwise one domain of the curve over the window.
+fn local_range(curve: &Curve, t: f64, reach: f64) -> ProbeRange {
+    assert!(
+        reach.is_finite() && reach > 0.0,
+        "the probe of a contact reaches a finite positive length, got {reach}"
+    );
     match curve.repeat() {
-        Some(p) => (t - p / 2.0, t + p / 2.0),
-        None => curve.principal_range(f64::NEG_INFINITY, f64::INFINITY),
+        Some(p) => {
+            let half = p / 2.0;
+            if half <= reach {
+                ProbeRange {
+                    lo: t - half,
+                    hi: t + half,
+                    lo_open: true,
+                    hi_open: true,
+                }
+            } else {
+                ProbeRange {
+                    lo: t - reach,
+                    hi: t + reach,
+                    lo_open: false,
+                    hi_open: false,
+                }
+            }
+        }
+        None => {
+            let d = curve.domain(t - reach, t + reach);
+            ProbeRange {
+                lo: d.t0,
+                hi: d.t1,
+                lo_open: d.start.is_some(),
+                hi_open: d.end.is_some(),
+            }
+        }
+    }
+}
+
+/// The range a probe of the contact may follow around a point ([`local_range`]): [lo, hi], each end excluded where it
+/// is `open` (the curve or half its repeat ends there) and included where only the reach of the probe ends there.
+#[derive(Clone, Copy, Debug)]
+struct ProbeRange {
+    lo: f64,
+    hi: f64,
+    lo_open: bool,
+    hi_open: bool,
+}
+
+impl ProbeRange {
+    /// Whether the probe may follow the curve to x.
+    fn holds(&self, x: f64) -> bool {
+        let above = if self.lo_open { x > self.lo } else { x >= self.lo };
+        let below = if self.hi_open { x < self.hi } else { x <= self.hi };
+        above && below
     }
 }
 
@@ -235,19 +294,17 @@ impl Pair<'_> {
         if speed == 0.0 || speed_b == 0.0 {
             return Contact::Transversal;
         }
-        let (la, ha) = local_range(self.a, t);
-        let (lb, hb) = local_range(self.b, s);
         let mut sides = [None, None];
         for (side, sign) in sides.iter_mut().zip([-1.0, 1.0]) {
             let mut step = self.tol / speed;
             while step * speed <= 2.0 * MODEL_EXTENT {
                 let x = t + sign * step;
-                if x <= la || x >= ha {
+                if !local_range(self.a, t, step).holds(x) {
                     break;
                 }
                 let q = self.a.eval(x);
-                let window = PROBE_WINDOW * step * speed / speed_b;
-                let (y, d) = project(self.b, q, lb.max(s - window), hb.min(s + window));
+                let window = local_range(self.b, s, PROBE_WINDOW * step * speed / speed_b);
+                let (y, d) = project(self.b, q, window.lo, window.hi);
                 if d >= probe {
                     *side = Some(q - self.b.eval(y));
                     break;
@@ -2013,5 +2070,40 @@ mod tests {
             assert!((contact.eval(*t).dist(centre) - 0.4).abs() <= TOL, "{t}");
         }
         assert!(crossings[0] < 1.2 && crossings[1] > 1.2, "{crossings:?}");
+    }
+
+    /// A line down a cone of radius 1 and half angle 30° from v = 3, v = 3 − t, ending at the apex at t = 5.
+    fn down_a_cone() -> Curve {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cone = Surface::Cone(pm_geometry::Cone::new(frame, 1.0, std::f64::consts::FRAC_PI_6));
+        let line = pm_geometry::PCurve::Line2(pm_geometry::Line2::new(Vec2::new(0.5, 3.0), Vec2::new(0.0, -1.0)));
+        Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(cone, line)))
+    }
+
+    #[test]
+    fn a_probe_stops_where_the_curve_ends_and_follows_it_up_to_its_reach_otherwise() {
+        let c = down_a_cone();
+        let near = local_range(&c, 1.0, 2.0);
+        assert!(
+            near.holds(3.0) && near.holds(-1.0),
+            "the reach ends the window, included: {near:?}"
+        );
+        let far = local_range(&c, 4.0, 3.0);
+        assert!(
+            far.holds(4.9) && !far.holds(5.0) && !far.holds(6.0),
+            "the apex ends the curve: {far:?}"
+        );
+        assert!(far.holds(1.0), "{far:?}");
+    }
+
+    #[test]
+    fn a_probe_on_a_closed_curve_stops_short_of_half_its_period() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let c = Curve::Circle(Circle::new(frame, 2.0));
+        let half = std::f64::consts::PI;
+        let wide = local_range(&c, 1.0, 10.0);
+        assert!(!wide.holds(1.0 + half) && wide.holds(1.0 + half - 1e-9), "{wide:?}");
+        let narrow = local_range(&c, 1.0, 0.5);
+        assert!(narrow.holds(1.5) && !narrow.holds(1.6), "{narrow:?}");
     }
 }

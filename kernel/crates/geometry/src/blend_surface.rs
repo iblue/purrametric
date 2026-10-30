@@ -1752,6 +1752,14 @@ impl SurfaceEval for BlendSurface {
     }
 
     /// The union of the hulls of the patches over `region`: a hard bound, because the patches are the surface.
+    ///
+    /// Decision: over the part of `region` in the domain, and empty where `region` lies wholly beyond it. The surface
+    /// has no points there (its chunks end, [`SurfaceEval::domain`]), and the box of no points is empty; an empty box
+    /// meets nothing, which is right for a search region that reaches beyond the surface. Rejected: an assertion that
+    /// `region` meets the domain, which would forbid the search regions the intersections grow beyond a face and clip
+    /// to the domain themselves; the box of the cross section at the end of the range, where the evaluation clamps,
+    /// which would give points to a part of the surface that does not exist. A question that needs a point there (a
+    /// distance) asks beyond the domain of its curve or surface, which its own precondition forbids.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let mut out = Box3::empty();
         self.patches(region, |p, _| out = out.union(&Box3::from_points(p.hull())));
