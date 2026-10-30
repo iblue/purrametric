@@ -314,3 +314,51 @@ fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_
 fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_fifteen() {
     sweep_corner(CORNER_STEP);
 }
+
+/// The test of bug report 2026-10-30-003301: two edges of two spheres united with a partly revolved arc segment.
+const SPHERES_TEST: &str = "bugs/two-spheres-united-with-a-partly-revolved-arc-segment-two-edges-r4";
+
+/// The fillet of [`SPHERES_TEST`].
+const SPHERES_FILLET: &str = "Fillet 9";
+
+/// The step of the fine sweep of the rounds on the two spheres, in mm: a quarter of the whole millimetre at which
+/// the report saw the fillet build up to 3 and abort from 4 on.
+const SPHERES_STEP: f64 = 0.25;
+
+/// The step of the coarse sweep of the rounds on the two spheres in the gate, in mm: the whole millimetre of the
+/// report.
+const SPHERES_GATE_STEP: f64 = 1.0;
+
+/// The smallest radius of the sweeps of the rounds on the two spheres: 1, the smallest the report built. Below it the
+/// fillet fails, as before the fix of the report (Operation.Blend.Unclosed at 0.25, a failed check at 0.1), a fault
+/// of its own.
+const SPHERES_SMALLEST: f64 = 1.0;
+
+/// The largest radius of the sweeps of the rounds on the two spheres: 12, three times the radius from which the
+/// report aborted.
+const SPHERES_LARGEST: f64 = 12.0;
+
+/// Sweeps the rounds on the two spheres in steps of `step` from [`SPHERES_SMALLEST`] up to [`SPHERES_LARGEST`]: they
+/// build at every radius with a rising volume, as concave rounds add material.
+fn sweep_spheres(step: f64) {
+    // Half a step below the smallest radius, so that the rounding of k · step does not decide whether it is in.
+    let swept: Vec<f64> = radii(step, SPHERES_LARGEST)
+        .into_iter()
+        .filter(|&r| r > SPHERES_SMALLEST - step / 2.0)
+        .collect();
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(SPHERES_TEST), SPHERES_FILLET, &swept)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, Volume::Rises);
+}
+
+#[test]
+fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_millimetre_up_to_twelve() {
+    sweep_spheres(SPHERES_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_rounds_of_two_edges_of_two_spheres_and_a_revolved_segment_build_at_every_quarter_millimetre_up_to_twelve() {
+    sweep_spheres(SPHERES_STEP);
+}

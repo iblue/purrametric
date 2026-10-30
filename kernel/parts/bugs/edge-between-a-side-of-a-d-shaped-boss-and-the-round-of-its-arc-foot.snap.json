@@ -6,7 +6,7 @@
     "name": "Fillet 6",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "e3a358648f7f00c5",
+  "hash": "9986a43c0a77ee13",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -169,7 +169,7 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 42,
-        "CurveEvaluations": 309154,
+        "CurveEvaluations": 313706,
         "CurveSurfaceIntersections": 129,
         "Fits": 37,
         "LeafCopies": 23,
@@ -181,7 +181,7 @@
         "QuadratureIntervals": 219,
         "RootSteps": 42682,
         "SubdivisionPairs": 219,
-        "SurfaceEvaluations": 687663,
+        "SurfaceEvaluations": 692215,
         "SurfaceIntersections": 34
       }
     }

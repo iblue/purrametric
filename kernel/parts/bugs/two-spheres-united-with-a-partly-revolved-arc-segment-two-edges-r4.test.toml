@@ -1,0 +1,15 @@
+description = "Bug report 2026-10-30-003301: two overlapping spheres (circles of radius 71.8 and 78.1 revolved about their diameters) united with an arc segment revolved by 164 degrees about a line of its profile; two edges rounded with r = 4 (Fillet 9). The fillet built at r = 1, 2 and 3 and aborted from r = 4 on with Internal.InvalidId: the rerouting of a crossing face (C5) removed a piece of a contact curve lying in the wedge of the other round, which the planned loop of its piece still held when the pieces were split at their cuts. The sweep of the radius from 1 to 12 in sweeps.rs checks the neighbours."
+
+# Checked: the two concave rounds add two faces to the six of the body (8, one shell, genus 0, V − E + F = 2), and
+# the volume rises with the radius above the 5884965.2 of the body, as concave rounds add material: 5884981.8 at
+# r = 0.5, 5885958.7 at r = 4, 5892776.6 at r = 12.
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 5885958.747986239
+area = 211411.46839709926
+centroid = [-19.502532162706974, -23.197910656231628, 53.161744206935396]

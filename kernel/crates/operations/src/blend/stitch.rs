@@ -187,6 +187,19 @@ pub(super) struct Sewn {
 /// Sews the traced sheet into the body and returns the new faces, in the order of the pieces, with the splits of the
 /// edges and supports.
 ///
+/// Deviation from the order of the steps (C5, then C6): the first step of C6, every cut an edge and every piece split
+/// at its cuts into regions, runs before C5, and C6 chooses among the regions after it. C5 changes the world: a strip
+/// beside a path goes at once, and `reroute_loop` removes the replaced lanes, each edge left without lanes with them.
+/// Among those edges are pieces of curves of the sheet in the wedge of another piece (C2), which the planned loops of
+/// the pieces still hold, since a planned lane is no lane of the world; splitting the pieces after C5 walked their
+/// loops through removed edges (the rounds of two edges of the revolved rings of a bug report, from r = 4 on, aborted
+/// with an invalid ID in the search for a chord). So the regions are split while every edge they hold is alive, and
+/// after C5 the topology is read once, not taken from before: an edge of a region that C5 removed borders nothing
+/// (both its lanes went with lost faces), like a free curve, and the region at it goes in C6. Which cuts bound the
+/// lost faces (`spread_lost`) is no longer whether a cut has an edge, since all have one, but whether it lies on a path
+/// of C5. Rejected: following the removals in the planned loops, which leaves loops with holes that no chord can
+/// split; and keeping the edges alive against the cascade of the world, which knows no planned lanes.
+///
 /// # Preconditions
 /// `traced` comes from phase B on this world, unchanged since; `names` has one name per piece.
 ///
@@ -671,6 +684,21 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
     let strips = strips(world, traced, &support_pieces, &origin, &contact_edges, &split_pieces);
 
+    // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
+    for cut in cuts.iter_mut() {
+        if cut.edge.is_none() {
+            cut.edge = Some(cut_edge(world, cut, &points)?);
+        }
+    }
+    let mut all_regions: Vec<Region> = Vec::new();
+    for r in regions {
+        let on_piece: Vec<&SewCut> = cuts
+            .iter()
+            .filter(|c| c.piece == r.piece || c.other == SewOther::Piece(r.piece))
+            .collect();
+        all_regions.extend(split_region(world, traced, r, &on_piece));
+    }
+
     // C5: crossing faces rerouted along their cuts.
     let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
     // The rims: the pieces of the curves of the sheet that are not in the wedge of another piece.
@@ -708,8 +736,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         links: &links,
         origin: &origin,
     };
+    let mut on_paths: BTreeSet<EdgeId> = BTreeSet::new();
     for c in crossing {
-        match reroute(world, c, &tables, &mut cuts)? {
+        match reroute(world, c, &tables, &cuts, &mut on_paths)? {
             true => {
                 rerouted.insert(c);
             }
@@ -718,35 +747,26 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &cuts, &rerouted)?;
+    let lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &on_paths, &rerouted)?;
 
-    // C6: the pieces split at their cuts, the regions chosen.
-    for cut in cuts.iter_mut() {
-        if cut.edge.is_none() {
-            cut.edge = Some(cut_edge(world, cut, &points)?);
-        }
-    }
-    let mut all_regions: Vec<Region> = Vec::new();
-    for r in regions {
-        let on_piece: Vec<&SewCut> = cuts
-            .iter()
-            .filter(|c| c.edge.is_some() && (c.piece == r.piece || c.other == SewOther::Piece(r.piece)))
-            .collect();
-        all_regions.extend(split_region(world, traced, r, &on_piece));
-    }
-    // The rims that border nothing: the free curves, and the pieces of contact curves beyond their supports that no
-    // face grew over in C5.
-    let mut free_edges: BTreeSet<EdgeId> = BTreeSet::new();
+    // C6, step 2: the regions chosen, with the topology read anew after C5. The rims that border nothing: the free
+    // curves, the pieces of contact curves beyond their supports that no face grew over in C5, and every edge of a
+    // region that C5 removed.
+    let mut free_edges: BTreeSet<EdgeId> = all_regions
+        .iter()
+        .flat_map(|r| r.loops.iter().flatten().map(|l| l.edge))
+        .filter(|&e| world.edges().try_get(e).is_none())
+        .collect();
     for (i, c) in sheet.curves.iter().enumerate() {
         let free = matches!(c.kind, SheetCurveKind::Free);
         if free || matches!(c.kind, SheetCurveKind::Off(..)) {
-            free_edges.extend(
-                pieces_of(&split_pieces, curve_edges[i])
-                    .into_iter()
-                    .filter(|&e| free || !world.edge(e).lanes().any(|l| !lost.contains(&l.face().id()))),
-            );
+            free_edges.extend(pieces_of(&split_pieces, curve_edges[i]).into_iter().filter(|&e| {
+                free || world.edges().try_get(e).is_none()
+                    || !world.edge(e).lanes().any(|l| !lost.contains(&l.face().id()))
+            }));
         }
     }
+
     let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;
 
     // C7: assembly.
@@ -1649,7 +1669,13 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
 /// consumption: the face has anchors on the sheet, but the sheet misses it between them (a notch over a sharp edge
 /// whose blend runs on along the continuation of its support beyond the point where that continuation re-enters the
 /// face behind the edge). Taking such a face as consumed would spread the loss over every face it borders.
-fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut [SewCut]) -> Result<bool, BlendError> {
+fn reroute(
+    world: &mut World,
+    c: FaceId,
+    tables: &RerouteTables<'_>,
+    cuts: &[SewCut],
+    on_paths: &mut BTreeSet<EdgeId>,
+) -> Result<bool, BlendError> {
     let RerouteTables {
         strips,
         strip_edges,
@@ -1715,9 +1741,10 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
         let end = world.lane(to).end_vertex().map(|v| v.id());
         // The links of the paths: the cuts of c, then the edges that lie on it already (index from the count of cuts).
         let n = cuts.len();
+        // A link that an earlier rerouting removed (its lanes went with lost faces) joins no path any more.
         let ext: Vec<(&Link, [Option<VertexId>; 2])> = links
             .iter()
-            .filter(|x| x.face == source)
+            .filter(|x| x.face == source && world.edges().try_get(x.edge).is_some())
             .map(|x| {
                 let e = world.edge(x.edge);
                 (x, [e.start().map(|v| v.id()), e.end().map(|v| v.id())])
@@ -1766,14 +1793,8 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
                 });
                 continue;
             }
-            let edge = match cuts[k].edge {
-                Some(e) => e,
-                None => {
-                    let e = cut_edge(world, &cuts[k], points)?;
-                    cuts[k].edge = Some(e);
-                    e
-                }
-            };
+            let edge = cuts[k].edge.expect("every cut is an edge before C5");
+            on_paths.insert(edge);
             lanes.push(PlannedLane {
                 edge,
                 direction: if forward { Direction::Along } else { Direction::Against },
@@ -1844,7 +1865,7 @@ fn paths_between(
 }
 
 /// The lost faces: the strips (removed already, their edges `strip_edges`) and the consumed faces, and every face
-/// that borders a lost face at an edge that is no curve of the sheet and no cut, repeated.
+/// that borders a lost face at an edge that is no curve of the sheet and no cut on a path (`on_paths`), repeated.
 ///
 /// # Errors
 /// [`BlendError::Unclosed`] if that reaches a face that was rerouted.
@@ -1853,10 +1874,9 @@ fn spread_lost(
     mut lost: BTreeSet<FaceId>,
     strip_edges: &BTreeSet<EdgeId>,
     sheet_edges: &BTreeSet<EdgeId>,
-    cuts: &[SewCut],
+    on_paths: &BTreeSet<EdgeId>,
     rerouted: &BTreeSet<FaceId>,
 ) -> Result<BTreeSet<FaceId>, BlendError> {
-    let cut_edges: BTreeSet<EdgeId> = cuts.iter().filter_map(|c| c.edge).collect();
     let mut edges: Vec<EdgeId> = strip_edges.iter().copied().collect();
     let mut stack: Vec<FaceId> = lost
         .iter()
@@ -1873,7 +1893,7 @@ fn spread_lost(
             }
             continue;
         };
-        if sheet_edges.contains(&e) || cut_edges.contains(&e) || world.edges().try_get(e).is_none() {
+        if sheet_edges.contains(&e) || on_paths.contains(&e) || world.edges().try_get(e).is_none() {
             continue;
         }
         for o in world.edge(e).lanes() {
