@@ -160,7 +160,7 @@
       "feature": "Fillet 27",
       "counters": {
         "Classifications": 38,
-        "CurveEvaluations": 29660,
+        "CurveEvaluations": 29677,
         "CurveSurfaceIntersections": 25,
         "Fits": 8,
         "LeafCopies": 16,
@@ -171,7 +171,7 @@
         "QuadratureIntervals": 2059,
         "RootSteps": 2188,
         "SubdivisionPairs": 200,
-        "SurfaceEvaluations": 35514,
+        "SurfaceEvaluations": 35531,
         "SurfaceIntersections": 4
       }
     }

@@ -2175,6 +2175,17 @@ impl<'w> Builder<'w> {
                         direction: if same { Direction::Along } else { Direction::Against },
                         pcurve: PCurve::Line2(line.reparametrized(sigma, 0.0)),
                     };
+                    let changes = (0..2).any(|side| {
+                        let other = if same { side } else { 1 - side };
+                        piece.supports[side] != traced[j].supports[other]
+                    });
+                    if changes {
+                        self.widen_to_blend(curve, piece, &closings[k].pcurve)
+                            .ok_or(BlendError::Unsupported(BlendUnsupported::Support(
+                                piece.edge,
+                                traced[j].edge,
+                            )))?;
+                    }
                     continue;
                 }
                 for (side, corner) in corners[k].iter_mut().enumerate() {
@@ -2354,6 +2365,36 @@ impl<'w> Builder<'w> {
             kind,
         });
         self.curves.len() - 1
+    }
+
+    /// Widens the tolerance of the cross curve `curve`, built on the blend of the piece before a joint, to the distance
+    /// of the blend of `piece` from it along `pcurve`, the cross curve on that blend in the parameter of `curve`: the
+    /// edge between the two blends will have both curves as its lanes.
+    ///
+    /// Where the supports change at a joint the two blends are different balls. They meet at the cross curve only
+    /// within the gap their corners take into their tolerance ([`on_edge_within`]), and the gap lies in the cross curve
+    /// too, not only in its ends: the rule of the tolerance model that whatever two curves are unified into carries
+    /// their distance. Decision: measured, not derived from the gap at the corners; the two circles part along the cross
+    /// curve by their own geometry (a round of r = 1 over the smooth edges of earlier rounds of a hollow torus: gaps of
+    /// 3.8 to 5.4·10⁻⁴ at the corners, the cross curves 3.1 and 4.2·10⁻⁵ apart, growing from 0 at the other end).
+    /// Rejected: the tolerance of the contact curves alone, which the check of the result found exceeded at those four
+    /// edges; fitting the blend after the change up to the cross curve of the one before, which would make the ball of
+    /// the new supports touch the old ones. Where the supports stay the same, both blends are one ball, and their cross
+    /// sections meet within the accuracy of their fits, which the tolerance of the contact curves carries.
+    ///
+    /// Empty, and the tolerance left as it is, where the blends lie farther apart than the largest local tolerance:
+    /// the two pieces do not meet at the joint, and the sheet would be open there. A joint whose contact point lies
+    /// off its support ([`support_change`]) is such a case where the balls of different supports part: a round of
+    /// r = 21 on a rounded swept profile, its cross curve up to 4.1 off the blend of the next edge. Rejected:
+    /// leaving it to the sewing, which met the face beyond 4 mm beside the corner the sheet gave it and left that face
+    /// unclosed; the cross curve with a tolerance above the bound, which the world refuses.
+    ///
+    /// # Cost
+    /// The deviation of a curve on a surface: a few evaluations per span of both.
+    fn widen_to_blend(&mut self, curve: usize, piece: &TracedPiece, pcurve: &PCurve) -> Option<()> {
+        let c = &mut self.curves[curve];
+        let apart = c.curve.deviation_on_surface(&piece.blended.surface, pcurve, c.t0, c.t1);
+        (apart <= MAX_LOCAL_TOL).then(|| c.tol = c.tol.max(apart))
     }
 
     /// The corner where a contact curve meets the boundary of its support at the parameter `t`, from the first lane
