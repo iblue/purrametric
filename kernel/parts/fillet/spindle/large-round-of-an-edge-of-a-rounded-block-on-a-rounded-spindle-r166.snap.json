@@ -6,7 +6,7 @@
     "name": "Fillet 20",
     "error": "Operation.Blend.CannotExtend"
   },
-  "hash": "7d4e2bdf81616fc3",
+  "hash": "bb2f8d0c78d77cb6",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -149,7 +149,7 @@
       "feature": "Fillet 19",
       "counters": {
         "Classifications": 105,
-        "CurveEvaluations": 201468,
+        "CurveEvaluations": 201476,
         "CurveSurfaceIntersections": 252,
         "Fits": 82,
         "LeafCopies": 22,
@@ -161,7 +161,7 @@
         "QuadratureIntervals": 2176,
         "RootSteps": 8512,
         "SubdivisionPairs": 895,
-        "SurfaceEvaluations": 447559,
+        "SurfaceEvaluations": 447567,
         "SurfaceIntersections": 45
       }
     },
@@ -169,14 +169,14 @@
       "feature": "Fillet 20",
       "counters": {
         "Classifications": 38,
-        "CurveEvaluations": 197090,
+        "CurveEvaluations": 197096,
         "Fits": 33,
         "NewtonSolves": 30024,
         "NewtonSteps": 32193,
         "NotConverged": 209,
         "Projections": 2787,
         "RootSteps": 937,
-        "SurfaceEvaluations": 446174
+        "SurfaceEvaluations": 446180
       }
     }
   ]

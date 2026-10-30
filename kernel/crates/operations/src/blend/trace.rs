@@ -895,6 +895,20 @@ impl Corners<'_> {
         self.corners.len() - 1
     }
 
+    /// Widens the tolerance of `corner` so that it encloses the end `position` of a curve of the sheet with the
+    /// tolerance `tol` of that curve: at least the distance of the end from the corner plus `tol`. Returns the
+    /// tolerance of the corner after. Where a second piece ends at a joint whose corners the piece before placed
+    /// ([`Builder::widen_to_blend`]).
+    ///
+    /// # Preconditions
+    /// `corner` is a corner of the sheet; `tol` ≥ 0.
+    fn enclose(&mut self, corner: usize, position: pm_numerics::Vec3, tol: f64) -> f64 {
+        assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+        let c = &mut self.corners[corner];
+        c.tol = c.tol.max(c.position.dist(position) + tol);
+        c.tol
+    }
+
     /// The tolerance of a corner at `position` on `on` whose curves of the sheet end within `tol` of it: at a vertex
     /// of the body also the ball of the vertex, at the place t of an edge of the body also the tube of the edge there
     /// (the distance from the point of its curve at t plus its tolerance), at least the linear resolution. C1 splits
@@ -1016,24 +1030,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             return Err(BlendError::CornerFailed(spheres[c].vertex));
         }
     }
-    let mut builder = Builder {
-        world,
-        options,
-        chains,
-        corners: Corners {
-            world,
-            corners: Vec::new(),
-        },
-        curves: Vec::new(),
-        crossings: BTreeMap::new(),
-        continued: BTreeMap::new(),
-        free_mitres: BTreeSet::new(),
-        beyond: BTreeSet::new(),
-        reaches: BTreeMap::new(),
-        bounded: BTreeMap::new(),
-        tangent_ends: BTreeSet::new(),
-        uncapped: None,
-    };
+    let mut builder = Builder::new(world, options, chains);
     let mut widths: Vec<[f64; 2]> = Vec::with_capacity(edges.len());
     for (i, &(_, edge)) in edges.iter().enumerate() {
         widths.push(end_widths(world, edge, &blends[i])?);
@@ -1970,6 +1967,28 @@ struct Continued {
 }
 
 impl<'w> Builder<'w> {
+    /// The builder of the sheet of `chains` on the bodies of `world`, without curves or corners yet.
+    fn new(world: &'w World, options: &'w BlendOptions, chains: &'w [Chain]) -> Builder<'w> {
+        Builder {
+            world,
+            options,
+            chains,
+            corners: Corners {
+                world,
+                corners: Vec::new(),
+            },
+            curves: Vec::new(),
+            crossings: BTreeMap::new(),
+            continued: BTreeMap::new(),
+            free_mitres: BTreeSet::new(),
+            beyond: BTreeSet::new(),
+            reaches: BTreeMap::new(),
+            bounded: BTreeMap::new(),
+            tangent_ends: BTreeSet::new(),
+            uncapped: None,
+        }
+    }
+
     /// The piece of edge `edge` of chain `c` with its blend: its range, extended beyond every open end k by the length
     /// `reach[k]` of `[need, reach]` ([`cap_reach`]), or as far as the range of the blend surface reaches if it ends
     /// before (kept in [`Builder::bounded`]), and cut back to `at_corner[k]` at an end at a corner, and its contact
@@ -2180,7 +2199,11 @@ impl<'w> Builder<'w> {
                         let other = if same { side } else { 1 - side };
                         piece.supports[side] != traced[j].supports[other]
                     });
-                    if changes && self.widen_to_blend(curve, piece, &closings[k].pcurve).is_none() {
+                    if changes
+                        && self
+                            .widen_to_blend(curve, piece, &closings[k].pcurve, (u, corners[k]))
+                            .is_none()
+                    {
                         let overflowed = (0..2)
                             .find_map(|side| self.overflowed_at(piece, side, k).map(|e| (piece.edge, e)))
                             .or_else(|| {
@@ -2396,12 +2419,41 @@ impl<'w> Builder<'w> {
     /// leaving it to the sewing, which met the face beyond 4 mm beside the corner the sheet gave it and left that face
     /// unclosed; the cross curve with a tolerance above the bound, which the world refuses.
     ///
+    /// Addition: the corners too. The corners at the ends of the cross curve were placed by the piece before, at its
+    /// contact points; the contact curves of `piece` end at u off them by the same gap (a round of r = 60.8 over the
+    /// smooth edge between the cap of a revolve and the round of its rim, rolled from the torus onto the plane at 2.5°:
+    /// the contact curve on the plane ended 1.86·10⁻⁵ beside the vertex of the corner, whose tolerance 1.09·10⁻⁵ held
+    /// only the contact point on the torus, and the check of the result failed). Each corner takes the end of the
+    /// contact curve of `piece` on its side into its tolerance ([`Corners::enclose`]), as the cross curve takes the
+    /// blend. One rule at three places, that whatever two curves are unified into carries their distance: the gap of a
+    /// contact point at a smooth edge in its corner ([`on_edge_within`], [`Corners::add`]), the second blend in the
+    /// cross curve, and the second contact curve in the corners of that curve; the first is the corner of one piece,
+    /// the two others are what a second piece adds to a joint, here. `corners` are the corners at the ends of the cross
+    /// curve on the sides of `piece` (left, right), u its parameter there.
+    ///
     /// # Cost
-    /// The deviation of a curve on a surface: a few evaluations per span of both.
-    fn widen_to_blend(&mut self, curve: usize, piece: &TracedPiece, pcurve: &PCurve) -> Option<()> {
+    /// The deviation of a curve on a surface: a few evaluations per span of both; an evaluation per contact curve.
+    fn widen_to_blend(
+        &mut self,
+        curve: usize,
+        piece: &TracedPiece,
+        pcurve: &PCurve,
+        (u, corners): (f64, [usize; 2]),
+    ) -> Option<()> {
         let c = &mut self.curves[curve];
         let apart = c.curve.deviation_on_surface(&piece.blended.surface, pcurve, c.t0, c.t1);
-        (apart <= MAX_LOCAL_TOL).then(|| c.tol = c.tol.max(apart))
+        if apart > MAX_LOCAL_TOL {
+            return None;
+        }
+        c.tol = c.tol.max(apart);
+        for (side, &corner) in corners.iter().enumerate() {
+            let contact = piece.contact(side);
+            let tol = contact.deviation.max(LINEAR_RESOLUTION);
+            if self.corners.enclose(corner, contact.curve.eval(u), tol) > MAX_LOCAL_TOL {
+                return None;
+            }
+        }
+        Some(())
     }
 
     /// The sharp edge over which the contact curve `side` of `piece` has left its support at the end `k` of its range
@@ -4060,8 +4112,8 @@ mod tests {
     use pm_topology::{BodyId, EdgeId, FaceId, World};
 
     use super::{
-        Change, Containment, CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, first_change,
-        on_edge_within, support_change, trace,
+        Builder, Change, Containment, CornerOn, Corners, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece,
+        Tracing, first_change, on_edge_within, support_change, trace,
     };
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
@@ -4221,6 +4273,50 @@ mod tests {
             corners.enclosing(on_curve + off, 0.0, CornerOn::Nothing),
             LINEAR_RESOLUTION
         );
+    }
+
+    /// The offset of the corners of the joint from the contact points of the second piece in
+    /// [`the_corners_of_a_shared_joint_enclose_the_contact_curves_of_the_second_piece`]: three linear resolutions,
+    /// above the tolerance a corner takes from the curves of the first piece and far below the largest local tolerance.
+    const JOINT_GAP: f64 = 3.0 * LINEAR_RESOLUTION;
+
+    #[test]
+    fn the_corners_of_a_shared_joint_enclose_the_contact_curves_of_the_second_piece() {
+        // The corners of a joint placed by the piece before, a gap beside the contact points of the piece that shares
+        // the joint (the same blend here, so that the cross curves coincide): each corner takes the end of the
+        // contact curve on its side into its tolerance, the gap plus the deviation of the curve; without a gap nothing
+        // changes, and beyond the largest local tolerance the joint does not meet.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let u = piece.range.0;
+        let world = World::new();
+        let options = BlendOptions::default();
+        let aside = Vec3::Y;
+        for (gap, meets) in [(0.0, true), (JOINT_GAP, true), (MAX_LOCAL_TOL + JOINT_GAP, false)] {
+            let mut builder = Builder::new(&world, &options, &[]);
+            let corners = [0, 1].map(|side| {
+                let end = piece.contact(side).curve.eval(u);
+                builder
+                    .corners
+                    .add(end + aside * gap, LINEAR_RESOLUTION, CornerOn::Nothing)
+            });
+            let before = corners.map(|c| builder.corners.corners[c].tol);
+            let curve = builder.cross_curve(piece, u, corners, SheetCurveKind::Cross);
+            let pcurve = piece.blended.cross(u);
+            let widened = builder.widen_to_blend(curve, piece, &pcurve, (u, corners));
+            assert_eq!(widened.is_some(), meets, "a gap of {gap}");
+            if !meets {
+                continue;
+            }
+            for (side, &c) in corners.iter().enumerate() {
+                let enclosed = gap + piece.contact(side).deviation.max(LINEAR_RESOLUTION);
+                let tol = builder.corners.corners[c].tol;
+                assert!(
+                    (tol - before[side].max(enclosed)).abs() < 1e-12,
+                    "a gap of {gap}, side {side}: {tol} against {enclosed}"
+                );
+            }
+        }
     }
 
     #[test]
