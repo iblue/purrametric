@@ -662,6 +662,8 @@ export const en = {
   'error.Operation.Blend.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
   'error.Operation.Blend.Unclosed': 'The face {o0} could not be bounded again.',
   'error.Operation.Blend.ConsumesBody': 'The round along {o0} would remove the whole body. Choose a smaller radius.',
+  'error.Operation.Blend.SplitsBody':
+    'The round along {o0} would split the body into separate pieces. Choose a smaller radius.',
   'error.Operation.Blend.Breakthrough': 'The round breaks into the boundary of {o0}.',
   'error.Operation.Blend.NotManifold': 'The round would leave edges with one or three faces.',
   'error.Operation.Blend.Touching': 'The round touches {o0} without a common edge.',

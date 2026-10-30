@@ -1496,21 +1496,33 @@ fn two_balls_in_a_wedge(world: &mut World) -> (BodyId, EdgeId) {
 }
 
 #[test]
-fn a_crossing_face_whose_loop_lies_in_the_wedge_keeps_what_a_ring_of_the_round_bounds() {
+fn a_round_that_takes_the_neck_between_two_parts_of_the_body_splits_it_and_fails() {
     // The edge between the planes rounded with r = 36 (bug report 2026-10-30-010448): the round notches one plane
     // whole, and the second ball borders both planes along strips and the first ball along an edge in the wedge whole,
-    // no vertex of its loop on the sheet. The round cuts it in a ring inside it; it keeps the cap that the ring bounds,
-    // a shell of its own with the oval of the round in it, since the lens common to both balls lies in the spandrel.
-    // The body less the spandrel, by a grid of 1 mm over the balls and the planes: 138,879 ± 0.1 %.
+    // no vertex of its loop on the sheet. The round cuts it in a ring inside it; the cap that the ring bounds, with the
+    // oval of the round in it, shares no edge with the rest, since the lens common to both balls lies in the spandrel.
+    // The body less the spandrel (138,879 ± 0.1 % by a grid of 1 mm over the balls and the planes) is two pieces: the
+    // round splits the body, which it may not, and fails.
     let mut world = World::new();
     let (body, edge) = two_balls_in_a_wedge(&mut world);
-    fillet(&mut world, body, &[(vec![edge], 36.0)]).expect("the blend succeeds");
+    let error = fillet(&mut world, body, &[(vec![edge], 36.0)]).expect_err("the round splits the body");
+    assert_eq!(error, BlendError::SplitsBody(edge));
+}
+
+#[test]
+fn a_round_that_leaves_the_body_in_one_piece_keeps_its_shell_and_its_cavity() {
+    // The general case of the shells: a cube with a cavity (a cube of edge 2 about (5, 5, 5)), a top edge rounded with
+    // r = 2. The round keeps both shells, the outer one and the cavity, and loses the spandrel of the outer cube.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let void = block(&mut world, 2, Vec3::new(4.0, 4.0, 4.0), Vec3::new(6.0, 6.0, 6.0));
+    world.boolean(body, &[void], BoolOp::Subtract).expect("the cavity");
     name_all(&mut world);
-    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
-    let b = world.body(body);
-    assert_eq!((b.faces().count(), b.shells().count()), (5, 2));
-    let volume = b.mass_properties(1e-3).expect("converges").volume;
-    assert!((volume - 138_879.0).abs() <= 1e-3 * 138_879.0, "volume {volume}");
+    assert_eq!(world.body(body).shells().count(), 2, "the outer shell and the cavity");
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(world.body(body).shells().count(), 2, "the outer shell and the cavity");
+    assert_valid_with_volume(&mut world, body, 1000.0 - 8.0 - spandrel(2.0) * 10.0);
 }
 
 #[test]

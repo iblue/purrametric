@@ -317,7 +317,8 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         | BlendError::SmoothEdge(e)
         | BlendError::TooSmall(e)
         | BlendError::Consumed(e)
-        | BlendError::ConsumesBody(e) => (vec![edge(*e)], None),
+        | BlendError::ConsumesBody(e)
+        | BlendError::SplitsBody(e) => (vec![edge(*e)], None),
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => (vec![vertex(*v)], None),
         BlendError::TooBig(e, t) => (
             vec![edge(*e)],

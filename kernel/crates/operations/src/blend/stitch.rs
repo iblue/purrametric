@@ -213,12 +213,17 @@ pub(super) struct Sewn {
 /// of C5. Rejected: following the removals in the planned loops, which leaves loops with holes that no chord can
 /// split; and keeping the edges alive against the cascade of the world, which knows no planned lanes.
 ///
+/// Deviation: the architecture regroups the shells in C7 where one fell apart and keeps them. A body is one connected
+/// piece, so a result with more shells than the body had fails ([`BlendError::SplitsBody`]); the regrouping stays,
+/// it is what tells the parts apart.
+///
 /// # Preconditions
 /// `traced` comes from phase B on this world, unchanged since; `names` has one name per piece.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] (C2); [`BlendError::ToleranceExceeded`], [`BlendError::BelowMinimumSize`] (C3);
-/// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5); [`BlendError::NotManifold`] (C6).
+/// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5); [`BlendError::NotManifold`] (C6);
+/// [`BlendError::SplitsBody`] (C7).
 ///
 /// # Cost
 /// C2 one intersection of surfaces per piece and face near it and per pair of pieces near each other, the rims
@@ -227,6 +232,7 @@ pub(super) struct Sewn {
 pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     let sheet = &traced.sheet;
     let body = world.face(sheet.supports[0]).body().id();
+    let shells = world.body(body).shells().count();
     let body_faces: Vec<FaceId> = {
         let mut faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
         faces.sort_unstable();
@@ -932,6 +938,13 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     if world.body(body).shells().count() > 0 {
         world.regroup_shells(body);
+    }
+    // Decision: a result that falls apart into more shells than the body had fails here, once the shells follow
+    // from the faces of the result: the round takes all the material that joins two parts of the body
+    // ([`BlendError::SplitsBody`]).
+    if world.body(body).shells().count() > shells {
+        let first = traced.pieces.first().expect("a blend with strips has pieces");
+        return Err(BlendError::SplitsBody(first.edge));
     }
     faces.sort_by_key(|&(piece, f)| (piece, f));
     Ok(Sewn {

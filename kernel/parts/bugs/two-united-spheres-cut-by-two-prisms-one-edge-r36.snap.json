@@ -1,39 +1,41 @@
 {
   "test": "bugs/two-united-spheres-cut-by-two-prisms-one-edge-r36",
   "outcome": {
-    "type": "built"
+    "type": "featureFailed",
+    "feature": 9,
+    "name": "Fillet 29",
+    "error": "Operation.Blend.SplitsBody"
   },
-  "hash": "fd24378b6ce6af5a",
+  "hash": "700c7712514c6c7a",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
-      "shells": 2,
-      "faces": 5,
-      "edges": 4,
-      "vertices": 2,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
       "genus": 0,
-      "volume": 138890.65435697165,
-      "area": 24410.315934682607,
+      "volume": 222045.1722830944,
+      "area": 31627.98706588224,
       "centroid": [
-        -52.75832514816744,
-        -23.813505942269998,
-        -15.245288532586134
+        -49.18836523429086,
+        -33.591809803329355,
+        -8.880298093251396
       ],
       "min": [
-        -73.54026517034204,
-        -157.58684773246594,
-        -56.92853402949995
+        -73.97078636446662,
+        -171.36540612983057,
+        -56.92853402950428
       ],
       "max": [
-        -24.164416546511127,
-        59.858704752734965,
-        15.013290326886555
+        -18.187946325935595,
+        63.90347737368332,
+        15.395249314562836
       ],
       "faceNames": [
+        "Extrude 3 · Side(Sketch 3 / Line 1)",
         "Extrude 5 · Side(Sketch 5 / Line 2)",
-        "Fillet 29 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2))) ‹Fillet 29: Twin, Around(Extrude 5 · Side(Sketch 5 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))›",
-        "Fillet 29 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Line 1), Extrude 5 · Side(Sketch 5 / Line 2))) ‹Fillet 29: Twin, Around(Revolve 2 · Side(Sketch 1 / Circle 2))›",
         "Revolve 1 · Side(Sketch 1 / Circle 1)",
         "Revolve 2 · Side(Sketch 1 / Circle 2)"
       ]
@@ -139,17 +141,17 @@
       "feature": "Fillet 29",
       "counters": {
         "Classifications": 16,
-        "CurveEvaluations": 15144,
+        "CurveEvaluations": 11522,
         "CurveSurfaceIntersections": 12,
         "LeafCopies": 14,
         "MarchingSteps": 424,
         "NewtonSolves": 1242,
         "NewtonSteps": 1633,
         "Projections": 1318,
-        "QuadratureIntervals": 1608,
+        "QuadratureIntervals": 897,
         "RootSteps": 1066,
         "SubdivisionPairs": 144,
-        "SurfaceEvaluations": 18879,
+        "SurfaceEvaluations": 15251,
         "SurfaceIntersections": 2
       }
     }

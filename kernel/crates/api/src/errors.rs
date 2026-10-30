@@ -374,6 +374,9 @@ impl Coded for BlendError {
             BlendError::ConsumesBody(_) => {
                 data.segment("ConsumesBody");
             }
+            BlendError::SplitsBody(_) => {
+                data.segment("SplitsBody");
+            }
             BlendError::NotManifold(_) => {
                 data.segment("NotManifold");
             }

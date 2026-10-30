@@ -313,6 +313,22 @@ pub enum BlendError {
     /// passes for a result; the check that every lost face lies in a spandrel of the round names such a decision first
     /// where it can.
     ConsumesBody(EdgeId),
+    /// The round along the edge takes all the material that joins two parts of the body: the result falls apart into
+    /// pieces that share no edge, more shells than the body had. A body is one connected piece, so the radius does not
+    /// fit the thickness of the body there.
+    ///
+    /// Supplement to the errors of the architecture, which do not know it: decided in C7 once the shells are regrouped
+    /// from the faces of the result, a property of the result. The round of r = 36 of the edge between the two planes
+    /// that cut two united balls (bug report 2026-10-30-010448) notches one plane whole, as the architecture asks of a
+    /// face narrower than the strip, and its spandrel takes the lens where the balls overlap: the second ball keeps
+    /// the cap that a ring of the round bounds, which shares no edge with the rest. The sewing made it a second shell
+    /// of the body, which the body took for a cavity, and the volume fell from 222045 to 138891 without a word.
+    /// Rejected: a bug, since every decision of the sewing was right and only the body is too thin for the radius;
+    /// `TooBig`, which names a place where no ball fits, while here it fits everywhere; the pieces as bodies of their
+    /// own, which a round does not make (a feature that splits a body is a cut). Unlike [`BlendError::ConsumesBody`],
+    /// faces of the body remain, on both sides of the split. The edge is that of the first piece of the round, as
+    /// there.
+    SplitsBody(EdgeId),
     /// After the choice of the pieces, edges would have one or three lanes; the middles of those edges.
     NotManifold(Vec<Vec3>),
     /// An intersection of a piece of the sheet failed.
@@ -642,6 +658,7 @@ impl Lineage {
             BlendError::ChainConflict(x) => BlendError::ChainConflict(v(x)),
             BlendError::Consumed(x) => BlendError::Consumed(e(x)),
             BlendError::ConsumesBody(x) => BlendError::ConsumesBody(e(x)),
+            BlendError::SplitsBody(x) => BlendError::SplitsBody(e(x)),
             BlendError::TooBig(x, t) => BlendError::TooBig(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
