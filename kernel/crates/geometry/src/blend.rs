@@ -9,7 +9,7 @@ use std::f64::consts::TAU;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2};
+use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, larger_exact};
 
 use crate::analytic_box::conic_range;
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
@@ -479,6 +479,22 @@ pub struct ContactCurve {
     pub on_support: PCurve,
     /// The largest deviation between the three curves: 0 where all are exact, otherwise that of the fits.
     pub deviation: f64,
+}
+
+impl ContactCurve {
+    /// The tolerance of the contact curve: its stored deviation, at least the linear resolution, the lower bound of
+    /// every tolerance. The one place of this rule for every question asked of a contact curve with a tolerance (its
+    /// crossings with the boundary of its support, a point on it, the curves of a sheet made from it).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        larger_exact(
+            self.deviation,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        )
+    }
 }
 
 /// The surface of a piece of a blend with everything the operation needs of it: its contact curves and cross curves,
@@ -1292,6 +1308,35 @@ mod tests {
 
     /// The start of a blend that folds, which it does not use.
     const SEEDS: BlendStart = BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]);
+
+    fn contact_with_deviation(deviation: f64) -> ContactCurve {
+        let line = Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0));
+        ContactCurve {
+            curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0))),
+            on_blend: PCurve::Line2(line),
+            on_support: PCurve::Line2(line),
+            deviation,
+        }
+    }
+
+    #[test]
+    fn the_tolerance_of_a_contact_curve_is_its_deviation_at_least_the_linear_resolution() {
+        assert_eq!(
+            contact_with_deviation(0.0).tolerance(),
+            LINEAR_RESOLUTION,
+            "an exact curve"
+        );
+        assert_eq!(
+            contact_with_deviation(0.5 * LINEAR_RESOLUTION).tolerance(),
+            LINEAR_RESOLUTION
+        );
+        assert_eq!(
+            contact_with_deviation(LINEAR_RESOLUTION).tolerance(),
+            LINEAR_RESOLUTION,
+            "the bound"
+        );
+        assert_eq!(contact_with_deviation(3e-4).tolerance(), 3e-4, "a fit");
+    }
 
     fn plane(origin: Vec3, normal: Vec3) -> Surface {
         Surface::Plane(Plane::new(
