@@ -87,8 +87,8 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 58,
-        "CurveEvaluations": 23900,
+        "Classifications": 54,
+        "CurveEvaluations": 23872,
         "CurveSurfaceIntersections": 214,
         "LeafCopies": 10,
         "MarchingSteps": 2146,
@@ -98,7 +98,7 @@
         "QuadratureIntervals": 256,
         "RootSteps": 1348,
         "SubdivisionPairs": 961,
-        "SurfaceEvaluations": 72028,
+        "SurfaceEvaluations": 72024,
         "SurfaceIntersections": 26
       }
     }

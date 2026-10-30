@@ -79,15 +79,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 48,
-        "CurveEvaluations": 4013,
+        "Classifications": 40,
+        "CurveEvaluations": 3957,
         "CurveSurfaceIntersections": 368,
         "LeafCopies": 22,
         "NewtonSolves": 111,
         "NewtonSteps": 72,
         "Projections": 476,
         "RootSteps": 59,
-        "SurfaceEvaluations": 3094,
+        "SurfaceEvaluations": 3070,
         "SurfaceIntersections": 72
       }
     }

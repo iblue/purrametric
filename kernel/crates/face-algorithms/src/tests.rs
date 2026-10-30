@@ -626,6 +626,44 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
 }
 
 #[test]
+fn a_curve_that_begins_on_a_lane_within_its_tolerance_crosses_it_from_its_start() {
+    // The edge y = 0 of the top of the unit cube with a tolerance of 10⁻³, and a line beginning 2·10⁻⁴ outside it
+    // that enters the face at 20°, as a piece of a round rolled on from a change of support begins on the smooth edge
+    // it crossed: the hit lies 5.8·10⁻⁴ along the line, and the middle between its start and the hit lies on the
+    // boundary within the tolerance of the edge. The curve lies on the boundary up to the hit: one place from its
+    // start, entering the face.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let front = world
+        .face(top)
+        .lanes()
+        .map(|l| l.edge())
+        .find(|e| e.curve().eval(e.t0()).y == 0.0 && e.curve().eval(e.t1()).y == 0.0)
+        .expect("the edge y = 0 of the top")
+        .id();
+    let ends: Vec<VertexId> = world.edge(front).vertices().map(|v| v.id()).collect();
+    for v in ends {
+        world.vertex_mut(v).set_tol(1e-3);
+    }
+    world.edge_mut(front).set_tol(1e-3);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let (sine, cosine) = pm_numerics::sin_cos(20f64.to_radians());
+    let line = Curve::Line(Line::new(Vec3::new(0.5, -2e-4, 1.0), Vec3::new(cosine, sine, 0.0)));
+    let pcurve = line.on_plane(&plane);
+    let places = world
+        .face(top)
+        .crossings(&line, &pcurve, 0.0, 0.5, LINEAR_RESOLUTION)
+        .expect("the middle on the boundary is no failure");
+    assert_eq!(places.len(), 1, "{places:?}");
+    assert_eq!(places[0].t0, 0.0, "the place reaches back to the start of the range");
+    assert!(places[0].t1 > 0.0, "{:?}", places[0]);
+    assert_eq!(places[0].kind, Transition::Entering);
+}
+
+#[test]
 fn a_ring_on_the_rim_of_a_face_meets_its_lane_all_round() {
     // Two cylinders of radius 1 stacked: the top ring of the lower one lies on the bottom ring of the upper one, the
     // rim of its bottom cap and of its mantle. The curve and the lane are closed, so both ends of the common part are

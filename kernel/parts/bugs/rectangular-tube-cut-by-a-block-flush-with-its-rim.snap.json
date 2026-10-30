@@ -100,14 +100,14 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 78,
-        "Classifications": 521,
-        "CurveEvaluations": 5286,
+        "Classifications": 512,
+        "CurveEvaluations": 5205,
         "CurveSurfaceIntersections": 38,
         "FaceIntersections": 19,
         "LeafCopies": 17,
         "Projections": 1517,
         "RootSteps": 241,
-        "SurfaceEvaluations": 2092,
+        "SurfaceEvaluations": 2083,
         "SurfaceIntersections": 19
       }
     }

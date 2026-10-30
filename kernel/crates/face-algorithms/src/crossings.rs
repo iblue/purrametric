@@ -46,19 +46,9 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
             }),
         }
     }
-    let side = |t: f64| match classify(source, pcurve.eval(t)) {
-        Containment::Inside => Ok(true),
-        Containment::Outside => Ok(false),
-        Containment::Boundary(..) => Err(IntersectionError::NotConverged(curve.eval(t))),
-    };
-    let at = |a: f64, b: f64| curve.eval(a).dist(curve.eval(b)) <= tol;
-    for i in 0..joined.len() {
-        let before_end = if i == 0 { t0 } else { joined[i - 1].t1 };
-        let after_start = joined.get(i + 1).map_or(t1, |c| c.t0);
-        let (c0, c1) = (joined[i].t0, joined[i].t1);
-        let before = (!at(c0, t0)).then(|| side((before_end + c0) / 2.0)).transpose()?;
-        let after = (!at(c1, t1)).then(|| side((c1 + after_start) / 2.0)).transpose()?;
-        joined[i].kind = match (before, after) {
+    let sides = sides_between(source, curve, pcurve, (t0, t1), tol, &mut joined);
+    for (i, crossing) in joined.iter_mut().enumerate() {
+        crossing.kind = match (sides[i], sides[i + 1]) {
             (Some(b), Some(a)) => transition(b, a),
             (None, Some(a)) => transition(!a, a),
             (Some(b), None) => transition(b, !b),
@@ -66,6 +56,65 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
         };
     }
     Ok(joined)
+}
+
+/// The sides of the stretches of the curve before, between and after the places `joined` (one more than places),
+/// inside if true, none where a place reaches the end of the range within `tol`: `classify` at the middle of each
+/// stretch. A middle on the boundary joins the stretch to the places beside it, which then reach across it (or to
+/// the end of the range), and the sides are taken anew.
+///
+/// Addition: a middle on the boundary. `classify` and the intersection with the lanes measure the boundary each with
+/// its own tolerance, and a curve that runs along a lane within one of them lies on the boundary there. A piece of a
+/// round rolled on from a change of support begins on the smooth edge it crossed, a little off it within the largest
+/// local tolerance; its contact curve met the edge again just after its start (r = 95.4 of a round beside the cap of a
+/// partly revolved arc on a spindle), and the middle between the start and that hit lay on the boundary. The curve lies
+/// on the boundary from the start up to the hit: the place reaches back to the start, with the transition from the
+/// side behind it. Rejected: failing there as two answers that contradict each other, which they do not, since both
+/// say the curve lies on the boundary near the place.
+///
+/// # Cost
+/// A classification per stretch; again for the stretches after a join, at most once per place more.
+fn sides_between<'w, S: FaceSource<'w>>(
+    source: S,
+    curve: &Curve,
+    pcurve: &PCurve,
+    (t0, t1): (f64, f64),
+    tol: f64,
+    joined: &mut Vec<Crossing>,
+) -> Vec<Option<bool>> {
+    if joined.is_empty() {
+        return vec![None];
+    }
+    let at = |a: f64, b: f64| curve.eval(a).dist(curve.eval(b)) <= tol;
+    'classify: loop {
+        let n = joined.len();
+        let mut sides = Vec::with_capacity(n + 1);
+        for k in 0..=n {
+            let lo = if k == 0 { t0 } else { joined[k - 1].t1 };
+            let hi = if k == n { t1 } else { joined[k].t0 };
+            if (k == 0 && at(hi, t0)) || (k == n && at(lo, t1)) {
+                sides.push(None);
+                continue;
+            }
+            match classify(source, pcurve.eval((lo + hi) / 2.0)) {
+                Containment::Inside => sides.push(Some(true)),
+                Containment::Outside => sides.push(Some(false)),
+                Containment::Boundary(..) => {
+                    if k == 0 {
+                        joined[0].t0 = t0;
+                    } else if k == n {
+                        joined[n - 1].t1 = t1;
+                    } else {
+                        let next = joined.remove(k);
+                        joined[k - 1].t1 = next.t1;
+                        joined[k - 1].lanes.extend(next.lanes);
+                    }
+                    continue 'classify;
+                }
+            }
+        }
+        return sides;
+    }
 }
 
 /// The transition from the side before (inside if true) to the side after.

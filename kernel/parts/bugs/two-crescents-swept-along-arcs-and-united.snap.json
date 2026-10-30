@@ -76,8 +76,8 @@
       "feature": "Sweep 2",
       "counters": {
         "CandidatePairs": 80,
-        "Classifications": 80,
-        "CurveEvaluations": 90618,
+        "Classifications": 72,
+        "CurveEvaluations": 89464,
         "CurveSurfaceIntersections": 105,
         "FaceIntersections": 11,
         "Fits": 51,
@@ -85,11 +85,11 @@
         "MarchingSteps": 1024,
         "NewtonSolves": 3024,
         "NewtonSteps": 3909,
-        "Projections": 9657,
+        "Projections": 9123,
         "QuadratureIntervals": 1942,
-        "RootSteps": 4039,
+        "RootSteps": 3993,
         "SubdivisionPairs": 1698,
-        "SurfaceEvaluations": 39367,
+        "SurfaceEvaluations": 39359,
         "SurfaceIntersections": 11
       }
     }

@@ -293,7 +293,9 @@ pub trait FaceAlgorithmsFaceRef {
     /// of the face or lies on it for a while, ascending, with the transition: curve × curve in space against every
     /// lane whose edge comes near, with the tolerance `tol` of the curve plus that of the edge; hits at a vertex and
     /// hits along the boundary across a vertex joined; the sides decided by `classify` at the middles between the
-    /// places (the missing side at an end of the range counting as the other one).
+    /// places (the missing side at an end of the range counting as the other one). Where a middle lies on the
+    /// boundary, the curve lies on it from place to place (or to the end of the range), and the places beside the
+    /// middle are one place along the boundary.
     ///
     /// Deviation: takes the curve in space as well. The intersection is computed in space, and the geometry has no
     /// curve on a surface to build it from `pcurve`; every caller has the curve.
@@ -302,8 +304,7 @@ pub trait FaceAlgorithmsFaceRef {
     /// `pcurve` describes `curve` on the surface over [t0, t1]; t0 ≤ t1; `tol` > 0.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if an intersection fails, or at a middle where `classify` finds a boundary
-    /// the intersections did not (two answers contradict each other, and the caller fails).
+    /// [`IntersectionError::NotConverged`] if an intersection fails.
     fn crossings(
         self,
         curve: &Curve,

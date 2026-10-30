@@ -479,3 +479,47 @@ fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_millimet
 fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_quarter_millimetre_below_twelve() {
     sweep_lemon(LEMON_STEP);
 }
+
+/// The test of bug report 2026-10-30-003424 at r = 96: a straight edge of the cap of an arc segment, partly revolved
+/// and added to the spindle, beside its larger sphere. The report failed at 61 and 96; between 94 and 98 it failed at
+/// 94.8 and 96, where the intersection with the sphere passes its pole, and at 95.4, where a piece begins on the smooth
+/// edge it crossed.
+const POLE_TEST: &str = "fillet/spindle/round-of-an-edge-beside-a-sphere-of-a-spindle-with-a-partly-revolved-arc-r96";
+
+/// The fillet of [`POLE_TEST`].
+const POLE_FILLET: &str = "Fillet 10";
+
+/// The radii of the sweeps of the round beside the pole: from 94 to 98, around the radius of the test.
+const POLE_RANGE: (f64, f64) = (94.0, 98.0);
+
+/// The step of the fine sweep of the round beside the pole, in mm: a tenth, at which it failed at three radii.
+const POLE_STEP: f64 = 0.1;
+
+/// The step of the coarse sweep of the round beside the pole in the gate, in mm: half a millimetre.
+const POLE_GATE_STEP: f64 = 0.5;
+
+/// Sweeps the round beside the pole in steps of `step` over [`POLE_RANGE`]: it builds at every radius with a falling
+/// volume.
+fn sweep_pole(step: f64) {
+    let (smallest, largest) = POLE_RANGE;
+    // Half a step below the smallest radius, so that the rounding of k · step does not decide whether it is in.
+    let swept: Vec<f64> = radii(step, largest)
+        .into_iter()
+        .filter(|&r| r > smallest - step / 2.0)
+        .collect();
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(POLE_TEST), POLE_FILLET, &swept)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+}
+
+#[test]
+fn the_round_of_an_edge_beside_the_pole_of_a_sphere_builds_every_half_millimetre_from_94_to_98() {
+    sweep_pole(POLE_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_round_of_an_edge_beside_the_pole_of_a_sphere_builds_every_tenth_of_a_millimetre_from_94_to_98() {
+    sweep_pole(POLE_STEP);
+}
