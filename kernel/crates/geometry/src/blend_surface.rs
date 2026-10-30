@@ -27,6 +27,7 @@
 //! runout (where the supports become tangent and the system is singular) join with the operations that need them.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::fmt;
@@ -36,9 +37,10 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, SolveError, SymmetricEigen2,
-    Transform, Vec2, Vec3, VectorSpace, atan2, cos, cos_sin_derivative, is_sliver, parameter_resolution_at,
-    same_parameter, sin, sin_cos, solve_small, sqrt, total_order_key,
+    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, SolveError,
+    SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, same_parameter, sin,
+    sin_cos, solve_small, sqrt, total_order_key,
 };
 
 use crate::analytic_box::conic_range;
@@ -159,7 +161,11 @@ impl SectionPoint {
     /// One square root for the eigenvalue and one for the result.
     pub fn largest_radius(&self) -> f64 {
         let (xx, xy, yy) = (self.x.dot(self.x), self.x.dot(self.y), self.y.dot(self.y));
-        sqrt(SymmetricEigen2::new(xx, xy, yy).larger().max(0.0))
+        sqrt(larger_exact(
+            SymmetricEigen2::new(xx, xy, yy).larger(),
+            0.0,
+            "an eigenvalue of a Gram matrix, not negative but for rounding, which the bound removes",
+        ))
     }
 }
 
@@ -209,7 +215,12 @@ impl SectionCircle {
     pub fn to_circle(&self) -> Option<Circle> {
         let radius = (self.x.length() + self.y.length()) / 2.0;
         let axis = self.x.cross(self.y);
-        if radius <= LINEAR_RESOLUTION || axis.normalized().is_none() {
+        // A radius within the linear resolution is a point; a radius is not negative.
+        let contracted = match classify(radius, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if contracted || axis.normalized().is_none() {
             return None;
         }
         Frame::new(self.centre, axis, self.x).map(|frame| Circle::new(frame, radius))
@@ -290,7 +301,10 @@ impl InnerProductSpace for SectionPoint {
     /// The angle in the space of all 13 coordinates.
     fn angle(self, o: SectionPoint) -> f64 {
         let (a, b) = (sqrt(self.dot(self)), sqrt(o.dot(o)));
-        if a == 0.0 || b == 0.0 {
+        // Only a length of exactly zero has no direction; any other divides.
+        if compare_exact(a, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal
+            || compare_exact(b, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal
+        {
             return 0.0;
         }
         let d = self * (1.0 / a) - o * (1.0 / b);
@@ -455,11 +469,19 @@ impl SupportPoint {
         let (su, sv) = (d.at(1, 0), d.at(0, 1));
         let big = su.cross(sv);
         let length = big.length();
-        if length == 0.0 {
+        // As for every normalization, only a length of exactly zero leaves no direction.
+        if compare_exact(length, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
             return None;
         }
         let normal = surface.normal(u, v);
-        let sign = if normal.dot(big) < 0.0 { -1.0 } else { 1.0 };
+        let sign = match compare_exact(
+            normal.dot(big),
+            0.0,
+            "the normal of the surface is parallel to N, so the product is ± its length, not zero",
+        ) {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
         let n = big * (sign / length);
         let derive = |dn: Vec3| {
             let dn = dn * sign;
@@ -502,11 +524,21 @@ impl BlendSurface {
         t1: f64,
         start: BlendStart,
     ) -> Result<BlendSurface, BlendSurfaceError> {
-        assert!(t0 < t1, "a blend surface lies over t0 < t1, got {t0} and {t1}");
+        assert!(
+            compare_exact(
+                t0,
+                t1,
+                "the ends of the range as given, whose order is the precondition"
+            ) == Ordering::Less,
+            "a blend surface lies over t0 < t1, got {t0} and {t1}"
+        );
         assert!(
             match start {
                 BlendStart::Edge(_) => true,
-                BlendStart::Section(u, _) => u == t0 || u == t1,
+                BlendStart::Section(u, _) => {
+                    compare_exact(u, t0, "a start as given, at an end of the range itself") == Ordering::Equal
+                        || compare_exact(u, t1, "a start as given, at an end of the range itself") == Ordering::Equal
+                }
             },
             "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
         );
@@ -580,7 +612,13 @@ impl BlendSurface {
 
     /// Whether u is periodic: the edge is closed and [t0, t1] one period of it.
     pub fn is_closed(&self) -> bool {
-        self.edge.period().is_some_and(|p| self.t1 - self.t0 >= p)
+        // An end one period on from the start within the parameter resolution is that end.
+        self.edge
+            .period()
+            .is_some_and(|p| match compare_parameters(self.t1, self.t0 + p) {
+                Comparison::Within | Comparison::Greater => true,
+                Comparison::Less => false,
+            })
     }
 
     /// The surface of a support, 0 left, 1 right.
@@ -601,13 +639,21 @@ impl BlendSurface {
         if let Law::Constant(r) = law {
             return Ok((*r, 0.0));
         }
-        if self.length == 0.0 {
+        if compare_exact(
+            self.length,
+            0.0,
+            "the stored length, exactly zero where the course is constant and the arc length is skipped",
+        ) == Ordering::Equal
+        {
             return Ok((law.at(0.0), 0.0));
         }
-        let s = if u >= self.t0 {
-            self.edge.length(self.t0, u)?
-        } else {
-            -self.edge.length(u, self.t0)?
+        let s = match compare_exact(
+            u,
+            self.t0,
+            "a parameter against the start, where both arc lengths are zero",
+        ) {
+            Ordering::Greater | Ordering::Equal => self.edge.length(self.t0, u)?,
+            Ordering::Less => -self.edge.length(u, self.t0)?,
         };
         let f = s / self.length;
         let speed = self.edge.derivative(u).length();
@@ -688,7 +734,14 @@ impl BlendSurface {
     fn solve(&self, u: f64, x0: [f64; 4]) -> Result<Solution, SolveError> {
         let r = self.radius(u)?;
         let (lower, upper) = self.bounds(&x0);
-        let start = std::array::from_fn(|i| x0[i].clamp(lower[i], upper[i]));
+        let start = std::array::from_fn(|i| {
+            clamp_exact(
+                x0[i],
+                lower[i],
+                upper[i],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            )
+        });
         let x = Newton::solve(
             |x: &[f64; 4]| match self.system(u, x, r) {
                 Some((value, jacobian, _, _)) => (value, jacobian),
@@ -754,7 +807,14 @@ impl BlendSurface {
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
             let scale = 1.0 / (1u64 << k) as f64;
             let rk = (r.0 * scale, r.1 * scale);
-            let start = std::array::from_fn(|i| x[i].clamp(lower[i], upper[i]));
+            let start = std::array::from_fn(|i| {
+                clamp_exact(
+                    x[i],
+                    lower[i],
+                    upper[i],
+                    "a start value clamped into the bounds of Newton, whose ends are the bounds",
+                )
+            });
             x = Newton::solve(
                 |x: &[f64; 4]| match self.system(self.t0, x, rk) {
                     Some((value, jacobian, _, _)) => (value, jacobian),
@@ -779,15 +839,26 @@ impl BlendSurface {
     /// is more tightly curved than the radius), the radius changes faster than the ball moves, or the edge passes
     /// through the axis of the circle; or the contact points lie on the wrong sides of the shoulder.
     fn cross_section(&self, s: &Solution) -> Result<CrossSection, SolveError> {
-        let tangent = self.edge.derivative(s.u);
         let speed = s.ball_rate.length();
-        if s.ball_rate.dot(tangent) <= 0.0 || speed == 0.0 {
+        // Only a speed of exactly zero leaves the ball no direction of motion.
+        if compare_exact(speed, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
             return Err(SolveError::NotConverged);
         }
         let a = s.ball_rate * (1.0 / speed);
-        let c = -s.radius * s.radius_rate / speed;
-        if c.abs() >= s.radius {
+        let Some(tangent) = self.edge.derivative(s.u).normalized() else {
             return Err(SolveError::NotConverged);
+        };
+        // The ball moves forward along the edge by more than the linear resolution over the radius, the extent of
+        // the cross section the direction of its motion tilts; within it the cross section is not decided.
+        match a.side_within(tangent, s.radius, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let c = -s.radius * s.radius_rate / speed;
+        // An offset of the circle within the linear resolution of the radius leaves a circle of no radius.
+        match compare_with_tolerance(c.abs(), s.radius, LINEAR_RESOLUTION) {
+            Comparison::Less => {}
+            Comparison::Within | Comparison::Greater => return Err(SolveError::NotConverged),
         }
         let rho = sqrt(s.radius * s.radius - c * c);
         let centre = s.ball + a * c;
@@ -802,8 +873,15 @@ impl BlendSurface {
             atan2(d.dot(across), d.dot(e))
         };
         let (vl, vr) = (place(s.contacts[0]), place(s.contacts[1]));
-        if !(vl < 0.0 && vr > 0.0) {
-            return Err(SolveError::NotConverged);
+        // Each contact point on its side of the shoulder by more than the linear resolution along the circle (the
+        // place times the radius); within it the point lies at the shoulder, and the sides are not decided.
+        let left = classify(vl * rho, LINEAR_RESOLUTION);
+        let right = classify(vr * rho, LINEAR_RESOLUTION);
+        match (left, right) {
+            (Comparison::Less, Comparison::Greater) => {}
+            (Comparison::Within | Comparison::Greater, _) | (_, Comparison::Less | Comparison::Within) => {
+                return Err(SolveError::NotConverged);
+            }
         }
         Ok(CrossSection {
             ball: s.ball,
@@ -856,7 +934,12 @@ impl BlendSurface {
     /// beyond it is asked of a blend: the range ends there, as a branch of an intersection curve does. Measured in the
     /// space of the definition, because the fits are shared with the moved copies (see the module).
     fn section_end(&self, s: &Solution) -> Option<DomainLimit> {
-        if s.ball.max_norm() > MODEL_EXTENT {
+        if compare_exact(
+            s.ball.max_norm(),
+            MODEL_EXTENT,
+            "a coordinate against the edge of the model space, a bound and no measurement",
+        ) == Ordering::Greater
+        {
             Some(DomainLimit::ModelExtent)
         } else if self.cross_section(s).is_err() {
             Some(DomainLimit::NoSection)
@@ -882,11 +965,25 @@ impl BlendSurface {
     fn march_breaks(&self, breaks: &[f64], start: Solution) -> (Vec<Solution>, Option<(f64, DomainLimit)>) {
         let (first, last) = (breaks[0], breaks[breaks.len() - 1]);
         assert!(
-            start.u == first || start.u == last,
+            compare_exact(
+                start.u,
+                first,
+                "the parameter of the start as given, one of the breaks itself"
+            ) == Ordering::Equal
+                || compare_exact(
+                    start.u,
+                    last,
+                    "the parameter of the start as given, one of the breaks itself"
+                ) == Ordering::Equal,
             "the start of a march through breaks lies at one of their ends"
         );
         let mut order = breaks.to_vec();
-        if start.u == last {
+        if compare_exact(
+            start.u,
+            last,
+            "the parameter of the start as given, one of the breaks itself",
+        ) == Ordering::Equal
+        {
             order.reverse();
         }
         let mut marched = Vec::with_capacity(order.len());
@@ -1005,7 +1102,15 @@ impl BlendSurface {
             for (side, w) in worst.iter_mut().enumerate() {
                 let (carried, on_circle) = self.carried_contact(&p, side);
                 let exact = s.contacts[side];
-                *w = w.max(carried.position.dist(exact)).max(on_circle.dist(exact));
+                *w = larger_exact(
+                    larger_exact(
+                        *w,
+                        carried.position.dist(exact),
+                        "distances, the largest of which bounds all; a tie changes nothing",
+                    ),
+                    on_circle.dist(exact),
+                    "distances, the largest of which bounds all; a tie changes nothing",
+                );
             }
         }
         worst
@@ -1036,7 +1141,10 @@ impl BlendSurface {
                 limit: None,
             }),
             Err(_) => {
-                let to = if at == self.t0 { self.t1 } else { self.t0 };
+                let to = match compare_exact(at, self.t0, "the start as given, at t0 or t1 itself") {
+                    Ordering::Equal => self.t1,
+                    Ordering::Less | Ordering::Greater => self.t0,
+                };
                 Err(self.last_section(at, to, first).0.map_or(at, |(t, _)| t))
             }
         }
@@ -1062,7 +1170,9 @@ impl BlendSurface {
                 Err(why) => bad = (middle, why),
             }
         }
-        ((good.0 != from).then_some(good), bad.1)
+        let moved =
+            compare_exact(good.0, from, "the start as kept, or a middle the bisection moved it to") != Ordering::Equal;
+        (moved.then_some(good), bad.1)
     }
 
     /// The range of chunk k ≥ 1 ahead of t1 (`ahead`) or behind t0, its inner end first: the chunks double in length
@@ -1097,23 +1207,43 @@ impl BlendSurface {
         let mut limit = (k == BLEND_MAX_CHUNKS).then_some(DomainLimit::ModelExtent);
         let (lo, hi) = if ahead { (inner, outer) } else { (outer, inner) };
         let domain = self.edge.domain(lo, hi);
-        if ahead && domain.t1 < hi {
+        // The domain is the range cut to the reach of the edge, so its ends are those of the range where the edge
+        // does not end before them.
+        if ahead
+            && compare_exact(
+                domain.t1,
+                hi,
+                "an end of the domain, the end of the range itself where the edge does not end before it",
+            ) == Ordering::Less
+        {
             outer = domain.t1;
             limit = domain.end.or(limit);
-        } else if !ahead && domain.t0 > lo {
+        } else if !ahead
+            && compare_exact(
+                domain.t0,
+                lo,
+                "an end of the domain, the end of the range itself where the edge does not end before it",
+            ) == Ordering::Greater
+        {
             outer = domain.t0;
             limit = domain.start.or(limit);
         }
         if let Some(period) = self.edge.period() {
-            if ahead && outer >= self.t0 + period {
+            // An end within the parameter resolution of a period on from the other end of the range is that end.
+            let once_around = |end: f64| match compare_parameters(outer, end) {
+                Comparison::Within => true,
+                Comparison::Greater => ahead,
+                Comparison::Less => !ahead,
+            };
+            if ahead && once_around(self.t0 + period) {
                 outer = self.t0 + period;
                 limit = Some(DomainLimit::Loop);
-            } else if !ahead && outer <= self.t1 - period {
+            } else if !ahead && once_around(self.t1 - period) {
                 outer = self.t1 - period;
                 limit = Some(DomainLimit::Loop);
             }
         }
-        if (outer - inner).abs() <= parameter_resolution_at(inner) {
+        if same_parameter(outer, inner) {
             return None;
         }
         let at = previous.spline.derivatives_at(inner, 2);
@@ -1135,7 +1265,12 @@ impl BlendSurface {
             }
             outer = marched[marched.len() - 1].u;
             limit = Some(why);
-            if outer == inner {
+            if compare_exact(
+                outer,
+                inner,
+                "the parameter of the last solution, the start itself where none followed",
+            ) == Ordering::Equal
+            {
                 return None;
             }
         }
@@ -2005,6 +2140,7 @@ mod tests {
     use crate::plane::Plane;
     use crate::test_support::*;
     use crate::torus::Torus;
+    use pm_numerics::parameter_resolution_at;
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     /// How close the procedural surface comes to the folded one: the accuracy of the fit, doubled for the error
