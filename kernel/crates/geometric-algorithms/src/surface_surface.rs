@@ -666,6 +666,7 @@ mod tests {
                 Vec3::new(3.0, 0.0, 0.0),
             ],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = intersect(&a, &b, &region(5.0), &hints);
         consistent(&a, &b, &x);
@@ -844,6 +845,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::new(0.0, 2.0, 1.0)],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = intersect(&cap, &c, &r, &hints);
         consistent(&cap, &c, &x);
@@ -929,6 +931,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)],
             known: vec![known.clone()],
+            touching: Vec::new(),
         };
         let x = intersect(&a, &b, &region(5.0), &hints);
         assert_eq!(x.branches[0], known);
@@ -958,6 +961,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)],
             known: vec![known.clone()],
+            touching: Vec::new(),
         };
         let mut r = region(5.0);
         r.space.max.y = 1.0;
@@ -995,6 +999,7 @@ mod tests {
         let all = Hints {
             through: through.clone(),
             known: (0..4).map(quarter).collect(),
+            touching: Vec::new(),
         };
         let x = intersect(&p, &c, &r, &all);
         assert_eq!(
@@ -1010,6 +1015,7 @@ mod tests {
                 ends: BranchEnds::Open(0, 1),
                 ..quarter(3)
             }],
+            touching: Vec::new(),
         };
         let x = intersect(&p, &c, &r, &last);
         assert_eq!(x.branches.len(), 2, "the last quarter and the three others in one arc");
@@ -1113,6 +1119,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::Y],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = intersect(&upright, &crossing, &r, &hints);
         consistent(&upright, &crossing, &x);

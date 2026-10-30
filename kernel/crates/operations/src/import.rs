@@ -380,6 +380,7 @@ fn intersected(
     let hints = Hints {
         through,
         known: Vec::new(),
+        touching: Vec::new(),
     };
     let x = a.intersect(b, &region, &hints, reach + LINEAR_RESOLUTION).ok()?;
     let hint = |p: usize| x.points[p].hint;

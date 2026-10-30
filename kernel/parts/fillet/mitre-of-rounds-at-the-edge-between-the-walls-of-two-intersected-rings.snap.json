@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5728230f96dfce02",
+  "hash": "f9a04ffb4e2e0d2b",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -90,12 +90,12 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 51,
-        "CurveEvaluations": 78674,
+        "CurveEvaluations": 78662,
         "CurveSurfaceIntersections": 53,
         "Fits": 7,
         "LeafCopies": 20,
         "MarchingSteps": 1310,
-        "NewtonSolves": 8786,
+        "NewtonSolves": 8782,
         "NewtonSteps": 10403,
         "NotConverged": 97,
         "Projections": 11638,

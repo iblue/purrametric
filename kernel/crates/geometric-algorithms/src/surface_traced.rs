@@ -92,6 +92,13 @@
 //!   which leaves the candidates along the flatter direction: a torus about z touching the plane x = 6 at its outer
 //!   equator gave candidates 0.006 from the touch along the equator, beyond w₂ = 0.0045 but within w₁ = 0.011; and
 //!   merging the points `Touching` after the classification, a second place for the same decision.
+//! - A point of the hints `touching` in the zone of a crossing or of an isolated touch is its point, nearest first,
+//!   whatever the candidates say: the caller knows from its construction that the surfaces touch there, and the zone
+//!   is where the tolerance cannot tell one point of it from another. The branches that end in the crossing end at the
+//!   hint exactly, with their zones of touch fixed there ([`TouchZone::end`]), and the point of the result is the hint.
+//!   Rejected: the candidate where the normals are nearest to parallel, whose place is determined only to the zone
+//!   (see above); farther than the tolerance from the hint it is a point of its own beside it, which the caller has
+//!   to join to the hint a second time.
 //! - Whether a start lies on a known branch is asked of its seed too: beside a crossing the band in which the surfaces
 //!   lie within the tolerance is wide, and a start there can lie farther than the tolerance from its branch.
 //! - The rims of the leaves are not intersected one by one: every parameter line that bounds a leaf is intersected
@@ -1815,6 +1822,9 @@ impl<'s> Search<'s> {
                         j += 1;
                     }
                 }
+                if let Some(hint) = self.touching_hint(hints, p.position, |x| x.dist(p.position) <= radius) {
+                    c.point = hint;
+                }
                 let p = c.point;
                 let resolved = self.crossing(&c, radius, &crossings, branches, points.len())?;
                 crossings.push((p.position, radius, points.len()));
@@ -1839,8 +1849,9 @@ impl<'s> Search<'s> {
                 continue;
             }
             // The candidates in the zone of an isolated touch are one with it (see the module); its point is the one
-            // where the surfaces are nearest. The zone only where candidates are left to hold.
-            if next < queue.len() {
+            // where the surfaces are nearest, or the point of the hints `touching` in it. The zone only where
+            // candidates or such points are left to hold.
+            if next < queue.len() || !hints.touching.is_empty() {
                 let zone = self.zone_of_touch(&p, w1);
                 let mut j = next;
                 while j < queue.len() {
@@ -1853,6 +1864,9 @@ impl<'s> Search<'s> {
                     } else {
                         j += 1;
                     }
+                }
+                if let Some(hint) = self.touching_hint(hints, p.position, |x| zone.holds(x)) {
+                    c.point = hint;
                 }
             }
             let p = c.point;
@@ -1911,6 +1925,21 @@ impl<'s> Search<'s> {
                 };
                 near(project(&r.curve, p, t0, t1).1, r.deviation)
             })
+    }
+
+    /// The point of the hints `touching` nearest to `p` among those `holds` is true for, with its feet on both
+    /// surfaces: the point of the singular point at `p` whose zone `holds` describes (see the module). Empty where no
+    /// such point lies in the zone.
+    ///
+    /// # Cost
+    /// Per point of the hints `touching` one test of `holds`.
+    fn touching_hint(&self, hints: &Hints, p: Vec3, holds: impl Fn(Vec3) -> bool) -> Option<GuidePoint> {
+        hints
+            .touching
+            .iter()
+            .map(|&h| self.through[h])
+            .filter(|t| holds(t.position))
+            .min_by(|x, y| x.position.dist(p).total_cmp(&y.position.dist(p)))
     }
 
     /// The largest length s₀ of the half directions of a crossing at `p`, see [`Search::crossing_directions`]; the
@@ -2705,7 +2734,7 @@ mod tests {
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both};
-    use crate::{BranchEnds, GeometricAlgorithmsSurface};
+    use crate::{BranchEnds, GeometricAlgorithmsSurface, SurfaceIntersection};
 
     /// [`traced`] by the general way of the search for start points also where a side has a signed distance: the
     /// general case against which the implicit way is tested.
@@ -2799,6 +2828,7 @@ mod tests {
         let at_corner = Hints {
             through: vec![touch],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = torus
             .intersect(&plane, &region(TOL), &at_corner, TOL)
@@ -2837,6 +2867,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::new(-crossing, -gap, minor), Vec3::new(crossing, -gap, minor)],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = torus.intersect(&plane, &region, &hints, TOL).expect("traced");
         on_both(&torus, &plane, &x);
@@ -2900,6 +2931,7 @@ mod tests {
                 Vec3::new(41.43587357133315, -46.049160911923394, 39.22234109039064),
             ],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let tol = 2.0 * TOL;
         let x = torus.intersect(&cylinder, &region, &hints, tol).expect("traced");
@@ -2988,6 +3020,125 @@ mod tests {
                 assert!(b.deviation <= TOL, "{g}: {}", b.deviation);
             }
         }
+    }
+
+    /// The point of the figure eight on its branch through (4, 0, 0) at y = `y` (z > 0): exactly on both surfaces.
+    fn on_the_figure_eight(y: f64) -> Vec3 {
+        let x = 2.0 + sqrt(4.0 - y * y);
+        let off = sqrt(x * x + y * y) - 3.0;
+        Vec3::new(x, y, sqrt(1.0 - off * off))
+    }
+
+    /// The point `Junction` of `x` at which four ends of branches meet, if there is one.
+    fn junction_of_four(x: &SurfaceIntersection) -> Option<usize> {
+        (0..x.points.len()).find(|&j| {
+            let ends: usize = x
+                .branches
+                .iter()
+                .map(|b| match b.ends {
+                    BranchEnds::Open(s, e) => usize::from(s == j) + usize::from(e == j),
+                    BranchEnds::Closed => 0,
+                })
+                .sum();
+            x.points[j].kind == PointKind::Junction && ends == 4
+        })
+    }
+
+    #[test]
+    fn a_point_of_the_hints_touching_in_the_zone_of_a_crossing_is_the_crossing() {
+        // The figure eight crosses itself at (4, 0, 0), with the zone s₀ = √(tol / 5) there. A point of the hints on a
+        // branch half that zone from the crossing (farther than the tolerance) is a point of its own beside the
+        // crossing; given as `touching`, it is the crossing, at which the four halves end exactly.
+        let (cylinder, torus, region) = figure_eight();
+        let zone = sqrt(TOL / 5.0);
+        // Along the branch the offset in y is 2 / √5 of the way from the crossing.
+        let near = on_the_figure_eight(zone / 2.0 * 2.0 / sqrt(5.0));
+        assert!(
+            near.dist(Vec3::new(4.0, 0.0, 0.0)) > 10.0 * TOL,
+            "beyond the tolerance: {near:?}"
+        );
+        let free = Hints {
+            through: vec![near],
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        let x = cylinder.intersect(&torus, &region, &free, TOL).expect("resolved");
+        let j = junction_of_four(&x).expect("the crossing");
+        assert_eq!(
+            x.points[j].hint, None,
+            "the crossing is a point of its own: {:?}",
+            x.points
+        );
+        let touching = Hints {
+            touching: vec![0],
+            ..free
+        };
+        let x = cylinder.intersect(&torus, &region, &touching, TOL).expect("resolved");
+        on_both(&cylinder, &torus, &x);
+        let j = junction_of_four(&x).expect("the crossing");
+        assert_eq!(x.points[j].hint, Some(0), "the hint is the crossing: {:?}", x.points);
+        assert_eq!(x.points[j].position, near);
+        let junctions = x.points.iter().filter(|p| p.kind == PointKind::Junction).count();
+        assert_eq!(junctions, 1, "no second point beside it: {:?}", x.points);
+    }
+
+    #[test]
+    fn a_point_of_the_hints_touching_at_a_crossing_changes_nothing_there() {
+        // The special case of the hint at the crossing itself: the same branches and points as without `touching`.
+        let (cylinder, torus, region) = figure_eight();
+        let free = Hints {
+            through: vec![Vec3::new(4.0, 0.0, 0.0)],
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        let touching = Hints {
+            touching: vec![0],
+            ..free.clone()
+        };
+        let (x, y) = (
+            cylinder.intersect(&torus, &region, &free, TOL).expect("resolved"),
+            cylinder.intersect(&torus, &region, &touching, TOL).expect("resolved"),
+        );
+        assert_eq!(x.branches.len(), y.branches.len());
+        assert_eq!(x.points.len(), y.points.len());
+        for (p, q) in x.points.iter().zip(&y.points) {
+            assert_eq!((p.kind, p.hint), (q.kind, q.hint));
+            assert!(p.position.dist(q.position) <= TOL, "{p:?} {q:?}");
+        }
+        assert_eq!(junction_of_four(&y), Some(0), "{:?}", y.points);
+    }
+
+    #[test]
+    fn a_point_of_the_hints_touching_in_the_zone_of_an_isolated_touch_is_the_touch() {
+        // A torus (R = 5, r = 1) touching the plane x = 6 at (6, 0, 0): the zone of the touch reaches w₂ = √(2 · tol)
+        // along z. A point of the plane a third of that away, on both within the tolerance, given as `touching`, is
+        // the point `Touching`; without it, the hint is a point of its own beside the touch.
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 5.0, 1.0));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(6.0, 0.0, 0.0), Vec3::X)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-0.5, -0.5), Vec2::new(0.5, 0.5)),
+            uv_b: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            space: Box3::new(Vec3::new(5.5, -2.0, -2.0), Vec3::new(6.5, 2.0, 2.0)),
+        };
+        let near = Vec3::new(6.0, 0.0, sqrt(2.0 * TOL) / 3.0);
+        assert!(near.dist(Vec3::new(6.0, 0.0, 0.0)) > TOL);
+        let free = Hints {
+            through: vec![near],
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        let x = torus.intersect(&plane, &region, &free, TOL).expect("a touch");
+        assert!(x.branches.is_empty());
+        assert_eq!(x.points.len(), 2, "the hint beside the touch: {:?}", x.points);
+        let touching = Hints {
+            touching: vec![0],
+            ..free
+        };
+        let x = torus.intersect(&plane, &region, &touching, TOL).expect("a touch");
+        assert!(x.branches.is_empty());
+        assert_eq!(x.points.len(), 1, "{:?}", x.points);
+        assert_eq!((x.points[0].kind, x.points[0].hint), (PointKind::Touching, Some(0)));
+        assert_eq!(x.points[0].position, near);
     }
 
     #[test]
@@ -3318,6 +3469,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::new(2.0, 0.0, 1.0)],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = traced(&plane, &cylinder, &region, &hints, TOL).expect("nothing to trace");
         assert!(x.branches.is_empty(), "{:?}", x.branches.len());
@@ -3355,6 +3507,7 @@ mod tests {
                 contact: Contact::Tangential,
                 deviation: LINEAR_RESOLUTION,
             }],
+            touching: Vec::new(),
         }
     }
 
@@ -3487,6 +3640,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::ZERO],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let x = a.intersect(&b, &region, &hints, TOL).expect("the crossing is resolved");
         on_both(&a, &b, &x);
@@ -3510,6 +3664,7 @@ mod tests {
         let hints = Hints {
             through: vec![Vec3::new(0.0, 0.0, 1e-3)],
             known: Vec::new(),
+            touching: Vec::new(),
         };
         let balls = search.balls(&hints);
         assert_eq!(balls.len(), 1);
@@ -3760,6 +3915,7 @@ mod tests {
             let hints = Hints {
                 through: vec![Vec3::ZERO],
                 known: Vec::new(),
+                touching: Vec::new(),
             };
             let with = traced(&a, &b, &region, &hints, TOL).expect("with the point");
             let without = traced(&a, &b, &region, &Hints::default(), TOL).expect("without the point");

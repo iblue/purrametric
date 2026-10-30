@@ -268,6 +268,15 @@ pub struct Hints {
     /// a computed branch that runs along one is replaced by it. The ends of an open known branch are indices into
     /// `through`.
     pub known: Vec<IntersectionBranch>,
+    /// The points of `through` (their indices) at which the caller knows that both surfaces touch, e.g. where the
+    /// contact curves of two blends meet on a common support. Such a point is the singular point of the intersection
+    /// there: a crossing or an isolated touch whose zone holds it lies at it, and the branches that end there end at
+    /// it exactly (see the tracing of intersections). Within the zone the tolerance does not decide where the point
+    /// lies, because the surfaces lie within it of each other everywhere there.
+    ///
+    /// # Preconditions
+    /// Every index is an index into `through`.
+    pub touching: Vec<usize>,
 }
 
 /// What kind of point of an intersection of two surfaces.

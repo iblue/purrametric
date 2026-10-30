@@ -453,6 +453,7 @@ fn section_rim(
     let hints = Hints {
         through: vec![from, to],
         known: Vec::new(),
+        touching: Vec::new(),
     };
     let x = Surface::Plane(*plane).intersect(support.surface(), &search, &hints, tol)?;
     x.branches

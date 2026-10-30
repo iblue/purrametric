@@ -163,6 +163,21 @@ impl SheetCurveKind {
         }
     }
 
+    /// The face of the body whose surface the blend touches tangentially along the curve: the support of a contact
+    /// curve, inside it or beyond it. Not the support on which the rim of an end face lies, which the end face meets
+    /// at an angle, nor a curve on an edge, where the blend meets the face beyond it.
+    pub(super) fn touched(&self) -> Option<FaceId> {
+        match self {
+            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) => Some(*f),
+            SheetCurveKind::EndOn(..)
+            | SheetCurveKind::Cross
+            | SheetCurveKind::OnEdge(_)
+            | SheetCurveKind::Extension(_)
+            | SheetCurveKind::Free
+            | SheetCurveKind::Section => None,
+        }
+    }
+
     /// Whether the curve lies on the surface of one of `faces`, by the topology alone: a curve on the surface of such
     /// a face ([`SheetCurveKind::surface_of`]), or on an edge of such a face (`OnEdge`) or on the continuation of one
     /// beyond its vertex (`Extension`), which lies on the surfaces of the faces of that edge.
@@ -368,6 +383,32 @@ mod tests {
         }
         for kind in [SheetCurveKind::Cross, SheetCurveKind::Free, SheetCurveKind::Section] {
             assert!(!kind.lies_on_any(&world, &on), "{kind:?} on no face of the body");
+        }
+    }
+
+    #[test]
+    fn a_blend_touches_the_face_of_a_contact_curve_only() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = world.body(body).edges().next().expect("a block has edges");
+        let (e, f) = (
+            edge.id(),
+            edge.lanes().next().expect("an edge of a block has lanes").face().id(),
+        );
+        let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        assert_eq!(SheetCurveKind::Contact(f, pcurve.clone()).touched(), Some(f));
+        assert_eq!(SheetCurveKind::Off(f, pcurve.clone()).touched(), Some(f));
+        // The rim of an end face lies on the support, but the blend ends there at an angle.
+        let end = SheetCurveKind::EndOn(f, pcurve);
+        assert_eq!((end.surface_of(), end.touched()), (Some(f), None));
+        for kind in [
+            SheetCurveKind::Cross,
+            SheetCurveKind::OnEdge(e),
+            SheetCurveKind::Extension(e),
+            SheetCurveKind::Free,
+            SheetCurveKind::Section,
+        ] {
+            assert_eq!(kind.touched(), None, "{kind:?}");
         }
     }
 

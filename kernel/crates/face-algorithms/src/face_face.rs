@@ -76,6 +76,7 @@ pub(crate) fn intersect(
     let hints = Hints {
         through: through.to_vec(),
         known: known.to_vec(),
+        touching: Vec::new(),
     };
     let x = a.surface().intersect(b.surface(), &region, &hints, tol)?;
     let mut pieces = Vec::new();

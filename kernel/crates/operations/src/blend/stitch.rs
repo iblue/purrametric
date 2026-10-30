@@ -456,9 +456,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 uv_b: face_region,
                 space: space.union(&face.space_box().expanded(reach)),
             };
+            // No point is known to touch: the face is neither a support of the piece nor one that continues a support
+            // across a joint, the faces the piece touches by its construction.
             let hints = Hints {
                 through: through.iter().map(|&(p, _)| p).collect(),
                 known: Vec::new(),
+                touching: Vec::new(),
             };
             let tol = face.largest_edge_tolerance().max(LINEAR_RESOLUTION);
             let x = piece
@@ -1391,9 +1394,34 @@ fn cut_pieces(
                 uv_b: rj,
                 space: si.union(&sj),
             };
+            // The corners at which both pieces touch the surface of one face, where contact curves of both end (the
+            // meeting of two contact curves on a common support, B6, and the corner of a mitre on it): the pieces touch
+            // each other there, and that corner is the singular point of their cut.
+            //
+            // Decision: the zone about such a corner, where the gap of the fits (10⁻⁷ to 10⁻⁶ mm) leaves both surfaces
+            // within the tolerance of each other, governs only the tracer: the corner is the point there, and the
+            // vertex keeps the tolerance of the corner, not the zone; the curves that end there carry their measured
+            // deviation. The zone is no uncertainty of the place, which the construction knows. In the suite 47 hints
+            // of this stage lie in such a zone, up to 2.2·10⁻³ mm wide by the measured gap of the fits (2 beyond
+            // MAX_LOCAL_TOL); in the sweeps 620, 274 of them beyond. Rejected: the zone as the tolerance of the vertex,
+            // which would need a bound of its own beyond MAX_LOCAL_TOL; and the exact blend surfaces in the zone,
+            // which narrow it (at most 8.5·10⁻⁴ mm in the suite, 59 beyond 10⁻³ in the sweeps) but leave the question.
+            let touched_at = |set: &BTreeSet<usize>, k: usize| -> BTreeSet<FaceId> {
+                set.iter()
+                    .filter(|&&c| sheet.curves[c].start == Some(k) || sheet.curves[c].end == Some(k))
+                    .filter_map(|&c| sheet.curves[c].kind.touched())
+                    .collect()
+            };
+            let touching: Vec<usize> = through
+                .iter()
+                .enumerate()
+                .filter(|&(_, &(_, k))| k < sheet.corners.len() && !touched_at(&ci, k).is_disjoint(&touched_at(&cj, k)))
+                .map(|(h, _)| h)
+                .collect();
             let hints = Hints {
                 through: through.iter().map(|&(p, _)| p).collect(),
                 known: Vec::new(),
+                touching,
             };
             // Decision: the linear resolution, not the sum of the deviations of both fits plus the resolution. A face
             // counts with the linear resolution, and a fit keeps FIT_ACCURACY, a tenth of it: two fitted blends lie
