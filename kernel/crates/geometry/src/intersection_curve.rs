@@ -60,8 +60,8 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Newton,
-    PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
+    Newton, PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
     power_to_bernstein, sin,
 };
 
@@ -1861,6 +1861,13 @@ struct PieceBox {
     b: Box2,
 }
 
+/// By how much the box of a piece cut by a range is grown for the rounding of the Bézier points of the cut piece
+/// ([`GuideSpline::space_boxes`]): two splits of de Casteljau, each [`PIECE_DEGREE`] levels of convex combinations, each
+/// rounding a coordinate by at most its spacing, which is at most that at the edge of the model space
+/// ([`MODEL_SPACING`]). The points of the whole piece are those the curve is evaluated from; the cut ones are not, and
+/// the end of a cut piece lay 8·10⁻¹⁵ beside the point of the curve there.
+const CUT_ROUNDING: f64 = 2.0 * PIECE_DEGREE as f64 * MODEL_SPACING;
+
 impl PieceBox {
     /// The boxes of the piece with the Bézier points `points`.
     fn of(points: &Coefficients) -> PieceBox {
@@ -1964,6 +1971,34 @@ impl GuideSpline {
     /// The boxes of the pieces that meet [lo, hi].
     fn boxes(&self, lo: f64, hi: f64) -> &[PieceBox] {
         &self.boxes[self.pieces_over(lo, hi)]
+    }
+
+    /// The boxes in space of the pieces that meet [lo, hi]: those kept where [lo, hi] holds the whole piece, and for a
+    /// piece it cuts the box of the Bézier points of the cut piece (de Casteljau, [`Segment::subdivided`]), in whose
+    /// convex hull it lies, grown by [`CUT_ROUNDING`].
+    ///
+    /// Decision: a piece cut by the range boxed by its cut part, not by the whole piece. The pieces of a guide follow
+    /// the turn of the curve and are long where the surfaces are smooth (seven millimetres where a cone cuts a cylinder
+    /// of radius 79), and the intersection of two curves tells by the boxes of the parts of the halving of a span which
+    /// parts lie near the other curve; the box of the whole piece told nothing there. In space only: the boxes of cut
+    /// pieces in the parameter planes, which the classification of points against the boundary of a face compares,
+    /// made 140 more solves fail in the rounds over the tangent chains of a hollow torus. For the parts of a span only
+    /// ([`CurveEval::part_box`]), not for the bounding box of a range, whose results follow from it bit for bit.
+    ///
+    /// # Cost
+    /// A lookup per whole piece; per cut piece a conversion to Bézier points and two steps of de Casteljau on its six
+    /// points, no allocation.
+    fn space_boxes(&self, lo: f64, hi: f64) -> impl Iterator<Item = Box3> + '_ {
+        self.pieces_over(lo, hi).map(move |i| {
+            let (b0, b1) = (self.breaks[i], self.breaks[i + 1]);
+            if lo <= b0 && b1 <= hi {
+                return self.boxes[i].xyz;
+            }
+            let l = b1 - b0;
+            let (a, b) = (((lo - b0) / l).clamp(0.0, 1.0), ((hi - b0) / l).clamp(0.0, 1.0));
+            let cut = Segment::polynomial(0.0, 1.0, &bezier_form(&self.pieces[i])).subdivided(a, b.max(a));
+            Box3::from_points(cut.hull().map(|j| j.xyz)).expanded(CUT_ROUNDING)
+        })
     }
 }
 
@@ -2191,6 +2226,15 @@ impl IntersectionCurve {
         }
     }
 
+    /// `b`, a box in the space of the branch, moved by the placement as the box of its eight corners.
+    fn placed(&self, b: Box3) -> Box3 {
+        if self.placement == Transform::IDENTITY {
+            b
+        } else {
+            b.transformed(&self.placement)
+        }
+    }
+
     /// The winding of (u, v) over one period on the surface of `side`; zero on an open branch.
     fn winding(&self, side: Side) -> Vec2 {
         if !self.branch.closed {
@@ -2288,11 +2332,19 @@ impl CurveEval for IntersectionCurve {
                 b = b.union(&x.xyz);
             }
         }
-        if self.placement == Transform::IDENTITY {
-            b
-        } else {
-            b.transformed(&self.placement)
+        self.placed(b)
+    }
+
+    /// The boxes of the Bézier points of the pieces over [t0, t1], of a piece the range cuts those of the cut piece
+    /// ([`GuideSpline::space_boxes`]), merged; moved by the placement as a box of the eight corners.
+    fn part_box(&self, t0: f64, t1: f64) -> Box3 {
+        let mut b = Box3::empty();
+        for piece in self.branch.pieces(t0, t1) {
+            for x in piece.spline.space_boxes(piece.lo, piece.hi) {
+                b = b.union(&x);
+            }
         }
+        self.placed(b)
     }
 
     /// The nodes of the pieces of the curve in [t0, t1] with t0 and t1: between two of them the curve is a

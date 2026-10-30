@@ -362,6 +362,25 @@ pub trait CurveEval {
     /// A box that surely contains the curve over [t0, t1]: conservative and deterministic.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3;
 
+    /// A box that surely contains the curve over [t0, t1], a part of one of its spans, for telling that part apart
+    /// from another curve: tighter than [`CurveEval::bounding_box`] where a type can box a part of a piece cheaply
+    /// (the cut piece of an intersection curve, see [`crate::IntersectionCurve`]), otherwise that box.
+    ///
+    /// Decision: a box of its own for the parts of a span, not a tighter bounding box. The bounding box of a range
+    /// enters searches whose results follow from it bit for bit: tighter there, the faces of mirror-symmetric twins of
+    /// a hollow torus swapped their ranks and the classification of points against the boundary of a face failed more
+    /// solves. The parts of a span decide only which parts the intersection of two curves leaves out without an
+    /// evaluation, which loses no point either way.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, finite.
+    ///
+    /// # Cost
+    /// That of [`CurveEval::bounding_box`], or of the cut of a piece.
+    fn part_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.bounding_box(t0, t1)
+    }
+
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1.
     ///
     /// # Preconditions

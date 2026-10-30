@@ -907,7 +907,7 @@ fn scan(
     for group in groups {
         let mut known = Known::default();
         let windows = match way {
-            Scan::Covered => windows(curve, &group, |t| {
+            Scan::Covered => windows(curve, (&group, group_boxes(a, &group)), (near, tol), |t| {
                 let s = separation(t);
                 known.keep(t, s);
                 s.distance - tol
@@ -930,6 +930,15 @@ fn scan(
         scanned.extend(windows);
     }
     Ok(scanned)
+}
+
+/// The boxes of the spans of `group`, a group of the spans of `spans` ([`near_groups`]).
+///
+/// # Cost
+/// A binary search in the bounds of the spans.
+fn group_boxes<'s>(spans: &'s SpanBoxes<'_>, group: &[f64]) -> &'s [Box3] {
+    let first = spans.bounds().partition_point(|&b| b < group[0]);
+    &spans.boxes()[first..first + group.len() - 1]
 }
 
 /// The ends of the range [t0, t1] of a curve that lie in one of `groups` ([`near_groups`]): the first bound of the
@@ -1005,13 +1014,19 @@ impl<T: Copy> Known<T> {
     }
 }
 
-/// The windows of the group of spans `spans` of `curve` where a distance d of the curve from something may come within
-/// the tolerance, ascending and disjoint, from f(t) = d − tol, `excess`: per span the cover of f
-/// ([`Lipschitz::cover`]) with the bound of the speed of the curve over the span as its Lipschitz constant (a distance
-/// from a fixed set is 1-Lipschitz in space, so it changes by at most |C′| per unit of t). A part where f at its middle
-/// exceeds that constant times the reach has d > tol throughout and falls away; the rest are the windows, joined where
-/// they meet at the bound of two spans. A span over which the curve has no finite bound of its speed, or whose leaves
-/// would not be wider than the parameter resolution, is a window as a whole: the sampled scan there.
+/// The windows of the group of spans `spans` of `curve`, with their boxes `boxes`, where a distance d of the curve from
+/// something that lies in `near` may come within the tolerance `tol`, ascending and disjoint, from f(t) = d − tol,
+/// `excess`: per span the parts whose boxes may come within the tolerance of `near` ([`near_parts`]), and on each the
+/// cover of f ([`Lipschitz::cover`]) with the bound of the speed of the curve over the span as its Lipschitz constant
+/// (a distance from a fixed set is 1-Lipschitz in space, so it changes by at most |C′| per unit of t). A part where f
+/// at its middle exceeds that constant times the reach has d > tol throughout and falls away; the rest are the windows,
+/// joined where they meet at the bound of two spans. A part over which the curve has no finite bound of its speed, or
+/// whose leaves would not be wider than the parameter resolution, is a window as a whole: the sampled scan there.
+///
+/// The parts are parts of the halving of the span down to its leaves, which the cover would visit as well, so that the
+/// cover of a part judges the parts below it as the cover of the span does; a part that falls away by its boxes falls
+/// away without an evaluation, as it would by f, since every point of the curve within the tolerance of the other lies
+/// in a part whose box comes within the tolerance of `near`.
 ///
 /// The leaves of the cover are a span over half of [`DISTANCE_SAMPLES`] wide (grown by the parameter resolution for the
 /// rounding of the halving), so that the middle of every part the cover judges, down to the leaves, is a start value
@@ -1027,25 +1042,121 @@ impl<T: Copy> Known<T> {
 /// few tolerances, an overlap of a millimetre into a hundred thousand.
 ///
 /// # Cost
-/// Per span the evaluations of the cover, each at a start value of the sampled scan: one at the middle of a span that
-/// falls away at once, at most [`DISTANCE_SAMPLES`] − 1 for a span near the tolerance throughout. One allocation for
-/// the windows and two per span for the cover.
-fn windows(curve: &Curve, spans: &[f64], mut excess: impl FnMut(f64) -> f64) -> Vec<(f64, f64)> {
+/// Per span the boxes of [`near_parts`] and the evaluations of the cover, each at a start value of the sampled scan:
+/// one at the middle of a span that falls away at once, at most [`DISTANCE_SAMPLES`] − 1 for a span near the tolerance
+/// throughout, none for a span whose parts all fall away by their boxes. One allocation for the windows and three per
+/// span for its parts and the cover.
+fn windows(
+    curve: &Curve,
+    (spans, boxes): (&[f64], &[Box3]),
+    (near, tol): (&Reach, f64),
+    mut excess: impl FnMut(f64) -> f64,
+) -> Vec<(f64, f64)> {
     let mut windows: Vec<(f64, f64)> = Vec::new();
-    for w in spans.windows(2) {
+    for (w, whole) in spans.windows(2).zip(boxes) {
         let (lo, hi) = (w[0], w[1]);
         let resolution = parameter_resolution_at(lo.abs().max(hi.abs()));
         let width = (hi - lo) / (DISTANCE_SAMPLES / 2) as f64 + resolution;
-        match curve.derivative_bound(lo, hi).filter(|b| b.is_finite()) {
-            Some(constant) if width > 2.0 * resolution => {
-                for c in Lipschitz::cover(&mut excess, lo, hi, constant, width) {
-                    join(&mut windows, c);
+        let constant = curve.derivative_bound(lo, hi).filter(|b| b.is_finite());
+        for (a, b) in near_parts(curve, (lo, hi), whole, (near, tol)) {
+            match constant {
+                Some(constant) if width > 2.0 * resolution => {
+                    for c in Lipschitz::cover(&mut excess, a, b, constant, width) {
+                        join(&mut windows, c);
+                    }
                 }
+                _ => join(&mut windows, (a, b)),
             }
-            _ => join(&mut windows, (lo, hi)),
         }
     }
     windows
+}
+
+/// How many halvings of a span its parts are divided into for their boxes ([`near_parts`]): four, sixteenths of the
+/// span, two halvings below the leaves of the cover (quarters, see [`windows`]). A leaf falls away by its boxes where
+/// none of its sixteenths comes within the tolerance of the other curve. On the round of the rim of a bore through a
+/// half torus, a contact curve a millimetre beside the edge of its support, the pieces of the edge, seven millimetres
+/// long, are told apart from the boxes of the contact curve by boxes of sixteenths (0.44 mm) but not of quarters
+/// (1.75 mm); each halving more doubles the boxes of a leaf near the other curve.
+const BOX_HALVINGS: u32 = 4;
+
+/// How many halvings of a span reach its leaves, the parts the cover of [`windows`] judges as a whole: a span into
+/// half of [`DISTANCE_SAMPLES`].
+const LEAF_HALVINGS: u32 = (DISTANCE_SAMPLES / 2).trailing_zeros();
+
+/// How much larger than every box of the reach of the other curve that it meets a part must be before it is halved for
+/// its boxes ([`near_parts`]): twice, so that its halves are still no smaller than those boxes. A part no larger than
+/// the boxes it meets is told apart from them no better by its halves, whose boxes are new boxes of the curve each (a
+/// pass over the patches of a surface for a curve on it), where the box of a span is kept.
+const BOX_REFINEMENT_RATIO: f64 = 2.0;
+
+/// The parts of the span [lo, hi] of `curve`, whose box is `whole`, that may come within `tol` of `near`, ascending:
+/// parts of the halving of the span down to its leaves ([`LEAF_HALVINGS`]). A part whose box, widened by `tol`, misses
+/// `near` falls away; a part no more than [`BOX_REFINEMENT_RATIO`] times as large as every box of `near` it meets is
+/// kept whole; any other is halved, and kept whole again where both halves are. A leaf is kept where one of its parts
+/// of [`BOX_HALVINGS`] halvings of the span comes within `tol` of `near` by its box.
+///
+/// # Preconditions
+/// `whole` holds the curve over [lo, hi] and meets `near` widened by `tol` (the span lies in a group near it).
+///
+/// # Cost
+/// Two boxes of the curve ([`CurveEval::part_box`]) per part halved, and per kept leaf the boxes of its parts down to
+/// [`BOX_HALVINGS`] until one meets `near`; a test of each box against `near`. One allocation.
+fn near_parts(curve: &Curve, (lo, hi): (f64, f64), whole: &Box3, (near, tol): (&Reach, f64)) -> Vec<(f64, f64)> {
+    let mut parts = Vec::new();
+    halve_near(curve, (lo, hi), whole, (near, tol), 0, &mut parts);
+    parts
+}
+
+/// The parts of [lo, hi], a part of the halving of a span `depth` halvings down with the box `whole`, for
+/// [`near_parts`], appended to `parts`.
+fn halve_near(
+    curve: &Curve,
+    (lo, hi): (f64, f64),
+    whole: &Box3,
+    (near, tol): (&Reach, f64),
+    depth: u32,
+    parts: &mut Vec<(f64, f64)>,
+) {
+    if depth == LEAF_HALVINGS {
+        if meets_below(curve, (lo, hi), (near, tol), depth) {
+            parts.push((lo, hi));
+        }
+        return;
+    }
+    if !near.is_finer_than(whole, tol) {
+        parts.push((lo, hi));
+        return;
+    }
+    let middle = lo + (hi - lo) / 2.0;
+    let before = parts.len();
+    let mut kept_whole = 0;
+    for half in [(lo, middle), (middle, hi)] {
+        let b = curve.part_box(half.0, half.1);
+        if near.meets(&b.expanded(tol)) {
+            let from = parts.len();
+            halve_near(curve, half, &b, (near, tol), depth + 1, parts);
+            if parts.len() == from + 1 && parts[from] == half {
+                kept_whole += 1;
+            }
+        }
+    }
+    if kept_whole == 2 {
+        parts.truncate(before);
+        parts.push((lo, hi));
+    }
+}
+
+/// True if a part of [lo, hi], a part of the halving of a span `depth` halvings down, of [`BOX_HALVINGS`] halvings of
+/// the span comes within `tol` of `near` by its box.
+fn meets_below(curve: &Curve, (lo, hi): (f64, f64), (near, tol): (&Reach, f64), depth: u32) -> bool {
+    if depth == BOX_HALVINGS {
+        return true;
+    }
+    let middle = lo + (hi - lo) / 2.0;
+    [(lo, middle), (middle, hi)].into_iter().any(|half| {
+        near.meets(&curve.part_box(half.0, half.1).expanded(tol)) && meets_below(curve, half, (near, tol), depth + 1)
+    })
 }
 
 /// The halving of a span reaches its start values only if their number is a power of two.
@@ -1227,6 +1338,26 @@ impl Reach {
         Reach::Boxes(boxes)
     }
 
+    /// True if `part`, the box of a part of a curve, is more than [`BOX_REFINEMENT_RATIO`] times as large (by its
+    /// diagonal) as every box of it that `part` widened by `tol` meets, so that the boxes of the halves of the part may
+    /// tell it apart where its own box does not; always against a segment, which has no width.
+    ///
+    /// # Cost
+    /// A test against every box.
+    fn is_finer_than(&self, part: &Box3, tol: f64) -> bool {
+        match self {
+            Reach::Segment(..) => true,
+            Reach::Boxes(boxes) => {
+                let widened = part.expanded(tol);
+                let size = part.diagonal();
+                boxes
+                    .iter()
+                    .filter(|r| widened.intersects(r))
+                    .all(|r| size > BOX_REFINEMENT_RATIO * r.diagonal())
+            }
+        }
+    }
+
     /// True if `b` meets it.
     ///
     /// # Cost
@@ -1316,7 +1447,7 @@ fn line_scan(
     for group in groups {
         let mut known = Known::default();
         let windows = match way {
-            Scan::Covered => windows(curve, &group, |s| {
+            Scan::Covered => windows(curve, (&group, group_boxes(b, &group)), (near, tol), |s| {
                 let g = signed(s);
                 known.keep(s, g);
                 g[0].abs() - tol
@@ -1415,7 +1546,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{Cylinder, Ellipse, Frame, KnotVector, Nurbs, ParameterAxis, Sphere, Surface, SurfaceEval};
-    use pm_numerics::{LINEAR_RESOLUTION, acos};
+    use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     use super::*;
@@ -2203,6 +2334,32 @@ mod tests {
         assert_eq!(by_windows, 0);
         assert!(by_reach >= 17, "{by_reach}");
         assert!(general(&axis, &beside, (0.0, 17.0), (0.0, 17.0)).points.is_empty());
+    }
+
+    #[test]
+    fn the_parts_of_a_long_span_beside_a_curve_of_short_spans_fall_away_by_their_boxes() {
+        // A circle of radius 10, quarters of 15.7, and a cubic of 77 spans about 1 inside it: the box of a quarter
+        // meets the boxes of the cubic all along, but its sixteenths miss them, so that no part of the quarter is
+        // left for the cover. The scan finds what the sampled scan finds, with fewer projections.
+        let ring = circle(0.0, 0.0, 10.0);
+        let inside = cubic_through(
+            (0..80)
+                .map(|i| {
+                    let angle = TAU * f64::from(i) / 80.0;
+                    at(9.0 * cos(angle), 9.0 * sin(angle))
+                })
+                .collect(),
+        );
+        let (spans_a, spans_b) = (SpanBoxes::new(&ring, 0.0, TAU), SpanBoxes::new(&inside, 0.0, 77.0));
+        let near = Reach::near(&spans_b, &spans_a, TOL);
+        let (w, quarter) = (&spans_a.bounds()[..2], &spans_a.boxes()[0]);
+        assert!(
+            near.meets(&quarter.expanded(TOL)),
+            "the box of the quarter meets the cubic"
+        );
+        assert!(near_parts(&ring, (w[0], w[1]), quarter, (&near, TOL)).is_empty());
+        let [by_windows, by_samples] = scans_alike(&ring, (0.0, TAU), &inside, (0.0, 77.0));
+        assert!(by_windows < by_samples, "{by_windows} against {by_samples}");
     }
 
     /// A cubic NURBS of 17 spans along the diagonal (1, 1, 1) with control points 2 apart, each moved across it by

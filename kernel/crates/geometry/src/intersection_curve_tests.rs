@@ -497,7 +497,12 @@ fn boxes_cones_and_spans_hold_the_curve() {
     let cone = curve.tangent_cone(t0, t1);
     for i in 0..=100 {
         let t = t0 + (t1 - t0) * i as f64 / 100.0;
-        assert!(b.contains(curve.eval(t)));
+        assert!(
+            b.contains(curve.eval(t)),
+            "{t}: {:?} beyond {b:?}, {}",
+            curve.eval(t),
+            b.distance_to(curve.eval(t))
+        );
         let d = curve.derivative(t).normalized().expect("regular");
         assert!(cone.contains(d) || cone.is_all());
     }
@@ -520,7 +525,9 @@ fn boxes_cones_and_spans_hold_the_curve() {
 fn a_span_from_node_to_node_has_the_box_and_the_bound_of_its_own_piece() {
     // Each span of the loop of `crossed`: its box and the bound of its speed are those of a range strictly inside it,
     // which meets its piece alone, the general case; neither reaches into the piece before or after it. A range of
-    // one node has the box of the piece before it, which holds the point.
+    // one node has the box of the piece before it, which holds the point. The box of a part of the span, of the
+    // Bézier points of the cut piece, holds the curve there and lies in the box of the span, which is that of its
+    // whole piece.
     let (a, b) = crossed();
     let curve = IntersectionCurve::new(
         SurfacePair::new(a, b, Some(Side::A)),
@@ -536,6 +543,17 @@ fn a_span_from_node_to_node_has_the_box_and_the_bound_of_its_own_piece() {
             curve.bounding_box(inside.0, inside.1),
             "over {w:?}"
         );
+        let (whole, cut) = (curve.part_box(w[0], w[1]), curve.part_box(inside.0, inside.1));
+        assert_eq!(whole, curve.bounding_box(w[0], w[1]), "over {w:?}");
+        assert_eq!(whole.union(&cut), whole, "over {w:?}");
+        assert!(cut.diagonal() < whole.diagonal(), "over {w:?}");
+        for i in 0..=8 {
+            let t = through(inside.0, inside.1, i, 8);
+            assert!(
+                cut.expanded(1e-12).contains(curve.eval(t)),
+                "{t} beyond the box of {inside:?}"
+            );
+        }
         assert_eq!(
             curve.derivative_bound(w[0], w[1]),
             curve.derivative_bound(inside.0, inside.1),

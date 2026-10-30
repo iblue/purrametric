@@ -102,6 +102,10 @@ impl CurveEval for Curve {
         each!(self, c => c.span_boxes(t0, t1))
     }
 
+    fn part_box(&self, t0: f64, t1: f64) -> Box3 {
+        each!(self, c => c.part_box(t0, t1))
+    }
+
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         each!(self, c => c.length(t0, t1))
     }
