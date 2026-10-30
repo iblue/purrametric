@@ -141,6 +141,7 @@
 //!   face crosses the other surface, and a start beside it, at a corner of both ranges where the surfaces nearly
 //!   touch, left the corrector no exit at the bound.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
@@ -149,8 +150,9 @@ use pm_geometry::{
     covers_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Polynomial, SymmetricEigen2, Vec2,
-    Vec3, acos, bernstein_to_power, same_parameter, second_order_reach, sin_cos, sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
+    Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, classify, compare_exact, compare_with_tolerance,
+    larger_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, sqrt,
 };
 
 mod implicit;
@@ -170,6 +172,45 @@ use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, Interse
 /// pair of faces, more than a realistic pair has. The implicit way (see the module) subdivides one surface only, and
 /// the limit bounds its pieces the same way: half as many levels per singular point, and pieces instead of pairs.
 pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
+
+/// True if the extent `extent` (a distance from the centre or the axis of a zone, with the margin of a box about it)
+/// stays within the bound `bound` of a zone about a touch, a value at the bound included: compared exactly. The bounds
+/// of the zones (the radius of a [`Strip`], a [`Ball`] or a [`Capsule`], the reach of a [`ZoneOfTouch`], the radius
+/// of a crossing) are no measurements at their edge but bounds of their models with a margin, verified at samples
+/// [`MODEL_GROWTH`] apart or a multiple of the zone of the second order, and what lies beyond them is halved on or
+/// traced as anywhere else: the bound is the decision, and there is no third answer.
+fn within_bound(extent: f64, bound: f64) -> bool {
+    compare_exact(
+        extent,
+        bound,
+        "an extent against the bound of a zone, a bound of its model with a margin: the bound is the decision",
+    ) != Ordering::Greater
+}
+
+/// True if the box of a piece of the subdivision, with the diagonal `diagonal`, is below the minimum size `min_size`,
+/// where the subdivision stops halving it: compared exactly. The minimum size bounds the subdivision as the smallest
+/// step bounds a march; a piece at it is halved once more, which finds the same start points and candidates, so the
+/// bound is the decision and there is no third answer.
+fn below_minimum_size(diagonal: f64, min_size: f64) -> bool {
+    compare_exact(
+        diagonal,
+        min_size,
+        "the size of a piece against the bound at which the subdivision stops, a bound of the search",
+    ) == Ordering::Less
+}
+
+/// The sign σ of n_a · n_b for the unit normals `na` and `nb` of both surfaces at a point, by which the normal of b is
+/// turned to rise the same way as that of a ([`Search::second_order`], [`Heights`]). Where they are perpendicular
+/// within the angular resolution, +1: there the surfaces cut across at a right angle, far from any touch, and the
+/// second order matters only against sin θ = 1 (in [`Search::in_touch_zone`], whose zone needs sin² θ ≤ tol · |Q · x|,
+/// there curvatures of 1 / tol, a radius of the tolerance, which no surface of a model has), which either sign
+/// answers alike.
+fn facing_sign(na: Vec3, nb: Vec3) -> f64 {
+    match classify(na.dot(nb), ANGULAR_RESOLUTION) {
+        Comparison::Greater | Comparison::Within => 1.0,
+        Comparison::Less => -1.0,
+    }
+}
 
 /// A parameter line that bounds a piece of the subdivision: on the surface of `side`, along `axis` at the value `at`
 /// of the other parameter.
@@ -280,24 +321,54 @@ impl Strip {
         let half = b.diagonal() / 2.0;
         let (t0, t1) = (self.samples[0].0, self.samples[self.samples.len() - 1].0);
         let (t, distance) = project(&self.curve, b.center(), t0, t1);
-        let margin = |from: f64| is_longer_than(&self.curve, from.min(t), from.max(t), half);
+        let margin = |from: f64| {
+            is_longer_than(
+                &self.curve,
+                smaller_exact(
+                    from,
+                    t,
+                    "the ends of a stretch in either order; a tie is the empty stretch",
+                ),
+                larger_exact(
+                    from,
+                    t,
+                    "the ends of a stretch in either order; a tie is the empty stretch",
+                ),
+                half,
+            )
+        };
         if !margin(t0) || !margin(t1) {
             return false;
         }
         let foot = self.curve.eval(t);
+        // The foot is a measured parameter: within the parameter resolution of a sample it lies at it, and the radii
+        // on both sides of the sample bound it, the smaller of them the strip.
         let radius = self
             .samples
             .windows(2)
-            .filter(|w| w[0].0 <= t && t <= w[1].0)
+            .filter(|w| Range::new(w[0].0, w[1].0).holds(t) == Placement::Within)
             .flat_map(|w| [w[0].1, w[1].1])
             .chain(
                 self.samples
                     .iter()
-                    .filter(|&&(s, _)| self.curve.eval(s).dist(foot) <= half)
+                    .filter(|&&(s, _)| {
+                        compare_exact(
+                            self.curve.eval(s).dist(foot),
+                            half,
+                            "a distance against the reach of the box, which gathers the radii that bound the strip: \
+                             one at it is gathered, which can only narrow the strip",
+                        ) != Ordering::Greater
+                    })
                     .map(|&(_, r)| r),
             )
-            .fold(f64::INFINITY, f64::min);
-        distance + half <= radius
+            .fold(f64::INFINITY, |m, r| {
+                smaller_exact(
+                    m,
+                    r,
+                    "radii of a strip, the smallest of which bounds it; a tie changes nothing",
+                )
+            });
+        within_bound(distance + half, radius)
     }
 }
 
@@ -347,7 +418,7 @@ struct Ball {
 impl Ball {
     /// True if the box lies in the ball.
     fn holds(&self, b: &Box3) -> bool {
-        b.center().dist(self.centre) + b.diagonal() / 2.0 <= self.radius
+        within_bound(b.center().dist(self.centre) + b.diagonal() / 2.0, self.radius)
     }
 }
 
@@ -404,9 +475,9 @@ impl Capsule {
     fn within(&self, x: Vec3, margin: f64) -> bool {
         let d = x - self.centre;
         let t = d.dot(self.along);
-        -self.reach[0] + margin <= t
-            && t <= self.reach[1] - margin
-            && (d - self.along * t).length() + margin <= self.radius
+        within_bound(margin - t, self.reach[0])
+            && within_bound(t + margin, self.reach[1])
+            && within_bound((d - self.along * t).length() + margin, self.radius)
     }
 }
 
@@ -500,7 +571,10 @@ impl ZoneOfTouch {
         let d = x - self.centre;
         let (c, s) = (d.dot(self.axes[0]), d.dot(self.axes[1]));
         let [q11, q12, q22] = self.q;
-        d.length() <= self.reach && (q11 * c * c + 2.0 * q12 * c * s + q22 * s * s).abs() <= 2.0 * self.tol
+        // The distance of the surfaces by their second order, ½ · Q(x, x), against the tolerance: within it the
+        // measurement does not part them, the zone itself.
+        let height = 0.5 * (q11 * c * c + 2.0 * q12 * c * s + q22 * s * s);
+        within_bound(d.length(), self.reach) && classify(height, self.tol) == Comparison::Within
     }
 }
 
@@ -586,7 +660,14 @@ impl CrossingAt {
         best: &mut Option<(f64, Vec<usize>)>,
     ) {
         let Some(&d) = leaving.get(assignment.len()) else {
-            if best.as_ref().is_none_or(|(least, _)| cost < *least) {
+            let least_so_far = best.as_ref().is_none_or(|(least, _)| {
+                compare_exact(
+                    cost,
+                    *least,
+                    "sums of angles of matchings, the least of which is kept; on a tie the first matching stays",
+                ) == Ordering::Less
+            });
+            if least_so_far {
                 *best = Some((cost, assignment.clone()));
             }
             return;
@@ -615,7 +696,7 @@ impl CrossingAt {
             .bounding_box(r.t0, r.t1)
             .corners()
             .iter()
-            .all(|x| x.dist(self.point.position) <= self.radius)
+            .all(|x| within_bound(x.dist(self.point.position), self.radius))
     }
 }
 
@@ -736,9 +817,15 @@ impl<'s> Search<'s> {
     /// was taken for lying on it (`Coincident`), though its zone of touch, 0.03 mm, is that of an isolated point.
     /// Rejected: comparing the zone with the minimum size instead of the region, which a touch of that size passes.
     fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, through: &[Vec3], tol: f64) -> Option<Search<'s>> {
-        assert!(tol > 0.0, "a tolerance is positive, got {tol}");
-        if region.space.diagonal() <= MIN_FEATURE_FACTOR * tol {
-            return None;
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
+        // A measured length: within the tolerance of the minimum size it does not surely reach it, and counts as
+        // below it, the side that does less.
+        match compare_with_tolerance(region.space.diagonal(), MIN_FEATURE_FACTOR * tol, tol) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
         }
         let mut cut = *region;
         let mut limits = [[None; 4]; 2];
@@ -867,7 +954,13 @@ impl<'s> Search<'s> {
                 // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.
                 continue;
             }
-            if !raw.closed && raw.t0 == raw.t1 {
+            if !raw.closed
+                && compare_exact(
+                    raw.t0,
+                    raw.t1,
+                    "the ends of a walk, both the parameter of its seed where the guide takes no step",
+                ) == Ordering::Equal
+            {
                 // The guide takes no step from the seed: it lies at a singular point.
                 candidates.push(Candidate {
                     point: self.critical_near(seed.position),
@@ -915,10 +1008,15 @@ impl<'s> Search<'s> {
             self.a.extents_along(p.a, &directions),
             self.b.extents_along(p.b, &directions),
         );
+        // Parted by more than the tolerance; within it the pieces may meet, and the pair stays.
+        let beyond = |lo: f64, hi: f64| match compare_with_tolerance(lo, hi, self.tol) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
         along_a
             .into_iter()
             .zip(along_b)
-            .any(|((a0, a1), (b0, b1))| a0 > b1 + self.tol || b0 > a1 + self.tol)
+            .any(|((a0, a1), (b0, b1))| beyond(a0, b1) || beyond(b0, a1))
     }
 
     /// The parameter range of the surface of `side`.
@@ -1026,7 +1124,7 @@ impl<'s> Search<'s> {
             if self.parted(&p) {
                 continue;
             }
-            if box_a.diagonal() < min_size && box_b.diagonal() < min_size {
+            if below_minimum_size(box_a.diagonal(), min_size) && below_minimum_size(box_b.diagonal(), min_size) {
                 candidates.extend(self.suspicious(GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
                     uv_a: p.a.center(),
@@ -1037,7 +1135,12 @@ impl<'s> Search<'s> {
             if pairs.len() + 2 > SUBDIVISION_MAX_PAIRS {
                 return Err(IntersectionError::NotConverged(box_a.center()));
             }
-            let (first, second) = if box_a.diagonal() >= box_b.diagonal() {
+            let larger_a = compare_exact(
+                box_a.diagonal(),
+                box_b.diagonal(),
+                "the sizes of the pieces of a pair, the larger of which is halved; on a tie that of a",
+            ) != Ordering::Less;
+            let (first, second) = if larger_a {
                 let (x, y) = halves(self.a, p.a);
                 let bounds = [None, Some((box_b, cone_b))];
                 (Pieces { a: x, bounds, ..p }, Pieces { a: y, bounds, ..p })
@@ -1069,7 +1172,7 @@ impl<'s> Search<'s> {
             .pair
             .critical_point(start, [self.region.uv_a, self.region.uv_b])
             .ok()?;
-        (self.gap(&c) <= self.tol).then(|| Candidate {
+        self.meets(&c).then(|| Candidate {
             point: c,
             ends: Vec::new(),
         })
@@ -1137,14 +1240,25 @@ impl<'s> Search<'s> {
                 let mut i = 0;
                 while i + 1 < samples.len() {
                     let ((s, r), (u, q)) = (samples[i], samples[i + 1]);
-                    let narrower = r.min(q);
-                    if narrower > 0.0 && is_longer_than(&k.curve, s, u, narrower) {
+                    let narrower = smaller_exact(
+                        r,
+                        q,
+                        "radii of a strip at neighbouring samples, the narrower of which spaces them; a tie changes \
+                         nothing",
+                    );
+                    if compare_exact(narrower, 0.0, "a radius, zero exactly where the strip is not verified")
+                        == Ordering::Greater
+                        && is_longer_than(&k.curve, s, u, narrower)
+                    {
                         samples.insert(i + 1, reach((s + u) / 2.0));
                     } else {
                         i += 1;
                     }
                 }
-                samples.iter().any(|&(_, r)| r > 0.0).then(|| Strip {
+                let verified = samples.iter().any(|&(_, r)| {
+                    compare_exact(r, 0.0, "a radius, zero exactly where the strip is not verified") == Ordering::Greater
+                });
+                verified.then(|| Strip {
                     curve: k.curve.clone(),
                     samples,
                 })
@@ -1164,7 +1278,13 @@ impl<'s> Search<'s> {
     fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64) -> f64 {
         let (_, l2) = self.separation(p);
         let w2 = self.reaches(p).1;
-        if l2 == 0.0 || !w2.is_finite() {
+        if compare_exact(
+            l2,
+            0.0,
+            "an eigenvalue, whose zero alone leaves no second order to follow",
+        ) == Ordering::Equal
+            || !w2.is_finite()
+        {
             return 0.0;
         }
         let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 1);
@@ -1181,20 +1301,40 @@ impl<'s> Search<'s> {
             let mut s = w2;
             let side = loop {
                 let uv = p.uv_a + across * (sign * s);
-                if s > limit || !self.region.uv_a.contains(uv) {
+                let beyond_limit = compare_exact(
+                    s,
+                    limit,
+                    "an offset grown by a factor against the limit of the check, a bound of the sampling",
+                ) == Ordering::Greater;
+                if beyond_limit || !self.region.uv_a.contains(uv) {
                     break limit;
                 }
                 let q = self.a.eval(uv.x, uv.y);
                 let distance = surface_distance::project(self.b, q, self.region.uv_b).1;
                 let offset = q.dist(p.position);
                 let model = 0.5 * l2.abs() * offset * offset;
-                if distance * STRIP_MODEL_FACTOR < model || distance > model * STRIP_MODEL_FACTOR {
+                // The factor of the model is its margin: a distance at it follows.
+                let below = compare_exact(
+                    distance * STRIP_MODEL_FACTOR,
+                    model,
+                    "a distance against its model within the factor of the model, a margin: the factor is the decision",
+                ) == Ordering::Less;
+                let above = compare_exact(
+                    distance,
+                    model * STRIP_MODEL_FACTOR,
+                    "a distance against its model within the factor of the model, a margin: the factor is the decision",
+                ) == Ordering::Greater;
+                if below || above {
                     break verified;
                 }
                 verified = offset;
                 s *= MODEL_GROWTH;
             };
-            reach = reach.min(side);
+            reach = smaller_exact(
+                reach,
+                side,
+                "the reaches of both sides, the smaller of which bounds the strip; a tie changes nothing",
+            );
         }
         reach
     }
@@ -1234,12 +1374,14 @@ impl<'s> Search<'s> {
             .enumerate()
             .filter_map(|(i, &p)| {
                 let c = self.critical_near(p);
-                if self.gap(&c) > self.tol {
+                if !self.meets(&c) {
                     return None;
                 }
                 if self.tangent(&c).is_none_or(|t| self.in_touch_zone(&c, t)) {
                     let radius = self.verified_ball(&c, half);
-                    if radius > 0.0 {
+                    if compare_exact(radius, 0.0, "a radius, zero exactly where the ball is not verified")
+                        == Ordering::Greater
+                    {
                         let ball = Ball {
                             centre: c.position,
                             radius,
@@ -1275,7 +1417,12 @@ impl<'s> Search<'s> {
             return 0.0;
         };
         let (l1, _) = self.separation(p);
-        if l1 == 0.0 {
+        if compare_exact(
+            l1,
+            0.0,
+            "an eigenvalue, whose zero alone leaves no second order to follow",
+        ) == Ordering::Equal
+        {
             return 0.0;
         }
         let heights = self.heights(p);
@@ -1288,21 +1435,40 @@ impl<'s> Search<'s> {
         // Per direction the feet of the last circle: the start of the feet on the next one.
         let mut near: Vec<(Vec2, Vec2)> = vec![(p.uv_a, p.uv_b); BALL_DIRECTIONS];
         let mut verified = 0.0;
-        let mut circle = self.reaches(p).1.max(self.zone_radius(p));
+        let mut circle = larger_exact(
+            self.reaches(p).1,
+            self.zone_radius(p),
+            "the radii from which the check starts, the larger of which it needs; a tie changes nothing",
+        );
         loop {
-            let s = circle.min(limit);
+            let s = smaller_exact(
+                circle,
+                limit,
+                "a radius bounded by the limit of the check, a bound of the sampling",
+            );
             for (d, last) in directions.iter().zip(near.iter_mut()) {
                 let Some(g) = self.height_gradient(heights, [e1, e2], p.position + *d * s, last) else {
                     return verified;
                 };
                 let (c, t) = (d.dot(e1) * s, d.dot(e2) * s);
                 let model = Vec2::new(q11 * c + q12 * t, q12 * c + q22 * t);
-                if (g - model).length() > BALL_MODEL_FRACTION * l1.abs() * s {
+                // The fraction of the model is its margin: a deviation at it follows.
+                if compare_exact(
+                    (g - model).length(),
+                    BALL_MODEL_FRACTION * l1.abs() * s,
+                    "a deviation from the model against its fraction, a margin: the fraction is the decision",
+                ) == Ordering::Greater
+                {
                     return verified;
                 }
             }
             verified = s;
-            if s >= limit {
+            if compare_exact(
+                s,
+                limit,
+                "a radius bounded by the limit, which it equals once it reaches it",
+            ) != Ordering::Less
+            {
                 return verified;
             }
             circle *= MODEL_GROWTH;
@@ -1312,11 +1478,7 @@ impl<'s> Search<'s> {
     /// The heights of both surfaces over the tangent plane of a at `p`, see [`Heights`].
     fn heights(&self, p: &GuidePoint) -> Heights {
         let normal = self.a.normal(p.uv_a.x, p.uv_a.y);
-        let sign = if normal.dot(self.b.normal(p.uv_b.x, p.uv_b.y)) >= 0.0 {
-            1.0
-        } else {
-            -1.0
-        };
+        let sign = facing_sign(normal, self.b.normal(p.uv_b.x, p.uv_b.y));
         Heights { normal, sign }
     }
 
@@ -1332,9 +1494,13 @@ impl<'s> Search<'s> {
             return None;
         };
         // The gradient of the height over the plane of a surface with the normal n at its foot.
+        // Within the angular resolution of the plane the normal has no slope over it, as beyond the right angle.
         let slope = |n: Vec3| -> Option<Vec2> {
             let up = n.dot(heights.normal);
-            (up > 0.0).then(|| Vec2::new(-n.dot(axes[0]) / up, -n.dot(axes[1]) / up))
+            match classify(up, ANGULAR_RESOLUTION) {
+                Comparison::Greater => Some(Vec2::new(-n.dot(axes[0]) / up, -n.dot(axes[1]) / up)),
+                Comparison::Less | Comparison::Within => None,
+            }
         };
         let ga = slope(self.a.normal(uv_a.x, uv_a.y))?;
         let gb = slope(self.b.normal(uv_b.x, uv_b.y) * heights.sign)?;
@@ -1671,6 +1837,13 @@ impl<'s> Search<'s> {
     /// The distance of the points of both surfaces at the parameters of `p`.
     fn gap(&self, p: &GuidePoint) -> f64 {
         self.a.eval(p.uv_a.x, p.uv_a.y).dist(self.b.eval(p.uv_b.x, p.uv_b.y))
+    }
+
+    /// True if the surfaces meet at the parameters of `p`: their points there lie within the tolerance of each other
+    /// ([`Search::gap`], [`classify`] is `Within`; a distance is not negative). The one place of this rule for a
+    /// candidate, a singular point and the end of a branch.
+    fn meets(&self, p: &GuidePoint) -> bool {
+        classify(self.gap(p), self.tol) == Comparison::Within
     }
 
     /// The critical point of the distance near the last node of a branch, or that node if Newton does not find it.
@@ -2792,7 +2965,7 @@ impl<'s> Search<'s> {
             da.fundamental_forms()?,
             db.fundamental_forms()?,
         );
-        let sigma = if na.dot(nb) >= 0.0 { 1.0 } else { -1.0 };
+        let sigma = facing_sign(na, nb);
         let e1 = na.any_perpendicular();
         let e2 = na.cross(e1);
         let q = |x: Vec3, y: Vec3| {
