@@ -31,12 +31,16 @@
 //! halving it by the squared length |A + σ · C|² with |A|² and A · C: it needs only the coefficients of the normal,
 //! which the pieces have anyway, and is as conservative.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::Cache;
-use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, bernstein_product, binomial};
+use pm_numerics::{
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, bernstein_product, binomial,
+    compare_exact, compare_parameters, larger_exact, same_parameter, smaller_exact,
+};
 
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
@@ -514,7 +518,18 @@ impl NurbsSurface {
             Kind::Transition(e) => {
                 let x = axis.end(e);
                 let y = x + e.sign() * axis.ell(e);
-                (x.min(y), x.max(y))
+                (
+                    smaller_exact(
+                        x,
+                        y,
+                        "ends of a transition in either order, ordered; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        x,
+                        y,
+                        "ends of a transition in either order, ordered; a tie changes nothing",
+                    ),
+                )
             }
             _ => piece.part(),
         };
@@ -556,7 +571,18 @@ impl NurbsSurface {
             Kind::Transition(e) => {
                 let x = axis.end(e);
                 let y = x + e.sign() * axis.ell(e);
-                (x.min(y), x.max(y))
+                (
+                    smaller_exact(
+                        x,
+                        y,
+                        "ends of a transition in either order, ordered; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        x,
+                        y,
+                        "ends of a transition in either order, ordered; a tie changes nothing",
+                    ),
+                )
             }
             _ => piece.part(),
         };
@@ -607,11 +633,16 @@ impl NurbsSurface {
         let (ulo, uhi) = self.u_knots.range();
         let (vlo, vhi) = self.v_knots.range();
         let r = patch.region;
+        // A patch touches a pole where its side is the end of the knots, taken from it: the factor of the pole is
+        // divided out only where it vanishes there.
+        let at = |side: f64, end: f64| {
+            compare_exact(side, end, "a side of a patch cut at the end of the knots is that end") == Ordering::Equal
+        };
         [
-            self.poles[0] && r.min.x == ulo,
-            self.poles[1] && r.max.x == uhi,
-            self.poles[2] && r.min.y == vlo,
-            self.poles[3] && r.max.y == vhi,
+            self.poles[0] && at(r.min.x, ulo),
+            self.poles[1] && at(r.max.x, uhi),
+            self.poles[2] && at(r.min.y, vlo),
+            self.poles[3] && at(r.max.y, vhi),
         ]
     }
 
@@ -634,7 +665,13 @@ impl NurbsSurface {
     /// π/2, or its four quarters are regular, down to [`REGULARITY_MAX_DEPTH`].
     fn prove_regular(&self, patch: &Patch, depth: usize) -> Result<(), NurbsError> {
         let normals = self.normals(patch);
-        let present = normals.coefficients().all(|c| c.dot(c) > 0.0);
+        let present = normals.coefficients().all(|c| {
+            compare_exact(
+                c.dot(c),
+                0.0,
+                "a squared length as computed: only a coefficient of length 0 is missing",
+            ) == Ordering::Greater
+        });
         if present && !normals.cone().is_all() {
             return Ok(());
         }
@@ -715,8 +752,16 @@ impl NurbsSurface {
             let m = self.normal(mu, mv);
             let transition = Piece {
                 kind: Kind::Transition(end),
-                lo: e.min(e + sigma * l),
-                hi: e.max(e + sigma * l),
+                lo: smaller_exact(
+                    e,
+                    e + sigma * l,
+                    "ends of a transition in either order, ordered; a tie changes nothing",
+                ),
+                hi: larger_exact(
+                    e,
+                    e + sigma * l,
+                    "ends of a transition in either order, ordered; a tie changes nothing",
+                ),
                 turn: 0.0,
                 shift: 0.0,
             };
@@ -739,7 +784,11 @@ impl NurbsSurface {
             };
             if bounded {
                 if let Some(s) = self.unproven(&patch, m, &start) {
-                    length = length.min(s);
+                    length = smaller_exact(
+                        length,
+                        s,
+                        "reaches of one side, the shortest of which bounds it; a tie changes nothing",
+                    );
                     continue;
                 }
             } else if !self.linear_positive(&patch, m, 1 - across, piece) {
@@ -748,8 +797,16 @@ impl NurbsSurface {
             // The ray, over one unit of s after the transition: linear in s.
             let ray = Piece {
                 kind: Kind::Ray(end),
-                lo: (e + sigma * l).min(e + sigma * (l + 1.0)),
-                hi: (e + sigma * l).max(e + sigma * (l + 1.0)),
+                lo: smaller_exact(
+                    e + sigma * l,
+                    e + sigma * (l + 1.0),
+                    "ends of a ray in either order, ordered; a tie changes nothing",
+                ),
+                hi: larger_exact(
+                    e + sigma * l,
+                    e + sigma * (l + 1.0),
+                    "ends of a ray in either order, ordered; a tie changes nothing",
+                ),
                 turn: 0.0,
                 shift: 0.0,
             };
@@ -760,15 +817,41 @@ impl NurbsSurface {
             }
             let normals = self.normals(&patch);
             let (base, slope) = linear_parts(&normals, across, end);
-            let positive = base.iter().all(|&b| b.dot(m) > 0.0);
+            let positive = base.iter().all(|&b| proves_positive(b.dot(m)));
             if !positive {
-                length = length.min(l);
+                length = smaller_exact(
+                    length,
+                    l,
+                    "reaches of one side, the shortest of which bounds it; a tie changes nothing",
+                );
                 continue;
             }
-            let lowest = base.iter().map(|&b| b.dot(m)).fold(f64::INFINITY, f64::min);
-            let steepest = slope.iter().map(|&c| -c.dot(m)).fold(0.0, f64::max);
-            if steepest > 0.0 {
-                length = length.min(l + lowest / steepest);
+            let lowest = base.iter().map(|&b| b.dot(m)).fold(f64::INFINITY, |a, x| {
+                smaller_exact(
+                    a,
+                    x,
+                    "coefficients of one ray, the lowest of which bounds it; a tie changes nothing",
+                )
+            });
+            let steepest = slope.iter().map(|&c| -c.dot(m)).fold(0.0, |a, x| {
+                larger_exact(
+                    a,
+                    x,
+                    "slopes of one ray, the steepest of which bounds it; a tie changes nothing",
+                )
+            });
+            // Only a falling ray folds, at a reach continuous in its slope: a slope near 0 folds far away.
+            if compare_exact(
+                steepest,
+                0.0,
+                "a slope as computed: only a falling one folds, and it divides",
+            ) == Ordering::Greater
+            {
+                length = smaller_exact(
+                    length,
+                    l + lowest / steepest,
+                    "reaches of one side, the shortest of which bounds it; a tie changes nothing",
+                );
             }
         }
         length
@@ -792,11 +875,16 @@ impl NurbsSurface {
         start: &impl Fn(&Patch) -> f64,
         earliest: &mut f64,
     ) {
-        if start(patch) >= *earliest {
+        if compare_exact(
+            start(patch),
+            *earliest,
+            "starts in s of pieces of one side: one no earlier than the earliest unproven adds nothing",
+        ) != Ordering::Less
+        {
             return;
         }
         let normals = self.normals(patch);
-        if normals.coefficients().all(|c| c.dot(m) > 0.0) {
+        if normals.coefficients().all(|c| proves_positive(c.dot(m))) {
             return;
         }
         if depth == REGULARITY_MAX_DEPTH {
@@ -804,7 +892,13 @@ impl NurbsSurface {
             return;
         }
         let mut children = quarters(patch.region).map(|q| patch.subdivided(q));
-        children.sort_by(|a, b| start(a).total_cmp(&start(b)));
+        children.sort_by(|a, b| {
+            compare_exact(
+                start(a),
+                start(b),
+                "starts in s of the quarters of one patch sorted exactly; a tie keeps the order of the quarters",
+            )
+        });
         for child in &children {
             self.search_unproven(child, m, depth + 1, start, earliest);
         }
@@ -817,8 +911,28 @@ impl NurbsSurface {
         let end = if piece.lo.is_finite() { End::Max } else { End::Min };
         let normals = self.normals(patch);
         let (base, slope) = linear_parts(&normals, along, end);
-        base.iter().all(|&b| b.dot(m) > 0.0) && slope.iter().all(|&c| c.dot(m) >= 0.0)
+        base.iter().all(|&b| proves_positive(b.dot(m)))
+            && slope.iter().all(|&c| {
+                compare_exact(
+                    c.dot(m),
+                    0.0,
+                    "the sign of a slope against the normal as computed, a sufficient condition: one not negative \
+                     proves, a negative one leaves the ray unproven",
+                ) != Ordering::Less
+            })
     }
+}
+
+/// True if the value `dot` of a coefficient of the numerator of a normal against a direction proves the normal positive
+/// there: the hull of the Bernstein coefficients is a sufficient condition, and its sign is taken as computed. A
+/// coefficient at 0 proves nothing and leaves the piece unproven, to be halved, which is the answer of the proof where
+/// it cannot decide; a tolerance would only move where it flips.
+fn proves_positive(dot: f64) -> bool {
+    compare_exact(
+        dot,
+        0.0,
+        "a coefficient in a sufficient condition as computed: positive proves, any other leaves the piece unproven",
+    ) == Ordering::Greater
 }
 
 /// The lengths of the transitions at both ends of the direction with `knots` (see [`NurbsSurface`]): continued at an
@@ -898,11 +1012,20 @@ impl SurfaceEval for NurbsSurface {
         let (ulo, uhi) = self.u_knots.range();
         let (vlo, vhi) = self.v_knots.range();
         let pole = |side: SurfaceSide, at: bool| self.poles[side.index()] && at;
+        // A parameter within the parameter resolution of the side of a pole lies on the pole.
+        let at_start = |t: f64, lo: f64| match compare_parameters(t, lo) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        let at_end = |t: f64, hi: f64| match compare_parameters(t, hi) {
+            Comparison::Within | Comparison::Greater => true,
+            Comparison::Less => false,
+        };
         let on_pole = [
-            pole(SurfaceSide::UMin, u <= ulo),
-            pole(SurfaceSide::UMax, u >= uhi),
-            pole(SurfaceSide::VMin, v <= vlo),
-            pole(SurfaceSide::VMax, v >= vhi),
+            pole(SurfaceSide::UMin, at_start(u, ulo)),
+            pole(SurfaceSide::UMax, at_end(u, uhi)),
+            pole(SurfaceSide::VMin, at_start(v, vlo)),
+            pole(SurfaceSide::VMax, at_end(v, vhi)),
         ];
         if !on_pole.contains(&true) {
             return self
@@ -949,16 +1072,35 @@ impl SurfaceEval for NurbsSurface {
                     DomainLimit::Folds
                 }
             };
-            if within.min.component(axis) < from {
+            // A side of the request within the parameter resolution of the end of the domain reaches it, and the end
+            // of the domain is the end; an extension regular for every s ends nowhere.
+            let reaches_from = from.is_finite()
+                && match compare_parameters(within.min.component(axis), from) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+            let reaches_to = to.is_finite()
+                && match compare_parameters(within.max.component(axis), to) {
+                    Comparison::Within | Comparison::Greater => true,
+                    Comparison::Less => false,
+                };
+            if reaches_from {
                 range.min = range.min.with_component(axis, from);
                 limits[min_side] = Some(reason(min_side));
             }
-            if within.max.component(axis) > to {
+            if reaches_to {
                 range.max = range.max.with_component(axis, to);
                 limits[max_side] = Some(reason(max_side));
             }
         }
-        if range.min.x > range.max.x || range.min.y > range.max.y {
+        let past = |lo: f64, hi: f64| {
+            compare_exact(
+                lo,
+                hi,
+                "the ends of a range as cut: past each other it is empty, at a tie a line",
+            ) == Ordering::Greater
+        };
+        if past(range.min.x, range.max.x) || past(range.min.y, range.max.y) {
             range = Box2::empty();
         }
         Domain { range, limits }
@@ -1005,8 +1147,16 @@ impl SurfaceEval for NurbsSurface {
                 }
                 for q in self.patch(&pu, &pv).hull() {
                     for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
-                        *lo = lo.min(q.dot(d));
-                        *hi = hi.max(q.dot(d));
+                        *lo = smaller_exact(
+                            *lo,
+                            q.dot(d),
+                            "extents of one hull, the outermost of which bound it; a tie changes nothing",
+                        );
+                        *hi = larger_exact(
+                            *hi,
+                            q.dot(d),
+                            "extents of one hull, the outermost of which bound it; a tie changes nothing",
+                        );
                     }
                 }
             });
@@ -1071,7 +1221,18 @@ impl SurfaceEval for NurbsSurface {
                     .derivative_bounds();
                 let along_u = if pv.is_bounded() { piece.x } else { f64::INFINITY };
                 let along_v = if pu.is_bounded() { piece.y } else { f64::INFINITY };
-                bound = Vec2::new(bound.x.max(along_u), bound.y.max(along_v));
+                bound = Vec2::new(
+                    larger_exact(
+                        bound.x,
+                        along_u,
+                        "bounds of the patches of one surface, the largest of which bounds all; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        bound.y,
+                        along_v,
+                        "bounds of the patches of one surface, the largest of which bounds all; a tie changes nothing",
+                    ),
+                );
             });
         });
         Some(bound)
@@ -1102,7 +1263,10 @@ impl SurfaceEval for NurbsSurface {
             ParameterAxis::V => (&self.v_knots, &self.u_knots, (SurfaceSide::UMin, SurfaceSide::UMax)),
         };
         let (lo, hi) = across.range();
-        if (self.poles[sides.0.index()] && at == lo) || (self.poles[sides.1.index()] && at == hi) {
+        // A line within the parameter resolution of a pole is the pole.
+        if (self.poles[sides.0.index()] && same_parameter(at, lo))
+            || (self.poles[sides.1.index()] && same_parameter(at, hi))
+        {
             return None;
         }
         let surface_line = || {
@@ -1114,7 +1278,18 @@ impl SurfaceEval for NurbsSurface {
                 line,
             )))
         };
-        let inside = across.is_periodic() || (at >= lo && at <= hi);
+        // In the range the line is a NURBS curve, beyond it a curve on the surface; at an end both are the same line.
+        let inside = across.is_periodic()
+            || (compare_exact(
+                at,
+                lo,
+                "a parameter against an end of the range, where both lines are one",
+            ) != Ordering::Less
+                && compare_exact(
+                    at,
+                    hi,
+                    "a parameter against an end of the range, where both lines are one",
+                ) != Ordering::Greater);
         if !inside {
             return Some(surface_line());
         }
