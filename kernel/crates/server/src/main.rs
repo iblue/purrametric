@@ -4,6 +4,8 @@
 //! handles one request at a time, as the UI sends them. Every request is logged to standard error with its session,
 //! its size, the size of the reply and the time it took.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;

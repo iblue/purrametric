@@ -3,6 +3,8 @@
 //!
 //! The crate has no code of its own, only the test, so that `cargo test --workspace` runs it with every other test.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};

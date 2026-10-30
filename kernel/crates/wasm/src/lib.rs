@@ -24,6 +24,8 @@
 //! [`Kernel`] is the target independent part (the buffers and the session) and is tested natively; only the exports
 //! and the import live in [`exports`], compiled for `wasm32`.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 use std::sync::Arc;
 
 use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig};

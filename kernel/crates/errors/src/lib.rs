@@ -18,6 +18,8 @@
 //! The reproduction file and its sink, and the report that goes to the application, contain types of the feature
 //! layer (the state, the features, the kind of operation) and therefore live there, not here.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 use std::any::Any;
 use std::backtrace::Backtrace;
 use std::panic::{self, AssertUnwindSafe, Location};

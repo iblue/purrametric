@@ -9,6 +9,7 @@
 //! The crate embeds gdb's pretty printers of the kernel's common types (`gdb/printers.py`) into every program built
 //! with it, so that gdb loads them with the program, once the program's directory is a safe path of gdb's auto-load.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 #![debugger_visualizer(gdb_script_file = "../gdb/printers.py")]
 
 pub mod debug;

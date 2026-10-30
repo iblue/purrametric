@@ -12,6 +12,8 @@
 //! The crate is a module of its own below numerics: geometry needs caches, so they must lie in numerics or below, but
 //! they have nothing to do with numerics.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{OnceLock, PoisonError, RwLock};

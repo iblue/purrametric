@@ -20,6 +20,8 @@
 //! without locks, and a bug could not be reproduced on an unchanged input); a counter per version (two versions of the
 //! same base would assign the same ID); `u64` IDs against exhaustion (11 % more memory of the topology, for good).
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod arena;
 mod cow;
 mod id;
