@@ -2249,7 +2249,12 @@ impl GuideSpline {
     /// At least two nodes, t ascending strictly.
     fn new(nodes: &[GuideNode]) -> GuideSpline {
         assert!(
-            nodes.len() >= 2 && nodes.windows(2).all(|w| w[0].t < w[1].t),
+            nodes.len() >= 2
+                && nodes.windows(2).all(|w| compare_exact(
+                    w[0].t,
+                    w[1].t,
+                    "t of the nodes as given, whose strict order is the precondition, checked as given"
+                ) == Ordering::Less),
             "the pieces of a curve run between at least two nodes of ascending t"
         );
         let points: Vec<Coefficients> = nodes.windows(2).map(|w| piece_points(&w[0], &w[1])).collect();
@@ -2273,7 +2278,13 @@ impl GuideSpline {
     /// The piece that holds t: on a node the one before it, beyond the range the first or the last.
     fn piece(&self, t: f64) -> usize {
         self.breaks
-            .partition_point(|&b| b < t)
+            .partition_point(|&b| {
+                compare_exact(
+                    b,
+                    t,
+                    "t against the breaks, the knots of the spline: on a node the piece before it, as documented",
+                ) == Ordering::Less
+            })
             .saturating_sub(1)
             .min(self.pieces.len() - 1)
     }
@@ -2306,7 +2317,17 @@ impl GuideSpline {
     /// Two binary searches in the nodes.
     fn pieces_over(&self, lo: f64, hi: f64) -> RangeInclusive<usize> {
         let last = self.piece(hi);
-        let first = self.breaks.partition_point(|&b| b <= lo).saturating_sub(1).min(last);
+        let first = self
+            .breaks
+            .partition_point(|&b| {
+                compare_exact(
+                    b,
+                    lo,
+                    "the start of a range against the breaks, the knots of the spline: on a node the piece after it",
+                ) != Ordering::Greater
+            })
+            .saturating_sub(1)
+            .min(last);
         first..=last
     }
 
@@ -2327,7 +2348,11 @@ impl GuideSpline {
         self.pieces_over(lo, hi).fold(0.0, |bound: f64, i| {
             let points = bezier_form(&self.pieces[i]);
             let piece = Segment::polynomial(self.breaks[i], self.breaks[i + 1], &points);
-            bound.max(piece.derivative_bound(norm))
+            larger_exact(
+                bound,
+                piece.derivative_bound(norm),
+                "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
+            )
         })
     }
 
@@ -2354,12 +2379,39 @@ impl GuideSpline {
     fn space_boxes(&self, lo: f64, hi: f64) -> impl Iterator<Item = Box3> + '_ {
         self.pieces_over(lo, hi).map(move |i| {
             let (b0, b1) = (self.breaks[i], self.breaks[i + 1]);
-            if lo <= b0 && b1 <= hi {
+            // A range that holds the whole piece keeps its box; on a tie the cut would be the whole piece.
+            if compare_exact(
+                lo,
+                b0,
+                "the ends of a range against the breaks of the spline, of the same parameter",
+            ) != Ordering::Greater
+                && compare_exact(
+                    b1,
+                    hi,
+                    "the ends of a range against the breaks of the spline, of the same parameter",
+                ) != Ordering::Greater
+            {
                 return self.boxes[i].xyz;
             }
             let l = b1 - b0;
-            let (a, b) = (((lo - b0) / l).clamp(0.0, 1.0), ((hi - b0) / l).clamp(0.0, 1.0));
-            let cut = Segment::polynomial(0.0, 1.0, &bezier_form(&self.pieces[i])).subdivided(a, b.max(a));
+            let (a, b) = (
+                clamp_exact(
+                    (lo - b0) / l,
+                    0.0,
+                    1.0,
+                    "a fraction of a piece clamped to it, whose ends are its ends",
+                ),
+                clamp_exact(
+                    (hi - b0) / l,
+                    0.0,
+                    1.0,
+                    "a fraction of a piece clamped to it, whose ends are its ends",
+                ),
+            );
+            let cut = Segment::polynomial(0.0, 1.0, &bezier_form(&self.pieces[i])).subdivided(
+                a,
+                larger_exact(b, a, "a fraction of a piece clamped to it, whose ends are its ends"),
+            );
             Box3::from_points(cut.hull().map(|j| j.xyz)).expanded(CUT_ROUNDING)
         })
     }
@@ -2395,10 +2447,11 @@ impl IntersectionCurve {
     pub fn new(pair: SurfacePair, seed: GuidePoint, closed: bool) -> IntersectionCurve {
         for side in [Side::A, Side::B] {
             let uv = seed.uv(side);
-            let gap = pair.surface(side).eval(uv.x, uv.y).dist(seed.position);
+            let on = pair.surface(side).eval(uv.x, uv.y);
             assert!(
-                gap <= LINEAR_RESOLUTION,
-                "the seed of an intersection curve lies on both surfaces, {gap} off on {side:?}"
+                on.coincides(seed.position, LINEAR_RESOLUTION),
+                "the seed of an intersection curve lies on both surfaces, {} off on {side:?}",
+                on.dist(seed.position)
             );
         }
         let seed = pair
@@ -2511,13 +2564,12 @@ impl IntersectionCurve {
         } else {
             (branch.direction_of(t), t, 0.0)
         };
-        let sign = direction.sign();
         for k in 0.. {
             let chunk = branch
                 .chunk(direction, k)
                 .unwrap_or_else(|| panic!("t = {t} lies beyond the reach of the intersection curve"));
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
-            if sign * (end - local) >= 0.0 {
+            if direction.reaches(end, local) {
                 let point = branch.exact_on(&chunk.nodes, local)?;
                 return Ok(self.winded(point, turns).placed(&self.placement, self.swapped));
             }
@@ -2527,7 +2579,7 @@ impl IntersectionCurve {
 
     /// A point of the branch moved by the winding of `turns` periods on a closed branch.
     fn winded(&self, point: GuidePoint, turns: f64) -> GuidePoint {
-        if turns == 0.0 {
+        if compare_exact(turns, 0.0, "a whole number of periods") == Ordering::Equal {
             return point;
         }
         let c = self.branch.closure();
@@ -2577,7 +2629,13 @@ impl IntersectionCurve {
     /// # Preconditions
     /// [t0, t1] lies in the domain of the curve and is finite.
     pub fn deviation(&self, t0: f64, t1: f64) -> f64 {
-        self.branch.pieces(t0, t1).iter().fold(0.0, |m: f64, p| m.max(p.error))
+        self.branch.pieces(t0, t1).iter().fold(0.0, |m: f64, p| {
+            larger_exact(
+                m,
+                p.error,
+                "stored deviations, the largest of which bounds all; a tie changes nothing",
+            )
+        })
     }
 
     /// The curve of `side` in its parameter plane, shared with this curve.
@@ -2660,7 +2718,13 @@ impl CurveEval for IntersectionCurve {
     /// (see the module), so the bound is proven, not sampled. The placement is a rigid motion and keeps lengths.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         let speed = |piece: &Piece<'_>| piece.spline.speed_bound(piece.lo, piece.hi, |j| j.xyz.length());
-        Some(self.branch.pieces(t0, t1).iter().map(speed).fold(0.0, f64::max))
+        Some(self.branch.pieces(t0, t1).iter().map(speed).fold(0.0, |a, b| {
+            larger_exact(
+                a,
+                b,
+                "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
+            )
+        }))
     }
 
     /// The reach of the branch, see [`IntersectionCurve`]; a closed branch everywhere.
@@ -2668,19 +2732,35 @@ impl CurveEval for IntersectionCurve {
         if self.branch.closed {
             return CurveDomain::unlimited(t0, t1);
         }
-        let (hi, end) = if t1 > 0.0 {
-            self.branch.reach(Direction::Ahead, t1)
-        } else {
-            (t1, None)
+        // The seed lies at exactly 0, where both directions meet; the reach of a direction lies on the side of its
+        // end, so the domain is the range cut to it, a tie changing nothing.
+        let (hi, end) = match compare_exact(
+            t1,
+            0.0,
+            "a parameter against the seed, which lies at exactly 0, where both directions meet",
+        ) {
+            Ordering::Greater => self.branch.reach(Direction::Ahead, t1),
+            Ordering::Equal | Ordering::Less => (t1, None),
         };
-        let (lo, start) = if t0 < 0.0 {
-            self.branch.reach(Direction::Behind, t0)
-        } else {
-            (t0, None)
+        let (lo, start) = match compare_exact(
+            t0,
+            0.0,
+            "a parameter against the seed, which lies at exactly 0, where both directions meet",
+        ) {
+            Ordering::Less => self.branch.reach(Direction::Behind, t0),
+            Ordering::Equal | Ordering::Greater => (t0, None),
         };
         CurveDomain {
-            t0: t0.max(lo),
-            t1: t1.min(hi),
+            t0: larger_exact(
+                t0,
+                lo,
+                "an end of a range and the reach of the branch towards it, the nearer of which bounds the domain",
+            ),
+            t1: smaller_exact(
+                t1,
+                hi,
+                "an end of a range and the reach of the branch towards it, the nearer of which bounds the domain",
+            ),
             start,
             end,
         }
@@ -2717,14 +2797,27 @@ impl CurveEval for IntersectionCurve {
         for piece in self.branch.pieces(t0, t1) {
             for &k in piece.spline.breaks() {
                 let t = k + piece.offset;
-                if t > t0 && t < t1 {
+                // A node within the parameter resolution of an end of the range leaves a sliver to it and is no
+                // boundary: the end is the end.
+                let inside = match (compare_parameters(t, t0), compare_parameters(t, t1)) {
+                    (Comparison::Greater, Comparison::Less) => true,
+                    (Comparison::Less | Comparison::Within, _) | (_, Comparison::Within | Comparison::Greater) => false,
+                };
+                if inside {
                     spans.push(t);
                 }
             }
         }
-        spans.sort_by(f64::total_cmp);
+        spans.sort_by(|a, b| {
+            compare_exact(
+                *a,
+                *b,
+                "nodes of the curve, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         spans.dedup();
-        if t1 > t0 {
+        // A range shorter than the parameter resolution keeps its one span; only a range of one point has none.
+        if compare_exact(t1, t0, "the ends of the range as given") == Ordering::Greater {
             spans.push(t1);
         }
         spans
@@ -2879,8 +2972,16 @@ impl PCurveEval for IntersectionPCurve {
         for piece in curve.branch.pieces(t0, t1) {
             let (lo, hi) = (piece.lo, piece.hi);
             bound = Vec2::new(
-                bound.x.max(piece.spline.speed_bound(lo, hi, |j| pick(j).x.abs())),
-                bound.y.max(piece.spline.speed_bound(lo, hi, |j| pick(j).y.abs())),
+                larger_exact(
+                    bound.x,
+                    piece.spline.speed_bound(lo, hi, |j| pick(j).x.abs()),
+                    "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
+                ),
+                larger_exact(
+                    bound.y,
+                    piece.spline.speed_bound(lo, hi, |j| pick(j).y.abs()),
+                    "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
+                ),
             );
         }
         Some(bound)
