@@ -34,6 +34,7 @@
 //! The solver is deterministic: the same input (including the start values) and the same version give bit-identical
 //! results on every platform. Unknowns, equations and every list are in the order of the IDs, which is the order in
 //! which the objects were created; nothing iterates a hash map and nothing runs in threads.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod analysis;
 mod constraint;

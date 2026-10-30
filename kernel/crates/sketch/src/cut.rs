@@ -30,7 +30,9 @@ use std::f64::consts::TAU;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, representative_from};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MODEL_EXTENT, Vec3};
+use std::cmp::Ordering;
+
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_exact, compare_with_tolerance};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::EntityCurve;
@@ -82,15 +84,16 @@ impl Sketch {
         let curve = self.curve_of(entity)?;
         let p = self.point(at).position;
         let (t, distance) = curve.curve.project(p, curve.t0, curve.t1);
-        if distance > LINEAR_RESOLUTION {
+        // A distance is never less than 0; within the linear resolution the point lies on the entity.
+        if classify(distance, LINEAR_RESOLUTION) == Comparison::Greater {
             return Err(SketchError::NotOnEntity {
                 point: self.point(at).name.clone(),
                 entity: e.name,
             });
         }
         let q = curve.curve.eval(t);
-        if q.dist(self.point(start).position) <= LINEAR_RESOLUTION
-            || q.dist(self.point(end).position) <= LINEAR_RESOLUTION
+        if q.coincides(self.point(start).position, LINEAR_RESOLUTION)
+            || q.coincides(self.point(end).position, LINEAR_RESOLUTION)
         {
             return Err(SketchError::Degenerate(e.name));
         }
@@ -154,7 +157,13 @@ impl Sketch {
         let mut nearest = f64::INFINITY;
         for (i, &(a, b)) in ranges.iter().enumerate() {
             let (_, d) = curve.curve.project(pick, a, b);
-            if d < nearest {
+            if compare_exact(
+                d,
+                nearest,
+                "distances of a pick, made in pixels far above any rounding: of pieces as near (a pick at a cut) the \
+                 first is deleted",
+            ) == Ordering::Less
+            {
                 (picked, nearest) = (i, d);
             }
         }
@@ -191,7 +200,14 @@ impl Sketch {
             EntityGeometry::Circle(c) => {
                 let (before, after) = (&cuts[picked], &cuts[(picked + 1) % cuts.len()]);
                 let (from, mut to) = (after.t, before.t);
-                if to <= from {
+                // The parameters of the cuts are sorted exactly and lie apart: the arc from the cut after the deleted
+                // piece to the one before it wraps past t0 unless the deleted piece is the last one.
+                if compare_exact(
+                    to,
+                    from,
+                    "parameters of the cuts of one curve, sorted exactly and apart",
+                ) != Ordering::Greater
+                {
                     to += period;
                 }
                 let start = self.cut_point(after, &mut created);
@@ -277,16 +293,23 @@ impl Sketch {
             candidates.push(o.t0);
             candidates.push(o.t1);
         }
+        // A candidate within the margin of an end of the range would put the new end on the old one (or an arc on
+        // its other end): it lies beyond the margin from both, or does not count.
+        let inside = |t: f64| {
+            compare_with_tolerance(t, lo, margin) == Comparison::Greater
+                && compare_with_tolerance(t, hi, margin) == Comparison::Less
+        };
+        let order = |a: &f64, b: &f64| {
+            compare_exact(
+                *a,
+                *b,
+                "parameters on one curve from one intersection: the nearest beyond the end, a tie is one point",
+            )
+        };
         let reach = if at_end {
-            candidates
-                .into_iter()
-                .filter(|&t| t >= lo + margin && t <= hi - margin)
-                .min_by(f64::total_cmp)
+            candidates.into_iter().filter(|&t| inside(t)).min_by(order)
         } else {
-            candidates
-                .into_iter()
-                .filter(|&t| t <= hi - margin && t >= lo + margin)
-                .max_by(f64::total_cmp)
+            candidates.into_iter().filter(|&t| inside(t)).max_by(order)
         };
         let Some(t) = reach else {
             return Err(SketchError::NoIntersection(e.name));
@@ -345,13 +368,20 @@ impl Sketch {
             }
         } else {
             let (s, e) = (curve.curve.eval(curve.t0), curve.curve.eval(curve.t1));
-            cuts.retain(|c| c.position.dist(s) > LINEAR_RESOLUTION && c.position.dist(e) > LINEAR_RESOLUTION);
+            cuts.retain(|c| !c.position.coincides(s, LINEAR_RESOLUTION) && !c.position.coincides(e, LINEAR_RESOLUTION));
         }
-        cuts.sort_by(|a, b| a.t.total_cmp(&b.t).then(a.other.cmp(&b.other)));
+        cuts.sort_by(|a, b| {
+            compare_exact(
+                a.t,
+                b.t,
+                "parameters on one curve sorted exactly, an order with a tolerance would not be transitive",
+            )
+            .then(a.other.cmp(&b.other))
+        });
         let mut unique: Vec<Cut> = Vec::with_capacity(cuts.len());
         for c in cuts {
             match unique.last_mut() {
-                Some(last) if last.position.dist(c.position) <= LINEAR_RESOLUTION => {
+                Some(last) if last.position.coincides(c.position, LINEAR_RESOLUTION) => {
                     if c.other < last.other {
                         last.other = c.other;
                     }
@@ -361,7 +391,9 @@ impl Sketch {
         }
         if curve.closed
             && unique.len() > 1
-            && unique[0].position.dist(unique[unique.len() - 1].position) <= LINEAR_RESOLUTION
+            && unique[0]
+                .position
+                .coincides(unique[unique.len() - 1].position, LINEAR_RESOLUTION)
         {
             unique.pop();
         }
@@ -377,7 +409,7 @@ impl Sketch {
             .ends()
             .into_iter()
             .flat_map(|(a, b)| [a, b])
-            .find(|&p| self.point(p).position.dist(cut.position) <= LINEAR_RESOLUTION);
+            .find(|&p| self.point(p).position.coincides(cut.position, LINEAR_RESOLUTION));
         if let Some(p) = existing {
             return p;
         }

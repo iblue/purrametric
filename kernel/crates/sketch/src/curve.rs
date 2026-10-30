@@ -211,11 +211,14 @@ pub(crate) fn beyond_resolution(length: f64) -> bool {
 /// # Cost
 /// O(1), three square roots.
 pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
-    let reason = "the longest side of a triangle as the lever of its smallest height: at a tie either is as long";
     let longest = larger_exact(
-        larger_exact((mid - start).length(), (end - mid).length(), reason),
+        larger_exact(
+            (mid - start).length(),
+            (end - mid).length(),
+            "the longer of two sides of a triangle: at a tie either is as long",
+        ),
         (end - start).length(),
-        reason,
+        "the longest side of a triangle as the lever of its smallest height: at a tie either is as long",
     );
     area_sense(arc_turn(start, mid, end), longest)
 }
