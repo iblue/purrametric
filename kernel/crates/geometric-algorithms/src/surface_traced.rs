@@ -152,7 +152,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
-    compare_with_tolerance, larger_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, sqrt,
+    compare_parameters, compare_with_tolerance, larger_exact, same_parameter, second_order_reach, sin_cos,
+    smaller_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -2348,7 +2349,10 @@ impl<'s> Search<'s> {
             .find_map(|(start, deepest)| {
                 let uv = from.interpolate(to, deepest).uv(side);
                 let on = uv.with_component(axis, bound);
-                (surface.eval(uv.x, uv.y).dist(surface.eval(on.x, on.y)) > self.tol).then_some(start)
+                // Deeper than the tolerance; within it the branch stays on the face, as at a node within the
+                // tolerance outside.
+                let depth = surface.eval(uv.x, uv.y).dist(surface.eval(on.x, on.y));
+                (classify(depth, self.tol) == Comparison::Greater).then_some(start)
             })
     }
 
@@ -2376,11 +2380,11 @@ impl<'s> Search<'s> {
         index: usize,
         (lo, hi): (f64, f64),
     ) -> Option<f64> {
-        if self.through.iter().any(|p| p.position.dist(q.position) <= self.tol) {
+        if self.through.iter().any(|p| p.position.coincides(q.position, self.tol)) {
             // The point of the corrector is that hint within the tolerance: the branch ends there anyway.
             return None;
         }
-        let reach = curve.eval(lo).dist(curve.eval(hi)) + self.tol;
+        let chord = curve.eval(lo).dist(curve.eval(hi));
         let surface = match side {
             Side::A => self.a,
             Side::B => self.b,
@@ -2394,16 +2398,28 @@ impl<'s> Search<'s> {
         };
         self.through
             .iter()
-            .filter(|p| p.position.dist(q.position) <= reach)
+            // Within the step: no farther from q than the chord of the step by more than the tolerance.
+            .filter(
+                |p| match compare_with_tolerance(p.position.dist(q.position), chord, self.tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                },
+            )
             .filter(|p| {
                 let on = p.uv(side).with_component(axis, bound);
-                surface.eval(on.x, on.y).dist(p.position) <= self.tol
+                surface.eval(on.x, on.y).coincides(p.position, self.tol)
             })
             .filter_map(|p| {
                 let (t, distance) = project(curve, p.position, lo, hi);
-                (distance <= self.tol).then_some((p.position.dist(q.position), t))
+                (classify(distance, self.tol) == Comparison::Within).then_some((p.position.dist(q.position), t))
             })
-            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .min_by(|x, y| {
+                compare_exact(
+                    x.0,
+                    y.0,
+                    "distances of hints to the point of exit, the nearest of which is taken; on a tie the first",
+                )
+            })
             .map(|(_, t)| t)
     }
 
@@ -2438,7 +2454,7 @@ impl<'s> Search<'s> {
             next += 1;
             if let Some(&(_, _, junction)) = crossings
                 .iter()
-                .find(|(x, radius, _)| x.dist(c.point.position) <= *radius)
+                .find(|(x, radius, _)| within_bound(x.dist(c.point.position), *radius))
             {
                 // Within the zone of a crossing already resolved: one of its half branches ends here, as the ends
                 // resolved with it do.
@@ -2480,26 +2496,30 @@ impl<'s> Search<'s> {
                 continue;
             }
             let p = c.point;
-            if self.gap(&p) > self.tol {
+            if !self.meets(&p) {
                 return Err(IntersectionError::NotConverged(p.position));
             }
             let (l1, l2) = self.separation(&p);
             let (w1, w2) = self.reaches(&p);
-            if w1 >= half && w2 >= half {
+            // Half the space of the region lies in the zone of the touch along an eigenvector of Q: the surfaces stay
+            // within the tolerance of each other by their second order across the region that way (w ≥ D).
+            let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
+            let (flat1, flat2) = (flat(l1), flat(l2));
+            if flat1 && flat2 {
                 return Err(IntersectionError::Coincident(p.position));
             }
             // A singular point in the zone of a touch belongs to it, whatever its second order says: beside the curve
             // along which the surfaces touch they lie within the tolerance, and Q there is that of the touch, nearly
             // singular, its small eigenvalue of either sign.
             let mut on_touch = self.on_touch(p.position, w2, touches, hints);
-            if w1 >= half && !on_touch && !rims_searched {
+            if flat1 && !on_touch && !rims_searched {
                 rims_searched = true;
                 let before = touches.len();
                 self.region_touches(touches)?;
                 self.touch_branches(&touches[before..], branches)?;
                 on_touch = self.on_touch(p.position, w2, touches, hints);
             }
-            if w1 >= half && !on_touch {
+            if flat1 && !on_touch {
                 return Err(IntersectionError::Tangential(p.position));
             }
             if on_touch {
@@ -2519,15 +2539,27 @@ impl<'s> Search<'s> {
                 }
                 continue;
             }
-            if l1 * l2 < 0.0 {
+            // Neither eigenvalue is flat across the region (above), each beyond the curvature 2 · tol / D² at which
+            // its zone covers it: the sign of their product is decided.
+            if compare_exact(
+                l1 * l2,
+                0.0,
+                "eigenvalues, each beyond the curvature at which its zone covers the region: the sign of their product",
+            ) == Ordering::Less
+            {
                 // The candidates in the zone of the crossing are one with it; its point is the one where the normals
                 // are nearest to parallel.
                 let radius = 2.0 * self.zone_radius(&p);
                 let mut j = next;
                 while j < queue.len() {
-                    if queue[j].point.position.dist(p.position) <= radius {
+                    if within_bound(queue[j].point.position.dist(p.position), radius) {
                         let other = queue.remove(j);
-                        if self.sine(&other.point) < self.sine(&c.point) && self.gap(&other.point) <= self.tol {
+                        let more_parallel = compare_exact(
+                            self.sine(&other.point),
+                            self.sine(&c.point),
+                            "sines at candidates, the nearest to parallel of which is the point; on a tie the first",
+                        ) == Ordering::Less;
+                        if more_parallel && self.meets(&other.point) {
                             c.point = other.point;
                         }
                         c.ends.extend(other.ends);
@@ -2535,7 +2567,8 @@ impl<'s> Search<'s> {
                         j += 1;
                     }
                 }
-                if let Some(hint) = self.touching_hint(hints, p.position, |x| x.dist(p.position) <= radius) {
+                if let Some(hint) = self.touching_hint(hints, p.position, |x| within_bound(x.dist(p.position), radius))
+                {
                     c.point = hint;
                 }
                 let p = c.point;
@@ -2570,7 +2603,12 @@ impl<'s> Search<'s> {
                 while j < queue.len() {
                     if zone.holds(queue[j].point.position) {
                         let other = queue.remove(j);
-                        if self.gap(&other.point) < self.gap(&c.point) {
+                        let nearer = compare_exact(
+                            self.gap(&other.point),
+                            self.gap(&c.point),
+                            "gaps at candidates, the nearest of which is the point; on a tie the first",
+                        ) == Ordering::Less;
+                        if nearer {
                             c.point = other.point;
                         }
                         c.ends.extend(other.ends);
@@ -2593,7 +2631,7 @@ impl<'s> Search<'s> {
                         .bounding_box(r.t0, r.t1)
                         .corners()
                         .iter()
-                        .all(|x| x.dist(p.position) <= w2)
+                        .all(|x| within_bound(x.dist(p.position), w2))
             }));
             points.push(IntersectionPoint {
                 position: p.position,
@@ -2622,7 +2660,11 @@ impl<'s> Search<'s> {
     /// found by the subdivision there lies up to the minimum size beyond that end.
     fn on_touch(&self, p: Vec3, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
         let grow = self.region.space.diagonal();
-        let near = |distance: f64, deviation: f64| distance <= reach.max(self.tol + deviation);
+        // Within the reach (a bound of the zone) or within the tolerance and the deviation of the curve (the sum of
+        // the tolerances of both).
+        let near = |distance: f64, deviation: f64| {
+            within_bound(distance, reach) || classify(distance, self.tol + deviation) == Comparison::Within
+        };
         hints
             .known
             .iter()
@@ -2652,15 +2694,25 @@ impl<'s> Search<'s> {
             .iter()
             .map(|&h| self.through[h])
             .filter(|t| holds(t.position))
-            .min_by(|x, y| x.position.dist(p).total_cmp(&y.position.dist(p)))
+            .min_by(|x, y| {
+                compare_exact(
+                    x.position.dist(p),
+                    y.position.dist(p),
+                    "distances of hints to the point, the nearest of which is taken; on a tie the first",
+                )
+            })
     }
 
     /// The largest length s₀ of the half directions of a crossing at `p`, see [`Search::crossing_directions`]; the
     /// tolerance where there are none.
     fn zone_radius(&self, p: &GuidePoint) -> f64 {
-        self.crossing_directions(p)
-            .iter()
-            .fold(self.tol, |m, &(_, length)| m.max(length))
+        self.crossing_directions(p).iter().fold(self.tol, |m, &(_, length)| {
+            larger_exact(
+                m,
+                length,
+                "lengths of the halves, the largest of which is the radius; a tie changes nothing",
+            )
+        })
     }
 
     /// The four half directions of a crossing at `p`: the lines x in the common tangent plane with Q(x, x) = 0 for
@@ -2674,7 +2726,13 @@ impl<'s> Search<'s> {
         };
         let eigen = SymmetricEigen2::new(q11, q12, q22);
         let (mean, radius) = (eigen.mean(), eigen.radius());
-        if mean.abs() >= radius {
+        if compare_exact(
+            mean.abs(),
+            radius,
+            "the mean against the radius of the eigenvalues: below it Q is indefinite and the arccosine defined, at it an \
+             eigenvalue is zero and no branch crosses",
+        ) != Ordering::Less
+        {
             return Vec::new();
         }
         let axis = eigen.angle();
@@ -2773,21 +2831,26 @@ impl<'s> Search<'s> {
             }
             let r = branches[b].clone();
             let (t, distance) = project(&r.curve, p.position, r.t0, r.t1);
-            let meets = if !r.closed && (t <= r.t0 || t >= r.t1) {
-                let end = usize::from(t >= r.t1);
-                if distance > radius || r.ends[end].is_some() || r.limits[end].is_some() {
+            // The foot is a measured parameter: within the parameter resolution of an end it lies at that end.
+            let at_start = compare_parameters(t, r.t0) != Comparison::Greater;
+            let at_end = compare_parameters(t, r.t1) != Comparison::Less;
+            let meets = if !r.closed && (at_start || at_end) {
+                let end = usize::from(at_end);
+                if !within_bound(distance, radius) || r.ends[end].is_some() || r.limits[end].is_some() {
                     continue;
                 }
                 Meets::RunsInto(end)
-            } else if distance > reach {
+            } else if !within_bound(distance, reach) {
                 continue;
             } else {
                 Meets::Passes(t)
             };
             let pieces: Vec<(usize, usize)> = match (meets, &r.curve) {
                 // Within the tolerance: the pieces end there already.
-                (Meets::RunsInto(end), _) if distance <= self.tol => vec![(b, end)],
-                (Meets::Passes(t), _) if distance <= self.tol => split_at(branches, b, t, &mut out.moved),
+                (Meets::RunsInto(end), _) if classify(distance, self.tol) == Comparison::Within => vec![(b, end)],
+                (Meets::Passes(t), _) if classify(distance, self.tol) == Comparison::Within => {
+                    split_at(branches, b, t, &mut out.moved)
+                }
                 (_, Curve::Intersection(curve)) => {
                     let zones = curve.touch_zones();
                     passed.push(r.clone());
@@ -2809,23 +2872,25 @@ impl<'s> Search<'s> {
             }
             let seed = self.seed_beside(&p, (d, length))?;
             if !self.within_ranges(&seed)
-                || crossings.iter().any(|&(x, r, _)| x.dist(seed.position) <= r)
+                || crossings
+                    .iter()
+                    .any(|&(x, r, _)| within_bound(x.dist(seed.position), r))
                 || branches
                     .iter()
                     .chain(&passed)
-                    .any(|r| project(&r.curve, seed.position, r.t0, r.t1).1 <= self.tol)
+                    .any(|r| classify(project(&r.curve, seed.position, r.t0, r.t1).1, self.tol) == Comparison::Within)
             {
                 continue;
             }
             // The crossing lies against the direction of the half branch: ahead (end 1) where the tangent of the
             // branch at the seed points against it.
-            let preset = match self.tangent(&seed) {
-                Some(x) => {
-                    let mut preset = [None, None];
-                    preset[usize::from(x.dot(d) < 0.0)] = Some(fixed);
-                    preset
-                }
-                None => [None, None],
+            // The seed lies on the half, whose branch runs along it: the tangent is d or −d. Perpendicular to it
+            // within the angular resolution the branch does not run along the half, and no end towards the crossing
+            // is known.
+            let preset = match self.tangent(&seed).map(|x| classify(x.dot(d), ANGULAR_RESOLUTION)) {
+                Some(Comparison::Less) => [None, Some(fixed)],
+                Some(Comparison::Greater) => [Some(fixed), None],
+                Some(Comparison::Within) | None => [None, None],
             };
             let (raw, singular) = self.branch_with(seed, preset)?;
             if at.holds(&raw) {
@@ -2834,7 +2899,11 @@ impl<'s> Search<'s> {
             let b = branches.len();
             branches.push(raw);
             for (end, q) in singular {
-                if q.dist(p.position) <= 2.0 * length + self.tol {
+                let at_crossing = match compare_with_tolerance(q.dist(p.position), 2.0 * length, self.tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+                if at_crossing {
                     ending.push((b, end));
                     if let Some(d) = self.away(&branches[b], end, p.position) {
                         leaving.push(d);
