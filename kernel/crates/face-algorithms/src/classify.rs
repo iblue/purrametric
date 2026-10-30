@@ -10,7 +10,12 @@ use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurvePoint};
 use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_from, periods_up_to};
-use pm_numerics::{Box2, Vec2, atan2, is_tangent_within};
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    Box2, Comparison, Vec2, atan2, classify as classify_value, compare_exact, compare_with_tolerance,
+    is_tangent_within, larger_exact, parameter_resolution_at,
+};
 use pm_topology::LanePos;
 use pm_trace::{Counter, Module, Trace};
 
@@ -92,7 +97,20 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
             return;
         }
         let (t, distance) = edge.curve().project(x, edge.t0(), edge.t1());
-        if distance <= tol && best.is_none_or(|(d, _, _)| distance < d) {
+        match classify_value(distance, tol) {
+            // The point lies within the tolerance of the edge. A distance is not negative, so it never lies below
+            // zero by more than the tolerance.
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => return,
+        }
+        let nearer = best.is_none_or(|(d, _, _)| {
+            compare_exact(
+                distance,
+                d,
+                "distances to the candidates, the nearer of which wins; on a tie the first lane stays",
+            ) == Ordering::Less
+        });
+        if nearer {
             best = Some((distance, lane, t));
         }
     };
@@ -133,8 +151,11 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
 ) -> Option<i32> {
     let path = end - start;
     let length = path.length();
-    if length <= UV_CROSSING_TOL {
-        return None;
+    match classify_value(length, UV_CROSSING_TOL) {
+        // A path not longer than the tolerance meets every lane near it at its start and its end: degenerate. A
+        // length is not negative.
+        Comparison::Less | Comparison::Within => return None,
+        Comparison::Greater => {}
     }
     let direction = path * (1.0 / length);
     let reference_edge = source.lane_edge(reference).id();
@@ -147,8 +168,14 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
         if is_tangent_within(angle, curvature, UV_CROSSING_TOL) {
             return None;
         }
-        let to_left = turn > 0.0;
-        if !hit.shifted && hit.t <= UV_CROSSING_TOL && source.lane_edge(hit.lane).id() == reference_edge {
+        // The path is not tangent to the lane (tested just before): the angle between them exceeds the angular
+        // resolution, so the cross product is not zero, and its sign is that of the angle.
+        let to_left = compare_exact(
+            turn,
+            0.0,
+            "the cross product of a path and a lane it is not tangent to, which is not zero",
+        ) == Ordering::Greater;
+        if !hit.shifted && at_path_start(hit.t) && source.lane_edge(hit.lane).id() == reference_edge {
             if hit.contact == Contact::Tangential {
                 // The path leaves along the lane: which side it takes is not decided by the tangents.
                 return None;
@@ -162,32 +189,72 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
         if hit.contact == Contact::Tangential || hit.at_vertex {
             return None;
         }
-        if hit.t <= UV_CROSSING_TOL {
+        if at_path_start(hit.t) {
             // The start lies within the tolerance of another lane in (u, v), on a face narrower there than it: the
-            // path crossed that lane only if the start lies on the side the path turned away from.
-            let side = tangent.cross(start - hit.on_lane);
-            if side == 0.0 {
-                return None;
-            }
-            if (side > 0.0) == to_left {
+            // path crossed that lane only if the start lies on the side the path turned away from. On the lane
+            // itself the side is not decided, and the path is degenerate.
+            let on_turned_side = match side_of_lane(tangent, hit.on_lane, start) {
+                Comparison::Within => return None,
+                Comparison::Greater => to_left,
+                Comparison::Less => !to_left,
+            };
+            if on_turned_side {
                 return Some(());
             }
         }
-        if hit.t >= length - UV_CROSSING_TOL {
+        match compare_with_tolerance(hit.t, length, UV_CROSSING_TOL) {
             // The point lies off the boundary in space (decided before), but within the tolerance of the lane in
-            // (u, v): the path crossed it if the point lies on the side the path turned to.
-            let side = tangent.cross(end - hit.on_lane);
-            if side == 0.0 {
-                return None;
+            // (u, v): the path crossed it if the point lies on the side the path turned to. On the lane itself the
+            // side is not decided, and the path is degenerate. The intersection reports meetings on the segment
+            // [0, length], so none lies beyond its end by more than the tolerance; were one there, it would lie at
+            // the end as well.
+            Comparison::Within | Comparison::Greater => {
+                let on_turned_side = match side_of_lane(tangent, hit.on_lane, end) {
+                    Comparison::Within => return None,
+                    Comparison::Greater => to_left,
+                    Comparison::Less => !to_left,
+                };
+                if !on_turned_side {
+                    return Some(());
+                }
             }
-            if (side > 0.0) != to_left {
-                return Some(());
-            }
+            Comparison::Less => {}
         }
         sum += if to_left { 1 } else { -1 };
         Some(())
     })?;
     Some(sum)
+}
+
+/// True if the hit at the arc length `t` along a path of the point-in-face test lies at its start: within
+/// [`UV_CROSSING_TOL`] of it. The intersection reports meetings on the segment [0, length], so none lies before its
+/// start by more than the tolerance; were one there, it would lie at the start as well.
+fn at_path_start(t: f64) -> bool {
+    match classify_value(t, UV_CROSSING_TOL) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
+/// The side of the point `p` against the lane through `on_lane` along its tangent `tangent` in (u, v): the sign of
+/// tangent × (p − on_lane), `Greater` on the left. `Within` where the offset of `p` from the line of the tangent does
+/// not exceed the parameter resolution at the coordinates of `p` ([`parameter_resolution_at`]): no coordinate is known
+/// more finely, so the measurement does not put the point on a side. The cross product is the offset times the length
+/// of the tangent, and so is its tolerance.
+///
+/// A point off the boundary in space by more than the tolerance of its edge lies farther from the lane in (u, v) than
+/// the parameter resolution unless the surface stretches a parameter step of 10⁻¹² by more than the linear resolution,
+/// which no surface of the model space does; `Within` is the point on the lane.
+fn side_of_lane(tangent: Vec2, on_lane: Vec2, p: Vec2) -> Comparison {
+    let magnitude = larger_exact(
+        p.x.abs(),
+        p.y.abs(),
+        "magnitudes of the coordinates of one point, of which the larger bounds the resolution; a tie changes nothing",
+    );
+    classify_value(
+        tangent.cross(p - on_lane),
+        tangent.length() * parameter_resolution_at(magnitude),
+    )
 }
 
 /// A meeting of a segment in the parameter plane with a lane.
@@ -241,10 +308,10 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
         let points = segment_meets(&segment, reach, length, &pcurve, t0, t1)?;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
-        let wound = edge.is_ring() && (pcurve.eval(t1) - pcurve.eval(t0)).length() > UV_CROSSING_TOL;
+        let wound = edge.is_ring() && !pcurve.eval(t1).coincides(pcurve.eval(t0), UV_CROSSING_TOL);
         for p in &points {
             let at = p.position.xy();
-            let near = |t: f64| (pcurve.eval(t) - at).length() <= UV_CROSSING_TOL;
+            let near = |t: f64| pcurve.eval(t).coincides(at, UV_CROSSING_TOL);
             if wound && near(t1) {
                 continue;
             }
@@ -336,7 +403,17 @@ pub(crate) fn first_crossing<'c>(
                 let shift = Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
                 let shifted = curve.shifted(shift);
                 for p in segment_meets(&segment, reach, length, &shifted, t0, t1)? {
-                    if p.t > UV_CROSSING_TOL && first.is_none_or(|f| p.t < f) {
+                    if at_path_start(p.t) {
+                        continue;
+                    }
+                    let nearer = first.is_none_or(|f| {
+                        compare_exact(
+                            p.t,
+                            f,
+                            "arc lengths along one segment, the first of which wins; a tie is the same distance",
+                        ) == Ordering::Less
+                    });
+                    if nearer {
                         first = Some(p.t);
                     }
                 }
@@ -355,8 +432,15 @@ fn shifts(period: Option<f64>, (from, to): (f64, f64), (lo, hi): (f64, f64)) -> 
             let last = periods_up_to(lo, to, p) as i64;
             first..last + 1
         }
-        None if lo <= to && from <= hi => 0..1,
-        None => 0..0,
+        None => {
+            // Bounds of boxes, which enclose conservatively (the range of the segment is grown by the tolerance): a
+            // touch counts as a meeting, so they compare exactly.
+            let meet = compare_exact(lo, to, "bounds of enclosing boxes, of which a touch is a meeting")
+                != Ordering::Greater
+                && compare_exact(from, hi, "bounds of enclosing boxes, of which a touch is a meeting")
+                    != Ordering::Greater;
+            if meet { 0..1 } else { 0..0 }
+        }
     }
 }
 
@@ -388,11 +472,30 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
         if hits.is_none() {
             continue;
         }
-        cuts.sort_by(f64::total_cmp);
+        cuts.sort_by(|a, b| {
+            compare_exact(
+                *a,
+                *b,
+                "arc lengths along one line, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         let mut best: Option<(f64, Vec2)> = None;
         for w in cuts.windows(2) {
             let length = w[1] - w[0];
-            if length <= UV_CROSSING_TOL || best.is_some_and(|(l, _)| length <= l) {
+            match classify_value(length, UV_CROSSING_TOL) {
+                // A piece not longer than the tolerance has no middle clear of its ends; the cuts are sorted, so
+                // no piece is negative.
+                Comparison::Less | Comparison::Within => continue,
+                Comparison::Greater => {}
+            }
+            let longer = best.is_none_or(|(l, _)| {
+                compare_exact(
+                    length,
+                    l,
+                    "lengths of pieces, the longest of which wins; on a tie the first stays",
+                ) == Ordering::Greater
+            });
+            if !longer {
                 continue;
             }
             let middle = start + Vec2::new((w[0] + w[1]) / 2.0, 0.0);
@@ -427,10 +530,21 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
 /// before fail.
 fn between_levels(middles: &[f64], range: Box2) -> Vec<f64> {
     let mut levels: Vec<f64> = middles.iter().copied().chain([range.min.y, range.max.y]).collect();
-    levels.sort_by(f64::total_cmp);
+    levels.sort_by(|a, b| {
+        compare_exact(
+            *a,
+            *b,
+            "levels of v, sorted exactly: a tolerance would not be transitive",
+        )
+    });
     levels
         .windows(2)
-        .filter(|w| w[1] - w[0] > UV_CROSSING_TOL)
+        .filter(|w| match compare_with_tolerance(w[1], w[0], UV_CROSSING_TOL) {
+            Comparison::Greater => true,
+            // Consecutive levels within the tolerance are one level, and leave no middle between them; the levels
+            // are sorted, so none lies below the one before.
+            Comparison::Within | Comparison::Less => false,
+        })
         .map(|w| (w[0] + w[1]) / 2.0)
         .collect()
 }
