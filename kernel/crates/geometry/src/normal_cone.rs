@@ -5,9 +5,12 @@
 //! ([`NormalCone::rounded`]): the directions it must contain are evaluated with rounding, and so are its axis and
 //! half angle. [`NormalCone::contains`] and [`NormalCone::is_separated`] then decide without a tolerance of their own.
 
+use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Vec3, asin, sin, sin_cos};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, Vec3, asin, compare_exact, compare_with_tolerance, sin, sin_cos, smaller_exact,
+};
 
 /// A cone of directions around a unit axis.
 ///
@@ -30,12 +33,16 @@ impl NormalCone {
     pub fn new(axis: Vec3, half_angle: f64) -> NormalCone {
         assert!(axis.is_unit(), "the axis of a cone is a unit vector, got {axis:?}");
         assert!(
-            half_angle >= 0.0,
+            compare_exact(half_angle, 0.0, "an angle as given, checked as the precondition") != Ordering::Less,
             "the half angle of a cone is not negative, got {half_angle}"
         );
         NormalCone {
             axis,
-            half_angle: half_angle.min(PI),
+            half_angle: smaller_exact(
+                half_angle,
+                PI,
+                "a half angle cut to that of every direction; a tie changes nothing",
+            ),
         }
     }
 
@@ -68,12 +75,21 @@ impl NormalCone {
 
     /// True if the cone makes no statement (half angle π).
     pub fn is_all(&self) -> bool {
-        self.half_angle >= PI
+        compare_exact(
+            self.half_angle,
+            PI,
+            "a stored half angle, cut to π exactly where the cone makes no statement",
+        ) != Ordering::Less
     }
 
     /// True if the unit vector `direction` lies in the cone (on its boundary included).
     pub fn contains(&self, direction: Vec3) -> bool {
-        self.axis.angle(direction) <= self.half_angle
+        compare_exact(
+            self.axis.angle(direction),
+            self.half_angle,
+            "an angle against a cone grown by the angular resolution: the growth is the tolerance, the boundary in \
+             the cone",
+        ) != Ordering::Greater
     }
 
     /// True if neither a direction of `self` nor its opposite lies in `other`: the angle between the axes and the
@@ -82,7 +98,15 @@ impl NormalCone {
     pub fn is_separated(&self, other: &NormalCone) -> bool {
         let sum = self.half_angle + other.half_angle;
         let gamma = self.axis.angle(other.axis);
-        gamma > sum && PI - gamma > sum
+        let beyond = |angle: f64| {
+            compare_exact(
+                angle,
+                sum,
+                "an angle against cones grown by the angular resolution: the growth is the tolerance, and a tie \
+                 separates nothing",
+            ) == Ordering::Greater
+        };
+        beyond(gamma) && beyond(PI - gamma)
     }
 
     /// The smallest cone containing both. With γ the angle between the axes: if `other` lies in `self` (γ +
@@ -92,14 +116,33 @@ impl NormalCone {
     /// angular resolution), no statement. For types whose cone is assembled from pieces.
     pub fn merged(&self, other: &NormalCone) -> NormalCone {
         let gamma = self.axis.angle(other.axis);
-        if gamma + other.half_angle <= self.half_angle {
+        // At a tie the merged half angle h equals that of the containing cone, about the same axis: either answer is
+        // that cone.
+        let holds = |reach: f64, half_angle: f64| {
+            compare_exact(
+                reach,
+                half_angle,
+                "the reach of one cone against the other, where at a tie the merged cone is the containing one",
+            ) != Ordering::Greater
+        };
+        if holds(gamma + other.half_angle, self.half_angle) {
             return *self;
         }
-        if gamma + self.half_angle <= other.half_angle {
+        if holds(gamma + self.half_angle, other.half_angle) {
             return *other;
         }
         let h = (gamma + self.half_angle + other.half_angle) / 2.0;
-        if h >= PI || self.is_all() || other.is_all() || PI - gamma <= ANGULAR_RESOLUTION {
+        let whole = compare_exact(
+            h,
+            PI,
+            "a half angle against that of every direction: from π on the cone is all of them, and a tie changes nothing",
+        ) != Ordering::Less;
+        // Axes opposite within the angular resolution have no plane in which to turn one towards the other.
+        let opposite = match compare_with_tolerance(gamma, PI, ANGULAR_RESOLUTION) {
+            Comparison::Within | Comparison::Greater => true,
+            Comparison::Less => false,
+        };
+        if whole || self.is_all() || other.is_all() || opposite {
             return NormalCone::all();
         }
         let towards = other.axis.perpendicular_to(self.axis);
@@ -123,16 +166,32 @@ impl NormalCone {
     pub fn projected(&self, d: Vec3) -> NormalCone {
         assert!(d.is_unit(), "a cone is projected along a unit vector, got {d:?}");
         let gamma = self.axis.angle(d);
-        if self.half_angle >= gamma || self.half_angle >= PI - gamma {
+        let holds = |angle: f64| {
+            compare_exact(
+                self.half_angle,
+                angle,
+                "a cone grown by the angular resolution against an angle: the growth is the tolerance, the boundary in \
+                 the cone",
+            ) != Ordering::Less
+        };
+        if holds(gamma) || holds(PI - gamma) {
             return NormalCone::all();
         }
         let Some(axis) = self.axis.perpendicular_to(d).normalized() else {
             return NormalCone::all();
         };
-        let ratio = (sin(self.half_angle) / sin(gamma)).min(1.0);
+        let ratio = smaller_exact(
+            sin(self.half_angle) / sin(gamma),
+            1.0,
+            "a sine a rounding above 1 is 1, the domain of asin; a tie changes nothing",
+        );
         NormalCone {
             axis,
-            half_angle: (asin(ratio) + ANGULAR_RESOLUTION).min(PI),
+            half_angle: smaller_exact(
+                asin(ratio) + ANGULAR_RESOLUTION,
+                PI,
+                "a half angle cut to that of every direction; a tie changes nothing",
+            ),
         }
     }
 }

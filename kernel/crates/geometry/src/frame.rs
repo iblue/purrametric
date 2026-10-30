@@ -3,11 +3,12 @@
 //! All axes are stored, not computed from two of them: a transformed frame then has exactly the bits the transform
 //! delivers, and a mirrored surface keeps its parametrization. For that a frame may be left-handed (`mirrored`).
 
+use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, asin,
-    cos_sin_derivative, sin_cos,
+    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2,
+    Vec3, asin, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -31,7 +32,7 @@ pub struct Frame {
 /// length parameters of the geometry and every curve in the parameter plane on it.
 pub(crate) fn assert_rigid(t: &Transform) {
     assert!(
-        (t.scale() - 1.0).abs() <= PARAMETER_RESOLUTION,
+        compare_with_tolerance(t.scale(), 1.0, PARAMETER_RESOLUTION) == Comparison::Within,
         "geometry is transformed by rigid motions only, got the scale {}",
         t.scale()
     );
@@ -50,9 +51,12 @@ impl Frame {
         let Some(z) = z.normalized() else {
             panic!("the axis of a frame must not be zero");
         };
+        // Angle times lever: the part of the hint perpendicular to the axis is the sine of their angle times the
+        // length of the hint.
         let along = x_hint.perpendicular_to(z);
-        if along.length() <= ANGULAR_RESOLUTION * x_hint.length() {
-            return None;
+        match classify(along.length(), ANGULAR_RESOLUTION * x_hint.length()) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
         }
         let x = along.normalized()?;
         let y = z.cross(x);
@@ -75,10 +79,11 @@ impl Frame {
             x.is_unit() && y.is_unit() && z.is_unit(),
             "the axes of a frame are unit vectors, got {x:?}, {y:?}, {z:?}"
         );
+        // Over the lever 1: the invariant bounds the angles themselves.
         assert!(
-            x.dot(y).abs() <= ANGULAR_RESOLUTION
-                && y.dot(z).abs() <= ANGULAR_RESOLUTION
-                && z.dot(x).abs() <= ANGULAR_RESOLUTION,
+            x.is_perpendicular_within(y, 1.0, ANGULAR_RESOLUTION)
+                && y.is_perpendicular_within(z, 1.0, ANGULAR_RESOLUTION)
+                && z.is_perpendicular_within(x, 1.0, ANGULAR_RESOLUTION),
             "the axes of a frame are perpendicular, got {x:?}, {y:?}, {z:?}"
         );
         Frame {
@@ -86,7 +91,12 @@ impl Frame {
             x,
             y,
             z,
-            mirrored: x.cross(y).dot(z) < 0.0,
+            mirrored: compare_exact(
+                x.cross(y).dot(z),
+                0.0,
+                "the triple product of perpendicular unit axes is ±1 within the resolution, its sign far from the \
+                 rounding",
+            ) == Ordering::Less,
         }
     }
 
@@ -191,7 +201,12 @@ impl Frame {
     /// perpendicular to the axis (the radial at its azimuth); x for a point on the axis, where every direction is one.
     pub fn radial_of(&self, local: Vec3) -> (f64, Vec3) {
         let rho = local.radial_distance();
-        let direction = if rho > 0.0 {
+        let direction = if compare_exact(
+            rho,
+            0.0,
+            "a length as computed: only 0 has no direction, any other is the direction from the axis",
+        ) == Ordering::Greater
+        {
             self.in_plane(local.xy()) * (1.0 / rho)
         } else {
             self.x
@@ -226,7 +241,13 @@ impl Frame {
             .corners()
             .iter()
             .map(|&k| (k - centre).perpendicular_to(self.z).length())
-            .fold(0.0, f64::max);
+            .fold(0.0, |widest, r| {
+                larger_exact(
+                    widest,
+                    r,
+                    "distances of the corners, the largest of which bounds the box; a tie changes nothing",
+                )
+            });
         let (lo, hi) = b.extent_along(self.z);
         let base = self.origin.dot(self.z);
         AxialSpread {
@@ -245,10 +266,10 @@ impl Frame {
     /// # Cost
     /// O(1).
     pub fn coincides(&self, other: &Frame) -> bool {
-        self.origin.dist(other.origin) <= LINEAR_RESOLUTION
-            && self.x.dist(other.x) <= ANGULAR_RESOLUTION
-            && self.y.dist(other.y) <= ANGULAR_RESOLUTION
-            && self.z.dist(other.z) <= ANGULAR_RESOLUTION
+        self.origin.coincides(other.origin, LINEAR_RESOLUTION)
+            && self.x.coincides(other.x, ANGULAR_RESOLUTION)
+            && self.y.coincides(other.y, ANGULAR_RESOLUTION)
+            && self.z.coincides(other.z, ANGULAR_RESOLUTION)
             && self.mirrored == other.mirrored
     }
 }
@@ -284,12 +305,16 @@ pub struct AxialSpread {
 impl AxialSpread {
     /// The half angle about the axis within which every point of the box lies from the azimuth of its centre:
     /// asin(radius / distance), the angle under which the disk appears from the axis. Empty where the disk reaches
-    /// the axis (radius ≥ distance), whose points take every angle.
+    /// the axis (radius ≥ distance), whose points take every angle, and where it reaches it within the
+    /// [`LINEAR_RESOLUTION`]: no angle is the answer that holds either way.
     ///
     /// # Cost
     /// O(1).
     pub fn half_angle(&self) -> Option<f64> {
-        (self.radius < self.distance).then(|| asin(self.radius / self.distance))
+        match compare_with_tolerance(self.radius, self.distance, LINEAR_RESOLUTION) {
+            Comparison::Less => Some(asin(self.radius / self.distance)),
+            Comparison::Within | Comparison::Greater => None,
+        }
     }
 
     /// The range of the distances from the axis of the points of the box: [max(distance − radius, 0), distance +
@@ -298,7 +323,14 @@ impl AxialSpread {
     /// # Cost
     /// O(1).
     pub fn distances(&self) -> (f64, f64) {
-        ((self.distance - self.radius).max(0.0), self.distance + self.radius)
+        (
+            larger_exact(
+                self.distance - self.radius,
+                0.0,
+                "a distance from the axis is not negative, where the disk reaches across it 0; a tie changes nothing",
+            ),
+            self.distance + self.radius,
+        )
     }
 }
 
@@ -323,8 +355,9 @@ impl Frame2 {
     /// # Preconditions
     /// `x` is a unit vector and `y` is `x` turned by +90° or −90°, within [`ANGULAR_RESOLUTION`].
     pub fn new(origin: Vec2, x: Vec2, y: Vec2) -> Frame2 {
+        // Over the lever 1: the invariant bounds the angle itself.
         assert!(
-            x.is_unit() && y.is_unit() && x.dot(y).abs() <= ANGULAR_RESOLUTION,
+            x.is_unit() && y.is_unit() && x.is_perpendicular_within(y, 1.0, ANGULAR_RESOLUTION),
             "the axes of a frame in the plane are perpendicular unit vectors, got {x:?} and {y:?}"
         );
         Frame2 { origin, x, y }
@@ -347,7 +380,11 @@ impl Frame2 {
 
     /// True if y is x turned by −90°: a curve on this frame runs clockwise.
     pub fn is_mirrored(&self) -> bool {
-        self.x.cross(self.y) < 0.0
+        compare_exact(
+            self.x.cross(self.y),
+            0.0,
+            "the cross product of perpendicular unit axes is ±1 within the resolution, its sign far from the rounding",
+        ) == Ordering::Less
     }
 
     /// The point with the coordinates `local`: origin + a·x + b·y.
