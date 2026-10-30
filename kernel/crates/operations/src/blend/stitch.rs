@@ -40,11 +40,11 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
-use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, same_parameter};
+use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
-use super::sheet::{CornerOn, SheetCurveKind};
+use super::sheet::{CornerOn, SheetCurveKind, inside};
 use super::trace::{PieceEnd, PiecePlace, Traced, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner};
 use crate::imprint::{
@@ -375,7 +375,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     .map_err(|why| failed(piece.edge, SewPartner::Edge(e.id()), why))?;
                 for q in x.points {
                     let place = piece.locate(q.uv, q.position, tol);
-                    if is_interior(e.t0(), e.t1(), q.t) && place != PiecePlace::Outside {
+                    if place != PiecePlace::Outside {
                         points.push(SewPoint {
                             position: q.position,
                             tol,
@@ -433,14 +433,20 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     .intersect_surface(face.surface(), c.t0, c.t1, face_region, c.tol)
                     .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
                 for p in x.points {
-                    if is_interior(c.t0, c.t1, p.t) {
-                        points.push(SewPoint {
-                            position: p.position,
-                            tol: c.tol,
-                            vertex: None,
-                            on_edge: Some((curve_edges[rim], p.t)),
-                            hint: true,
-                        });
+                    // A hit at a corner of the curve that is a hint of this cut already (within the tolerances of
+                    // both) is no hint of its own: the corner is the place, and C3 groups the two.
+                    let at_corner = [c.start, c.end].into_iter().flatten().any(|k| {
+                        through.iter().any(|&(_, q)| q == k)
+                            && sheet.corners[k].position.dist(p.position) <= sheet.corners[k].tol + c.tol
+                    });
+                    points.push(SewPoint {
+                        position: p.position,
+                        tol: c.tol,
+                        vertex: None,
+                        on_edge: Some((curve_edges[rim], p.t)),
+                        hint: !at_corner,
+                    });
+                    if !at_corner {
                         through.push((p.position, points.len() - 1));
                     }
                 }
@@ -510,7 +516,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    cut_pieces(traced, &events, &mut points, &mut cuts)?;
+    let places = cut_pieces(traced, &events, &mut points, &mut cuts)?;
 
     // C3: groups of all points with the vertices of the body near them.
     let mut members: Vec<GroupMember> = points
@@ -559,6 +565,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for (i, p) in points.iter_mut().enumerate() {
         p.vertex = Some(group_vertex[groups.group_of[i]]);
     }
+    let mut cuts = split_cuts(cuts, &places, &groups);
 
     // C4: edges split at the groups on them, supports imprinted, strips.
     let mut late_splits: Vec<EdgeSplit> = points
@@ -997,11 +1004,6 @@ fn failed(edge: EdgeId, partner: SewPartner, why: IntersectionError) -> BlendErr
     BlendError::IntersectionFailed(BlendCell::Blend(edge), partner, why)
 }
 
-/// True if t lies inside (t0, t1), beyond the parameter resolution from both ends.
-fn is_interior(t0: f64, t1: f64, t: f64) -> bool {
-    t0 < t && t < t1 && !same_parameter(t, t0) && !same_parameter(t, t1)
-}
-
 /// The range of a piece in the parameters of its blend surface: its range of u and a whole turn about the shoulder.
 fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
     let (a, b) = piece.range;
@@ -1175,7 +1177,7 @@ fn rim_events(
                 })?;
             for p in x.points {
                 let place = piece.locate(p.uv, p.position, c.tol);
-                if is_interior(c.t0, c.t1, p.t) && place != PiecePlace::Outside {
+                if place != PiecePlace::Outside {
                     points.push(SewPoint {
                         position: p.position,
                         tol: c.tol,
@@ -1192,7 +1194,8 @@ fn rim_events(
 }
 
 /// The pieces of the curves of the sheet in the wedge of another piece: at every event of a curve on a piece (see
-/// [`rim_events`]), the piece of the curve on the side of the event that lies inside the wedge of that piece. Such a
+/// [`rim_events`]) that is no corner at an end of the curve (by its group, after C3), the piece of the curve on the
+/// side of the event that lies inside the wedge of that piece. Such a
 /// piece is no rim: the face it bounds is rerouted across it in C5 like across its strip, and no piece of the sheet
 /// stays beside it in C6.
 ///
@@ -1238,10 +1241,17 @@ fn wedged(
         } else {
             Vec::new()
         };
+        // The vertices of the corners at the ends of the curve, after C3.
+        let ends = [c.start, c.end].map(|k| k.and_then(|k| points[k].vertex));
         for &q in found {
             let point = &points[q];
-            let (_, t) = point.on_edge.expect("an event lies inside the edge of its curve");
+            let (_, t) = point.on_edge.expect("an event lies on the edge of its curve");
             let v = point.vertex.expect("every point has its vertex after C3");
+            // An event in the group of a corner at an end of the curve is that corner: the curve meets the piece only
+            // where it ends, and enters no wedge there.
+            if ends.contains(&Some(v)) {
+                continue;
+            }
             // At a mitre the end nearest to the event: two edges that close a loop meet in a mitre at either end.
             let nearest = mitre_ends
                 .iter()
@@ -1263,7 +1273,8 @@ fn wedged(
 
 /// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve, intersected
 /// with the places where the rims of each meet the other (`events`, see [`rim_events`]) as hints; the parts inside
-/// both stay.
+/// both stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece, at which
+/// [`split_cuts`] splits the cuts once C3 has grouped the points.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
@@ -1272,11 +1283,10 @@ fn cut_pieces(
     events: &BTreeMap<(usize, usize), Vec<usize>>,
     points: &mut Vec<SewPoint>,
     cuts: &mut Vec<SewCut>,
-) -> Result<(), BlendError> {
+) -> Result<Vec<CutPlace>, BlendError> {
     let sheet = &traced.sheet;
     let curves_of = |i: usize| -> BTreeSet<usize> { sheet.pieces[i].loops.iter().flatten().map(|u| u.curve).collect() };
-    // The places where a cut of one piece with a face meets the other piece: (cut, parameter, point).
-    let mut splits: Vec<(usize, f64, usize)> = Vec::new();
+    let mut places: Vec<CutPlace> = Vec::new();
     let face_cuts = cuts.len();
     for i in 0..traced.pieces.len() {
         for j in i + 1..traced.pieces.len() {
@@ -1314,12 +1324,11 @@ fn cut_pieces(
                 }
             }
             // The crossings of stage 2: where a cut of one piece with a face of the body meets the other piece, the
-            // cut of both pieces meets that face; both cuts are split there. A crossing within the tolerances of an end
-            // of the cut is that end, not a point of its own: where the cut ends at an edge of the face that the other
-            // piece meets too, the curve and the surface cross within the tolerance of that end (3·10⁻⁷ mm at the
-            // round of three edges at r = 7), and the place would be decided twice, the second time as a split that
-            // leaves a cut shorter than the tolerance. Rejected: the parameter of the crossing alone, which tells an
-            // end only within the resolution of the parameter.
+            // cut of both pieces meets that face; both cuts are split there. Every crossing on the other piece or on
+            // its rim is a point of the table and a place of the cut, also one at an end of the cut: C3 groups it with
+            // that end where they lie within their tolerances (3·10⁻⁷ mm at the round of three edges at r = 7, where
+            // the cut ends at an edge of the face that the other piece meets too), and a place in the group of an end
+            // splits nothing ([`split_cuts`]).
             for (k, cut) in cuts.iter().enumerate().take(face_cuts) {
                 let (other, other_region) = match cut.piece {
                     p if p == i => (b, rj),
@@ -1359,31 +1368,24 @@ fn cut_pieces(
                 };
                 for p in x.points {
                     let place = other.locate(p.uv, p.position, cut.deviation);
-                    if !is_interior(cut.t0, cut.t1, p.t) || place == PiecePlace::Outside {
+                    if place == PiecePlace::Outside {
                         continue;
                     }
-                    let end = cut
-                        .ends
-                        .into_iter()
-                        .flatten()
-                        .find(|&e| points[e].position.dist(p.position) <= points[e].tol + cut.deviation);
-                    if let Some(e) = end {
-                        if !through.iter().any(|&(_, q)| q == e) {
-                            through.push((points[e].position, e));
-                        }
-                    } else {
-                        points.push(SewPoint {
-                            position: p.position,
-                            tol: cut.deviation,
-                            vertex: None,
-                            on_edge: None,
-                            hint: place == PiecePlace::Inside,
-                        });
-                        if place == PiecePlace::Inside {
-                            through.push((p.position, points.len() - 1));
-                        }
-                        splits.push((k, p.t, points.len() - 1));
+                    points.push(SewPoint {
+                        position: p.position,
+                        tol: cut.deviation,
+                        vertex: None,
+                        on_edge: None,
+                        hint: place == PiecePlace::Inside,
+                    });
+                    if place == PiecePlace::Inside {
+                        through.push((p.position, points.len() - 1));
                     }
+                    places.push(CutPlace {
+                        cut: k,
+                        t: p.t,
+                        point: points.len() - 1,
+                    });
                 }
             }
             let search = SearchRegion {
@@ -1443,24 +1445,55 @@ fn cut_pieces(
             }
         }
     }
-    split_cuts(cuts, splits);
-    Ok(())
+    Ok(places)
 }
 
-/// Every cut split at its places (cut, parameter, point): an open cut into the pieces between its ends and the
-/// places, a closed one into the pieces between consecutive places around its period. The pieces replace the cut, in
-/// the order of the cuts.
-fn split_cuts(cuts: &mut Vec<SewCut>, mut splits: Vec<(usize, f64, usize)>) {
-    if splits.is_empty() {
-        return;
-    }
-    splits.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
-    let mut out = Vec::with_capacity(cuts.len() + splits.len());
-    for (k, cut) in cuts.drain(..).enumerate() {
-        let places: Vec<(f64, usize)> = splits.iter().filter(|s| s.0 == k).map(|s| (s.1, s.2)).collect();
-        if places.is_empty() {
-            out.push(cut);
-            continue;
+/// A place at which a cut is split: where a cut of one piece with a face meets another piece (C2, stage 2), at the
+/// parameter `t` of the cut, the point `point` of the table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CutPlace {
+    cut: usize,
+    t: f64,
+    point: usize,
+}
+
+/// C3 for the cuts: every cut split at its places, by the groups of their points (`groups`, over the points of the
+/// table), and every cut that is a loop at one group and shorter than the minimum size of that group dropped. The
+/// pieces replace their cut, in the order of the cuts.
+///
+/// - An open cut is split at its places whose group is neither the group of its start nor that of its end, in the
+///   order of their parameters, once per group: consecutive places of the same group are one place. A closed cut is
+///   split at its places the same way, around its period.
+/// - A cut whose two ends are one group is a loop at that group's vertex: it stays if it is at least
+///   `MIN_FEATURE_FACTOR` times the tolerance of the group long, and is dropped otherwise, a stretch within the place.
+///
+/// Decision: the cuts are split after the grouping, by the IDs of the groups, not before it by their parameters. A
+/// place a micrometre inside the range of a cut is the place of its end once C3 has grouped the two, and the split
+/// there left a cut shorter than the tolerance between two points of one group (the rounds of two edges at r = 17
+/// and 20, of three edges at r = 6 to 8). This is the rule an earlier fix applied to the crossings of stage 2 alone (a
+/// crossing within the tolerances of an end of the cut is that end): C3 asks exactly that, once for every point.
+/// Rejected: a margin on the parameter, which knows no length; and asking the distance in C2, which decides the
+/// question of C3 a second time, with other partners.
+///
+/// # Cost
+/// O(places log places + cuts); the length of a cut whose ends are one group by its curve.
+fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> Vec<SewCut> {
+    let group = |point: usize| groups.group_of[point];
+    let mut sorted = places.to_vec();
+    sorted.sort_by(|p, q| p.cut.cmp(&q.cut).then(p.t.total_cmp(&q.t)));
+    let mut out = Vec::with_capacity(cuts.len() + sorted.len());
+    for (k, cut) in cuts.into_iter().enumerate() {
+        let ends = cut.ends.map(|e| e.map(group));
+        let mut inner: Vec<(f64, usize)> = Vec::new();
+        for p in sorted.iter().filter(|p| p.cut == k) {
+            let g = group(p.point);
+            let at_end = ends.is_some_and(|e| e.contains(&g));
+            if !at_end && inner.last().is_none_or(|&(_, q)| group(q) != g) {
+                inner.push((p.t, p.point));
+            }
+        }
+        if ends.is_none() && inner.len() > 1 && group(inner[0].1) == group(inner[inner.len() - 1].1) {
+            inner.pop();
         }
         let piece = |t0: f64, t1: f64, ends: [usize; 2]| SewCut {
             t0,
@@ -1468,31 +1501,41 @@ fn split_cuts(cuts: &mut Vec<SewCut>, mut splits: Vec<(usize, f64, usize)>) {
             ends: Some(ends),
             ..cut.clone()
         };
+        let mut pieces = Vec::with_capacity(inner.len() + 1);
         match cut.ends {
+            _ if inner.is_empty() => pieces.push(cut.clone()),
             Some([start, end]) => {
                 let mut from = (cut.t0, start);
-                for &(t, point) in &places {
-                    out.push(piece(from.0, t, [from.1, point]));
+                for &(t, point) in &inner {
+                    pieces.push(piece(from.0, t, [from.1, point]));
                     from = (t, point);
                 }
-                out.push(piece(from.0, cut.t1, [from.1, end]));
+                pieces.push(piece(from.0, cut.t1, [from.1, end]));
             }
             None => {
                 let period = cut
                     .curve
                     .period()
                     .expect("a closed branch of an intersection runs over one period of its curve");
-                for (m, &(t, point)) in places.iter().enumerate() {
-                    let (next_t, next_point) = match places.get(m + 1) {
+                for (m, &(t, point)) in inner.iter().enumerate() {
+                    let (next_t, next_point) = match inner.get(m + 1) {
                         Some(&next) => next,
-                        None => (places[0].0 + period, places[0].1),
+                        None => (inner[0].0 + period, inner[0].1),
                     };
-                    out.push(piece(t, next_t, [point, next_point]));
+                    pieces.push(piece(t, next_t, [point, next_point]));
                 }
             }
         }
+        out.extend(pieces.into_iter().filter(|c| match c.ends {
+            Some([a, b]) if group(a) == group(b) => {
+                let least = MIN_FEATURE_FACTOR * groups.groups[group(a)].tol;
+                // A length the curve cannot give is no stretch within the place.
+                !c.curve.length(c.t0, c.t1).is_ok_and(|length| length < least)
+            }
+            _ => true,
+        }));
     }
-    *cuts = out;
+    out
 }
 
 /// Whether the blends `i` and `j` (their curves `ci` and `cj`) meet only at the sphere of a corner face where both end:
@@ -2358,7 +2401,7 @@ fn in_another_wedge(world: &World, traced: &Traced, region: &Region) -> bool {
         let Ok(u) = other.blended.section_through(x, (a + b) / 2.0) else {
             return false;
         };
-        if !is_interior(a, b, u) {
+        if !inside(a, b, u) {
             return false;
         }
         let centre = other.blended.centre_at(u);
@@ -2443,4 +2486,184 @@ fn side_of_edge(traced: &Traced, piece: usize, p: Vec3) -> Vec3 {
     let convex = traced.pieces[piece].convex;
 
     if convex { n } else { -n }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Plane, Surface};
+    use pm_numerics::{MIN_FEATURE_FACTOR, Vec2, Vec3};
+
+    use super::{CutPlace, SewCut, SewOther, split_cuts};
+    use crate::imprint::{GroupMember, PointGroups};
+
+    /// The tolerance of every point and cut of the tests.
+    const TOL: f64 = 1e-4;
+
+    /// The length of the open cuts of the tests, far above every tolerance.
+    const LENGTH: f64 = 10.0;
+
+    /// A cut along `curve` over [t0, t1] with the points `ends` at its ends, or closed without them.
+    fn cut(curve: Curve, t0: f64, t1: f64, ends: Option<[usize; 2]>) -> SewCut {
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        SewCut {
+            piece: 0,
+            other: SewOther::Piece(1),
+            curve,
+            on_piece: pcurve.clone(),
+            on_other: pcurve,
+            surfaces: [plane.clone(), plane],
+            t0,
+            t1,
+            ends,
+            deviation: TOL,
+            edge: None,
+        }
+    }
+
+    /// The open cut along the x axis from 0 to [`LENGTH`], from the point 0 to the point 1.
+    fn line_cut() -> SewCut {
+        cut(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, LENGTH, Some([0, 1]))
+    }
+
+    /// The groups of points on the x axis at `xs`, each with the tolerance `tol`.
+    fn groups(xs: &[f64], tol: f64) -> PointGroups {
+        let positions: Vec<Vec3> = xs.iter().map(|&x| Vec3::new(x, 0.0, 0.0)).collect();
+        groups_at(&positions, tol)
+    }
+
+    /// The groups of points at `positions`, each with the tolerance `tol`.
+    fn groups_at(positions: &[Vec3], tol: f64) -> PointGroups {
+        let members: Vec<GroupMember> = positions
+            .iter()
+            .map(|&position| GroupMember {
+                position,
+                tol,
+                vertex: None,
+                owner: None,
+            })
+            .collect();
+        PointGroups::new(&members, &[]).expect("the points group")
+    }
+
+    /// The places at the points from 2 on, at the parameters `ts` of cut 0.
+    fn places(ts: &[f64]) -> Vec<CutPlace> {
+        ts.iter()
+            .enumerate()
+            .map(|(k, &t)| CutPlace {
+                cut: 0,
+                t,
+                point: k + 2,
+            })
+            .collect()
+    }
+
+    /// The ranges and ends of the cuts.
+    fn pieces(cuts: &[SewCut]) -> Vec<(f64, f64, Option<[usize; 2]>)> {
+        cuts.iter().map(|c| (c.t0, c.t1, c.ends)).collect()
+    }
+
+    #[test]
+    fn a_place_within_the_tolerances_of_an_end_of_a_cut_splits_nothing() {
+        // Half the tolerance before the end: the place is the end, and no cut shorter than the tolerance arises.
+        let near = LENGTH - 0.5 * TOL;
+        let out = split_cuts(vec![line_cut()], &places(&[near]), &groups(&[0.0, LENGTH, near], TOL));
+        assert_eq!(pieces(&out), vec![(0.0, LENGTH, Some([0, 1]))]);
+        let near = 0.5 * TOL;
+        let out = split_cuts(vec![line_cut()], &places(&[near]), &groups(&[0.0, LENGTH, near], TOL));
+        assert_eq!(pieces(&out), vec![(0.0, LENGTH, Some([0, 1]))], "at the start");
+    }
+
+    #[test]
+    fn a_place_beyond_the_tolerances_of_both_ends_splits_the_cut_there() {
+        let at = 2.5 * TOL;
+        let out = split_cuts(vec![line_cut()], &places(&[at]), &groups(&[0.0, LENGTH, at], TOL));
+        assert_eq!(pieces(&out), vec![(0.0, at, Some([0, 2])), (at, LENGTH, Some([2, 1]))]);
+    }
+
+    #[test]
+    fn places_chained_within_their_tolerances_split_a_cut_once_in_any_order() {
+        // Each point with half the tolerance: 0.8 TOL apart they fall together, 1.6 TOL apart they do not, but the
+        // three are one group through the middle one, decided once for all of them. The cut is split once, at the
+        // first of them along it, whatever the order of the places.
+        let xs = [0.0, LENGTH, 5.0, 5.0 + 0.8 * TOL, 5.0 + 1.6 * TOL];
+        let g = groups(&xs, 0.5 * TOL);
+        assert_eq!(g.group_of[2], g.group_of[4], "one group through the middle point");
+        let forward = places(&xs[2..]);
+        let mut backward = forward.clone();
+        backward.reverse();
+        for order in [forward, backward] {
+            let out = split_cuts(vec![line_cut()], &order, &g);
+            assert_eq!(
+                pieces(&out),
+                vec![(0.0, 5.0, Some([0, 2])), (5.0, LENGTH, Some([2, 1]))]
+            );
+        }
+    }
+
+    #[test]
+    fn places_of_two_groups_apart_by_more_than_their_tolerances_split_a_cut_twice() {
+        // 1.5 tolerances apart with half the tolerance each: two groups.
+        let xs = [0.0, LENGTH, 5.0, 5.0 + 1.5 * TOL];
+        let out = split_cuts(vec![line_cut()], &places(&xs[2..]), &groups(&xs, 0.5 * TOL));
+        assert_eq!(
+            pieces(&out),
+            vec![
+                (0.0, 5.0, Some([0, 2])),
+                (5.0, xs[3], Some([2, 3])),
+                (xs[3], LENGTH, Some([3, 1]))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cut_whose_ends_are_one_group_goes_below_the_minimum_size_and_stays_as_a_loop_above_it() {
+        // A stretch of half the tolerance between two points of one group is a place, no cut.
+        let short = cut(
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            0.0,
+            0.5 * TOL,
+            Some([0, 1]),
+        );
+        assert!(split_cuts(vec![short], &[], &groups(&[0.0, 0.5 * TOL], TOL)).is_empty());
+        // A whole circle of radius 1 from the point at its seam back to it: a loop at one vertex, far longer than
+        // MIN_FEATURE_FACTOR times the tolerance.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 1.0));
+        let end = TAU - TOL;
+        let ends = [circle.eval(0.0), circle.eval(end)];
+        const { assert!(MIN_FEATURE_FACTOR * TOL < TAU) };
+        let out = split_cuts(
+            vec![cut(circle.clone(), 0.0, end, Some([0, 1]))],
+            &[],
+            &groups_at(&ends, TOL),
+        );
+        assert_eq!(pieces(&out), vec![(0.0, end, Some([0, 1]))]);
+    }
+
+    #[test]
+    fn a_closed_cut_is_split_at_its_places_around_its_period_once_per_group() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 1.0));
+        // Two places a quarter turn apart and one within the tolerances of the second: two groups.
+        let ts = [1.0, 2.0, 2.0 + 0.5 * TOL];
+        // The points 0 and 1 are no ends of the closed cut; they stand apart, far from the places.
+        let positions: Vec<Vec3> = [Vec3::new(5.0, 0.0, 0.0), Vec3::new(-5.0, 0.0, 0.0)]
+            .into_iter()
+            .chain(ts.iter().map(|&t| circle.eval(t)))
+            .collect();
+        let out = split_cuts(
+            vec![cut(circle.clone(), 0.0, TAU, None)],
+            &places(&ts),
+            &groups_at(&positions, TOL),
+        );
+        assert_eq!(
+            pieces(&out),
+            vec![(1.0, 2.0, Some([2, 3])), (2.0, 1.0 + TAU, Some([3, 2]))]
+        );
+    }
 }
