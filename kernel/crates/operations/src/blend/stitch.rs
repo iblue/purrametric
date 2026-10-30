@@ -48,7 +48,7 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, co
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, larger_exact, part_bound, second_order_reach, smaller_exact,
+    classify, compare_exact, compare_with_tolerance, larger_exact, part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -1768,15 +1768,16 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
         }
         out.extend(pieces.into_iter().filter(|c| match c.ends {
             Some([a, b]) if group(a) == group(b) => {
-                let least = MIN_FEATURE_FACTOR * groups.groups[group(a)].tol;
-                // A length the curve cannot give is no stretch within the place.
-                !c.curve.length(c.t0, c.t1).is_ok_and(|length| {
-                    compare_exact(
-                        length,
-                        least,
-                        "a length against the minimum size, which is the rule: a cut of the minimum size meets it",
-                    ) == Ordering::Less
-                })
+                let tol = groups.groups[group(a)].tol;
+                let least = MIN_FEATURE_FACTOR * tol;
+                // A length the curve cannot give is no stretch within the place. A measured length: within the
+                // tolerance (of the group) of the minimum size it does not surely reach it, and counts as below it.
+                !c.curve
+                    .length(c.t0, c.t1)
+                    .is_ok_and(|length| match compare_with_tolerance(length, least, tol) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    })
             }
             _ => true,
         }));
@@ -1816,12 +1817,13 @@ fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
     let short = |p: usize| {
         let piece = &traced.pieces[p];
         let (a, b) = piece.range;
+        // A measured length: within the linear resolution of the width of the strip it does not surely reach it, and
+        // counts as below it (short, joined through, not cut).
         world.edge(piece.edge).curve().length(a, b).is_ok_and(|length| {
-            compare_exact(
-                length,
-                piece.width,
-                "a length against the width of its strip, which is the rule: a piece that long turns the bands",
-            ) == Ordering::Less
+            match compare_with_tolerance(length, piece.width, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
         })
     };
     let target = crosses(j);
