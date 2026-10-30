@@ -6,13 +6,18 @@
 //! them by more than the largest local tolerance (an exporter's approximation of their intersection), the edge gets
 //! the intersection of their surfaces instead (see [`edge_geometry`]).
 
+use std::cmp::Ordering;
+
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, DistanceCheck, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{Curve, CurveEval, PCurve, Surface, SurfaceEval, representative_from};
 use pm_naming::Name;
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, same_parameter};
+use pm_numerics::{
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, compare_exact,
+    compare_parameters, larger_exact, same_parameter,
+};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
@@ -237,14 +242,24 @@ pub(crate) fn import_solids(
         for (i, &e) in edges.iter().enumerate() {
             let deviation = world.edge(e).deviation();
             check_tolerance(deviation, ImportCell::Edge(i))?;
-            if deviation > LINEAR_RESOLUTION {
+            if compare_exact(
+                deviation,
+                LINEAR_RESOLUTION,
+                "a measured deviation against the resolution an empty tolerance means: one at the resolution means the same as none",
+            ) == Ordering::Greater
+            {
                 world.edge_mut(e).set_tol(deviation);
             }
         }
         for (i, &v) in vertices.iter().enumerate() {
             let deviation = world.vertex(v).deviation();
             check_tolerance(deviation, ImportCell::Vertex(i))?;
-            if deviation > LINEAR_RESOLUTION {
+            if compare_exact(
+                deviation,
+                LINEAR_RESOLUTION,
+                "a measured deviation against the resolution an empty tolerance means: one at the resolution means the same as none",
+            ) == Ordering::Greater
+            {
                 world.vertex_mut(v).set_tol(deviation);
             }
         }
@@ -254,7 +269,12 @@ pub(crate) fn import_solids(
 
 /// Fails if a measured deviation exceeds the largest local tolerance, which an edge or a vertex may then not get.
 fn check_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> {
-    if deviation > MAX_LOCAL_TOL {
+    if compare_exact(
+        deviation,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+    {
         return Err(ImportError::OutOfTolerance { cell, deviation });
     }
     Ok(())
@@ -281,7 +301,15 @@ fn check_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> 
 fn edge_geometry(spec: &BoundarySpec, i: usize, lanes: &[(usize, &Surface)]) -> Result<EdgeGeometry, ImportError> {
     let (range, offset) = edge_range(spec, i)?;
     let failure = match given(spec, i, lanes, range, offset) {
-        Ok((geometry, deviation)) if deviation <= MAX_LOCAL_TOL => return Ok(geometry),
+        Ok((geometry, deviation))
+            if compare_exact(
+                deviation,
+                MAX_LOCAL_TOL,
+                "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+            ) != Ordering::Greater =>
+        {
+            return Ok(geometry);
+        }
         Ok((_, deviation)) => ImportError::OutOfTolerance {
             cell: ImportCell::Edge(i),
             deviation,
@@ -306,7 +334,12 @@ fn given(
     (t0, t1): (f64, f64),
     offset: f64,
 ) -> Result<(EdgeGeometry, f64), ImportError> {
-    if offset > MAX_LOCAL_TOL {
+    if compare_exact(
+        offset,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+    {
         return Err(ImportError::VertexOffCurve {
             edge: i,
             distance: offset,
@@ -317,7 +350,11 @@ fn given(
     let mut deviation: f64 = 0.0;
     for &(face, surface) in lanes {
         let pcurve = lane_curve(spec, i, t0, t1, surface).map_err(|error| ImportError::Fit { face, error })?;
-        deviation = deviation.max(curve.deviation_on_surface(surface, &pcurve, t0, t1));
+        deviation = larger_exact(
+            deviation,
+            curve.deviation_on_surface(surface, &pcurve, t0, t1),
+            "measured deviations, of which the largest bounds all; a tie changes nothing",
+        );
         pcurves.push((face, pcurve));
     }
     let geometry = EdgeGeometry {
@@ -373,8 +410,19 @@ fn intersected(
     let reach = through
         .iter()
         .flat_map(|&p| [a.project(p, region.uv_a).1, b.project(p, region.uv_b).1])
-        .fold(0.0, f64::max);
-    if reach > MAX_LOCAL_TOL {
+        .fold(0.0, |largest, d| {
+            larger_exact(
+                largest,
+                d,
+                "measured distances, of which the largest bounds all; a tie changes nothing",
+            )
+        });
+    if compare_exact(
+        reach,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+    {
         return None;
     }
     let hints = Hints {
@@ -391,7 +439,14 @@ fn intersected(
             return None;
         };
         let reversed = match (hint(s), hint(e)) {
-            (Some(0), Some(0)) if closed => branch.curve.derivative(branch.t0).dot(edge.curve.derivative(t0)) < 0.0,
+            (Some(0), Some(0)) if closed => {
+                compare_exact(
+                    branch.curve.derivative(branch.t0).dot(edge.curve.derivative(t0)),
+                    0.0,
+                    "tangents of a branch and of the curve it replaces at their common vertex, both along the edge or \
+                     against each other: their dot product is far from zero",
+                ) == Ordering::Less
+            }
             (Some(0), Some(1)) if !closed => false,
             (Some(1), Some(0)) if !closed => true,
             _ => return None,
@@ -399,7 +454,13 @@ fn intersected(
         let middle = branch.curve.eval((branch.t0 + branch.t1) / 2.0);
         Some((branch, reversed, edge.curve.project(middle, t0, t1).1))
     });
-    let (branch, reversed, _) = candidates.min_by(|x, y| x.2.total_cmp(&y.2))?;
+    let (branch, reversed, _) = candidates.min_by(|x, y| {
+        compare_exact(
+            x.2,
+            y.2,
+            "distances of the candidates from the curve, the nearest of which wins; a tie keeps the first",
+        )
+    })?;
     if !matches!(
         edge.curve
             .max_distance_to_curve(&branch.curve, t0, t1, MAX_CURVE_APPROXIMATION),
@@ -437,10 +498,17 @@ fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), Import
         }
         None => e.curve.project(spec.vertices[e.end], lo, hi),
     };
-    if t1 <= t0 || same_parameter(t1, t0) {
-        return Err(ImportError::EmptyEdge(i));
+    match compare_parameters(t1, t0) {
+        // Before the start, or at it within the parameter resolution: no length.
+        Comparison::Less | Comparison::Within => return Err(ImportError::EmptyEdge(i)),
+        Comparison::Greater => {}
     }
-    Ok(((t0, t1), start.max(end)))
+    let offset = larger_exact(
+        start,
+        end,
+        "distances of the two vertices from the curve, the larger of which bounds both; a tie changes nothing",
+    );
+    Ok(((t0, t1), offset))
 }
 
 /// The range in which the parameters of the vertices of an edge on `curve` are sought: one period of a periodic

@@ -2,12 +2,13 @@
 //! (u, v). Tests and tools build bounded pieces of surfaces with it, e.g. to intersect two faces in isolation, as the
 //! kernel intersects them inside a boolean or a blend, where the loops bound the search.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, Line2, PCurve, ParameterAxis, Surface, SurfaceCurve, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
 use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
 use pm_trace::{Module, Span, Trace};
 
@@ -112,7 +113,7 @@ fn coincident(points: &[Vec<Vec3>]) -> Result<(), SheetError> {
             .flat_map(|(l, ps)| ps.iter().enumerate().map(move |(i, &p)| ((l, i), p)))
     };
     for (k, (first, p)) in all().enumerate() {
-        if let Some((second, _)) = all().skip(k + 1).find(|&(_, q)| p.dist(q) <= LINEAR_RESOLUTION) {
+        if let Some((second, _)) = all().skip(k + 1).find(|&(_, q)| p.coincides(q, LINEAR_RESOLUTION)) {
             return Err(SheetError::CornersCoincide { first, second });
         }
     }
@@ -140,9 +141,17 @@ impl Side {
     /// a curve on the surface. Rejected: a curve on the surface for every side, which would hide from the intersections
     /// the closed forms of the rims every face of a feature has.
     fn between(surface: &Surface, a: Vec2, b: Vec2) -> Side {
-        let axis = if a.y == b.y {
+        // Coordinates of corners as given: a side of constant v or u is given with equal coordinates.
+        let equal = |x: f64, y: f64| {
+            compare_exact(
+                x,
+                y,
+                "coordinates of corners as given, of which a side of constant v or u has two equal",
+            ) == Ordering::Equal
+        };
+        let axis = if equal(a.y, b.y) {
             Some(ParameterAxis::U)
-        } else if a.x == b.x {
+        } else if equal(a.x, b.x) {
             Some(ParameterAxis::V)
         } else {
             None
@@ -155,9 +164,13 @@ impl Side {
                 let origin = Vec2::ZERO.with_component(across, at);
                 return Side {
                     curve,
-                    t0: from.min(to),
-                    t1: from.max(to),
-                    direction: if from < to {
+                    t0: smaller_exact(
+                        from,
+                        to,
+                        "the ends of a side as given, the smaller of which is its start",
+                    ),
+                    t1: larger_exact(from, to, "the ends of a side as given, the larger of which is its end"),
+                    direction: if compare_exact(from, to, "the ends of a side as given") == Ordering::Less {
                         Direction::Along
                     } else {
                         Direction::Against

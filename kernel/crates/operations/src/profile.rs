@@ -1,10 +1,12 @@
 //! The planar sheet of a profile: loops of pieces of curves with their corners, as the boundary of a region of a
 //! sketch delivers them.
 
+use std::cmp::Ordering;
+
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, same_parameter};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, same_parameter};
 use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
@@ -70,13 +72,18 @@ fn check(loops: &[ProfileLoop]) -> Result<(), ProfileError> {
         }
         assert_eq!(lp.corners.len(), n, "a profile loop has a corner per segment");
         for (i, s) in lp.segments.iter().enumerate() {
-            assert!(s.t0 < s.t1, "a segment runs over t0 < t1, got [{}, {}]", s.t0, s.t1);
+            assert!(
+                compare_exact(s.t0, s.t1, "the ends of a segment as given, checked as given") == Ordering::Less,
+                "a segment runs over t0 < t1, got [{}, {}]",
+                s.t0,
+                s.t1
+            );
             let (start, end) = ends(s);
-            if start.dist(lp.corners[i]) > LINEAR_RESOLUTION {
+            if !start.coincides(lp.corners[i], LINEAR_RESOLUTION) {
                 return Err(ProfileError::GapAtCorner { r#loop: l, corner: i });
             }
             let next = (i + 1) % n;
-            if end.dist(lp.corners[next]) > LINEAR_RESOLUTION {
+            if !end.coincides(lp.corners[next], LINEAR_RESOLUTION) {
                 return Err(ProfileError::GapAtCorner {
                     r#loop: l,
                     corner: next,

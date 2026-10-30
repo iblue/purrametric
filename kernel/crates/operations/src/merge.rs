@@ -9,6 +9,7 @@
 //! Only what the operation touched is looked at: the faces across the edges it passes, the vertices of those edges
 //! and the vertices of the edges the merges remove, so the cost does not depend on the size of the bodies.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::FaceExtent;
@@ -16,7 +17,10 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
-use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, Vec2, same_parameter};
+use pm_numerics::{
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, larger_exact,
+    same_parameter,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, VertexId, VertexRef, World};
 
@@ -162,9 +166,30 @@ fn section(curve: &Curve, (t0, t1): (f64, f64), surface: &Surface, uv: Box2, tol
         .intersect_surface(surface, t0, t1, uv, tol + LINEAR_RESOLUTION)
         .ok()?;
     match x.sections.as_slice() {
-        [s] if s.t0 == t0 && s.t1 == t1 && s.deviation <= tol => Some(s.pcurve.clone()),
+        [s] if covers(s, (t0, t1), tol) => Some(s.pcurve.clone()),
         _ => None,
     }
+}
+
+/// True if the section `s` covers the whole range [t0, t1] it was asked over and lies within `tol` of the surface.
+/// The ends of a section over the whole range are those of the range, which the intersection passes on as given.
+fn covers(s: &pm_geometric_algorithms::CurveSurfaceSection, (t0, t1): (f64, f64), tol: f64) -> bool {
+    compare_exact(
+        s.t0,
+        t0,
+        "the ends of a section against the range it was asked over, whose ends the intersection passes on",
+    ) == Ordering::Equal
+        && compare_exact(
+            s.t1,
+            t1,
+            "the ends of a section against the range it was asked over, whose ends the intersection passes on",
+        ) == Ordering::Equal
+        && compare_exact(
+            s.deviation,
+            tol,
+            "a deviation against the tolerance it is checked against: the tolerance is the contract, a deviation at \
+             it holds",
+        ) != Ordering::Greater
 }
 
 /// Merges the two edges at `vertex` into one if it has no other edge, both run between the same faces, and the
@@ -204,7 +229,11 @@ fn merge_edges_at(world: &mut World, vertex: VertexId) {
     } else {
         (t, k.t1())
     };
-    let tol = k.tolerance().max(o.tolerance());
+    let tol = larger_exact(
+        k.tolerance(),
+        o.tolerance(),
+        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+    );
     let at = if k.end().map(|v| v.id()) == Some(vertex) {
         k.t1()
     } else {
@@ -294,10 +323,17 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
     let at_end = id(k.end()) == Some(vertex);
     let starts_here = id(o.start()) == Some(vertex);
     if k.curve() == o.curve() {
-        if at_end && starts_here && o.t0() == k.t1() {
+        let shared = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "ends of the pieces of one split curve, which share the parameter of the split exactly",
+            ) == Ordering::Equal
+        };
+        if at_end && starts_here && shared(o.t0(), k.t1()) {
             return Some((o.t1(), true));
         }
-        if !at_end && !starts_here && o.t1() == k.t0() {
+        if !at_end && !starts_here && shared(o.t1(), k.t0()) {
             return Some((o.t0(), true));
         }
     }
@@ -312,8 +348,14 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
     let far = if starts_here { o.end() } else { o.start() }?.point();
     let tol = k.tolerance() + o.tolerance();
     let (t, distance) = curve.project(far, window.0, window.1);
-    let beyond = (if at_end { t > at } else { t < at }) && !same_parameter(t, at);
-    if distance > tol || !beyond {
+    // Beyond the vertex by more than the parameter resolution, on the side of `other`.
+    let beyond = compare_parameters(t, at) == if at_end { Comparison::Greater } else { Comparison::Less };
+    // Within the sum of the tolerances, the far end lies on the curve. A distance is not negative.
+    let off = |distance: f64| match classify(distance, tol) {
+        Comparison::Less | Comparison::Within => false,
+        Comparison::Greater => true,
+    };
+    if off(distance) || !beyond {
         return None;
     }
     if !matches!(
@@ -326,7 +368,8 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
         let middle = o.middle();
         let (lo, hi) = if at_end { (at, t) } else { (t, at) };
         let (t0, t1) = if at_end { (k.t0(), t) } else { (t, k.t1()) };
-        if curve.project(middle, lo, hi).1 > tol || (t1 - t0 > p && !same_parameter(t1 - t0, p)) {
+        // A grown range longer than a period by more than the parameter resolution winds.
+        if off(curve.project(middle, lo, hi).1) || compare_parameters(t1 - t0, p) == Comparison::Greater {
             return None;
         }
     }
