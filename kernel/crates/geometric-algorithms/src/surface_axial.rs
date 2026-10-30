@@ -29,10 +29,14 @@
 //! circle is closed unless the parameter ranges of the search region on a periodic surface with an exact curve cut it
 //! into arcs.
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface};
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, atan2};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface, covers_period};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, larger_exact, smaller_exact,
+};
 
 use crate::create::{lies_in_plane, on_plane};
 use crate::curve_distance::project;
@@ -94,15 +98,16 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
 pub(crate) fn common_axis(a: &Surface, b: &Surface, space: &Box3, tol: f64) -> Option<Axis> {
     let size = space.diagonal();
     let parallel = |d: Vec3, e: Vec3| d.is_parallel_within(e, size, tol);
-    let off_axis = |p: Vec3, o: Vec3, z: Vec3| (p - o).perpendicular_to(z).length();
+    // The distance of a point from the axis through o along z against the tolerance: within it the point is on it.
+    let on_axis = |p: Vec3, o: Vec3, z: Vec3| classify((p - o).perpendicular_to(z).length(), tol) == Comparison::Within;
     let fixed = |s: &Surface, other: &Surface| -> Option<Axis> {
         let (o, z, x) = fixed_axis(s)?;
         let fits = match other {
             Surface::Cylinder(_) | Surface::Cone(_) | Surface::Torus(_) => {
                 let (q, w, _) = fixed_axis(other).expect("a fixed axis");
-                parallel(z, w) && off_axis(q, o, z) <= tol
+                parallel(z, w) && on_axis(q, o, z)
             }
-            Surface::Sphere(sp) => off_axis(sp.frame().origin(), o, z) <= tol,
+            Surface::Sphere(sp) => on_axis(sp.frame().origin(), o, z),
             Surface::Plane(p) => parallel(p.frame().z(), z),
             Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => false,
         };
@@ -138,28 +143,86 @@ fn extent(axis: &Axis, region: &SearchRegion) -> (f64, f64, f64) {
     let (mut lo, mut hi, mut far) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
     for c in region.space.corners() {
         let h = axis.height(c);
-        lo = lo.min(h);
-        hi = hi.max(h);
-        far = far.max((c - axis.origin).perpendicular_to(axis.z).length());
+        lo = smaller_exact(
+            lo,
+            h,
+            "heights of the corners, the outermost of which bound them; a tie changes nothing",
+        );
+        hi = larger_exact(
+            hi,
+            h,
+            "heights of the corners, the outermost of which bound them; a tie changes nothing",
+        );
+        far = larger_exact(
+            far,
+            (c - axis.origin).perpendicular_to(axis.z).length(),
+            "distances of the corners from the axis, the largest of which bounds them; a tie changes nothing",
+        );
     }
     (lo, hi, far)
 }
 
-/// The meet of a range with another.
+/// The meet of a range of parameters with another; empty where they are apart by more than the parameter resolution.
+/// Ranges that touch within the resolution meet in a range of a point, e.g. the range of heights of a region against
+/// that of a cylinder whose rim it ends at, where a plane cuts it in the circle of the rim.
 fn meet((a0, a1): (f64, f64), (b0, b1): (f64, f64)) -> Option<(f64, f64)> {
-    let (lo, hi) = (a0.max(b0), a1.min(b1));
-    (lo <= hi).then_some((lo, hi))
+    let (lo, hi) = (
+        larger_exact(
+            a0,
+            b0,
+            "starts of ranges, the later of which starts their meet; a tie changes nothing",
+        ),
+        smaller_exact(
+            a1,
+            b1,
+            "ends of ranges, the earlier of which ends their meet; a tie changes nothing",
+        ),
+    );
+    match compare_parameters(lo, hi) {
+        Comparison::Less => Some((lo, hi)),
+        // The ends a rounding apart, in either order: the range of the point between them.
+        Comparison::Within => Some((
+            smaller_exact(lo, hi, "ends a rounding apart, put in order; a tie changes nothing"),
+            larger_exact(lo, hi, "ends a rounding apart, put in order; a tie changes nothing"),
+        )),
+        Comparison::Greater => None,
+    }
 }
 
 /// The sign of the direction `d` along the axis: +1 or −1.
+///
+/// # Preconditions
+/// `d` is a unit vector parallel to the axis (the fixed axis of a surface about the common one, or the own axis of a
+/// sphere): d · z is ±1 within the angular resolution.
 fn along(axis: &Axis, d: Vec3) -> f64 {
-    if d.dot(axis.z) >= 0.0 { 1.0 } else { -1.0 }
+    match compare_exact(
+        d.dot(axis.z),
+        0.0,
+        "a direction parallel to the axis: d · z is near ±1, its sign far from the rounding",
+    ) {
+        Ordering::Greater | Ordering::Equal => 1.0,
+        Ordering::Less => -1.0,
+    }
+}
+
+/// True if the axis of the sphere `sp` is the common axis `axis` by the angular resolution: the sine of the angle
+/// between them within it. About its own axis a circle is a line of constant v on the sphere; about another one its
+/// curve there is fitted.
+fn about_own_axis(sp: &Sphere, axis: &Axis) -> bool {
+    classify(sp.frame().z().cross(axis.z).length(), ANGULAR_RESOLUTION) == Comparison::Within
 }
 
 /// The profile of `s` about `axis` within the search region (`uv` its parameter range on `s`); empty if it misses the
 /// region.
 fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<Profile> {
     let (h_lo, h_hi, far) = extent(axis, region);
+    // The range between the ends a and b of v, ascending: the ends of the heights of the region run along ±z.
+    let ascending = |a: f64, b: f64| {
+        (
+            smaller_exact(a, b, "the two ends of a range, put in order; a tie changes nothing"),
+            larger_exact(a, b, "the two ends of a range, put in order; a tie changes nothing"),
+        )
+    };
     let v_range = (uv.min.y, uv.max.y);
     let (curve, range) = match s {
         Surface::Plane(p) => {
@@ -173,7 +236,7 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             let line = Curve::Line(Line::new(axis.at(c.radius(), h), axis.z * sign));
             // v runs along ±z from the height of the origin; the heights of the region bound it.
             let (a, b) = ((h_lo - h) * sign, (h_hi - h) * sign);
-            (line, meet(v_range, (a.min(b), a.max(b)))?)
+            (line, meet(v_range, ascending(a, b))?)
         }
         Surface::Cone(c) => {
             let f = c.frame();
@@ -183,7 +246,7 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             let direction = axis.x * sin + axis.z * (cos * sign);
             let line = Curve::Line(Line::new(axis.at(c.radius(), h), direction));
             let (a, b) = ((h_lo - h) * sign / cos, (h_hi - h) * sign / cos);
-            let by_height = (a.min(b), a.max(b));
+            let by_height = ascending(a, b);
             let by_distance = (c.apex_v(), (far - c.radius()) / sin);
             (line, meet(meet(v_range, by_height)?, by_distance)?)
         }
@@ -192,11 +255,10 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.z, axis.x.cross(axis.z));
             let half = Curve::Circle(Circle::new(frame, sp.radius()));
             // About its own axis the latitude is ±v of the sphere, and the region bounds it.
-            let own = sp.frame().z().cross(axis.z).length() <= ANGULAR_RESOLUTION;
-            let range = if own {
+            let range = if about_own_axis(sp, axis) {
                 let sign = along(axis, sp.frame().z());
                 let (a, b) = (v_range.0 * sign, v_range.1 * sign);
-                meet((-FRAC_PI_2, FRAC_PI_2), (a.min(b), a.max(b)))?
+                meet((-FRAC_PI_2, FRAC_PI_2), ascending(a, b))?
             } else {
                 (-FRAC_PI_2, FRAC_PI_2)
             };
@@ -218,7 +280,7 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             } else {
                 (-PI, PI)
             };
-            let narrow = v_range.0.is_finite() && v_range.1.is_finite() && v_range.1 - v_range.0 < TAU;
+            let narrow = !covers_period(v_range.0, v_range.1, TAU);
             let v = match (t.is_spindle(), narrow) {
                 (true, true) => meet(valid, v_range)?,
                 (false, true) => v_range,
@@ -255,7 +317,14 @@ impl Turn {
         let y = frame.local_vector(y).xy();
         Turn {
             phi: x.azimuth(),
-            sign: if x.cross(y) >= 0.0 { 1.0 } else { -1.0 },
+            sign: match compare_exact(
+                x.cross(y),
+                0.0,
+                "the turn of perpendicular unit vectors across the axis: x × y is ±1, its sign far from the rounding",
+            ) {
+                Ordering::Greater | Ordering::Equal => 1.0,
+                Ordering::Less => -1.0,
+            },
         }
     }
 
@@ -300,7 +369,7 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<Lift, Unclos
 /// The curve of a circle about the axis on a sphere, see [`Lift`].
 fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> Lift {
     let f = sp.frame();
-    if f.z().cross(axis.z).length() <= ANGULAR_RESOLUTION {
+    if about_own_axis(sp, axis) {
         let Curve::Circle(c) = circle else {
             unreachable!("the curve about an axis is a circle")
         };
@@ -311,10 +380,12 @@ fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> Lift {
     let Curve::Circle(c) = circle else {
         unreachable!("the curve about an axis is a circle")
     };
-    // A great circle in a plane through the axis of the sphere runs through both poles along two meridians.
-    let great = c.frame().origin().dist(f.origin()) <= LINEAR_RESOLUTION
-        && (c.radius() - sp.radius()).abs() <= LINEAR_RESOLUTION;
-    if great && c.frame().z().dot(f.z()).abs() <= ANGULAR_RESOLUTION {
+    // A great circle in a plane through the axis of the sphere runs through both poles along two meridians: its centre
+    // and radius those of the sphere within the linear resolution, its unit normal perpendicular to the axis within
+    // the angular resolution. Otherwise its curve is fitted.
+    let great = c.frame().origin().coincides(f.origin(), LINEAR_RESOLUTION)
+        && compare_with_tolerance(c.radius(), sp.radius(), LINEAR_RESOLUTION) == Comparison::Within;
+    if great && classify(c.frame().z().dot(f.z()), ANGULAR_RESOLUTION) == Comparison::Within {
         let north = f.origin() + f.z() * sp.radius();
         let local = c.frame().local(north);
         let t_north = local.azimuth();
@@ -336,7 +407,7 @@ fn poles_on(circle: &Circle, s: &Surface) -> Vec<f64> {
             let pole = f.origin() + f.z() * (sp.radius() * sign);
             let local = circle.frame().local(pole);
             let t = local.azimuth();
-            (circle.eval(t).dist(pole) <= LINEAR_RESOLUTION).then_some(t)
+            circle.eval(t).coincides(pole, LINEAR_RESOLUTION).then_some(t)
         })
         .collect()
 }
@@ -391,10 +462,14 @@ pub(crate) fn about(
             _ => (p.position, p.t, p.s),
         };
         let (rho, h) = ((at - axis.origin).dot(axis.x), axis.height(at));
-        if rho < -tol {
-            continue;
-        }
-        if rho <= tol {
+        // The distance of the point from the axis in the half plane against the tolerance: beyond it on the other side
+        // the point belongs to no profile, within it the circle shrinks to a point on the axis.
+        let on_axis = match classify(rho, tol) {
+            Comparison::Less => continue,
+            Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if on_axis {
             let position = axis.at(0.0, h);
             geometry.points.push(IntersectionPoint {
                 position,
