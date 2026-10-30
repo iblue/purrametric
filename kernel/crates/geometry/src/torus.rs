@@ -1,11 +1,13 @@
 //! The torus: S(u, v) = o + (R + r·cos v)·r(u) + r·sin v·z, u the angle about the axis, v the angle about the circle of
 //! the tube.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, acos, atan2, cos_sin_derivative, sin_cos,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, acos, atan2, clamp_exact, classify,
+    compare_exact, cos_sin_derivative, larger_exact, sin_cos, smaller_exact,
 };
 
 use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
@@ -50,11 +52,15 @@ impl Torus {
     /// r > 0, R > −r, R ≠ 0, both finite.
     pub fn new(frame: Frame, major: f64, minor: f64) -> Torus {
         assert!(
-            minor > 0.0 && minor.is_finite(),
+            compare_exact(minor, 0.0, "a radius as given, checked as the invariant of the type") == Ordering::Greater
+                && minor.is_finite(),
             "the minor radius of a torus is positive, got {minor}"
         );
         assert!(
-            major > -minor && major != 0.0 && major.is_finite(),
+            compare_exact(major, -minor, "radii as given, checked as the invariant of the type") == Ordering::Greater
+                && compare_exact(major, 0.0, "a radius as given, checked as the invariant of the type")
+                    != Ordering::Equal
+                && major.is_finite(),
             "the major radius of a torus is above −minor and not zero, got {major} with the minor {minor}"
         );
         Torus { frame, major, minor }
@@ -77,8 +83,16 @@ impl Torus {
 
     /// True for the spindle torus (apple or lemon) and the horn torus, |R| ≤ r: v is bounded by the poles on the axis
     /// (see [`Torus`]).
+    ///
+    /// Decision: exact on the stored radii. The kind is a property of the type, not a measurement: periods, domain and
+    /// signed distance follow from it, and they must agree for every call. A torus with R a rounding above r is a ring
+    /// whose hole is below the resolution; that is the input, not noise of a computation here.
     pub fn is_spindle(&self) -> bool {
-        self.major <= self.minor
+        compare_exact(
+            self.major,
+            self.minor,
+            "the stored radii decide the kind of the torus, the horn (R = r) a spindle by the decision of the type",
+        ) != Ordering::Greater
     }
 
     /// For the spindle torus the end v_a of the valid arc v ∈ [−v_a, v_a], with cos v_a = −R / r; π for the horn
@@ -159,7 +173,15 @@ impl SurfaceEval for Torus {
         let height = conic_range(0.0, 0.0, self.minor, v0, v1);
         let f = &self.frame;
         let arc = |rho: f64| conic_box(f.origin(), f.x() * rho, f.y() * rho, u0, u1);
-        let arcs = union3(arc(cos.lo.max(0.0)), arc(cos.hi.max(0.0)));
+        // A radius below 0 lies beyond the domain of a spindle, where the arc has shrunk to the axis.
+        let on_axis = |rho: f64| {
+            larger_exact(
+                rho,
+                0.0,
+                "a radius beyond the domain is that of the axis; a tie changes nothing",
+            )
+        };
+        let arcs = union3(arc(on_axis(cos.lo)), arc(on_axis(cos.hi)));
         box3(plus3(arcs, sweep3(f.z(), height.lo, height.hi)))
     }
 
@@ -186,7 +208,7 @@ impl SurfaceEval for Torus {
     /// it (for a lemon or an apple R + r·cos v changes sign only beyond the domain), and |S_v| = r. Exact.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let rho = conic_range(self.major, self.minor, 0.0, region.min.y, region.max.y);
-        Some(Vec2::new(rho.lo.abs().max(rho.hi.abs()), self.minor))
+        Some(Vec2::new(rho.largest_magnitude(), self.minor))
     }
 
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
@@ -194,13 +216,7 @@ impl SurfaceEval for Torus {
         match axis {
             ParameterAxis::U => {
                 let (s, c) = sin_cos(at);
-                let rho = self.major + self.minor * c;
-                (rho > LINEAR_RESOLUTION).then(|| {
-                    Curve::Circle(Circle::new(
-                        Frame::from_axes(f.origin() + f.z() * (self.minor * s), f.x(), f.y(), f.z()),
-                        rho,
-                    ))
-                })
+                Circle::about_axis(f, self.minor * s, self.major + self.minor * c).map(Curve::Circle)
             }
             ParameterAxis::V => {
                 let r = f.radial(at);
@@ -221,7 +237,7 @@ impl AnalyticSurface for Torus {
 
     /// Only for R > r: otherwise the distance is also zero on the part of the torus that is not the surface.
     fn is_implicit(&self) -> bool {
-        self.major > self.minor
+        !self.is_spindle()
     }
 
     /// σ·(√((ρ_p − R)² + h²) − r), the distance to the circle of the tube in the half plane of `p`, gradient the
@@ -236,7 +252,12 @@ impl AnalyticSurface for Torus {
         let (a, h) = (rho - self.major, l.z);
         let tube = Vec2::new(a, h).length();
         let sigma = self.frame.sigma();
-        let gradient = if tube > 0.0 {
+        let gradient = if compare_exact(
+            tube,
+            0.0,
+            "a length as computed: only 0 has no direction, any other is the direction from the middle circle",
+        ) == Ordering::Greater
+        {
             (radial * a + self.frame.z() * h) * (1.0 / tube)
         } else {
             radial
@@ -255,7 +276,15 @@ impl AnalyticSurface for Torus {
             return Vec2::new(u, unroll(v, near.y, TAU));
         }
         let end = self.spindle_end();
-        Vec2::new(u, v.clamp(-end, end))
+        Vec2::new(
+            u,
+            clamp_exact(
+                v,
+                -end,
+                end,
+                "an angle beyond an end of the arc has its foot at that end, continuous there; a tie changes nothing",
+            ),
+        )
     }
 
     /// The angle of `p` on the circle of the tube at u, with ρ = (p − o) · r(u).
@@ -283,14 +312,37 @@ impl AnalyticSurface for Torus {
         };
         let (near, far) = spread.distances();
         let (across, (low, high)) = ((near - self.major, far - self.major), spread.heights);
-        if across.0 <= 0.0 && 0.0 <= across.1 && low <= 0.0 && 0.0 <= high {
+        // The rectangle holds the middle circle where it reaches it from both sides in both coordinates. A side within
+        // the linear resolution of the circle may hold it: no statement, which is the answer that holds either way.
+        let reaches_down = |lo: f64| match classify(lo, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        let reaches_up = |hi: f64| match classify(hi, LINEAR_RESOLUTION) {
+            Comparison::Within | Comparison::Greater => true,
+            Comparison::Less => false,
+        };
+        if reaches_down(across.0) && reaches_up(across.1) && reaches_down(low) && reaches_up(high) {
             return NormalCone::all();
         }
         let middle = atan2((low + high) / 2.0, (across.0 + across.1) / 2.0);
         let (lo, hi) = [(across.0, low), (across.0, high), (across.1, low), (across.1, high)]
             .iter()
             .map(|&(a, h)| unroll(atan2(h, a), middle, TAU) - middle)
-            .fold((0.0, 0.0), |(lo, hi): (f64, f64), x| (lo.min(x), hi.max(x)));
+            .fold((0.0, 0.0), |(lo, hi): (f64, f64), x| {
+                (
+                    smaller_exact(
+                        lo,
+                        x,
+                        "angles of the corners, the outermost of which bound them; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        hi,
+                        x,
+                        "angles of the corners, the outermost of which bound them; a tie changes nothing",
+                    ),
+                )
+            });
         self.normal_cone(Box2::new(
             Vec2::new(spread.azimuth - half, middle + lo),
             Vec2::new(spread.azimuth + half, middle + hi),

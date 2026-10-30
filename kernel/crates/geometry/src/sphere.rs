@@ -1,10 +1,12 @@
 //! The sphere: S(u, v) = o + ρ·(cos v·r(u) + sin v·z), u the longitude, v the latitude.
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, asin, atan2, cos_sin_derivative, sin_cos,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Transform, Vec2, Vec3, asin, atan2, classify,
+    compare_exact, compare_with_tolerance, cos_sin_derivative, sin_cos,
 };
 
 use crate::analytic_box::{Range, box3, conic_box, conic_range, union3};
@@ -25,9 +27,13 @@ use crate::surface::Surface;
 pub(crate) fn latitude_cone(frame: &Frame, region: Box2) -> NormalCone {
     let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
     let cos = conic_range(0.0, 1.0, 0.0, v0, v1);
-    let widest = cos.lo.abs().max(cos.hi.abs());
-    let half = (v1 - v0) / 2.0 + (u1 - u0) / 2.0 * widest;
-    if half >= PI {
+    let half = (v1 - v0) / 2.0 + (u1 - u0) / 2.0 * cos.largest_magnitude();
+    if compare_exact(
+        half,
+        PI,
+        "a half angle against that of every direction: from π on the cone is all of them, and a tie changes nothing",
+    ) != Ordering::Less
+    {
         return NormalCone::all();
     }
     let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
@@ -55,7 +61,8 @@ impl Sphere {
     /// `radius` > 0 and finite.
     pub fn new(frame: Frame, radius: f64) -> Sphere {
         assert!(
-            radius > 0.0 && radius.is_finite(),
+            compare_exact(radius, 0.0, "a radius as given, checked as the invariant of the type") == Ordering::Greater
+                && radius.is_finite(),
             "the radius of a sphere is positive, got {radius}"
         );
         Sphere { frame, radius }
@@ -79,7 +86,8 @@ impl Sphere {
     /// its own, e.g. the contact curve of a ring blend between two spheres along the circle where they meet.
     ///
     /// # Preconditions
-    /// The circle lies on the sphere and passes through neither pole.
+    /// The circle lies on the sphere and passes through neither pole: its plane keeps both farther than the
+    /// [`LINEAR_RESOLUTION`].
     ///
     /// # Cost
     /// O(1).
@@ -88,26 +96,45 @@ impl Sphere {
         let normal = f.x().cross(f.y());
         let pole = self.frame.z() * self.radius;
         let side = |p: Vec3| (p - f.origin()).dot(normal);
-        let (north, south) = (side(self.frame.origin() + pole), side(self.frame.origin() - pole));
-        assert!(
-            north != 0.0 && south != 0.0,
-            "a circle on a sphere whose winding is asked passes through no pole"
+        // The distances of the poles from the plane of the circle, against the linear resolution: a pole within it
+        // lies on the circle, which the precondition excludes.
+        let (north, south) = (
+            classify(side(self.frame.origin() + pole), LINEAR_RESOLUTION),
+            classify(side(self.frame.origin() - pole), LINEAR_RESOLUTION),
         );
-        if (north > 0.0) == (south > 0.0) {
-            return 0.0;
+        match (north, south) {
+            (Comparison::Within, _) | (_, Comparison::Within) => {
+                panic!("a circle on a sphere whose winding is asked passes through no pole")
+            }
+            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => return 0.0,
+            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => {}
         }
         let about = self.frame.x().cross(self.frame.y());
-        if normal.dot(about) > 0.0 { TAU } else { -TAU }
+        // The poles lie on opposite sides of the plane, each beyond the resolution: their distances differ by
+        // 2·radius·(normal · axis), so its sign is far from the rounding.
+        match compare_exact(
+            normal.dot(about),
+            0.0,
+            "the sign of the normal against the axis where the plane separates the poles beyond the resolution",
+        ) {
+            Ordering::Greater => TAU,
+            Ordering::Less | Ordering::Equal => -TAU,
+        }
     }
 
     /// True if the point o + radius·e lies in the image of `region`, e a unit vector in local coordinates.
     fn reaches(&self, local: Vec3, region: Box2) -> bool {
         let rho = local.radial_distance();
         let v = atan2(local.z, rho);
-        if v < region.min.y || v > region.max.y {
-            return false;
+        match pm_numerics::Range::new(region.min.y, region.max.y).holds(v) {
+            Placement::Before | Placement::Beyond => return false,
+            Placement::Within => {}
         }
-        rho == 0.0 || contains_angle(region.min.x, region.max.x, local.azimuth())
+        // A point within the linear resolution of a pole lies on every meridian of the region.
+        match classify(rho * self.radius, LINEAR_RESOLUTION) {
+            Comparison::Within => true,
+            Comparison::Less | Comparison::Greater => contains_angle(region.min.x, region.max.x, local.azimuth()),
+        }
     }
 }
 
@@ -205,10 +232,7 @@ impl SurfaceEval for Sphere {
     /// on the equator ([`conic_range`] of cos v), and |S_v| = ρ. Exact.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let cosine = conic_range(0.0, 1.0, 0.0, region.min.y, region.max.y);
-        Some(Vec2::new(
-            self.radius * cosine.lo.abs().max(cosine.hi.abs()),
-            self.radius,
-        ))
+        Some(Vec2::new(self.radius * cosine.largest_magnitude(), self.radius))
     }
 
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
@@ -216,13 +240,7 @@ impl SurfaceEval for Sphere {
         match axis {
             ParameterAxis::U => {
                 let (s, c) = sin_cos(at);
-                let rho = self.radius * c;
-                (rho > LINEAR_RESOLUTION).then(|| {
-                    Curve::Circle(Circle::new(
-                        Frame::from_axes(f.origin() + f.z() * (self.radius * s), f.x(), f.y(), f.z()),
-                        rho,
-                    ))
-                })
+                Circle::about_axis(f, self.radius * s, self.radius * c).map(Curve::Circle)
             }
             ParameterAxis::V => {
                 let r = f.radial(at);
@@ -256,7 +274,12 @@ impl AnalyticSurface for Sphere {
         let d = p - self.frame.origin();
         let length = d.length();
         let sigma = self.frame.sigma();
-        let direction = if length > 0.0 {
+        let direction = if compare_exact(
+            length,
+            0.0,
+            "a length as computed: only 0 has no direction, any other is the direction from the centre",
+        ) == Ordering::Greater
+        {
             d * (1.0 / length)
         } else {
             self.frame.z()
@@ -294,8 +317,10 @@ impl AnalyticSurface for Sphere {
         );
         let towards = bounds.center() - self.frame.origin();
         let (distance, half) = (towards.length(), bounds.diagonal() / 2.0);
-        if half >= distance {
-            return NormalCone::all();
+        // A ball within the linear resolution of the centre may reach it: no statement, which holds either way.
+        match compare_with_tolerance(half, distance, LINEAR_RESOLUTION) {
+            Comparison::Within | Comparison::Greater => return NormalCone::all(),
+            Comparison::Less => {}
         }
         NormalCone::rounded(towards * (self.frame.sigma() / distance), asin(half / distance))
     }
