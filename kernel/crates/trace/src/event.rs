@@ -193,6 +193,14 @@ impl TraceCanvas {
     /// # Preconditions
     /// `chord` > 0 (largest deviation of the drawing from the geometry, in mm) and `angle` > 0 (largest angle between
     /// neighbouring normals or tangents, in rad).
+    #[cfg_attr(
+        dylint_lib = "float_comparison",
+        allow(
+            float_comparison,
+            reason = "pm-trace lies below pm-numerics and cannot call its comparisons; a precondition on given values, \
+                      checked exactly"
+        )
+    )]
     pub fn new(chord: f64, angle: f64) -> TraceCanvas {
         assert!(
             chord > 0.0 && angle > 0.0,

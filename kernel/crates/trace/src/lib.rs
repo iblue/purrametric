@@ -29,6 +29,8 @@
 //! This crate is the lowest of the kernel. It knows no curves, surfaces or topology: values of events are the trait
 //! [`TraceValue`], implemented by the layer each value belongs to.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod counter;
 mod event;
 mod module;
