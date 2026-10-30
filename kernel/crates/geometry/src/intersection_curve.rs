@@ -53,6 +53,7 @@
 //! - Zones where the surfaces touch near an end of a branch are not part of the definition: they join with the
 //!   crossings of branches, which the intersection of surfaces does not resolve yet.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hasher;
 use std::ops::{Add, Mul, RangeInclusive, Sub};
@@ -60,9 +61,10 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
-    Newton, PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
-    power_to_bernstein, same_parameter, sin,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
+    MODEL_SPACING, Newton, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
+    clamp_exact, classify, compare_exact, compare_parameters, larger_exact, power_to_bernstein, same_parameter, sin,
+    smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -456,7 +458,7 @@ impl SurfacePair {
                 SurfaceSide::UMin | SurfaceSide::VMin => r.min.component(axis),
                 SurfaceSide::UMax | SurfaceSide::VMax => r.max.component(axis),
             };
-            if (uv.component(axis) - bound).abs() <= PARAMETER_RESOLUTION {
+            if same_parameter(uv.component(axis), bound) {
                 let free = s.axis().other().index();
                 return uv.with_component(free, guide.component(free));
             }
@@ -537,9 +539,18 @@ impl SurfacePair {
     fn target(&self, start: GuidePoint) -> f64 {
         let na = self.a.normal(start.uv_a.x, start.uv_a.y);
         let nb = self.b.normal(start.uv_b.x, start.uv_b.y);
-        let sine = na.cross(nb).length().min(1.0);
+        let sine = smaller_exact(
+            na.cross(nb).length(),
+            1.0,
+            "a sine, at most 1 but for rounding, which the bound removes; a tie changes nothing",
+        );
         let rounding = CORRECTOR_ROUNDING * f64::EPSILON * (1.0 + start.position.max_norm());
-        (CORRECTOR_TARGET * sine).max(rounding)
+        larger_exact(
+            CORRECTOR_TARGET * sine,
+            rounding,
+            "a target and the rounding below which no residual falls, the larger of which is reachable; a tie changes \
+             nothing",
+        )
     }
 
     /// The corrector with four unknowns (u_a, v_a, u_b, v_b): a(u_a, v_a) − b(u_b, v_b) = 0 and the condition. The
@@ -554,7 +565,12 @@ impl SurfacePair {
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
         let x0: [f64; 4] = std::array::from_fn(|i| {
             let uv = if i < 2 { start.uv_a } else { start.uv_b };
-            uv.component(i % 2).clamp(lower[i], upper[i])
+            clamp_exact(
+                uv.component(i % 2),
+                lower[i],
+                upper[i],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            )
         });
         let x = Newton::solve(
             |x: &[f64; 4]| {
@@ -606,7 +622,20 @@ impl SurfacePair {
         let uv = start.uv(side);
         let r = self.bounds_near(side, uv);
         let (lower, upper) = ([r.min.x, r.min.y], [r.max.x, r.max.y]);
-        let x0 = [uv.x.clamp(lower[0], upper[0]), uv.y.clamp(lower[1], upper[1])];
+        let x0 = [
+            clamp_exact(
+                uv.x,
+                lower[0],
+                upper[0],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            ),
+            clamp_exact(
+                uv.y,
+                lower[1],
+                upper[1],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            ),
+        ];
         let x = Newton::solve(
             |x: &[f64; 2]| {
                 let d = s.derivatives(x[0], x[1], 1);
@@ -678,7 +707,12 @@ impl SurfacePair {
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
         let x0: [f64; 4] = std::array::from_fn(|i| {
             let uv = if i < 2 { start.uv_a } else { start.uv_b };
-            uv.component(i % 2).clamp(lower[i], upper[i])
+            clamp_exact(
+                uv.component(i % 2),
+                lower[i],
+                upper[i],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            )
         });
         let x = Newton::solve(
             |x: &[f64; 4]| {
@@ -739,8 +773,11 @@ impl SurfacePair {
         let (na, nb) = (da.normal()?, db.normal()?);
         let (fa, fb) = (da.fundamental_forms()?, db.fundamental_forms()?);
         let cross = na.cross(nb);
-        if cross.length() <= ANGULAR_RESOLUTION {
-            return None;
+        // The sine of the angle between the unit normals against the angular resolution: within it they are parallel
+        // and the surfaces do not cut across; a length is not negative.
+        match classify(cross.length(), ANGULAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
         }
         let tangent = cross.normalized()?;
         let (rate_a, rate_b) = (da.parameters_of(tangent)?, db.parameters_of(tangent)?);
@@ -776,20 +813,27 @@ impl SurfacePair {
     /// extent.
     fn step_width(&self, node: &GuideNode) -> f64 {
         let kappa = node.curvature.length();
-        let mut h = if kappa > 0.0 {
-            MARCH_MAX_ANGLE / kappa
-        } else {
-            MODEL_EXTENT
+        // A step width is no measurement but a bound of the march: only a curvature or a rate of exactly zero has no
+        // width to divide into, and the smallest of the widths bounds the step, a tie changing nothing.
+        let mut h = match compare_exact(kappa, 0.0, "a length, not negative, whose zero alone bounds no width") {
+            Ordering::Greater => MARCH_MAX_ANGLE / kappa,
+            Ordering::Less | Ordering::Equal => MODEL_EXTENT,
         };
-        h = h.min(MODEL_EXTENT);
+        h = smaller_exact(h, MODEL_EXTENT, "widths of a step, the smallest of which bounds it");
         for side in [Side::A, Side::B] {
             let uv = node.point().uv(side);
             let widths = self.surface(side).span_widths(uv.x, uv.y);
             let rate = node.rate(side);
             for axis in 0..2 {
                 let r = rate.component(axis).abs();
-                if r > 0.0 {
-                    h = h.min(widths.component(axis) / (MARCH_STEPS_PER_SPAN * r));
+                if compare_exact(r, 0.0, "a magnitude, not negative, whose zero alone bounds no width")
+                    == Ordering::Greater
+                {
+                    h = smaller_exact(
+                        h,
+                        widths.component(axis) / (MARCH_STEPS_PER_SPAN * r),
+                        "widths of a step, the smallest of which bounds it",
+                    );
                 }
             }
         }
@@ -834,11 +878,21 @@ impl SurfacePair {
                 .surface(side)
                 .domain_around(Box2::from_points([node.point().uv(side), uv]));
             let r = domain.bounds();
+            // A prediction within the parameter resolution of a bound has reached it: the end of the range is the
+            // end, and the step ends on it with its reason.
+            let below = |t: f64, bound: f64| match compare_parameters(t, bound) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            let above = |t: f64, bound: f64| match compare_parameters(t, bound) {
+                Comparison::Greater | Comparison::Within => true,
+                Comparison::Less => false,
+            };
             let sides = [
-                (uv.x < r.min.x, r.min.x, SurfaceSide::UMin),
-                (uv.x > r.max.x, r.max.x, SurfaceSide::UMax),
-                (uv.y < r.min.y, r.min.y, SurfaceSide::VMin),
-                (uv.y > r.max.y, r.max.y, SurfaceSide::VMax),
+                (below(uv.x, r.min.x), r.min.x, SurfaceSide::UMin),
+                (above(uv.x, r.max.x), r.max.x, SurfaceSide::UMax),
+                (below(uv.y, r.min.y), r.min.y, SurfaceSide::VMin),
+                (above(uv.y, r.max.y), r.max.y, SurfaceSide::VMax),
             ];
             if let Some(&(_, bound, s)) = sides.iter().find(|x| x.0) {
                 let limit = domain
@@ -855,7 +909,15 @@ impl SurfacePair {
         pm_trace::Trace::count(pm_trace::Counter::MarchingSteps, 1);
         let direction = node.tangent * sign;
         let mut h = h0;
-        while h >= MARCH_MIN_STEP {
+        // The bounds of a step (its smallest width, how far the corrector may move its end, how far its tangent may
+        // turn) are bounds of the march with a margin, not measurements at their edge: the bound is the decision,
+        // and a value at it is accepted.
+        while compare_exact(
+            h,
+            MARCH_MIN_STEP,
+            "a width halved from the start against the bound of the march",
+        ) != Ordering::Less
+        {
             let p = node.position + direction * h + node.curvature * (h * h / 2.0);
             let start = self.predict(node, p);
             let next = match self.crossed_bound(node, &start) {
@@ -863,9 +925,18 @@ impl SurfacePair {
                     let clamped = start.with_uv(side, start.uv(side).with_component(axis.index(), value));
                     let condition = Condition::Parameter { side, axis, value };
                     self.correct_with(clamped, condition).ok().and_then(|q| {
-                        let along = (q.position - node.position).dot(direction);
-                        let near = q.position.dist(node.position) <= h * (1.0 + MARCH_MAX_ANGLE);
-                        (along > 0.0 && near).then_some((q, Some((limit, side, axis))))
+                        // Not behind the node by more than the linear resolution. Within it the node lies at the
+                        // bound, and the step onto the bound, shorter than the resolution, ends the branch there.
+                        let ahead = match classify((q.position - node.position).dot(direction), LINEAR_RESOLUTION) {
+                            Comparison::Greater | Comparison::Within => true,
+                            Comparison::Less => false,
+                        };
+                        let near = compare_exact(
+                            q.position.dist(node.position),
+                            h * (1.0 + MARCH_MAX_ANGLE),
+                            "a distance against the bound of the march for a jump, with its margin",
+                        ) != Ordering::Greater;
+                        (ahead && near).then_some((q, Some((limit, side, axis))))
                     })
                 }
                 None => self
@@ -877,12 +948,22 @@ impl SurfacePair {
                         },
                     )
                     .ok()
-                    .filter(|q| q.position.dist(p) <= h * MARCH_MAX_ANGLE)
+                    .filter(|q| {
+                        compare_exact(
+                            q.position.dist(p),
+                            h * MARCH_MAX_ANGLE,
+                            "a distance against the bound of the march for a jump, with its margin",
+                        ) != Ordering::Greater
+                    })
                     .map(|q| (q, None)),
             };
             if let Some((q, limit)) = next
                 && let Some(n) = self.node(q, node.t)
-                && n.tangent.angle(node.tangent) <= MARCH_MAX_ANGLE
+                && compare_exact(
+                    n.tangent.angle(node.tangent),
+                    MARCH_MAX_ANGLE,
+                    "a turn against the bound of the march, with its margin",
+                ) != Ordering::Greater
             {
                 let n = GuideNode {
                     t: node.t + sign * step_length(node, n.position, n.tangent),
@@ -908,8 +989,21 @@ impl SurfacePair {
         let within = [Side::A, Side::B].map(|side| self.surface(side).search_window(node.point().uv(side)));
         let c = self.critical_point(node.point(), within).ok()?;
         let d = c.position.dist(node.position);
-        let ahead = (c.position - node.position).dot(node.tangent) * sign > 0.0;
-        (ahead && d >= MARCH_MIN_STEP && d <= h0).then_some(GuideNode {
+        // Ahead of the node by more than the linear resolution; within it the point lies beside the node, no end ahead.
+        let ahead = match classify((c.position - node.position).dot(node.tangent) * sign, LINEAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        // The smallest step and the width of the failed step bound the search, bounds of the march: a point at them
+        // counts.
+        let within_step = compare_exact(d, MARCH_MIN_STEP, "a distance against the bound of the march")
+            != Ordering::Less
+            && compare_exact(
+                d,
+                h0,
+                "a distance against the width of the failed step, a bound of the march",
+            ) != Ordering::Greater;
+        (ahead && within_step).then_some(GuideNode {
             t: node.t + sign * d,
             position: c.position,
             uv_a: c.uv_a,
@@ -959,7 +1053,14 @@ impl SurfacePair {
 fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
     let chord = to.dist(from.position);
     let half = from.tangent.angle(tangent) / 2.0;
-    if half == 0.0 { chord } else { chord * half / sin(half) }
+    match compare_exact(
+        half,
+        0.0,
+        "an angle, not negative, whose zero alone makes the ratio 0/0",
+    ) {
+        Ordering::Equal | Ordering::Less => chord,
+        Ordering::Greater => chord * half / sin(half),
+    }
 }
 
 /// The index of a parameter among the four unknowns (u_a, v_a, u_b, v_b).
@@ -2605,6 +2706,7 @@ impl BitHash for IntersectionPCurve {
 mod tests {
     use super::*;
     use crate::{Cone, Cylinder, Frame, Plane};
+    use pm_numerics::PARAMETER_RESOLUTION;
 
     /// The line x = 2, y = 0 where the plane y = 0 cuts the cylinder of radius 2 about z, from its seed (2, 0, 0).
     fn line_of_a_plane_and_a_cylinder() -> IntersectionCurve {
