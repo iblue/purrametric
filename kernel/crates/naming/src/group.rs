@@ -12,10 +12,14 @@
 //! - **Safety margins:** a piece that lies almost as close to two pieces of back then is unclear, and the feature
 //!   fails. A visible error is better than a silent swap.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_cache::Cache;
-use pm_numerics::{Box3, LINEAR_RESOLUTION, StableHasher, Vec3};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, StableHasher, Vec3, classify, compare_exact, compare_with_tolerance,
+    larger_exact, smaller_exact,
+};
 
 use crate::link::{Element, Evidence, Key, jaccard};
 use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
@@ -130,9 +134,12 @@ impl SplitGroup {
     /// O(n · log n) comparisons of boxes and O(n²) of their coincidence; the keys and one list.
     pub fn ranked(evidence: Vec<Evidence>, boxes: Vec<Box3>) -> SplitGroup {
         assert_eq!(evidence.len(), boxes.len(), "a split group has one box per member");
-        let coincide = |a: &Box3, b: &Box3| {
-            (a.min - b.min).max_norm() <= LINEAR_RESOLUTION && (a.max - b.max).max_norm() <= LINEAR_RESOLUTION
-        };
+        // Corners of boxes are points, compared number by number: a corner whose largest difference lies within the
+        // resolution is the same corner. The difference is not negative, so `Less` does not occur. Not
+        // `Vec3::coincides`, which measures the Euclidean distance and would find fewer corners equal than the rule of
+        // the six numbers.
+        let corner_coincides = |p: Vec3, q: Vec3| classify((p - q).max_norm(), LINEAR_RESOLUTION) == Comparison::Within;
+        let coincide = |a: &Box3, b: &Box3| corner_coincides(a.min, b.min) && corner_coincides(a.max, b.max);
         let mut order: Vec<usize> = (0..evidence.len()).collect();
         order.sort_by(|&a, &b| evidence[a].cmp(&evidence[b]).then(a.cmp(&b)));
         let mut keys: Vec<Option<Key>> = vec![None; evidence.len()];
@@ -207,7 +214,14 @@ impl SplitGroup {
                 elements,
                 by_element,
                 by_key,
-                frame: (hull.min, hull.diagonal().max(LINEAR_RESOLUTION)),
+                frame: (
+                    hull.min,
+                    larger_exact(
+                        hull.diagonal(),
+                        LINEAR_RESOLUTION,
+                        "a floor of the scale of the normalization: at the floor, either value is the scale",
+                    ),
+                ),
             }
         })
     }
@@ -289,19 +303,43 @@ impl SplitGroup {
                 (i, s)
             })
             .collect();
-        let best = similar.iter().fold(0.0, |m: f64, &(_, s)| m.max(s));
+        let best = similar.iter().fold(0.0, |m: f64, &(_, s)| {
+            larger_exact(
+                m,
+                s,
+                "similarities are ratios of counts, each rounded once; the largest is the best, a tie changes nothing",
+            )
+        });
         // Within the margin of a best above it only similar members can tie; otherwise every member does, as the
         // members without a shared element have similarity 0.
-        let tied: Vec<u32> = if best - NAME_MATCH_MARGIN > 0.0 {
+        let above_margin = compare_exact(
+            best,
+            NAME_MATCH_MARGIN,
+            "similarities are ratios of counts, each rounded once, with no measurement between them; a best at the \
+             margin ties every member",
+        ) == Ordering::Greater;
+        let tied: Vec<u32> = if above_margin {
             similar
                 .iter()
-                .filter(|&&(_, s)| s >= best - NAME_MATCH_MARGIN)
+                .filter(|&&(_, s)| {
+                    compare_exact(
+                        s,
+                        best - NAME_MATCH_MARGIN,
+                        "similarities are ratios of counts, each rounded once, with no measurement between them; a \
+                         similarity at the margin below the best is tied",
+                    ) != Ordering::Less
+                })
                 .map(|&(i, _)| i)
                 .collect()
         } else {
             (0..self.keys.len()).map(index).collect()
         };
-        if best > 0.0 && tied.len() == 1 {
+        let shares = compare_exact(
+            best,
+            0.0,
+            "a similarity is a ratio of counts, exactly 0 where no element is shared",
+        ) == Ordering::Greater;
+        if shares && tied.len() == 1 {
             return Choice::Member(tied[0]);
         }
         let mut nearest: Option<(u32, f64)> = None;
@@ -309,18 +347,50 @@ impl SplitGroup {
         for &i in &tied {
             let d = self.distance(i, now, j);
             match nearest {
-                Some((_, d1)) if d >= d1 => second = second.min(d),
+                Some((_, d1))
+                    if compare_exact(
+                        d,
+                        d1,
+                        "the nearer of candidates: on a tie the first stays the nearest and the other is as near",
+                    ) != Ordering::Less =>
+                {
+                    second = smaller_exact(
+                        second,
+                        d,
+                        "the nearest of the others is the second; a tie changes nothing",
+                    )
+                }
                 _ => {
                     if let Some((_, d1)) = nearest {
-                        second = second.min(d1);
+                        second = smaller_exact(
+                            second,
+                            d1,
+                            "the nearest of the others is the second; a tie changes nothing",
+                        );
                     }
                     nearest = Some((i, d));
                 }
             }
         }
-        match nearest {
-            Some((i, d)) if d <= NAME_ANCHOR_MAX && d <= NAME_ANCHOR_RATIO * second => Choice::Member(i),
-            _ => Choice::Unclear(tied),
+        let Some((i, d)) = nearest else {
+            return Choice::Unclear(tied);
+        };
+        // The distances are measured: each within the resolution of the normalized coordinates, the scaled second
+        // within that much times the ratio. Where the measurement does not tell the nearest from a threshold, it is
+        // not clearly near enough, and the choice is unclear like one beyond it.
+        let resolution = self.distance_resolution(now);
+        let near = compare_with_tolerance(d, NAME_ANCHOR_MAX, resolution);
+        let lead = compare_with_tolerance(
+            d,
+            NAME_ANCHOR_RATIO * second,
+            resolution + NAME_ANCHOR_RATIO * resolution,
+        );
+        match (near, lead) {
+            (Comparison::Less, Comparison::Less) => Choice::Member(i),
+            (Comparison::Less, Comparison::Within | Comparison::Greater)
+            | (Comparison::Within | Comparison::Greater, Comparison::Less | Comparison::Within | Comparison::Greater) => {
+                Choice::Unclear(tied)
+            }
         }
     }
 
@@ -345,15 +415,36 @@ impl SplitGroup {
     /// group normalized to the bounding box of its members (origin at its minimum, divided by its diagonal, at least
     /// the linear resolution). If `now` has a single member, both are normalized to the box of `self`.
     fn distance(&self, i: u32, now: &SplitGroup, j: u32) -> f64 {
-        let own = self.index().frame;
-        let other = if now.boxes.len() == 1 { own } else { now.index().frame };
+        let (own, other) = self.frames(now);
         let normalize = |p: Vec3, (origin, scale): (Vec3, f64)| (p - origin) * (1.0 / scale);
         let (a, b) = (&self.boxes[i as usize], &now.boxes[j as usize]);
         let pairs = [
             (normalize(a.min, own), normalize(b.min, other)),
             (normalize(a.max, own), normalize(b.max, other)),
         ];
-        pairs.iter().fold(0.0, |m: f64, (p, q)| m.max((*p - *q).max_norm()))
+        pairs.iter().fold(0.0, |m: f64, (p, q)| {
+            larger_exact(
+                m,
+                (*p - *q).max_norm(),
+                "the largest of the differences bounds all; a tie changes nothing",
+            )
+        })
+    }
+
+    /// The frames [`SplitGroup::distance`] normalizes the boxes of `self` and of `now` to: each that of its own group,
+    /// both that of `self` if `now` has a single member.
+    fn frames(&self, now: &SplitGroup) -> ((Vec3, f64), (Vec3, f64)) {
+        let own = self.index().frame;
+        let other = if now.boxes.len() == 1 { own } else { now.index().frame };
+        (own, other)
+    }
+
+    /// The resolution of a distance of [`SplitGroup::distance`] between members of `self` and `now`: the linear
+    /// resolution in the normalized coordinates of each frame, summed for the two boxes, as for two objects with
+    /// tolerances of their own.
+    fn distance_resolution(&self, now: &SplitGroup) -> f64 {
+        let ((_, own), (_, other)) = self.frames(now);
+        LINEAR_RESOLUTION / own + LINEAR_RESOLUTION / other
     }
 }
 

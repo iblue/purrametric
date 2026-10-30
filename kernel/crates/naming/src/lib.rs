@@ -21,6 +21,8 @@
 //! This crate lies below topology, sketch and features, which all use it, and knows none of them. Its order
 //! ([`Name::cmp`]) is std's [`Ordering`], re-exported here.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod group;
 mod link;
 mod name;
