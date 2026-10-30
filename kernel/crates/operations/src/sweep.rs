@@ -16,6 +16,7 @@
 //! **Cost:** O(objects of the profile × segments of the path): per vertex and joint a vertex, per edge and joint an
 //! edge, per vertex and segment a side edge, per edge and segment a side face with a surface.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -23,7 +24,10 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Extruded, Revolved};
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3};
+use pm_numerics::{
+    Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, classify, compare_exact,
+    compare_with_tolerance, larger_exact, smaller_exact,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -208,7 +212,13 @@ fn profile(world: &World, body: BodyId) -> Option<Profile> {
 fn tolerance(world: &World, p: &Profile) -> f64 {
     let edges = p.edges.iter().map(|&e| world.edge(e).tolerance());
     let vertices = p.vertices.iter().map(|&v| world.vertex(v).tolerance());
-    edges.chain(vertices).fold(LINEAR_RESOLUTION, f64::max)
+    edges.chain(vertices).fold(LINEAR_RESOLUTION, |largest, tol| {
+        larger_exact(
+            largest,
+            tol,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        )
+    })
 }
 
 /// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the lane
@@ -219,8 +229,16 @@ fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (LaneId, Lan
     let ta = a.tangent(a.range().1);
     let tb = b.tangent(b.range().0);
     let angle = ta.angle(tb);
-    let shorter = a.edge().length().min(b.edge().length());
-    angle * shorter <= world.vertex(vertex).tolerance()
+    let shorter = smaller_exact(
+        a.edge().length(),
+        b.edge().length(),
+        "lengths of two edges, the shorter of which is the lever; a tie changes nothing",
+    );
+    match classify(angle * shorter, world.vertex(vertex).tolerance()) {
+        // An angle is not negative; within the tolerance the edges join tangentially.
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
 }
 
 /// The surface an edge sweeps in one segment, with the curves of its rims and side edges in its parameter plane.
@@ -379,7 +397,17 @@ fn motions(path: &SweepPath) -> Result<Vec<Motion>, SweepError> {
         };
         let angle = tangent(a, true).angle(tangent(b, false));
         let length = |s: &PathSegment| s.curve.length(s.t0, s.t1).unwrap_or(f64::INFINITY);
-        if angle * length(a).min(length(b)) > LINEAR_RESOLUTION {
+        let shorter = smaller_exact(
+            length(a),
+            length(b),
+            "lengths of two segments, the shorter of which is the lever; a tie changes nothing",
+        );
+        // An angle is not negative; within the resolution the segments join tangentially.
+        let corner = match classify(angle * shorter, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => false,
+            Comparison::Greater => true,
+        };
+        if corner {
             let joint = u32::try_from((k + 1) % n).expect("a path has fewer than 2³² segments");
             return Err(SweepError::PathCorner(joint));
         }
@@ -420,22 +448,29 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
         let segment_up = match *motion {
             Motion::Translation(v) => {
                 let height = v.dot(normal);
-                if height.abs() < minimum {
-                    return Err(SweepError::TooShort(height));
+                // A height within the tolerance of the minimum size does not surely reach it, and fails as below it.
+                match compare_with_tolerance(height.abs(), minimum, tol) {
+                    Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(height)),
+                    Comparison::Greater => {}
                 }
                 for &e in &p.edges {
                     let edge = world.edge(e);
                     let curve = edge.curve().transformed(place);
                     surfaces.insert(e, Swept::Extruded(curve.extrude(v, edge.tolerance())));
                 }
-                height > 0.0
+                compare_exact(height, 0.0, "a height beyond the minimum size, which is not zero") == Ordering::Greater
             }
             Motion::Turn(axis, angle) => {
                 let a = axis.direction();
                 let origin = place.apply_point(p.origin);
                 let tilt = a.dot(normal).abs() * p.size;
                 let offset = (axis.origin() - origin).dot(normal).abs();
-                if tilt > tol || offset > tol {
+                // Within the tolerance of the profile, the axis lies in its plane.
+                let off = |deviation: f64| match classify(deviation, tol) {
+                    Comparison::Less | Comparison::Within => false,
+                    Comparison::Greater => true,
+                };
+                if off(tilt) || off(offset) {
                     return Err(SweepError::AxisNotInPlane(index));
                 }
                 let across = normal.cross(a);
@@ -449,25 +484,40 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                         .transformed(place)
                         .transformed(&local)
                         .bounding_box(edge.t0(), edge.t1());
-                    lowest = lowest.min(b.min.x);
-                    highest = highest.max(b.max.x);
+                    lowest = smaller_exact(
+                        lowest,
+                        b.min.x,
+                        "bounds of exact boxes, the lowest of which bounds the profile; a tie changes nothing",
+                    );
+                    highest = larger_exact(
+                        highest,
+                        b.max.x,
+                        "bounds of exact boxes, the highest of which bounds the profile; a tie changes nothing",
+                    );
                 }
-                if highest > tol && lowest < -tol {
+                // Within the tolerance of the profile, an extent across the axis reaches up to it, not over it.
+                let (over, under) = (classify(highest, tol), classify(lowest, tol));
+                if over == Comparison::Greater && under == Comparison::Less {
                     return Err(SweepError::CrossesAxis(index));
                 }
-                let (side, reach) = if highest > tol {
-                    (frame.x(), highest)
-                } else {
-                    (-frame.x(), -lowest)
+                let (side, reach) = match over {
+                    Comparison::Greater => (frame.x(), highest),
+                    // Not above the axis by more than the tolerance: the profile lies below it, or on it, where the
+                    // reach below fails as too short.
+                    Comparison::Less | Comparison::Within => (-frame.x(), -lowest),
                 };
-                if reach * angle < minimum {
-                    return Err(SweepError::TooShort(reach * angle));
+                // An arc within the tolerance of the minimum size does not surely reach it, and fails as below it.
+                match compare_with_tolerance(reach * angle, minimum, tol) {
+                    Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(reach * angle)),
+                    Comparison::Greater => {}
                 }
                 let distance = |q: Vec3| (q - axis.origin()).perpendicular_to(a).length();
                 for &v in &p.vertices {
                     let vertex = world.vertex(v);
-                    if distance(place.apply_point(vertex.point())) <= vertex.tolerance() {
-                        on_axis_v.push(v);
+                    match classify(distance(place.apply_point(vertex.point())), vertex.tolerance()) {
+                        // Within its tolerance of the axis, the vertex lies on it. A distance is not negative.
+                        Comparison::Less | Comparison::Within => on_axis_v.push(v),
+                        Comparison::Greater => {}
                     }
                 }
                 for &e in &p.edges {
@@ -484,7 +534,11 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                     };
                     surfaces.insert(e, Swept::Revolved(r));
                 }
-                a.cross(side).dot(normal) > 0.0
+                compare_exact(
+                    a.cross(side).dot(normal),
+                    0.0,
+                    "(axis × side) · N of three directions of one frame, ±1: far from zero",
+                ) == Ordering::Greater
             }
         };
         match up {
@@ -548,11 +602,12 @@ pub(crate) fn revolve(
     name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
     assert!(
-        angle > 0.0 && angle <= TAU,
+        compare_exact(angle, 0.0, "an angle as given against its range, checked as given") == Ordering::Greater
+            && compare_exact(angle, TAU, "an angle as given against its range, checked as given") != Ordering::Greater,
         "a profile is revolved by an angle in (0, 2π], got {angle}"
     );
     Trace::span(Span::Revolve, Module::Operations, || {
-        let full = angle == TAU;
+        let full = compare_exact(angle, TAU, "an angle as given: a full turn is given as 2π") == Ordering::Equal;
         product(world, profile_body, vec![Motion::Turn(*axis, angle)], full, body, name)
     })
 }
@@ -570,7 +625,9 @@ pub(crate) fn sweep(
         let motions = motions(path)?;
         if let [Motion::Turn(_, angle)] = motions[..] {
             assert!(
-                !path.closed || angle == TAU,
+                !path.closed
+                    || compare_exact(angle, TAU, "an angle of a path as given: a full turn is given as 2π")
+                        == Ordering::Equal,
                 "a closed path of one segment is a full circle, got the angle {angle}"
             );
         }

@@ -3,6 +3,7 @@
 //! edges are inserted into a face. The module knows nothing of the operation that calls it: it gets points, edges and
 //! chains as data, and what they mean (the events of a boolean) only the caller knows.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -12,7 +13,10 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
-use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, is_tangent_within};
+use pm_numerics::{
+    Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
+    is_tangent_within, larger_exact, smaller_exact,
+};
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -155,8 +159,19 @@ fn group(members: &[GroupMember], indices: Vec<usize>) -> Result<PointGroup, Gro
     let tol = indices
         .iter()
         .map(|&i| members[i].position.dist(position) + members[i].tol)
-        .fold(LINEAR_RESOLUTION, f64::max);
-    if tol > MAX_LOCAL_TOL {
+        .fold(LINEAR_RESOLUTION, |largest, tol| {
+            larger_exact(
+                largest,
+                tol,
+                "the reaches of the members, of which the largest bounds the group; a tie changes nothing",
+            )
+        });
+    if compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+    {
         return Err(GroupError::ToleranceExceeded(position, tol));
     }
     let mut by_owner: BTreeMap<usize, BTreeSet<VertexId>> = BTreeMap::new();
@@ -208,6 +223,16 @@ pub struct ImprintEdge {
     pub pcurve: PCurve,
 }
 
+/// The order of the places of splits on one edge by their parameters: exact, since a tolerance is not transitive, and
+/// places of one group are one place already.
+fn by_parameter(a: &EdgeSplit, b: &EdgeSplit) -> Ordering {
+    compare_exact(
+        a.t,
+        b.t,
+        "parameters on one edge, sorted exactly: a tolerance is not transitive",
+    )
+}
+
 /// See [`crate::OperationsWorld::split_edges`].
 pub(crate) fn split_edges(world: &mut World, splits: &[EdgeSplit]) -> Vec<EdgePieces> {
     let mut by_edge: BTreeMap<EdgeId, Vec<EdgeSplit>> = BTreeMap::new();
@@ -219,7 +244,7 @@ pub(crate) fn split_edges(world: &mut World, splits: &[EdgeSplit]) -> Vec<EdgePi
         let e = world.edge(edge);
         let ends: Vec<VertexId> = e.vertices().map(|v| v.id()).collect();
         places.retain(|p| !ends.contains(&p.vertex));
-        places.sort_by(|a, b| a.vertex.cmp(&b.vertex).then(a.t.total_cmp(&b.t)));
+        places.sort_by(|a, b| a.vertex.cmp(&b.vertex).then(by_parameter(a, b)));
         places.dedup_by(|a, b| a.vertex == b.vertex);
         if places.is_empty() {
             continue;
@@ -232,17 +257,22 @@ pub(crate) fn split_edges(world: &mut World, splits: &[EdgeSplit]) -> Vec<EdgePi
                 p.t = representative_from(p.t, t0, period);
             }
         }
-        places.sort_by(|a, b| a.t.total_cmp(&b.t));
+        places.sort_by(by_parameter);
         if ring {
             let first = places.remove(0);
             world.split_edge(edge, first.t, first.vertex);
             let period = t1 - t0;
             for p in &mut places {
-                if p.t < first.t {
+                let before = compare_exact(
+                    p.t,
+                    first.t,
+                    "representatives from one start, sorted: their order is that of the sort",
+                ) == Ordering::Less;
+                if before {
                     p.t += period;
                 }
             }
-            places.sort_by(|a, b| a.t.total_cmp(&b.t));
+            places.sort_by(by_parameter);
         }
         let mut pieces = Vec::with_capacity(places.len() + 1);
         for p in places.iter().rev() {
@@ -583,7 +613,15 @@ impl Departure {
                 unit
             },
             curvature,
-            across: if step > 0.0 { tolerance / step } else { 0.0 },
+            // A step of exactly zero (a pole) gives no reach across; any other gives the reach of the tolerance.
+            across: match compare_exact(
+                step,
+                0.0,
+                "a length, not negative: only zero leaves the reach undefined",
+            ) {
+                Ordering::Greater => tolerance / step,
+                Ordering::Less | Ordering::Equal => 0.0,
+            },
         }
     }
 
@@ -641,7 +679,12 @@ impl Departure {
         let Some(unit) = tangent.normalized() else {
             return self;
         };
-        if self.across <= 0.0 {
+        let without_reach = compare_exact(
+            self.across,
+            0.0,
+            "a reach that is zero exactly where the surface gave no step, and positive otherwise",
+        ) != Ordering::Greater;
+        if without_reach {
             return self;
         }
         let origin = pcurve.eval(t);
@@ -649,14 +692,42 @@ impl Departure {
         let mut found: Option<f64> = None;
         loop {
             // Clamped to the range: the rounding of the step must not leave it, where a curve may end.
-            let s = (t + (other - t) * fraction).clamp(t.min(other), t.max(other));
+            let s = clamp_exact(
+                t + (other - t) * fraction,
+                smaller_exact(
+                    t,
+                    other,
+                    "the ends of the range of a lane, of which the smaller is its start",
+                ),
+                larger_exact(
+                    t,
+                    other,
+                    "the ends of the range of a lane, of which the larger is its end",
+                ),
+                "a parameter and the ends of the range it is computed in, whose rounding is clamped to it",
+            );
             let chord = pcurve.eval(s) - origin;
             let length = chord.length();
-            if length < self.across {
+            // The search halves the chord until it is shorter than the reach across: that bound ends it, and a chord
+            // at it is still searched.
+            let shorter = compare_exact(
+                length,
+                self.across,
+                "a chord against the reach that ends the search: the reach is the decision, a chord at it is searched",
+            ) == Ordering::Less;
+            if shorter {
                 break;
             }
             let deviation = unit.cross(chord);
-            if deviation.abs() >= self.across {
+            // The curve leaves its tangent by the tolerance across where the end of the chord lies at least the reach
+            // off it: the reach is the measure itself, and an end at it has left.
+            let left = compare_exact(
+                deviation.abs(),
+                self.across,
+                "an offset against the reach of the tolerance across the tangent, which defines where the curve has \
+                 left it: an offset at it has",
+            ) != Ordering::Less;
+            if left {
                 found = Some(2.0 * deviation / (length * length));
             }
             fraction /= 2.0;
@@ -672,7 +743,11 @@ impl Departure {
         is_tangent_within(
             self.tangent.angle(other.tangent),
             self.curvature - other.curvature,
-            self.across.max(other.across),
+            larger_exact(
+                self.across,
+                other.across,
+                "the reaches of the tolerances of two departures, the larger of which bounds both; a tie changes nothing",
+            ),
         )
     }
 
@@ -681,22 +756,45 @@ impl Departure {
     /// (it lies just before `self`, at the end of the corner that ends there).
     fn turn_to(self, other: Departure) -> f64 {
         if self.is_tangent_to(other) {
-            return if other.curvature >= self.curvature { 0.0 } else { TAU };
+            return if other.bends_at_least(self) { 0.0 } else { TAU };
         }
         let angle = self.tangent.angle(other.tangent);
-        if angle < 0.0 { angle + TAU } else { angle }
+        match compare_exact(
+            angle,
+            0.0,
+            "an angle in (−π, π] moved into [0, 2π): its representation, exactly",
+        ) {
+            Ordering::Less => angle + TAU,
+            Ordering::Equal | Ordering::Greater => angle,
+        }
     }
 
     /// True if `x` comes before `y` counterclockwise from `self`: by their angles, and where the two are tangent, by
     /// their curvatures, the one bending less to the left first, unless they are tangent to `self` on its two sides.
     fn before(self, x: Departure, y: Departure) -> bool {
-        let left = |d: Departure| d.curvature >= self.curvature;
+        let left = |d: Departure| d.bends_at_least(self);
         let sides = self.is_tangent_to(x) && self.is_tangent_to(y) && left(x) != left(y);
         if x.is_tangent_to(y) && !sides {
-            x.curvature < y.curvature
+            !x.bends_at_least(y)
         } else {
-            self.turn_to(x) < self.turn_to(y)
+            compare_exact(
+                self.turn_to(x),
+                self.turn_to(y),
+                "angles of departures around one vertex, an order: exact, since a tolerance is not transitive",
+            ) == Ordering::Less
         }
+    }
+
+    /// True if `self` bends at least as much to the left as `other`: the order of departures along one tangent by
+    /// their curvatures, measured where each leaves its tangent by its tolerance ([`Departure::resolved`]). An order of
+    /// the departures around a vertex, exact, since a tolerance is not transitive; departures of equal curvature are
+    /// the same curve near the vertex, whose order the angles decide.
+    fn bends_at_least(self, other: Departure) -> bool {
+        compare_exact(
+            self.curvature,
+            other.curvature,
+            "curvatures of departures along one tangent, an order: exact, since a tolerance is not transitive",
+        ) != Ordering::Less
     }
 }
 
@@ -793,13 +891,13 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
             _ => return None,
         };
         let o = 1 - along;
-        let (across, lo, hi) = (probe.component(o), reach.min.component(o), reach.max.component(o));
-        let above = if across > hi {
-            true
-        } else if across < lo {
-            false
-        } else {
-            return None;
+        let range = Range::new(reach.min.component(o), reach.max.component(o));
+        // Within the range of the loop across, up to the parameter resolution at its ends, the probe lies neither
+        // above nor below it, and the classification decides.
+        let above = match range.holds(probe.component(o)) {
+            Placement::Beyond => true,
+            Placement::Before => false,
+            Placement::Within => return None,
         };
         // The planned loop, run in the parameter plane as planned, has its left above where it would bound a face
         // from below; the left is inside unless the face is seen mirrored.
