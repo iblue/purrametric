@@ -65,7 +65,8 @@ pub enum DeepCheckError {
     FaceFolds {
         /// The face.
         face: FaceId,
-        /// A point of the face near the fold: the corner of the mesh where the normals point apart.
+        /// A point of the face near the fold: the centre of the smallest cell of the search where the normals point
+        /// apart.
         at: Vec3,
     },
 }
@@ -209,7 +210,7 @@ fn fold_in(face: FaceRef<'_>, surface: &Surface, cell: Box2, corners: [Vec2; 4])
         let d = surface.derivatives(uv.x, uv.y, 1);
         d.at(1, 0).cross(d.at(0, 1))
     };
-    let normals: Vec<Vec3> = corners.iter().chain([&mid]).map(|&uv| normal(uv)).collect();
+    let normals = [corners[0], corners[1], corners[2], corners[3], mid].map(normal);
     let apart = normals
         .iter()
         .enumerate()
