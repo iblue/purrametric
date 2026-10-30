@@ -7,10 +7,12 @@
 //! number is never given twice, so "numbered" and "sent" are the same: the table numbers a name only while it builds
 //! a reply.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_arena::PersistentMap;
 use pm_naming::{Bound, Evidence, Key, Link, LinkKind, NO_RANK, Name, NameBody as KernelBody, RegionSide, Token};
+use pm_numerics::compare_exact;
 use pm_protocol::name::{EvidenceView, LinkView, NameBody};
 use pm_protocol::{NameId, NameNode};
 
@@ -181,9 +183,13 @@ fn side_value(side: RegionSide) -> u8 {
 
 /// The side with this stored value (see [`side_value`]).
 fn side_of_value(value: f64) -> Option<RegionSide> {
-    [RegionSide::Left, RegionSide::Right]
-        .into_iter()
-        .find(|&s| f64::from(side_value(s)) == value)
+    [RegionSide::Left, RegionSide::Right].into_iter().find(|&s| {
+        compare_exact(
+            f64::from(side_value(s)),
+            value,
+            "stored values of the wire are small integers, exact in f64; a side is its value or none",
+        ) == Ordering::Equal
+    })
 }
 
 /// The names of the wire form of names, by their numbers in the session that sent them; reads each once.
@@ -286,9 +292,17 @@ impl WireNames<'_> {
     }
 }
 
-/// A number of a wire form as `u32`, if it is one.
+/// A number of a wire form as `u32`, if it is one: the conversion saturates at the ends of `u32` and drops a
+/// fraction, so it gives the number back exactly where the number is a `u32`.
 fn u32_of(value: f64) -> Option<u32> {
-    (value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value)).then_some(value as u32)
+    let whole = value as u32;
+    (compare_exact(
+        f64::from(whole),
+        value,
+        "a number of the wire against the integer it converts to, which is exact in f64: equal exactly where the \
+         number is that integer",
+    ) == Ordering::Equal)
+        .then_some(whole)
 }
 
 /// A refusal of names that are no names, with what is wrong for developers.

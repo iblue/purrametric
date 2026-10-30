@@ -14,6 +14,7 @@
 //!
 //! For its transports the crate re-exports what they implement or pass in: the sink of reproduction files and the
 //! version of the kernel; for the part tests, which record the trace of a part, the trace.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 pub mod debug;
 pub mod errors;

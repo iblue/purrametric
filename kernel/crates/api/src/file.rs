@@ -24,6 +24,7 @@
 //! drawn again, so names would differ); a binary format (the file is small, and JSON can be read and compared by
 //! developers); names as text (the text of a name is not unique and cannot be parsed back).
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -37,7 +38,7 @@ use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{Box3, Vec2, Vec3};
+use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
     DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G, LineEntity,
@@ -1354,7 +1355,15 @@ impl NameReader<'_> {
             boxes.push(match b {
                 None => Box3::empty(),
                 Some([min, max]) => {
-                    if (0..3).any(|k| min[k] > max[k]) {
+                    let above = |k: usize| {
+                        compare_exact(
+                            min[k],
+                            max[k],
+                            "the corners of a box as the file stores them: a box is one exactly where no minimum \
+                             lies above its maximum",
+                        ) == Ordering::Greater
+                    };
+                    if (0..3).any(above) {
                         return Err(bad(format!("group {g} has a box with min above max")));
                     }
                     Box3::new(Vec3::from(*min), Vec3::from(*max))
