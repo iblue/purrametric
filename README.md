@@ -37,6 +37,7 @@ Noch nicht implementiert sind unter anderem Chamfer, variable Radien, Verrundung
 ```text
 kernel/                 Rust-Workspace, ein Crate pro Schicht (kernel/crates/<name>, Paket pm-<name>)
   layers.toml           erlaubte Abhängigkeiten zwischen den Crates, von einem Test geprüft
+  lints/                eigene Lints des Kernels für Dylint (float_comparison), mit eigener nightly-Toolchain
   parts/                Part-Tests: <name>.part.json, <name>.test.toml (Erwartungen), <name>.snap.json (Snapshot)
 app/                    npm-Workspace der UI
   packages/ui           React: Rahmen, Panels, Modi, Features, Sketcher, Debug-Tab
@@ -49,6 +50,7 @@ app/                    npm-Workspace der UI
 doc/planned-architecture Architektur-Doku (Deutsch)
 doc/ui                  Doku der UI (Deutsch), z. B. die Regeln der Icons
 tools/serve.py          rendert die Markdown-Doku als HTML
+tools/float_comparisons.py zählt die Meldungen des Lints float_comparison pro Crate
 ```
 
 Die Schichten des Kernels von oben nach unten: `features`, `exchange` (STEP lesen), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Tests `testing` (Part-Tests und Library).
@@ -61,6 +63,7 @@ Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter
 - **Node** 26.12.1 (`.tool-versions`) mit **npm** 12.2.1 (`packageManager` in `app/package.json`).
 - **gdb** ab Version 14 (mit Unterstützung für das Debug Adapter Protocol), für den Debug-Tab und für den Test der Pretty Printer des Kernels (`cargo test --workspace`).
 - **Python 3** mit dem Paket `markdown`, nur für `tools/serve.py`.
+- **Dylint** für die eigenen Lints des Kernels: `cargo install cargo-dylint@6.3.1 dylint-link@6.3.1 --locked`. Die Toolchain der Lints (`kernel/lints/*/rust-toolchain.toml`, nightly) installiert rustup beim ersten Aufruf.
 - **hf** 2.3.0, das Kommandozeilenwerkzeug von Hugging Face aus dem Python-Paket `huggingface_hub` (`pip install huggingface_hub==2.3.0`), nur zum Herunterladen der Library (`pm-testing library fetch`).
 
 Einmal die Abhängigkeiten der UI installieren:
@@ -126,7 +129,10 @@ Kernel, im Verzeichnis `kernel/`:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo dylint --all
 ```
+
+`cargo dylint --all` lässt die eigenen Lints aus `kernel/lints/` laufen. `float_comparison` meldet Vergleiche von Gleitkommazahlen außerhalb von `pm-numerics`; es warnt, bis ein Crate keine Meldung mehr hat und es dort verbietet. `python3 tools/float_comparisons.py` zählt die Meldungen pro Crate (`--places` listet sie auf). Die UI-Tests eines Lints laufen in seinem Verzeichnis mit `cargo test` (z. B. in `kernel/lints/float_comparison/`).
 
 `cargo test --workspace` lässt auch alle Part-Tests laufen; keiner darf scheitern. Geänderte Tests bestehen und werden aufgelistet. Einzeln und mit Freigabe:
 

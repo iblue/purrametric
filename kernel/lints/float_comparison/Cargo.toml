@@ -1,0 +1,50 @@
+[package]
+name = "float_comparison"
+version = "0.1.0"
+description = "Dylint library of the kernel: no comparison of floating-point numbers outside pm-numerics"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Built against the nightly in rust-toolchain.toml, the one this version of clippy_utils names as its toolchain.
+clippy_utils = "=0.1.101"
+dylint_linting = "=6.3.1"
+
+[dev-dependencies]
+dylint_testing = "=6.3.1"
+# The examples of the UI tests call the comparisons of the kernel by their real signatures.
+pm-numerics = { path = "../../crates/numerics" }
+
+# The UI tests: each example is compiled with the lint, and its warnings are compared with the `.stderr` beside it.
+[[example]]
+name = "operators"
+path = "ui/operators.rs"
+
+[[example]]
+name = "methods"
+path = "ui/methods.rs"
+
+[[example]]
+name = "calls"
+path = "ui/calls.rs"
+
+# Compiled as a build of tests (`--test`); a library, so that it needs no `main` when cargo builds the examples.
+[[example]]
+name = "test_build"
+path = "ui/test_build.rs"
+crate-type = ["lib"]
+
+# Dylint sets `dylint_lib` when it compiles the examples; an item of an example allows the lint by it.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(dylint_lib, values(any()))"] }
+
+# A library of lints is a workspace of its own: it builds with its own nightly toolchain against the internals of the
+# compiler, apart from the kernel, which stays on stable.
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true

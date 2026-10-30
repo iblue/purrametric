@@ -28,9 +28,17 @@ zip = { version = "=9.1.2", default-features = false, features = ["deflate-flate
 # Checks the archives of the library against the checksums of its manifest.
 sha2 = "=0.11.1"
 
+# The libraries of lints of the kernel, run by `cargo dylint --all`.
+[workspace.metadata.dylint]
+libraries = [{ path = "lints/float_comparison" }]
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
+# Dylint sets `dylint_lib` to the name of each library it runs, so that an item allows one of its lints in a form that
+# compiles without Dylint as well:
+# `#[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "…"))]`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(dylint_lib, values(any()))"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

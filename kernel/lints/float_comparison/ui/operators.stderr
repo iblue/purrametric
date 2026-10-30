@@ -1,0 +1,115 @@
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:15:16
+   |
+LL |     let less = a < b;
+   |                ^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+   = note: `#[warn(float_comparison)]` on by default
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:16:19
+   |
+LL |     let at_most = a <= b;
+   |                   ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:17:19
+   |
+LL |     let greater = a > 0.0;
+   |                   ^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:18:20
+   |
+LL |     let at_least = a >= b;
+   |                    ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:19:17
+   |
+LL |     let equal = a == b;
+   |                 ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:20:19
+   |
+LL |     let unequal = c != 1.0;
+   |                   ^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:21:30
+   |
+LL |     let behind_a_reference = *d < a || d == &b;
+   |                              ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:21:40
+   |
+LL |     let behind_a_reference = *d < a || d == &b;
+   |                                        ^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:26:13
+   |
+LL |     assert!(a < b, "a precondition is a comparison too");
+   |             ^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/operators.rs:27:5
+   |
+LL |     assert_eq!(a, b);
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: range test of a floating-point number outside pm-numerics
+  --> $DIR/operators.rs:31:20
+   |
+LL |     let in_range = (0.0..=1.0).contains(&t) || (..2.0).contains(&t);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: range test of a floating-point number outside pm-numerics
+  --> $DIR/operators.rs:31:48
+   |
+LL |     let in_range = (0.0..=1.0).contains(&t) || (..2.0).contains(&t);
+   |                                                ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: pattern on a floating-point number outside pm-numerics
+  --> $DIR/operators.rs:33:9
+   |
+LL |         0.0 => false,
+   |         ^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: pattern on a floating-point number outside pm-numerics
+  --> $DIR/operators.rs:34:9
+   |
+LL |         0.5..=1.0 => true,
+   |         ^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: 14 warnings emitted
+

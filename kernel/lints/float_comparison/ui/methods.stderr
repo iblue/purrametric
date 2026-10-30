@@ -1,0 +1,123 @@
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:5:21
+   |
+LL |     let ordered = a.partial_cmp(&b).is_some() && a.total_cmp(&b).is_lt();
+   |                     ^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+   = note: `#[warn(float_comparison)]` on by default
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:5:52
+   |
+LL |     let ordered = a.partial_cmp(&b).is_some() && a.total_cmp(&b).is_lt();
+   |                                                    ^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:6:19
+   |
+LL |     let signs = a.is_sign_negative() || b.is_sign_positive() || c.signum() > 0.0;
+   |                   ^^^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:6:43
+   |
+LL |     let signs = a.is_sign_negative() || b.is_sign_positive() || c.signum() > 0.0;
+   |                                           ^^^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on floating-point numbers outside pm-numerics
+  --> $DIR/methods.rs:6:65
+   |
+LL |     let signs = a.is_sign_negative() || b.is_sign_positive() || c.signum() > 0.0;
+   |                                                                 ^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:6:67
+   |
+LL |     let signs = a.is_sign_negative() || b.is_sign_positive() || c.signum() > 0.0;
+   |                                                                   ^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:7:34
+   |
+LL |     let operators_as_methods = a.lt(&b) || a.eq(&b);
+   |                                  ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:7:46
+   |
+LL |     let operators_as_methods = a.lt(&b) || a.eq(&b);
+   |                                              ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:9:27
+   |
+LL |         a.min(b).max(0.0).clamp(-1.0, 1.0)
+   |                           ^^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:9:18
+   |
+LL |         a.min(b).max(0.0).clamp(-1.0, 1.0)
+   |                  ^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:9:11
+   |
+LL |         a.min(b).max(0.0).clamp(-1.0, 1.0)
+   |           ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:16:20
+   |
+LL |     values.sort_by(f64::total_cmp);
+   |                    ^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:17:38
+   |
+LL |     values.iter().copied().fold(0.0, f64::max)
+   |                                      ^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:21:29
+   |
+LL |     values.sort_by(|a, b| b.partial_cmp(a).expect("numbers"));
+   |                             ^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a floating-point number outside pm-numerics
+  --> $DIR/methods.rs:22:44
+   |
+LL |     values.iter().copied().max_by(|a, b| a.total_cmp(b))
+   |                                            ^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: 15 warnings emitted
+
