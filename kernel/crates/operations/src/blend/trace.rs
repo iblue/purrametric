@@ -1210,6 +1210,14 @@ fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Ove
 /// Every piece is asked for its changes once: the last piece of a walk beyond a change, which the walk asked already
 /// to find that none follows, keeps that answer for its turn ([`Beyond::last`]).
 ///
+/// The change a piece is split at first bounds the part where its supports hold ([`first_change`]): the part kept
+/// carries the supports of the piece, and the walk beyond finds the further changes on the blends it rolls on.
+/// Decision: not the change with the smallest t. Of two changes where both contact curves enter their supports going
+/// up (a round over the rounds of a cut spindle: one side at u = 5.1, the other at 30.6), the lower one kept the
+/// supports of the piece below it, where the other side had left its support long before (it lies on the face beyond
+/// below 30.6), and the walk beyond the upper one ended at the joint with that part: the two parts met with different
+/// supports on both sides and no smooth edge between them.
+///
 /// # Errors
 /// Those of [`changes`] and [`walk_beyond`].
 ///
@@ -1237,7 +1245,7 @@ fn change_supports(
             Some(known) => known,
             None => changes(world, &traced[i])?,
         };
-        let Some(change) = changes.into_iter().min_by(|a, b| a.t.total_cmp(&b.t)) else {
+        let Some(change) = first_change(&changes) else {
             if let Some(k) = run_to_free_end(&traced[i], &ends[i], &crossings)
                 && cleared.insert((i, k))
             {
@@ -1282,6 +1290,28 @@ fn change_supports(
         }
     }
     Ok(())
+}
+
+/// The change of support a piece is split at first ([`change_supports`]): of the changes where a contact curve enters
+/// its support going up (below it the curve lies on the face beyond), the highest, and of those where it leaves it,
+/// the lowest; the lower of the two. Between them both contact curves lie on the supports of the piece, the part the
+/// split keeps; each walk beyond goes away from that part and meets the other changes on its side. None without a
+/// change. Where the highest entering lies above the lowest leaving, no part of the piece holds both supports, and the
+/// lower of the two begins.
+fn first_change(changes: &[Change]) -> Option<Change> {
+    let highest_entering = changes
+        .iter()
+        .filter(|c| c.kind == Transition::Entering)
+        .max_by(|a, b| a.t.total_cmp(&b.t));
+    let lowest_leaving = changes
+        .iter()
+        .filter(|c| c.kind == Transition::Leaving)
+        .min_by(|a, b| a.t.total_cmp(&b.t));
+    highest_entering
+        .into_iter()
+        .chain(lowest_leaving)
+        .min_by(|a, b| a.t.total_cmp(&b.t))
+        .copied()
 }
 
 /// The open end of `piece` (0 at the start of its range, 1 at its end; see `ends`) at which a contact curve lies along
@@ -3852,11 +3882,12 @@ mod tests {
     use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
     use pm_topology::{BodyId, EdgeId, World};
 
-    use super::{CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, trace};
+    use super::{Change, CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, first_change, trace};
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
     use crate::boolean_tests::{block, column};
+    use pm_face_algorithms::Transition;
 
     /// The radius of the round of the edge of the cube.
     const RADIUS: f64 = 2.0;
@@ -4045,5 +4076,48 @@ mod tests {
         assert_eq!(piece.locate(uv, x, TOL), PiecePlace::OnRim(PieceRim::End(0)));
         let (uv, x) = at(piece, a + 0.6 * both, left - 0.3 * both / RADIUS);
         assert_eq!(piece.locate(uv, x, TOL), PiecePlace::OnRim(PieceRim::Contact(0)));
+    }
+
+    #[test]
+    fn a_piece_is_split_first_at_a_change_that_bounds_the_part_where_its_supports_hold() {
+        // The faces beyond are those of a block; only their identity matters.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let beyond = world.body(body).faces().next().expect("a face").id();
+        let change = |side: usize, t: f64, kind: Transition| Change {
+            side,
+            t,
+            kind,
+            beyond,
+            uv_beyond: Vec2::ZERO,
+        };
+        let first = |changes: &[Change]| first_change(changes).map(|c| (c.side, c.t));
+        assert_eq!(first(&[]), None);
+        // Both sides enter their supports going up: the supports hold above the higher, the lowest change is the
+        // place where the other side lies beyond its support already.
+        let entering = [
+            change(1, 5.1, Transition::Entering),
+            change(0, 30.6, Transition::Entering),
+        ];
+        assert_eq!(first(&entering), Some((0, 30.6)));
+        let leaving = [
+            change(1, 54.6, Transition::Leaving),
+            change(0, 40.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&leaving), Some((0, 40.0)));
+        // The supports hold between the entering at 10 and the leaving at 20: either bounds that part, the lower one
+        // begins; the entering at 5 lies below the part, its walk meets it.
+        let both = [
+            change(0, 5.0, Transition::Entering),
+            change(1, 10.0, Transition::Entering),
+            change(0, 20.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&both), Some((1, 10.0)));
+        // No part holds both supports: the lower of the highest entering and the lowest leaving.
+        let crossed = [
+            change(0, 20.0, Transition::Entering),
+            change(1, 10.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&crossed), Some((1, 10.0)));
     }
 }
