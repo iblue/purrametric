@@ -104,7 +104,7 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 50,
-        "CurveEvaluations": 97188,
+        "CurveEvaluations": 97190,
         "CurveSurfaceIntersections": 90,
         "Fits": 10,
         "LeafCopies": 15,
@@ -112,7 +112,7 @@
         "NewtonSolves": 4356,
         "NewtonSteps": 4438,
         "NotConverged": 11,
-        "Projections": 4537,
+        "Projections": 4549,
         "QuadratureIntervals": 1933,
         "RootSteps": 2509,
         "SubdivisionPairs": 443,

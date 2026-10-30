@@ -87,11 +87,11 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 13,
-        "CurveEvaluations": 964,
+        "CurveEvaluations": 966,
         "CurveSurfaceIntersections": 17,
         "LeafCopies": 10,
         "NewtonSolves": 21,
-        "Projections": 91,
+        "Projections": 95,
         "SurfaceEvaluations": 676,
         "SurfaceIntersections": 3
       }

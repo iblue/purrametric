@@ -1674,11 +1674,18 @@ struct Change {
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
 /// the loops of their supports inside the range of the piece that meet a single smooth edge in its interior, across
 /// it. With the crossings of both contact curves, without those in a point at an end of the range of the piece.
+/// A crossing in a point is an end of the range, a corner of its own, where the contact curve from that end up to the
+/// crossing lies on the edge it crosses ([`on_edge_within`]): a piece rolled on from a change of support begins on the
+/// smooth edge, and its contact curve, a fit, crosses the edge there again a little off in the parameter, by more than
+/// the parameter resolution that [`crosses_within`] allows.
 ///
-/// A crossing in a point within the tolerance of the contact curve from an end of the range is that end, a corner
-/// of its own: a piece rolled on from a change of support begins on the smooth edge, and its contact curve, a fit,
-/// crosses the edge there again a little off in the parameter, by more than the parameter resolution that
-/// [`crosses_within`] allows.
+/// Decision: on the edge by the distance of the contact curve from the edge, at the end and halfway to the crossing,
+/// not by the distance of the end from the point of the crossing. A round of r = 166 over the narrow faces of earlier
+/// rounds began 1.2·10⁻⁴ outside the face it rolled onto and entered it 8·10⁻⁵ further in u, a change back and forth
+/// at once whose tiny piece met its neighbours on no edge. Where the contact curve runs nearly along the edge, the
+/// crossing lies far from the end although both lie on the edge. Rejected: the distance in u, which depends on the
+/// parametrization; the end alone, which a contact curve leaving the edge right away also meets.
+/// fixed tolerance, while the offset grows with the radius.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the crossings fail.
@@ -1693,15 +1700,22 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
         let face = world.face(support);
         let contact = piece.contact(side);
         let tol = contact.deviation.max(LINEAR_RESOLUTION);
-        let ends = [piece.range.0, piece.range.1].map(|t| contact.curve.eval(t));
         let mut crossings = face
             .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
             .map_err(|why| {
                 BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
             })?;
+        let on_crossed = |c: &Crossing, p: Vec3| {
+            c.lanes
+                .iter()
+                .any(|span| on_edge_within(face.lane_at(span.lane).edge(), p, tol).is_some())
+        };
         crossings.retain(|c| {
-            let p = contact.curve.eval(c.t0);
-            c.t1 > c.t0 || ends.iter().all(|end| end.dist(p) > tol)
+            c.t1 > c.t0
+                || ![piece.range.0, piece.range.1].into_iter().any(|end| {
+                    let halfway = contact.curve.eval((end + c.t0) / 2.0);
+                    on_crossed(c, contact.curve.eval(end)) && on_crossed(c, halfway)
+                })
         });
         for crossing in &crossings {
             if !matches!(crossing.kind, Transition::Entering | Transition::Leaving)
@@ -2158,9 +2172,10 @@ impl<'w> Builder<'w> {
                     let on = match ends[i][k] {
                         PieceEnd::Joint(j, kj) => {
                             let other = if k != kj { side } else { 1 - side };
-                            support_change(self.world, piece.supports[side], traced[j].supports[other], p, tol).ok_or(
-                                BlendError::Unsupported(BlendUnsupported::Support(piece.edge, traced[j].edge)),
-                            )?
+                            let (a, b) = (piece.supports[side], traced[j].supports[other]);
+                            support_change(self.world, a, b, p, tol).ok_or(BlendError::Unsupported(
+                                BlendUnsupported::Support(piece.edge, traced[j].edge),
+                            ))?
                         }
                         PieceEnd::Section => sections[&(i, k)].on[side],
                         PieceEnd::Open(_) | PieceEnd::Corner(_) | PieceEnd::Around => CornerOn::Nothing,
@@ -3827,7 +3842,7 @@ fn touches_within(segments: &[Segment], (lo, hi): (f64, f64)) -> bool {
 /// both lie on the same support; on the smooth edge between their supports if the support changes there (the arcs
 /// and lines of a rounded rim, whose faces continue each other tangentially at the vertex of the joint), a vertex at
 /// an end of that edge; none if the supports differ without such an edge through p, a change of support the sheet
-/// does not resolve.
+/// does not resolve. On the edge as [`on_edge_within`] decides.
 fn support_change(world: &World, a: FaceId, b: FaceId, p: Vec3, tol: f64) -> Option<CornerOn> {
     if a == b {
         return Some(CornerOn::Nothing);
@@ -3839,12 +3854,47 @@ fn support_change(world: &World, a: FaceId, b: FaceId, p: Vec3, tol: f64) -> Opt
         if !between || !smooth {
             return None;
         }
-        let (t, d) = e.curve().project(p, e.t0(), e.t1());
-        (d <= tol + e.tolerance()).then(|| match vertex_at(e, t) {
+        on_edge_within(e, p, tol).map(|t| match vertex_at(e, t) {
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(e.id(), t),
         })
     })
+}
+
+/// The parameter of `edge` at which the contact point `p` lies on it: within the tolerance `tol` of the contact curve
+/// and that of the edge; on an edge stored as smooth also up to the largest local tolerance off it, as long as no
+/// other edge of the faces of `edge` lies nearer to `p`; none farther off. The one question whether a contact point
+/// lies on an edge it crosses: where the support changes at a joint ([`support_change`]) and where a piece rolled on
+/// from a change begins on the edge it crossed ([`changes`]). The corner there takes the gap into its tolerance
+/// ([`Corners::add`]), which C3 bounds by the largest local tolerance as for every group of points.
+///
+/// Decision: the gap at a smooth edge is carried as the tolerance of the corner, the rule of the tolerance model for
+/// curves that meet with a gap at a vertex, not derived from the kink of the faces. The faces of a smooth edge
+/// continue each other tangentially only within the accuracy of their fits, and two balls of radius r touching them
+/// where they meet the edge lie r·θ apart for a kink θ; but a round of r = 166 over the narrow faces of earlier
+/// rounds, with θ ≈ 5·10⁻⁷ at both its changes of support, began 0.66·r·θ off one smooth edge and 1.6·r·θ off the
+/// other: the faces also lie apart up to the tolerance of their edge, and a ball touching a narrow face nearly
+/// grazing shifts its contact point by a multiple of that. Rejected: the reach r·θ, which the measurement refutes; a
+/// bound grown from it by a factor, which would be tuning; the tolerances of contact curve and edge alone, which both
+/// changes exceed by up to 10⁻⁴. A contact point nearer to another edge of the faces belongs to that one within the
+/// gap, not to this one. Above the largest local tolerance a contact point is off the edge: two balls touching the
+/// faces of a smooth edge 0.69 and 1.48 from it are two places, not a question of tolerance.
+///
+/// # Cost
+/// A projection onto the edge; beyond the tolerances one onto every other edge of its faces.
+fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, tol: f64) -> Option<f64> {
+    let (t, d) = edge.curve().project(p, edge.t0(), edge.t1());
+    if d <= tol + edge.tolerance() {
+        return Some(t);
+    }
+    if !edge.is_smooth() || d > MAX_LOCAL_TOL {
+        return None;
+    }
+    let nearer = edge.lanes().flat_map(|lane| lane.face().lanes()).any(|lane| {
+        let other = lane.edge();
+        other.id() != edge.id() && other.curve().project(p, other.t0(), other.t1()).1 < d
+    });
+    (!nearer).then_some(t)
 }
 
 /// The reach in the parameter of the edge `curve` beyond its end at `t` (in the direction `sign`) over which the edge
@@ -3879,14 +3929,17 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
-    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
-    use pm_topology::{BodyId, EdgeId, World};
+    use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+    use pm_topology::{BodyId, EdgeId, FaceId, World};
 
-    use super::{Change, CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, first_change, trace};
+    use super::{
+        Change, CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, first_change, on_edge_within,
+        support_change, trace,
+    };
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
-    use crate::boolean_tests::{block, column};
+    use crate::boolean_tests::{block, column, prism};
     use pm_face_algorithms::Transition;
 
     /// The radius of the round of the edge of the cube.
@@ -4119,5 +4172,81 @@ mod tests {
             change(1, 10.0, Transition::Leaving),
         ];
         assert_eq!(first(&crossed), Some((1, 10.0)));
+    }
+
+    /// The kink of the sides of [`kinked_prism`] at their shared edge, in rad: far below what a sharp edge has, like
+    /// the faces of a smooth edge that continue each other only within the accuracy of their fits.
+    const KINK: f64 = 1e-6;
+
+    /// The half width of [`kinked_prism`] in x: the length of each side that meets at the kink.
+    const SIDE: f64 = 20.0;
+
+    /// A prism from z = −30 to 30 whose sides y = 0 for x in [0, [`SIDE`]] and the one beyond, turned by [`KINK`]
+    /// about z, meet at the vertical edge through ([`SIDE`], 0), stored as smooth if `smooth`. That edge and the
+    /// faces of both sides.
+    fn kinked_prism(world: &mut World, smooth: bool) -> (EdgeId, FaceId, FaceId) {
+        let body = prism(
+            world,
+            1,
+            &[
+                (0.0, 0.0),
+                (SIDE, 0.0),
+                (2.0 * SIDE, SIDE * KINK),
+                (2.0 * SIDE, SIDE),
+                (0.0, SIDE),
+            ],
+        );
+        let kink = Vec3::new(SIDE, 0.0, 0.0);
+        let at = |v: Option<pm_topology::VertexRef<'_>>| {
+            v.is_some_and(|v| (v.point() - kink).cross(Vec3::Z).length() < LINEAR_RESOLUTION)
+        };
+        let edge = world
+            .body(body)
+            .edges()
+            .find(|e| at(e.start()) && at(e.end()))
+            .expect("the prism has the edge at the kink");
+        let faces: Vec<FaceId> = edge.lanes().map(|lane| lane.face().id()).collect();
+        let [a, b] = faces[..] else {
+            panic!("the edge at the kink has two sides, got {faces:?}");
+        };
+        let id = edge.id();
+        world.edge_mut(id).set_smooth(smooth);
+        (id, a, b)
+    }
+
+    #[test]
+    fn a_contact_point_off_a_smooth_edge_by_a_gap_up_to_the_largest_local_tolerance_lies_on_it() {
+        let mut world = World::new();
+        let (edge, a, b) = kinked_prism(&mut world, true);
+        let tol = LINEAR_RESOLUTION;
+        let on_edge = |world: &World, p: Vec3| on_edge_within(world.edge(edge), p, tol);
+        let beside = |gap: f64| Vec3::new(SIDE, gap, 0.0);
+        // Within the tolerances of the contact curve and the edge: on the edge, smooth or not.
+        let within = beside(0.5 * (tol + world.edge(edge).tolerance()));
+        assert!(on_edge(&world, within).is_some());
+        // A gap above both tolerances and below the largest local tolerance: on the smooth edge, at its point beside.
+        let gap = 0.5 * MAX_LOCAL_TOL;
+        let t = on_edge(&world, beside(gap)).expect("on the smooth edge");
+        assert!(world.edge(edge).curve().eval(t).dist(beside(0.0)) < LINEAR_RESOLUTION);
+        // The corner there takes the gap into its tolerance.
+        let on = support_change(&world, a, b, beside(gap), tol).expect("the support changes on the smooth edge");
+        assert!(matches!(on, CornerOn::Edge(e, _) if e == edge), "{on:?}");
+        let mut corners = Corners {
+            world: &world,
+            corners: Vec::new(),
+        };
+        let corner = corners.add(beside(gap), tol, on);
+        assert!(corners.corners[corner].tol >= gap, "{}", corners.corners[corner].tol);
+        // Above the largest local tolerance: off the edge, no change there.
+        assert_eq!(on_edge(&world, beside(2.0 * MAX_LOCAL_TOL)), None);
+        assert!(support_change(&world, a, b, beside(2.0 * MAX_LOCAL_TOL), tol).is_none());
+        // Nearer to the top edge of a side than to the smooth edge: not on it, though within the gap.
+        let near_top = Vec3::new(SIDE - 0.6 * MAX_LOCAL_TOL, 0.0, 30.0 - 0.1 * MAX_LOCAL_TOL);
+        assert_eq!(on_edge(&world, near_top), None);
+        // The same gap at an edge not stored as smooth: off it; within the tolerances still on it.
+        let mut sharp = World::new();
+        let (edge, ..) = kinked_prism(&mut sharp, false);
+        assert_eq!(on_edge_within(sharp.edge(edge), beside(gap), tol), None);
+        assert!(on_edge_within(sharp.edge(edge), within, tol).is_some());
     }
 }
