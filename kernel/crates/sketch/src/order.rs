@@ -5,7 +5,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Curve, CurveEval, representative_from};
-use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, compare_exact, compare_with_tolerance};
 
 use crate::CURVATURE_RESOLUTION;
 
@@ -27,10 +27,12 @@ pub(crate) struct Departure {
 pub(crate) fn departure(curve: &Curve, t: f64, forward: bool) -> Departure {
     let d = curve.derivatives(t, 2);
     let sign = if forward { 1.0 } else { -1.0 };
-    let mut angle = representative_from((d.at(1) * sign).azimuth(), 0.0, TAU);
-    if angle >= TAU - ANGULAR_RESOLUTION {
-        angle = 0.0;
-    }
+    let angle = representative_from((d.at(1) * sign).azimuth(), 0.0, TAU);
+    // An angle within the angular resolution of a full turn is the x axis; the representative lies below the turn.
+    let angle = match compare_with_tolerance(angle, TAU, ANGULAR_RESOLUTION) {
+        Comparison::Within | Comparison::Greater => 0.0,
+        Comparison::Less => angle,
+    };
     let curvature = sign
         * d.curvature_about(Vec3::Z)
             .expect("the curve is regular at t, a precondition");
@@ -48,24 +50,48 @@ pub(crate) fn departure(curve: &Curve, t: f64, forward: bool) -> Departure {
 /// O(k log k) for k departures, one allocation.
 pub(crate) fn counterclockwise(departures: &[Departure]) -> Result<Vec<usize>, (usize, usize)> {
     let mut order: Vec<usize> = (0..departures.len()).collect();
-    order.sort_by(|&i, &j| departures[i].angle.total_cmp(&departures[j].angle).then(i.cmp(&j)));
+    order.sort_by(|&i, &j| {
+        compare_exact(
+            departures[i].angle,
+            departures[j].angle,
+            "angles sorted exactly, an order with a tolerance would not be transitive; equal ones are grouped next",
+        )
+        .then(i.cmp(&j))
+    });
     let mut start = 0;
     while start < order.len() {
         let mut end = start + 1;
-        while end < order.len() && departures[order[end]].angle - departures[order[end - 1]].angle <= ANGULAR_RESOLUTION
+        // A departure within the angular resolution of the one before leaves in the same direction; sorted, it never
+        // lies before it.
+        while end < order.len()
+            && match compare_with_tolerance(
+                departures[order[end]].angle,
+                departures[order[end - 1]].angle,
+                ANGULAR_RESOLUTION,
+            ) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
         {
             end += 1;
         }
         let group = &mut order[start..end];
         group.sort_by(|&i, &j| {
-            departures[i]
-                .curvature
-                .total_cmp(&departures[j].curvature)
-                .then(i.cmp(&j))
+            compare_exact(
+                departures[i].curvature,
+                departures[j].curvature,
+                "curvatures sorted exactly, an order with a tolerance would not be transitive; equal ones fail next",
+            )
+            .then(i.cmp(&j))
         });
         for pair in group.windows(2) {
-            if (departures[pair[1]].curvature - departures[pair[0]].curvature).abs() <= CURVATURE_RESOLUTION {
-                return Err((pair[0], pair[1]));
+            match compare_with_tolerance(
+                departures[pair[1]].curvature,
+                departures[pair[0]].curvature,
+                CURVATURE_RESOLUTION,
+            ) {
+                Comparison::Within => return Err((pair[0], pair[1])),
+                Comparison::Less | Comparison::Greater => {}
             }
         }
         start = end;

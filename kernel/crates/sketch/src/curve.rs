@@ -11,11 +11,15 @@
 //! A circle of a sketch always runs counterclockwise, however it was drawn, so the side of a region at a circle is
 //! unique.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, Ellipse, Frame, Line, representative_from, representative_up_to};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, atan2};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact, larger_exact, same_parameter,
+};
 
+use crate::area_sense;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
@@ -76,10 +80,10 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
     match geometry {
         EntityGeometry::Point(_) => Ok(None),
         EntityGeometry::Line(l) => {
-            let length = l.start.dist(l.end);
-            if length <= LINEAR_RESOLUTION {
+            if l.start.coincides(l.end, LINEAR_RESOLUTION) {
                 return Err(Degenerate);
             }
+            let length = l.start.dist(l.end);
             let direction = (l.end - l.start) * (1.0 / length);
             Ok(Some(PlacedCurve {
                 curve: Curve::Line(Line::new(l.start, direction)),
@@ -89,7 +93,7 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             }))
         }
         EntityGeometry::Circle(c) => {
-            if c.radius <= LINEAR_RESOLUTION {
+            if !beyond_resolution(c.radius) {
                 return Err(Degenerate);
             }
             let frame = Frame::new(c.center, Vec3::Z, Vec3::X).expect("x is not parallel to z");
@@ -110,11 +114,11 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             }))
         }
         EntityGeometry::EllipticalArc(e) => {
-            let turn = arc_turn(e.start.xy(), e.mid.xy(), e.end.xy());
-            if turn == 0.0 {
-                return Err(Degenerate);
-            }
-            let z = if turn > 0.0 { Vec3::Z } else { -Vec3::Z };
+            let z = match arc_sense(e.start.xy(), e.mid.xy(), e.end.xy()) {
+                Comparison::Greater => Vec3::Z,
+                Comparison::Less => -Vec3::Z,
+                Comparison::Within => return Err(Degenerate),
+            };
             let ellipse = ellipse_curve(e.center, e.major, e.minor, z)?;
             let parameter = |p: Vec3| {
                 let local = ellipse.frame().local(p);
@@ -122,8 +126,10 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             };
             let t0 = parameter(e.start);
             let t1 = representative_from(parameter(e.end), t0, TAU);
-            let t1 = if t1 == t0 { t0 + TAU } else { t1 };
-            if ellipse.minor() * (t1 - t0) <= LINEAR_RESOLUTION {
+            // An end within the parameter resolution of the start lies a full period after it.
+            let t1 = if same_parameter(t1, t0) { t0 + TAU } else { t1 };
+            // The minor semi-axis times the angle bounds the length of the arc from below.
+            if !beyond_resolution(ellipse.minor() * (t1 - t0)) {
                 return Err(Degenerate);
             }
             Ok(Some(PlacedCurve {
@@ -136,14 +142,17 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
         EntityGeometry::Arc(a) => {
             let (c, s, m, en) = (a.center, a.start, a.mid, a.end);
             let radius = s.dist(c);
-            let turn = arc_turn(s.xy(), m.xy(), en.xy());
-            if radius <= LINEAR_RESOLUTION || turn == 0.0 {
+            if !beyond_resolution(radius) {
                 return Err(Degenerate);
             }
-            let z = if turn > 0.0 { Vec3::Z } else { -Vec3::Z };
+            let z = match arc_sense(s.xy(), m.xy(), en.xy()) {
+                Comparison::Greater => Vec3::Z,
+                Comparison::Less => -Vec3::Z,
+                Comparison::Within => return Err(Degenerate),
+            };
             let frame = Frame::new(c, z, s - c).expect("the start of an arc lies off its centre");
             let phi = representative_up_to(frame.local(en).azimuth(), TAU, TAU);
-            if radius * phi <= LINEAR_RESOLUTION {
+            if !beyond_resolution(radius * phi) {
                 return Err(Degenerate);
             }
             Ok(Some(PlacedCurve {
@@ -163,12 +172,52 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
 /// [`Degenerate`] for a semi-axis not longer than the linear resolution.
 fn ellipse_curve(center: Vec3, major: Vec3, minor: Vec3, z: Vec3) -> Result<Ellipse, Degenerate> {
     let (a, b) = (major.dist(center), minor.dist(center));
-    if a.min(b) <= LINEAR_RESOLUTION {
+    if !beyond_resolution(a) || !beyond_resolution(b) {
         return Err(Degenerate);
     }
-    let (longer, length, shorter) = if a >= b { (major, a, b) } else { (minor, b, a) };
+    let (longer, length, shorter) = match compare_exact(
+        a,
+        b,
+        "the longer of two semi-axes as the major one: at a tie the ellipse is a circle, the same either way",
+    ) {
+        Ordering::Greater | Ordering::Equal => (major, a, b),
+        Ordering::Less => (minor, b, a),
+    };
     let frame = Frame::new(center, z, longer - center).expect("a semi-axis lies in the plane of the sketch");
     Ok(Ellipse::new(frame, length, shorter))
+}
+
+/// True if the length `length` (a radius, a semi-axis, a bound of the length of an arc) lies beyond the linear
+/// resolution; a curve that short lies within the resolution of a point and is degenerate.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn beyond_resolution(length: f64) -> bool {
+    match classify(length, LINEAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
+/// The sense of an arc from `start` through `mid` to `end` as a curve: `Greater` if it runs counterclockwise, `Less`
+/// if clockwise, `Within` if the three points lie on a straight line within the sketch resolution, where the arc has
+/// no curve.
+///
+/// The sign of [`arc_turn`], the signed area of the parallelogram on two sides of the triangle of the points, by the
+/// rule for areas in the plane of the sketch ([`area_sense`]) over the longest side: its height over that side, the
+/// smallest height of the triangle, against the sketch resolution. A middle that close to the line through the ends
+/// (or ends that close to each other) does not tell the sense.
+///
+/// # Cost
+/// O(1), three square roots.
+pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
+    let reason = "the longest side of a triangle as the lever of its smallest height: at a tie either is as long";
+    let longest = larger_exact(
+        larger_exact((mid - start).length(), (end - mid).length(), reason),
+        (end - start).length(),
+        reason,
+    );
+    area_sense(arc_turn(start, mid, end), longest)
 }
 
 impl Sketch {
@@ -210,6 +259,7 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_geometry::CurveEval;
+    use pm_numerics::SKETCH_RESOLUTION;
 
     use super::*;
     use crate::test_support::{arc, circle, empty, line, point};
@@ -291,6 +341,53 @@ mod tests {
         );
         assert!(curve.curve.eval(curve.t1).dist(Vec3::new(-4.0, 0.0, 0.0)) < 1e-12);
         assert_eq!((curve.start, curve.end), (Some(start), Some(end)));
+    }
+
+    #[test]
+    fn the_sense_of_an_arc_is_that_of_its_turn_beyond_the_sketch_resolution() {
+        use crate::quantity::arc_counterclockwise;
+        let (s, e) = (Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0));
+        // The general case: the sign of the turn, as the solver takes it.
+        for (mid, sense) in [(0.5, Comparison::Less), (-0.5, Comparison::Greater)] {
+            let m = Vec2::new(0.0, mid);
+            assert_eq!(arc_sense(s, m, e), sense);
+            assert_eq!(arc_counterclockwise(s, m, e), sense == Comparison::Greater);
+        }
+        // A middle above the chord by a few sketch resolutions tells the sense, one by half of it does not.
+        assert_eq!(
+            arc_sense(s, Vec2::new(0.0, -3.0 * SKETCH_RESOLUTION), e),
+            Comparison::Greater
+        );
+        assert_eq!(
+            arc_sense(s, Vec2::new(0.0, SKETCH_RESOLUTION / 2.0), e),
+            Comparison::Within
+        );
+        // Ends that lie on each other within the resolution leave no sense either.
+        let far = Vec2::new(0.0, 2.0);
+        assert_eq!(
+            arc_sense(s, far, s + Vec2::new(SKETCH_RESOLUTION / 2.0, 0.0)),
+            Comparison::Within
+        );
+    }
+
+    #[test]
+    fn a_length_not_beyond_the_linear_resolution_is_none() {
+        assert!(beyond_resolution(2.0 * LINEAR_RESOLUTION));
+        assert!(!beyond_resolution(LINEAR_RESOLUTION));
+        assert!(!beyond_resolution(0.0));
+        assert!(!beyond_resolution(-1.0));
+    }
+
+    #[test]
+    fn an_arc_whose_points_lie_on_a_line_is_degenerate() {
+        let mut s = empty();
+        let c = point(&mut s, 0.0, -1.0);
+        let a = point(&mut s, -1.0, 0.0);
+        let m = point(&mut s, 0.0, SKETCH_RESOLUTION / 2.0);
+        let b = point(&mut s, 1.0, 0.0);
+        let flat = arc(&mut s, c, a, m, b);
+        let name = s.entity(flat).name.clone();
+        assert_eq!(s.entity_curve(flat), Err(SketchError::Degenerate(name)));
     }
 
     #[test]

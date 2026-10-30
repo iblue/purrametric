@@ -20,7 +20,10 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveOverlap, DistanceCheck};
 use pm_geometry::{CurveEval, representative_from, unroll};
 use pm_naming::Name;
-use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3, bridges};
+use pm_numerics::{
+    Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Vec3, bridges, classify,
+    compare_exact,
+};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
@@ -127,7 +130,13 @@ impl Sketch {
                 position: h.position,
             })
             .collect();
-        points.sort_by(|p, q| p.t.total_cmp(&q.t));
+        points.sort_by(|p, q| {
+            compare_exact(
+                p.t,
+                q.t,
+                "parameters on the same curve sorted exactly, an order with a tolerance would not be transitive",
+            )
+        });
         Ok(points)
     }
 
@@ -223,7 +232,7 @@ impl Sketch {
             }
         }
         let crowded: Vec<bool> = (0..positions.len())
-            .map(|i| positions[i].dist(nodes[node_of[i]]) > LINEAR_RESOLUTION)
+            .map(|i| !positions[i].coincides(nodes[node_of[i]], LINEAR_RESOLUTION))
             .collect();
         let mut crowded_nodes = vec![false; nodes.len()];
         for (i, &c) in crowded.iter().enumerate() {
@@ -286,8 +295,10 @@ fn passes_through_nodes(curves: &[ArrangedCurve], nodes: &[Vec3], occurrences: &
             }
             let curve = &curves[c].curve;
             let (t, distance) = curve.curve.project(node, curve.t0, curve.t1);
-            if distance <= LINEAR_RESOLUTION {
-                occurrences[c].push(Occurrence { t, item: n, end: false });
+            // A distance is never less than 0: within the resolution the node lies on the curve.
+            match classify(distance, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => occurrences[c].push(Occurrence { t, item: n, end: false }),
+                Comparison::Greater => {}
             }
         }
     }
@@ -361,7 +372,15 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, edges: &m
             o.t = representative_from(o.t, curve.t0, period);
         }
     }
-    list.sort_by(|a, b| a.t.total_cmp(&b.t).then(b.end.cmp(&a.end)).then(a.item.cmp(&b.item)));
+    list.sort_by(|a, b| {
+        compare_exact(
+            a.t,
+            b.t,
+            "parameters on the same curve sorted exactly, an order with a tolerance would not be transitive",
+        )
+        .then(b.end.cmp(&a.end))
+        .then(a.item.cmp(&b.item))
+    });
     // Consecutive passes of the same node are one; an end of the curve gives its exact parameter.
     let mut stops: Vec<(f64, usize)> = Vec::with_capacity(list.len());
     let mut stop_is_end: Vec<bool> = Vec::with_capacity(list.len());
@@ -444,14 +463,17 @@ fn merge_overlapping(
         let on_b = &curves[b].curve;
         let (lo, hi) = o.second_range(on_b.closed.then_some(on_b.t1 - on_b.t0));
         for &ea in &edges_of[a] {
+            // The middle of an edge within the parameter resolution of an end of the overlap lies in it.
             let ma = middle_in(&edges[ea], &curves[a].curve, o.t0, o.t1);
-            if ma < o.t0 || ma > o.t1 {
-                continue;
+            match Range::new(o.t0, o.t1).holds(ma) {
+                Placement::Before | Placement::Beyond => continue,
+                Placement::Within => {}
             }
             for &eb in &edges_of[b] {
                 let mb = middle_in(&edges[eb], &curves[b].curve, lo, hi);
-                if mb < lo || mb > hi {
-                    continue;
+                match Range::new(lo, hi).holds(mb) {
+                    Placement::Before | Placement::Beyond => continue,
+                    Placement::Within => {}
                 }
                 let (x, y) = (&edges[ea], &edges[eb]);
                 let matches = if o.same_direction {

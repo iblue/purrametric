@@ -90,7 +90,7 @@ pub use regions::Region;
 pub use sketch::Sketch;
 pub use solve::DragPull;
 
-use pm_numerics::{ANGULAR_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SKETCH_RESOLUTION, SKETCH_TARGET, classify};
 
 /// Weight of the coordinates of a dragged point in the solver; every other unknown has the weight 1.
 ///
@@ -133,3 +133,40 @@ pub const PARALLEL_SINE: f64 = 1e-3;
 /// curves that agree in direction and curvature this closely touch to second order and should have been recognised
 /// as lying on each other. Depends on the angular resolution.
 pub const CURVATURE_RESOLUTION: f64 = ANGULAR_RESOLUTION;
+
+/// The sense of the signed area `signed_area` in the plane of the sketch, spread over the extent `size`: its sign,
+/// `Within` where |signed_area| ≤ [`SKETCH_RESOLUTION`] · `size`, i.e. where the area is no wider than the sketch
+/// resolution across that extent and does not tell its sense.
+///
+/// The rule for areas and quantities of the second order in the plane of the sketch (the sense of an arc by the
+/// triangle of its points, the orientation of a cycle of the regions or of a chain to offset): the sketch resolution
+/// times the size. The plane of the sketch is solved to the sketch resolution, finer than the linear resolution of the
+/// kernel, so that what is solved lies surely within the linear resolution; a decision about the solved positions
+/// themselves has that resolution. Where a quantity is handed to the kernel (a length against the minimum size of a
+/// feature), the linear resolution holds instead. E.g. an arc of radius 0.5 over a chord of 0.005 has a sagitta of
+/// 6.25 · 10⁻⁶, above the sketch resolution: a curve, which lies on its chord within the linear resolution and is one
+/// edge with it in the regions.
+///
+/// # Preconditions
+/// `signed_area` is not NaN; `size` ≥ 0 and finite.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn area_sense(signed_area: f64, size: f64) -> Comparison {
+    classify(signed_area, SKETCH_RESOLUTION * size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_area_no_wider_than_the_sketch_resolution_has_no_sense() {
+        let size = 10.0;
+        assert_eq!(area_sense(2.0 * SKETCH_RESOLUTION * size, size), Comparison::Greater);
+        assert_eq!(area_sense(-2.0 * SKETCH_RESOLUTION * size, size), Comparison::Less);
+        assert_eq!(area_sense(SKETCH_RESOLUTION * size, size), Comparison::Within);
+        assert_eq!(area_sense(-0.5 * SKETCH_RESOLUTION * size, size), Comparison::Within);
+        assert_eq!(area_sense(0.0, 0.0), Comparison::Within);
+    }
+}

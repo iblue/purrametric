@@ -7,8 +7,9 @@
 use std::convert::Infallible;
 
 use pm_naming::{Name, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
+use pm_numerics::Vec3;
 
+use crate::curve::beyond_resolution;
 use crate::id::{DerivationId, SketchPointId};
 
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
@@ -347,11 +348,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
         let repeats = |p: &[&P]| (0..p.len()).any(|i| (i + 1..p.len()).any(|j| p[i] == p[j]));
         match self {
             EntityGeometry::Point(_) => false,
-            // A circle within the linear resolution of its centre is a point.
-            EntityGeometry::Circle(c) => match classify(c.radius, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            },
+            EntityGeometry::Circle(c) => !beyond_resolution(c.radius),
             EntityGeometry::Line(l) => l.start == l.end,
             EntityGeometry::Arc(a) => repeats(&[&a.center, &a.start, &a.mid, &a.end]),
             EntityGeometry::Ellipse(e) => repeats(&[&e.center, &e.major, &e.minor]),
