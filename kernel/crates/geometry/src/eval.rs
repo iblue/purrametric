@@ -4,9 +4,11 @@
 //! The traits unify the methods that concern a single object. The box of an object is called `bounding_box`, because
 //! `box` is a reserved word of the language.
 
+use std::cmp::Ordering;
+
 use pm_numerics::{
-    Box2, Box3, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3,
-    part_bounds,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform,
+    Vec2, Vec3, classify, compare_exact, larger_exact, part_bounds,
 };
 
 use crate::chart::Chart;
@@ -251,22 +253,48 @@ pub trait SurfaceEval {
             for &v in &vs {
                 let d = self.derivatives(u, v, 2);
                 let (su, sv) = (d.at(1, 0).length(), d.at(0, 1).length());
-                lengths = Vec2::new(lengths.x.max(su), lengths.y.max(sv));
+                lengths = Vec2::new(
+                    larger_exact(
+                        lengths.x,
+                        su,
+                        "lengths over one grid, the largest of which measures it; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        lengths.y,
+                        sv,
+                        "lengths over one grid, the largest of which measures it; a tie changes nothing",
+                    ),
+                );
                 // A pole: a parameter line through the point contracts to it within the linear resolution over the
                 // region. E or G is zero there only up to rounding, and L / E of a pole whose surface meets the axis
-                // at an angle (an apple, a cone) is rounding over rounding, unbounded.
+                // at an angle (an apple, a cone) is rounding over rounding, unbounded. A length is not negative, so
+                // `Less` does not occur.
                 let width = region.max - region.min;
-                if su * width.x <= LINEAR_RESOLUTION || sv * width.y <= LINEAR_RESOLUTION {
+                let contracts = |length: f64| match classify(length, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+                if contracts(su * width.x) || contracts(sv * width.y) {
                     continue;
                 }
                 if let Some(forms) = d.fundamental_forms() {
-                    curvatures.x = curvatures.x.max(forms.l.abs() / forms.e);
-                    curvatures.y = curvatures.y.max(forms.n.abs() / forms.g);
+                    curvatures.x = larger_exact(
+                        curvatures.x,
+                        forms.l.abs() / forms.e,
+                        "curvatures over one grid, the largest of which measures it; a tie changes nothing",
+                    );
+                    curvatures.y = larger_exact(
+                        curvatures.y,
+                        forms.n.abs() / forms.g,
+                        "curvatures over one grid, the largest of which measures it; a tie changes nothing",
+                    );
                 }
             }
         }
         assert!(
-            lengths.x > 0.0 && lengths.y > 0.0,
+            compare_exact(lengths.x, 0.0, "lengths as computed, checked as the precondition") == Ordering::Greater
+                && compare_exact(lengths.y, 0.0, "lengths as computed, checked as the precondition")
+                    == Ordering::Greater,
             "the surface is regular somewhere in {region:?}, got the lengths {lengths:?}"
         );
         ParameterScales { lengths, curvatures }
@@ -449,11 +477,21 @@ pub trait CurveEval {
         let mut length = 0.0;
         for w in spans.windows(2) {
             let chord = self.eval(w[0]).dist(self.eval(w[1]));
-            if chord == 0.0 {
+            if compare_exact(
+                chord,
+                0.0,
+                "a length as computed: only a span whose ends are one point is skipped, a short one has the floor",
+            ) == Ordering::Equal
+            {
                 continue;
             }
             let speed = |t: f64| self.derivative(t).length();
-            length += Quadrature::integrate(speed, w[0], w[1], (PARAMETER_RESOLUTION * chord).max(MODEL_SPACING))?;
+            let target = larger_exact(
+                PARAMETER_RESOLUTION * chord,
+                MODEL_SPACING,
+                "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
+            );
+            length += Quadrature::integrate(speed, w[0], w[1], target)?;
         }
         Ok(length)
     }

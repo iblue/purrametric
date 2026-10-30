@@ -16,7 +16,9 @@
 //! length as that long: below the size of a triangle its shape no longer matters, and the pole stays a line of finite
 //! length in the chart.
 
-use pm_numerics::{Box2, Vec2, exp, ln};
+use std::cmp::Ordering;
+
+use pm_numerics::{Box2, Vec2, compare_exact, exp, larger_exact, ln};
 
 /// The pieces per direction of the grid over which [`Chart::conformal`] fits a chart, before the pieces whose slopes
 /// differ too much are halved ([`CHART_SLOPE_RATIO`]): the means over a row or a column are taken over its 33 nodes.
@@ -59,7 +61,8 @@ impl ChartAxis {
     /// `scale` is positive and finite.
     pub fn linear(scale: f64) -> ChartAxis {
         assert!(
-            scale > 0.0 && scale.is_finite(),
+            compare_exact(scale, 0.0, "a scale as given, checked as the precondition") == Ordering::Greater
+                && scale.is_finite(),
             "the scale of an axis is positive, got {scale}"
         );
         ChartAxis {
@@ -111,16 +114,33 @@ impl ChartAxis {
     }
 
     /// The piecewise linear function through the nodes (`from`[i], `to`[i]) at `t`, continued with the slopes
-    /// `below` and `above`.
+    /// `below` and `above`. The function is continuous: at a node either piece beside it gives its value, so `t` is
+    /// compared with the nodes exactly.
     fn through(from: &[f64], to: &[f64], below: f64, above: f64, t: f64) -> f64 {
         let n = from.len() - 1;
-        if t <= from[0] {
+        if compare_exact(
+            t,
+            from[0],
+            "a node of a continuous map: either piece beside it gives its value",
+        ) != Ordering::Greater
+        {
             return to[0] + (t - from[0]) * below;
         }
-        if t >= from[n] {
+        if compare_exact(
+            t,
+            from[n],
+            "a node of a continuous map: either piece beside it gives its value",
+        ) != Ordering::Less
+        {
             return to[n] + (t - from[n]) * above;
         }
-        let i = from.partition_point(|&p| p <= t) - 1;
+        let i = from.partition_point(|&p| {
+            compare_exact(
+                p,
+                t,
+                "a node of a continuous map: either piece beside it gives its value",
+            ) != Ordering::Greater
+        }) - 1;
         let s = (t - from[i]) / (from[i + 1] - from[i]);
         to[i] + (to[i + 1] - to[i]) * s
     }
@@ -167,11 +187,22 @@ impl Chart {
     pub fn conformal(region: Box2, shortest: f64, lengths: impl Fn(f64, f64) -> (f64, f64)) -> Chart {
         let width = region.max - region.min;
         assert!(
-            width.x > 0.0 && width.y > 0.0 && width.x.is_finite() && width.y.is_finite(),
+            compare_exact(
+                width.x,
+                0.0,
+                "the extent of a region as given, checked as the precondition"
+            ) == Ordering::Greater
+                && compare_exact(
+                    width.y,
+                    0.0,
+                    "the extent of a region as given, checked as the precondition"
+                ) == Ordering::Greater
+                && width.x.is_finite()
+                && width.y.is_finite(),
             "a chart covers a bounded region with an extent, got {region:?}"
         );
         assert!(
-            shortest > 0.0,
+            compare_exact(shortest, 0.0, "a length as given, checked as the precondition") == Ordering::Greater,
             "the shortest parameter line is positive, got {shortest}"
         );
         let n = CHART_PIECES;
@@ -182,8 +213,17 @@ impl Chart {
         // The logarithms of |S_u| and of |S_u| / |S_v| at (u, v).
         let logs = |u: f64, v: f64| {
             let (su, sv) = lengths(u, v);
-            let lu = ln(su.max(least_u));
-            (lu, lu - ln(sv.max(least_v)))
+            let lu = ln(larger_exact(
+                su,
+                least_u,
+                "a length of a unit step and the least one the chart takes; a tie changes nothing",
+            ));
+            let lv = ln(larger_exact(
+                sv,
+                least_v,
+                "a length of a unit step and the least one the chart takes; a tie changes nothing",
+            ));
+            (lu, lu - lv)
         };
         let mut sum_log_u = 0.0;
         let mut ratio = vec![vec![0.0; n + 1]; n + 1];
@@ -242,7 +282,13 @@ fn refined(params: Vec<f64>, logs: Vec<f64>, log_at: impl Fn(f64) -> f64) -> (Ve
         let mut pending = vec![(params[k + 1], logs[k + 1], 0)];
         while let Some(&(end, end_log, depth)) = pending.last() {
             let (start, start_log) = (out_params[out_params.len() - 1], out_logs[out_logs.len() - 1]);
-            if (end_log - start_log).abs() > most && depth < CHART_MAX_HALVINGS {
+            let steep = compare_exact(
+                (end_log - start_log).abs(),
+                most,
+                "a ratio of slopes against the bound of the refinement, which is the decision: a piece at the bound \
+                 is fine",
+            ) == Ordering::Greater;
+            if steep && depth < CHART_MAX_HALVINGS {
                 let middle = (start + end) * 0.5;
                 pending.push((middle, log_at(middle), depth + 1));
                 // The piece from the start to the middle is looked at next, then the one from there to the end,

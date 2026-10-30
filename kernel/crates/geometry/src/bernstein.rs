@@ -9,11 +9,13 @@
 //! The bounds of the speed of a piece (|C′|, |S_u|, |S_v|) come from the differences of its coefficients as well, for
 //! the Lipschitz constants with which the geometric algorithms exclude regions from a search (see [`speed_bound`]).
 
+use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, InnerProductSpace, Vec2, Vec3, VectorSpace, bernstein_split_left,
-    bernstein_split_right, binomial, same_parameter, sqrt,
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, Vec2, Vec3, VectorSpace,
+    bernstein_split_left, bernstein_split_right, binomial, compare_exact, compare_with_tolerance, larger_exact,
+    same_parameter, smaller_exact, sqrt,
 };
 
 use crate::domain::SurfaceSide;
@@ -52,29 +54,49 @@ const PAIR_CAPACITY: usize = (2 * MAX_NURBS_DEGREE + 1) * (2 * MAX_NURBS_DEGREE 
 
 /// The cone of directions around coefficients: the axis is the normalized sum of the normalized coefficients in their
 /// order, the half angle the largest angle between the axis and a coefficient, grown by the angular resolution;
-/// coefficients of length 0 fall away. Empty if all are 0 or the half angle reaches π/2: then the sum of the
-/// coefficients with non-negative weights may vanish, and nothing can be said.
+/// coefficients of length 0 fall away. Empty if all are 0 or the half angle reaches π/2 within the angular resolution:
+/// then the sum of the coefficients with non-negative weights may vanish, and nothing can be said.
 pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item = P> + Clone) -> Option<(P, f64)> {
     let mut sum = P::ZERO;
     let mut any = false;
     for c in coefficients.clone() {
         let l = sqrt(c.dot(c));
-        if l > 0.0 {
+        if compare_exact(
+            l,
+            0.0,
+            "a length as computed: only a coefficient of length 0 has no direction, any other one normalizes",
+        ) == Ordering::Greater
+        {
             sum = sum + c * (1.0 / l);
             any = true;
         }
     }
     let length = sqrt(sum.dot(sum));
-    if !any || length == 0.0 {
+    if !any
+        || compare_exact(
+            length,
+            0.0,
+            "a length as computed: only a sum of length 0 has no axis, the cone of a short one is checked below",
+        ) == Ordering::Equal
+    {
         return None;
     }
     let axis = sum * (1.0 / length);
     let mut half: f64 = 0.0;
     for c in coefficients {
-        half = half.max(axis.angle(c));
+        half = larger_exact(
+            half,
+            axis.angle(c),
+            "angles to one axis, the largest of which bounds the cone; a tie changes nothing",
+        );
     }
     let half = half + ANGULAR_RESOLUTION;
-    (half < FRAC_PI_2).then_some((axis, half))
+    // Within the angular resolution of π/2 the sum may vanish as well as not: the measurement does not decide, and
+    // nothing can be said.
+    match compare_with_tolerance(half, FRAC_PI_2, ANGULAR_RESOLUTION) {
+        Comparison::Less => Some((axis, half)),
+        Comparison::Within | Comparison::Greater => None,
+    }
 }
 
 /// [`coefficient_cone`] as a cone of directions in space: no statement where it is empty.
@@ -213,10 +235,22 @@ impl<P: VectorSpace> Segment<P> {
     pub fn subdivided(&self, a: f64, b: f64) -> Segment<P> {
         let width = self.t1 - self.t0;
         let mut s = *self;
-        if a > self.t0 {
+        // An end of the subrange that is an end of the piece needs no split; one a rounding inside it splits off a
+        // sliver exactly, de Casteljau at a local parameter near 0 or 1.
+        if compare_exact(
+            a,
+            self.t0,
+            "a subrange given within the piece: an equal end is the end of the piece",
+        ) == Ordering::Greater
+        {
             s.split((a - self.t0) / width, false);
         }
-        if b < self.t1 {
+        if compare_exact(
+            b,
+            self.t1,
+            "a subrange given within the piece: an equal end is the end of the piece",
+        ) == Ordering::Less
+        {
             s.split((b - a) / (self.t1 - a), true);
         }
         s.t0 = a;
@@ -262,13 +296,33 @@ impl<P: VectorSpace> Segment<P> {
     pub fn derivative_bound(&self, norm: impl Fn(P) -> f64) -> f64 {
         let n = self.degree;
         let centre = self.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
-        let radius = self.hull().fold(0.0, |r: f64, p| r.max(norm(p - centre)));
-        let lightest = self.weights[..=n].iter().fold(f64::INFINITY, |w, &x| w.min(x));
+        let radius = self.hull().fold(0.0, |r: f64, p| {
+            larger_exact(
+                r,
+                norm(p - centre),
+                "distances of one piece, the largest of which bounds it; a tie changes nothing",
+            )
+        });
+        let lightest = self.weights[..=n].iter().fold(f64::INFINITY, |w, &x| {
+            smaller_exact(
+                w,
+                x,
+                "weights of one piece, the lightest of which bounds it; a tie changes nothing",
+            )
+        });
         let (mut centred, mut weight_change) = (0.0_f64, 0.0_f64);
         for k in 0..n {
             let dw = self.weights[k + 1] - self.weights[k];
-            centred = centred.max(norm(self.points[k + 1] - self.points[k] - centre * dw));
-            weight_change = weight_change.max(dw.abs());
+            centred = larger_exact(
+                centred,
+                norm(self.points[k + 1] - self.points[k] - centre * dw),
+                "differences of one piece, the largest of which bounds it; a tie changes nothing",
+            );
+            weight_change = larger_exact(
+                weight_change,
+                dw.abs(),
+                "differences of one piece, the largest of which bounds it; a tie changes nothing",
+            );
         }
         speed_bound(n, self.t0, self.t1, centred, weight_change, radius, lightest)
     }
@@ -422,13 +476,36 @@ impl Patch {
         let (a, b) = (self.degree_u, self.degree_v);
         let count = (a + 1) * (b + 1);
         let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
-        let radius = self.hull().fold(0.0, |r: f64, p| r.max((p - centre).length()));
-        let lightest = self.weights[..count].iter().fold(f64::INFINITY, |w, &x| w.min(x));
+        let radius = self.hull().fold(0.0, |r: f64, p| {
+            larger_exact(
+                r,
+                (p - centre).length(),
+                "distances of one patch, the largest of which bounds it; a tie changes nothing",
+            )
+        });
+        let lightest = self.weights[..count].iter().fold(f64::INFINITY, |w, &x| {
+            smaller_exact(
+                w,
+                x,
+                "weights of one patch, the lightest of which bounds it; a tie changes nothing",
+            )
+        });
         // The largest centred difference and change of weight between the coefficients k0 and k1, accumulated.
         let step = |(centred, weight_change): (f64, f64), k0: usize, k1: usize| {
             let dw = self.weights[k1] - self.weights[k0];
             let d = self.points[k1] - self.points[k0] - centre * dw;
-            (centred.max(d.length()), weight_change.max(dw.abs()))
+            (
+                larger_exact(
+                    centred,
+                    d.length(),
+                    "differences of one patch, the largest of which bounds it; a tie changes nothing",
+                ),
+                larger_exact(
+                    weight_change,
+                    dw.abs(),
+                    "differences of one patch, the largest of which bounds it; a tie changes nothing",
+                ),
+            )
         };
         let (mut along_u, mut along_v) = ((0.0, 0.0), (0.0, 0.0));
         for i in 0..=a {
@@ -790,6 +867,19 @@ mod tests {
         );
         let (d, n) = cusp.derivative_coefficients();
         assert_eq!(coefficient_cone(d[..n].iter().copied()), None);
+    }
+
+    #[test]
+    fn a_cone_within_the_angular_resolution_of_a_right_angle_is_empty() {
+        // Coefficients at π/2 − θ to the axis (0, 1) on both sides of it, the cone grown by the angular resolution.
+        let cone = |theta: f64| {
+            coefficient_cone([Vec2::new(1.0, theta), Vec2::new(-1.0, theta), Vec2::new(0.0, 1.0)].into_iter())
+        };
+        let (axis, half) = cone(3.0 * ANGULAR_RESOLUTION).expect("a cone below π/2 by more than the resolution");
+        assert_eq!(axis, Vec2::new(0.0, 1.0));
+        assert!((half - (FRAC_PI_2 - 2.0 * ANGULAR_RESOLUTION)).abs() < 1e-14, "{half}");
+        assert_eq!(cone(1.5 * ANGULAR_RESOLUTION), None, "within the resolution of π/2");
+        assert_eq!(cone(0.0), None, "at π/2");
     }
 
     /// The largest |C′| sampled by central differences of the projected piece over [t0, t1], inside its range.
