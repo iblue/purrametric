@@ -13,7 +13,10 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
-use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
+    compare_parameters, larger_exact, same_parameter,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
 use pm_trace::{Counter, Trace};
@@ -228,10 +231,20 @@ impl Table {
         let off = on
             .iter()
             .map(|c| c.point(world).map_or(0.0, |p| p.dist(position)))
-            .fold(LINEAR_RESOLUTION, f64::max);
+            .fold(LINEAR_RESOLUTION, |largest, d| {
+                larger_exact(
+                    largest,
+                    d,
+                    "distances from the carriers, of which the largest bounds the event; a tie changes nothing",
+                )
+            });
         self.events.push(Event {
             position,
-            tol: tol.max(off),
+            tol: larger_exact(
+                tol,
+                off,
+                "a tolerance and a distance, the larger of which bounds the event; a tie changes nothing",
+            ),
             on,
         });
         let index = self.events.len() - 1;
@@ -266,8 +279,12 @@ impl Table {
         match pair {
             CandidatePair::VertexVertex(a, b) => {
                 let (va, vb) = (world.vertex(a), world.vertex(b));
-                if va.point().dist(vb.point()) <= va.tolerance() + vb.tolerance() {
-                    let tol = va.tolerance().max(vb.tolerance());
+                if va.point().coincides(vb.point(), va.tolerance() + vb.tolerance()) {
+                    let tol = larger_exact(
+                        va.tolerance(),
+                        vb.tolerance(),
+                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                    );
                     self.event(world, va.point(), tol, [Carrier::OnVertex(a), Carrier::OnVertex(b)]);
                 }
             }
@@ -276,13 +293,22 @@ impl Table {
                 if let Some(t) = vertex.on_edge(edge) {
                     let side = side(ops.side_of_vertex(v));
                     let on = sided(side, Carrier::OnVertex(v), Carrier::OnEdge(e, t));
-                    self.event(world, vertex.point(), vertex.tolerance().max(edge.tolerance()), on);
+                    let tol = larger_exact(
+                        vertex.tolerance(),
+                        edge.tolerance(),
+                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                    );
+                    self.event(world, vertex.point(), tol, on);
                 }
             }
             CandidatePair::EdgeEdge(a, b) => {
                 let (ea, eb) = (world.edge(a), world.edge(b));
                 let x = ea.intersect_edge(eb)?;
-                let tol = ea.tolerance().max(eb.tolerance());
+                let tol = larger_exact(
+                    ea.tolerance(),
+                    eb.tolerance(),
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                );
                 for p in &x.points {
                     self.event(
                         world,
@@ -312,7 +338,7 @@ impl Table {
                             pcurves: Vec::new(),
                         },
                         ends,
-                        deviation: o.deviation.max(LINEAR_RESOLUTION),
+                        deviation: o.tolerance(),
                     });
                 }
             }
@@ -361,7 +387,11 @@ impl Table {
                                     pcurve: s.pcurve.clone(),
                                 },
                                 ends,
-                                deviation: s.deviation.max(LINEAR_RESOLUTION),
+                                deviation: larger_exact(
+                                    s.deviation,
+                                    LINEAR_RESOLUTION,
+                                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                                ),
                             });
                         }
                     }
@@ -379,8 +409,7 @@ impl Table {
             if let SectionPartner::OnEdge { edge: p, pcurves, .. } = &mut s.partner
                 && s.edge == edge
                 && *p == partner
-                && s.t0 < t1
-                && t0 < s.t1
+                && overlaps((s.t0, s.t1), (t0, t1))
                 && !pcurves.iter().any(|(f, _)| *f == face)
             {
                 pcurves.push((face, pcurve.clone()));
@@ -549,10 +578,10 @@ impl Table {
             };
             let middle = (s.t0 + s.t1) / 2.0;
             let (na, nb) = (fa.normal(pcurve_a.eval(middle)), fb.normal(pcurve_b.eval(middle)));
-            let contact = if na.cross(nb).length() <= ANGULAR_RESOLUTION {
-                Contact::Tangential
-            } else {
-                Contact::Transversal
+            // Normals of unit length parallel within the angular resolution: the faces touch along the section.
+            let contact = match classify(na.cross(nb).length(), ANGULAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => Contact::Tangential,
+                Comparison::Greater => Contact::Transversal,
             };
             known.push(IntersectionBranch {
                 curve: edge.curve().clone(),
@@ -620,7 +649,11 @@ impl Table {
                 t1: piece.t1,
                 ends,
                 contact: piece.contact,
-                deviation: piece.deviation.max(LINEAR_RESOLUTION),
+                deviation: larger_exact(
+                    piece.deviation,
+                    LINEAR_RESOLUTION,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                ),
                 imprinted: piece.contact == Contact::Transversal,
             });
         }
@@ -742,6 +775,17 @@ impl Table {
 }
 
 /// The side of an object of the operands.
+/// True if the ranges `a` and `b` of parameters on one curve overlap: each starts before the other ends, by more than
+/// the parameter resolution ([`compare_parameters`]). Ranges that meet only at an end within the resolution touch
+/// there and do not overlap.
+fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
+    let before = |x: f64, y: f64| match compare_parameters(x, y) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    };
+    before(a.0, b.1) && before(b.0, a.1)
+}
+
 fn side(side: Option<usize>) -> usize {
     side.expect("every object of a candidate pair belongs to one of the operands")
 }
@@ -755,7 +799,7 @@ fn sided(side: usize, own: Carrier, other: Carrier) -> [Carrier; 2] {
 /// otherwise the interior of the edge.
 fn on_edge(edge: EdgeRef<'_>, t: f64, p: Vec3) -> Carrier {
     edge.vertices()
-        .find(|v| v.point().dist(p) <= v.tolerance() + LINEAR_RESOLUTION)
+        .find(|v| v.point().coincides(p, v.tolerance() + LINEAR_RESOLUTION))
         .map_or(Carrier::OnEdge(edge.id(), t), |v| Carrier::OnVertex(v.id()))
 }
 

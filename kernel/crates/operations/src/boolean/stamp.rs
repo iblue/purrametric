@@ -2,11 +2,13 @@
 //! for the cut curves and for the edges of the other operand lying on its faces, and its faces are split along them.
 //! The boolean remembers for every new edge its counterpart in the other operand.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Contact;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
+use pm_numerics::compare_exact;
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 
 use crate::OperationsWorld;
@@ -224,7 +226,13 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                                     _ => None,
                                 })
                                 .map(|(q, opposite)| (world.edge(q).project(middle).1, q, opposite))
-                                .min_by(|x, y| x.0.total_cmp(&y.0))
+                                .min_by(|x, y| {
+                                    compare_exact(
+                                        x.0,
+                                        y.0,
+                                        "distances to the candidates, the nearest of which wins; a tie keeps the first",
+                                    )
+                                })
                                 .map(|(_, q, opposite)| (q, opposite));
                             found.unwrap_or_else(|| {
                                 inconsistent(
@@ -300,7 +308,12 @@ fn group_vertices(
             .and_then(|m| m.vertex);
         let vertex = match own {
             Some(v) => {
-                if world.vertex(v).tolerance() < group.tol {
+                let finer = compare_exact(
+                    world.vertex(v).tolerance(),
+                    group.tol,
+                    "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
+                ) == Ordering::Less;
+                if finer {
                     world.vertex_mut(v).set_tol(group.tol);
                 }
                 v

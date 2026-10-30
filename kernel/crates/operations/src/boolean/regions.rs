@@ -18,6 +18,7 @@
 //! outside at another reaches around the rim of the sheet: the sheet does not divide the target.
 
 use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
@@ -25,7 +26,9 @@ use pm_face_algorithms::{Containment, Containment3, Convexity, FaceIndex, LaneIn
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, Vec3};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec3, classify as classify_value, compare_exact,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
 
@@ -187,7 +190,12 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
                     let other = world.face(q);
                     let index = indices.entry(q).or_insert_with(|| LaneIndex::new(other));
                     let (uv, distance) = other.surface().project(x, index.face_range());
-                    distance <= tol && other.classify_with(uv, index) == Containment::Inside
+                    // Within the tolerance of the face, the point lies on its surface. A distance is not negative.
+                    let on_surface = match classify_value(distance, tol) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    };
+                    on_surface && other.classify_with(uv, index) == Containment::Inside
                 });
                 if lies_on {
                     on.insert(p, pair.orientation);
@@ -260,32 +268,46 @@ fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     let c = world.edge(other);
     let (s, _) = c.curve().project(x, c.t0(), c.t1());
     let normals: Vec<Vec3> = c.lanes().map(|l| l.face().normal(l.pcurve().eval(s))).collect();
-    let dots: Vec<f64> = normals.iter().map(|n| inward.dot(*n)).collect();
-    let eps = ANGULAR_RESOLUTION;
+    // The sides of the inward direction against the normals, within the angular resolution of perpendicular.
+    let dots: Vec<Comparison> = normals
+        .iter()
+        .map(|n| classify_value(inward.dot(*n), ANGULAR_RESOLUTION))
+        .collect();
+    // Normals of unit length parallel within the angular resolution.
+    let parallel = |a: Vec3, b: Vec3| match classify_value(a.cross(b).length(), ANGULAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    let opposite = |a: Vec3, b: Vec3| {
+        compare_exact(
+            a.dot(b),
+            0.0,
+            "unit normals parallel within the angular resolution, whose dot product is ±1 to it",
+        ) == Ordering::Less
+    };
     let flat = match normals[..] {
         [_] => true,
-        [a, b] if a.dot(b) < 0.0 && a.cross(b).length() <= ANGULAR_RESOLUTION => return None,
-        [a, b] => a.cross(b).length() <= ANGULAR_RESOLUTION || matches!(c.convexity(s), Convexity::Smooth),
+        [a, b] if parallel(a, b) && opposite(a, b) => return None,
+        [a, b] => parallel(a, b) || matches!(c.convexity(s), Convexity::Smooth),
         _ => inconsistent(
             names_at(world, other),
             "an edge of a solid has one or two lanes".to_string(),
         ),
     };
+    let (against, along) = (Comparison::Less, Comparison::Greater);
     if flat {
-        if dots[0] < -eps {
-            Some(Class::Inside)
-        } else if dots[0] > eps {
-            Some(Class::Outside)
-        } else {
-            None
+        match dots[0] {
+            Comparison::Less => Some(Class::Inside),
+            Comparison::Greater => Some(Class::Outside),
+            Comparison::Within => None,
         }
     } else {
         let (d1, d2) = (dots[0], dots[1]);
         match c.convexity(s) {
-            Convexity::Convex(_) if d1 < -eps && d2 < -eps => Some(Class::Inside),
-            Convexity::Convex(_) if d1 > eps || d2 > eps => Some(Class::Outside),
-            Convexity::Concave(_) if d1 < -eps || d2 < -eps => Some(Class::Inside),
-            Convexity::Concave(_) if d1 > eps && d2 > eps => Some(Class::Outside),
+            Convexity::Convex(_) if d1 == against && d2 == against => Some(Class::Inside),
+            Convexity::Convex(_) if d1 == along || d2 == along => Some(Class::Outside),
+            Convexity::Concave(_) if d1 == against || d2 == against => Some(Class::Inside),
+            Convexity::Concave(_) if d1 == along && d2 == along => Some(Class::Outside),
             Convexity::Convex(_) | Convexity::Concave(_) | Convexity::Smooth => None,
         }
     }

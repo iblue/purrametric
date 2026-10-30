@@ -57,7 +57,7 @@ use pm_face_algorithms::{Containment, Containment3, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurve};
-use pm_numerics::ANGULAR_RESOLUTION;
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, compare_exact, compare_with_tolerance, larger_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneId, LaneRef, ShellId, VertexId, World};
 
@@ -172,7 +172,13 @@ pub(crate) fn assemble(
                 .filter(|&(&f, _)| {
                     let face = world.face(f);
                     let (uv, distance) = face.surface().project(touch.position, face.uv_box());
-                    distance <= MAX_TOUCH_TOL && face.classify(uv) != Containment::Outside
+                    // Within the largest tolerance of a touch, the point lies on the surface. A distance is not
+                    // negative.
+                    let on_surface = match classify(distance, MAX_TOUCH_TOL) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    };
+                    on_surface && face.classify(uv) != Containment::Outside
                 })
                 .map(|(&f, _)| world.face(f).body().id())
                 .collect()
@@ -311,7 +317,11 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
             continue;
         }
         let (k, r) = (world.vertex(keep), world.vertex(remove));
-        let tol = k.tolerance().max(r.tolerance() + k.point().dist(r.point()));
+        let tol = larger_exact(
+            k.tolerance(),
+            r.tolerance() + k.point().dist(r.point()),
+            "a tolerance and the reach of the other vertex, the larger of which bounds both; a tie changes nothing",
+        );
         world.merge_vertices(keep, remove, tol);
     }
     vec![sa, ta]
@@ -346,7 +356,11 @@ fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [Edg
     if !pcurves.is_empty() {
         moved.extend(world.edge(b).lanes().map(|lane| lane.face().id()));
     }
-    let tol = world.edge(a).tolerance().max(world.edge(b).tolerance());
+    let tol = larger_exact(
+        world.edge(a).tolerance(),
+        world.edge(b).tolerance(),
+        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+    );
     world.merge_edges(a, b, pair.opposite, pcurves, tol);
     if pair.tangential {
         world.edge_mut(a).set_smooth(true);
@@ -387,11 +401,20 @@ fn paired_by_operand(world: &World, pair: &EdgePair) -> Option<bool> {
     let w = b.lanes().find(|&l| relative(pair, l) != p.direction())?;
     let to_own = p.material_angle(t, q.inward(t));
     let to_tool = p.material_angle(t, w.inward(tb));
-    let apart = |angle: f64| ANGULAR_RESOLUTION < angle && angle < TAU - ANGULAR_RESOLUTION;
-    if !apart(to_own) || !apart(to_tool) || (to_own - to_tool).abs() <= ANGULAR_RESOLUTION {
+    // An angle in [0, 2π] apart from the face of p by more than the angular resolution on both sides.
+    let apart = |angle: f64| {
+        classify(angle, ANGULAR_RESOLUTION) == Comparison::Greater
+            && compare_with_tolerance(angle, TAU, ANGULAR_RESOLUTION) == Comparison::Less
+    };
+    if !apart(to_own) || !apart(to_tool) {
         return None;
     }
-    Some(to_own < to_tool)
+    match compare_with_tolerance(to_own, to_tool, ANGULAR_RESOLUTION) {
+        Comparison::Less => Some(true),
+        Comparison::Greater => Some(false),
+        // The faces are tangent there, and their order is unknown.
+        Comparison::Within => None,
+    }
 }
 
 /// Pairs the lanes of `pair` anew, whose ends are merged and whose edges both have two lanes: the first lane of the
@@ -490,7 +513,12 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
             .filter(|&(i, (s, _))| world.shell(*s).classify(x, Some(&indices[i])) == Containment3::Inside)
             .min_by(|(i, _), (j, _)| {
                 let size = |k: usize| shell_size(world, outer[k].0);
-                size(*i).total_cmp(&size(*j)).then(i.cmp(j))
+                compare_exact(
+                    size(*i),
+                    size(*j),
+                    "sizes of the shells around a cavity, the smallest of which holds it; a tie keeps the first",
+                )
+                .then(i.cmp(j))
             })
             .map(|(i, _)| i)
             .unwrap_or_else(|| inconsistent(vec![face.name().clone()], "a cavity lies in no outer shell".to_string()));
