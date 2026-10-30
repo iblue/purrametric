@@ -13,6 +13,8 @@
 //! [`AnalysisVertexRef`], [`AnalysisBodyRef`], [`AnalysisWorld`]), exported in the [`prelude`]. `box` of the
 //! documentation is called `bounding_box`, as in the geometry, because `box` is a reserved word of the language.
 
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+
 mod boundary;
 mod check;
 mod mass;

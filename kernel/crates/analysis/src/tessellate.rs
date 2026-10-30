@@ -46,8 +46,8 @@ use pm_geometry::{
     representative_from, unroll,
 };
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, compare_exact, larger_exact,
-    same_parameter, smaller_exact, sqrt,
+    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
+    compare_exact, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -1641,10 +1641,14 @@ impl PartialOrd for Queued {
 
 impl Ord for Queued {
     fn cmp(&self, other: &Queued) -> Ordering {
-        self.length
-            .total_cmp(&other.length)
-            .then(self.triangle.cmp(&other.triangle))
-            .then(self.version.cmp(&other.version))
+        compare_exact(
+            self.length,
+            other.length,
+            "lengths of the longest sides, ordered exactly so that the queue is deterministic; a tie goes by the \
+             triangle",
+        )
+        .then(self.triangle.cmp(&other.triangle))
+        .then(self.version.cmp(&other.version))
     }
 }
 
@@ -1834,11 +1838,28 @@ impl<S: Meshed> Refinement<'_, S> {
             let e = self.tri.point(y) - self.tri.point(x);
             (e.dot(e), x, y)
         });
-        let i = (1..3).fold(0, |m, i| if sides[i].0 < sides[m].0 { i } else { m });
+        let i = (1..3).fold(0, |m, i| {
+            if compare_exact(
+                sides[i].0,
+                sides[m].0,
+                "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+            ) == Ordering::Less
+            {
+                i
+            } else {
+                m
+            }
+        });
         let (shortest, x, y) = sides[i];
         let across = self.rim[x as usize] && self.rim[y as usize] && self.tri.side(t, i) == Side::Interior;
         let r = centre - a;
-        r.dot(r) > SHAPE_BOUND_SQUARED * shortest && !across
+        let beyond = compare_exact(
+            r.dot(r),
+            SHAPE_BOUND_SQUARED * shortest,
+            "a ratio of the shape against the bound of Delaunay refinement, which is the decision: a triangle at the \
+             bound is well shaped",
+        ) == Ordering::Greater;
+        beyond && !across
     }
 }
 
@@ -1850,7 +1871,13 @@ fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
             let (a, b) = Triangulation::side_ends(c, i);
             points[a as usize].dist(points[b as usize])
         })
-        .fold(0.0, f64::max)
+        .fold(0.0, |longest, length| {
+            larger_exact(
+                longest,
+                length,
+                "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+            )
+        })
 }
 
 /// Refines the triangulation in `chart` until every triangle meets the quality and is well shaped in the chart (or
@@ -1950,8 +1977,19 @@ fn refine<S: Meshed>(
                     0.0
                 }
             });
-            let worst = (1..3).fold(0, |w, i| if errors[i] > errors[w] { i } else { w });
-            if errors[worst] > 1.0 {
+            let worst = (1..3).fold(0, |w, i| {
+                if compare_exact(
+                    errors[i],
+                    errors[w],
+                    "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+                ) == Ordering::Greater
+                {
+                    i
+                } else {
+                    w
+                }
+            });
+            if misses_quality(errors[worst]) {
                 r.split(t, worst);
                 continue;
             }
@@ -1963,9 +2001,14 @@ fn refine<S: Meshed>(
             let (a, b) = Triangulation::side_ends(c, i);
             r.points[a as usize].dist(r.points[b as usize])
         };
-        let longest = (0..3)
-            .filter(|&i| can_split[i])
-            .max_by(|&x, &y| length(x).total_cmp(&length(y)).then(y.cmp(&x)));
+        let longest = (0..3).filter(|&i| can_split[i]).max_by(|&x, &y| {
+            compare_exact(
+                length(x),
+                length(y),
+                "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+            )
+            .then(y.cmp(&x))
+        });
         if let Some(i) = longest {
             r.split(t, i);
         }
@@ -2030,17 +2073,28 @@ impl Measured {
             centre,
             (self.uv[0] + self.uv[1] + self.uv[2]) * (1.0 / 3.0),
         );
-        if deviation > quality.chord() {
+        if beyond_chord(deviation, quality) {
             return true;
         }
         let n_centre = face.normal(foot);
         let longest = (0..3)
             .map(|i| self.point[i].dist(self.point[(i + 1) % 3]))
-            .fold(0.0, f64::max);
-        if longest >= quality.chord() && self.normal.iter().any(|n| n.angle(n_centre) > quality.angle()) {
+            .fold(0.0, |longest, length| {
+                larger_exact(
+                    longest,
+                    length,
+                    "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+                )
+            });
+        let bent = || {
+            self.normal
+                .iter()
+                .any(|n| classify(n.angle(n_centre), quality.angle()) == Comparison::Greater)
+        };
+        if beyond_chord(longest, quality) && bent() {
             return true;
         }
-        (0..3).any(|i| !self.fixed[i] && self.side_error(face, quality, i) > 1.0)
+        (0..3).any(|i| !self.fixed[i] && misses_quality(self.side_error(face, quality, i)))
     }
 
     /// How far side `i` (opposite corner i) misses the quality, as a multiple of it: the larger of the deviation of
@@ -2054,11 +2108,36 @@ impl Measured {
         let (x, y) = ((i + 1) % 3, (i + 2) % 3);
         let middle = (self.point[x] + self.point[y]) * 0.5;
         let deviation = foot(face, quality, middle, (self.uv[x] + self.uv[y]) * 0.5).1 / quality.chord();
-        if self.point[x].dist(self.point[y]) < quality.chord() {
+        if !beyond_chord(self.point[x].dist(self.point[y]), quality) {
             return deviation;
         }
-        deviation.max(self.normal[x].angle(self.normal[y]) / quality.angle())
+        larger_exact(
+            deviation,
+            self.normal[x].angle(self.normal[y]) / quality.angle(),
+            "multiples of the quality, the larger of which is the error of the side; a tie changes nothing",
+        )
     }
+}
+
+/// True if the length or deviation `value` in space exceeds the chord of `quality`: [`classify`] against the chord,
+/// the tolerance of the tessellation. Within the chord it meets the quality: a deviation as large as the chord is
+/// allowed, and a side no longer than the chord deviates from the surface by less than it however its normals turn,
+/// so the angle does not count for it (see [`Measured::is_coarse`]). Lengths and deviations are not negative.
+fn beyond_chord(value: f64, quality: MeshQuality) -> bool {
+    match classify(value, quality.chord()) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
+/// True if the error of a side, a multiple of the quality ([`Measured::side_error`]), misses the quality: above 1.
+/// The quality is the bound and the decision, a side at it meets it, so the multiple compares exactly.
+fn misses_quality(error: f64) -> bool {
+    compare_exact(
+        error,
+        1.0,
+        "a multiple of the quality against 1, the bound: a side at the bound meets the quality",
+    ) == Ordering::Greater
 }
 
 /// The polyline of a lane from its points (mesh index and parameter) in the direction of travel.
