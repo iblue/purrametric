@@ -145,6 +145,26 @@ pub fn is_tangent_within(angle: f64, curvature_difference: f64, tol: f64) -> boo
     angle.abs() <= open.max(ANGULAR_RESOLUTION)
 }
 
+/// How far from a point where two curves or surfaces touch they stay within the tolerance `tol` of each other by
+/// their second order along a direction in which their curvatures differ by `curvature_difference` (for surfaces an
+/// eigenvalue of the difference of their second fundamental forms): the distance d = √(2 · tol / |Δκ|) at which
+/// ½ · |Δκ| · d² reaches the tolerance. The width of the zone of a touch; infinite where the curvatures do not
+/// differ.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `curvature_difference` not NaN.
+///
+/// # Cost
+/// O(1), one square root.
+pub fn second_order_reach(curvature_difference: f64, tol: f64) -> f64 {
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    assert!(!curvature_difference.is_nan(), "a curvature is a number");
+    if curvature_difference == 0.0 {
+        return f64::INFINITY;
+    }
+    sqrt(2.0 * tol / curvature_difference.abs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,8 +206,27 @@ mod tests {
         assert!(is_tangent_within(-0.99 * open, -dk, tol), "the signs do not matter");
         assert!(!is_tangent_within(1.01 * open, dk, tol));
         // The distance at which the curvatures part them by tol, times the open angle, is tol.
-        let d = sqrt(2.0 * tol / dk);
+        let d = second_order_reach(dk, tol);
         assert!((d * open - tol).abs() <= tol * 1e-12);
+    }
+
+    #[test]
+    fn the_second_order_parts_a_touch_by_the_tolerance_at_its_reach() {
+        // A circle of radius 60 on its tangent: 0.035 from the point of touch it lies 10⁻⁵ off.
+        let (r, tol) = (60.0, 1e-5);
+        let d = second_order_reach(1.0 / r, tol);
+        assert!((d - sqrt(1.2e-3)).abs() <= 1e-15, "{d}");
+        assert!(
+            ((r - sqrt(r * r - d * d)) - tol).abs() <= tol * 1e-6,
+            "the exact circle, to its fourth order"
+        );
+        assert_eq!(second_order_reach(-1.0 / r, tol), d, "the sign does not matter");
+        assert_eq!(
+            second_order_reach(0.0, tol),
+            f64::INFINITY,
+            "equal curvatures never part by their second order"
+        );
+        assert_eq!(second_order_reach(1.0, 0.0), 0.0);
     }
 
     #[test]

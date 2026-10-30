@@ -104,7 +104,8 @@ pub(crate) fn intersect_curve_in_plane(
 /// it may come within that tolerance, and the ends of the ranges; the smallest of them is the closest approach, and
 /// none lies within `within` if the scan finds none there. Rejected: start values and a Newton on the squared distance
 /// of its own, a second implementation of the same search; the closed forms of line and circle, which give minima only
-/// where the curves meet.
+/// where the curves meet. The second scan only where the first left windows, as in the general way
+/// ([`Pair::general_near`]): a point of `b` within the reach of `a` has its partner in a window of the scan of `a`.
 pub(crate) fn closest_approach(
     a: &Curve,
     (t0, t1): (f64, f64),
@@ -122,12 +123,9 @@ pub(crate) fn closest_approach(
     );
     let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
     let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
-    let (near_a, near_b) = (
-        Reach::near(&spans_a, &spans_b, within),
-        Reach::near(&spans_b, &spans_a, within),
-    );
+    let near_b = Reach::near(&spans_b, &spans_a, within);
     let mut candidates: Vec<(f64, f64)> = Vec::new();
-    scan(
+    let windows = scan(
         &spans_a,
         (&onto_b, &near_b, None),
         (within, Scan::Covered),
@@ -136,7 +134,7 @@ pub(crate) fn closest_approach(
     )?;
     scan(
         &spans_b,
-        (&onto_a, &near_a, None),
+        (&onto_a, &Reach::within(&spans_a, &windows), None),
         (within, Scan::Covered),
         |s, t| candidates.push((t, s)),
         |_, _| {},

@@ -523,3 +523,50 @@ fn the_round_of_an_edge_beside_the_pole_of_a_sphere_builds_every_half_millimetre
 fn the_round_of_an_edge_beside_the_pole_of_a_sphere_builds_every_tenth_of_a_millimetre_from_94_to_98() {
     sweep_pole(POLE_STEP);
 }
+
+/// The test of bug report 2026-10-30-003424 at r = 60.8: the same edge, whose contact curve on the cap crosses the
+/// circle of the smooth edge to the round of its rim from about r = 60.63 on and passes beside it below. Between 59
+/// and 63 it failed from 60.38 to 60.62, where the round touches the round of the rim beyond the circle, from 60.64
+/// to 60.76, where its contact curve dips across the circle and back within the tolerance of it, and at 60.8 as a bug
+/// at the corner where it rolls back.
+const SMOOTH_RIM_TEST: &str =
+    "fillet/spindle/round-of-an-edge-of-a-cap-rolling-over-the-smooth-rim-round-of-a-partly-revolved-arc-r60-8";
+
+/// The fillet of [`SMOOTH_RIM_TEST`].
+const SMOOTH_RIM_FILLET: &str = "Fillet 10";
+
+/// The radii of the sweeps of the round over the rim: from 59 to 63, around the radius from which its contact curve
+/// crosses the circle.
+const SMOOTH_RIM_RANGE: (f64, f64) = (59.0, 63.0);
+
+/// The step of the fine sweep of the round over the rim, in mm: a tenth, at which it failed at five radii.
+const SMOOTH_RIM_STEP: f64 = 0.1;
+
+/// The step of the coarse sweep of the round over the rim in the gate, in mm: half a millimetre.
+const SMOOTH_RIM_GATE_STEP: f64 = 0.5;
+
+/// Sweeps the round over the rim in steps of `step` over [`SMOOTH_RIM_RANGE`]: it builds at every radius with a falling
+/// volume.
+fn sweep_smooth_rim(step: f64) {
+    let (smallest, largest) = SMOOTH_RIM_RANGE;
+    // Half a step below the smallest radius, so that the rounding of k · step does not decide whether it is in.
+    let swept: Vec<f64> = radii(step, largest)
+        .into_iter()
+        .filter(|&r| r > smallest - step / 2.0)
+        .collect();
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(SMOOTH_RIM_TEST), SMOOTH_RIM_FILLET, &swept)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+}
+
+#[test]
+fn the_round_of_an_edge_of_a_cap_over_the_smooth_rim_round_builds_every_half_millimetre_from_59_to_63() {
+    sweep_smooth_rim(SMOOTH_RIM_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_round_of_an_edge_of_a_cap_over_the_smooth_rim_round_builds_every_tenth_of_a_millimetre_from_59_to_63() {
+    sweep_smooth_rim(SMOOTH_RIM_STEP);
+}

@@ -45,13 +45,14 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, co
 use pm_naming::Name;
 use pm_numerics::{
     Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
+    second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
-use super::trace::{PieceEnd, PiecePlace, Traced, mitre_ends};
+use super::trace::{PieceEnd, PiecePlace, Traced, TracedPiece, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
@@ -463,14 +464,17 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 uv_b: face_region,
                 space: space.union(&face.space_box().expanded(reach)),
             };
-            // No point is known to touch: the face is neither a support of the piece nor one that continues a support
-            // across a joint, the faces the piece touches by its construction.
-            let hints = Hints {
-                through: through.iter().map(|&(p, _)| p).collect(),
-                known: Vec::new(),
-                touching: Vec::new(),
-            };
+            // The face is neither a support of the piece nor one that continues a support across a joint, the faces
+            // the piece touches by its construction; it touches the piece only beside a smooth edge of a support that
+            // the contact curve passes without crossing it, at the points after those of `through`.
             let tol = face.largest_edge_tolerance().max(LINEAR_RESOLUTION);
+            let touches =
+                touches_beyond(world, piece, f, tol).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+            let hints = Hints {
+                through: through.iter().map(|&(p, _)| p).chain(touches.iter().copied()).collect(),
+                known: Vec::new(),
+                touching: (through.len()..through.len() + touches.len()).collect(),
+            };
             let x = piece
                 .blended
                 .surface
@@ -496,8 +500,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     BranchEnds::Open(a, b) => Some([a, b].map(|k| {
                         let p = &x.points[k];
                         match p.hint {
-                            Some(h) => through[h].1,
-                            None => {
+                            Some(h) if h < through.len() => through[h].1,
+                            // An end at a point of no hint, or at a touch beside a smooth edge, which has no sewing
+                            // point of its own: a point of its own here.
+                            Some(_) | None => {
                                 points.push(SewPoint {
                                     position: p.position,
                                     tol: branch.deviation.max(LINEAR_RESOLUTION),
@@ -967,6 +973,77 @@ fn merge_extension(
     }
     world.merge_edges_at(v, piece, far, pcurves, tol);
     Ok(())
+}
+
+/// The points where the blend of `piece` touches the face `f` beyond a smooth edge of one of its supports without its
+/// contact curve crossing that edge: per such edge the point of the edge where the contact curve on that support comes
+/// closest to it, within the reach of a touch (see below), if it lies on the blend within `tol`. Such a point lies on
+/// both surfaces within the tolerance of their intersection, and they are tangent there: a point of the hints that
+/// touches ([`Hints::touching`]).
+///
+/// Addition: the touch of the face beyond a smooth edge. The faces of a smooth edge meet G1, and a contact curve that
+/// passes the edge on its support at a distance δ leaves the blend δ²/(2r) off the edge, r its radius, and so off the
+/// face beyond, which leaves the support tangentially there: second order. Where that is within the tolerance, the
+/// blend touches the face, and their intersection, without the point, met a tangency it could not trace (a round of
+/// r = 60.5 of a straight edge of the cap of a partly revolved arc, whose contact curve passed 0.017 mm beside the
+/// circle of the smooth edge to the round of radius 3 of its rim: NotConverged on the circle, from 60.38 to 60.62).
+/// The point is a touch, no cut. Whether the contact curve crosses the edge is first order: crossing, it leaves the face
+/// of its support by the depth of the crossing, and the support changes there (phase B), whatever the surfaces deviate.
+/// Rejected: taking a crossing within the zone of the touch (the surfaces within the largest local tolerance of each
+/// other) for a touch as well, with the blend kept on the continuation of its support: its contact curve would still
+/// leave that face by the depth of the crossing, and the face beyond would have to be cut along it as a known branch,
+/// and the segments would have to hold the part beyond as lying on that face; a second change of topology for what
+/// the change of support already does.
+///
+/// Decision (the reach): the touch lies on the edge, along which the blend and the face beyond are both flat (the
+/// null direction of their second order), and the blend lies δ²/(2r) above the support there, so it touches the face
+/// within the tolerance only where δ ≤ √(2 · r · tol), the reach of the second order ([`second_order_reach`] of the
+/// curvature 1/r), with r the largest radius of the chain; where the face beyond bends towards the blend, they cut
+/// along a curve, which the crossings and the changes of support see, no touch. For r = 60.5 and tol = 10⁻⁵ that is
+/// 0.035 mm, and the contact curve above passed within it at 0.017. Only an edge whose boxes of its spans meet the box
+/// of the contact curve grown by the reach is asked at all. Rejected: the width of the strip as the reach (about r,
+/// 60 mm above), within which the contact curve comes near nearly every smooth edge of its support, so that the closest
+/// approach searched and the blend was projected for each: ten tests rose beyond their budget of counters, up to 83 %
+/// more projections; and a fixed reach, a number where the radius decides.
+///
+/// # Errors
+/// [`IntersectionError`] if a closest approach fails (only for values that are not numbers).
+///
+/// # Cost
+/// Per smooth edge between a support and `f` a test of the boxes of its spans; for one that comes within the reach a
+/// closest approach of the contact curve to its curve, and where it finds one a projection onto the blend.
+fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Result<Vec<Vec3>, IntersectionError> {
+    let reach = second_order_reach(1.0 / piece.radius, tol);
+    let mut touches = Vec::new();
+    for side in 0..2 {
+        let support = piece.supports[side];
+        // A ring piece whose contact point is a pole on this side passes no edge there.
+        let Some(contact) = &piece.contacts[side] else {
+            continue;
+        };
+        let near = contact.curve.bounding_box(piece.range.0, piece.range.1).expanded(reach);
+        for lane in world.face(support).lanes() {
+            let edge = lane.edge();
+            if !edge.is_smooth() || !edge.lanes().any(|l| l.face().id() == f) {
+                continue;
+            }
+            let (_, spans) = edge.curve().span_boxes(edge.t0(), edge.t1());
+            if !spans.iter().any(|b| b.intersects(&near)) {
+                continue;
+            }
+            let closest = contact
+                .curve
+                .closest_approach(piece.range, edge.curve(), (edge.t0(), edge.t1()), reach)?;
+            let Some((_, s, _)) = closest else {
+                continue;
+            };
+            let on_edge = edge.curve().eval(s);
+            if piece.blended.surface.project(on_edge, piece.band()).1 <= tol {
+                touches.push(on_edge);
+            }
+        }
+    }
+    Ok(touches)
 }
 
 /// The supports of the pieces joined to piece `i` at a cross curve, without its own; and where a cross curve of the

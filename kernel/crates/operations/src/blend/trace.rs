@@ -133,6 +133,8 @@ pub(super) struct TracedPiece {
     pub supports: [FaceId; 2],
     /// The width of the strip, the largest over the piece: the measure of every extension.
     pub width: f64,
+    /// The largest radius of the cross section along its chain ([`Chain::radius`]).
+    pub radius: f64,
     /// The blend is convex: the ball lies in the material.
     pub convex: bool,
     /// The contact curves over its range, left and right; none on a side whose contact point is a pole (only on a
@@ -1282,6 +1284,7 @@ fn change_supports(
             },
             supports: piece.supports,
             width: piece.width,
+            radius: piece.radius,
             convex: piece.convex,
             contacts: piece.contacts.clone(),
         };
@@ -1640,6 +1643,7 @@ fn rolled_piece(
         range,
         supports,
         width: piece.width,
+        radius: piece.radius,
         convex: piece.convex,
     })
 }
@@ -2157,6 +2161,7 @@ impl<'w> Builder<'w> {
             range,
             supports: blend.faces,
             width: widths[0].max(widths[1]),
+            radius: self.chains[c].radius,
             convex: self.chains[c].convex,
             contacts,
         })

@@ -150,7 +150,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Polynomial, SymmetricEigen2, Vec2,
-    Vec3, acos, bernstein_to_power, same_parameter, sin_cos, sqrt,
+    Vec3, acos, bernstein_to_power, same_parameter, second_order_reach, sin_cos, sqrt,
 };
 
 mod implicit;
@@ -2810,17 +2810,11 @@ impl<'s> Search<'s> {
     }
 
     /// How far the surfaces stay within the tolerance of each other from `p` along both eigenvectors of Q (see
-    /// [`Search::separation`]): w_i = √(2 · tol / |λ_i|), infinite where λ_i is zero; w₁ ≥ w₂.
+    /// [`Search::separation`]): w_i = √(2 · tol / |λ_i|) ([`second_order_reach`]), infinite where λ_i is zero;
+    /// w₁ ≥ w₂.
     fn reaches(&self, p: &GuidePoint) -> (f64, f64) {
         let (l1, l2) = self.separation(p);
-        let reach = |l: f64| {
-            if l == 0.0 {
-                f64::INFINITY
-            } else {
-                sqrt(2.0 * self.tol / l.abs())
-            }
-        };
-        (reach(l1), reach(l2))
+        (second_order_reach(l1, self.tol), second_order_reach(l2, self.tol))
     }
 
     /// The eigenvalues (λ₁, λ₂), |λ₁| ≤ |λ₂|, of Q at `p` (see [`Search::second_order`]); zero where it is not
