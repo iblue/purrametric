@@ -4,11 +4,14 @@
 //! has one against the implicit surface.
 
 use pm_geometry::{Curve, CurveEval, GuidePoint, Implicit, NormalCone, Side, Surface, SurfaceEval};
+use std::cmp::Ordering;
+
 use pm_numerics::{
-    Box2, Box3, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Roots, SolveError, Vec2, parameter_resolution_at,
+    Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Roots, SolveError, Vec2, classify,
+    compare_exact, larger_exact, parameter_resolution_at,
 };
 
-use super::{Candidate, KnownTouch, Rim, SUBDIVISION_MAX_PAIRS, Search, halves, rims_on, swapped};
+use super::{Candidate, KnownTouch, Rim, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size, halves, rims_on, swapped};
 use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
 use crate::{Contact, IntersectionError, PROJECTION_TARGET, surface_distance};
@@ -103,7 +106,7 @@ impl Search<'_> {
                 near.push((piece, space));
                 continue;
             }
-            if space.diagonal() < min_size {
+            if below_minimum_size(space.diagonal(), min_size) {
                 let foot = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).0;
                 let start = GuidePoint {
                     position: centre,
@@ -121,7 +124,13 @@ impl Search<'_> {
             pieces.push(x);
             pieces.push(y);
         }
-        rims.sort_by(|x, y| x.line.key().cmp(&y.line.key()).then(x.t0.total_cmp(&y.t0)));
+        rims.sort_by(|x, y| {
+            x.line.key().cmp(&y.line.key()).then(compare_exact(
+                x.t0,
+                y.t0,
+                "the starts of rims on one line, ends of pieces of one subdivision, sorted exactly",
+            ))
+        });
         let mut starts = Vec::new();
         for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
             self.isolated_starts(distance, group, &mut starts, touches)?;
@@ -161,7 +170,10 @@ impl Search<'_> {
         let (lo, hi) = surface.extent_along(piece, g);
         let base = g.dot(space.center());
         let slack = gradients.half_angle() * space.diagonal() / 2.0;
-        at_centre + (hi - base) + slack < -self.tol || at_centre + (lo - base) - slack > self.tol
+        // The bounds of the distance over the piece beyond the tolerance on one side; within it the piece may meet
+        // the implicit surface, and it stays.
+        classify(at_centre + (hi - base) + slack, self.tol) == Comparison::Less
+            || classify(at_centre + (lo - base) - slack, self.tol) == Comparison::Greater
     }
 
     /// The start points on the rims `rims` of leaves of P, which lie on one parameter line C of P, ascending: the
@@ -209,7 +221,10 @@ impl Search<'_> {
         let axis = line.axis.index();
         let (t0, t1) = (own.min.component(axis), own.max.component(axis));
         let (f, bend) = distance_along(&curve, distance);
-        if [t0, (t0 + t1) / 2.0, t1].iter().all(|&t| f(t).0.abs() <= self.tol) {
+        if [t0, (t0 + t1) / 2.0, t1]
+            .iter()
+            .all(|&t| classify(f(t).0, self.tol) == Comparison::Within)
+        {
             return self.line_starts(line, rims, self.uv(line.side.other()), starts, touches);
         }
         let min_size = MIN_FEATURE_FACTOR * self.tol;
@@ -231,7 +246,19 @@ impl Search<'_> {
                 });
                 continue;
             };
-            if lo >= hi || width <= parameter_resolution_at(lo.abs().max(hi.abs())) {
+            // A width of the isolation, a parameter: within the parameter resolution it isolates nothing.
+            let magnitude = larger_exact(
+                lo.abs(),
+                hi.abs(),
+                "magnitudes of the ends of an interval, the larger of which sets its resolution; a tie changes nothing",
+            );
+            let empty =
+                compare_exact(lo, hi, "the ends of merged rims, ascending; equal where empty") != Ordering::Less;
+            let unresolved = match classify(width, parameter_resolution_at(magnitude)) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            if empty || unresolved {
                 general.push(Rim {
                     t0: lo,
                     t1: hi,
@@ -264,7 +291,8 @@ impl Search<'_> {
         let position = curve.eval(t);
         let implicit = self.pair.surface(line.side.other());
         let (foot, apart) = surface_distance::project(implicit, position, self.uv(line.side.other()));
-        if apart > self.tol + PROJECTION_TARGET {
+        // A distance against the tolerance and the target of the projection that measured it.
+        if classify(apart, self.tol + PROJECTION_TARGET) == Comparison::Greater {
             return;
         }
         let own = Vec2::ZERO
@@ -431,7 +459,19 @@ fn merged(rims: &[Rim]) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     for r in rims {
         match out.last_mut() {
-            Some(last) if r.t0 <= last.1 => last.1 = last.1.max(r.t1),
+            Some(last)
+                if compare_exact(
+                    r.t0,
+                    last.1,
+                    "ends of rims on one line, ends of pieces of one subdivision: rims that meet share an end",
+                ) != Ordering::Greater =>
+            {
+                last.1 = larger_exact(
+                    last.1,
+                    r.t1,
+                    "ends of rims on one line, the farther of which; a tie changes nothing",
+                )
+            }
             _ => out.push((r.t0, r.t1)),
         }
     }
@@ -456,16 +496,16 @@ fn joined(
     tol: f64,
 ) -> Result<Vec<f64>, SolveError> {
     let within = |a: f64, b: f64| -> Result<bool, SolveError> {
-        if a >= b {
+        if compare_exact(a, b, "zeros in the order of their isolation") != Ordering::Less {
             return Ok(true);
         }
         let (sa, sb) = (f(a).1, f(b).1);
-        let m = if sa != 0.0 && sb != 0.0 && (sa < 0.0) != (sb < 0.0) {
+        let m = if bracket(sa, sb) {
             Roots::find_in(|t| (f(t).1, bend(t)), a, b, 0.0)?
         } else {
             (a + b) / 2.0
         };
-        Ok(f(m).0.abs() <= tol)
+        Ok(classify(f(m).0, tol) == Comparison::Within)
     };
     let mut out = Vec::with_capacity(points.len());
     let mut chain: Option<(f64, f64)> = None;
@@ -511,25 +551,49 @@ fn touch_crossings(
     e: &Enclosure,
 ) -> Result<Vec<f64>, SolveError> {
     let ((v0, s0), (v1, s1)) = (f(e.t0), f(e.t1));
-    if s0 != 0.0 && s1 != 0.0 && (s0 < 0.0) != (s1 < 0.0) {
+    if bracket(s0, s1) {
         let m = Roots::find_in(|t| (f(t).1, bend(t)), e.t0, e.t1, 0.0)?;
         let vm = f(m).0;
-        if vm != 0.0 && (vm < 0.0) != (v0 < 0.0) {
+        // The value at the extremum against that at the start: of opposite sides, a root lies on each side of it (a
+        // zero start counts as the positive side).
+        let side =
+            |v: f64| compare_exact(v, 0.0, "a value whose sign brackets a root for the solver") == Ordering::Less;
+        if compare_exact(vm, 0.0, "a value whose zero brackets nothing") != Ordering::Equal && side(vm) != side(v0) {
             let mut roots = Vec::with_capacity(2);
             for (lo, hi) in [(e.t0, m), (m, e.t1)] {
-                if lo < hi {
+                if compare_exact(lo, hi, "the ends of an enclosure and its extremum inside, ordered") == Ordering::Less
+                {
                     roots.push(Roots::find_in(&f, lo, hi, PROJECTION_TARGET)?);
                 }
             }
             return Ok(roots);
         }
     }
-    let (t, v) = if v0.abs() <= v1.abs() { (e.t0, v0) } else { (e.t1, v1) };
-    Ok(if v.abs() <= PROJECTION_TARGET {
+    let (t, v) = match compare_exact(
+        v0.abs(),
+        v1.abs(),
+        "values at the ends of an enclosure, the nearer to zero of which; on a tie the start",
+    ) {
+        Ordering::Less | Ordering::Equal => (e.t0, v0),
+        Ordering::Greater => (e.t1, v1),
+    };
+    // A residual against the target of the projection: within it the end is a root.
+    Ok(if classify(v, PROJECTION_TARGET) == Comparison::Within {
         vec![t]
     } else {
         Vec::new()
     })
+}
+
+/// True if the values `a` and `b` of a function at two parameters have opposite signs, both not zero: they bracket
+/// a root between them for the solver ([`Roots::find_in`]), compared exactly. The signs of values, not a measurement
+/// against a tolerance: the solver needs a strict change of sign, and a zero at an end brackets nothing.
+fn bracket(a: f64, b: f64) -> bool {
+    let sign = |v: f64| compare_exact(v, 0.0, "a value whose strict sign brackets a root for the solver");
+    matches!(
+        (sign(a), sign(b)),
+        (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+    )
 }
 
 #[cfg(test)]
