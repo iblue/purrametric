@@ -153,14 +153,14 @@
       "feature": "Fillet 18",
       "counters": {
         "Classifications": 108,
-        "CurveEvaluations": 1471236,
-        "Fits": 197,
-        "NewtonSolves": 298559,
-        "NewtonSteps": 81973,
+        "CurveEvaluations": 1470296,
+        "Fits": 199,
+        "NewtonSolves": 298437,
+        "NewtonSteps": 81829,
         "NotConverged": 594,
-        "Projections": 9459,
-        "RootSteps": 4814,
-        "SurfaceEvaluations": 2416789
+        "Projections": 9441,
+        "RootSteps": 4788,
+        "SurfaceEvaluations": 2415597
       }
     }
   ]

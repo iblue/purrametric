@@ -1401,6 +1401,12 @@ fn replace_piece(traced: &mut Vec<TracedPiece>, ends: &mut Vec<[PieceEnd; 2]>, i
 /// the two supports only touch along the smooth edge, so that crossing is not where the contact curve on the new
 /// support leaves it, and the next piece would not begin on the edge.
 ///
+/// Decision: on the edge each blend reaches to the end of the piece there, the end of the edge or a joint inside it
+/// where an earlier change of support split the piece, never past that joint. Built down to the end of the edge, the
+/// blend of a piece that began at a joint found the next change of support beyond the joint, on the part of the edge
+/// that the piece before it holds, and the walk then asked for a range from the joint back to that change, which ran
+/// the wrong way (the round of r = 166 over the rounds of a block on a spindle, two changes within 10⁻⁴ in u).
+///
 /// # Errors
 /// [`BlendError::TooBig`] where a blend has no cross section on the edge and its contact curve does not leave its
 /// support before, or a contact curve runs backwards; [`BlendError::CannotExtend`] where a blend ends on the edge
@@ -1456,11 +1462,18 @@ fn walk_beyond(
                 BlendStart::Section(at.t, seeds),
             )
         };
-        // The blend lies over the edge up to its end, or over the extension where the change lies beyond that end.
+        // The blend lies over the edge up to the end of the piece on it: the end of the edge, or a joint inside the
+        // edge where an earlier change of support split the piece; or over the extension where the change lies beyond
+        // the end of the edge.
         let range_end = if upper { piece.range.1 } else { piece.range.0 };
         let edge_end = if upper { e.t1() } else { e.t0() };
         let on_edge = (edge_end > at.t) == upper && !same_parameter(edge_end, at.t);
-        let ended = match blend(toward(if on_edge { edge_end } else { range_end })) {
+        let piece_end = if (range_end > edge_end) == upper {
+            edge_end
+        } else {
+            range_end
+        };
+        let ended = match blend(toward(if on_edge { piece_end } else { range_end })) {
             Ok(blended) => {
                 // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
                 // does, and the segments decide whether the faces at the vertex cap it before.

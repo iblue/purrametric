@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-30-004637: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), the circle where they meet rounded with r = 84, a quadrilateral on Right extruded symmetric 55 and added, four of its edges rounded with r = 23; then one edge with r = 166 (Fillet 20). Its blend changes support over the narrow faces of the earlier rounds and back, twice within 10⁻⁴ in u. When reported, the fillet aborted as a bug (a box needs min <= max): the walk beyond a change of support on a piece that an earlier change had split built its blend down to the end of the edge, past the joint where the piece begins, found the next change beyond that joint and then asked for a range from the joint back to it. The walk ends where the piece ends on the edge, at the end of the edge or at a joint inside it. Today the fillet fails with Operation.Blend.Unsupported.Support (phase B), as two other rounds over the rounds of this cut do. Expected: the fillet builds, or fails for a reason of the geometry; not analysed yet."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 20"
+error = "Operation.Blend.Unsupported.Support"
