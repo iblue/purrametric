@@ -151,8 +151,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
-    Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, classify, compare_exact, compare_with_tolerance,
-    larger_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, sqrt,
+    Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
+    compare_with_tolerance, larger_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, sqrt,
 };
 
 mod implicit;
@@ -207,7 +207,11 @@ fn below_minimum_size(diagonal: f64, min_size: f64) -> bool {
 /// answers alike.
 fn facing_sign(na: Vec3, nb: Vec3) -> f64 {
     match classify(na.dot(nb), ANGULAR_RESOLUTION) {
-        Comparison::Greater | Comparison::Within => 1.0,
+        Comparison::Greater => 1.0,
+        // n_a · n_b ≈ 0: sin θ ≈ 1, and σ enters Q = σ · II_b − II_a, which decides only through the zone of touch
+        // sin² θ ≤ tol · |Q · x|; with sin θ ≈ 1 that needs |Q · x| ≥ 1 / tol for either sign, curvatures of a radius
+        // of the tolerance, so both signs give the same answer (no zone), and +1 is taken.
+        Comparison::Within => 1.0,
         Comparison::Less => -1.0,
     }
 }
@@ -1549,7 +1553,12 @@ impl<'s> Search<'s> {
         }
         // The eigenvector of λ₂ in the basis (e₁, e₂), and the null direction perpendicular to it.
         let eigen = SymmetricEigen2::new(q11, q12, q22);
-        let across = if eigen.larger().abs() >= eigen.smaller().abs() {
+        let larger_first = compare_exact(
+            eigen.larger().abs(),
+            eigen.smaller().abs(),
+            "the magnitudes of the eigenvalues, the larger of which is λ₂; on a tie either axis",
+        ) != Ordering::Less;
+        let across = if larger_first {
             eigen.axis()
         } else {
             eigen.axis().perpendicular()
@@ -1557,7 +1566,14 @@ impl<'s> Search<'s> {
         let along = across.perpendicular();
         let in_space = |x: Vec2| e1 * x.x + e2 * x.y;
         let heights = self.heights(p);
-        let follows = |g: Vec2, s: f64| (g.dot(across) - l2 * s).abs() <= BALL_MODEL_FRACTION * l2.abs() * s.abs();
+        // The fraction of the model is its margin: a deviation at it follows.
+        let follows = |g: Vec2, s: f64| {
+            compare_exact(
+                (g.dot(across) - l2 * s).abs(),
+                BALL_MODEL_FRACTION * l2.abs() * s.abs(),
+                "a deviation from the model against its fraction, a margin: the fraction is the decision",
+            ) != Ordering::Greater
+        };
         let at_p = (p.uv_a, p.uv_b);
         // True if G across follows its second order at `offset` to both sides of `centre`, with the feet there found
         // from `feet` (per side), which they replace.
@@ -1573,21 +1589,35 @@ impl<'s> Search<'s> {
         let mut last = [at_p; 2];
         let mut s = w2;
         loop {
-            let offset = s.min(limit);
+            let offset = smaller_exact(
+                s,
+                limit,
+                "an offset bounded by the limit of the check, a bound of the sampling",
+            );
             if !across_holds(p.position, offset, &mut last) {
                 break;
             }
             offsets.push((offset, last));
-            if offset >= limit {
+            if compare_exact(
+                offset,
+                limit,
+                "an offset bounded by the limit, which it equals once it reaches it",
+            ) != Ordering::Less
+            {
                 break;
             }
             s *= MODEL_GROWTH;
         }
         let width = offsets.last()?.0;
         // How far the surfaces lie apart at the place of the feet `feet`, positive the way they part across the axis.
+        // λ₂ is not zero, its reach w₂ being finite.
+        let parting = match compare_exact(l2, 0.0, "an eigenvalue, not zero where its reach is finite: its sign") {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
         let apart = |feet: (Vec2, Vec2)| {
             let (uv_a, uv_b) = feet;
-            (self.b.eval(uv_b.x, uv_b.y) - self.a.eval(uv_a.x, uv_a.y)).dot(heights.normal) * l2.signum()
+            (self.b.eval(uv_b.x, uv_b.y) - self.a.eval(uv_a.x, uv_a.y)).dot(heights.normal) * parting
         };
         let mut reach = [0.0; 2];
         // The farthest the valley strays from the axis within the reaches.
@@ -1599,7 +1629,11 @@ impl<'s> Search<'s> {
             let mut parted = false;
             let mut t = w2;
             loop {
-                let offset = t.min(limit);
+                let offset = smaller_exact(
+                    t,
+                    limit,
+                    "an offset bounded by the limit of the check, a bound of the sampling",
+                );
                 let on_axis = p.position + in_space(along) * (sign * offset);
                 let Some(g) = self.height_gradient(heights, [e1, e2], on_axis, &mut on_axis_feet) else {
                     break;
@@ -1618,12 +1652,32 @@ impl<'s> Search<'s> {
                     .iter()
                     .zip(beside.iter_mut())
                     .all(|(&(s, _), feet)| across_holds(in_valley, s, feet));
-                if !holds || off_axis.abs() >= width || (parted && valley <= self.tol) {
+                let strayed = compare_exact(
+                    off_axis.abs(),
+                    width,
+                    "the offset of the valley against the width of the capsule, a bound of its model: the bound is the \
+                     decision",
+                ) != Ordering::Less;
+                // The least distance of the valley against the tolerance: within it the surfaces meet there.
+                let near = match classify(valley, self.tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+                if !holds || strayed || (parted && near) {
                     break;
                 }
-                (*end, parted) = (offset, valley > self.tol);
-                strays = strays.max(off_axis.abs());
-                if offset >= limit {
+                (*end, parted) = (offset, !near);
+                strays = larger_exact(
+                    strays,
+                    off_axis.abs(),
+                    "offsets of the valley, the farthest of which narrows the capsule; a tie changes nothing",
+                );
+                if compare_exact(
+                    offset,
+                    limit,
+                    "an offset bounded by the limit, which it equals once it reaches it",
+                ) != Ordering::Less
+                {
                     break;
                 }
                 t *= MODEL_GROWTH;
@@ -1682,7 +1736,11 @@ impl<'s> Search<'s> {
         };
         let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, at);
         let mut push = |t: f64, position: Vec3, uv: Vec2| {
-            if rims.iter().any(|r| r.t0 <= t && t <= r.t1 && r.other.contains(uv)) {
+            // A measured parameter: within the parameter resolution of the end of a rim it lies on that rim.
+            if rims
+                .iter()
+                .any(|r| Range::new(r.t0, r.t1).holds(t) == Placement::Within && r.other.contains(uv))
+            {
                 let start = GuidePoint {
                     position,
                     uv_a: uv_at(t),
@@ -1697,20 +1755,18 @@ impl<'s> Search<'s> {
         for s in &x.sections {
             let t = (s.t0 + s.t1) / 2.0;
             let (own_uv, other_uv) = (uv_at(t), s.pcurve.eval(t));
-            let parallel = surface
+            // The sine of the angle between the unit normals against the angular resolution: within it they are
+            // parallel; a length is not negative.
+            let sine = surface
                 .normal(own_uv.x, own_uv.y)
                 .cross(other.normal(other_uv.x, other_uv.y))
-                .length()
-                <= ANGULAR_RESOLUTION;
+                .length();
+            let parallel = classify(sine, ANGULAR_RESOLUTION) == Comparison::Within;
             if !parallel {
                 push(t, curve.eval(t), other_uv);
                 continue;
             }
-            let held = |r: &Raw| {
-                [s.t0, t, s.t1]
-                    .iter()
-                    .all(|&x| project(&r.curve, curve.eval(x), r.t0, r.t1).1 <= self.tol + r.deviation)
-            };
+            let held = |r: &Raw| [s.t0, t, s.t1].iter().all(|&x| on_raw(r, curve.eval(x), self.tol));
             if touches.iter().any(held) {
                 continue;
             }
@@ -1749,14 +1805,11 @@ impl<'s> Search<'s> {
     fn cleaned(&self, starts: Vec<GuidePoint>, touches: &[Raw], hints: &Hints) -> Vec<GuidePoint> {
         let mut kept: Vec<GuidePoint> = Vec::new();
         for s in starts {
-            let known = hints
-                .known
-                .iter()
-                .any(|k| project(&k.curve, s.position, k.t0, k.t1).1 <= self.tol + k.deviation)
-                || touches
-                    .iter()
-                    .any(|r| project(&r.curve, s.position, r.t0, r.t1).1 <= self.tol + r.deviation);
-            if !known && kept.iter().all(|k| k.position.dist(s.position) > self.tol) {
+            // Within the tolerance of a branch and its deviation, the sum of the tolerances of both.
+            let known = hints.known.iter().any(|k| {
+                classify(project(&k.curve, s.position, k.t0, k.t1).1, self.tol + k.deviation) == Comparison::Within
+            }) || touches.iter().any(|r| on_raw(r, s.position, self.tol));
+            if !known && kept.iter().all(|k| !k.position.coincides(s.position, self.tol)) {
                 kept.push(s);
             }
         }
@@ -1765,7 +1818,14 @@ impl<'s> Search<'s> {
             key(x)
                 .iter()
                 .zip(key(y).iter())
-                .map(|(p, q)| p.total_cmp(q))
+                .map(|(p, q)| {
+                    compare_exact(
+                        *p,
+                        *q,
+                        "parameters of start points, sorted exactly so that the order does not depend on the \
+                         subdivision; a tie keeps the order of the starts",
+                    )
+                })
                 .find(|o| o.is_ne())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
@@ -1779,8 +1839,15 @@ impl<'s> Search<'s> {
     /// # Cost
     /// One projection onto each surface.
     fn within_ranges(&self, p: &GuidePoint) -> bool {
-        surface_distance::project(self.a, p.position, self.region.uv_a).1 <= self.tol
-            && surface_distance::project(self.b, p.position, self.region.uv_b).1 <= self.tol
+        // Distances, not negative: within the tolerance the point lies on the surface.
+        classify(
+            surface_distance::project(self.a, p.position, self.region.uv_a).1,
+            self.tol,
+        ) == Comparison::Within
+            && classify(
+                surface_distance::project(self.b, p.position, self.region.uv_b).1,
+                self.tol,
+            ) == Comparison::Within
     }
 
     /// The seed of a start point: the start pulled onto both surfaces along n_a × n_b; empty where the surfaces do
@@ -1810,7 +1877,20 @@ impl<'s> Search<'s> {
         let sine = self.sine(p);
         let (c, s) = (tangent.dot(e1), tangent.dot(e2));
         let rate = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
-        sine * sine <= self.tol * rate || 2.0 * self.tol >= sine * self.region.space.diagonal()
+        // At the bound of the zone the band and the way to the touch are equal, and a seed there lies alike on both
+        // sides (at the distance s₀ of a crossing): the bound is the decision.
+        compare_exact(
+            sine * sine,
+            self.tol * rate,
+            "the band of a seed against its way to the touch, equal at the bound of the zone: the bound is the \
+             decision",
+        ) != Ordering::Greater
+            || compare_exact(
+                2.0 * self.tol,
+                sine * self.region.space.diagonal(),
+                "the band of a seed against half the space of the region, a bound of the search: the bound is the \
+                 decision",
+            ) != Ordering::Less
     }
 
     /// sin θ of the normals of both surfaces at `p`: how far they are from touching.
@@ -1828,10 +1908,12 @@ impl<'s> Search<'s> {
             .a
             .normal(p.uv_a.x, p.uv_a.y)
             .cross(self.b.normal(p.uv_b.x, p.uv_b.y));
-        if n.length() <= ANGULAR_RESOLUTION {
-            return None;
+        // The sine of the angle between the unit normals against the angular resolution: within it they are
+        // parallel and the surfaces do not cut across; a length is not negative.
+        match classify(n.length(), ANGULAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => None,
+            Comparison::Greater => n.normalized(),
         }
-        n.normalized()
     }
 
     /// The distance of the points of both surfaces at the parameters of `p`.
@@ -1908,7 +1990,12 @@ impl<'s> Search<'s> {
             .collect();
         let limits = [start_limit, end_limit];
         let walked = raw(&open, t0, t1, false, limits);
-        if t0 == t1 {
+        if compare_exact(
+            t0,
+            t1,
+            "the ends of a walk, both the parameter of its seed where the guide takes no step",
+        ) == Ordering::Equal
+        {
             // No step from the seed: the caller drops it where both ways end at a bound, otherwise it takes it for a
             // singular point.
             return Ok((walked, singular));
@@ -1919,12 +2006,18 @@ impl<'s> Search<'s> {
                 continue;
             }
             let c = self.critical_near(p);
-            if self.gap(&c) > self.tol {
+            if !self.meets(&c) {
                 continue;
             }
             let halves = self.crossing_directions(&c);
             if let Some(d) = self.away(&walked, index, c.position)
-                && let Some(&(_, length)) = halves.iter().min_by(|x, y| x.0.angle(d).total_cmp(&y.0.angle(d)))
+                && let Some(&(_, length)) = halves.iter().min_by(|x, y| {
+                    compare_exact(
+                        x.0.angle(d),
+                        y.0.angle(d),
+                        "angles to the half directions, the nearest of which is taken; on a tie the first",
+                    )
+                })
             {
                 zones[index] = Some(TouchZone { length, end: None });
             }
@@ -1963,7 +2056,7 @@ impl<'s> Search<'s> {
                 .guide_chunk(direction, k)
                 .expect("a chunk follows every chunk that does not end the branch");
             for w in chunk.nodes().windows(2) {
-                if end.is_some_and(|(e, length)| w[0].position.dist(e.position) <= length) {
+                if end.is_some_and(|(e, length)| within_bound(w[0].position.dist(e.position), length)) {
                     // Within the zone of the crossing the branch ends at: a bound that passes there passes the
                     // crossing, which lies on it within the tolerance, and is one with it.
                     continue;
@@ -1972,11 +2065,12 @@ impl<'s> Search<'s> {
                     if let Some(cut) = self.cut(curve, direction, k) {
                         return Ok(cut);
                     }
-                    let (lo, hi) = if w[0].t <= w[1].t {
-                        (w[0].t, w[1].t)
-                    } else {
-                        (w[1].t, w[0].t)
-                    };
+                    let ascending = compare_exact(
+                        w[0].t,
+                        w[1].t,
+                        "parameters of neighbouring nodes of the guide, ordered by the walk",
+                    ) != Ordering::Greater;
+                    let (lo, hi) = if ascending { (w[0].t, w[1].t) } else { (w[1].t, w[0].t) };
                     let t = self
                         .exit_at_hint(&whole, &q, side, index, (lo, hi))
                         .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
@@ -2022,7 +2116,10 @@ impl<'s> Search<'s> {
             let c = chunk(k);
             c.nodes()[c.nodes().len() - 1].t
         };
-        let reach = Curve::Intersection(Arc::clone(curve)).domain(end.min(0.0), end.max(0.0));
+        let reach = Curve::Intersection(Arc::clone(curve)).domain(
+            smaller_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
+            larger_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
+        );
         let (t, limit) = match direction {
             Direction::Ahead => (reach.t1, reach.end),
             Direction::Behind => (reach.t0, reach.start),
@@ -2030,7 +2127,12 @@ impl<'s> Search<'s> {
         limit?;
         (0..=k).map(chunk).find_map(|c| {
             let first = c.nodes()[0];
-            (first.t == t).then_some(Stop::Singular(t, first.position))
+            let at_end = compare_exact(
+                first.t,
+                t,
+                "the first node of a chunk and the end of the domain, which the domain takes from that node",
+            ) == Ordering::Equal;
+            at_end.then_some(Stop::Singular(t, first.position))
         })
     }
 
@@ -2068,6 +2170,13 @@ impl<'s> Search<'s> {
     fn exit(&self, from: &GuideNode, to: &GuideNode) -> Result<Option<(GuidePoint, Side, usize)>, IntersectionError> {
         // The fraction of the step, the side, the index of the bound and how the point there is found.
         let mut first: Option<(f64, Side, usize, ExitAt)> = None;
+        let earlier = |f: f64, than: f64| {
+            compare_exact(
+                f,
+                than,
+                "fractions of the step, the first of which is the exit; on a tie the bound found first",
+            ) == Ordering::Less
+        };
         for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
             let uv = self.uv(side);
             let (x0, x1) = (from.point().uv(side), to.point().uv(side));
@@ -2084,22 +2193,40 @@ impl<'s> Search<'s> {
                 ] {
                     if self.limits[i][index] == Some(DomainLimit::Pole) {
                         if let Some((f, q)) = self.pole_on_step(from, to, side, x0.with_component(axis, bound))
-                            && first.as_ref().is_none_or(|x| f < x.0)
+                            && first.as_ref().is_none_or(|x| earlier(f, x.0))
                         {
                             first = Some((f, side, index, ExitAt::Pole(q)));
                         }
                         continue;
                     }
                     let below = index % 2 == 0;
-                    let outside = if below { c1 < bound } else { c1 > bound };
+                    // The end of the step against the bound exactly, as the excursion of its piece takes it (its
+                    // precondition): a node beyond it by any amount leaves through the corrector on the bound, one
+                    // within it by the depth of its piece beyond the bound in space, with the tolerance.
+                    let order = compare_exact(
+                        c1,
+                        bound,
+                        "the end of a step against a bound, as its excursion takes it",
+                    );
+                    let outside = if below {
+                        order == Ordering::Less
+                    } else {
+                        order == Ordering::Greater
+                    };
                     let crossing = if outside {
-                        Some((((bound - c0) / (c1 - c0)).clamp(0.0, 1.0), true))
+                        let fraction = clamp_exact(
+                            (bound - c0) / (c1 - c0),
+                            0.0,
+                            1.0,
+                            "a fraction of the step, between its ends",
+                        );
+                        Some((fraction, true))
                     } else {
                         self.excursion(from, to, side, axis, bound, below, piece.map(|p| p.component(axis)))
                             .map(|s| (s, false))
                     };
                     if let Some((f, straight)) = crossing
-                        && first.as_ref().is_none_or(|x| f < x.0)
+                        && first.as_ref().is_none_or(|x| earlier(f, x.0))
                     {
                         let at = ExitAt::Corrected {
                             straight,
@@ -2147,23 +2274,32 @@ impl<'s> Search<'s> {
             Side::B => (self.b, self.a, self.region.uv_a),
         };
         let pole = own.eval(at.x, at.y);
-        let step = from.position.dist(to.position) + self.tol;
+        let step = from.position.dist(to.position);
         let (before, after) = (from.position.dist(pole), to.position.dist(pole));
-        if before > step || after > step {
+        // Farther from a node than the step by more than the tolerance: the pole lies beyond the step.
+        let beyond = |d: f64| match compare_with_tolerance(d, step, self.tol) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        if beyond(before) || beyond(after) {
             return None;
         }
         let (on_other, distance) = surface_distance::project(other, pole, other_uv);
-        if distance > self.tol {
+        // A distance, not negative: within the tolerance the pole lies on the other surface.
+        if classify(distance, self.tol) != Comparison::Within {
             return None;
         }
         let (uv_a, uv_b) = match side {
             Side::A => (at, on_other),
             Side::B => (on_other, at),
         };
-        let fraction = if before + after > 0.0 {
-            before / (before + after)
-        } else {
-            0.0
+        let fraction = match compare_exact(
+            before + after,
+            0.0,
+            "a sum of distances, not negative, zero exactly where both nodes lie at the pole: the ratio 0/0",
+        ) {
+            Ordering::Greater => before / (before + after),
+            Ordering::Less | Ordering::Equal => 0.0,
         };
         Some((
             fraction,
@@ -3051,6 +3187,16 @@ fn excursions(points: [f64; GUIDE_PIECE_POINTS], bound: f64, below: bool) -> Vec
             (w[0], deepest)
         })
         .collect()
+}
+
+/// True if `p` lies on the branch `r` within the tolerance `tol` and the deviation of the branch, the sum of the
+/// tolerances of both: by its projection onto the branch over its range ([`classify`] of the distance is `Within`; a
+/// distance is not negative).
+///
+/// # Cost
+/// One projection onto the curve of the branch.
+fn on_raw(r: &Raw, p: Vec3, tol: f64) -> bool {
+    classify(project(&r.curve, p, r.t0, r.t1).1, tol + r.deviation) == Comparison::Within
 }
 
 /// Adds a candidate to the queue, or its ends to one within the tolerance.
