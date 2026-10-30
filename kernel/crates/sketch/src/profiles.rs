@@ -161,6 +161,16 @@ impl Sketch {
                     Ordering::Less | Ordering::Equal => best,
                 }
             });
+            assert!(
+                compare_exact(
+                    areas[outer],
+                    0.0,
+                    "the signed area of the outer contour, positive by the orientation of the arrangement: checked as \
+                     the invariant",
+                ) == Ordering::Greater,
+                "a connected profile has exactly one outer contour, of positive area; the largest area is {}",
+                areas[outer]
+            );
             let outer = vec![loops.remove(outer)];
             let mut holes = loops;
             holes.sort_by(|a, b| first_point(a).total_cmp(&first_point(b)));
