@@ -17,6 +17,7 @@
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
 //! boolean leaves side by side on one surface. Blends join with their feature. [`OperationsWorld::surface_sheet`] builds
 //! a sheet of one face from a polygon in the parameter plane of any surface, for tests and tools.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod align;
 mod blend;
