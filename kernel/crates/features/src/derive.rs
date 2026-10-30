@@ -23,7 +23,10 @@ use pm_geometric_algorithms::Flattened;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, Surface, SurfaceEval, representative_from};
 use pm_naming::{FIRST_NUMBER, Name, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, compare_exact,
+    compare_with_tolerance,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
@@ -250,7 +253,13 @@ impl State {
                 // Seen along the axis: the circle of the cylinder, or the arc the face covers.
                 let center = derived.point(role(Token::Center, &name), frame.local(axis.origin()));
                 let key = role(Token::Side, &name);
-                if u1 - u0 >= TAU - ANGULAR_RESOLUTION {
+                // A face whose angle reaches a full turn within the angular resolution covers the whole circle; a box
+                // wider than a turn covers it as well.
+                let full = match compare_with_tolerance(u1 - u0, TAU, ANGULAR_RESOLUTION) {
+                    Comparison::Less => false,
+                    Comparison::Within | Comparison::Greater => true,
+                };
+                if full {
                     derived.entity(
                         key,
                         EntityGeometry::Circle(CircleEntity {
@@ -279,9 +288,21 @@ impl State {
             let mut generators: Vec<f64> = [first, first + PI]
                 .into_iter()
                 .map(|u| representative_from(u, u0, TAU))
-                .filter(|&u| u <= u1)
+                // The representative lies at or after u0, so a generator is never before the range of the face; one
+                // at its end within the parameter resolution lies on the boundary of the face and is its outline.
+                .filter(|&u| match Range::new(u0, u1).holds(u) {
+                    Placement::Before | Placement::Beyond => false,
+                    Placement::Within => true,
+                })
                 .collect();
-            generators.sort_by(f64::total_cmp);
+            generators.sort_by(|a, b| {
+                compare_exact(
+                    *a,
+                    *b,
+                    "the order of the generators, which ranks their names; an order with a tolerance would not be \
+                     transitive, and the two lie half a turn apart",
+                )
+            });
             let ranked = generators.len() > 1;
             for (rank, u) in (FIRST_NUMBER..).zip(generators) {
                 let key = |token| {
@@ -292,7 +313,7 @@ impl State {
                     }
                 };
                 let (a, b) = (frame.local(at(u, v0)), frame.local(at(u, v1)));
-                if (a.xy() - b.xy()).length() <= LINEAR_RESOLUTION {
+                if a.xy().coincides(b.xy(), LINEAR_RESOLUTION) {
                     continue;
                 }
                 let start = derived.point(key(Token::Start), a);

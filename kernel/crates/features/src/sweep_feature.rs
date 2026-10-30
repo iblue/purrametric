@@ -2,9 +2,11 @@
 //! body per profile, which becomes a body of its own or is united with, subtracted from or intersected with the
 //! bodies of a scope ([`ToolOperation`]).
 
+use std::cmp::Ordering;
+
 use pm_geometry::{CurveEval, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{PathSegment, SweepPath};
 use pm_sketch::{EntityId, SketchPath, SketchProfile};
@@ -206,15 +208,28 @@ impl SweepFeature {
             .fold(None, |best: Option<(usize, f64)>, i| {
                 let d = distance(path.corners[i]);
                 match best {
-                    Some((_, b)) if b <= d => best,
+                    Some((_, b))
+                        if compare_exact(
+                            b,
+                            d,
+                            "the nearer of the candidate corners: a tie keeps the first, and either lies as near",
+                        ) != Ordering::Greater =>
+                    {
+                        best
+                    }
                     _ => Some((i, d)),
                 }
             })
             .expect("a path with corners has a start");
-        if nearest.1 > LINEAR_RESOLUTION {
-            return Err(FeatureError::Parameter(ParameterError::PathOffProfile {
-                distance: nearest.1,
-            }));
+        // A distance is not negative: Less does not occur, and within the linear resolution the path starts on the
+        // plane of the profile.
+        match classify(nearest.1, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => {
+                return Err(FeatureError::Parameter(ParameterError::PathOffProfile {
+                    distance: nearest.1,
+                }));
+            }
         }
         let path = match (path.closed, nearest.0) {
             (true, corner) => path.starting_at(corner),

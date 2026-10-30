@@ -23,6 +23,7 @@
 //! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
 //! removed from or intersected with the bodies of a scope), the boolean feature, the fillet and the construction
 //! plane.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod boolean_feature;
 mod derive;

@@ -2,12 +2,15 @@
 //! profile, which becomes a body of its own or is united with, subtracted from or intersected with the bodies of a
 //! scope ([`ToolOperation`]); a revolved cut is a revolve with `Remove`.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, Plane};
 use pm_naming::{EntityKind, Reference, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Transform};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, compare_exact, compare_with_tolerance,
+};
 use pm_operations::prelude::*;
 use pm_sketch::SketchProfile;
 
@@ -208,11 +211,11 @@ impl RevolveFeature {
         let axis = self.resolve_axis(ctx)?;
         let frame = *ctx.input().sketch_at(sketch).sketch.frame();
         let middle = profile_center(ctx.input(), &frame, &regions);
-        let (t, distance) = Curve::Line(axis).project(middle, f64::NEG_INFINITY, f64::INFINITY);
-        if distance <= LINEAR_RESOLUTION {
+        let (t, _) = Curve::Line(axis).project(middle, f64::NEG_INFINITY, f64::INFINITY);
+        let center = axis.eval(t);
+        if middle.coincides(center, LINEAR_RESOLUTION) {
             return Ok(Vec::new());
         }
-        let center = axis.eval(t);
         let about = |parameter, axis, rate| {
             ParameterGeometry::angular(center, axis, middle - center, rate)
                 .map(|geometry| ParameterLocation { parameter, geometry })
@@ -263,7 +266,12 @@ impl RevolveFeature {
     fn angles(&self) -> Result<(f64, f64), FeatureError> {
         let positive = |angle: f64| {
             assert!(angle.is_finite(), "the angles of a revolution are finite, got {angle}");
-            if angle > 0.0 {
+            let given = compare_exact(
+                angle,
+                0.0,
+                "an angle as the user gave it, checked against the rule of the parameter: an angle of 0 turns nothing",
+            );
+            if given == Ordering::Greater {
                 Ok(angle)
             } else {
                 Err(FeatureError::Parameter(ParameterError::AngleNotPositive { angle }))
@@ -274,12 +282,14 @@ impl RevolveFeature {
             RevolveExtent::TwoSides { first, second } => (-positive(second)?, positive(first)? + second),
             RevolveExtent::Symmetric(angle) => (-positive(angle)? / 2.0, angle),
         };
-        if total > TAU + ANGULAR_RESOLUTION {
-            return Err(FeatureError::Parameter(ParameterError::AngleAboveFullTurn {
+        // A total within the angular resolution of a full turn is a full turn, exactly 2π.
+        match compare_with_tolerance(total, TAU, ANGULAR_RESOLUTION) {
+            Comparison::Less => Ok((start, total)),
+            Comparison::Within => Ok((start, TAU)),
+            Comparison::Greater => Err(FeatureError::Parameter(ParameterError::AngleAboveFullTurn {
                 angle: total,
-            }));
+            })),
         }
-        Ok((start, if total >= TAU - ANGULAR_RESOLUTION { TAU } else { total }))
     }
 }
 

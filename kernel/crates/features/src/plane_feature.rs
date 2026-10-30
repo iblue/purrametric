@@ -2,7 +2,10 @@
 //! model. Sketches lie on it and further planes are offset from it as from a base plane or a planar face; it puts
 //! the plane into the state and leaves the world unchanged.
 
+use std::cmp::Ordering;
+
 use pm_naming::{Name, Reference};
+use pm_numerics::compare_exact;
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
@@ -146,7 +149,13 @@ impl PlaneFeature {
     /// The resolution of the source and, for a face, a box of it, O(lanes of the face); O(1) otherwise.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let PlaneDefinition::Offset { distance, reverse, .. } = self.definition;
-        if distance.is_nan() || distance < 0.0 {
+        let negative = distance.is_nan()
+            || compare_exact(
+                distance,
+                0.0,
+                "a distance as the user gave it, checked against the rule of the parameter: 0 lies on the source",
+            ) == Ordering::Less;
+        if negative {
             return Err(FeatureError::Parameter(ParameterError::DistanceNegative { distance }));
         }
         let plane = self.source(ctx)?.offset(if reverse { -distance } else { distance });

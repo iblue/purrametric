@@ -2,9 +2,11 @@
 //! profile, which becomes a body of its own or is united with, subtracted from or intersected with the bodies of a
 //! scope ([`ToolOperation`]).
 
+use std::cmp::Ordering;
+
 use pm_geometry::{Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Transform, Vec3};
+use pm_numerics::{Comparison, Transform, Vec3, classify, compare_exact};
 use pm_operations::prelude::*;
 use pm_sketch::SketchProfile;
 
@@ -292,7 +294,12 @@ fn positive(length: f64) -> Result<f64, FeatureError> {
         length.is_finite(),
         "the lengths of an extrusion are finite, got {length}"
     );
-    if length > 0.0 {
+    let given = compare_exact(
+        length,
+        0.0,
+        "a length as the user gave it, checked against the rule of the parameter: a length of 0 extrudes nothing",
+    );
+    if given == Ordering::Greater {
         Ok(length)
     } else {
         Err(FeatureError::Parameter(ParameterError::LengthNotPositive { length }))
@@ -315,14 +322,15 @@ fn side_length(
             let Located::Vertex(v) = resolution.hits[0] else {
                 panic!("a reference to a vertex resolves to vertices");
             };
-            let distance = (ctx.input().world().vertex(v).point() - frame.origin()).dot(side);
-            if distance > 0.0 {
-                Ok(distance)
-            } else {
-                Err(FeatureError::Parameter(ParameterError::EndOnWrongSide {
+            let vertex = ctx.input().world().vertex(v);
+            let distance = (vertex.point() - frame.origin()).dot(side);
+            // A vertex within its tolerance of the plane of the sketch lies on neither side: no length to extrude.
+            match classify(distance, vertex.tolerance()) {
+                Comparison::Greater => Ok(distance),
+                Comparison::Less | Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndOnWrongSide {
                     vertex: ctx.input().name_of(resolution.hits[0]),
                     distance,
-                }))
+                })),
             }
         }
     }

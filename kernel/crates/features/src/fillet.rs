@@ -1,12 +1,13 @@
 //! The fillet feature: rounds edges of one or more bodies with a constant radius per set. The operation is the blend;
 //! the feature collects the edges, splits them by body and gives the names.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_geometry::{BlendSection, CurveEval, Law};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, SewPartner};
 use pm_oriented_geometry::prelude::*;
@@ -117,7 +118,16 @@ impl FilletFeature {
     /// # Cost
     /// O(lanes of the faces hit + edges hit) to collect, a walk of four handles per edge to its body; the blends.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        if let Some(set) = self.sets.iter().find(|s| s.radius.is_nan() || s.radius <= 0.0) {
+        let not_positive = |radius: f64| {
+            radius.is_nan()
+                || compare_exact(
+                    radius,
+                    0.0,
+                    "a radius as the user gave it, checked against the rule of the parameter: a radius of 0 rounds \
+                     nothing",
+                ) != Ordering::Greater
+        };
+        if let Some(set) = self.sets.iter().find(|s| not_positive(s.radius)) {
             return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
                 length: set.radius,
             }));
@@ -248,7 +258,15 @@ impl FilletFeature {
                         None => {
                             edges.insert(edge, chosen);
                         }
-                        Some(before) if before.radius == chosen.radius => before.explicit |= explicit,
+                        Some(before)
+                            if compare_exact(
+                                before.radius,
+                                chosen.radius,
+                                "radii as the user gave them: an edge in two sets with the same number has one radius",
+                            ) == Ordering::Equal =>
+                        {
+                            before.explicit |= explicit
+                        }
                         Some(before) => {
                             return Err(FeatureError::Parameter(ParameterError::EdgeInTwoSets {
                                 edge: ctx.input().name_of(Located::Edge(edge)),
@@ -286,7 +304,8 @@ fn radius_geometry(world: &World, hit: Located) -> Option<ParameterGeometry> {
     };
     let t = (edge.t0() + edge.t1()) / 2.0;
     let normals = edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.normal(t));
-    if normals.length() <= ANGULAR_RESOLUTION {
+    // The normals of the faces cancel: they meet back to back, and the edge has no side to measure the radius on.
+    if normals.coincides(Vec3::ZERO, ANGULAR_RESOLUTION) {
         return None;
     }
     Some(ParameterGeometry::linear(edge.point(t), normals.normalized()?, 1.0))
