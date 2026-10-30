@@ -50,6 +50,7 @@
 //! of its face anyway; clipping a circle in the parameter plane to a rectangle would be a second trimming.
 
 use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
@@ -57,8 +58,8 @@ use pm_geometry::{
     Surface, SurfaceEval, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, same_parameter,
-    sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, acos,
+    classify, compare_exact, is_finite_range, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, line_on_plane, on_cylinder};
@@ -163,7 +164,10 @@ impl<'g> Job<'g> {
             !uv.is_empty(),
             "an intersection with a surface needs a parameter range, got the empty box"
         );
-        assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
         Job {
             curve,
             surface,
@@ -239,8 +243,15 @@ impl<'g> Job<'g> {
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
         let offset = d.at(0) - foot;
+        // The offset from the foot lies along the normal, so its dot product with it is ±distance; at a distance of zero
+        // both signs give the same value.
+        let below = compare_exact(
+            offset.dot(normal),
+            0.0,
+            "the offset from the foot along the normal, ±distance; at zero both signs are the same value",
+        ) == Ordering::Less;
         Probe {
-            signed: if offset.dot(normal) < 0.0 { -distance } else { distance },
+            signed: if below { -distance } else { distance },
             rate: normal.dot(d.at(1)),
             bend: normal.dot(d.at(2)),
             normal,
@@ -322,7 +333,13 @@ impl<'g> Job<'g> {
             let mut pending = vec![(b, self.probe(b))];
             while let Some(&(t, p)) = pending.last() {
                 let (s, q) = (ts[ts.len() - 1], probes[probes.len() - 1]);
-                if q.normal.angle(p.normal) > FOOT_TURN && is_longer_than(self.curve, s, t, self.tol) {
+                let turns = compare_exact(
+                    q.normal.angle(p.normal),
+                    FOOT_TURN,
+                    "the turn of the normal between start values against its bound, which is the decision of the \
+                     refinement",
+                ) == Ordering::Greater;
+                if turns && is_longer_than(self.curve, s, t, self.tol) {
                     let m = (s + t) / 2.0;
                     pending.push((m, self.probe(m)));
                 } else {
@@ -346,7 +363,12 @@ impl<'g> Job<'g> {
         let t = representative_in(t, self.t0, self.t1, self.curve.period())?;
         let position = self.curve.eval(t);
         let (uv, distance) = surface_distance::project(self.surface, position, self.uv);
-        (distance <= self.tol + PROJECTION_TARGET).then_some(CurveSurfacePoint {
+        // A distance against the tolerance and the target of the projection: within it the point lies on the surface.
+        let on = match classify(distance, self.tol + PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        on.then_some(CurveSurfacePoint {
             t,
             uv,
             position,
@@ -376,12 +398,30 @@ impl<'g> Job<'g> {
         mut points: Vec<CurveSurfacePoint>,
         mut sections: Vec<CurveSurfaceSection>,
     ) -> CurveSurfaceIntersection {
-        sections.sort_by(|x, y| x.t0.total_cmp(&y.t0));
-        points.retain(|p| !sections.iter().any(|s| s.t0 <= p.t && p.t <= s.t1));
-        points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        sections.sort_by(|x, y| {
+            compare_exact(
+                x.t0,
+                y.t0,
+                "starts of sections, sorted exactly: a tolerance would not be transitive",
+            )
+        });
+        // A point at a parameter in a section, its ends included within the parameter resolution, is the section's.
+        points.retain(|p| {
+            !sections.iter().any(|s| match Range::new(s.t0, s.t1).holds(p.t) {
+                Placement::Within => true,
+                Placement::Before | Placement::Beyond => false,
+            })
+        });
+        points.sort_by(|x, y| {
+            compare_exact(
+                x.t,
+                y.t,
+                "parameters of points, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         let mut kept: Vec<CurveSurfacePoint> = Vec::with_capacity(points.len());
         for p in points {
-            if kept.iter().all(|k| k.position.dist(p.position) > self.tol) {
+            if kept.iter().all(|k| !k.position.coincides(p.position, self.tol)) {
                 kept.push(p);
             }
         }
@@ -390,12 +430,7 @@ impl<'g> Job<'g> {
 
     /// The whole range as a section with `pcurve` and the largest distance `deviation`.
     fn whole(&self, pcurve: PCurve, deviation: f64) -> CurveSurfaceSection {
-        CurveSurfaceSection {
-            t0: self.t0,
-            t1: self.t1,
-            pcurve,
-            deviation: deviation.max(LINEAR_RESOLUTION),
-        }
+        section(self.t0, self.t1, pcurve, deviation)
     }
 
     /// A line or a conic against a plane, by the height of the curve above it. Parallel by the rule for directions:
@@ -410,7 +445,8 @@ impl<'g> Job<'g> {
         let mut candidates: Vec<(f64, Contact)> = Vec::new();
         if is_parallel(self.curve, frame, self.size(), self.tol) {
             let (highest, lowest) = self.extreme_heights(&height);
-            if highest <= self.tol {
+            // The largest height against the tolerance: within it the curve lies on the plane.
+            if classify(highest, self.tol) == Comparison::Within {
                 // A line is projected: it may lie within the tolerance of the plane but not within the resolution
                 // the exact conversion of a conic needs.
                 let section = match self.curve {
@@ -422,21 +458,33 @@ impl<'g> Job<'g> {
                 };
                 return Ok(self.finish(Vec::new(), vec![section]));
             }
-            if lowest.1 <= self.tol {
-                candidates.push((lowest.0, Contact::Tangential));
+            match classify(lowest.1, self.tol) {
+                Comparison::Within => candidates.push((lowest.0, Contact::Tangential)),
+                Comparison::Less | Comparison::Greater => {}
             }
         } else {
             match height {
                 Height::Linear { h0, rate } => candidates.push((-h0 / rate, Contact::Transversal)),
                 Height::Sinusoid { h0, amplitude, phase } => {
-                    let depth = amplitude - h0.abs();
-                    if depth.abs() <= self.tol {
-                        let nearest = if h0 <= 0.0 { phase } else { phase + PI };
-                        candidates.push((nearest, Contact::Tangential));
-                    } else if depth > 0.0 {
-                        let spread = acos(-h0 / amplitude);
-                        candidates.push((phase - spread, Contact::Transversal));
-                        candidates.push((phase + spread, Contact::Transversal));
+                    // The depth by which the conic reaches the plane, against the tolerance: within it a touch at the
+                    // extreme nearer to the plane, beyond it two piercings, below it nothing.
+                    match classify(amplitude - h0.abs(), self.tol) {
+                        Comparison::Within => {
+                            let below = compare_exact(
+                                h0,
+                                0.0,
+                                "the side of the centre, of which the nearer extreme is taken; a tie, a conic within the \
+                                 tolerance of its centre, touches at either",
+                            ) != Ordering::Greater;
+                            let nearest = if below { phase } else { phase + PI };
+                            candidates.push((nearest, Contact::Tangential));
+                        }
+                        Comparison::Greater => {
+                            let spread = acos(-h0 / amplitude);
+                            candidates.push((phase - spread, Contact::Transversal));
+                            candidates.push((phase + spread, Contact::Transversal));
+                        }
+                        Comparison::Less => {}
                     }
                 }
             }
@@ -455,7 +503,13 @@ impl<'g> Job<'g> {
         if let Height::Sinusoid { h0, amplitude, phase } = *height {
             candidates.push(phase);
             candidates.push(phase + PI);
-            if amplitude > 0.0 && (h0 / amplitude).abs() <= 1.0 {
+            // The roots are candidates where acos has them; one missed by a rounding at the extreme is the extreme,
+            // a candidate already.
+            let reaches = compare_exact(amplitude, 0.0, "an amplitude, divided by where it is not zero")
+                == Ordering::Greater
+                && compare_exact((h0 / amplitude).abs(), 1.0, "the domain of acos, which the root needs")
+                    != Ordering::Greater;
+            if reaches {
                 let spread = acos(-h0 / amplitude);
                 candidates.push(phase - spread);
                 candidates.push(phase + spread);
@@ -465,11 +519,24 @@ impl<'g> Job<'g> {
             .into_iter()
             .filter_map(|t| representative_in(t, self.t0, self.t1, self.curve.period()))
             .collect();
-        let highest = inside.iter().map(|&t| height.at(t).abs()).fold(0.0, f64::max);
+        let highest = inside.iter().map(|&t| height.at(t).abs()).fold(0.0, |a, b| {
+            larger_exact(
+                a,
+                b,
+                "heights at the candidates, of which the largest bounds all; a tie changes nothing",
+            )
+        });
         let lowest = inside
             .iter()
             .map(|&t| (t, height.at(t).abs()))
-            .fold((self.t0, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
+            .fold((self.t0, f64::INFINITY), |a, b| {
+                let lower = compare_exact(
+                    b.1,
+                    a.1,
+                    "heights at the candidates, the lowest of which wins; a tie keeps the first",
+                ) == Ordering::Less;
+                if lower { b } else { a }
+            });
         (highest, lowest)
     }
 
@@ -483,11 +550,17 @@ impl<'g> Job<'g> {
         let o = f.local(line.origin());
         let d = f.local_vector(line.direction());
         let (o2, d2) = (o.xy(), d.xy());
-        if d2.length() * self.size() <= self.tol {
+        if line.direction().is_parallel_within(f.z(), self.size(), self.tol) {
             let ends = [self.t0, self.t1].map(|t| ((o2 + d2 * t).length() - r).abs());
-            let deviation = ends[0].max(ends[1]);
-            if deviation > self.tol {
-                return Ok(CurveSurfaceIntersection::default());
+            let deviation = larger_exact(
+                ends[0],
+                ends[1],
+                "distances of the ends from the cylinder, the larger of which bounds the line; a tie changes nothing",
+            );
+            // The deviation of the line from the cylinder against the tolerance: beyond it no section.
+            match classify(deviation, self.tol) {
+                Comparison::Less | Comparison::Within => {}
+                Comparison::Greater => return Ok(CurveSurfaceIntersection::default()),
             }
             let middle = o2 + d2 * ((self.t0 + self.t1) / 2.0);
             let u = self.u_in_range(middle.azimuth());
@@ -498,16 +571,17 @@ impl<'g> Job<'g> {
         let closest = -o2.dot(d2) / a;
         let rho = (o2 + d2 * closest).length();
         let depth = r - rho;
-        let candidates: Vec<(f64, Contact)> = if depth < -self.tol {
-            Vec::new()
-        } else if depth <= self.tol {
-            vec![(closest, Contact::Tangential)]
-        } else {
-            let half = sqrt(r * r - rho * rho) / sqrt(a);
-            vec![
-                (closest - half, Contact::Transversal),
-                (closest + half, Contact::Transversal),
-            ]
+        // The depth by which the line reaches into the cylinder, against the tolerance, as for a conic and a plane.
+        let candidates: Vec<(f64, Contact)> = match classify(depth, self.tol) {
+            Comparison::Less => Vec::new(),
+            Comparison::Within => vec![(closest, Contact::Tangential)],
+            Comparison::Greater => {
+                let half = sqrt(r * r - rho * rho) / sqrt(a);
+                vec![
+                    (closest - half, Contact::Transversal),
+                    (closest + half, Contact::Transversal),
+                ]
+            }
         };
         let points = candidates
             .into_iter()
@@ -605,9 +679,15 @@ impl<'g> Job<'g> {
             project(profile, q, self.uv.min.x, self.uv.max.x)
         };
         let (start, end) = (foot(self.t0), foot(self.t1));
-        let deviation = start.1.max(end.1);
-        if deviation > self.tol {
-            return CurveSurfaceIntersection::default();
+        let deviation = larger_exact(
+            start.1,
+            end.1,
+            "distances of the ends from the profile, the larger of which bounds the line; a tie changes nothing",
+        );
+        // The deviation of the line from the extrusion against the tolerance: beyond it no section.
+        match classify(deviation, self.tol) {
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => return CurveSurfaceIntersection::default(),
         }
         let u = start.0;
         let v0 = (line.origin() - profile.eval(u)).dot(d);
@@ -648,12 +728,7 @@ impl<'g> Job<'g> {
             let rate = if o.same_direction { 1.0 } else { -1.0 };
             let direction = Vec2::ZERO.with_component(axis.index(), rate);
             let pcurve = PCurve::Line2(Line2::new(uv(o.s0 - rate * o.t0), direction));
-            sections.push(CurveSurfaceSection {
-                t0: o.t0,
-                t1: o.t1,
-                pcurve,
-                deviation: o.deviation.max(LINEAR_RESOLUTION),
-            });
+            sections.push(section(o.t0, o.t1, pcurve, o.deviation));
         }
         Ok(self.finish(points, sections))
     }
@@ -700,7 +775,12 @@ impl<'g> Job<'g> {
     fn about_axis(&self, circle: &Circle, frame: &Frame) -> Option<CurveSurfaceIntersection> {
         let c = circle.frame();
         let off_axis = (c.origin() - frame.origin()).perpendicular_to(frame.z()).length();
-        if !c.z().is_parallel_within(frame.z(), self.size(), self.tol) || off_axis > self.tol {
+        // The axis of the circle along that of the surface, and its centre within the tolerance of it.
+        let near_axis = match classify(off_axis, self.tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if !c.z().is_parallel_within(frame.z(), self.size(), self.tol) || !near_axis {
             return None;
         }
         let foot = |t: f64| {
@@ -714,12 +794,29 @@ impl<'g> Job<'g> {
         let (nearest, farthest) = samples(self.curve, self.t0, self.t1)
             .into_iter()
             .map(|t| foot(t).1)
-            .fold((f64::INFINITY, 0.0_f64), |(lo, hi), d| (lo.min(d), hi.max(d)));
-        if nearest > self.tol {
-            return Some(CurveSurfaceIntersection::default());
+            .fold((f64::INFINITY, 0.0_f64), |(lo, hi), d| {
+                (
+                    smaller_exact(
+                        lo,
+                        d,
+                        "distances at the start values, the smallest of which is the nearest",
+                    ),
+                    larger_exact(
+                        hi,
+                        d,
+                        "distances at the start values, the largest of which is the farthest",
+                    ),
+                )
+            });
+        // The nearest and the farthest distance against the tolerance: all beyond it nothing, all within it a
+        // section, within it in part the general way.
+        match classify(nearest, self.tol) {
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => return Some(CurveSurfaceIntersection::default()),
         }
-        if farthest > self.tol {
-            return None;
+        match classify(farthest, self.tol) {
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => return None,
         }
         let middle = (self.t0 + self.t1) / 2.0;
         let v = foot(middle).0.y;
@@ -739,7 +836,7 @@ impl<'g> Job<'g> {
             Curve::Circle(_) | Curve::Ellipse(_) => {
                 let plane = conic_frame(self.curve).expect("a conic has a frame");
                 let n = plane.z();
-                let through = (plane.origin() - o).dot(n).abs() <= self.tol;
+                let through = classify((plane.origin() - o).dot(n), self.tol) == Comparison::Within;
                 if !through || !n.is_perpendicular_within(z, self.size(), self.tol) {
                     return None;
                 }
@@ -751,15 +848,21 @@ impl<'g> Job<'g> {
                     offset.perpendicular_to(z)
                 } else {
                     let n = line.direction().cross(z).normalized()?;
-                    if offset.dot(n).abs() > self.tol {
-                        return None;
+                    // The distance of the line from the plane through the axis against the tolerance.
+                    match classify(offset.dot(n), self.tol) {
+                        Comparison::Within => {}
+                        Comparison::Less | Comparison::Greater => return None,
                     }
                     n.cross(z)
                 }
             }
             Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
         };
-        (across.length() > self.tol).then(|| frame.local_vector(across).xy().azimuth())
+        // A curve within the tolerance of the axis lies in no half plane of its own.
+        match classify(across.length(), self.tol) {
+            Comparison::Greater => Some(frame.local_vector(across).xy().azimuth()),
+            Comparison::Less | Comparison::Within => None,
+        }
     }
 
     /// The curve in the plane through the axis at the angle `u` against the profiles of the surface in both half
@@ -773,7 +876,13 @@ impl<'g> Job<'g> {
             Surface::Cone(c) => {
                 let apex = self.surface.eval(0.0, c.apex_v());
                 let reach = self.curve.bounding_box(self.t0, self.t1);
-                let far = reach.corners().iter().map(|p| p.dist(apex)).fold(0.0, f64::max);
+                let far = reach.corners().iter().map(|p| p.dist(apex)).fold(0.0, |a, b| {
+                    larger_exact(
+                        a,
+                        b,
+                        "distances of the corners from the apex, the largest of which bounds the reach",
+                    )
+                });
                 (c.apex_v(), c.apex_v() + far + self.tol)
             }
             Surface::Plane(_)
@@ -844,13 +953,14 @@ impl<'g> Job<'g> {
                 let uv = pcurve.eval(t);
                 self.curve.eval(t).dist(self.surface.eval(uv.x, uv.y))
             })
-            .fold(deviation, f64::max);
-        Ok(CurveSurfaceSection {
-            t0,
-            t1,
-            pcurve,
-            deviation: off_fit.max(LINEAR_RESOLUTION),
-        })
+            .fold(deviation, |a, b| {
+                larger_exact(
+                    a,
+                    b,
+                    "distances from the fit and of the curve, the largest of which is the deviation",
+                )
+            });
+        Ok(section(t0, t1, pcurve, off_fit))
     }
 
     /// The general way (see the module): the signed distance at the start values; the whole range a section with a
@@ -1114,6 +1224,18 @@ impl<'g> Job<'g> {
     }
 }
 
+/// A section over [t0, t1] with its curve in the parameter plane and the deviation `deviation` as the construction
+/// measures it (0 where the curve lies on the surface exactly); its tolerance, at least the linear resolution, is
+/// [`CurveSurfaceSection::tolerance`].
+fn section(t0: f64, t1: f64, pcurve: PCurve, deviation: f64) -> CurveSurfaceSection {
+    CurveSurfaceSection {
+        t0,
+        t1,
+        pcurve,
+        deviation,
+    }
+}
+
 /// The frame of a conic, empty for every other curve.
 fn conic_frame(curve: &Curve) -> Option<&Frame> {
     match curve {
@@ -1287,15 +1409,16 @@ mod tests {
         on_both(&flat, &ground(), &x.sections[0]);
     }
 
-    /// Asserts that a fitted section lies on the curve and on the surface at the same parameter within its deviation,
-    /// and that the deviation is within the tolerance.
+    /// Asserts that a fitted section lies on the curve and on the surface at the same parameter within its tolerance
+    /// (its deviation as measured at the start values, at least the linear resolution), and that the deviation is
+    /// within the tolerance of the intersection.
     fn fitted_on_both(c: &Curve, s: &Surface, section: &CurveSurfaceSection) {
         assert!(section.deviation <= TOL, "{section:?}");
         for k in 0..=64 {
             let t = section.t0 + (section.t1 - section.t0) * (k as f64 / 64.0);
             let uv = section.pcurve.eval(t);
             let d = s.eval(uv.x, uv.y).dist(c.eval(t));
-            assert!(d <= section.deviation, "at {t}: {d} beyond {}", section.deviation);
+            assert!(d <= section.tolerance(), "at {t}: {d} beyond {}", section.tolerance());
         }
     }
 
