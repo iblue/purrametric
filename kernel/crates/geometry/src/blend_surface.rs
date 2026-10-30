@@ -1320,7 +1320,18 @@ impl BlendSurface {
     ) -> Option<SectionFit> {
         for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
             let end = outer + (inner - outer) / f64::from(1u32 << depth);
-            let before = |u: f64| if ahead { u < end } else { u > end };
+            let before = |u: f64| {
+                let order = compare_exact(
+                    u,
+                    end,
+                    "a break against the end that shortens the chunk: a solution at the end is marched anew",
+                );
+                if ahead {
+                    order == Ordering::Less
+                } else {
+                    order == Ordering::Greater
+                }
+            };
             let mut known: Vec<Solution> = marched.iter().copied().take_while(|s| before(s.u)).collect();
             let last = known[known.len() - 1];
             let Ok(at_end) = self.march(&last, end, 0) else {
@@ -1376,7 +1387,12 @@ impl BlendSurface {
 
     /// How far the chunks reach towards `wanted` in a direction, and why they end before it if they do.
     fn reach(&self, ahead: bool, wanted: f64) -> (f64, Option<DomainLimit>) {
-        let covered = |reach: f64| if ahead { reach >= wanted } else { reach <= wanted };
+        // A reach within the parameter resolution of the parameter wanted is that parameter: the end is the end.
+        let covered = |reach: f64| match compare_parameters(reach, wanted) {
+            Comparison::Within => true,
+            Comparison::Greater => ahead,
+            Comparison::Less => !ahead,
+        };
         let mut reach = if ahead { self.t1 } else { self.t0 };
         for k in 1..=BLEND_MAX_CHUNKS {
             if covered(reach) {
@@ -1413,7 +1429,21 @@ impl BlendSurface {
         }
         let mut out = Vec::new();
         for ahead in [false, true] {
-            let meets = if ahead { u1 > self.t1 } else { u0 < self.t0 };
+            // Ranges of the same parameter: a range that ends on the core meets no chunk beyond it, a tie changing
+            // nothing; so do the overlaps below, where a chunk that only touches the range adds no piece.
+            let meets = if ahead {
+                compare_exact(
+                    u1,
+                    self.t1,
+                    "ends of ranges of the same parameter, of which a touch is no overlap",
+                ) == Ordering::Greater
+            } else {
+                compare_exact(
+                    u0,
+                    self.t0,
+                    "ends of ranges of the same parameter, of which a touch is no overlap",
+                ) == Ordering::Less
+            };
             for k in 1..=BLEND_MAX_CHUNKS {
                 if !meets {
                     break;
@@ -1421,18 +1451,57 @@ impl BlendSurface {
                 let Some(chunk) = self.fit_chunk(ahead, k) else {
                     break;
                 };
-                if chunk.hi > u0 && chunk.lo < u1 {
+                if compare_exact(
+                    chunk.hi,
+                    u0,
+                    "ends of ranges of the same parameter, of which a touch is no overlap",
+                ) == Ordering::Greater
+                    && compare_exact(
+                        chunk.lo,
+                        u1,
+                        "ends of ranges of the same parameter, of which a touch is no overlap",
+                    ) == Ordering::Less
+                {
                     out.push((chunk, 0.0));
                 }
-                if (ahead && chunk.hi >= u1) || (!ahead && chunk.lo <= u0) {
+                let beyond = if ahead {
+                    compare_exact(
+                        chunk.hi,
+                        u1,
+                        "ends of ranges of the same parameter, of which a touch is no overlap",
+                    ) != Ordering::Less
+                } else {
+                    compare_exact(
+                        chunk.lo,
+                        u0,
+                        "ends of ranges of the same parameter, of which a touch is no overlap",
+                    ) != Ordering::Greater
+                };
+                if beyond {
                     break;
                 }
             }
         }
-        if core.hi >= u0 && core.lo <= u1 {
+        if compare_exact(
+            core.hi,
+            u0,
+            "ends of ranges of the same parameter: the core holds a range that touches it",
+        ) != Ordering::Less
+            && compare_exact(
+                core.lo,
+                u1,
+                "ends of ranges of the same parameter: the core holds a range that touches it",
+            ) != Ordering::Greater
+        {
             out.push((core, 0.0));
         }
-        out.sort_by(|a, b| (a.0.lo + a.1).total_cmp(&(b.0.lo + b.1)));
+        out.sort_by(|a, b| {
+            compare_exact(
+                a.0.lo + a.1,
+                b.0.lo + b.1,
+                "starts of chunks, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         out
     }
 
@@ -1444,8 +1513,19 @@ impl BlendSurface {
             let period = self.t1 - self.t0;
             return (core, self.t0 + (u - self.t0).rem_euclid(period));
         }
-        let ahead = u > self.t1;
-        if !ahead && u >= self.t0 {
+        // On an end of the core the core, which the chunks beyond join C2.
+        let ahead = compare_exact(
+            u,
+            self.t1,
+            "a parameter against the ends of the core and the chunks, which join there",
+        ) == Ordering::Greater;
+        if !ahead
+            && compare_exact(
+                u,
+                self.t0,
+                "a parameter against the ends of the core and the chunks, which join there",
+            ) != Ordering::Less
+        {
             return (core, u);
         }
         let mut last = core;
@@ -1454,7 +1534,17 @@ impl BlendSurface {
                 break;
             };
             last = chunk;
-            if chunk.lo <= u && u <= chunk.hi {
+            if compare_exact(
+                chunk.lo,
+                u,
+                "a parameter against the ends of the core and the chunks, which join there",
+            ) != Ordering::Greater
+                && compare_exact(
+                    u,
+                    chunk.hi,
+                    "a parameter against the ends of the core and the chunks, which join there",
+                ) != Ordering::Greater
+            {
                 break;
             }
         }
@@ -1470,7 +1560,12 @@ impl BlendSurface {
         let u = if self.is_closed() {
             u
         } else {
-            reduced.clamp(chunk.lo, chunk.hi)
+            clamp_exact(
+                reduced,
+                chunk.lo,
+                chunk.hi,
+                "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
+            )
         };
         chunk.spline.derivatives_at(u, order)
     }
@@ -1538,7 +1633,13 @@ impl BlendSurface {
                 c.contacts[0].v,
                 c.contacts[1].v,
             );
-            forward.lo <= 0.0
+            // The band folds where it does not move forward; there is no third answer, and at zero it stands still,
+            // which folds as well: the bound is the decision.
+            compare_exact(
+                forward.lo,
+                0.0,
+                "the least forward motion of the band against zero, where it stops moving forward",
+            ) != Ordering::Greater
         })
     }
 
@@ -1614,11 +1715,28 @@ impl BlendSurface {
         u1: f64,
     ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let carried_error = self.carried_error(side, u0, u1);
-        if carried_error <= CARRIED_CONTACT_ACCURACY
+        // An error at the accuracy has met it, and the carried contact points are used; above it the exact ones,
+        // which meet it as well: the accuracy is the decision.
+        let met = |error: f64| {
+            compare_exact(
+                error,
+                CARRIED_CONTACT_ACCURACY,
+                "an error against the accuracy it is to meet: an error at it has met it",
+            ) != Ordering::Greater
+        };
+        if met(carried_error)
             && let Ok((on_blend, on_support, deviation)) = self.carried_contact_pcurves(side, u0, u1, carried_error)
-            && deviation <= CARRIED_CONTACT_ACCURACY
+            && met(deviation)
         {
-            return Ok((on_blend, on_support, deviation.max(self.fit_error(u0, u1))));
+            return Ok((
+                on_blend,
+                on_support,
+                larger_exact(
+                    deviation,
+                    self.fit_error(u0, u1),
+                    "deviations, the largest of which bounds all; a tie changes nothing",
+                ),
+            ));
         }
         self.exact_contact_pcurves(side, u0, u1)
     }
@@ -1629,9 +1747,13 @@ impl BlendSurface {
     /// # Cost
     /// The chunks over [u0, u1], built on first use.
     fn carried_error(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
-        self.chunks_over(u0, u1)
-            .iter()
-            .fold(0.0, |e: f64, (c, _)| e.max(c.contact_error[side.index()]))
+        self.chunks_over(u0, u1).iter().fold(0.0, |e: f64, (c, _)| {
+            larger_exact(
+                e,
+                c.contact_error[side.index()],
+                "stored errors, the largest of which bounds all; a tie changes nothing",
+            )
+        })
     }
 
     /// The contact curves of [`Self::contact_pcurves`] fitted through the contact points the fit of the cross sections
