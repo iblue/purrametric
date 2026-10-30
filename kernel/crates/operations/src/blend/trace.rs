@@ -2180,12 +2180,18 @@ impl<'w> Builder<'w> {
                         let other = if same { side } else { 1 - side };
                         piece.supports[side] != traced[j].supports[other]
                     });
-                    if changes {
-                        self.widen_to_blend(curve, piece, &closings[k].pcurve)
-                            .ok_or(BlendError::Unsupported(BlendUnsupported::Support(
-                                piece.edge,
-                                traced[j].edge,
-                            )))?;
+                    if changes && self.widen_to_blend(curve, piece, &closings[k].pcurve).is_none() {
+                        let overflowed = (0..2)
+                            .find_map(|side| self.overflowed_at(piece, side, k).map(|e| (piece.edge, e)))
+                            .or_else(|| {
+                                (0..2).find_map(|side| {
+                                    self.overflowed_at(&traced[j], side, kj).map(|e| (traced[j].edge, e))
+                                })
+                            });
+                        return Err(match overflowed {
+                            Some((edge, crossed)) => BlendError::Overflow(edge, crossed),
+                            None => BlendError::Unsupported(BlendUnsupported::Support(piece.edge, traced[j].edge)),
+                        });
                     }
                     continue;
                 }
@@ -2396,6 +2402,42 @@ impl<'w> Builder<'w> {
         let c = &mut self.curves[curve];
         let apart = c.curve.deviation_on_surface(&piece.blended.surface, pcurve, c.t0, c.t1);
         (apart <= MAX_LOCAL_TOL).then(|| c.tol = c.tol.max(apart))
+    }
+
+    /// The sharp edge over which the contact curve `side` of `piece` has left its support at the end `k` of its range
+    /// (0 the start, 1 the end): where the contact point there lies off the support, the crossing of the boundary of
+    /// the support nearest to that end, if its edge is sharp; none where the contact point lies on the support, the
+    /// crossing is smooth (a change of support), or the crossings fail.
+    ///
+    /// At a joint whose blends do not meet ([`Builder::widen_to_blend`]) the part off the support is an overflow
+    /// that has no resolution: a notch continues each blend on the continuation of its support, and the
+    /// continuations of two different supports part beyond the edges they overflow. A round of r = 21 on a rounded
+    /// swept profile overflows on both sides of a joint, over the convex edges at the plane and at the cylinder the
+    /// pieces roll on, into the same face beyond, and the two notches lie up to 4.1 apart at the joint. Decision: the
+    /// failure names the overflow ([`BlendError::Overflow`]), as the table of overflows does where no resolution is
+    /// allowed, not a change of support. Rejected: a cliff edge, which the options allow there only for an edge
+    /// named one, and which needs the support by a curve.
+    ///
+    /// # Cost
+    /// The crossings of the contact curve with the loops of its support.
+    fn overflowed_at(&self, piece: &TracedPiece, side: usize, k: usize) -> Option<EdgeId> {
+        let at_end = piece.contact_at_end(side, k);
+        if on_support(self.world, at_end) {
+            return None;
+        }
+        let (support, contact) = (piece.supports[side], piece.contact(side));
+        let u = if k == 0 { piece.range.0 } else { piece.range.1 };
+        let tol = contact.deviation.max(LINEAR_RESOLUTION);
+        let crossings = self
+            .world
+            .face(support)
+            .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
+            .ok()?;
+        let nearest = crossings
+            .iter()
+            .min_by(|a, b| (a.t0 - u).abs().total_cmp(&(b.t0 - u).abs()))?;
+        let crossed = self.crossed_edge(support, contact, nearest, piece.width);
+        (!crossed.is_smooth()).then(|| crossed.id())
     }
 
     /// The corner where a contact curve meets the boundary of its support at the parameter `t`, from the first lane

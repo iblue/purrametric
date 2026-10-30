@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 4,
     "name": "Fillet 4",
-    "error": "Operation.Blend.Unsupported.Support"
+    "error": "Operation.Blend.Overflow"
   },
   "hash": "6ccdff0e207f7af6",
   "bodies": [
@@ -101,14 +101,14 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 64,
-        "CurveEvaluations": 107812,
+        "Classifications": 67,
+        "CurveEvaluations": 107878,
         "Fits": 54,
         "NewtonSolves": 14631,
         "NewtonSteps": 15630,
-        "Projections": 2437,
+        "Projections": 2464,
         "RootSteps": 1012,
-        "SurfaceEvaluations": 195717
+        "SurfaceEvaluations": 195720
       }
     }
   ]
