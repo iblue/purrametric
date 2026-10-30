@@ -1,0 +1,17 @@
+# Checked: 78 faces as counted in the description, by the loops of the two faces of the torus (8 lanes each before
+# the round, 16 or 14 after). The body before the round has 4,386,439 mm³; the round takes 789.6 of it. The spandrel of a
+# radius of 1 in the plane of the section, r²·(tan(θ/2) − θ/2) with θ the angle between the normals of the two faces,
+# integrated along the 2,396.5 mm of the four rims by 400 steps per edge, is 802.0: 1.5 % more, as the curvature of
+# the supports (radii from 13 to 78 against r = 1) changes the spandrel on them.
+description = "Bug report 2026-10-30-012138: a hollow torus revolved by 176° (between circles of radius 78.0 and 57.5) cut by a cylinder of radius 98.8 (its edges rounded with r = 13) and by a box (its edges rounded with r = 10); four edges of the torus rounded with r = 1 and propagate (Fillet 3). The four chains run over the smooth edges of both earlier rounds around the four rims of the two faces of the torus, eight edges each. At every vertex of a chain the contact curve on the other side crosses the smooth edge of its support at another section than the cross curve through the vertex, the normal of the torus leaning along the tangent line there; the edge before the vertex gets one more piece on the new supports. 18 + 32 pieces of edges + 32 pieces after a change of supports gave 82 faces; four of those 32 pieces, 3.8 to 5.4e-4 long, lie within the gap that the corner of the change of supports takes up at the cross curve through the vertex, which phase B takes for one place with it: two on the outer face of the torus at the planes where the cut of the cylinder starts, two on the inner face at the rounds of r = 13. 18 + 32 + 28 = 78 faces. The self-intersecting geometry the user saw was the mesh of the inner face of the torus, whose refinement ran full with triangles turned over; the faces are valid: of the 116 pairs of faces that share no vertex and whose boxes overlap none intersect, and the deep check and the fold check find nothing. Also the case for the time of a round of many unfolded blend surfaces: 64 of them, 1.6 s, mostly their boxes and the intersections of curves."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 78
+edges = 196
+vertices = 120
+genus = 1
+volume = 4385649.380058306
+area = 453697.8309593985
+centroid = [187.13558391759167, -0.34140840219343505, -150.75058111976523]
