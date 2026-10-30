@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, part_bounds, same_parameter};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, larger_exact, part_bounds, same_parameter};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -297,7 +297,13 @@ impl<'w> FaceRef<'w> {
     pub fn largest_edge_tolerance(self) -> f64 {
         self.lanes()
             .map(|l| l.edge().tolerance())
-            .fold(LINEAR_RESOLUTION, f64::max)
+            .fold(LINEAR_RESOLUTION, |largest, tol| {
+                larger_exact(
+                    largest,
+                    tol,
+                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
+                )
+            })
     }
 }
 
