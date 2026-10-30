@@ -40,7 +40,7 @@ use pm_numerics::{
     BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, SolveError,
     SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, same_parameter, sin,
-    sin_cos, solve_small, sqrt, total_order_key,
+    sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
 
 use crate::analytic_box::conic_range;
@@ -1781,7 +1781,15 @@ impl BlendSurface {
             |u, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(u, e.y)),
             |u| Ok(carried(u).uv),
         )?;
-        Ok((on_blend, on_support, e1.max(e2) + carried_error))
+        Ok((
+            on_blend,
+            on_support,
+            larger_exact(
+                e1,
+                e2,
+                "deviations, the largest of which bounds all; a tie changes nothing",
+            ) + carried_error,
+        ))
     }
 
     /// The contact curves of [`Self::contact_pcurves`] fitted through the exact contact points, each solved once.
@@ -1818,7 +1826,16 @@ impl BlendSurface {
             },
             |u| exact(u).map(|c| c.uv),
         )?;
-        Ok((on_blend, on_support, e1.max(e2).max(self.fit_error(u0, u1))))
+        let deviation = larger_exact(
+            larger_exact(
+                e1,
+                e2,
+                "deviations, the largest of which bounds all; a tie changes nothing",
+            ),
+            self.fit_error(u0, u1),
+            "deviations, the largest of which bounds all; a tie changes nothing",
+        );
+        Ok((on_blend, on_support, deviation))
     }
 
     /// The fits of the contact curve with the support `side` over [u0, u1] (see [`Self::contact_pcurves`]): on the
@@ -1875,20 +1892,49 @@ impl BlendSurface {
     pub fn knots(&self, u0: f64, u1: f64) -> Vec<f64> {
         let mut out = vec![u0, u1];
         for (chunk, shift) in self.chunks_over(u0, u1) {
-            let (lo, hi) = ((u0 - shift).max(chunk.lo), (u1 - shift).min(chunk.hi));
-            if hi > lo {
+            // Ranges of the same parameter, intersected exactly: a range of one point has no spans.
+            let (lo, hi) = (
+                larger_exact(
+                    u0 - shift,
+                    chunk.lo,
+                    "ends of ranges of the same parameter, intersected",
+                ),
+                smaller_exact(
+                    u1 - shift,
+                    chunk.hi,
+                    "ends of ranges of the same parameter, intersected",
+                ),
+            );
+            if compare_exact(hi, lo, "ends of ranges of the same parameter, intersected") == Ordering::Greater {
                 out.extend(chunk.spline.spans(lo, hi).into_iter().map(|k| k + shift));
             }
         }
-        out.retain(|&k| u0 <= k && k <= u1);
-        out.sort_by(f64::total_cmp);
+        out.retain(|&k| {
+            compare_exact(
+                u0,
+                k,
+                "knots against the ends of the range they were found in, of the same parameter",
+            ) != Ordering::Greater
+                && compare_exact(
+                    k,
+                    u1,
+                    "knots against the ends of the range they were found in, of the same parameter",
+                ) != Ordering::Greater
+        });
+        out.sort_by(|a, b| compare_exact(*a, *b, "knots, sorted exactly: a tolerance would not be transitive"));
         out.dedup();
         out
     }
 
     /// The largest error of the fit over [u0, u1].
     fn fit_error(&self, u0: f64, u1: f64) -> f64 {
-        self.chunks_over(u0, u1).iter().fold(0.0, |e, (c, _)| e.max(c.error))
+        self.chunks_over(u0, u1).iter().fold(0.0, |e, (c, _)| {
+            larger_exact(
+                e,
+                c.error,
+                "stored errors, the largest of which bounds all; a tie changes nothing",
+            )
+        })
     }
 
     /// The patches in Bernstein form of the surface over `region`: per span of the fit in u and quarter of the
@@ -1905,7 +1951,11 @@ impl BlendSurface {
     fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch, &[SectionPoint])) {
         let (us, _) = self.spans(region);
         let v0 = region.min.y;
-        let v1 = region.max.y.min(v0 + TAU);
+        let v1 = smaller_exact(
+            region.max.y,
+            v0 + TAU,
+            "the end of a range of v and its bound a turn on, the smaller of which ends it; a tie changes nothing",
+        );
         let vs = quarters(&angle_spans(v0, v1));
         for w in us.windows(2) {
             let Some(hull) = self.span_hull(w[0], w[1]) else {
@@ -1920,13 +1970,34 @@ impl BlendSurface {
     /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier segment of the chunk
     /// that holds it, cut to it; empty where the span lies outside the chunk at its middle.
     fn span_hull(&self, a: f64, b: f64) -> Option<Vec<SectionPoint>> {
-        if b < a {
+        if compare_exact(
+            b,
+            a,
+            "ends of ranges of the same parameter, intersected; a range of one point is a span",
+        ) == Ordering::Less
+        {
             return None;
         }
         let (chunk, reduced) = self.chunk_at((a + b) / 2.0);
         let shift = (a + b) / 2.0 - reduced;
-        let (ra, rb) = ((a - shift).max(chunk.lo), (b - shift).min(chunk.hi));
-        if rb < ra {
+        let (ra, rb) = (
+            larger_exact(
+                a - shift,
+                chunk.lo,
+                "ends of ranges of the same parameter, intersected; a range of one point is a span",
+            ),
+            smaller_exact(
+                b - shift,
+                chunk.hi,
+                "ends of ranges of the same parameter, intersected; a range of one point is a span",
+            ),
+        );
+        if compare_exact(
+            rb,
+            ra,
+            "ends of ranges of the same parameter, intersected; a range of one point is a span",
+        ) == Ordering::Less
+        {
             return None;
         }
         let spline = &chunk.spline;
@@ -1973,16 +2044,23 @@ fn nearest_solution(known: &BTreeMap<i64, Solution>, u: f64) -> Solution {
     let below = known.range(..key).next_back().map(|(_, s)| distance(s));
     let above = known.range(key..).next().map(|(_, s)| distance(s));
     let least = match (below, above) {
-        (Some(b), Some(a)) => b.min(a),
+        (Some(b), Some(a)) => smaller_exact(b, a, "distances from u, the least of which; a tie is resolved below"),
         (Some(d), None) | (None, Some(d)) => d,
         (None, None) => panic!("the march through the breaks starts with a solution"),
     };
     // Every solution at the least distance: on each side a run next to u, as the distance grows away from u.
+    let at_least = |s: &Solution| {
+        compare_exact(
+            distance(s),
+            least,
+            "distances computed the same way as the least: the same bits are the same distance",
+        ) == Ordering::Equal
+    };
     let tied = known
         .range(..key)
         .rev()
-        .take_while(|(_, s)| distance(s) == least)
-        .chain(known.range(key..).take_while(|(_, s)| distance(s) == least));
+        .take_while(|(_, s)| at_least(s))
+        .chain(known.range(key..).take_while(|(_, s)| at_least(s)));
     *tied
         .min_by_key(|(_, s)| s.u.to_bits())
         .map(|(_, s)| s)
@@ -2054,14 +2132,25 @@ impl SurfaceEval for BlendSurface {
         if self.is_closed() {
             return domain;
         }
-        if within.max.x > self.t1 {
+        // A window that ends on the core asks nothing beyond it, a tie changing nothing.
+        if compare_exact(
+            within.max.x,
+            self.t1,
+            "ends of ranges of the same parameter, of which a touch asks nothing beyond",
+        ) == Ordering::Greater
+        {
             let (reach, limit) = self.reach(true, within.max.x);
             if limit.is_some() {
                 domain.range.max.x = reach;
                 domain.limits[SurfaceSide::UMax.index()] = limit;
             }
         }
-        if within.min.x < self.t0 {
+        if compare_exact(
+            within.min.x,
+            self.t0,
+            "ends of ranges of the same parameter, of which a touch asks nothing beyond",
+        ) == Ordering::Less
+        {
             let (reach, limit) = self.reach(false, within.min.x);
             if limit.is_some() {
                 domain.range.min.x = reach;
@@ -2099,8 +2188,8 @@ impl SurfaceEval for BlendSurface {
             for q in p.hull() {
                 for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
                     let x = q.dot(d);
-                    *lo = lo.min(x);
-                    *hi = hi.max(x);
+                    *lo = smaller_exact(*lo, x, "extents of control points, the least of which bounds them");
+                    *hi = larger_exact(*hi, x, "extents of control points, the greatest of which bounds them");
                 }
             }
         });
@@ -2150,10 +2239,34 @@ impl SurfaceEval for BlendSurface {
         let mut circle: f64 = 0.0;
         self.patches(region, |p, hull| {
             let b = p.derivative_bounds();
-            patches = Vec2::new(patches.x.max(b.x), patches.y.max(b.y));
-            circle = hull.iter().fold(circle, |c, q| c.max(q.largest_radius()));
+            patches = Vec2::new(
+                larger_exact(
+                    patches.x,
+                    b.x,
+                    "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+                ),
+                larger_exact(
+                    patches.y,
+                    b.y,
+                    "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+                ),
+            );
+            circle = hull.iter().fold(circle, |c, q| {
+                larger_exact(
+                    c,
+                    q.largest_radius(),
+                    "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+                )
+            });
         });
-        Some(Vec2::new(patches.x, patches.y.min(circle)))
+        Some(Vec2::new(
+            patches.x,
+            smaller_exact(
+                patches.y,
+                circle,
+                "two bounds of the same speed, both of which hold: the smaller; a tie changes nothing",
+            ),
+        ))
     }
 
     /// In u the knots of the chunks of the fit within the region with its bounds, but no knot within the parameter
@@ -2167,15 +2280,39 @@ impl SurfaceEval for BlendSurface {
     /// [`BlendSurface::knots`], which are the breaks of the fits of the contact curves too, whose fits would change.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (u0, u1) = (region.min.x, region.max.x);
-        let mut us = if u1 > u0 { self.knots(u0, u1) } else { vec![u0, u1] };
-        us.retain(|&k| k == u0 || k == u1 || !(is_sliver(u0, k) || is_sliver(k, u1)));
+        let mut us = match compare_exact(
+            u1,
+            u0,
+            "the bounds of the region as given, and the knots built from them, the same values",
+        ) {
+            Ordering::Greater => self.knots(u0, u1),
+            Ordering::Equal | Ordering::Less => vec![u0, u1],
+        };
+        us.retain(|&k| {
+            compare_exact(
+                k,
+                u0,
+                "the bounds of the region as given, and the knots built from them, the same values",
+            ) == Ordering::Equal
+                || compare_exact(
+                    k,
+                    u1,
+                    "the bounds of the region as given, and the knots built from them, the same values",
+                ) == Ordering::Equal
+                || !(is_sliver(u0, k) || is_sliver(k, u1))
+        });
         (us, angle_spans(region.min.y, region.max.y))
     }
 
     /// The knot span of the fit at u; a quarter period in v.
     fn span_widths(&self, u: f64, _v: f64) -> Vec2 {
         let (chunk, reduced) = self.chunk_at(u);
-        let (a, b) = chunk.spline.span_at(reduced.clamp(chunk.lo, chunk.hi));
+        let (a, b) = chunk.spline.span_at(clamp_exact(
+            reduced,
+            chunk.lo,
+            chunk.hi,
+            "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
+        ));
         Vec2::new(b - a, ANGLE_SPAN)
     }
 
@@ -2209,8 +2346,16 @@ impl PartialEq for BlendSurface {
             && self.right == o.right
             && self.section == o.section
             && self.edge == o.edge
-            && self.t0 == o.t0
-            && self.t1 == o.t1
+            && compare_exact(
+                self.t0,
+                o.t0,
+                "the definition as stored: the same range is the same surface",
+            ) == Ordering::Equal
+            && compare_exact(
+                self.t1,
+                o.t1,
+                "the definition as stored: the same range is the same surface",
+            ) == Ordering::Equal
             && self.start == o.start
             && self.placement == o.placement
     }
