@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Unsupported.Surface"
   },
-  "hash": "77a2a3889c0c273a",
+  "hash": "17f7bd2499483c97",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -67,7 +67,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 36,
-        "CurveEvaluations": 1147,
+        "CurveEvaluations": 1155,
         "CurveSurfaceIntersections": 24,
         "LeafCopies": 14,
         "Projections": 55,

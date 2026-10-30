@@ -6,7 +6,7 @@
     "name": "Fillet 4",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "6076a5291841bfae",
+  "hash": "f2b1bb9ca84a1e5e",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -75,7 +75,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 76,
-        "CurveEvaluations": 3254,
+        "CurveEvaluations": 3270,
         "CurveSurfaceIntersections": 72,
         "LeafCopies": 10,
         "NewtonSolves": 37,

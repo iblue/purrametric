@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "834dc4ce41bba25f",
+  "hash": "63d0c642295341b1",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -159,7 +159,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 76,
-        "CurveEvaluations": 3156,
+        "CurveEvaluations": 3172,
         "CurveSurfaceIntersections": 48,
         "LeafCopies": 10,
         "NewtonSolves": 30,
@@ -216,7 +216,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 37,
-        "CurveEvaluations": 4398,
+        "CurveEvaluations": 4406,
         "CurveSurfaceIntersections": 34,
         "LeafCopies": 24,
         "MarchingSteps": 256,
@@ -233,7 +233,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 37,
-        "CurveEvaluations": 6549,
+        "CurveEvaluations": 6557,
         "CurveSurfaceIntersections": 24,
         "LeafCopies": 18,
         "NewtonSolves": 81,
@@ -303,7 +303,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 76,
-        "CurveEvaluations": 7362,
+        "CurveEvaluations": 7378,
         "CurveSurfaceIntersections": 96,
         "LeafCopies": 15,
         "NewtonSolves": 52,
@@ -347,7 +347,7 @@
       "feature": "Fillet 7",
       "counters": {
         "Classifications": 151,
-        "CurveEvaluations": 30728,
+        "CurveEvaluations": 30752,
         "CurveSurfaceIntersections": 12,
         "Fits": 14,
         "LeafCopies": 59,
@@ -366,7 +366,7 @@
       "feature": "Fillet 8",
       "counters": {
         "Classifications": 217,
-        "CurveEvaluations": 16537,
+        "CurveEvaluations": 16569,
         "LeafCopies": 55,
         "Projections": 807,
         "QuadratureIntervals": 6278,
@@ -400,7 +400,7 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 88,
-        "CurveEvaluations": 24007,
+        "CurveEvaluations": 24019,
         "CurveSurfaceIntersections": 91,
         "LeafCopies": 25,
         "MarchingSteps": 1166,

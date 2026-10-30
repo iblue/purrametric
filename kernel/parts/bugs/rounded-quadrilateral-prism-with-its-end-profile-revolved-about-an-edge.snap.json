@@ -6,7 +6,7 @@
     "name": "Revolve 1",
     "error": "Operation.Boolean.IntersectionFailed.NotConverged"
   },
-  "hash": "b062dbc9d96c95a7",
+  "hash": "bae90cabf84b4e27",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -67,7 +67,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 76,
-        "CurveEvaluations": 3254,
+        "CurveEvaluations": 3270,
         "CurveSurfaceIntersections": 72,
         "LeafCopies": 10,
         "NewtonSolves": 37,

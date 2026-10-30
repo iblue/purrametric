@@ -851,17 +851,23 @@ struct SectionEnd {
     grows: Option<FaceId>,
 }
 
-/// The corners of the sheet while it is built, each place once.
-struct Corners {
+/// The corners of the sheet while it is built, each place once, on the objects of `world`.
+struct Corners<'w> {
+    world: &'w World,
     corners: Vec<SheetCorner>,
 }
 
-impl Corners {
-    /// The corner at `position` on `on`, with at least the tolerance `tol`: a corner on the same vertex, or on the
-    /// same edge or on nothing within both tolerances, is the same corner (three contact curves crossing in one point
-    /// meet there pairwise, B6, and make one corner).
+impl Corners<'_> {
+    /// The corner at `position` on `on`, with at least the tolerance `tol` of the curves of the sheet that end there:
+    /// a corner on the same vertex, or on the same edge or on nothing within both tolerances, is the same corner
+    /// (three contact curves crossing in one point meet there pairwise, B6, and make one corner).
+    ///
+    /// The tolerance encloses every curve that ends there, those of the body too ([`Corners::enclosing`]).
+    ///
+    /// # Preconditions
+    /// The vertex or edge of `on` is an object of the world; `tol` ≥ 0.
     fn add(&mut self, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> usize {
-        let tol = tol.max(LINEAR_RESOLUTION);
+        let tol = self.enclosing(position, tol, on);
         let known = self.corners.iter().position(|c| match (c.on, on) {
             (CornerOn::Vertex(a), CornerOn::Vertex(b)) => a == b,
             (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) => x == y && c.position.dist(position) <= c.tol + tol,
@@ -875,6 +881,35 @@ impl Corners {
         }
         self.corners.push(SheetCorner { position, tol, on });
         self.corners.len() - 1
+    }
+
+    /// The tolerance of a corner at `position` on `on` whose curves of the sheet end within `tol` of it: at a vertex
+    /// of the body also the ball of the vertex, at the place t of an edge of the body also the tube of the edge there
+    /// (the distance from the point of its curve at t plus its tolerance), at least the linear resolution. C1 splits
+    /// the edge at t with the vertex of the corner, and both pieces end there: the vertex has to hold the end of the
+    /// curve of the edge as well as the ends of the curves of the sheet.
+    ///
+    /// Decision: the tolerance comes from the objects of the body, not only from the deviation of the curves of the
+    /// sheet. The corner where a contact curve crosses an edge of its support lies on the contact curve, which meets
+    /// the edge only within the tolerance of the edge, off its curve; a corner with the deviation of the contact curve
+    /// alone did not hold the end of the split edge. Rejected: leaving it to C3, which groups only the points of C2
+    /// and does not measure the corners against the edges they split.
+    ///
+    /// # Cost
+    /// One evaluation of the curve of an edge.
+    fn enclosing(&self, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> f64 {
+        let body = match on {
+            CornerOn::Nothing => 0.0,
+            CornerOn::Vertex(v) => {
+                let vertex = self.world.vertex(v);
+                position.dist(vertex.point()) + vertex.tolerance()
+            }
+            CornerOn::Edge(e, t) => {
+                let edge = self.world.edge(e);
+                position.dist(edge.curve().eval(t)) + edge.tolerance()
+            }
+        };
+        tol.max(body).max(LINEAR_RESOLUTION)
     }
 }
 
@@ -973,7 +1008,10 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         world,
         options,
         chains,
-        corners: Corners { corners: Vec::new() },
+        corners: Corners {
+            world,
+            corners: Vec::new(),
+        },
         curves: Vec::new(),
         crossings: BTreeMap::new(),
         continued: BTreeMap::new(),
@@ -1796,7 +1834,7 @@ struct Builder<'w> {
     world: &'w World,
     options: &'w BlendOptions,
     chains: &'w [Chain],
-    corners: Corners,
+    corners: Corners<'w>,
     curves: Vec<SheetCurve>,
     /// Per piece and side, the crossings of its contact curve with the boundary of its support over the range of the
     /// piece as traced: asked by the changes of support and again when the curves are split, computed once.
@@ -3753,7 +3791,7 @@ mod tests {
     use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
     use pm_topology::{BodyId, EdgeId, World};
 
-    use super::{PiecePlace, PieceRim, Traced, TracedPiece, Tracing, trace};
+    use super::{CornerOn, Corners, PiecePlace, PieceRim, Traced, TracedPiece, Tracing, trace};
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
@@ -3875,6 +3913,41 @@ mod tests {
             let (uv, x) = at(piece, u - inward * 1.5 * both / speed, 0.0);
             assert_eq!(piece.locate(uv, x, TOL), PiecePlace::Outside, "end {end}, outside");
         }
+    }
+
+    #[test]
+    fn a_corner_on_an_edge_or_vertex_of_the_body_encloses_its_ball_or_tube_there() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = world.body(body).edges().next().expect("a block has edges");
+        let (e, t) = (edge.id(), (edge.t0() + edge.t1()) / 2.0);
+        let on_curve = edge.curve().eval(t);
+        let vertex = edge.start().expect("an edge of a block has vertices");
+        let (v, at_v) = (vertex.id(), vertex.point());
+        let corners = Corners {
+            world: &world,
+            corners: Vec::new(),
+        };
+        let off = Vec3::new(0.0, 0.0, 3.0 * TOL).cross(Vec3::X) + Vec3::new(0.0, 3.0 * TOL, 0.0);
+        let d = off.length();
+        // The edges and vertices of a block have no tolerance of their own: the linear resolution.
+        let curves = LINEAR_RESOLUTION;
+        let expected = d + LINEAR_RESOLUTION;
+        assert_eq!(
+            corners.enclosing(on_curve + off, curves, CornerOn::Edge(e, t)),
+            expected
+        );
+        assert_eq!(corners.enclosing(at_v + off, curves, CornerOn::Vertex(v)), expected);
+        // Curves that deviate farther than the edge or vertex keep their own tolerance.
+        assert_eq!(
+            corners.enclosing(on_curve, 2.0 * expected, CornerOn::Edge(e, t)),
+            2.0 * expected
+        );
+        // A corner on nothing of the body: the curves alone, at least the linear resolution.
+        assert_eq!(
+            corners.enclosing(on_curve + off, 0.0, CornerOn::Nothing),
+            LINEAR_RESOLUTION
+        );
     }
 
     #[test]

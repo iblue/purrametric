@@ -1397,6 +1397,12 @@ fn cut_pieces(
                 through: through.iter().map(|&(p, _)| p).collect(),
                 known: Vec::new(),
             };
+            // Decision: the linear resolution, not the sum of the deviations of both fits plus the resolution. A face
+            // counts with the linear resolution, and a fit keeps FIT_ACCURACY, a tenth of it: two fitted blends lie
+            // within a fifth of the resolution of their exact surfaces, so that the resolution decides above the noise
+            // of the fits already. Rejected: the sum (1.2·10⁻⁵ for two blend surfaces), which changed no result of the
+            // suite and cost 40 to 50 % more tracing in the cuts of two blends of the crossed segments at r = 13 and of
+            // the mitre in the ring cut by another, where the zones about the crossings grow with the tolerance.
             let x = a
                 .blended
                 .surface
