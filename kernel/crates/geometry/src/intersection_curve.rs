@@ -170,6 +170,18 @@ impl Direction {
             Direction::Ahead => 1,
         }
     }
+
+    /// True if a chunk traced in this direction whose last node lies at `end` reaches the parameter `t`: t lies
+    /// before `end` in this direction, or within the parameter resolution of it ([`compare_parameters`]), where the
+    /// end is the end, as [`TracedBranch::locate`] holds a t that rounding put beside it.
+    fn reaches(self, end: f64, t: f64) -> bool {
+        match (self, compare_parameters(end, t)) {
+            (_, Comparison::Within)
+            | (Direction::Ahead, Comparison::Greater)
+            | (Direction::Behind, Comparison::Less) => true,
+            (Direction::Ahead, Comparison::Less) | (Direction::Behind, Comparison::Greater) => false,
+        }
+    }
 }
 
 /// A point of an intersection with its parameters on both surfaces.
@@ -1690,11 +1702,15 @@ impl TracedBranch {
         let on_a = self.pair.a.eval(interpolated.a.x, interpolated.a.y);
         let on_b = self.pair.b.eval(interpolated.b.x, interpolated.b.y);
         let exact_b = self.pair.b.eval(exact.b.x, exact.b.y);
-        interpolated
-            .xyz
-            .dist(exact.xyz)
-            .max(on_a.dist(exact.xyz))
-            .max(on_b.dist(exact_b))
+        larger_exact(
+            larger_exact(
+                interpolated.xyz.dist(exact.xyz),
+                on_a.dist(exact.xyz),
+                "deviations, the largest of which bounds all; a tie changes nothing",
+            ),
+            on_b.dist(exact_b),
+            "deviations, the largest of which bounds all; a tie changes nothing",
+        )
     }
 
     /// Chunk `k` of the curve in `direction`, built if it is not yet; empty beyond the end of the branch or where an
@@ -1737,15 +1753,29 @@ impl TracedBranch {
                 b: exact.uv_b,
             };
             let deviation = self.deviation(interpolated, joint);
-            if deviation > FIT_ACCURACY
-                && n1.t - n0.t > 2.0 * MARCH_MIN_STEP
+            // A deviation at the accuracy has met it, and the refinement of the piece ends there; the shortest piece
+            // is a bound of the march. Both bounds are the decision, no measurement at their edge.
+            if compare_exact(
+                deviation,
+                FIT_ACCURACY,
+                "a deviation against the accuracy it is to meet: a deviation at it has met it",
+            ) == Ordering::Greater
+                && compare_exact(
+                    n1.t - n0.t,
+                    2.0 * MARCH_MIN_STEP,
+                    "the length of a piece against the bound of the refinement",
+                ) == Ordering::Greater
                 && let Some(node) = self.pair.node(exact, middle)
             {
                 nodes.insert(i + 1, node);
                 continue;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
-            error = error.max(deviation + gap);
+            error = larger_exact(
+                error,
+                deviation + gap,
+                "deviations, the largest of which bounds all; a tie changes nothing",
+            );
             i += 1;
         }
         Some((GuideSpline::new(&nodes), error))
@@ -1789,7 +1819,6 @@ impl TracedBranch {
     /// How far the branch reaches in `direction` towards `until`: `until` itself if it reaches it, otherwise the end
     /// of its guide (or of its pieces) with the reason. Traces and refines as far as needed.
     fn reach(&self, direction: Direction, until: f64) -> (f64, Option<DomainLimit>) {
-        let sign = direction.sign();
         for k in 0.. {
             let chunk = self
                 .chunk(direction, k)
@@ -1798,7 +1827,7 @@ impl TracedBranch {
                 return (chunk.nodes[0].t, Some(DomainLimit::Singular));
             }
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
-            if sign * (end - until) >= 0.0 {
+            if direction.reaches(end, until) {
                 return (until, None);
             }
             if let Some(limit) = chunk.limit {
@@ -1817,7 +1846,14 @@ impl TracedBranch {
         let (chunk, local, turns) = self.locate(t0);
         let offset = t0 - local;
         let (_, end) = chunk.spline.range();
-        if t1 - offset <= end {
+        // The special case of a range within one chunk, which the general one below answers alike: a tie changes
+        // nothing.
+        if compare_exact(
+            t1 - offset,
+            end,
+            "the end of a range against that of a chunk, the special case",
+        ) != Ordering::Greater
+        {
             return vec![Piece {
                 spline: &chunk.spline,
                 error: chunk.error,
@@ -1835,8 +1871,13 @@ impl TracedBranch {
                 };
                 let spline = &chunk.spline;
                 let (a, b) = spline.range();
-                let (pl, ph) = (a.max(lo), b.min(hi));
-                if pl <= ph {
+                // Ranges of the same parameter, intersected exactly: a tie changes nothing, and a touch is a piece of
+                // one point.
+                let (pl, ph) = (
+                    larger_exact(a, lo, "ends of ranges of the same parameter, intersected"),
+                    smaller_exact(b, hi, "ends of ranges of the same parameter, intersected"),
+                );
+                if compare_exact(pl, ph, "ends of ranges of the same parameter, intersected") != Ordering::Greater {
                     out.push(Piece {
                         spline,
                         error: chunk.error,
@@ -1847,8 +1888,20 @@ impl TracedBranch {
                     });
                 }
                 let beyond = match direction {
-                    Direction::Ahead => b >= hi,
-                    Direction::Behind => a <= lo,
+                    Direction::Ahead => {
+                        compare_exact(
+                            b,
+                            hi,
+                            "the end of a chunk against that of the range, of the same parameter",
+                        ) != Ordering::Less
+                    }
+                    Direction::Behind => {
+                        compare_exact(
+                            a,
+                            lo,
+                            "the end of a chunk against that of the range, of the same parameter",
+                        ) != Ordering::Greater
+                    }
                 };
                 if beyond {
                     break;
@@ -1858,20 +1911,62 @@ impl TracedBranch {
         if self.closed {
             let p = self.closure().period;
             let mut m = periods_up_to(0.0, t0, p);
-            while m * p <= t1 {
+            while compare_exact(
+                m * p,
+                t1,
+                "the start of a period against the end of the range: one that starts there holds it",
+            ) != Ordering::Greater
+            {
                 let offset = m * p;
                 add(Direction::Ahead, offset, m, t0 - offset, t1 - offset);
                 m += 1.0;
             }
         } else {
-            if t0 < 0.0 {
-                add(Direction::Behind, 0.0, 0.0, t0, t1.min(0.0));
+            // The seed lies at exactly 0, where both directions meet: a range that starts there has no part behind.
+            if compare_exact(
+                t0,
+                0.0,
+                "a parameter against the seed, which lies at exactly 0, where both directions meet",
+            ) == Ordering::Less
+            {
+                add(
+                    Direction::Behind,
+                    0.0,
+                    0.0,
+                    t0,
+                    smaller_exact(
+                        t1,
+                        0.0,
+                        "a parameter against the seed, which lies at exactly 0, where both directions meet",
+                    ),
+                );
             }
-            if t1 >= 0.0 {
-                add(Direction::Ahead, 0.0, 0.0, t0.max(0.0), t1);
+            if compare_exact(
+                t1,
+                0.0,
+                "a parameter against the seed, which lies at exactly 0, where both directions meet",
+            ) != Ordering::Less
+            {
+                add(
+                    Direction::Ahead,
+                    0.0,
+                    0.0,
+                    larger_exact(
+                        t0,
+                        0.0,
+                        "a parameter against the seed, which lies at exactly 0, where both directions meet",
+                    ),
+                    t1,
+                );
             }
         }
-        out.sort_by(|x, y| (x.lo + x.offset).total_cmp(&(y.lo + y.offset)));
+        out.sort_by(|x, y| {
+            compare_exact(
+                x.lo + x.offset,
+                y.lo + y.offset,
+                "starts of pieces, sorted exactly: a tolerance would not be transitive",
+            )
+        });
         out
     }
 
@@ -1910,13 +2005,29 @@ impl TracedBranch {
                             return (end, at, turns);
                         }
                     }
-                    None if local != 0.0 && same_parameter(local, 0.0) => return self.locate(0.0),
+                    None if compare_exact(local, 0.0, "the seed at exactly 0, which is located itself")
+                        != Ordering::Equal
+                        && same_parameter(local, 0.0) =>
+                    {
+                        return self.locate(0.0);
+                    }
                     None => {}
                 }
                 panic!("t = {t} lies beyond the reach of the intersection curve");
             };
             let (a, b) = chunk.spline.range();
-            if a <= local && local <= b {
+            // On the boundary of two chunks the one nearer to the seed, the first met.
+            if compare_exact(
+                a,
+                local,
+                "a parameter against the range of a chunk, whose ends are nodes",
+            ) != Ordering::Greater
+                && compare_exact(
+                    local,
+                    b,
+                    "a parameter against the range of a chunk, whose ends are nodes",
+                ) != Ordering::Greater
+            {
                 return (chunk, local, turns);
             }
             last = Some(chunk);
@@ -1929,7 +2040,7 @@ impl TracedBranch {
     fn joint(&self, t: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
         let (chunk, local, turns) = self.locate(t);
         let mut d = chunk.spline.derivatives_at(local, order);
-        if turns != 0.0 {
+        if compare_exact(turns, 0.0, "a whole number of periods") != Ordering::Equal {
             let c = self.closure();
             d[0].a = d[0].a + c.winding_a * turns;
             d[0].b = d[0].b + c.winding_b * turns;
