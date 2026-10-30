@@ -16,9 +16,9 @@
 //! 6. **Order:** the loop of positive area is the outer contour and comes first, the holes after it by their first
 //!    corner (x, then y). Every loop begins at its lexicographically smallest corner, so the same regions give the
 //!    same loops however they were chosen.
-//! 7. **Minimum size:** a segment shorter than the minimum size would give an edge every later operation fails on.
-//!    Checked here and not in the regions, so a sketch with a tiny piece still shows its regions; only the feature
-//!    that uses it fails.
+//! 7. **Minimum size:** a segment shorter than the minimum size (or within the linear resolution of it) would give an
+//!    edge every later operation fails on. Checked here and not in the regions, so a sketch with a tiny piece still
+//!    shows its regions; only the feature that uses it fails.
 //!
 //! A profile is connected and therefore has exactly one outer contour; its loops do not intersect and nest
 //! correctly, because they are boundaries of areas of the arrangement. That is the precondition of the planar sheet,
@@ -27,9 +27,14 @@
 //! **Cost:** O(s²) comparisons for s segments of the chosen regions (a profile has few segments), O(s) for tracing
 //! and joining, one length per segment.
 
+use std::cmp::Ordering;
+
 use pm_geometry::{CurveEval, unroll};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, same_parameter};
+use pm_numerics::{
+    Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, compare_exact, compare_with_tolerance,
+    same_parameter,
+};
 
 use crate::error::SketchError;
 use crate::loops::{SketchLoop, SketchSegment};
@@ -59,7 +64,14 @@ struct Piece {
 
 /// True if `a` and `b` are the same edge passed in opposite directions.
 fn opposite(a: &SketchSegment, b: &SketchSegment) -> bool {
-    a.entity == b.entity && a.t0 == b.t0 && a.t1 == b.t1 && a.reversed != b.reversed
+    let same = |x: f64, y: f64| {
+        compare_exact(
+            x,
+            y,
+            "ends of segments of one arrangement: the same edge has the same numbers in both regions",
+        ) == Ordering::Equal
+    };
+    a.entity == b.entity && same(a.t0, b.t0) && same(a.t1, b.t1) && a.reversed != b.reversed
 }
 
 /// The pieces of the loops of a region, each with the corners at its ends.
@@ -136,20 +148,38 @@ impl Sketch {
                 join(lane);
                 rotate(lane);
             }
-            let (outer, mut holes): (Vec<SketchLoop>, Vec<SketchLoop>) =
-                loops.into_iter().partition(|l| l.signed_area() > 0.0);
-            assert_eq!(outer.len(), 1, "a connected profile has exactly one outer contour");
+            // A connected profile has exactly one outer contour, of positive area, and its holes have negative
+            // areas: the loop of the largest signed area is the outer contour.
+            let areas: Vec<f64> = loops.iter().map(SketchLoop::signed_area).collect();
+            let outer = (1..loops.len()).fold(0, |best, k| {
+                match compare_exact(
+                    areas[k],
+                    areas[best],
+                    "the largest of the signed areas of the loops of a profile, the only positive one: never tied",
+                ) {
+                    Ordering::Greater => k,
+                    Ordering::Less | Ordering::Equal => best,
+                }
+            });
+            let outer = vec![loops.remove(outer)];
+            let mut holes = loops;
             holes.sort_by(|a, b| first_point(a).total_cmp(&first_point(b)));
             let loops: Vec<SketchLoop> = outer.into_iter().chain(holes).collect();
             let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
             let mut short: Vec<Name> = loops
                 .iter()
                 .flat_map(|l| &l.segments)
+                // A length handed to the kernel: within the linear resolution of the minimum size it does not surely
+                // reach it, and fails as below it.
                 .filter(|s| {
-                    s.curve
+                    let length = s
+                        .curve
                         .length(s.t0, s.t1)
-                        .expect("lines and circles have their length in closed form")
-                        < minimum
+                        .expect("lines and circles have their length in closed form");
+                    match compare_with_tolerance(length, minimum, LINEAR_RESOLUTION) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    }
                 })
                 .map(|s| s.entity.clone())
                 .collect();

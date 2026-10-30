@@ -10,7 +10,9 @@
 //!    traced: at the end node it goes on with the edge that follows the reverse of the arriving one clockwise, the
 //!    one that turns most to the left. An edge without nodes is a cycle of its own with each side.
 //! 8. **Orientation:** the signed area of every cycle in closed form. Positive: the outer contour of a bounded area.
-//!    Negative: the outer boundary of a connected component of the graph, seen from outside.
+//!    Negative: the outer boundary of a connected component of the graph, seen from outside. Within the sketch
+//!    resolution times the diagonal of its box (`area_sense`), the cycle bounds no area: two of its curves lie
+//!    on each other unrecognised, `IntersectionFailed`.
 //! 9. **Nesting:** every negative cycle is a hole of the smallest positive cycle of another component that contains
 //!    it; in none, it bounds the unbounded area and goes. Containment is tested at the middle of an edge of the
 //!    negative cycle by a ray towards +x that counts the crossings of the candidate with sign (upwards +1, downwards
@@ -46,8 +48,12 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Polygon, Triangulation};
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
-use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3, part_bound};
+use pm_numerics::{
+    Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance,
+    larger_exact, part_bound,
+};
 
+use crate::area_sense;
 use crate::error::SketchError;
 use crate::graph::Arrangement;
 use crate::id::SketchObject;
@@ -144,10 +150,17 @@ impl Region {
             return false;
         }
         let contour = &other.loops[0].segments;
+        let same = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "ends of segments of one arrangement: a shared edge has the same numbers on both sides",
+            ) == Ordering::Equal
+        };
         let shared = |s: &SketchSegment| {
             contour
                 .iter()
-                .any(|o| o.entity == s.entity && o.t0 == s.t0 && o.t1 == s.t1)
+                .any(|o| o.entity == s.entity && same(o.t0, s.t0) && same(o.t1, s.t1))
         };
         if self.loops[0].segments.iter().any(shared) {
             return false;
@@ -225,6 +238,9 @@ struct Cycle {
     darts: Vec<usize>,
     lane: SketchLoop,
     area: f64,
+    /// The sense of the cycle by its area ([`area_sense`] over the diagonal of its box): positive, the outer contour of a bounded area, or
+    /// negative, the outer boundary of a component; never `Within`, which fails in [`cycles`].
+    positive: bool,
     component: usize,
     bounding_box: Box3,
 }
@@ -235,7 +251,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
-    /// [`SketchError::IntersectionFailed`] if an intersection fails or two curves touch at a node to second order;
+    /// [`SketchError::IntersectionFailed`] if an intersection fails, two curves touch at a node to second order, or a
+    /// cycle bounds no area wider than the sketch resolution (two of its curves lie on each other unrecognised);
     /// [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
@@ -246,16 +263,23 @@ impl Sketch {
         let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
         // Only a positive cycle whose box meets the box of a negative one can contain it: a tree over the boxes of
         // the positive cycles finds those, so that a sketch of thousands of holes does not test every pair.
-        let positives: Vec<usize> = (0..cycles.len()).filter(|&c| cycles[c].area > 0.0).collect();
+        let positives: Vec<usize> = (0..cycles.len()).filter(|&c| cycles[c].positive).collect();
         let tree = BoxTree::new(positives.iter().map(|&c| cycles[c].bounding_box).collect());
-        for (n, negative) in cycles.iter().enumerate().filter(|(_, c)| c.area <= 0.0) {
+        for (n, negative) in cycles.iter().enumerate().filter(|(_, c)| !c.positive) {
             let mut container: Option<usize> = None;
             for p in tree.query(&negative.bounding_box).into_iter().map(|i| positives[i]) {
                 let positive = &cycles[p];
                 if positive.component == negative.component || !contains(positive, negative) {
                     continue;
                 }
-                if container.is_none_or(|c| positive.area < cycles[c].area) {
+                if container.is_none_or(|c| {
+                    compare_exact(
+                        positive.area,
+                        cycles[c].area,
+                        "areas of cycles that contain the same one and so nest, the inner one smaller by the area \
+                         between them: the smallest is the container",
+                    ) == Ordering::Less
+                }) {
                     container = Some(p);
                 }
             }
@@ -264,7 +288,7 @@ impl Sketch {
             }
         }
         let mut regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3)> = Vec::new();
-        for (p, outer) in cycles.iter().enumerate().filter(|(_, c)| c.area > 0.0) {
+        for (p, outer) in cycles.iter().enumerate().filter(|(_, c)| c.positive) {
             let members: Vec<&Cycle> = std::iter::once(outer)
                 .chain(holes[p].iter().map(|&h| &cycles[h]))
                 .collect();
@@ -421,8 +445,27 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
             Some(n) => sets.find(n),
             None => sets.find(arrangement.nodes.len() + first / 2),
         };
+        // A cycle whose area is no wider than the sketch resolution bounds no area: two of its curves lie on each
+        // other within the resolution without the intersection having found them lying on each other.
+        let area = lane.signed_area();
+        let positive = match area_sense(area, bounding_box.diagonal()) {
+            Comparison::Greater => true,
+            Comparison::Less => false,
+            Comparison::Within => {
+                let segment = |s: Option<&SketchSegment>| {
+                    s.expect("a cycle has a segment per dart, and at least one dart")
+                        .entity
+                        .clone()
+                };
+                return Err(SketchError::IntersectionFailed {
+                    a: segment(lane.segments.first()),
+                    b: segment(lane.segments.last()),
+                });
+            }
+        };
         cycles.push(Cycle {
-            area: lane.signed_area(),
+            area,
+            positive,
             darts: trace,
             lane,
             component,
@@ -480,7 +523,12 @@ fn probes(lane: &SketchLoop) -> impl Iterator<Item = Vec3> + '_ {
 /// does not decide (it meets a node, touches or runs along an edge, or crosses one within the linear resolution of
 /// `p`).
 fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
-    let reach = (bounding_box.max.x - p.x).max(0.0) + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
+    let beyond = larger_exact(
+        bounding_box.max.x - p.x,
+        0.0,
+        "a reach of a ray is not negative: a box that ends before the point leaves only the overshoot, a tie as well",
+    );
+    let reach = beyond + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
     let ray = Curve::Line(Line::new(p, Vec3::X));
     let mut sum = 0;
     for segment in &lane.segments {
@@ -491,16 +539,26 @@ fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
             return None;
         }
         for hit in &x.points {
-            let at_corner = lane.corners.iter().any(|c| c.dist(hit.position) <= LINEAR_RESOLUTION);
-            if hit.contact == pm_geometric_algorithms::Contact::Tangential || hit.t < LINEAR_RESOLUTION || at_corner {
+            let at_corner = lane
+                .corners
+                .iter()
+                .any(|c| c.coincides(hit.position, LINEAR_RESOLUTION));
+            // A crossing within the linear resolution of the point (the ray starts there, so never before it).
+            let at_point = match compare_with_tolerance(hit.t, 0.0, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            if hit.contact == pm_geometric_algorithms::Contact::Tangential || at_point || at_corner {
                 return None;
             }
-            let dy = segment.curve.derivative(hit.s).y;
-            let dy = if segment.reversed { -dy } else { dy };
-            match dy.partial_cmp(&0.0) {
-                Some(Ordering::Greater) => sum += 1,
-                Some(Ordering::Less) => sum -= 1,
-                Some(Ordering::Equal) | None => return None,
+            // Upwards or downwards: the direction of the segment against the ray, the length of the ray as the lever.
+            // A segment along the ray within the resolution does not decide.
+            let direction = segment.curve.derivative(hit.s).normalized()?;
+            let direction = if segment.reversed { -direction } else { direction };
+            match direction.side_within(Vec3::Y, reach, LINEAR_RESOLUTION) {
+                Comparison::Greater => sum += 1,
+                Comparison::Less => sum -= 1,
+                Comparison::Within => return None,
             }
         }
     }

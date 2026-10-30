@@ -32,7 +32,8 @@ pub enum SketchError {
     /// `trim` and `extend`: no intersection with another entity or with the target.
     NoIntersection(Name),
     /// `regions` and `trim`: the intersection of two entities did not converge, or they touch at a node to second
-    /// order without being recognised as lying on each other.
+    /// order or bound a cycle of no area (within the sketch resolution) without being recognised as lying on each
+    /// other.
     IntersectionFailed {
         /// The first entity.
         a: Name,

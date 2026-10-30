@@ -22,18 +22,19 @@
 //! corner; where an arc joins two pieces, the ends of the pieces are keyed `End` and `Start` by their entities, the
 //! centre and the middle of the arc `Center` and `Mid` by the corner.
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Frame, representative_up_to};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact};
 
-use crate::curve::placed_curve;
+use crate::area_sense;
+use crate::curve::{arc_sense, beyond_resolution, placed_curve};
 use crate::derivation::{Derived, DerivedKey};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
-use crate::quantity::arc_turn;
 
 /// An entity of a chain, in the direction the chain runs.
 #[derive(Clone, Copy, Debug)]
@@ -159,7 +160,12 @@ impl Derived {
     /// O(entities · points) for the chains and the keys, an intersection of two curves per inner corner.
     pub fn offset(&self, distance: f64) -> Result<Derived, SketchError> {
         assert!(
-            distance.is_finite() && distance != 0.0,
+            distance.is_finite()
+                && compare_exact(
+                    distance,
+                    0.0,
+                    "a distance as the caller gives it, checked against its precondition",
+                ) != Ordering::Equal,
             "an offset has a finite distance not zero"
         );
         let mut out = Derived::default();
@@ -169,7 +175,7 @@ impl Derived {
         for e in &self.entities {
             if let EntityGeometry::Circle(c) = &e.geometry {
                 let radius = c.radius + distance;
-                if radius <= LINEAR_RESOLUTION {
+                if !beyond_resolution(radius) {
                     return Err(SketchError::NotOffsettable(source_of(&e.key)));
                 }
                 let center = self.points[c.center].clone();
@@ -290,9 +296,11 @@ impl Derived {
         if piece.reversed { (end, start) } else { (start, end) }
     }
 
-    /// The signed area a closed chain encloses through the starts and middles of its pieces: positive if it runs
-    /// counterclockwise. The polygon has the sense of the chain, which is all that is asked of it.
-    fn orientation(&self, chain: &Chain) -> f64 {
+    /// The sense of the signed area a closed chain encloses through the starts and middles of its pieces, by the rule
+    /// for areas in the plane of the sketch over the diagonal of their box ([`area_sense`]): `Greater` if it runs
+    /// counterclockwise, `Within` if it encloses no area that tells. The polygon has the sense of the chain, which is
+    /// all that is asked of it.
+    fn orientation(&self, chain: &Chain) -> Comparison {
         let mut corners = Vec::new();
         for &piece in &chain.pieces {
             let (start, _) = self.travel(piece);
@@ -301,7 +309,8 @@ impl Derived {
                 corners.push(self.at(a.mid).xy());
             }
         }
-        Vec2::signed_area(corners)
+        let size = Box2::from_points(corners.iter().copied()).diagonal();
+        area_sense(Vec2::signed_area(corners), size)
     }
 
     /// A piece moved by `side` times the distance along its left normal (`side` positive: to the left).
@@ -319,11 +328,15 @@ impl Derived {
             }
             EntityGeometry::Arc(arc) => {
                 let center = self.at(arc.center);
-                let counterclockwise = arc_turn(a.xy(), self.at(arc.mid).xy(), b.xy()) > 0.0;
+                let counterclockwise = match arc_sense(a.xy(), self.at(arc.mid).xy(), b.xy()) {
+                    Comparison::Greater => true,
+                    Comparison::Less => false,
+                    Comparison::Within => return Err(SketchError::NotOffsettable(source_of(&entity.key))),
+                };
                 let radius = a.dist(center);
                 // Travelling counterclockwise, the centre lies to the left.
                 let moved = if counterclockwise { radius - side } else { radius + side };
-                if moved <= LINEAR_RESOLUTION {
+                if !beyond_resolution(moved) {
                     return Err(SketchError::NotOffsettable(source_of(&entity.key)));
                 }
                 let scale = |p: Vec3| center + (p - center) * (moved / radius);
@@ -345,8 +358,15 @@ impl Derived {
 
     /// Offsets one chain into `out`.
     fn offset_chain(&self, chain: &Chain, distance: f64, out: &mut Derived) -> Result<(), SketchError> {
-        let outward = if chain.closed && self.orientation(chain) > 0.0 {
-            -1.0
+        let outward = if chain.closed {
+            match self.orientation(chain) {
+                Comparison::Greater => -1.0,
+                Comparison::Less => 1.0,
+                Comparison::Within => {
+                    let first = &self.entities[chain.pieces[0].entity].key;
+                    return Err(SketchError::NotOffsettable(source_of(first)));
+                }
+            }
         } else {
             1.0
         };
@@ -369,21 +389,35 @@ impl Derived {
             .iter()
             .map(|&p| self.points[self.travel(p).1].key.clone())
             .collect();
-        let mut arcs: Vec<(DerivedKey, Vec3, usize)> = Vec::new();
+        let mut arcs: Vec<(DerivedKey, Vec3, usize, bool)> = Vec::new();
+        // The side the pieces move to, not 0 by the precondition on the distance.
+        let left =
+            compare_exact(side, 0.0, "the side of an offset as given, not 0 by its precondition") == Ordering::Greater;
         for i in 0..corners {
             let j = (i + 1) % n;
             let corner = self.travel(chain.pieces[i]).1;
             let (end, start) = (moved[i].end(), moved[j].start());
-            if end.dist(start) <= LINEAR_RESOLUTION {
+            if end.coincides(start, LINEAR_RESOLUTION) {
                 moved[j].set_start(end);
                 continue;
             }
-            let turn = moved[i].tangent(end).cross(moved[j].tangent(start));
             let (key_i, key_j) = (
                 &self.entities[chain.pieces[i].entity].key,
                 &self.entities[chain.pieces[j].entity].key,
             );
-            if turn * side > 0.0 {
+            // The turn of the chain at the corner, the sign of the cross product of the tangents, with the distance
+            // as the lever. Within it the tangents are parallel although the ends part: the chain reverses at the
+            // corner, and neither an arc nor a cut joins its offsets.
+            let turns_left = match moved[j].tangent(start).side_within(
+                moved[i].tangent(end).perpendicular(),
+                side.abs(),
+                LINEAR_RESOLUTION,
+            ) {
+                Comparison::Greater => true,
+                Comparison::Less => false,
+                Comparison::Within => return Err(SketchError::NotOffsettable(source_of(key_j))),
+            };
+            if turns_left == left {
                 let at = self
                     .crossing(&moved[i], &moved[j], self.at(corner))
                     .ok_or_else(|| SketchError::NotOffsettable(source_of(key_j)))?;
@@ -394,14 +428,14 @@ impl Derived {
                 start_keys[j] = role(Token::Start, key_j);
                 let mut sources = key_i.sources.clone();
                 sources.extend(key_j.sources.iter().cloned());
-                arcs.push((DerivedKey::new(Token::Corner, sources), self.at(corner), i));
+                arcs.push((DerivedKey::new(Token::Corner, sources), self.at(corner), i, turns_left));
             }
         }
         for (i, piece) in moved.iter().enumerate() {
             let key = self.entities[chain.pieces[i].entity].key.clone();
             let start = out.point(start_keys[i].clone(), piece.start());
             let end = out.point(end_keys[i].clone(), piece.end());
-            if piece.start().dist(piece.end()) <= LINEAR_RESOLUTION {
+            if piece.start().coincides(piece.end(), LINEAR_RESOLUTION) {
                 return Err(SketchError::NotOffsettable(source_of(&key)));
             }
             let geometry = match *piece {
@@ -425,10 +459,10 @@ impl Derived {
             };
             out.entity(key, geometry);
         }
-        for (key, corner, i) in arcs {
+        // The arc around a corner turns as the chain does there.
+        for (key, corner, i, counterclockwise) in arcs {
             let j = (i + 1) % n;
             let (from, to) = (moved[i].end(), moved[j].start());
-            let counterclockwise = moved[i].tangent(from).cross(moved[j].tangent(to)) > 0.0;
             let corner_key = &self.points[self.travel(chain.pieces[i]).1].key;
             let center = out.point(role(Token::Center, corner_key), corner);
             let mid = out.point(
@@ -471,11 +505,13 @@ impl Derived {
             .curve
             .intersect_curve(&cb.curve, ca.t0, ca.t1, cb.t0, cb.t1, LINEAR_RESOLUTION)
             .ok()?;
-        crossing
-            .points
-            .iter()
-            .map(|p| p.position)
-            .min_by(|p, q| p.dist(corner).total_cmp(&q.dist(corner)))
+        crossing.points.iter().map(|p| p.position).min_by(|p, q| {
+            compare_exact(
+                p.dist(corner),
+                q.dist(corner),
+                "the nearest of the crossings to the corner: crossings lie apart, a tie keeps the first",
+            )
+        })
     }
 }
 
