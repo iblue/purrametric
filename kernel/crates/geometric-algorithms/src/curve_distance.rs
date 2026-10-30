@@ -1,7 +1,9 @@
 //! Distances of curves: the projection of a point onto a curve and the largest distance between two curves.
 //!
 //! The general way samples [`DISTANCE_SAMPLES`] start values per span and refines from each; the closed forms of line
-//! and circle are optimizations that give the same result within the tolerance and are tested against it.
+//! and circle are optimizations that give the same result within the tolerance and are tested against it, and so is
+//! the projection continued from the foot of a nearby point, Newton from there in place of the start values of the
+//! span of its foot ([`Onto::project_near`]).
 
 use std::borrow::Cow;
 use std::f64::consts::TAU;
@@ -293,53 +295,144 @@ impl Onto<'_> {
             if reach > best.1 {
                 break;
             }
-            let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
-            let mut consider = |t: f64, d: f64| {
+            visit_span(curve, spans, i, point, &mut best);
+        }
+        best
+    }
+
+    /// The projection of `point` continued from `near`, a parameter whose point lies near the foot (the foot of a
+    /// nearby point, on a walk along another curve): (t, distance) as the general projection finds it
+    /// ([`Onto::project_general`]), with the foot of Newton from `near` in place of the start values of the span that
+    /// holds it. Empty where Newton does not converge to a minimum, and the caller takes [`Onto::project`]. A curve
+    /// with a closed form is projected in closed form.
+    ///
+    /// Newton from `near` ends at a minimum of the distance δ (the second derivative of ½·d² is positive there), or the
+    /// start is an end of the range from which the distance grows into it, at t* in span k. The nearest point of the
+    /// curve lies in a span whose box comes within δ of `point`; every such span but k is visited as the general
+    /// projection visits it ([`visit_span`]), and its candidates replace the foot where they lie nearer, as does an end
+    /// of the range in span k. Where no other box comes within δ, the foot is proven the nearest point by the boxes
+    /// alone. Assumption, that of the general projection: span k holds no second basin of the distance below δ besides
+    /// that of the foot; where it did, the general projection would find it only if one of its start values fell into
+    /// it.
+    ///
+    /// Decision: the other spans within δ are visited, not refused. A local foot gives a distance d_local ≥ d, and a
+    /// caller that decides by the distance from the whole curve (whether two curves touch, see the probe of the contact
+    /// in the intersection of two curves) would decide by d_local where another arm comes nearer. Refusing the foot
+    /// wherever the box of another span comes within δ fails on most of a walk away from the curve, where the boxes of
+    /// the spans beside the foot reach nearer than the foot itself; allowing the spans beside span k without a visit is
+    /// no proof where the spans are long (the quarters of an ellipse, where a second basin lies in the span beside).
+    ///
+    /// # Preconditions
+    /// `near` is finite.
+    ///
+    /// # Cost
+    /// Newton from `near`, a few evaluations with two derivatives from a start near the foot; one evaluation with two
+    /// derivatives at the foot and at most two at the ends of the range; a distance test against the box of every
+    /// span; [`visit_span`] for every other span whose box comes within the distance. No allocation, where the general
+    /// projection sorts the spans by their boxes and visits the span of the foot as well.
+    pub(crate) fn project_near(&self, point: Vec3, near: f64) -> Option<(f64, f64)> {
+        assert!(
+            near.is_finite(),
+            "a projection continues from a finite parameter, got {near}"
+        );
+        let spans = match self.curve {
+            Curve::Line(_) | Curve::Circle(_) => return Some(self.project(point)),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => self
+                .spans
+                .as_ref()
+                .expect("a curve projected the general way is prepared with the boxes of its spans"),
+        };
+        Trace::count(Counter::Projections, 1);
+        let (curve, t0, t1) = (self.curve, self.t0, self.t1);
+        let start = near.clamp(t0, t1);
+        let at_start = curve.derivatives(start, 1);
+        let mut best = if (start == t0 || start == t1) && !falls_into(&at_start, point, start == t0) {
+            (start, point.dist(at_start.at(0)))
+        } else {
+            let t = newton_foot_at_speed(curve, point, start, at_start.at(1).length(), t0, t1)?;
+            let at_foot = curve.derivatives(t, 2);
+            let (_, curvature) = at_foot.squared_distance_derivatives(point);
+            if curvature <= 0.0 {
+                return None;
+            }
+            (t, point.dist(at_foot.at(0)))
+        };
+        let bounds = spans.bounds();
+        let last = spans.boxes().len() - 1;
+        // The spans whose closed range holds the foot: two where it lies on a bound.
+        let lowest = bounds[1..].partition_point(|&b| b < best.0).min(last);
+        let highest = bounds[..=last].partition_point(|&b| b <= best.0).saturating_sub(1);
+        let foot = best.0;
+        for (t, i) in [(t0, 0), (t1, last)] {
+            if (lowest..=highest).contains(&i) && t != foot {
+                let d = point.dist(curve.eval(t));
                 if d < best.1 || (d == best.1 && t < best.0) {
                     best = (t, d);
                 }
-            };
-            let at = |j: usize| {
-                if j == DISTANCE_SAMPLES {
-                    w1
-                } else {
-                    w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64)
-                }
-            };
-            let mut distances = [0.0; DISTANCE_SAMPLES + 1];
-            // Whether the distance falls into the span at its start and at its end.
-            let mut inwards = [false; 2];
-            for (j, d) in distances.iter_mut().enumerate() {
-                if j == 0 || j == DISTANCE_SAMPLES {
-                    let c = curve.derivatives(at(j), 1);
-                    *d = point.dist(c.at(0));
-                    inwards[usize::from(j > 0)] = falls_into(&c, point, j == 0);
-                } else {
-                    *d = point.dist(curve.eval(at(j)));
-                }
-            }
-            for j in 0..=DISTANCE_SAMPLES {
-                let start = at(j);
-                consider(start, distances[j]);
-                // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
-                // neighbouring span.
-                let falling = j == 0 || distances[j] <= distances[j - 1];
-                let rising = j == DISTANCE_SAMPLES || distances[j] < distances[j + 1];
-                let into = match j {
-                    0 => inwards[0],
-                    DISTANCE_SAMPLES => inwards[1],
-                    _ => true,
-                };
-                if falling
-                    && into
-                    && rising
-                    && let Some(t) = newton_foot(curve, point, start, w0, w1)
-                {
-                    consider(t, point.dist(curve.eval(t)));
-                }
             }
         }
-        best
+        for (i, b) in spans.boxes().iter().enumerate() {
+            if !(lowest..=highest).contains(&i) && b.distance_to(point) <= best.1 {
+                visit_span(curve, spans, i, point, &mut best);
+            }
+        }
+        Some(best)
+    }
+}
+
+/// The candidates of span `i` of `spans` on `curve` for the projection of `point`, each taken for `best` where it lies
+/// nearer, on equal distances where its parameter is smaller (see [`Onto::project_general`]): the distance at the start
+/// values of the span and its end; Newton from every one of them where that distance is a local minimum among them,
+/// from an end only where the distance falls into the span; the start values themselves.
+///
+/// # Cost
+/// [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends), Newton from each local minimum among
+/// them and an evaluation per foot.
+fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best: &mut (f64, f64)) {
+    let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
+    let mut consider = |t: f64, d: f64| {
+        if d < best.1 || (d == best.1 && t < best.0) {
+            *best = (t, d);
+        }
+    };
+    let at = |j: usize| {
+        if j == DISTANCE_SAMPLES {
+            w1
+        } else {
+            w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64)
+        }
+    };
+    let mut distances = [0.0; DISTANCE_SAMPLES + 1];
+    // Whether the distance falls into the span at its start and at its end.
+    let mut inwards = [false; 2];
+    for (j, d) in distances.iter_mut().enumerate() {
+        if j == 0 || j == DISTANCE_SAMPLES {
+            let c = curve.derivatives(at(j), 1);
+            *d = point.dist(c.at(0));
+            inwards[usize::from(j > 0)] = falls_into(&c, point, j == 0);
+        } else {
+            *d = point.dist(curve.eval(at(j)));
+        }
+    }
+    for j in 0..=DISTANCE_SAMPLES {
+        let start = at(j);
+        consider(start, distances[j]);
+        // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
+        // neighbouring span.
+        let falling = j == 0 || distances[j] <= distances[j - 1];
+        let rising = j == DISTANCE_SAMPLES || distances[j] < distances[j + 1];
+        let into = match j {
+            0 => inwards[0],
+            DISTANCE_SAMPLES => inwards[1],
+            _ => true,
+        };
+        if falling
+            && into
+            && rising
+            && let Some(t) = newton_foot(curve, point, start, w0, w1)
+        {
+            consider(t, point.dist(curve.eval(t)));
+        }
     }
 }
 
@@ -355,7 +448,11 @@ fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
 /// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
 /// bounded by [w0, w1]; empty where the curve stands still at `start` or Newton does not converge.
 fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<f64> {
-    let speed = curve.derivative(start).length();
+    newton_foot_at_speed(curve, point, start, curve.derivative(start).length(), w0, w1)
+}
+
+/// [`newton_foot`] with the speed |C′| at `start` known.
+fn newton_foot_at_speed(curve: &Curve, point: Vec3, start: f64, speed: f64, w0: f64, w1: f64) -> Option<f64> {
     if speed == 0.0 {
         return None;
     }
@@ -913,5 +1010,153 @@ mod tests {
             panic!("within 1");
         };
         assert!((d - e).abs() < 1e-12, "the piece of the line holds the feet of the arc");
+    }
+
+    /// A cubic NURBS in the plane of `frame()` through the control points `points` on uniform clamped knots: one span
+    /// per control point beyond the fourth.
+    fn cubic_through(points: &[(f64, f64)]) -> Curve {
+        let last = (points.len() - 3) as f64;
+        let mut knots = vec![0.0; 4];
+        knots.extend((1..points.len() - 3).map(|k| k as f64));
+        knots.extend([last; 4]);
+        planar_nurbs(knots, points)
+    }
+
+    /// The same foot as the general projection: the distance within the target of the projection, the point within
+    /// a micrometre.
+    fn same_foot(curve: &Curve, near: (f64, f64), general: (f64, f64)) {
+        assert!(
+            (near.1 - general.1).abs() <= PROJECTION_TARGET,
+            "{near:?} against {general:?}"
+        );
+        assert!(
+            curve.eval(near.0).dist(curve.eval(general.0)) < 1e-6,
+            "{near:?} against {general:?}"
+        );
+    }
+
+    /// A hairpin of 13 spans in the plane of `frame()`: out along y = 0 and back along y = 0.4, two arms close beside
+    /// each other as the contact curves of two rounds where they meet.
+    fn hairpin() -> Curve {
+        let mut points: Vec<(f64, f64)> = (0..8).map(|i| (f64::from(i), 0.0)).collect();
+        points.extend((0..8).rev().map(|i| (f64::from(i), 0.4)));
+        cubic_through(&points)
+    }
+
+    #[test]
+    fn a_projection_continued_on_a_smooth_curve_is_the_projection() {
+        // Points beside an ellipse and a wave of 12 spans, each continued from the foot of a point a little before it,
+        // as a walk along another curve gives it.
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let wave = cubic_through(
+            &(0..15)
+                .map(|i| (f64::from(i), 0.3 * sin(f64::from(i))))
+                .collect::<Vec<_>>(),
+        );
+        for (curve, (t0, t1)) in [(&ellipse, (0.0, TAU)), (&wave, (0.0, 12.0))] {
+            let onto = Onto::new(curve, t0, t1);
+            for k in 1..40 {
+                let t = t0 + (t1 - t0) * f64::from(k) / 40.0;
+                let lift = frame().z() * 0.05 + frame().y() * 0.03;
+                let point = curve.eval(t) + lift;
+                let before = onto.project(curve.eval(t - (t1 - t0) / 200.0) + lift).0;
+                let near = onto
+                    .project_near(point, before)
+                    .expect("Newton converges near the foot");
+                same_foot(curve, near, onto.project(point));
+            }
+        }
+    }
+
+    #[test]
+    fn a_projection_continued_to_an_end_or_onto_a_closed_form_is_the_projection() {
+        let wave = cubic_through(
+            &(0..8)
+                .map(|i| (f64::from(i), 0.2 * sin(f64::from(i))))
+                .collect::<Vec<_>>(),
+        );
+        let onto = Onto::new(&wave, 1.0, 4.0);
+        // Beyond the end of the range the distance grows into it: from the end the end is the foot.
+        let beyond = wave.eval(4.0) + wave.derivative(4.0) * 0.5 + frame().z() * 0.1;
+        let near = onto.project_near(beyond, 4.0).expect("the end");
+        assert_eq!(near.0, 4.0);
+        same_foot(&wave, near, onto.project(beyond));
+        // A line and a circle are projected in closed form, whatever the start.
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Y));
+        let circle = Curve::Circle(Circle::new(frame(), 2.0));
+        for (curve, (t0, t1)) in [(&line, (-3.0, 3.0)), (&circle, (0.0, TAU))] {
+            let onto = Onto::new(curve, t0, t1);
+            for p in points() {
+                assert_eq!(onto.project_near(p, 0.5), Some(onto.project(p)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_projection_continued_from_the_farther_of_two_arms_finds_the_nearer() {
+        // A point between the arms of the hairpin, nearer the arm back: continued from a foot on the arm out, Newton
+        // ends at the foot there, a local minimum, but the boxes of the arm back lie nearer, and their spans give the
+        // nearest point, as the general projection does. Continued from a foot on the arm back, the same.
+        let hairpin = hairpin();
+        let onto = Onto::new(&hairpin, 0.0, 13.0);
+        let point = frame().global(Vec3::new(3.0, 0.25, 0.0));
+        let general = onto.project(point);
+        assert!(
+            frame().local(hairpin.eval(general.0)).y > 0.3,
+            "the nearest point lies on the arm back: {general:?}"
+        );
+        let local = newton_foot(&hairpin, point, 2.8, 0.0, 13.0).expect("Newton converges on the arm out");
+        assert!(
+            frame().local(hairpin.eval(local)).y < 0.1,
+            "a local foot on the arm out: {local}"
+        );
+        same_foot(&hairpin, onto.project_near(point, 2.8).expect("a minimum"), general);
+        let back = onto.project(frame().global(Vec3::new(3.1, 0.3, 0.0))).0;
+        same_foot(&hairpin, onto.project_near(point, back).expect("a minimum"), general);
+    }
+
+    #[test]
+    fn a_probe_walking_between_two_arms_finds_the_foot_of_the_general_projection_at_every_step() {
+        // The walk of the probe of a contact: from a point on the arm out, steps that double along a line that
+        // leaves it towards the arm back and beyond, each projected within a window that grows with the step,
+        // continued from the foot of the step before; at every step the same foot as the general projection in that
+        // window, also where the nearest point changes from one arm to the other.
+        let hairpin = hairpin();
+        let s = 2.5;
+        let start = hairpin.eval(s);
+        let direction = (frame().x() + frame().y() * 0.2).normalized().expect("not zero");
+        let mut foot = s;
+        let mut step = 1e-3;
+        let mut arms = [false; 2];
+        while step < 4.0 {
+            let q = start + direction * step;
+            let (lo, hi) = ((s - 4.0 * step).max(0.0), (s + 4.0 * step).min(13.0));
+            let onto = Onto::new(&hairpin, lo, hi);
+            let near = onto.project_near(q, foot).unwrap_or_else(|| onto.project(q));
+            let general = onto.project(q);
+            same_foot(&hairpin, near, general);
+            arms[usize::from(frame().local(hairpin.eval(near.0)).y > 0.2)] = true;
+            foot = near.0;
+            step *= 2.0;
+        }
+        assert_eq!(arms, [true, true], "the walk passes from the arm out to the arm back");
+    }
+
+    #[test]
+    fn a_projection_continued_across_a_curve_of_long_spans_finds_the_nearest_of_two_basins() {
+        // An ellipse of four spans and points near the circle of radius 2 about its centre, which lie near the
+        // ellipse on two sides: from a foot on the far side, Newton ends there, and the quarter beside it holds the
+        // nearer basin.
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let onto = Onto::new(&ellipse, 0.0, TAU);
+        for k in 0..24 {
+            let angle = TAU * f64::from(k) / 24.0;
+            let point = frame().global(Vec3::new(2.0 * cos(angle), 2.0 * sin(angle), 0.0));
+            for near in [angle - 1.0, angle, angle + 1.0, angle + PI] {
+                if let Some(found) = onto.project_near(point, near.rem_euclid(TAU)) {
+                    same_foot(&ellipse, found, onto.project(point));
+                }
+            }
+        }
     }
 }

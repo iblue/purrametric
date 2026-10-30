@@ -61,10 +61,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 987,
+        "CurveEvaluations": 843,
         "NewtonSolves": 34,
         "Projections": 86,
-        "SurfaceEvaluations": 798
+        "SurfaceEvaluations": 654
       }
     }
   ]

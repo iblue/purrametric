@@ -337,7 +337,21 @@ impl Pair<'_> {
     /// [`CONTACT_PROBE_FACTOR`] tolerances apart, along their whole extension (contact is a property of the curves at
     /// the point, not of the ranges). Touching if the separations on both sides point to the same side, otherwise
     /// crossing; also crossing if one side never separates within the model space. Each probe of a is projected onto b
-    /// within a window around s (see [`PROBE_WINDOW`]).
+    /// within a window around s (see [`PROBE_WINDOW`]), continued from the foot of the probe before it moved on as the
+    /// step grows ([`PROBE_GROWTH`]: to first order the foot moves from s as the probe from t), by
+    /// [`Onto::project_near`]; by the general projection where Newton from there does not converge.
+    ///
+    /// Decision: the projection of a probe continued from the foot of the one before, with the spans of b whose boxes
+    /// come within the distance found visited as the general projection visits them. The probe of two curves that run
+    /// together over millimetres (the contact curves of two rounds where they meet) takes thirty to forty steps per
+    /// side, and the general projection of each, its start values in the span of the foot, was most of the time of the
+    /// intersections of the contact curves of a round. The foot is the nearest point of b in the window as the general
+    /// projection finds it, not only a local one: the contact is decided by the distance from b, and a local foot
+    /// farther than another arm of b would keep the probe going where the curves already lie apart. Rejected: one
+    /// preparation of b per classification, which the window that grows with every step does not allow; Newton from
+    /// the foot before alone, for that reason; Newton from the foot before itself, not moved on, which took more steps
+    /// than the general projection from its nearest start value (a tenth more Newton steps in the round of the ridge of
+    /// a half torus).
     fn classify(&self, t: f64, s: f64) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.a.derivative(t).length();
@@ -348,6 +362,7 @@ impl Pair<'_> {
         let mut sides = [None, None];
         for (side, sign) in sides.iter_mut().zip([-1.0, 1.0]) {
             let mut step = self.tol / speed;
+            let mut foot = s;
             while step * speed <= 2.0 * MODEL_EXTENT {
                 let x = t + sign * step;
                 if !local_range(self.a, t, step).holds(x) {
@@ -355,7 +370,11 @@ impl Pair<'_> {
                 }
                 let q = self.a.eval(x);
                 let window = local_range(self.b, s, PROBE_WINDOW * step * speed / speed_b);
-                let (y, d) = project(self.b, q, window.lo, window.hi);
+                let onto = Onto::new(self.b, window.lo, window.hi);
+                let (y, d) = onto
+                    .project_near(q, s + PROBE_GROWTH * (foot - s))
+                    .unwrap_or_else(|| onto.project(q));
+                foot = y;
                 if d >= probe {
                     *side = Some(q - self.b.eval(y));
                     break;
