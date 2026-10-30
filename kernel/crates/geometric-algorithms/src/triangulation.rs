@@ -11,7 +11,9 @@
 //! triangulation lies in a plane without units; whoever calls it (e.g. a tessellation in the parameter plane of a
 //! surface) decides what is fine enough.
 
-use pm_numerics::{Box2, Vec2};
+use std::cmp::Ordering;
+
+use pm_numerics::{Box2, Vec2, compare_exact, larger_exact};
 
 use crate::predicates::{in_circle, orient};
 
@@ -55,19 +57,30 @@ impl Polygon {
     /// that starts on the ray's height counting as above it, so that a corner on the ray counts once. A point on a
     /// side gets the count of one of its two neighbourhoods.
     ///
+    /// The heights are coordinates of the input, compared exactly by the half-open rule of the ray; the side of the
+    /// point against a side of the polygon is the exact orientation ([`orient`]), like every decision of the
+    /// triangulation, which has no tolerance.
+    ///
     /// # Cost
     /// O(corners), no allocation.
     pub fn winding(&self, p: Vec2) -> i32 {
         let n = self.points.len();
         let mut winding = 0;
+        let above = |y: f64| {
+            compare_exact(
+                y,
+                p.y,
+                "heights of input points against that of the ray, half-open: one at its height counts as below it",
+            ) == Ordering::Greater
+        };
         for i in 0..n {
             let (a, b) = (self.points[i], self.points[(i + 1) % n]);
-            let side = (b - a).cross(p - a);
-            if a.y <= p.y {
-                if b.y > p.y && side > 0.0 {
+            let side = orient(a, b, p);
+            if !above(a.y) {
+                if above(b.y) && side == Ordering::Greater {
                     winding += 1;
                 }
-            } else if b.y <= p.y && side < 0.0 {
+            } else if !above(b.y) && side == Ordering::Less {
                 winding -= 1;
             }
         }
@@ -150,7 +163,17 @@ impl Triangulation {
         } else {
             (bounds.min, bounds.max)
         };
-        let size = (hi.x - lo.x).max(hi.y - lo.y).max(1.0) * ENCLOSING_FACTOR;
+        let extent = larger_exact(
+            hi.x - lo.x,
+            hi.y - lo.y,
+            "extents of the box of the input, of which the larger sizes the enclosing triangle; a tie changes nothing",
+        );
+        let size = larger_exact(
+            extent,
+            1.0,
+            "an extent of the input against the unit, the floor of the size of the enclosing triangle; a tie changes \
+             nothing",
+        ) * ENCLOSING_FACTOR;
         let c = (lo + hi) * 0.5;
         let mut t = Triangulation {
             points: vec![
@@ -293,7 +316,7 @@ impl Triangulation {
         let [a, b, c] = self.corners[triangle as usize];
         let strictly = [(a, b), (b, c), (c, a)]
             .iter()
-            .all(|&(x, y)| orient(self.pt(x), self.pt(y), point) > 0.0);
+            .all(|&(x, y)| orient(self.pt(x), self.pt(y), point) == Ordering::Greater);
         if !strictly {
             return None;
         }
@@ -344,9 +367,9 @@ impl Triangulation {
             // first end left of it or on it, so that a way through a corner leaves by one side only.
             let exit = (0..3).find(|&i| {
                 let (x, y) = Triangulation::side_ends(c, i);
-                orient(self.pt(x), self.pt(y), point) < 0.0
-                    && orient(start, point, self.pt(x)) <= 0.0
-                    && orient(start, point, self.pt(y)) > 0.0
+                orient(self.pt(x), self.pt(y), point) == Ordering::Less
+                    && orient(start, point, self.pt(x)) != Ordering::Greater
+                    && orient(start, point, self.pt(y)) == Ordering::Greater
             });
             let Some(i) = exit else {
                 return Walk::Reached(t);
@@ -390,7 +413,17 @@ impl Triangulation {
             for i in 0..3 {
                 if self.constraints[t as usize][i].count > 0 {
                     let (x, y) = Triangulation::side_ends(c, i);
-                    if (self.pt(x) - point).dot(self.pt(y) - point) <= 0.0 {
+                    // The point sees the side at a right angle or more: the dot product of the ways to its ends is not
+                    // positive. The rule of refinement, without a tolerance in a plane without units: on the circle the
+                    // side counts as encroached upon, and a rounding to either side leaves a valid refinement (the
+                    // side split, or the point inserted beside it).
+                    let encroaching = compare_exact(
+                        (self.pt(x) - point).dot(self.pt(y) - point),
+                        0.0,
+                        "the rule of encroachment, which counts a point on the circle of the side; either answer at \
+                         the circle refines validly",
+                    ) != Ordering::Greater;
+                    if encroaching {
                         return Some((t, i));
                     }
                     continue;
@@ -400,7 +433,7 @@ impl Triangulation {
                     continue;
                 }
                 let [a, b, d] = self.corners[n as usize].map(|v| self.pt(v));
-                if in_circle(a, b, d, point) > 0.0 {
+                if in_circle(a, b, d, point) == Ordering::Greater {
                     cavity.push(n);
                 }
             }
@@ -463,7 +496,7 @@ impl Triangulation {
             let c = self.corners[t as usize];
             for i in 0..3 {
                 let (x, y) = Triangulation::side_ends(c, i);
-                if orient(self.pt(x), self.pt(y), p) < 0.0 {
+                if orient(self.pt(x), self.pt(y), p) == Ordering::Less {
                     t = self.neighbours[t as usize][i];
                     assert_ne!(t, NONE, "every point lies inside the enclosing triangle");
                     continue 'walk;
@@ -477,7 +510,7 @@ impl Triangulation {
             }
             for i in 0..3 {
                 let (x, y) = Triangulation::side_ends(c, i);
-                if orient(self.pt(x), self.pt(y), p) == 0.0 {
+                if orient(self.pt(x), self.pt(y), p) == Ordering::Equal {
                     return (t, Location::OnSide(i));
                 }
             }
@@ -544,7 +577,7 @@ impl Triangulation {
             }
             let (q, r) = Triangulation::side_ends(c, i);
             let d = self.apex(n, q, r);
-            if in_circle(self.pt(c[0]), self.pt(c[1]), self.pt(c[2]), self.pt(d)) > 0.0 {
+            if in_circle(self.pt(c[0]), self.pt(c[1]), self.pt(c[2]), self.pt(d)) == Ordering::Greater {
                 let inside = self.inside[t as usize];
                 self.replace(&[t, n], &[([v, q, d], inside), ([v, d, r], inside)]);
                 let created = [self.created[0], self.created[1]];
@@ -721,14 +754,27 @@ impl Triangulation {
                     return Ok((Start::Vertex, b));
                 }
                 let pw = self.pt(w);
-                if orient(pa, pb, pw) == 0.0
-                    && (pw - pa).dot(pb - pa) > 0.0
-                    && (pw - pa).dot(pw - pa) < (pb - pa).dot(pb - pa)
+                // w lies on the segment from a to b, short of b. The points are exactly collinear, so the two products
+                // of the dot product of their differences have one sign, which rounding keeps; and the squared
+                // lengths of differences from a along one ray are rounded monotonically, so their order is never
+                // reversed (a tie, w within a rounding of b, is not short of it).
+                if orient(pa, pb, pw) == Ordering::Equal
+                    && compare_exact(
+                        (pw - pa).dot(pb - pa),
+                        0.0,
+                        "the dot product of differences of exactly collinear points, whose sign rounding keeps",
+                    ) == Ordering::Greater
+                    && compare_exact(
+                        (pw - pa).dot(pw - pa),
+                        (pb - pa).dot(pb - pa),
+                        "squared lengths of differences of collinear points from one start along one ray, whose \
+                         order rounding keeps",
+                    ) == Ordering::Less
                 {
                     return Ok((Start::Vertex, w));
                 }
             }
-            if orient(pa, pb, self.pt(q)) < 0.0 && orient(pa, pb, self.pt(r)) > 0.0 {
+            if orient(pa, pb, self.pt(q)) == Ordering::Less && orient(pa, pb, self.pt(r)) == Ordering::Greater {
                 return Ok((Start::Side(t), b));
             }
         }
@@ -758,15 +804,16 @@ impl Triangulation {
             if s == b {
                 break b;
             }
-            let o = orient(pa, pb, self.pt(s));
-            if o > 0.0 {
-                left.push(s);
-                r = s;
-            } else if o < 0.0 {
-                right.push(s);
-                q = s;
-            } else {
-                break s;
+            match orient(pa, pb, self.pt(s)) {
+                Ordering::Greater => {
+                    left.push(s);
+                    r = s;
+                }
+                Ordering::Less => {
+                    right.push(s);
+                    q = s;
+                }
+                Ordering::Equal => break s,
             }
             current = u;
         };
@@ -789,7 +836,7 @@ impl Triangulation {
         let (pa, pb) = (self.pt(a), self.pt(b));
         let mut best = 0;
         for k in 1..chain.len() {
-            if in_circle(pa, pb, self.pt(chain[best]), self.pt(chain[k])) > 0.0 {
+            if in_circle(pa, pb, self.pt(chain[best]), self.pt(chain[k])) == Ordering::Greater {
                 best = k;
             }
         }
@@ -899,7 +946,7 @@ mod tests {
                 let (x, y) = Triangulation::side_ends(t.corners[k as usize], i);
                 let d = t.apex(n, x, y);
                 let inside = in_circle(t.point(a), t.point(b), t.point(c), t.pt(d));
-                assert!(inside <= 0.0, "triangle {k} is not Delaunay");
+                assert!(inside != Ordering::Greater, "triangle {k} is not Delaunay");
             }
         }
     }
@@ -975,7 +1022,7 @@ mod tests {
         assert!((area(&t) - 1.0).abs() < 1e-15);
         for k in t.triangles() {
             let [a, b, c] = t.corners(k).map(|v| t.point(v));
-            assert!(orient(a, b, c) > 0.0);
+            assert!(orient(a, b, c) == Ordering::Greater);
         }
         assert_eq!(t.points().len(), 4);
     }
@@ -1141,7 +1188,9 @@ mod tests {
                 let p = Vec2::new(f64::from(k) * 0.25 - 0.01, f64::from(j) * 0.25 - 0.02);
                 let at = t.triangles().find(|&x| {
                     let [a, b, c] = t.corners(x).map(|v| t.point(v));
-                    [(a, b), (b, c), (c, a)].iter().all(|&(x, y)| orient(x, y, p) > 0.0)
+                    [(a, b), (b, c), (c, a)]
+                        .iter()
+                        .all(|&(x, y)| orient(x, y, p) == Ordering::Greater)
                 });
                 if let Some(at) = at {
                     t.insert_in(at, p);
@@ -1150,7 +1199,9 @@ mod tests {
         }
         let holds = |k: u32, p: Vec2| {
             let [a, b, c] = t.corners(k).map(|v| t.point(v));
-            [(a, b), (b, c), (c, a)].iter().all(|&(x, y)| orient(x, y, p) >= 0.0)
+            [(a, b), (b, c), (c, a)]
+                .iter()
+                .all(|&(x, y)| orient(x, y, p) != Ordering::Less)
         };
         let from = |p: Vec2| {
             t.triangles()
@@ -1178,7 +1229,7 @@ mod tests {
             assert_eq!(t.side(k, i), Side::Fixed);
             let (x, y) = Triangulation::side_ends(t.corners(k), i);
             assert!(
-                orient(t.point(x), t.point(y), target) < 0.0,
+                orient(t.point(x), t.point(y), target) == Ordering::Less,
                 "the point lies beyond the side"
             );
         }

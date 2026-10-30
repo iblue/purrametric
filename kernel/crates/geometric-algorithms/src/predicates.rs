@@ -19,8 +19,9 @@
 //! detail through every triangulation; an allocation per evaluation.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 
-use pm_numerics::Vec2;
+use pm_numerics::{Vec2, compare_exact};
 
 /// Half the spacing of `f64` numbers at 1: the relative rounding error of a basic operation, 2⁻⁵³. Follows from the
 /// format.
@@ -60,18 +61,25 @@ const PAIR_PARTS: usize = 2 * TERM_PARTS;
 /// The most components of the in-circle determinant, the sum of three terms.
 const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
 
-/// The sign of the orientation of c against the line from a to b: positive if c lies left of a → b (a, b, c
-/// counterclockwise), negative if right, zero if the three are collinear. Exact.
+/// The sign of the orientation of c against the line from a to b: `Greater` if c lies left of a → b (a, b, c
+/// counterclockwise), `Less` if right, `Equal` if the three are collinear. Exact.
+///
+/// Decision: the sign is an `Ordering`, not an `f64` of ±1 or 0. It is exact, so it has no third answer of a
+/// tolerance, and the callers compare it as an integer instead of a floating-point number with zero. Rejected: the
+/// sign of the area against a tolerance (`classify` with the linear resolution times the size), which would let the
+/// triangulation decide differently for points within the tolerance of a line or a circle and lose the consistency the
+/// exact sign gives it (flips that end, a side crossed once); the triangulation has no units and no tolerance, its
+/// caller decides what is fine enough.
 ///
 /// # Cost
 /// Two products and a comparison; near collinearity an exact evaluation without allocation.
-pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
+pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
     let left = (a.x - c.x) * (b.y - c.y);
     let right = (a.y - c.y) * (b.x - c.x);
     let det = left - right;
     let bound = ORIENT_BOUND * (left.abs() + right.abs());
-    if det > bound || -det > bound {
-        return det.signum();
+    if let Some(sign) = certain_sign(det, bound) {
+        return sign;
     }
     let mut form = Small::<FORM_PARTS>::new();
     form.set_cross(
@@ -83,8 +91,8 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     form.sign()
 }
 
-/// The sign of the in-circle determinant: positive if d lies inside the circle through a, b, c (counterclockwise),
-/// negative if outside, zero if on it. Exact.
+/// The sign of the in-circle determinant: `Greater` if d lies inside the circle through a, b, c (counterclockwise),
+/// `Less` if outside, `Equal` if on it. Exact, an `Ordering` for the reason given at [`orient`].
 ///
 /// # Preconditions
 /// a, b, c are counterclockwise (otherwise the sign is reversed).
@@ -92,7 +100,7 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
 /// # Cost
 /// About twenty products and a comparison; near the circle an exact evaluation, without allocation (the buffers of a
 /// thread are allocated on its first exact evaluation).
-pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
+pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Ordering {
     let (adx, ady) = (a.x - d.x, a.y - d.y);
     let (bdx, bdy) = (b.x - d.x, b.y - d.y);
     let (cdx, cdy) = (c.x - d.x, c.y - d.y);
@@ -104,8 +112,8 @@ pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
         + blift * ((cdx * ady).abs() + (adx * cdy).abs())
         + clift * ((adx * bdy).abs() + (bdx * ady).abs());
     let bound = INCIRCLE_BOUND * permanent;
-    if det > bound || -det > bound {
-        return det.signum();
+    if let Some(sign) = certain_sign(det, bound) {
+        return sign;
     }
     let (ax, ay) = (two_diff(a.x, d.x), two_diff(a.y, d.y));
     let (bx, by) = (two_diff(b.x, d.x), two_diff(b.y, d.y));
@@ -135,7 +143,27 @@ pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
     )
 }
 
-/// The large buffers of the exact in-circle determinant: two terms and the partial sums of a product, the sum of two
+/// The sign of the determinant `det` computed in `f64` if it lies beyond `bound`, the bound of its rounding error;
+/// empty where the rounding may have decided the sign and only the exact evaluation can. The bound comes from the
+/// error analysis of the formula and is no tolerance: a value at the bound is not certain, so the comparison is exact
+/// and strict.
+fn certain_sign(det: f64, bound: f64) -> Option<Ordering> {
+    let beyond = compare_exact(
+        det.abs(),
+        bound,
+        "a determinant against the bound of its rounding error, which is the decision; at the bound the exact \
+         evaluation decides",
+    ) == Ordering::Greater;
+    beyond.then(|| {
+        compare_exact(
+            det,
+            0.0,
+            "a determinant beyond the bound of its rounding error, whose sign is certain",
+        )
+    })
+}
+
+/// The large buffers of the exact in-circle determinant:two terms and the partial sums of a product, the sum of two
 /// terms and the determinant.
 struct InCircleBuffers {
     ta: Large,
@@ -245,7 +273,12 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
     /// # Preconditions
     /// Fewer components than the capacity; `x` is larger in magnitude than every component and does not overlap them.
     fn push(&mut self, x: f64) {
-        if x != 0.0 {
+        if compare_exact(
+            x,
+            0.0,
+            "a component of an exact expansion, of which zeros are eliminated",
+        ) != Ordering::Equal
+        {
             let parts = self.parts.as_mut();
             assert!(
                 self.len < parts.len(),
@@ -257,9 +290,15 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
         }
     }
 
-    /// The sign of the value: that of the largest component.
-    fn sign(&self) -> f64 {
-        self.parts().last().map_or(0.0, |x| x.signum())
+    /// The sign of the value: that of the largest component, `Equal` for zero.
+    fn sign(&self) -> Ordering {
+        self.parts().last().map_or(Ordering::Equal, |&x| {
+            compare_exact(
+                x,
+                0.0,
+                "the largest component of an exact expansion, which is not zero and gives the sign of the value",
+            )
+        })
     }
 
     /// Sets it to the exact sum of `e` and `f`, merged by magnitude (Shewchuk's fast expansion sum with zero
@@ -271,8 +310,12 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
         self.len = 0;
         let (mut i, mut j) = (0, 0);
         // The next component in magnitude of either expansion.
+        // The component of `f` lies above a value: components of exact expansions, ordered by magnitude exactly.
+        let above = |x: f64, y: f64| {
+            compare_exact(x, y, "components of exact expansions, merged by their exact magnitude") == Ordering::Greater
+        };
         let mut next = || {
-            let take_e = j == f.len() || (i < e.len() && (f[j] > e[i]) == (f[j] > -e[i]));
+            let take_e = j == f.len() || (i < e.len() && above(f[j], e[i]) == above(f[j], -e[i]));
             if take_e {
                 i += 1;
                 e[i - 1]
@@ -373,9 +416,9 @@ mod tests {
     #[test]
     fn orientation_of_clear_and_collinear_points() {
         let (a, b) = (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0));
-        assert_eq!(orient(a, b, Vec2::new(0.5, 1.0)), 1.0);
-        assert_eq!(orient(a, b, Vec2::new(0.5, -1.0)), -1.0);
-        assert_eq!(orient(a, b, Vec2::new(7.0, 0.0)), 0.0);
+        assert_eq!(orient(a, b, Vec2::new(0.5, 1.0)), Ordering::Greater);
+        assert_eq!(orient(a, b, Vec2::new(0.5, -1.0)), Ordering::Less);
+        assert_eq!(orient(a, b, Vec2::new(7.0, 0.0)), Ordering::Equal);
     }
 
     #[test]
@@ -385,30 +428,33 @@ mod tests {
         let a = Vec2::new(0.5, 0.5);
         let b = Vec2::new(12.0, 12.0);
         let c = Vec2::new(24.0, 24.0);
-        assert_eq!(orient(a, b, c), 0.0);
+        assert_eq!(orient(a, b, c), Ordering::Equal);
         let up = Vec2::new(24.0, f64::from_bits(24.0_f64.to_bits() + 1));
-        assert_eq!(orient(a, b, up), 1.0);
+        assert_eq!(orient(a, b, up), Ordering::Greater);
         let down = Vec2::new(24.0, f64::from_bits(24.0_f64.to_bits() - 1));
-        assert_eq!(orient(a, b, down), -1.0);
+        assert_eq!(orient(a, b, down), Ordering::Less);
         let big = Vec2::new(1e16, 1e16 + 2.0);
-        assert_eq!(orient(Vec2::new(1.0, 1.0), Vec2::new(1e15, 1e15), big), 1.0);
+        assert_eq!(
+            orient(Vec2::new(1.0, 1.0), Vec2::new(1e15, 1e15), big),
+            Ordering::Greater
+        );
     }
 
     #[test]
     fn in_circle_of_clear_and_cocircular_points() {
         let (a, b, c) = (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0));
-        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, 0.0)), 1.0);
-        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, -2.0)), -1.0);
-        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, -1.0)), 0.0);
+        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, 0.0)), Ordering::Greater);
+        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, -2.0)), Ordering::Less);
+        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, -1.0)), Ordering::Equal);
     }
 
     #[test]
     fn in_circle_near_the_circle_is_exact() {
         let (a, b, c) = (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0));
         let below = f64::from_bits((-1.0_f64).to_bits() + 1);
-        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, below)), -1.0);
+        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, below)), Ordering::Less);
         let above = f64::from_bits((-1.0_f64).to_bits() - 1);
-        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, above)), 1.0);
+        assert_eq!(in_circle(a, b, c, Vec2::new(0.0, above)), Ordering::Greater);
     }
 
     #[test]
@@ -421,9 +467,9 @@ mod tests {
         let mut e = Small::<4>::new();
         e.set_sum(&[1e-30, 1.0], &[-1.0]);
         assert_eq!(e.parts(), &[1e-30]);
-        assert_eq!(e.sign(), 1.0);
+        assert_eq!(e.sign(), Ordering::Greater);
         e.set_sum(&[], &[]);
-        assert_eq!(e.sign(), 0.0);
+        assert_eq!(e.sign(), Ordering::Equal);
         let mut scaled = Small::<4>::new();
         scaled.set_scaled(&[1e-20, 1.0], 4.0);
         assert_eq!(scaled.parts(), &[4e-20, 4.0]);
@@ -455,8 +501,8 @@ mod tests {
             for &d in &points {
                 let s = in_circle(a, b, c, d);
                 assert_eq!(in_circle(b, c, a, d), s);
-                assert_eq!(in_circle(b, a, c, d), -s);
-                if s != 0.0 {
+                assert_eq!(in_circle(b, a, c, d), s.reverse());
+                if s != Ordering::Equal {
                     decided += 1;
                 }
             }
