@@ -7,13 +7,16 @@
 //! on its curve in the parameter plane, exact or fitted, by halving with its conservative boxes down to the parameter
 //! resolution: one way for every curve, instead of a closed form for each kind of exact curve.
 
+use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
     Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, covers_period,
     representative_from, unroll,
 };
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, same_parameter};
+use pm_numerics::{
+    LINEAR_RESOLUTION, Vec2, clamp_exact, compare_exact, is_sliver, larger_exact, same_parameter, smaller_exact,
+};
 
 use crate::curve_distance::is_longer_than;
 
@@ -56,7 +59,13 @@ impl Lift {
             Lift::Meridian(phi, start) => {
                 let local = representative_from(middle - start, -FRAC_PI_2, TAU);
                 let start = middle - local;
-                Some(if local < FRAC_PI_2 {
+                let first = compare_exact(
+                    local,
+                    FRAC_PI_2,
+                    "the latitude of the middle of a piece, which the poles bound: at a pole both half meridians meet, \
+                     so a tie changes nothing",
+                ) == Ordering::Less;
+                Some(if first {
                     PCurve::Line2(Line2::new(Vec2::new(*phi, -start), Vec2::Y))
                 } else {
                     PCurve::Line2(Line2::new(Vec2::new(*phi + PI, PI + start), Vec2::new(0.0, -1.0)))
@@ -133,9 +142,21 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
             (Stop::Pole(t), Some(p)) => Stop::Pole(representative_from(t, t0, p)),
             (s, None) => s,
         })
-        .filter(|s| s.t() >= t0 && s.t() <= t1)
+        // The stops of the construction lie at the ends of the range exactly (the apex of a generator, the ends of the
+        // arc of a spindle torus) or are moved into one period from t0.
+        .filter(|s| {
+            compare_exact(s.t(), t0, "a stop of the construction against the start of its range") != Ordering::Less
+                && compare_exact(s.t(), t1, "a stop of the construction against the end of its range")
+                    != Ordering::Greater
+        })
         .collect();
-    inner.sort_by(|x, y| x.t().total_cmp(&y.t()));
+    inner.sort_by(|x, y| {
+        compare_exact(
+            x.t(),
+            y.t(),
+            "parameters of stops, sorted exactly so that the pieces follow the curve; a tie keeps their order",
+        )
+    });
     match period {
         Some(p) if !inner.is_empty() => {
             let first = inner[0];
@@ -150,13 +171,14 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         }
         _ => {
             let mut from = (t0, None);
+            // The stops are in order; between two within the parameter resolution lies a sliver, no piece.
             for s in inner {
-                if s.t() > from.0 {
+                if !is_sliver(from.0, s.t()) {
                     pieces.push((from.0, s.t(), from.1, Some(s)));
                 }
                 from = (s.t(), Some(s));
             }
-            if t1 > from.0 || pieces.is_empty() {
+            if !is_sliver(from.0, t1) || pieces.is_empty() {
                 pieces.push((from.0, t1, from.1, None));
             }
         }
@@ -193,8 +215,16 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         // across the seam of the parameter, not two that end where the parameter begins again.
         if let Some(period) = period.filter(|_| whole)
             && kept.len() > 1
-            && kept[0].0 == p0
-            && kept[kept.len() - 1].1 == p1
+            && compare_exact(
+                kept[0].0,
+                p0,
+                "the start of a part, kept exactly where it starts the piece",
+            ) == Ordering::Equal
+            && compare_exact(
+                kept[kept.len() - 1].1,
+                p1,
+                "the end of a part, kept exactly where it ends the piece",
+            ) == Ordering::Equal
         {
             let first = kept.remove(0);
             let last = kept.len() - 1;
@@ -203,22 +233,38 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         // A cut within the linear resolution of a stop is that stop: the range of a surface often ends right there
         // (a pole is the bound of the range of a sphere), and a fitted curve in the parameter plane may cross it a
         // hair early.
-        let near = |a: f64, b: f64| !is_longer_than(curve, a.min(b), a.max(b), LINEAR_RESOLUTION);
+        let near = |a: f64, b: f64| {
+            !is_longer_than(
+                curve,
+                smaller_exact(a, b, "a cut and a stop, put in order; a tie changes nothing"),
+                larger_exact(a, b, "a cut and a stop, put in order; a tie changes nothing"),
+                LINEAR_RESOLUTION,
+            )
+        };
+        // A cut exactly at the stop is the stop already.
+        let at_stop = |cut: f64, stop: f64| {
+            compare_exact(
+                cut,
+                stop,
+                "a cut set to the stop is the stop exactly; a tie changes nothing",
+            ) == Ordering::Equal
+        };
         if let Some(first) = kept.first_mut()
             && start.is_some()
-            && first.0 != p0
+            && !at_stop(first.0, p0)
             && near(first.0, p0)
         {
             first.0 = p0;
         }
         if let Some(last) = kept.last_mut()
             && end.is_some()
-            && last.1 != p1
+            && !at_stop(last.1, p1)
             && near(last.1, p1)
         {
             last.1 = p1;
         }
-        let cut = kept.len() != 1 || kept[0] != (p0, p1);
+        // Cut where the ranges left anything but the whole piece, whose ends the parts keep exactly.
+        let cut = kept.len() != 1 || !at_stop(kept[0].0, p0) || !at_stop(kept[0].1, p1);
         for (x, y) in kept {
             let at = |t: f64, stop: Option<Stop>, edge: f64| if t == edge { stop } else { None };
             let (s, e) = (at(x, start, p0), at(y, end, p1));
@@ -259,14 +305,20 @@ fn bridged(parts: Vec<(f64, f64)>, (x, y): (f64, f64), shallow: impl Fn(f64) -> 
             _ => out.push((a, b)),
         }
     }
+    // The parts of [x, y] from `within` keep x and y exactly where they start or end there: a gap only where they do
+    // not.
     if let Some(first) = out.first_mut()
-        && first.0 > x
+        && compare_exact(
+            first.0,
+            x,
+            "the start of the first part, x exactly where it starts there",
+        ) == Ordering::Greater
         && shallow((x + first.0) / 2.0)
     {
         first.0 = x;
     }
     if let Some(last) = out.last_mut()
-        && last.1 < y
+        && compare_exact(last.1, y, "the end of the last part, y exactly where it ends there") == Ordering::Less
         && shallow((last.1 + y) / 2.0)
     {
         last.1 = y;
@@ -287,13 +339,33 @@ fn shallow(
 ) -> bool {
     let uv = pcurve.eval(t);
     let c = period.map_or(uv.component(axis), |p| representative_from(uv.component(axis), lo, p));
-    let clamped = if c > hi && period.is_some_and(|p| c - hi > lo + p - c) {
+    // Beyond hi on a periodic coordinate the nearer bound is lo of the next period, where it is nearer than hi.
+    let beyond_hi = compare_exact(
+        c,
+        hi,
+        "a coordinate beyond the bound it is clamped to; a tie changes nothing",
+    ) == Ordering::Greater;
+    let nearer_lo = |p: f64| {
+        compare_exact(
+            c - hi,
+            lo + p - c,
+            "the ways to the two bounds, the nearer of which is taken; on a tie either is as near",
+        ) == Ordering::Greater
+    };
+    let clamped = if beyond_hi && period.is_some_and(nearer_lo) {
         lo
     } else {
-        c.clamp(lo, hi)
+        clamp_exact(
+            c,
+            lo,
+            hi,
+            "a coordinate clamped to the range; at a bound it is the bound",
+        )
     };
     let inside = uv.with_component(axis, clamped + (uv.component(axis) - c));
-    surface.eval(uv.x, uv.y).dist(surface.eval(inside.x, inside.y)) <= tol
+    surface
+        .eval(uv.x, uv.y)
+        .coincides(surface.eval(inside.x, inside.y), tol)
 }
 
 /// The parts of [t0, t1] in which coordinate `axis` of `pcurve` lies in [lo, hi] (modulo the period, where the
@@ -308,9 +380,27 @@ fn within(
     period: Option<f64>,
 ) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
+    // Halves of a part share their middle exactly: a part that starts where the last one ends continues it.
     let mut add = |x: f64, y: f64| match out.last_mut() {
-        Some(last) if last.1 == x => last.1 = y,
+        Some(last)
+            if compare_exact(last.1, x, "the middle shared by two halves, the same number") == Ordering::Equal =>
+        {
+            last.1 = y;
+        }
         _ => out.push((x, y)),
+    };
+    // A coordinate of a box or of the middle of a piece against a bound of the range, exactly: this is a bisection
+    // down to the parameter resolution of t. A box that reaches a bound only by rounding is halved further, and the
+    // last piece, at the resolution, is in or out by its middle: the cut lies within the resolution either way, so
+    // the bound is the decision. Rejected: the placement against the range with the parameter resolution, which
+    // moved every cut by a piece of the resolution and, where a curve touches a bound, counted a stretch along it as
+    // inside (a cylinder lying on a box failed to intersect).
+    let below = |a: f64, b: f64| {
+        compare_exact(
+            a,
+            b,
+            "a coordinate against a bound in a bisection down to the parameter resolution: the bound is the decision",
+        ) == Ordering::Less
     };
     let mut stack = vec![(t0, t1)];
     while let Some((x, y)) = stack.pop() {
@@ -318,20 +408,23 @@ fn within(
         let (c0, c1) = (b.min.component(axis), b.max.component(axis));
         let verdict = match period {
             None => {
-                if c0 >= lo && c1 <= hi {
+                if !below(c0, lo) && !below(hi, c1) {
                     Some(true)
-                } else if c1 < lo || c0 > hi {
+                } else if below(c1, lo) || below(hi, c0) {
                     Some(false)
                 } else {
                     None
                 }
             }
-            Some(p) if c1 - c0 < p => {
+            // A box as wide as a period or wider says nothing: it is halved, as one at the bound would be.
+            Some(p) if below(c1 - c0, p) => {
                 let start = representative_from(c0, lo, p);
                 let end = start + (c1 - c0);
-                if end <= hi {
+                // The start lies in [lo, lo + p): the box is inside where its end is, and outside where it starts
+                // beyond hi and ends before lo of the next period.
+                if !below(hi, end) {
                     Some(true)
-                } else if start > hi && end < lo + p {
+                } else if below(hi, start) && below(end, lo + p) {
                     Some(false)
                 } else {
                     None
@@ -346,7 +439,7 @@ fn within(
             None if small => {
                 let m = pcurve.eval((x + y) / 2.0).component(axis);
                 let m = period.map_or(m, |p| representative_from(m, lo, p));
-                if m >= lo && m <= hi {
+                if !below(m, lo) && !below(hi, m) {
                     add(x, y);
                 }
             }
