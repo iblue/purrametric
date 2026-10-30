@@ -1,7 +1,7 @@
 //! The results and errors of intersections and distances.
 
 use pm_geometry::{Curve, DomainLimit, PCurve, representative_from};
-use pm_numerics::{Box2, Box3, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, larger_exact};
 
 /// How two objects meet at a point or along a branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -90,11 +90,26 @@ pub struct CurveOverlap {
     pub s1: f64,
     /// True if both curves run through the section in the same direction.
     pub same_direction: bool,
-    /// Largest distance of the curves in the section, from the check of the largest distance.
+    /// Largest distance of the curves in the section, from the check of the largest distance, as measured (0 where
+    /// the curves are the same); [`CurveOverlap::tolerance`] is the tolerance of the section.
     pub deviation: f64,
 }
 
 impl CurveOverlap {
+    /// The tolerance of the section: its stored deviation, at least the linear resolution, the lower bound of every
+    /// tolerance. The one place of this rule for every question asked of the section with a tolerance, e.g. the
+    /// tolerance of an edge made from it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        larger_exact(
+            self.deviation,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        )
+    }
+
     /// The range of the section on the second curve, ascending: from s0 in the direction of the section (along the
     /// second curve if both run the same way, otherwise against it) to s1. On a closed second curve with the period
     /// `period`, s1 is moved by periods to the representative that the section reaches from s0 in that direction,
@@ -213,8 +228,25 @@ pub struct CurveSurfaceSection {
     pub t1: f64,
     /// The curve on the surface, in the parameter of the curve.
     pub pcurve: PCurve,
-    /// Largest distance of the curve from the surface in the section, at least the linear resolution.
+    /// Largest distance of the curve from the surface in the section, as the construction measures it (0 where the
+    /// curve lies on the surface exactly); [`CurveSurfaceSection::tolerance`] is the tolerance of the section.
     pub deviation: f64,
+}
+
+impl CurveSurfaceSection {
+    /// The tolerance of the section: its stored deviation, at least the linear resolution, the lower bound of every
+    /// tolerance. The one place of this rule for every question asked of the section with a tolerance, e.g. the
+    /// tolerance of an edge made from it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        larger_exact(
+            self.deviation,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        )
+    }
 }
 
 /// The result of the intersection of a curve with a surface.
@@ -342,11 +374,26 @@ pub struct IntersectionBranch {
     pub ends: BranchEnds,
     /// Transversal: the surfaces cross along it; tangential: they touch.
     pub contact: Contact,
-    /// Largest deviation of the three curves from each other, at least the linear resolution.
+    /// Largest deviation of the three curves from each other, as the construction measures it (0 where they are
+    /// exact); [`IntersectionBranch::tolerance`] is the tolerance of the branch.
     pub deviation: f64,
 }
 
 impl IntersectionBranch {
+    /// The tolerance of the branch: its stored deviation, at least the linear resolution, the lower bound of every
+    /// tolerance. The one place of this rule for every question asked of the branch with a tolerance, e.g. whether a
+    /// point lies on it, or the tolerance of an edge or a sewing point made from it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        larger_exact(
+            self.deviation,
+            LINEAR_RESOLUTION,
+            "stored tolerances, of which the largest bounds all; a tie changes nothing",
+        )
+    }
+
     /// The branch with the roles of the surfaces swapped.
     pub fn swapped(&self) -> IntersectionBranch {
         IntersectionBranch {
@@ -497,5 +544,64 @@ mod tests {
         assert_eq!(y.overlaps[0].s0, 4.0);
         assert_eq!(y.overlaps[0].s1, 3.0);
         assert_eq!(y.swapped(), x);
+    }
+
+    fn line() -> (Curve, PCurve) {
+        let line = pm_geometry::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0));
+        (
+            Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+            PCurve::Line2(line),
+        )
+    }
+
+    /// The tolerances of the three kinds of results from a deviation: exact, below the resolution, at it, a fit
+    /// above it.
+    fn tolerances(of: impl Fn(f64) -> f64) {
+        assert_eq!(of(0.0), LINEAR_RESOLUTION, "an exact result");
+        assert_eq!(of(0.5 * LINEAR_RESOLUTION), LINEAR_RESOLUTION);
+        assert_eq!(of(LINEAR_RESOLUTION), LINEAR_RESOLUTION, "the bound");
+        assert_eq!(of(3e-4), 3e-4, "a fit");
+    }
+
+    #[test]
+    fn the_tolerance_of_an_overlap_is_its_deviation_at_least_the_linear_resolution() {
+        tolerances(|deviation| {
+            CurveOverlap {
+                deviation,
+                ..overlap(0.0, 1.0, true)
+            }
+            .tolerance()
+        });
+    }
+
+    #[test]
+    fn the_tolerance_of_a_section_on_a_surface_is_its_deviation_at_least_the_linear_resolution() {
+        tolerances(|deviation| {
+            CurveSurfaceSection {
+                t0: 0.0,
+                t1: 1.0,
+                pcurve: line().1,
+                deviation,
+            }
+            .tolerance()
+        });
+    }
+
+    #[test]
+    fn the_tolerance_of_a_branch_is_its_deviation_at_least_the_linear_resolution() {
+        tolerances(|deviation| {
+            let (curve, pcurve) = line();
+            IntersectionBranch {
+                curve,
+                pcurve_a: pcurve.clone(),
+                pcurve_b: pcurve,
+                t0: 0.0,
+                t1: 1.0,
+                ends: BranchEnds::Closed,
+                contact: Contact::Transversal,
+                deviation,
+            }
+            .tolerance()
+        });
     }
 }
