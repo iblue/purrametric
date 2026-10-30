@@ -42,6 +42,7 @@
 //!
 //! A violated precondition is a bug of the caller. Like the numerics below it, geometry aborts with `assert!` or
 //! `panic!` and a message explaining the violation; the boundary at the feature reports it as an unspecified bug.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod analytic_box;
 mod bernstein;
