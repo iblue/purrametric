@@ -97,6 +97,57 @@ pub(crate) fn intersect_curve_in_plane(
     intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal))
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::closest_approach`].
+///
+/// Decision: the candidates of the scan of the general way ([`scan`]) with `within` as its tolerance, in both
+/// directions, not a search of its own. The scan finds every minimum of the distance of one curve from the other where
+/// it may come within that tolerance, and the ends of the ranges; the smallest of them is the closest approach, and
+/// none lies within `within` if the scan finds none there. Rejected: start values and a Newton on the squared distance
+/// of its own, a second implementation of the same search; the closed forms of line and circle, which give minima only
+/// where the curves meet.
+pub(crate) fn closest_approach(
+    a: &Curve,
+    (t0, t1): (f64, f64),
+    b: &Curve,
+    (s0, s1): (f64, f64),
+    within: f64,
+) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
+    assert!(
+        is_finite_range(t0, t1) && is_finite_range(s0, s1),
+        "a closest approach of curves needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
+    );
+    assert!(
+        within > 0.0,
+        "the reach of a closest approach is positive, got {within}"
+    );
+    let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
+    let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
+    let (near_a, near_b) = (
+        Reach::near(&spans_a, &spans_b, within),
+        Reach::near(&spans_b, &spans_a, within),
+    );
+    let mut candidates: Vec<(f64, f64)> = Vec::new();
+    scan(
+        &spans_a,
+        (&onto_b, &near_b),
+        (within, Scan::Covered),
+        |t, s| candidates.push((t, s)),
+        |_, _| {},
+    )?;
+    scan(
+        &spans_b,
+        (&onto_a, &near_a),
+        (within, Scan::Covered),
+        |s, t| candidates.push((t, s)),
+        |_, _| {},
+    )?;
+    Ok(candidates
+        .into_iter()
+        .map(|(t, s)| (t, s, a.eval(t).dist(b.eval(s))))
+        .filter(|&(_, _, d)| d <= within)
+        .min_by(|x, y| x.2.total_cmp(&y.2).then(x.0.total_cmp(&y.0)).then(x.1.total_cmp(&y.1))))
+}
+
 /// The intersection of two curves, in a common plane with the unit normal `plane` if given. Every unordered pair once,
 /// the earlier variant first.
 fn intersect(
@@ -2105,5 +2156,67 @@ mod tests {
         assert!(!wide.holds(1.0 + half) && wide.holds(1.0 + half - 1e-9), "{wide:?}");
         let narrow = local_range(&c, 1.0, 0.5);
         assert!(narrow.holds(1.5) && !narrow.holds(1.6), "{narrow:?}");
+    }
+
+    /// The number of samples of the dense scan against which [`closest_approach`] is tested: fine enough that the
+    /// nearest sample lies within 10⁻⁶ of the closest approach of the curves of the tests (a few units long).
+    const DENSE_SAMPLES: u32 = 20_000;
+
+    /// The smallest distance of `a` over `ta` from `b` over `sb` by a projection of every one of [`DENSE_SAMPLES`]
+    /// points of `a`: the general case of which the scan is the optimization.
+    fn densely_closest(a: &Curve, (t0, t1): (f64, f64), b: &Curve, (s0, s1): (f64, f64)) -> f64 {
+        (0..=DENSE_SAMPLES)
+            .map(|k| t0 + (t1 - t0) * f64::from(k) / f64::from(DENSE_SAMPLES))
+            .map(|t| project(b, a.eval(t), s0, s1).1)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn a_line_beside_a_circle_comes_closest_where_the_radius_is_perpendicular_to_it() {
+        let ring = circle(0.0, 0.0, 1.0);
+        let beside = line(at(0.0, 1.5), dir(1.0, 0.0));
+        let (t, s, d) = closest_approach(&beside, (-3.0, 3.0), &ring, (0.0, TAU), 1.0)
+            .expect("no failure")
+            .expect("half a unit apart");
+        assert!(
+            t.abs() < 1e-9 && (s - FRAC_PI_2).abs() < 1e-9 && (d - 0.5).abs() < 1e-12,
+            "{t}, {s}, {d}"
+        );
+        assert_eq!(
+            closest_approach(&beside, (-3.0, 3.0), &ring, (0.0, TAU), 0.4),
+            Ok(None),
+            "farther apart than the reach"
+        );
+        let dense = densely_closest(&beside, (-3.0, 3.0), &ring, (0.0, TAU));
+        assert!(d <= dense && dense - d < 1e-6, "{d} against {dense}");
+    }
+
+    #[test]
+    fn a_line_through_a_circle_comes_closest_where_it_crosses_it() {
+        let ring = circle(0.0, 0.0, 1.0);
+        let through = line(at(-3.0, 0.5), dir(1.0, 0.0));
+        let (t, _, d) = closest_approach(&through, (0.0, 6.0), &ring, (0.0, TAU), 1.0)
+            .expect("no failure")
+            .expect("they cross");
+        assert!(d < 1e-9, "{d}");
+        let x = sqrt(1.0 - 0.25);
+        assert!(
+            (t - (3.0 - x)).abs() < 1e-6 || (t - (3.0 + x)).abs() < 1e-6,
+            "at a crossing: {t}"
+        );
+    }
+
+    #[test]
+    fn of_two_local_minima_the_closest_approach_is_the_smaller() {
+        // An ellipse of semi-axes 3 and 1 inside a circle of radius 3.5 about (0.1, 0): the distance has a minimum
+        // at each end of the major axis, 0.6 at (3, 0) and 0.4 at (−3, 0).
+        let oval = ellipse(0.0, 0.0, 3.0, 1.0);
+        let ring = circle(0.1, 0.0, 3.5);
+        let (t, _, d) = closest_approach(&oval, (0.0, TAU), &ring, (0.0, TAU), 1.0)
+            .expect("no failure")
+            .expect("within the reach");
+        assert!((t - PI).abs() < 1e-6 && (d - 0.4).abs() < 1e-9, "{t}, {d}");
+        let dense = densely_closest(&oval, (0.0, TAU), &ring, (0.0, TAU));
+        assert!(d <= dense && dense - d < 1e-6, "{d} against {dense}");
     }
 }

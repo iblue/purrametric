@@ -278,6 +278,28 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// Where the curve over `range` comes closest to `other` over `other_range`, if it comes within `within` of it:
+    /// the parameter on this curve, the one on `other` and their distance; the ends of both ranges count. Empty if
+    /// the curves stay farther apart than `within` everywhere. E.g. where a contact curve passes nearest to an edge,
+    /// to tell a touch from a crossing.
+    ///
+    /// # Preconditions
+    /// Both ranges ascend and are finite; `within` > 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+    ///
+    /// # Cost
+    /// The scans of the general intersection in both directions with `within` as the tolerance: only the spans of
+    /// each curve that come within `within` of the other are sampled.
+    fn closest_approach(
+        &self,
+        range: (f64, f64),
+        other: &Curve,
+        other_range: (f64, f64),
+        within: f64,
+    ) -> Result<Option<(f64, f64, f64)>, IntersectionError>;
+
     /// Intersects the curve over [t0, t1] with `surface` over the parameter range `uv`. `tol` decides between
     /// piercing, touching and lying on the surface. Closed forms for a line or a conic against a plane, a line against
     /// a cylinder, and a curve against a cylinder or an extrusion when it lies in a plane perpendicular to their
@@ -631,6 +653,16 @@ impl GeometricAlgorithmsCurve for Curve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
+    }
+
+    fn closest_approach(
+        &self,
+        range: (f64, f64),
+        other: &Curve,
+        other_range: (f64, f64),
+        within: f64,
+    ) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
+        curve_curve::closest_approach(self, range, other, other_range, within)
     }
 
     fn intersect_surface(
