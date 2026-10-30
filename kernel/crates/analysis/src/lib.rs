@@ -185,6 +185,21 @@ pub trait AnalysisWorld {
     /// # Cost
     /// O(objects of the world) for the topology, plus a few evaluations per span of every edge of the body.
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
+
+    /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them
+    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does.
+    ///
+    /// Addition: a check of the faces of the result that the full check leaves out for its cost, since the full check
+    /// runs at the end of every feature; the tests of parts ask it of every body they measure. A fold that collapses
+    /// to a point (a rotation whose cross section crosses its axis, where every edge through that place meets in one
+    /// point) is not found: the place of the fold is no point inside the face there.
+    ///
+    /// # Cost
+    /// Per face on a blend surface (the only type that can fold) the cells of its (u, v) range down to where the normal cone
+    /// of each is narrower than a quarter turn (a handful on a regular face), a normal cone and five normals per cell;
+    /// along a fold about four cells per halving down to the minimum size, up to the first fold. One layout of the face
+    /// for its range.
+    fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 }
 
 impl AnalysisFaceRef for FaceRef<'_> {
@@ -260,6 +275,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 impl AnalysisWorld for World {
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {
         check::deep_check(self, body)
+    }
+
+    fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {
+        check::fold_check(self, body)
     }
 }
 

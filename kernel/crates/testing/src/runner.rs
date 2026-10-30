@@ -464,13 +464,15 @@ pub struct SweepPoint {
     pub failures: Vec<TestFailure>,
 }
 
-/// The figures of every body of `state` with the failures of what always holds for them: the full check, no slit left,
-/// no two faces side by side on one surface, and mass properties and area that converge.
+/// The figures of every body of `state` with the failures of what always holds for them: the full check, no face that
+/// folds its surface, no slit left, no two faces side by side on one surface, and mass properties and area that
+/// converge.
 fn checked_bodies(state: &State) -> (Vec<BodySnapshot>, Vec<TestFailure>) {
     let (mut bodies, mut failures) = (Vec::new(), Vec::new());
     for &b in state.bodies() {
         let body = state.world().body(b);
-        for error in state.world().deep_check(Some(b)) {
+        let world = state.world();
+        for error in world.deep_check(Some(b)).into_iter().chain(world.fold_check(Some(b))) {
             failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
         }
         for edge in body.edges().filter(|e| e.is_slit()) {

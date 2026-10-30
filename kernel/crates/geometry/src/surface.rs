@@ -181,6 +181,18 @@ impl Surface {
         }
     }
 
+    /// True if the surface may fold over itself somewhere in its domain off its poles, S_u × S_v vanishing along a curve
+    /// and turning over: only a blend surface, whose ball may run along a path of its centre bent more tightly than its
+    /// radius, which folds the band of its cross sections facing the centre of curvature of that path while its contact
+    /// points move on. The others are regular by their definition: the analytic types everywhere but at their poles, a
+    /// NURBS by the proof of its constructor over its knots and by its domain beyond them, which ends where the
+    /// extension could fold, and an extrusion by the precondition on its profile (P′ × d ≠ 0).
+    ///
+    /// Addition: the check of the faces for folds asks only where the type allows one.
+    pub fn can_fold(&self) -> bool {
+        matches!(self, Surface::Blend(_))
+    }
+
     /// True if `uv` lies on a pole within `tol`: a parameter line through it in a periodic direction contracts to a
     /// point, so that the point half a period further along it lies within `tol` of it (the apex of a cone, the poles
     /// of a sphere and of a spindle torus). There every value of that coordinate is the same point, and a curve may
@@ -408,6 +420,39 @@ mod tests {
             !Surface::Plane(Plane::new(frame)).is_pole(Vec2::ZERO, tol),
             "a plane has no period"
         );
+    }
+
+    #[test]
+    fn only_a_blend_surface_can_fold() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let regular = [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Cone(Cone::new(frame, 1.0, 0.5)),
+            Surface::Sphere(Sphere::new(frame, 2.0)),
+            Surface::Torus(Torus::new(frame, 1.0, 2.0)),
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z))),
+        ];
+        assert!(regular.iter().all(|s| !s.can_fold()), "a spindle torus as well");
+        // The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10).
+        let top = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("a frame"),
+        ));
+        let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));
+        let corner = Vec3::new(0.0, 0.0, 10.0);
+        let seeds = [&front, &top].map(|s| s.uv_of(corner, Vec2::ZERO).expect("a plane"));
+        let round = crate::BlendSurface::new(
+            crate::BlendSupport::Surface(front, crate::NormalSide::Negative),
+            crate::BlendSupport::Surface(top, crate::NormalSide::Negative),
+            Arc::new(crate::BlendSection::Circular(crate::Law::Constant(2.0))),
+            Curve::Line(crate::Line::new(corner, Vec3::X)),
+            0.0,
+            10.0,
+            crate::BlendStart::Edge(seeds),
+        )
+        .expect("a cross section everywhere");
+        assert!(Surface::Blend(Arc::new(round)).can_fold());
     }
 
     #[test]

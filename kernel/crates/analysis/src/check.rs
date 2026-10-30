@@ -1,13 +1,21 @@
 //! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges and the geometry within
-//! the tolerances.
+//! the tolerances; and apart from it, for the tests, faces that fold their surface.
 
 use std::collections::BTreeSet;
+use std::f64::consts::FRAC_PI_2;
 
+use pm_face_algorithms::Containment;
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, SurfaceEval};
-use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR};
+use pm_geometry::{CurveEval, Surface, SurfaceEval};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, LoopId, VertexId, VertexRef, World};
+use pm_topology::{
+    BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, LoopId, VertexId, VertexRef, World,
+};
+use pm_trace::Module;
+
+use crate::parallel::map_slots;
 
 /// A violation the full check finds.
 ///
@@ -50,6 +58,15 @@ pub enum DeepCheckError {
     LoopNotChained {
         /// The loop.
         r#loop: LoopId,
+    },
+    /// The surface of a face folds over itself inside the face: S_u × S_v vanishes along a curve and turns over, so that
+    /// the face covers a part of space twice with opposite normals, e.g. a blend whose ball runs along a path more
+    /// tightly bent than its radius. Found by [`crate::AnalysisWorld::fold_check`], not by the full check.
+    FaceFolds {
+        /// The face.
+        face: FaceId,
+        /// A point of the face near the fold: the corner of the mesh where the normals point apart.
+        at: Vec3,
     },
 }
 
@@ -98,6 +115,106 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
         }
     }
     errors
+}
+
+/// See [`crate::AnalysisWorld::fold_check`].
+pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckError> {
+    let mut faces: Vec<FaceId> = match body {
+        Some(b) => world.body(b).faces().map(|f| f.id()).collect(),
+        None => world.faces().iter().map(|(f, _)| f).collect(),
+    };
+    faces.sort_unstable();
+    let folds = map_slots(Module::Analysis, &faces, |&f| fold_of(world.face(f)));
+    faces
+        .iter()
+        .zip(folds)
+        .filter_map(|(&face, at)| at.map(|at| DeepCheckError::FaceFolds { face, at }))
+        .collect()
+}
+
+/// A point near a fold of the surface inside `face`, none if it has none there. Only on a surface whose type can fold
+/// ([`Surface::can_fold`]); an analytic one turns its normal over only at a pole, where it has none.
+///
+/// The (u, v) range of the face is subdivided into cells, depth first, in a fixed order. A cell whose normal cone
+/// ([`SurfaceEval::normal_cone`], a bound of every S_u × S_v over the cell) is narrower than a quarter turn has every
+/// normal on one side of a plane: S_u × S_v vanishes nowhere in it, and it holds no fold. A wider cell is split into
+/// four, until it is no larger in space than the minimum size of the face; there a fold shows as two of its corners
+/// and its centre whose normals point apart (a negative product): across a fold S_u × S_v turns over, so that the
+/// normals of its two sides point apart by nearly a half turn at any distance, while on a regular surface a cell of
+/// that size turns its normal by far less. The cell is a fold of the face if its centre lies inside it. Cells that touch
+/// a pole are left out: around a pole the normals of a regular surface fan over every direction.
+///
+/// Decision: the cones, because they bound every normal of a cell and so see a fold however narrow, also between the
+/// points of a mesh; on a regular face a few levels of cells suffice, and along a fold the search goes down one chain
+/// of cells and stops at the first fold. Rejected: the normals at the points of the mesh of the face at a quality
+/// fine enough that its refinement brings the normals of neighbours together, which misses a fold narrower than the
+/// points before the refinement and tripled the evaluations of a blend checked after it (the Newton solves of the
+/// round of the rim of a revolved lens 3,401 → 11,172); the zero of |S_u × S_v| at sampled points, which a fold
+/// crosses between them.
+///
+/// The limit: a fold that collapses to one point in space (a rotation whose cross section crosses its axis) lies on
+/// the edges of the face that pass through that point as well, so that the classification of the cell finds it on the
+/// boundary, not inside, and the fold is not reported.
+///
+/// # Cost
+/// Nothing on a surface that cannot fold; otherwise the layout of the face for its range, a normal cone and five
+/// normals per cell, a few cells on a regular face and about four per level of halving down to the minimum size along
+/// a fold, one classification per cell whose normals point apart there.
+fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
+    let surface = face.surface();
+    if !surface.can_fold() {
+        return None;
+    }
+    let minimum = MIN_FEATURE_FACTOR * face.largest_edge_tolerance();
+    let pole_tol = face.largest_edge_tolerance();
+    let mut cells = vec![face.uv_box()];
+    while let Some(cell) = cells.pop() {
+        if surface.normal_cone(cell).half_angle() < FRAC_PI_2 {
+            continue;
+        }
+        let corners = [
+            cell.min,
+            Vec2::new(cell.max.x, cell.min.y),
+            cell.max,
+            Vec2::new(cell.min.x, cell.max.y),
+        ];
+        if corners.iter().any(|&c| surface.is_pole(c, pole_tol)) {
+            continue;
+        }
+        if surface.bounding_box(cell).diagonal() > minimum {
+            let mid = cell.center();
+            // Pushed in reverse, so that the cells are taken in the order of their quadrants.
+            for (lo, hi) in [
+                (Vec2::new(mid.x, mid.y), cell.max),
+                (Vec2::new(cell.min.x, mid.y), Vec2::new(mid.x, cell.max.y)),
+                (Vec2::new(mid.x, cell.min.y), Vec2::new(cell.max.x, mid.y)),
+                (cell.min, mid),
+            ] {
+                cells.push(Box2::new(lo, hi));
+            }
+            continue;
+        }
+        if let Some(at) = fold_in(face, surface, cell, corners) {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The point of `face` at the centre of `cell` if the normals S_u × S_v at the `corners` of the cell and at its centre
+/// point apart (a negative product of two of them) and the centre lies inside the face: a fold of the surface there.
+fn fold_in(face: FaceRef<'_>, surface: &Surface, cell: Box2, corners: [Vec2; 4]) -> Option<Vec3> {
+    let mid = cell.center();
+    let normal = |uv: Vec2| {
+        let d = surface.derivatives(uv.x, uv.y, 1);
+        d.at(1, 0).cross(d.at(0, 1))
+    };
+    let normals: Vec<Vec3> = corners.iter().chain([&mid]).map(|&uv| normal(uv)).collect();
+    let apart = normals
+        .iter()
+        .enumerate()
+        .any(|(i, a)| normals[i + 1..].iter().any(|b| a.dot(*b) < 0.0));
+    (apart && face.classify(mid) == Containment::Inside).then(|| surface.eval(mid.x, mid.y))
 }
 
 /// The minimum size and the deviation of the lanes of an edge.

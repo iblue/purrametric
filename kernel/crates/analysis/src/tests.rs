@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use pm_arena::Id;
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Frame, Law, Line, Line2,
-    NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceEval, Torus,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
+    ExtrusionSurface, Frame, Law, Line, Line2, NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceEval,
+    Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
@@ -815,6 +816,96 @@ fn boxes_and_polylines() {
         world.vertex(v).bounding_box(&move_up),
         pm_numerics::Box3::from_point(Vec3::new(1.0, 2.0, 13.0))
     );
+}
+
+/// The round of radius 1.2 of the rim of an elliptic boss (wall the extrusion along z of the ellipse with the semi-axes
+/// 10 along x and 4 along y, top z = 10), over [−0.3, 0.3] of the rim about its vertex on x, not folded. There the rim
+/// bends with the radius b² / a = 1.6, the centre of the ball runs on its offset by the radius, bent with
+/// 1 / (1.6 − 1.2) = 2.5, more tightly than the radius (r · κ = 3): the surface folds where its cross section faces the
+/// centre of curvature of the rim, without collapsing to a point as on a rotation.
+fn tight_rim_round() -> Surface {
+    let ellipse = |z: f64| Curve::Ellipse(Ellipse::new(frame(z), 10.0, 4.0));
+    let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse(0.0), Vec3::Z)));
+    let top = Surface::Plane(Plane::new(frame(10.0)));
+    let start = -0.3;
+    let on_top = top.uv_of(ellipse(10.0).eval(start), Vec2::ZERO).expect("a plane");
+    Surface::Blend(Arc::new(
+        BlendSurface::new(
+            BlendSupport::Surface(wall, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
+            Arc::new(BlendSection::Circular(Law::Constant(1.2))),
+            ellipse(10.0),
+            start,
+            -start,
+            BlendStart::Edge([Vec2::new(start, 10.0), on_top]),
+        )
+        .expect("a cross section everywhere"),
+    ))
+}
+
+/// A sheet of the one face [u0, u1] × [v0, v1] of `surface`, bounded by its parameter lines, everything named.
+fn rectangle_on(surface: Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> (World, FaceId) {
+    let mut world = World::new();
+    let shell = sheet(&mut world, 4);
+    let line = |axis: ParameterAxis, at: f64| surface.parameter_line(axis, at).expect("a parameter line");
+    let corner = |w: &mut World, u: f64, v: f64| w.add_vertex(surface.eval(u, v), None, None);
+    let (a, b, c, d) = (
+        corner(&mut world, u0, v0),
+        corner(&mut world, u1, v0),
+        corner(&mut world, u1, v1),
+        corner(&mut world, u0, v1),
+    );
+    let bottom = world.add_edge(line(ParameterAxis::U, v0), u0, u1, Some(a), Some(b), None, None);
+    let right = world.add_edge(line(ParameterAxis::V, u1), v0, v1, Some(b), Some(c), None, None);
+    let top = world.add_edge(line(ParameterAxis::U, v1), u0, u1, Some(d), Some(c), None, None);
+    let left = world.add_edge(line(ParameterAxis::V, u0), v0, v1, Some(a), Some(d), None, None);
+    let along_u = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let along_v = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let lanes = vec![
+        lane(bottom, Direction::Along, along_u(v0)),
+        lane(right, Direction::Along, along_v(u1)),
+        lane(top, Direction::Against, along_u(v1)),
+        lane(left, Direction::Against, along_v(u0)),
+    ];
+    let face = world.add_face(
+        shell,
+        surface,
+        Facing::Outward,
+        name(13),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    name_all(&mut world);
+    (world, face)
+}
+
+#[test]
+fn the_fold_check_finds_a_face_that_folds_its_surface_and_no_fold_beside_it() {
+    let round = tight_rim_round();
+    // At the vertex of the rim the normal S_u × S_v points along the radius vector of the cross section at the shoulder
+    // (v = 0, the point nearest to the rim) and against it where the cross section faces the centre of curvature of the
+    // rim (v = π), beyond the fold.
+    let along_radius = |v: f64| {
+        let d = round.derivatives(0.0, v, 1);
+        let radius = d.at(0, 0) - (round.eval(0.0, v) + round.eval(0.0, v + PI)) * 0.5;
+        d.at(1, 0).cross(d.at(0, 1)).dot(radius)
+    };
+    assert!(along_radius(0.0) > 0.0 && along_radius(PI) < 0.0 || along_radius(0.0) < 0.0 && along_radius(PI) > 0.0);
+    let (world, face) = rectangle_on(round.clone(), (-0.2, 0.2), (-3.0, 3.0));
+    assert_eq!(world.deep_check(None), vec![], "the full check does not look for folds");
+    let folds = world.fold_check(None);
+    assert!(
+        matches!(folds[..], [DeepCheckError::FaceFolds { face: f, .. }] if f == face),
+        "the band facing the centre of curvature folds: {folds:?}"
+    );
+    // The band about the shoulder lies before the fold.
+    let (world, _) = rectangle_on(round, (-0.2, 0.2), (-0.5, 0.5));
+    assert_eq!(world.fold_check(None), vec![]);
 }
 
 #[test]
