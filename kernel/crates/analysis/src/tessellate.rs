@@ -46,7 +46,8 @@ use pm_geometry::{
     representative_from, unroll,
 };
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, same_parameter, sqrt,
+    Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, compare_exact, larger_exact,
+    same_parameter, smaller_exact, sqrt,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -111,24 +112,51 @@ pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLU
 /// derivatives.
 fn chart_of(surface: &Surface, region: Box2, quality: MeshQuality) -> Chart {
     let ParameterScales { lengths, curvatures } = surface.parameter_scales(region);
-    let size = ((region.max.x - region.min.x) * lengths.x).max((region.max.y - region.min.y) * lengths.y);
+    let size = larger_exact(
+        (region.max.x - region.min.x) * lengths.x,
+        (region.max.y - region.min.y) * lengths.y,
+        "lengths of the region along its two directions, the larger of which is its size; a tie changes nothing",
+    );
     let middle = (region.min + region.max) * 0.5;
-    let curvature = surface
-        .derivatives(middle.x, middle.y, 2)
-        .fundamental_forms()
-        .map_or(curvatures.x.max(curvatures.y), |f| {
-            (f.l.abs() / f.e).max(f.n.abs() / f.g)
-        });
-    let step = if curvature > 0.0 {
-        sqrt(8.0 * quality.chord() / curvature)
-            .min(quality.angle() / curvature)
-            .min(size)
-    } else {
-        size
+    let curvature = surface.derivatives(middle.x, middle.y, 2).fundamental_forms().map_or(
+        larger_exact(
+            curvatures.x,
+            curvatures.y,
+            "curvatures along the parameter lines, the larger of which bounds the step; a tie changes nothing",
+        ),
+        |f| {
+            larger_exact(
+                f.l.abs() / f.e,
+                f.n.abs() / f.g,
+                "curvatures along the parameter lines, the larger of which bounds the step; a tie changes nothing",
+            )
+        },
+    );
+    // A curvature of zero has no step of its own. Any positive one has, bounded by the size, which a curvature near
+    // zero reaches: both branches give the same step there, so the comparison is exact.
+    let step = match compare_exact(
+        curvature,
+        0.0,
+        "a curvature that is not negative, whose step tends to the size as it goes to zero",
+    ) {
+        Ordering::Greater => {
+            let by_chord = sqrt(8.0 * quality.chord() / curvature);
+            smaller_exact(
+                smaller_exact(
+                    by_chord,
+                    quality.angle() / curvature,
+                    "steps the quality allows, the shortest of which holds; a tie changes nothing",
+                ),
+                size,
+                "steps the quality allows, the shortest of which holds; a tie changes nothing",
+            )
+        }
+        Ordering::Less | Ordering::Equal => size,
     };
     let shortest = TAU * step;
     assert!(
-        shortest > 0.0 && shortest.is_finite(),
+        shortest.is_finite()
+            && compare_exact(shortest, 0.0, "a step as computed, checked as the precondition") == Ordering::Greater,
         "a region with an extent has a finite step, got {step} over {region:?}"
     );
     surface.conformal_chart(region, shortest)
@@ -176,11 +204,13 @@ trait Meshed {
 fn pole_axis(surface: &Surface, uv: Vec2) -> Option<usize> {
     surface.is_pole(uv, LINEAR_RESOLUTION).then(|| {
         let d = surface.derivatives(uv.x, uv.y, 1);
-        if d.at(1, 0).length() <= d.at(0, 1).length() {
-            0
-        } else {
-            1
-        }
+        let u_contracts = compare_exact(
+            d.at(1, 0).length(),
+            d.at(0, 1).length(),
+            "the lengths of the derivatives at a pole, of which the one along the contracting line vanishes: far \
+             apart",
+        ) != Ordering::Greater;
+        if u_contracts { 0 } else { 1 }
     })
 }
 
@@ -230,7 +260,12 @@ pub(crate) struct Patch {
 /// O(points · log points), as for a face.
 pub(crate) fn mesh_patch(surface: &Surface, uv: Box2, quality: MeshQuality) -> Patch {
     assert!(
-        uv.is_finite() && uv.area() > 0.0,
+        uv.is_finite()
+            && compare_exact(
+                uv.area(),
+                0.0,
+                "the area of a rectangle as given, checked as the precondition"
+            ) == Ordering::Greater,
         "a patch is a finite rectangle with area, got {uv:?}"
     );
     let corners = vec![
@@ -495,7 +530,13 @@ impl<'w> PlaneRegion<'w> {
                 Err(TriangulationError::Crossing) => {
                     // The polylines of two loops cross because the loops lie closer than the chord: sample the
                     // boundary finer.
-                    if chord <= FINEST_BOUNDARY_CHORD {
+                    let finest = compare_exact(
+                        chord,
+                        FINEST_BOUNDARY_CHORD,
+                        "a chord halved from the quality against the finest one, which is the bound of the halving: \
+                         a chord at it is not halved again",
+                    ) != Ordering::Greater;
+                    if finest {
                         invalid_face(face, format!("its loops cross at a chord of {chord}"));
                     }
                     chord /= 2.0;
@@ -543,7 +584,7 @@ impl<'w> PlaneRegion<'w> {
                 return false;
             };
             let (s, t) = lp.lane.uv_range();
-            if s > t {
+            if is_descending(s, t) {
                 lp.ts.iter().rev().eq(shared.iter())
             } else {
                 lp.ts[..] == shared[..]
@@ -577,7 +618,7 @@ impl<'w> PlaneRegion<'w> {
                         .to_vec(),
                 };
                 let (s, t) = lane.uv_range();
-                if s > t {
+                if is_descending(s, t) {
                     ts.reverse();
                 }
                 indices.push(lanes.len());
@@ -659,7 +700,14 @@ impl<'w> PlaneRegion<'w> {
                         let j = lanes[i]
                             .ts
                             .iter()
-                            .position(|&s| s == t)
+                            .position(|&s| {
+                                compare_exact(
+                                    s,
+                                    t,
+                                    "samples of one edge, found again by their values: equal values are the same \
+                                     sample",
+                                ) == Ordering::Equal
+                            })
                             .expect("the shared samples hold the samples on the seams");
                         (i, j)
                     })
@@ -823,7 +871,13 @@ impl<'w> PlaneRegion<'w> {
                 }
                 let (start, _) = lp.lane.range();
                 let (s, _) = lp.lane.uv_range();
-                if s != start {
+                let reversed = compare_exact(
+                    s,
+                    start,
+                    "the start of the range in the direction of travel, one of the ends of the range itself: equal \
+                     exactly where the lane runs along its edge",
+                ) != Ordering::Equal;
+                if reversed {
                     flat.reverse();
                 }
                 edges.push(mesh_edge(lp.lane, &flat));
@@ -871,6 +925,16 @@ fn vertex_of(tri: &Triangulation, places: &[Vec<(usize, usize)>], chain: usize, 
     tri.input_vertices()[polygon][position]
 }
 
+/// True if the range (s, t) of a lane in its direction of travel runs against its edge: s > t. The ends of the range
+/// of an edge, which are distinct, compare exactly.
+fn is_descending(s: f64, t: f64) -> bool {
+    compare_exact(
+        s,
+        t,
+        "the ends of the range of an edge, distinct, in the order of travel",
+    ) == Ordering::Greater
+}
+
 /// The period along `d`.
 fn period(periods: (Option<f64>, Option<f64>), d: usize) -> f64 {
     let p = if d == 0 { periods.0 } else { periods.1 };
@@ -893,11 +957,18 @@ fn crossings(points: &[Vec2], d: usize, a: f64, p: f64, along: bool) -> Option<u
     let mut previous: Option<Vec2> = None;
     for q in points {
         let t = snapped(q.component(d));
-        if ts.last() == Some(&t) {
+        let repeated = ts.last().is_some_and(|&last| {
+            compare_exact(
+                last,
+                t,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ) == Ordering::Equal
+        });
+        if repeated {
             // Two points apart on one line, beyond the rounding of the ends of two lanes at a vertex: the polyline
             // runs along it (the step of a notch on the seam).
             let o = 1 - d;
-            if !along && t == t.round() && previous.is_some_and(|p| !same_parameter(p.component(o), q.component(o))) {
+            if !along && on_line(t) && previous.is_some_and(|p| !same_parameter(p.component(o), q.component(o))) {
                 return None;
             }
         } else {
@@ -907,28 +978,59 @@ fn crossings(points: &[Vec2], d: usize, a: f64, p: f64, along: bool) -> Option<u
     }
     let n = ts.len() - 1;
     let shift = (ts[n] - ts[0]).round();
-    let on = |t: f64| t == t.round();
     let mut count = 0;
     for i in 0..n {
         let (t0, t1) = (ts[i], ts[i + 1]);
-        let (lo, hi) = (t0.min(t1), t0.max(t1));
+        let (lo, hi) = (
+            smaller_exact(
+                t0,
+                t1,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ),
+            larger_exact(
+                t0,
+                t1,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ),
+        );
         // The lines strictly inside the segment.
-        let first = if on(lo) { lo + 1.0 } else { lo.ceil() };
-        let last = if on(hi) { hi - 1.0 } else { hi.floor() };
-        if last >= first {
+        let first = if on_line(lo) { lo + 1.0 } else { lo.ceil() };
+        let last = if on_line(hi) { hi - 1.0 } else { hi.floor() };
+        if compare_exact(
+            last,
+            first,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ) != Ordering::Less
+        {
             count += (last - first) as usize + 1;
         }
         // The point at its start, if it lies on a line: its neighbours on both sides, the one before it read across
-        // the end of the cycle.
-        if on(t0) {
+        // the end of the cycle. Neither lies on the line (a point snapped onto it is the same point and was left out),
+        // so the product is not zero.
+        if on_line(t0) {
             let before = if i == 0 { ts[n - 1] - shift } else { ts[i - 1] };
-            if (before - t0) * (t1 - t0) >= 0.0 {
+            if compare_exact(
+                (before - t0) * (t1 - t0),
+                0.0,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ) != Ordering::Less
+            {
                 return None;
             }
             count += 1;
         }
     }
     Some(count)
+}
+
+/// True if the coordinate `t`, in periods from a line of [`crossings`], lies on a line: a whole number, as a
+/// coordinate snapped onto a line is.
+fn on_line(t: f64) -> bool {
+    compare_exact(
+        t,
+        t.round(),
+        "coordinates of the polylines as built, which the triangulation takes exactly",
+    ) == Ordering::Equal
 }
 
 /// The polyline of a loop in the parameter plane, as the polylines of its lanes in its order, and whether it winds.
@@ -956,7 +1058,24 @@ fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f6
         lanes.iter().any(|lane| {
             lane.windows(2).any(|w| {
                 let (x, y) = (w[0].component(d), w[1].component(d));
-                representative_from(a, x.min(y), p) <= x.max(y)
+                let line = representative_from(
+                    a,
+                    smaller_exact(
+                        x,
+                        y,
+                        "coordinates of the polylines as built, which the triangulation takes exactly",
+                    ),
+                    p,
+                );
+                compare_exact(
+                    line,
+                    larger_exact(
+                        x,
+                        y,
+                        "coordinates of the polylines as built, which the triangulation takes exactly",
+                    ),
+                    "coordinates of the polylines as built, which the triangulation takes exactly",
+                ) != Ordering::Greater
             })
         })
     };
@@ -969,7 +1088,13 @@ fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f6
         .iter()
         .flat_map(|(points, _)| points.iter().map(|q| representative_from(q.component(d), preferred, p)))
         .collect();
-    xs.sort_by(f64::total_cmp);
+    xs.sort_by(|x, y| {
+        compare_exact(
+            *x,
+            *y,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        )
+    });
     xs.dedup();
     let mut gaps: Vec<(f64, f64)> = (0..xs.len())
         .map(|i| {
@@ -977,7 +1102,14 @@ fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f6
             (next - xs[i], (xs[i] + next) / 2.0)
         })
         .collect();
-    gaps.sort_by(|x, y| y.0.total_cmp(&x.0));
+    // Widest first; the sort is stable, so the first of equal gaps stays first.
+    gaps.sort_by(|x, y| {
+        compare_exact(
+            y.0,
+            x.0,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        )
+    });
     // After the middles of the gaps the lines through the points, along which a lane may run.
     let candidates: Vec<f64> = std::iter::once(preferred)
         .chain(gaps.into_iter().map(|(_, m)| m))
@@ -1007,13 +1139,25 @@ fn place_chains(
             c.shift(by);
         }
     }
-    let lowest = |c: &Chain, d: usize| c.points.iter().fold(f64::INFINITY, |m, q| m.min(q.uv.component(d)));
+    let lowest = |c: &Chain, d: usize| {
+        c.points.iter().fold(f64::INFINITY, |m, q| {
+            smaller_exact(
+                m,
+                q.uv.component(d),
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            )
+        })
+    };
     for d in 0..2 {
         let Some(p) = (if d == 0 { periods.0 } else { periods.1 }) else {
             continue;
         };
         let reference = match seam {
-            Some((sd, a, _)) if sd == d => a.min(a + lower_direction(d) * p),
+            Some((sd, a, _)) if sd == d => smaller_exact(
+                a,
+                a + lower_direction(d) * p,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ),
             Some(_) => continue,
             None => {
                 if outer.is_some() {
@@ -1060,11 +1204,39 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
         for j in 0..ts.len() - 1 {
             let (ca, cb) = (pcurve.eval(ts[j]).component(d), pcurve.eval(ts[j + 1]).component(d));
             // The first line of the seam at or after the lower end of the chord, if it is not beyond the upper.
-            let target = representative_from(a, ca.min(cb), p);
-            if target > ca.max(cb) {
+            let target = representative_from(
+                a,
+                smaller_exact(
+                    ca,
+                    cb,
+                    "coordinates of the polylines as built, which the triangulation takes exactly",
+                ),
+                p,
+            );
+            if compare_exact(
+                target,
+                larger_exact(
+                    ca,
+                    cb,
+                    "coordinates of the polylines as built, which the triangulation takes exactly",
+                ),
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ) == Ordering::Greater
+            {
                 continue;
             }
-            let (lo, hi) = (ts[j].min(ts[j + 1]), ts[j].max(ts[j + 1]));
+            let (lo, hi) = (
+                smaller_exact(
+                    ts[j],
+                    ts[j + 1],
+                    "samples of one lane, ordered as given; a tie changes nothing",
+                ),
+                larger_exact(
+                    ts[j],
+                    ts[j + 1],
+                    "samples of one lane, ordered as given; a tie changes nothing",
+                ),
+            );
             let f = |t: f64| {
                 let dv = pcurve.derivatives(t, 1);
                 (dv.at(0).component(d) - target, dv.at(1).component(d))
@@ -1176,11 +1348,12 @@ fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], periods:
             // The chain runs the lane from its first sample, the start of its edge if they ascend.
             let lp = &lanes[*i];
             let edge = lp.lane.edge();
-            let at_first = if lp.ts[0] <= lp.ts[lp.ts.len() - 1] {
-                edge.start()
-            } else {
-                edge.end()
-            };
+            let ascending = compare_exact(
+                lp.ts[0],
+                lp.ts[lp.ts.len() - 1],
+                "the first and the last sample of a lane, its ends, distinct and ordered as the chain runs",
+            ) != Ordering::Greater;
+            let at_first = if ascending { edge.start() } else { edge.end() };
             let Some(vertex) = at_first else {
                 continue;
             };
@@ -1300,10 +1473,11 @@ fn polygons(
         let o = 1 - d;
         let mut strips: Vec<usize> = (0..chains.len()).filter(|&k| chains[k].winding != 0).collect();
         strips.sort_by(|&x, &y| {
-            chains[x].points[0]
-                .uv
-                .component(o)
-                .total_cmp(&chains[y].points[0].uv.component(o))
+            compare_exact(
+                chains[x].points[0].uv.component(o),
+                chains[y].points[0].uv.component(o),
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            )
         });
         let mut pending: Option<Option<usize>> = None;
         let mut bands: Vec<(Option<usize>, Option<usize>)> = Vec::new();
@@ -1396,7 +1570,13 @@ fn polygons(
         let domain = surface.domain(Box2::unbounded()).range;
         let (pu, pv) = surface.periods();
         let range = |lo: f64, hi: f64, p: Option<f64>, hole_lo: f64, hole_hi: f64| match p {
-            Some(p) if hole_lo <= hole_hi => {
+            Some(p)
+                if compare_exact(
+                    hole_lo,
+                    hole_hi,
+                    "the bounds of the box of the holes, reversed where there is none",
+                ) != Ordering::Greater =>
+            {
                 let c = (hole_lo + hole_hi) / 2.0;
                 (c - p / 2.0, c + p / 2.0)
             }
