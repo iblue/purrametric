@@ -596,3 +596,19 @@ fn the_rounds_of_the_pocket_of_a_bowl_build_at_every_millimetre_below_its_wall()
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Rises);
 }
+
+/// The radii of the rounds of the bowl at and beyond its wall of 10: at 10 the contact curve of the round of the mouth
+/// on the front runs along the outer edge of the front, beyond it the front is narrower than the radius.
+const BOWL_BEYOND_RADII: [f64; 2] = [10.0, 12.0];
+
+#[test]
+fn the_rounds_of_the_pocket_of_a_bowl_fail_cleanly_at_and_beyond_its_wall() {
+    // At 10 the contact curve on the front runs along its outer edge on past the end of the chain, where the
+    // continuation of the edge between the front and the flank is not sought on a stretch along an edge; beyond 10 the
+    // front is notched over its outer edge, whose face is cut beyond the cap. Neither is resolved: the fillet fails,
+    // cleanly, with the body before it.
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(BOWL_TEST), "Fillet 2", &BOWL_BEYOND_RADII)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&points, 1, "Fillet 2");
+}
