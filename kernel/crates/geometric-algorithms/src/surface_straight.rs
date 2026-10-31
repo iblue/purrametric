@@ -14,9 +14,7 @@ use std::f64::consts::TAU;
 use pm_geometry::{
     Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval, covers_period,
 };
-use pm_numerics::{
-    Box2, Comparison, Range, Transform, Vec2, Vec3, classify, compare_parameters, larger_exact, smaller_exact,
-};
+use pm_numerics::{Box2, Comparison, Range, Transform, Vec2, Vec3, classify};
 
 use crate::create::{lies_in_plane, on_plane};
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
@@ -212,23 +210,7 @@ fn moved_profile(e: &ExtrusionSurface, origin: Vec3, region: &SearchRegion, tol:
 /// The meet of two optional ranges of the parameter of a line; empty where they do not overlap by more than the
 /// parameter resolution (a sliver, where the line only grazes the region, is no range).
 fn clip(a: Option<Range>, b: Option<Range>) -> Option<Range> {
-    let ((a0, a1), (b0, b1)) = (a?.ends(), b?.ends());
-    let (lo, hi) = (
-        larger_exact(
-            a0,
-            b0,
-            "starts of ranges, the later of which starts their meet; a tie changes nothing",
-        ),
-        smaller_exact(
-            a1,
-            b1,
-            "ends of ranges, the earlier of which ends their meet; a tie changes nothing",
-        ),
-    );
-    match compare_parameters(lo, hi) {
-        Comparison::Less => Some(Range::new(lo, hi)),
-        Comparison::Within | Comparison::Greater => None,
-    }
+    a?.overlap(b?)
 }
 
 /// The curve in the parameter plane of a straight surface of the line x + t · d, where x is the point of its section

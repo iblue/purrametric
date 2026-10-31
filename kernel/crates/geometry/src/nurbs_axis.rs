@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Comparison, compare_exact, compare_parameters, is_sliver, larger_exact, part_at, part_bound, smaller_exact,
+    Comparison, Range, compare_exact, compare_parameters, is_sliver, larger_exact, part_at, part_bound, smaller_exact,
 };
 
 use crate::knots::KnotVector;
@@ -207,25 +207,8 @@ impl Axis<'_> {
             let mut turn = periods_up_to(k0, t0, period);
             loop {
                 let base = k0 + turn * period;
-                let (a, b) = (
-                    larger_exact(
-                        t0,
-                        base,
-                        "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
-                    ),
-                    smaller_exact(
-                        t1,
-                        base + period,
-                        "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
-                    ),
-                );
-                if compare_exact(
-                    a,
-                    b,
-                    "the inner bounds of a range and a period: past each other they do not meet",
-                ) != Ordering::Greater
-                {
-                    self.intervals(a, b, turn, turn * period, &mut visit);
+                if let Some(part) = Range::new(t0, t1).meet_exact(Range::new(base, base + period)) {
+                    self.intervals(part.lo(), part.hi(), turn, turn * period, &mut visit);
                 }
                 turn += 1.0;
                 if compare_exact(
@@ -324,18 +307,11 @@ impl Axis<'_> {
             if ends_at_a == Ordering::Less || starts_after_b || (ends_at_a == Ordering::Equal && positive) {
                 continue;
             }
+            let (lo, hi) = Range::new(a, b).inner_ends(Range::new(x, y));
             visit(Piece {
                 kind: Kind::Interval(span),
-                lo: larger_exact(
-                    a,
-                    x,
-                    "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
-                ),
-                hi: smaller_exact(
-                    b,
-                    y,
-                    "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
-                ),
+                lo,
+                hi,
                 turn,
                 shift,
             });

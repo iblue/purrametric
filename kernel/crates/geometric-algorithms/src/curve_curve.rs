@@ -46,9 +46,9 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, acos, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at, same_parameter,
-    smaller_exact, sqrt,
+    Box3, Comparison, Lipschitz, MODEL_EXTENT, Meeting, Placement, Range, Roots, Vec2, Vec3, acos, atan2, clamp_exact,
+    classify, compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at,
+    same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::{
@@ -896,38 +896,15 @@ impl Pair<'_> {
             Ordering::Less => -1.0,
         };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
-        let (jl, jh) = (
-            smaller_exact(
-                ja,
-                jb,
-                "the range of the second circle in angles of the first, in either order",
-            ),
-            larger_exact(
-                ja,
-                jb,
-                "the range of the second circle in angles of the first, in either order",
-            ),
-        );
+        let (jl, jh) = Range::spanning(ja, jb).ends();
         let first = periods_from(jh, self.t0, TAU);
         let last = periods_up_to(jl, self.t1, TAU);
         let mut k = first;
         while compare_exact(k, last, "counts of periods, whole numbers") != Ordering::Greater {
-            let lo = larger_exact(
-                self.t0,
-                jl + TAU * k,
-                "the ends of two ranges, of which the intersection is taken",
-            );
-            let hi = smaller_exact(
-                self.t1,
-                jh + TAU * k,
-                "the ends of two ranges, of which the intersection is taken",
-            );
             // Ranges that meet within the parameter resolution share a point: a piece of no length, a touch.
-            let meets = match compare_parameters(hi, lo) {
-                Comparison::Greater | Comparison::Within => true,
-                Comparison::Less => false,
-            };
-            if meets {
+            let meeting = Range::new(self.t0, self.t1).meet(Range::new(jl + TAU * k, jh + TAU * k));
+            if let Meeting::Overlap(piece) | Meeting::Touch(piece) = meeting {
+                let (lo, hi) = piece.ends();
                 // The length of the piece on the circle against the tolerance: within it, a point.
                 if classify(c1.radius() * (hi - lo), self.tol) != Comparison::Greater {
                     let middle = (lo + hi) / 2.0;

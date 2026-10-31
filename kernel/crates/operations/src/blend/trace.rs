@@ -40,8 +40,8 @@ use pm_geometry::{
     SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, larger_exact, parameter_step, same_parameter,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, clamp_exact,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, parameter_step, same_parameter,
     smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
@@ -3325,29 +3325,17 @@ impl<'w> Builder<'w> {
         // of the cross section with that edge, and which brings no other edge than the crossing where the curve left.
         let holds_edge = e.lane_in(support).is_some();
         for segment in &out {
-            let (lo, hi) = (
-                larger_exact(
-                    segment.t0,
-                    t0,
-                    "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
-                ),
-                smaller_exact(
-                    segment.t1,
-                    t1,
-                    "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
-                ),
-            );
             let unbounded = same_parameter(segment.t0, a) || same_parameter(segment.t1, b);
             // An overlap of the segment with the edge not longer than the parameter resolution is a sliver
             // (`is_sliver`), with no strip beside the edge of its own.
-            let over_edge = match compare_parameters(lo, hi) {
-                Comparison::Less => true,
-                Comparison::Within | Comparison::Greater => false,
+            let over_edge = Range::new(segment.t0, segment.t1).overlap(Range::new(t0, t1));
+            let Some(over_edge) = over_edge else {
+                continue;
             };
-            if !holds_edge || !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded || !over_edge {
+            if !holds_edge || !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded {
                 continue;
             }
-            if let Some(crossed) = self.strip_crossing(piece, side, (lo + hi) / 2.0)? {
+            if let Some(crossed) = self.strip_crossing(piece, side, (over_edge.lo() + over_edge.hi()) / 2.0)? {
                 let crossed = self.world.edge(crossed);
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
                 self.overflow(piece, chain, crossed, at_chain_end)?;
@@ -4418,25 +4406,12 @@ impl<'w> Builder<'w> {
         // and the radius is what does not fit; an error of its own, while TooBig already says that the ball does not
         // fit between the faces.
         let e = self.world.edge(piece.edge);
-        let beside = (
-            larger_exact(
-                piece.range.0,
-                e.t0(),
-                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
-            ),
-            smaller_exact(
-                piece.range.1,
-                e.t1(),
-                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
-            ),
-        );
         // A piece beside the edge not longer than the parameter resolution is a sliver, with no strip of its own.
-        let on_edge = match compare_parameters(beside.0, beside.1) {
-            Comparison::Less => true,
-            Comparison::Within | Comparison::Greater => false,
-        };
-        if on_edge && !segments.iter().any(|s| touches_within(s, beside)) {
-            return Err(BlendError::TooBig(piece.edge, (beside.0 + beside.1) / 2.0));
+        let beside = Range::new(piece.range.0, piece.range.1).overlap(Range::new(e.t0(), e.t1()));
+        if let Some(beside) = beside
+            && !segments.iter().any(|s| touches_within(s, beside))
+        {
+            return Err(BlendError::TooBig(piece.edge, (beside.lo() + beside.hi()) / 2.0));
         }
         let mut sides: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
         for (side, (uses, out)) in sides.iter_mut().zip(segments).enumerate() {
@@ -4853,28 +4828,12 @@ fn vertex_at(edge: EdgeRef<'_>, s: f64) -> Option<VertexId> {
     }
 }
 
-/// Whether a contact curve, by its `segments`, lies on its support somewhere within `(lo, hi)` of its parameter:
-/// a segment inside the support or along an edge of it overlaps that range by more than a point.
-fn touches_within(segments: &[Segment], (lo, hi): (f64, f64)) -> bool {
+/// Whether a contact curve, by its `segments`, lies on its support somewhere within `range` of its parameter: a segment
+/// inside the support or along an edge of it overlaps that range by more than a point.
+fn touches_within(segments: &[Segment], range: Range) -> bool {
     segments.iter().any(|s| {
-        let (a, b) = (
-            larger_exact(
-                s.t0,
-                lo,
-                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
-            ),
-            smaller_exact(
-                s.t1,
-                hi,
-                "ends of ranges on one curve, the inner of which bounds their overlap; a tie changes nothing",
-            ),
-        );
-        // An overlap not longer than the parameter resolution is a point.
-        let overlaps = match compare_parameters(a, b) {
-            Comparison::Less => true,
-            Comparison::Within | Comparison::Greater => false,
-        };
-        matches!(s.kind, SheetCurveKind::Contact(..) | SheetCurveKind::OnEdge(_)) && overlaps
+        matches!(s.kind, SheetCurveKind::Contact(..) | SheetCurveKind::OnEdge(_))
+            && Range::new(s.t0, s.t1).overlap(range).is_some()
     })
 }
 

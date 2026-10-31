@@ -313,7 +313,7 @@ impl Box3 {
     /// O(1), no allocation.
     pub fn intersects_segment(&self, a: Vec3, b: Vec3) -> bool {
         self.clip_line(a, b - a)
-            .is_some_and(|line| line.lo().max(0.0) <= line.hi().min(1.0))
+            .is_some_and(|line| line.meet_exact(Range::new(0.0, 1.0)).is_some())
     }
 
     /// The range of t in which the line `origin` + t · `direction` lies in the box (its boundary included), by the

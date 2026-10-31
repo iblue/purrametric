@@ -34,8 +34,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface, covers_period};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, larger_exact, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Meeting, Range, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_with_tolerance, larger_exact,
 };
 
 use crate::create::{lies_in_plane, on_plane};
@@ -140,52 +140,27 @@ struct Profile {
 
 /// The range of heights and the largest distance from the axis over the box of the search region in space.
 fn extent(axis: &Axis, region: &SearchRegion) -> (f64, f64, f64) {
-    let (mut lo, mut hi, mut far) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
-    for c in region.space.corners() {
-        let h = axis.height(c);
-        lo = smaller_exact(
-            lo,
-            h,
-            "heights of the corners, the outermost of which bound them; a tie changes nothing",
-        );
-        hi = larger_exact(
-            hi,
-            h,
-            "heights of the corners, the outermost of which bound them; a tie changes nothing",
-        );
-        far = larger_exact(
+    let corners = region.space.corners();
+    let (lo, hi) = Range::hull(corners.map(|c| axis.height(c)))
+        .expect("a box has corners")
+        .ends();
+    let far = corners.iter().fold(0.0_f64, |far, &c| {
+        larger_exact(
             far,
             (c - axis.origin).perpendicular_to(axis.z).length(),
             "distances of the corners from the axis, the largest of which bounds them; a tie changes nothing",
-        );
-    }
+        )
+    });
     (lo, hi, far)
 }
 
 /// The meet of a range of parameters with another; empty where they are apart by more than the parameter resolution.
 /// Ranges that touch within the resolution meet in a range of a point, e.g. the range of heights of a region against
 /// that of a cylinder whose rim it ends at, where a plane cuts it in the circle of the rim.
-fn meet((a0, a1): (f64, f64), (b0, b1): (f64, f64)) -> Option<(f64, f64)> {
-    let (lo, hi) = (
-        larger_exact(
-            a0,
-            b0,
-            "starts of ranges, the later of which starts their meet; a tie changes nothing",
-        ),
-        smaller_exact(
-            a1,
-            b1,
-            "ends of ranges, the earlier of which ends their meet; a tie changes nothing",
-        ),
-    );
-    match compare_parameters(lo, hi) {
-        Comparison::Less => Some((lo, hi)),
-        // The ends a rounding apart, in either order: the range of the point between them.
-        Comparison::Within => Some((
-            smaller_exact(lo, hi, "ends a rounding apart, put in order; a tie changes nothing"),
-            larger_exact(lo, hi, "ends a rounding apart, put in order; a tie changes nothing"),
-        )),
-        Comparison::Greater => None,
+fn met(a: Range, b: Range) -> Option<Range> {
+    match a.meet(b) {
+        Meeting::Overlap(range) | Meeting::Touch(range) => Some(range),
+        Meeting::Apart => None,
     }
 }
 
@@ -216,27 +191,20 @@ fn about_own_axis(sp: &Sphere, axis: &Axis) -> bool {
 /// region.
 fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<Profile> {
     let (h_lo, h_hi, far) = extent(axis, region);
-    // The range between the ends a and b of v, ascending: the ends of the heights of the region run along ±z.
-    let ascending = |a: f64, b: f64| {
-        (
-            smaller_exact(a, b, "the two ends of a range, put in order; a tie changes nothing"),
-            larger_exact(a, b, "the two ends of a range, put in order; a tie changes nothing"),
-        )
-    };
-    let v_range = (uv.min.y, uv.max.y);
+    let v_range = Range::new(uv.min.y, uv.max.y);
     let (curve, range) = match s {
         Surface::Plane(p) => {
             let h = axis.height(p.frame().origin());
-            (Curve::Line(Line::new(axis.at(0.0, h), axis.x)), (0.0, far))
+            (Curve::Line(Line::new(axis.at(0.0, h), axis.x)), Range::new(0.0, far))
         }
         Surface::Cylinder(c) => {
             let f = c.frame();
             let sign = along(axis, f.z());
             let h = axis.height(f.origin());
             let line = Curve::Line(Line::new(axis.at(c.radius(), h), axis.z * sign));
-            // v runs along ±z from the height of the origin; the heights of the region bound it.
-            let (a, b) = ((h_lo - h) * sign, (h_hi - h) * sign);
-            (line, meet(v_range, ascending(a, b))?)
+            // v runs along ±z from the height of the origin; the heights of the region bound it, in either order.
+            let by_height = Range::spanning((h_lo - h) * sign, (h_hi - h) * sign);
+            (line, met(v_range, by_height)?)
         }
         Surface::Cone(c) => {
             let f = c.frame();
@@ -245,22 +213,20 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             let h = axis.height(f.origin());
             let direction = axis.x * sin + axis.z * (cos * sign);
             let line = Curve::Line(Line::new(axis.at(c.radius(), h), direction));
-            let (a, b) = ((h_lo - h) * sign / cos, (h_hi - h) * sign / cos);
-            let by_height = ascending(a, b);
-            let by_distance = (c.apex_v(), (far - c.radius()) / sin);
-            (line, meet(meet(v_range, by_height)?, by_distance)?)
+            let by_height = Range::spanning((h_lo - h) * sign / cos, (h_hi - h) * sign / cos);
+            let by_distance = Range::new(c.apex_v(), (far - c.radius()) / sin);
+            (line, met(met(v_range, by_height)?, by_distance)?)
         }
         Surface::Sphere(sp) => {
             let h = axis.height(sp.frame().origin());
             let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.z, axis.x.cross(axis.z));
             let half = Curve::Circle(Circle::new(frame, sp.radius()));
             // About its own axis the latitude is ±v of the sphere, and the region bounds it.
+            let latitudes = Range::new(-FRAC_PI_2, FRAC_PI_2);
             let range = if about_own_axis(sp, axis) {
-                let sign = along(axis, sp.frame().z());
-                let (a, b) = (v_range.0 * sign, v_range.1 * sign);
-                meet((-FRAC_PI_2, FRAC_PI_2), ascending(a, b))?
+                met(latitudes, v_range.scaled(along(axis, sp.frame().z())))?
             } else {
-                (-FRAC_PI_2, FRAC_PI_2)
+                latitudes
             };
             (half, range)
         }
@@ -276,13 +242,13 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             );
             let circle = Curve::Circle(Circle::new(tube, t.minor()));
             let valid = if t.is_spindle() {
-                (-t.spindle_end(), t.spindle_end())
+                Range::new(-t.spindle_end(), t.spindle_end())
             } else {
-                (-PI, PI)
+                Range::new(-PI, PI)
             };
-            let narrow = !covers_period(v_range.0, v_range.1, TAU);
+            let narrow = !covers_period(v_range.lo(), v_range.hi(), TAU);
             let v = match (t.is_spindle(), narrow) {
-                (true, true) => meet(valid, v_range)?,
+                (true, true) => met(valid, v_range)?,
                 (false, true) => v_range,
                 (_, false) => valid,
             };
@@ -294,8 +260,8 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
     };
     Some(Profile {
         curve,
-        t0: range.0,
-        t1: range.1,
+        t0: range.lo(),
+        t1: range.hi(),
     })
 }
 

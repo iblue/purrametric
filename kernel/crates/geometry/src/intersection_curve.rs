@@ -63,7 +63,7 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
-    MODEL_SPACING, Newton, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
+    MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
     clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, power_to_bernstein,
     same_parameter, sin, smaller_exact,
 };
@@ -1891,18 +1891,13 @@ impl TracedBranch {
                 };
                 let spline = &chunk.spline;
                 let (a, b) = spline.range();
-                // Ranges of the same parameter, intersected exactly: a tie changes nothing, and a touch is a piece of
-                // one point.
-                let (pl, ph) = (
-                    larger_exact(a, lo, "ends of ranges of the same parameter, intersected"),
-                    smaller_exact(b, hi, "ends of ranges of the same parameter, intersected"),
-                );
-                if compare_exact(pl, ph, "ends of ranges of the same parameter, intersected") != Ordering::Greater {
+                // Ranges of the same parameter, intersected exactly: a touch is a piece of one point.
+                if let Some(part) = Range::new(a, b).meet_exact(Range::new(lo, hi)) {
                     out.push(Piece {
                         spline,
                         error: chunk.error,
-                        lo: pl,
-                        hi: ph,
+                        lo: part.lo(),
+                        hi: part.hi(),
                         offset,
                         turns,
                     });
@@ -2752,8 +2747,8 @@ impl CurveEval for IntersectionCurve {
         if self.branch.closed {
             return CurveDomain::unlimited(t0, t1);
         }
-        // The seed lies at exactly 0, where both directions meet; the reach of a direction lies on the side of its
-        // end, so the domain is the range cut to it, a tie changing nothing.
+        // The seed lies at exactly 0, where both directions meet; the reach of a direction is `until` or a node short
+        // of it, so each end of the domain lies within the request on its side.
         let (hi, end) = match compare_exact(
             t1,
             0.0,
@@ -2771,16 +2766,8 @@ impl CurveEval for IntersectionCurve {
             Ordering::Equal | Ordering::Greater => (t0, None),
         };
         CurveDomain {
-            t0: larger_exact(
-                t0,
-                lo,
-                "an end of a range and the reach of the branch towards it, the nearer of which bounds the domain",
-            ),
-            t1: smaller_exact(
-                t1,
-                hi,
-                "an end of a range and the reach of the branch towards it, the nearer of which bounds the domain",
-            ),
+            t0: lo,
+            t1: hi,
             start,
             end,
         }

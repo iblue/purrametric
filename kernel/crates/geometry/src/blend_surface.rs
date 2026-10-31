@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, SolveError,
+    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, Range, SolveError,
     SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, same_parameter, sin,
     sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
@@ -1893,18 +1893,7 @@ impl BlendSurface {
         let mut out = vec![u0, u1];
         for (chunk, shift) in self.chunks_over(u0, u1) {
             // Ranges of the same parameter, intersected exactly: a range of one point has no spans.
-            let (lo, hi) = (
-                larger_exact(
-                    u0 - shift,
-                    chunk.lo,
-                    "ends of ranges of the same parameter, intersected",
-                ),
-                smaller_exact(
-                    u1 - shift,
-                    chunk.hi,
-                    "ends of ranges of the same parameter, intersected",
-                ),
-            );
+            let (lo, hi) = Range::new(u0 - shift, u1 - shift).inner_ends(Range::new(chunk.lo, chunk.hi));
             if compare_exact(hi, lo, "ends of ranges of the same parameter, intersected") == Ordering::Greater {
                 out.extend(chunk.spline.spans(lo, hi).into_iter().map(|k| k + shift));
             }
@@ -1980,26 +1969,10 @@ impl BlendSurface {
         }
         let (chunk, reduced) = self.chunk_at((a + b) / 2.0);
         let shift = (a + b) / 2.0 - reduced;
-        let (ra, rb) = (
-            larger_exact(
-                a - shift,
-                chunk.lo,
-                "ends of ranges of the same parameter, intersected; a range of one point is a span",
-            ),
-            smaller_exact(
-                b - shift,
-                chunk.hi,
-                "ends of ranges of the same parameter, intersected; a range of one point is a span",
-            ),
-        );
-        if compare_exact(
-            rb,
-            ra,
-            "ends of ranges of the same parameter, intersected; a range of one point is a span",
-        ) == Ordering::Less
-        {
-            return None;
-        }
+        // A range of one point is a span.
+        let (ra, rb) = Range::new(a - shift, b - shift)
+            .meet_exact(Range::new(chunk.lo, chunk.hi))?
+            .ends();
         let spline = &chunk.spline;
         let span = spline.knots().span((ra + rb) / 2.0);
         let segment = Segment::extracted(spline.knots(), span, |i| spline.point(i), |_| 1.0, false).subdivided(ra, rb);

@@ -8,7 +8,7 @@
 //! - **Conservative.** The range may be smaller than where the geometry is truly regular, never larger.
 //! - **Composite types report the bound of their part**, e.g. an extrusion ends where its profile ends.
 
-use pm_numerics::{Box2, Comparison, Vec2, compare_exact, compare_parameters, larger_exact, smaller_exact};
+use pm_numerics::{Box2, Comparison, Range, Vec2, compare_parameters};
 
 use crate::eval::SurfaceEval;
 use crate::intersection_curve::MARCH_STEPS_PER_SPAN;
@@ -185,16 +185,6 @@ impl Domain {
     /// Unbounded ends of the fixed range are ±∞. A side of the request within the parameter resolution of the fixed
     /// end reaches it: the end of the range is the end, and the side gets its limit.
     pub(crate) fn cut_in_v(within: Box2, v_min: f64, v_max: f64, limit: DomainLimit) -> Domain {
-        let lo = larger_exact(
-            within.min.y,
-            v_min,
-            "ends of ranges of one parameter, the inner of which bounds their overlap; a tie changes nothing",
-        );
-        let hi = smaller_exact(
-            within.max.y,
-            v_max,
-            "ends of ranges of one parameter, the inner of which bounds their overlap; a tie changes nothing",
-        );
         let mut limits = [None; 4];
         match compare_parameters(within.min.y, v_min) {
             Comparison::Less | Comparison::Within => limits[SurfaceSide::VMin.index()] = Some(limit),
@@ -204,18 +194,12 @@ impl Domain {
             Comparison::Within | Comparison::Greater => limits[SurfaceSide::VMax.index()] = Some(limit),
             Comparison::Less => {}
         }
-        let range = if compare_exact(
-            lo,
-            hi,
-            "the inner ends of two ranges as taken: an overlap past its end is empty, one of no width a line",
-        ) != std::cmp::Ordering::Greater
-        {
-            Box2::new(
-                pm_numerics::Vec2::new(within.min.x, lo),
-                pm_numerics::Vec2::new(within.max.x, hi),
-            )
-        } else {
-            Box2::empty()
+        let range = match Range::new(within.min.y, within.max.y).meet_exact(Range::new(v_min, v_max)) {
+            Some(v) => Box2::new(
+                pm_numerics::Vec2::new(within.min.x, v.lo()),
+                pm_numerics::Vec2::new(within.max.x, v.hi()),
+            ),
+            None => Box2::empty(),
         };
         Domain { range, limits }
     }

@@ -4116,18 +4116,7 @@ impl Known {
             .map(|w| Chord {
                 a: w[0].position,
                 b: w[1].position,
-                t: (
-                    larger_exact(
-                        w[0].t,
-                        raw.t0,
-                        "parameters of the guide and ends of a piece on its curve",
-                    ),
-                    smaller_exact(
-                        w[1].t,
-                        raw.t1,
-                        "parameters of the guide and ends of a piece on its curve",
-                    ),
-                ),
+                t: Range::new(w[0].t, w[1].t).inner_ends(Range::new(raw.t0, raw.t1)),
             })
             .collect();
         if chords.is_empty() {

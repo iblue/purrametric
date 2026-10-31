@@ -8,6 +8,22 @@ use std::cmp::Ordering;
 use crate::accuracy::compare_parameters;
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 
+/// How two ranges of one parameter meet: the answer of [`Range::meet`].
+///
+/// # Cost
+/// 24 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Meeting {
+    /// They overlap by more than the parameter resolution, over this range.
+    Overlap(Range),
+    /// They meet within the parameter resolution, in this range around the point between their inner ends: those ends
+    /// may lie a rounding past each other, the range has them in order. Whether that counts as a meeting is for the
+    /// caller to say; a touch of a rim is a point, a sliver of an overlap no range.
+    Touch(Range),
+    /// They lie apart by more than the parameter resolution.
+    Apart,
+}
+
 /// Where a parameter lies against a [`Range`].
 ///
 /// # Cost
@@ -186,6 +202,89 @@ impl Range {
     #[inline]
     pub fn scaled(self, factor: f64) -> Range {
         Range::spanning(product_of_bounds(self.lo, factor), product_of_bounds(self.hi, factor))
+    }
+
+    /// The inner ends of two ranges of one parameter: the later start and the earlier end. They may lie past each other,
+    /// the order says whether and how the ranges meet; [`Range::meet`] and [`Range::meet_exact`] are the two ways to read
+    /// it.
+    ///
+    /// # Preconditions
+    /// Both ranges belong to one parameter, whose ends are exactly comparable.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn inner_ends(self, other: Range) -> (f64, f64) {
+        (
+            larger_exact(
+                self.lo,
+                other.lo,
+                "starts of ranges of one parameter, the later of which starts their meet; a tie changes nothing",
+            ),
+            smaller_exact(
+                self.hi,
+                other.hi,
+                "ends of ranges of one parameter, the earlier of which ends their meet; a tie changes nothing",
+            ),
+        )
+    }
+
+    /// The part common to two ranges of one parameter, taken exactly, for ranges that are divided without a gap: empty
+    /// where they lie past each other, and a touch is a range of no width. No tolerance: it would open a gap between
+    /// neighbouring pieces, or make a piece overlap the next.
+    ///
+    /// # Preconditions
+    /// As [`Range::inner_ends`].
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn meet_exact(self, other: Range) -> Option<Range> {
+        let (lo, hi) = self.inner_ends(other);
+        match compare_exact(
+            lo,
+            hi,
+            "the inner ends of two ranges as taken: past each other they have nothing in common, a touch is a point",
+        ) {
+            Ordering::Less | Ordering::Equal => Some(Range { lo, hi }),
+            Ordering::Greater => None,
+        }
+    }
+
+    /// How two ranges of measured parameters meet, by [`compare_parameters`] of their inner ends: `Overlap` over them,
+    /// `Touch` where they lie within the parameter resolution of each other, in either order, `Apart` beyond it. The
+    /// measurement does not decide a touch; [`Range::overlap`] reads it as nothing, and a caller that reads it as a
+    /// point takes the range of [`Meeting::Touch`].
+    ///
+    /// # Preconditions
+    /// As [`Range::inner_ends`].
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn meet(self, other: Range) -> Meeting {
+        let (lo, hi) = self.inner_ends(other);
+        match compare_parameters(lo, hi) {
+            Comparison::Less => Meeting::Overlap(Range { lo, hi }),
+            Comparison::Within => Meeting::Touch(Range::spanning(lo, hi)),
+            Comparison::Greater => Meeting::Apart,
+        }
+    }
+
+    /// The overlap of two ranges of measured parameters, where it is longer than the parameter resolution: [`Range::meet`]
+    /// with a touch read as nothing, because a sliver is no range.
+    ///
+    /// # Preconditions
+    /// As [`Range::inner_ends`].
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn overlap(self, other: Range) -> Option<Range> {
+        match self.meet(other) {
+            Meeting::Overlap(range) => Some(range),
+            Meeting::Touch(_) | Meeting::Apart => None,
+        }
     }
 
     /// The largest absolute value of the numbers in the range: max(|lo|, |hi|), e.g. the bound of a factor whose values
@@ -381,6 +480,89 @@ mod tests {
             Range::new(0.0, f64::INFINITY),
             "a zero end against an infinite factor"
         );
+    }
+
+    #[test]
+    fn the_inner_ends_are_the_later_start_and_the_earlier_end() {
+        assert_eq!(Range::new(0.0, 2.0).inner_ends(Range::new(1.0, 3.0)), (1.0, 2.0));
+        assert_eq!(Range::new(1.0, 3.0).inner_ends(Range::new(0.0, 2.0)), (1.0, 2.0));
+        assert_eq!(
+            Range::new(0.0, 1.0).inner_ends(Range::new(2.0, 3.0)),
+            (2.0, 1.0),
+            "past each other"
+        );
+    }
+
+    #[test]
+    fn ranges_overlap_touch_or_lie_apart() {
+        let range = Range::new(0.0, 1.0);
+        let step = parameter_resolution_at(1.0);
+        assert_eq!(range.meet(Range::new(0.5, 2.0)), Meeting::Overlap(Range::new(0.5, 1.0)));
+        assert_eq!(range.meet(Range::new(1.0, 2.0)), Meeting::Touch(Range::point(1.0)));
+        assert_eq!(range.meet(Range::new(2.0, 3.0)), Meeting::Apart);
+        assert_eq!(range.meet(Range::new(1.0 + 2.0 * step, 2.0)), Meeting::Apart);
+        assert_eq!(
+            range.meet(Range::new(1.0 - 0.5 * step, 2.0)),
+            Meeting::Touch(Range::new(1.0 - 0.5 * step, 1.0)),
+            "a sliver of an overlap"
+        );
+    }
+
+    #[test]
+    fn a_touch_has_its_ends_in_order_also_a_rounding_past_each_other() {
+        let start = 1.0 + 0.5 * parameter_resolution_at(1.0);
+        assert_eq!(
+            Range::new(0.0, 1.0).meet(Range::new(start, 2.0)),
+            Meeting::Touch(Range::new(1.0, start))
+        );
+    }
+
+    #[test]
+    fn an_infinite_end_meets_like_a_finite_one() {
+        let inf = f64::INFINITY;
+        assert_eq!(Range::ALL.meet(Range::ALL), Meeting::Overlap(Range::ALL));
+        assert_eq!(
+            Range::new(-inf, 1.0).meet(Range::new(0.0, inf)),
+            Meeting::Overlap(Range::new(0.0, 1.0))
+        );
+        assert_eq!(
+            Range::new(0.0, inf).meet(Range::new(-inf, 0.0)),
+            Meeting::Touch(Range::point(0.0))
+        );
+        assert_eq!(Range::new(1.0, inf).meet(Range::new(-inf, 0.0)), Meeting::Apart);
+    }
+
+    #[test]
+    fn overlap_and_the_exact_meet_are_readings_of_the_meeting() {
+        // The special cases against the general one, over pairs from an overlap to apart.
+        let step = parameter_resolution_at(1.0);
+        let range = Range::new(0.0, 1.0);
+        for start in [
+            0.5,
+            1.0 - 2.0 * step,
+            1.0 - 0.5 * step,
+            1.0,
+            1.0 + 0.5 * step,
+            1.0 + 2.0 * step,
+            3.0,
+        ] {
+            let other = Range::new(start, 4.0);
+            let (lo, hi) = range.inner_ends(other);
+            match range.meet(other) {
+                Meeting::Overlap(part) => {
+                    assert_eq!(range.overlap(other), Some(part), "{start}");
+                    assert_eq!(range.meet_exact(other), Some(part), "{start}");
+                }
+                Meeting::Touch(part) => {
+                    assert_eq!(range.overlap(other), None, "{start}");
+                    assert_eq!(range.meet_exact(other), (lo <= hi).then_some(part), "{start}");
+                }
+                Meeting::Apart => {
+                    assert_eq!(range.overlap(other), None, "{start}");
+                    assert_eq!(range.meet_exact(other), None, "{start}");
+                }
+            }
+        }
     }
 
     #[test]

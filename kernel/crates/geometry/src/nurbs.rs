@@ -26,8 +26,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, binomial,
-    compare_exact, compare_parameters, larger_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError, Transform, Vec2, Vec3,
+    binomial, compare_exact, compare_parameters, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
+    sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -534,17 +535,10 @@ impl<P: InnerProductSpace> Nurbs<P> {
                 Comparison::Within | Comparison::Greater => true,
                 Comparison::Less => false,
             };
+        let (t0, t1) = Range::new(t0, t1).inner_ends(Range::new(from, to));
         CurveDomain {
-            t0: larger_exact(
-                t0,
-                from,
-                "ends of ranges of one parameter, the inner of which bounds their overlap; a tie changes nothing",
-            ),
-            t1: smaller_exact(
-                t1,
-                to,
-                "ends of ranges of one parameter, the inner of which bounds their overlap; a tie changes nothing",
-            ),
+            t0,
+            t1,
             start: folds_before.then_some(DomainLimit::Folds),
             end: folds_after.then_some(DomainLimit::Folds),
         }
