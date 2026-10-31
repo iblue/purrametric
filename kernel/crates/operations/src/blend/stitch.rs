@@ -2460,12 +2460,16 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         first.extend(chord.iter().cloned());
         let mut second = run(i, j);
         second.extend(chord.iter().rev().map(PlannedLane::reversed));
+        // A chord across the first loop of a band between two closed loops leaves the second loop to the part that goes
+        // around the band.
+        let mut holes = r.loops[1..].to_vec();
         for loop_lanes in [first, second] {
             let aligned = align(surface, &loop_lanes, world, None);
-            regions.push(Region {
-                piece,
-                loops: vec![aligned],
-            });
+            let mut loops = vec![aligned];
+            if goes_around(world, surface, &loops[0]) {
+                loops.append(&mut holes);
+            }
+            regions.push(Region { piece, loops });
         }
     }
     for ring in rings {
@@ -2482,6 +2486,35 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         });
     }
     regions
+}
+
+/// Whether the loop, its curves in a chain, goes around a period of the surface: it ends half a period or more from
+/// where it begins in the parameter plane, where a loop that does not ends where it begins.
+fn goes_around(world: &World, surface: &Surface, lanes: &[PlannedLane]) -> bool {
+    let end_of = |l: &PlannedLane, last: bool| {
+        let e = world.edge(l.edge);
+        l.pcurve.eval(if last == (l.direction == Direction::Along) {
+            e.t1()
+        } else {
+            e.t0()
+        })
+    };
+    let (Some(first), Some(last)) = (lanes.first(), lanes.last()) else {
+        return false;
+    };
+    let moved = end_of(last, true) - end_of(first, false);
+    let (pu, pv) = surface.periods();
+    let around = |d: f64, period: Option<f64>| {
+        period.is_some_and(|p| {
+            compare_exact(
+                d.abs(),
+                p / 2.0,
+                "the distance between the ends of a loop, 0 or a whole number of periods up to the tolerances of its \
+                 lanes, against half a period",
+            ) == Ordering::Greater
+        })
+    };
+    around(moved.x, pu) || around(moved.y, pv)
 }
 
 /// A chord of one of the regions along the open cuts: the region, the lanes from its outer loop to its outer loop in

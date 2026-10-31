@@ -2079,17 +2079,31 @@ fn an_elliptic_edge_needs_the_procedural_blend_surface() {
 }
 
 #[test]
-fn a_ring_whose_contact_curve_leaves_its_support_is_not_resolved_yet() {
-    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of
-    // r = 1 on the top face crosses that edge, which would split the closed curve at corners.
-    let mut world = World::new();
-    let (body, rim) = tilted_hole(&mut world, Vec3::new(0.0, 0.5, 1.0), 7.5);
-    let faces = world.body(body).faces().count();
-    assert_eq!(
-        fillet(&mut world, body, &[(vec![rim], 1.0)]),
-        Err(BlendError::Unsupported(BlendUnsupported::Ring(rim)))
-    );
-    assert_eq!(world.body(body).faces().count(), faces, "the body is unchanged");
+fn a_ring_whose_contact_curve_leaves_its_support_notches_the_edge_it_crosses() {
+    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of r = 1
+    // on the top face crosses that edge twice, a notch, and the back wall is cut by the band. The ring beside the edge
+    // loses less than the same ring in the middle of the top face, since the stretch beyond the edge has nothing to
+    // round on the top face, and most of what that one loses.
+    let removed = |y: f64| {
+        let mut world = World::new();
+        let (body, rim) = tilted_hole(&mut world, Vec3::new(0.0, 0.5, 1.0), y);
+        let before = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume;
+        fillet(&mut world, body, &[(vec![rim], 1.0)]).expect("the round of the rim");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+        before
+            - world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume
+    };
+    let (middle, beside) = (removed(5.0), removed(7.5));
+    assert!(beside < middle && beside > 0.5 * middle, "{beside} against {middle}");
 }
 
 #[test]
