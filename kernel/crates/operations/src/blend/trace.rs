@@ -3232,12 +3232,56 @@ impl<'w> Builder<'w> {
             }
             capped[k] = self.continuation((index, piece), side, v, k, (lo, hi))?;
         }
+        // Per extended end that is no mitre and no cap by a continuation, where the contact curve has left its support
+        // for good: at the first crossing at or beyond the end of the chain that leaves it, or at the end if it lies off
+        // the support there. The face beyond that crossing caps the blend; farther out the contact curve may run over
+        // the same support again (two arms of a plate side by side whose ends lie on one line, the round of the end of
+        // one reaching over the other), but no ball of this blend touches anything there, and its segments stay one.
+        let left: [Option<f64>; 2] = std::array::from_fn(|k| {
+            if !matches!(piece_ends[k], PieceEnd::Open(_)) || mitres[k].is_some() || capped[k].is_some() {
+                return None;
+            }
+            let end = if k == 0 { t0 } else { t1 };
+            let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
+            if meets
+                .iter()
+                .any(|m| inside(a, b, m.t) && compare_parameters(m.t, end) != inwards)
+            {
+                return None;
+            }
+            let mut places: Vec<&Crossing> = crossings
+                .iter()
+                .filter(|c| crosses_within(c, (a, b)))
+                .filter(|c| compare_parameters(if k == 0 { c.t0 } else { c.t1 }, end) != inwards)
+                .collect();
+            // With one place at most, nothing lies farther out to leave aside.
+            if places.len() < 2 {
+                return None;
+            }
+            if face.classify(contact.on_support.eval(end)) == Containment::Outside {
+                return Some(end);
+            }
+            if k == 0 {
+                places.reverse();
+            }
+            let leaving = if k == 0 {
+                Transition::Entering
+            } else {
+                Transition::Leaving
+            };
+            places
+                .iter()
+                .find(|c| c.kind == leaving)
+                .map(|c| if k == 0 { c.t0 } else { c.t1 })
+        });
         // Beyond a mitre or a cap by more than the parameter resolution; within it, at the mitre or the cap.
         let beyond = |c0: f64, c1: f64| {
             mitres[0].is_some_and(|m| compare_parameters(c1, m.t) == Comparison::Less)
                 || mitres[1].is_some_and(|m| compare_parameters(c0, m.t) == Comparison::Greater)
                 || capped[0].is_some_and(|(t, _)| compare_parameters(c1, t) == Comparison::Less)
                 || capped[1].is_some_and(|(t, _)| compare_parameters(c0, t) == Comparison::Greater)
+                || left[0].is_some_and(|t| compare_parameters(c1, t) == Comparison::Less)
+                || left[1].is_some_and(|t| compare_parameters(c0, t) == Comparison::Greater)
         };
         // Per place: its range on the contact curve, its corners, and the crossing it comes from (none for a meeting
         // with the contact curve of another blend, B6). A meeting beyond an end cut back to its cross section lies
@@ -3270,13 +3314,17 @@ impl<'w> Builder<'w> {
                 (Comparison::Greater, Comparison::Less) => false,
             };
             let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id())) || beyond_edge;
-            self.overflow(piece, chain, crossed, at_chain_end)?;
-            let first = self.crossing_corner(support, contact, crossing, false);
             let along = compare_exact(
                 crossing.t1,
                 crossing.t0,
                 "the ends of the place of a crossing, equal by construction for a hit in a point",
             ) == Ordering::Greater;
+            // A contact curve along the edge stops at it: the strip fills its support up to the edge, and no ball
+            // reaches beyond it, whatever the convexity of the edge.
+            if !along {
+                self.overflow(piece, chain, crossed, at_chain_end)?;
+            }
+            let first = self.crossing_corner(support, contact, crossing, false);
             let last = if along {
                 self.crossing_corner(support, contact, crossing, true)
             } else {
@@ -3324,6 +3372,17 @@ impl<'w> Builder<'w> {
         ) == Ordering::Greater;
         if open {
             out.push(self.inside_or_off(face, contact, from, (b, ends[1])));
+        }
+        // The stretches beyond the place where the contact curve left its support for good lie off it, whatever the
+        // support does there.
+        let last = out.len().saturating_sub(1);
+        for (k, at) in [(0, 0), (1, last)] {
+            if left[k].is_some()
+                && let Some(s) = out.get_mut(at)
+                && matches!(s.kind, SheetCurveKind::Contact(..))
+            {
+                s.kind = SheetCurveKind::Off(support, contact.on_support.clone());
+            }
         }
         // A contact curve outside its support beside the edge itself without a crossing where it left (it never lay
         // on the support there): the strip overflows the edge of the support between the blended edge and it.

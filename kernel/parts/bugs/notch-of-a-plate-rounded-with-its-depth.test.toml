@@ -1,0 +1,16 @@
+description = "Library part 00081759: a plate of thickness 25.4 with a notch of 101.6 by 25.4 in one side, whose two inner corners are rounded with r = 25.4. The contact curve on the side wall of the notch lies along the outer edge of the plate; the edge is convex and the chain concave, which the overflow of a crossing took for a cliff edge and failed with Unsupported.Overflow."
+
+# Checked: the library compares this part with the shape the other kernel exported, volume and area within its
+# tolerance (Correct); each of the two rounds adds (1 − π/4)·25.4²·25.4 of material to the notch against the plate
+# before them.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 40
+edges = 114
+vertices = 76
+genus = 1
+volume = 6121293.208480336
+area = 548507.8472914204
+centroid = [0.7209162045088658, 1.5183140858378001, 12.69699908780106]

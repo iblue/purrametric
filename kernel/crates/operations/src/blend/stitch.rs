@@ -47,9 +47,9 @@ use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance, larger_tolerance, orient,
-    part_bound, second_order_reach,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
+    Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
+    larger_tolerance, orient, part_bound, second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -110,6 +110,8 @@ struct SewCut {
 struct RerouteTables<'a> {
     /// What phase B traced.
     traced: &'a Traced,
+    /// Per cut whether it lies beyond the contact curves of its piece ([`beyond_its_contacts`]).
+    beyond_contacts: &'a [bool],
     /// The strips, ascending.
     strips: &'a [FaceId],
     /// The edges of the strips, before any of them goes.
@@ -253,6 +255,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             face.lanes().filter_map(|l| l.start_vertex().map(|v| v.id())).collect(),
         );
     }
+
+    // The ranges of the blended edges before anything is split.
+    let edge_ranges: Vec<(f64, f64)> = traced
+        .pieces
+        .iter()
+        .map(|p| {
+            let e = world.edge(p.edge);
+            (e.t0(), e.t1())
+        })
+        .collect();
 
     // C1: corners, splits, curves, planned loops.
     check_sheet(world, sheet);
@@ -858,6 +870,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for cut in &cuts {
         beyond_faces.push(lies_beyond_its_face(world, traced, cut, &crossing, &origin)?);
     }
+    let beyond_contacts: Vec<bool> = cuts
+        .iter()
+        .map(|c| beyond_its_contacts(traced, c, edge_ranges[c.piece]))
+        .collect();
 
     // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
     for cut in cuts.iter_mut() {
@@ -885,6 +901,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
     let tables = RerouteTables {
         traced,
+        beyond_contacts: &beyond_contacts,
         strips: &strips,
         strip_edges: &strip_edges,
         sheet_vertices: &sheet_vertices,
@@ -2043,6 +2060,34 @@ fn strips(
     out.into_iter().collect()
 }
 
+/// Whether `cut` lies, at its middle, beyond the end of the edge of its piece (over `edge_range` before the splits)
+/// where neither contact curve of the piece lies on a support or on an edge. No ball of the blend touches anything
+/// there, and nothing of the piece there stays. Two pieces on one surface, the rounds of the ends of two arms on one
+/// line, each reach beyond the other: of their two cuts with a wall of one arm, which lie on each other, only that of
+/// the blend of this arm bounds it.
+///
+/// # Cost
+/// One lookup of the place on the blend and a walk over the rim of the piece.
+fn beyond_its_contacts(traced: &Traced, cut: &SewCut, edge_range: (f64, f64)) -> bool {
+    let piece = &traced.pieces[cut.piece];
+    let (a, b) = piece.range;
+    let uv = cut.on_piece.eval((cut.t0 + cut.t1) / 2.0);
+    let u = piece.blended.place_of(uv, (a + b) / 2.0).x;
+    if Range::new(edge_range.0, edge_range.1).holds(u) == Placement::Within {
+        return false;
+    }
+    !traced.sheet.pieces[cut.piece].loops.iter().flatten().any(|l| {
+        let c = &traced.sheet.curves[l.curve];
+        match c.kind {
+            SheetCurveKind::Contact(..) => Range::new(c.t0, c.t1).holds(u) == Placement::Within,
+            SheetCurveKind::OnEdge(_) | SheetCurveKind::EndOn(..) | SheetCurveKind::Section => true,
+            SheetCurveKind::Cross | SheetCurveKind::Extension(_) | SheetCurveKind::Free | SheetCurveKind::Off(..) => {
+                false
+            }
+        }
+    })
+}
+
 /// Whether `cut` lies wholly on the continuation of the surface of a face beyond that face, which stays as it is: a
 /// face that is no support of the round and no crossing face (`crossing`, which the sheet reroutes and may grow up to
 /// it), whose boundary the cut does not meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches
@@ -2189,6 +2234,7 @@ fn reroute(
 ) -> Result<bool, BlendError> {
     let RerouteTables {
         traced,
+        beyond_contacts,
         strips,
         strip_edges,
         sheet_vertices,
@@ -2349,7 +2395,10 @@ fn reroute(
             let (Some(start), Some(end)) = (start, end) else {
                 return Err(BlendError::Unclosed(c));
             };
-            let paths = paths_between(&mine, &|k, s| vertex_of(k, s), start, end);
+            let mut paths = paths_between(&mine, &|k, s| vertex_of(k, s), start, end);
+            if paths.len() > 1 {
+                paths.retain(|p| !p.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
+            }
             match &paths[..] {
                 [p] => p.clone(),
                 _ => return Err(BlendError::Unclosed(c)),

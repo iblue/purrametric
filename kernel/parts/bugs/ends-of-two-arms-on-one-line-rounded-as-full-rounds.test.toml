@@ -1,0 +1,15 @@
+description = "Library part 00715562: a plate of thickness 80 with two arms 10 wide whose end faces lie on one line, the edges of both end faces rounded with r = 40 as full rounds. The extension of each blend runs over the other arm, on the same two supports: its contact curve left its support at the wall that caps it but counted as contact again on the other arm, and the two blends shared curves there and cut the walls of the other arm twice. Failed with Unclosed."
+
+# Checked: the library compares this part up to the rounds with the shape the other kernel exported, volume and area
+# within its tolerance (Correct), and the full rounds on 80 by 10 leave half cylinders of radius 40 at both arms.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 274814.8082153306
+area = 52097.83555609955
+centroid = [-41.64581902813046, -40.0, 22.198988543023248]
