@@ -19,7 +19,7 @@
 //! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
 //! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
 //! author approves as intended. `translate` builds the part of a program as the library does, to start a test with
-//! `new` from a program written by hand; a feature that fails ends it with the failure instead of a part. `run` writes one line per test with its verdict, name and time, and below it every
+//! `new` from a program written by hand; a feature that fails ends the part, and the failure goes to standard error. `run` writes one line per test with its verdict, name and time, and below it every
 //! time and counter the test has a budget for, with the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
 //! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
@@ -261,11 +261,15 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
 /// The directory in the temporary directory where `translate` writes the reproduction files of bugs.
 const TRANSLATE_BUG_DIRECTORY: &str = "purrametric-translate-bugs";
 
-/// The part file of the program on standard input.
+/// The part file of the program on standard input, up to and with the feature that fails, and how that feature failed.
+///
+/// Decision: the part of a failing program is written too. It is what reproduces the failure: `new` takes it and
+/// records the failure in a part test. Rejected: ending with the failure alone, which leaves a failure of the library
+/// without a file to work on.
 ///
 /// # Errors
-/// A text for the developer if the program cannot be read or translated, or a feature fails.
-fn translate() -> Result<String, String> {
+/// A text for the developer if the program cannot be read or translated.
+fn translate() -> Result<(String, Option<String>), String> {
     let mut program = String::new();
     std::io::stdin()
         .read_to_string(&mut program)
@@ -276,19 +280,26 @@ fn translate() -> Result<String, String> {
         // Translating a program by hand needs no timeout, so the start of each feature is not reported.
         .translate(&program, sink, &mut |_| {})
         .map_err(|e| format!("the program cannot be translated: {e:?}"))?;
-    if let Err(failure) = translation.result {
-        return Err(format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error));
-    }
-    Ok(pm_api::file::write_part(&translation.part))
+    let failure = translation
+        .result
+        .err()
+        .map(|failure| format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error));
+    Ok((pm_api::file::write_part(&translation.part), failure))
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().map(String::as_str) == Some("translate") {
         return match translate() {
-            Ok(part) => {
+            Ok((part, failure)) => {
                 print!("{part}");
-                ExitCode::SUCCESS
+                match failure {
+                    Some(message) => {
+                        eprintln!("{message}");
+                        ExitCode::FAILURE
+                    }
+                    None => ExitCode::SUCCESS,
+                }
             }
             Err(message) => {
                 eprintln!("{message}");
