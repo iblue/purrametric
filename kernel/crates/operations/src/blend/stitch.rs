@@ -831,23 +831,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         )
     });
 
-    // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
-    for cut in cuts.iter_mut() {
-        if cut.edge.is_none() {
-            cut.edge = Some(cut_edge(world, cut, &points)?);
-        }
-    }
-    let mut all_regions: Vec<Region> = Vec::new();
-    for r in regions {
-        let on_piece: Vec<&SewCut> = cuts
-            .iter()
-            .filter(|c| c.piece == r.piece || c.other == SewOther::Piece(r.piece))
-            .collect();
-        all_regions.extend(split_region(world, traced, r, &on_piece));
-    }
-
-    // C5: crossing faces rerouted along their cuts.
-    let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
     // The rims: the pieces of the curves of the sheet that are not in the wedge of another piece.
     let sheet_edges: BTreeSet<EdgeId> = curve_edges
         .iter()
@@ -855,7 +838,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .filter(|e| !wedged.contains(e))
         .collect();
     let mut lost: BTreeSet<FaceId> = strips.iter().copied().collect();
-    let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
     let crossing: Vec<FaceId> = world
         .body(body)
         .faces()
@@ -870,6 +852,31 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             })
         })
         .collect();
+    let mut beyond_faces: Vec<bool> = Vec::with_capacity(cuts.len());
+    for cut in &cuts {
+        beyond_faces.push(lies_beyond_its_face(world, traced, cut, &crossing, &origin)?);
+    }
+
+    // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
+    for cut in cuts.iter_mut() {
+        if cut.edge.is_none() {
+            cut.edge = Some(cut_edge(world, cut, &points)?);
+        }
+    }
+    let mut all_regions: Vec<Region> = Vec::new();
+    for r in regions {
+        let on_piece: Vec<&SewCut> = cuts
+            .iter()
+            .zip(&beyond_faces)
+            .filter(|&(c, &beyond)| !beyond && (c.piece == r.piece || c.other == SewOther::Piece(r.piece)))
+            .map(|(c, _)| c)
+            .collect();
+        all_regions.extend(split_region(world, traced, r, &on_piece));
+    }
+
+    // C5: crossing faces rerouted along their cuts.
+    let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
+    let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
     let strip_edges: BTreeSet<EdgeId> = strips
         .iter()
         .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
@@ -2031,6 +2038,50 @@ fn strips(
         out.extend(seen);
     }
     out.into_iter().collect()
+}
+
+/// Whether `cut` lies wholly on the continuation of the surface of a face beyond that face, which stays as it is: a
+/// face that is no support of the round and no crossing face (`crossing`, which the sheet reroutes and may grow up to
+/// it), whose boundary the cut does not meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches
+/// beyond every face that may grow.
+///
+/// Decision: the pieces are not split at such a cut; its edge goes with the other edges no lane uses in C7. As a chord
+/// it would cut the piece apart at a place where nothing bounds it (the outer corner of a thin frame, rounded with
+/// r = 2.54: the walls inside the frame stop short of the round, the planes they lie on do not), and no region at it
+/// finds a partner. Rejected: choosing among the regions, which then has to merge them again.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if the crossings with the boundary of the face fail.
+///
+/// # Cost
+/// For a cut with a face that does not grow one classification and the crossings of the cut with its lanes.
+fn lies_beyond_its_face(
+    world: &World,
+    traced: &Traced,
+    cut: &SewCut,
+    crossing: &[FaceId],
+    origin: &BTreeMap<FaceId, FaceId>,
+) -> Result<bool, BlendError> {
+    let SewOther::Face(f) = cut.other else {
+        return Ok(false);
+    };
+    if origin.contains_key(&f) || crossing.contains(&f) {
+        return Ok(false);
+    }
+    let face = world.face(f);
+    if face.classify(cut.on_other.eval((cut.t0 + cut.t1) / 2.0)) != Containment::Outside {
+        return Ok(false);
+    }
+    let crossings = face
+        .crossings(
+            &cut.curve,
+            &cut.on_other,
+            cut.t0,
+            cut.t1,
+            floored_tolerance(cut.deviation),
+        )
+        .map_err(|why| failed(traced.pieces[cut.piece].edge, SewPartner::Face(f), why))?;
+    Ok(crossings.is_empty())
 }
 
 /// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the
