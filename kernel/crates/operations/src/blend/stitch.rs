@@ -52,7 +52,7 @@ use pm_numerics::{
     larger_tolerance, orient, part_bound, second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
@@ -851,6 +851,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
             // Contact curves that end apart from each other on the support bound nothing there: a chain of rounds whose
             // curves give up over the short stretches between them, as a radius larger than a concave corner does.
+            // A contact curve along an edge of the support that ends beside it leaves a sliver of no width between them:
+            // the round ends where the support does (a round as deep as the wall of a step), which the sewing does not
+            // join.
+            Some(list) if list.iter().any(|e| beside_a_lane(world, face, e.edge)) => {
+                return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
+            }
             Some(list) => try_imprint_face(world, face, list).map_err(|NoRing(piece)| BlendError::Unclosed(piece))?,
             None => vec![face],
         };
@@ -3698,6 +3704,28 @@ fn toward_wedge(piece: &TracedPiece, direction: Vec3, side: Vec3) -> Comparison 
         Some(d) => d.side_within(side, piece.radius, LINEAR_RESOLUTION),
         None => Comparison::Within,
     }
+}
+
+/// True if the edge `e` lies along the whole of an edge of a lane of `face` that it shares one end with: the rest of `e`
+/// goes on past the other end of that edge, and what lies between them has no width.
+///
+/// # Cost
+/// Per lane sharing an end a comparison of boxes, and up to three projections where they meet.
+fn beside_a_lane(world: &World, face: FaceId, e: EdgeId) -> bool {
+    let edge = world.edge(e);
+    let ends = |x: EdgeRef<'_>| [x.start().map(|v| v.id()), x.end().map(|v| v.id())];
+    let own = ends(edge);
+    let reach = edge.space_box().expanded(edge.tolerance());
+    world.face(face).lanes().any(|lane| {
+        let other = lane.edge();
+        let theirs = ends(other);
+        let lies_on =
+            |p: Vec3| classify(edge.project(p).1, edge.tolerance() + other.tolerance()) != Comparison::Greater;
+        own.iter().filter(|v| v.is_some() && theirs.contains(v)).count() == 1
+            && other.space_box().intersects(&reach)
+            && lies_on(other.middle())
+            && other.vertices().all(|v| lies_on(v.point()))
+    })
 }
 
 #[cfg(test)]
