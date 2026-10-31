@@ -91,7 +91,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 2111,
+        "CurveEvaluations": 2115,
         "LeafCopies": 8,
         "Projections": 27,
         "QuadratureIntervals": 122,
@@ -104,7 +104,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 19714,
+        "CurveEvaluations": 19716,
         "Fits": 5,
         "LeafCopies": 7,
         "NewtonSolves": 463,

@@ -82,7 +82,7 @@
       "feature": "Fillet 11",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 19745,
+        "CurveEvaluations": 19747,
         "Fits": 4,
         "LeafCopies": 5,
         "NewtonSolves": 126,
@@ -130,7 +130,7 @@
     {
       "feature": "Fillet 22",
       "counters": {
-        "CurveEvaluations": 667,
+        "CurveEvaluations": 671,
         "Fits": 1,
         "NewtonSolves": 74,
         "NewtonSteps": 150,

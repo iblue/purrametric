@@ -92,7 +92,7 @@
         "QuadratureIntervals": 1986,
         "RootSteps": 515,
         "SubdivisionPairs": 90,
-        "SurfaceEvaluations": 35166,
+        "SurfaceEvaluations": 35170,
         "SurfaceIntersections": 4
       }
     },
@@ -100,7 +100,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 11,
-        "CurveEvaluations": 40145,
+        "CurveEvaluations": 40221,
         "CurveSurfaceIntersections": 7,
         "Fits": 7,
         "LeafCopies": 9,
@@ -108,11 +108,11 @@
         "NewtonSolves": 1950,
         "NewtonSteps": 2284,
         "NotConverged": 84,
-        "Projections": 1927,
+        "Projections": 1933,
         "QuadratureIntervals": 1902,
         "RootSteps": 1162,
         "SubdivisionPairs": 11,
-        "SurfaceEvaluations": 101192,
+        "SurfaceEvaluations": 101234,
         "SurfaceIntersections": 1
       }
     }

@@ -60,19 +60,19 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 17,
-        "CurveEvaluations": 12047,
+        "CurveEvaluations": 12175,
         "CurveSurfaceIntersections": 9,
         "Fits": 7,
         "LeafCopies": 7,
         "MarchingSteps": 256,
-        "NewtonSolves": 1310,
-        "NewtonSteps": 1561,
+        "NewtonSolves": 1314,
+        "NewtonSteps": 1565,
         "NotConverged": 68,
-        "Projections": 1192,
+        "Projections": 1198,
         "QuadratureIntervals": 734,
         "RootSteps": 571,
         "SubdivisionPairs": 27,
-        "SurfaceEvaluations": 30780,
+        "SurfaceEvaluations": 30962,
         "SurfaceIntersections": 1
       }
     }

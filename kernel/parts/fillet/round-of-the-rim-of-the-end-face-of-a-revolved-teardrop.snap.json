@@ -18,7 +18,7 @@
       "centroid": [
         197.33928798708587,
         -306.4688451368495,
-        -0.7932328294573465
+        -0.7932328294573466
       ],
       "min": [
         -0.010020307455040437,
@@ -64,20 +64,20 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 49,
-        "CurveEvaluations": 52549,
+        "Classifications": 53,
+        "CurveEvaluations": 53531,
         "CurveSurfaceIntersections": 25,
         "Fits": 60,
         "LeafCopies": 9,
         "MarchingSteps": 593,
-        "NewtonSolves": 4552,
-        "NewtonSteps": 5050,
+        "NewtonSolves": 4618,
+        "NewtonSteps": 5071,
         "NotConverged": 61,
-        "Projections": 3447,
+        "Projections": 3591,
         "QuadratureIntervals": 1365,
-        "RootSteps": 1028,
+        "RootSteps": 1095,
         "SubdivisionPairs": 359,
-        "SurfaceEvaluations": 100830,
+        "SurfaceEvaluations": 101282,
         "SurfaceIntersections": 5
       }
     }
