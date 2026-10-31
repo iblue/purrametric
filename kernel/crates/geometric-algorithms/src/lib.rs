@@ -186,9 +186,10 @@ pub trait GeometricAlgorithmsCurve {
     /// The box in the parameter plane of the analytic or NURBS `surface` of its points within `reach` of the curve over
     /// [t0, t1]: the box of the curve unrolled along it as [`Self::pcurve_on`] unrolls it (its table of the inverse,
     /// without the fit), grown in u and in v by `reach` over the smallest length of a unit step of the surface in that
-    /// direction at the samples of the table. Where the curve runs on the surface, e.g. the range of a search near it.
-    /// Not a bound: between its samples the inverse may bulge out a little, and the length of a step may be smaller
-    /// elsewhere; at a pole (a step of length zero) the box is unbounded in that direction.
+    /// direction at the samples of the table ([`Surface::parameter_reach`]). Where the curve runs on the surface, e.g.
+    /// the range of a search near it. Not a bound: between its samples the inverse may bulge out a little, and the
+    /// length of a step may be smaller elsewhere; at a pole (a step of length zero) the box grows by the width of the
+    /// surface in that direction, and is unbounded in a periodic one.
     ///
     /// # Preconditions
     /// As for [`Self::pcurve_on`]; `reach` ≥ 0.

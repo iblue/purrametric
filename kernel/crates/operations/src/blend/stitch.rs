@@ -1253,12 +1253,6 @@ fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
 /// ([`Surface::parameter_reach`] at the corners of the range), cut to the domain of the surface: how far a crossing
 /// face is searched beyond its face. In a periodic direction a grown range that covers the period ([`covers_period`],
 /// also one rounding short of it, and every range unbounded at a pole) is one whole period.
-///
-/// Decision: in a direction without a period a pole at a corner adds nothing, the range of the face stays. The search
-/// behind it needs a finite range, and a surface with a pole may run on without end across it: the extension of a
-/// NURBS surface beyond its knots reaches 10¹⁵ or infinitely far before its domain ends. Rejected: `principal_region`,
-/// which cuts with the same domain and has that same range; a step from the slowest speed above zero, which near the
-/// pole is as far from covering the reach as the unbounded one.
 fn grown(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
     let corners = [
         uv.min,
@@ -1270,7 +1264,6 @@ fn grown(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
     let (pu, pv) = surface.periods();
     let grow = |lo: f64, hi: f64, d: f64, period: Option<f64>| match period {
         Some(p) if covers_period(lo - d, hi + d, p) => (lo, lo + p),
-        None if d.is_infinite() => (lo, hi),
         _ => (lo - d, hi + d),
     };
     let (u0, u1) = grow(uv.min.x, uv.max.x, step.x, pu);
@@ -3120,7 +3113,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pole_in_a_direction_without_a_period_leaves_the_range_of_the_face_in_it() {
+    fn a_pole_in_a_direction_without_a_period_grows_a_face_by_the_width_of_the_surface() {
         // A bilinear patch whose side v = 0 is one point: across it the extension is regular without end.
         let linear = || Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
         let apex = Vec3::new(0.0, 0.0, 1.0);
@@ -3130,9 +3123,13 @@ mod tests {
         assert!(surface.domain(Box2::unbounded()).range.max.x.is_infinite());
         let uv = Box2::new(Vec2::new(0.25, 0.0), Vec2::new(0.75, 0.5));
         let got = grown(&surface, uv, 0.1);
-        assert_eq!((got.min.x, got.max.x), (0.25, 0.75));
+        assert_eq!((got.min.x, got.max.x), (-0.75, 1.75));
         assert_eq!(got.min.y, 0.0);
         assert!(got.max.y > 0.5 && got.max.y < 1.0, "{got:?}");
+        // A corner one rounding beside the pole grows the same way.
+        let near = Box2::new(Vec2::new(0.25, 1e-16), Vec2::new(0.75, 0.5));
+        let got = grown(&surface, near, 0.1);
+        assert_eq!((got.min.x, got.max.x), (-0.75, 1.75));
     }
 
     /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross

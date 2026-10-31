@@ -142,9 +142,20 @@ impl SurfaceEval for Surface {
 
 impl Surface {
     /// The change of u and of v that covers `reach` in space around `points`: `reach` over the smallest length of a
-    /// unit step at the points ([`parameter_step`]), unbounded in a direction with a step of length zero (a pole),
-    /// where every change stays within the reach; 0 for a reach of 0, also at a pole. Conservative only at the points:
-    /// the length of a step may be smaller elsewhere.
+    /// unit step at the points ([`parameter_step`]), at most the width of the surface as it is defined
+    /// ([`Surface::defined_widths`]), so unbounded only in a direction without such a width where the step has length
+    /// zero (a pole), where every change stays within the reach; 0 for a reach of 0, also at a pole. Conservative only
+    /// at the points: the length of a step may be smaller elsewhere.
+    ///
+    /// Decision: the width bounds the change, at a pole and near it alike. Towards a pole the step shrinks, so the
+    /// change grows without bound long before the step is zero, and a point one rounding beside the pole asks for 10¹⁵;
+    /// a change wider than the surface has crossed all of it, and what it reaches beyond is the continuation, which
+    /// near the pole stays at the pole. The change is continuous in the speed, with no jump at zero. A surface shorter
+    /// across than `reach` is therefore searched one width beyond itself, not the whole reach. Rejected: the domain
+    /// as the bound, whose continuation across a pole ends 10¹⁵ away or nowhere; no change at a pole, which leaves the
+    /// jump to the huge change at the smallest speed above zero; a smallest speed, a number that means nothing to a
+    /// surface; the range of the knots as the bound of the grown range, whose side would be the very line searched for
+    /// where a curve runs along the end of the knots.
     ///
     /// # Preconditions
     /// At least one point; `reach` ≥ 0.
@@ -171,8 +182,41 @@ impl Surface {
                 slowest(least.y, d.at(0, 1).length()),
             )
         });
-        let change = |speed: f64| parameter_step(reach, speed).unwrap_or(f64::INFINITY);
-        Vec2::new(change(least.x), change(least.y))
+        let widest = self.defined_widths();
+        let change = |speed: f64, widest: f64| {
+            smaller_exact(
+                parameter_step(reach, speed).unwrap_or(f64::INFINITY),
+                widest,
+                "a change against the width of the surface, which bounds it; a tie changes nothing",
+            )
+        };
+        Vec2::new(change(least.x, widest.x), change(least.y, widest.y))
+    }
+
+    /// The width in u and in v of the range the definition of the surface gives, without its continuation: that of the
+    /// knots of a NURBS surface, ∞ in a periodic direction and for every other type. Those have no pole in a direction
+    /// without a period (the analytic types have theirs across the periodic u, an extrusion and a blend have regular
+    /// sections) or, as a blend surface, end within the model space by their domain.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn defined_widths(&self) -> Vec2 {
+        let unbounded = Vec2::new(f64::INFINITY, f64::INFINITY);
+        match self {
+            Surface::Nurbs(s) => {
+                let range = s.knot_range();
+                let (pu, pv) = s.periods();
+                let width = |lo: f64, hi: f64, period: Option<f64>| period.map_or(hi - lo, |_| f64::INFINITY);
+                Vec2::new(width(range.min.x, range.max.x, pu), width(range.min.y, range.max.y, pv))
+            }
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_) => unbounded,
+        }
     }
 
     /// The curve in the parameter plane of the surface through the parameters `exact(t)` of points on it over the range
@@ -502,6 +546,50 @@ mod tests {
         let near = cone.parameter_reach([Vec2::new(0.3, 1e-9)], 0.5);
         let nearer = cone.parameter_reach([Vec2::new(0.3, 1e-12)], 0.5);
         assert!(nearer.x > near.x && near.x > 1e8, "{near:?} {nearer:?}");
+    }
+
+    /// The bilinear patch with the pole u = 0 at the origin, whose continuation in v is regular without end.
+    fn patch_with_a_pole() -> Surface {
+        use crate::knots::KnotVector;
+
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::new(1.0, -1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+        ];
+        let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("a patch with a pole");
+        Surface::Nurbs(Arc::new(patch))
+    }
+
+    #[test]
+    fn the_defined_width_is_that_of_the_knots_of_a_nurbs_in_a_direction_without_a_period() {
+        assert_eq!(patch_with_a_pole().defined_widths(), Vec2::new(1.0, 1.0));
+        let unbounded = Vec2::new(f64::INFINITY, f64::INFINITY);
+        assert_eq!(pointed_cone().defined_widths(), unbounded);
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
+        assert_eq!(cylinder.defined_widths(), unbounded);
+    }
+
+    #[test]
+    fn across_a_pole_without_a_period_the_reach_in_the_parameters_ends_at_the_width_of_the_surface() {
+        let patch = patch_with_a_pole();
+        assert!(patch.domain(Box2::unbounded()).range.max.y.is_infinite());
+        let got = patch.parameter_reach([Vec2::new(0.0, 0.5)], 0.1);
+        assert_eq!(got.y, 1.0);
+    }
+
+    #[test]
+    fn near_a_pole_without_a_period_the_reach_in_the_parameters_is_the_one_at_the_pole() {
+        // The special case against the general one: no jump between a pole and a speed one rounding above zero.
+        let patch = patch_with_a_pole();
+        let at = patch.parameter_reach([Vec2::new(0.0, 0.5)], 0.1);
+        for u in [1e-16, 1e-12, 1e-8] {
+            assert_eq!(patch.parameter_reach([Vec2::new(u, 0.5)], 0.1).y, at.y);
+        }
+        // Far from the pole the width does not bind.
+        assert!(patch.parameter_reach([Vec2::new(1.0, 0.5)], 0.1).y < 0.1);
     }
 
     #[test]

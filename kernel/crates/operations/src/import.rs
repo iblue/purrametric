@@ -894,6 +894,101 @@ mod tests {
         assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
     }
 
+    /// The tetrahedron over (0, 0, 0), (1, −1, 0), (1, 1, 0) up to (0, 0, 1), with its bottom a bilinear NURBS patch
+    /// whose side u = 0 is a pole at the origin. The continuation of the patch across the pole is regular without end,
+    /// so its domain is unbounded in v, in which it has no period.
+    fn wedge() -> BoundarySpec {
+        use std::sync::Arc;
+
+        use Direction::{Against, Along};
+        use pm_geometry::{KnotVector, NurbsSurface};
+
+        let (a, b) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+        let vertices = vec![Vec3::ZERO, a, b, Vec3::Z];
+        let edges = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+            .into_iter()
+            .map(|(start, end): (usize, usize)| {
+                let direction = vertices[end] - vertices[start];
+                let curve = Curve::Line(Line::new(vertices[start], direction * (1.0 / direction.length())));
+                BoundaryEdge { curve, start, end }
+            })
+            .collect();
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec3::ZERO, Vec3::ZERO, a, b];
+        let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+        let plane = |origin: Vec3, x: Vec3, y: Vec3| {
+            let normal = x.cross(y).normalized().expect("not parallel");
+            Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel")))
+        };
+        let face = |surface: Surface, facing: Facing, lanes: Vec<(usize, Direction)>| BoundaryFace {
+            surface,
+            facing,
+            loops: vec![lanes],
+        };
+        let faces = vec![
+            face(
+                Surface::Nurbs(Arc::new(patch)),
+                Facing::Inward,
+                vec![(1, Along), (3, Against), (0, Against)],
+            ),
+            face(
+                plane(Vec3::ZERO, a, Vec3::Z),
+                Facing::Outward,
+                vec![(0, Along), (4, Along), (2, Against)],
+            ),
+            face(
+                plane(Vec3::ZERO, Vec3::Z, b),
+                Facing::Outward,
+                vec![(2, Along), (5, Against), (1, Against)],
+            ),
+            face(
+                plane(a, b - a, Vec3::Z - a),
+                Facing::Outward,
+                vec![(3, Along), (5, Along), (4, Against)],
+            ),
+        ];
+        let solids = vec![BoundarySolid { shells: vec![faces] }];
+        BoundarySpec {
+            vertices,
+            edges,
+            solids,
+        }
+    }
+
+    #[test]
+    fn an_edge_through_a_pole_without_a_period_is_searched_in_a_finite_range_and_fails_as_a_fit() {
+        // The curve of the lane cannot follow into the pole, so the intersection is asked; it asks a finite range.
+        let error = World::new().import_solids(&wedge(), named).expect_err("fails");
+        assert!(matches!(error, ImportError::Fit { face: 0, .. }), "{error:?}");
+    }
+
+    #[test]
+    fn an_edge_beside_its_faces_through_a_pole_without_a_period_stays_out_of_tolerance() {
+        use std::sync::Arc;
+
+        use pm_geometry::{KnotVector, NurbsCurve};
+
+        let mut spec = wedge();
+        let end = spec.vertices[1];
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let beside = end.cross(Vec3::Z).normalized().expect("not parallel");
+        let out = (beside - Vec3::Z).normalized().expect("not zero");
+        let middle = end * 0.5 + out * (4.0 * MAX_LOCAL_TOL);
+        let bent = NurbsCurve::new(Arc::new(knots), vec![Vec3::ZERO, middle, end], Vec::new());
+        spec.edges[0].curve = Curve::Nurbs(Arc::new(bent.expect("regular")));
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        assert!(
+            matches!(
+                error,
+                ImportError::OutOfTolerance {
+                    cell: ImportCell::Edge(0),
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
     #[test]
     fn a_curve_farther_from_the_meeting_of_its_faces_than_an_approximation_stays_out_of_tolerance() {
         let (spec, e) = bent(2.0 * MAX_CURVE_APPROXIMATION);
