@@ -21,7 +21,7 @@ import {
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
 import type { PickCamera } from './picking';
-import { EDGE_PICK_RADIUS, nearestMeshHit, nearestPlaneHit, pick, VERTEX_PICK_RADIUS } from './picking';
+import { EDGE_PICK_RADIUS, nearestMeshHit, nearestPlaneHit, pick, POINT_PICK_RADIUS } from './picking';
 
 const VIEWPORT: Viewport = { width: 1000, height: 1000 };
 const ALL: ReadonlySet<PickKind> = new Set(['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane', 'plane']);
@@ -83,7 +83,7 @@ describe('pick', () => {
     const hit = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [10 - 0.2, 10 - 0.2, 20]), true);
     expect(hit?.kind).toBe('vertex');
     expect(hit?.point).toEqual([10, 10, 20]);
-    const beyond = screen(TOP, [10 - (VERTEX_PICK_RADIUS + 2) * 0.1, 10 - 0.1, 20]);
+    const beyond = screen(TOP, [10 - (POINT_PICK_RADIUS + 2) * 0.1, 10 - 0.1, 20]);
     expect(pick(geometry, [], null, ALL, camera(TOP), beyond, true)?.kind).toBe('edge');
   });
 

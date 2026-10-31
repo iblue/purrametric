@@ -15,12 +15,14 @@ import type { DebugGeometry } from '../scene/debug-geometry';
 import type { MeshShape, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
 /**
- * How near the pointer a vertex is taken, in CSS pixels: a little more than an edge, so that corners are easy to hit.
+ * How near the pointer a point (a vertex, a point of a sketch) is taken, in CSS pixels. Points come first and are
+ * taken a little wider than curves and edges, so that corners are easy to hit: about the uncertainty of a hand on a
+ * mouse.
  */
-export const VERTEX_PICK_RADIUS = 7;
+export const POINT_PICK_RADIUS = 8;
 
-/** How near the pointer a sketch curve is taken, in CSS pixels. */
-export const SKETCH_CURVE_PICK_RADIUS = 6;
+/** How near the pointer a curve (of a sketch or an axis) is taken, in CSS pixels. */
+export const CURVE_PICK_RADIUS = 6;
 
 /** How near the pointer an edge is taken, in CSS pixels. */
 export const EDGE_PICK_RADIUS = 5;
@@ -216,7 +218,7 @@ export function pickDebug(
   projection: ScreenProjection,
   at: ScreenPoint,
 ): PickHit | null {
-  const point = nearestPoint(projection, at, debug.points, VERTEX_PICK_RADIUS, acceptAll);
+  const point = nearestPoint(projection, at, debug.points, POINT_PICK_RADIUS, acceptAll);
   if (point !== null) {
     const { value, shape, object } = point.item;
     return { kind: 'debug', value, shape, object, point: point.point };
@@ -270,14 +272,14 @@ export function pick(
 
   if (geometry !== null) {
     if (kinds.has('vertex')) {
-      const hit = nearestPoint(projection, at, geometry.vertices, VERTEX_PICK_RADIUS, visible);
+      const hit = nearestPoint(projection, at, geometry.vertices, POINT_PICK_RADIUS, visible);
       if (hit !== null) {
         return { kind: 'vertex', name: hit.item.name, point: hit.point };
       }
     }
     if (kinds.has('sketchCurve')) {
       // Sketch curves are drawn over the model, so they are taken where faces lie in front of them as well.
-      const hit = nearestPolyline(projection, at, geometry.curves, SKETCH_CURVE_PICK_RADIUS, acceptAll);
+      const hit = nearestPolyline(projection, at, geometry.curves, CURVE_PICK_RADIUS, acceptAll);
       if (hit !== null) {
         return { kind: 'sketchCurve', name: hit.item.name, point: hit.point };
       }

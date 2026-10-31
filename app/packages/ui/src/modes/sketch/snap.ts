@@ -6,18 +6,9 @@
 // kernel takes its reference geometry into the sketch.
 import type { NameId } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { nearestOnSegment, type ScreenPoint } from '@purrametric/viewer/api';
+import { CURVE_PICK_RADIUS, nearestOnSegment, POINT_PICK_RADIUS, type ScreenPoint } from '@purrametric/viewer/api';
 
 import { inBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
-
-/**
- * How close in pixels the pointer must come to a point or the middle of a line to snap to it: about the size of a
- * fingertip's uncertainty on a mouse, as in common sketchers.
- */
-export const SNAP_PX = 8;
-
-/** How close in pixels the pointer must come to a curve to snap onto it; less than to points, which win. */
-export const CURVE_SNAP_PX = 6;
 
 /**
  * How far in pixels the pointer may be off the horizontal or vertical through the anchor to be pulled onto it, and
@@ -93,11 +84,11 @@ export function snap(
   anchor: SketchPosition | null,
   model: ModelPick = NO_MODEL,
 ): Snap | null {
-  const point = nearest(index.points, at, SNAP_PX);
+  const point = nearest(index.points, at, POINT_PICK_RADIUS);
   if (point) {
     return { position: point.position, target: { kind: 'point', point: point.name }, inference: null };
   }
-  const middle = nearest(index.midpoints, at, SNAP_PX);
+  const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
   if (middle) {
     return { position: middle.position, target: { kind: 'midpoint', line: middle.line }, inference: null };
   }
@@ -105,7 +96,7 @@ export function snap(
   if (picked?.kind === 'point') {
     return { position: picked.position, target: { kind: 'point', point: picked.name }, inference: null };
   }
-  const curve = nearestCurve(index, at, CURVE_SNAP_PX);
+  const curve = nearestCurve(index, at, CURVE_PICK_RADIUS);
   const onCurve = curve && toSketch(curve.point);
   if (curve && onCurve) {
     return { position: onCurve, target: { kind: 'curve', curve: curve.name }, inference: null };
@@ -160,19 +151,19 @@ export function hitTest(
   if (label) {
     return { kind: 'label', constraint: label.constraint };
   }
-  const point = nearest(index.points, at, SNAP_PX);
+  const point = nearest(index.points, at, POINT_PICK_RADIUS);
   if (point) {
     return { kind: 'point', name: point.name };
   }
   const { origin } = index;
-  if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_SNAP_PX)) {
+  if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)) {
     return { kind: 'point', name: origin.name };
   }
   const picked = model(at);
   if (picked?.kind === 'point') {
     return { kind: 'point', name: picked.name };
   }
-  const curve = nearestCurve(index, at, CURVE_SNAP_PX);
+  const curve = nearestCurve(index, at, CURVE_PICK_RADIUS);
   const position = curve && toSketch(curve.point);
   if (curve && position) {
     return { kind: 'curve', name: curve.name, position };

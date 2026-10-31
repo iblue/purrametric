@@ -1,11 +1,11 @@
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { CURVE_PICK_RADIUS, POINT_PICK_RADIUS, type ScreenPoint } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from './constraints';
 import { type Candidate, chooseCandidate, placementOps } from './dimensions';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
-import { CURVE_SNAP_PX, hitTest, INFERENCE_PX, type ModelPick, snap, SNAP_PX, type ToSketch } from './snap';
+import { hitTest, INFERENCE_PX, type ModelPick, snap, type ToSketch } from './snap';
 
 /** A view looking straight at the sketch with one pixel per millimetre, y up. */
 const toSketch: ToSketch = (at: ScreenPoint) => [at.x, -at.y, 0];
@@ -33,7 +33,7 @@ const INDEX: ScreenIndex = {
 
 describe('snap', () => {
   it('snaps to a point within the pixel distance', () => {
-    expect(snap({ x: 100 - SNAP_PX + 1, y: 2 }, INDEX, toSketch, null)).toEqual({
+    expect(snap({ x: 100 - POINT_PICK_RADIUS + 1, y: 2 }, INDEX, toSketch, null)).toEqual({
       position: [100, 0, 0],
       target: { kind: 'point', point: 2 },
       inference: null,
@@ -56,7 +56,7 @@ describe('snap', () => {
   });
 
   it('snaps onto a curve at the nearest point of it', () => {
-    expect(snap({ x: 30, y: CURVE_SNAP_PX - 1 }, INDEX, toSketch, null)).toEqual({
+    expect(snap({ x: 30, y: CURVE_PICK_RADIUS - 1 }, INDEX, toSketch, null)).toEqual({
       position: [30, -0, 0],
       target: { kind: 'curve', curve: LINE_1 },
       inference: null,
@@ -83,9 +83,9 @@ describe('snap', () => {
 
 /** A model with the vertex 200 at the screen point (100, 2) and the edge 201 along the screen row y = 40. */
 const model: ModelPick = (at) =>
-  Math.hypot(at.x - 100, at.y - 2) <= SNAP_PX
+  Math.hypot(at.x - 100, at.y - 2) <= POINT_PICK_RADIUS
     ? { kind: 'point', name: MODEL.vertex, position: [100, -2, 0] }
-    : Math.abs(at.y - 40) <= CURVE_SNAP_PX
+    : Math.abs(at.y - 40) <= CURVE_PICK_RADIUS
       ? { kind: 'curve', name: MODEL.line, position: [at.x, -40, 0] }
       : { kind: 'face', name: MODEL.face, position: [at.x, -at.y, 0] };
 

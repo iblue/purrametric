@@ -244,6 +244,7 @@ export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
 
 export { fillArrowHead, originAxisEnd, paintOriginMark } from './marks';
 export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
+export { CURVE_PICK_RADIUS, EDGE_PICK_RADIUS, POINT_PICK_RADIUS } from './pick/picking';
 export {
   nearestOnScreen,
   nearestOnSegment,
