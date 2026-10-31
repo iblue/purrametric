@@ -57,15 +57,15 @@
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hasher;
-use std::ops::{Add, Mul, RangeInclusive, Sub};
+use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
-    MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
-    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, largest_exact,
-    power_derivatives, power_to_bernstein, same_parameter, sin, smaller_exact,
+    MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, clamp_exact,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, largest_exact, same_parameter,
+    sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -77,6 +77,7 @@ use crate::fit::FIT_ACCURACY;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::{periods_between, periods_up_to, representative_from};
+use crate::pieces::{Coefficients, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
 use crate::surface::Surface;
 
 /// The largest turn of the tangent per step of tracing, in rad. The predictor of second order then meets the branch
@@ -1865,7 +1866,7 @@ impl TracedBranch {
     fn pieces(&self, t0: f64, t1: f64) -> Vec<Piece<'_>> {
         let (chunk, local, turns) = self.locate(t0);
         let offset = t0 - local;
-        let (_, end) = chunk.spline.range();
+        let (_, end) = chunk.spline.pieces.range();
         // The special case of a range within one chunk, which the general one below answers alike: a tie changes
         // nothing.
         if compare_exact(
@@ -1890,7 +1891,7 @@ impl TracedBranch {
                     break;
                 };
                 let spline = &chunk.spline;
-                let (a, b) = spline.range();
+                let (a, b) = spline.pieces.range();
                 // Ranges of the same parameter, intersected exactly: a touch is a piece of one point.
                 if let Some(part) = Range::new(a, b).meet_exact(Range::new(lo, hi)) {
                     out.push(Piece {
@@ -2014,7 +2015,7 @@ impl TracedBranch {
                 // direction has no chunk, which the other direction holds.
                 match last {
                     Some(end) => {
-                        let (a, b) = end.spline.range();
+                        let (a, b) = end.spline.pieces.range();
                         let at = if direction == Direction::Ahead { b } else { a };
                         if same_parameter(local, at) {
                             return (end, at, turns);
@@ -2030,7 +2031,7 @@ impl TracedBranch {
                 }
                 panic!("t = {t} lies beyond the reach of the intersection curve");
             };
-            let (a, b) = chunk.spline.range();
+            let (a, b) = chunk.spline.pieces.range();
             // On the boundary of two chunks the one nearer to the seed, the first met.
             if compare_exact(
                 a,
@@ -2054,7 +2055,7 @@ impl TracedBranch {
     /// moved by the winding of the periods on a closed branch.
     fn joint(&self, t: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
         let (chunk, local, turns) = self.locate(t);
-        let mut d = chunk.spline.derivatives_at(local, order);
+        let mut d = chunk.spline.pieces.derivatives_at(local, order);
         if compare_exact(turns, 0.0, "a whole number of periods") != Ordering::Equal {
             let c = self.closure();
             d[0].a = d[0].a + c.winding_a * turns;
@@ -2122,97 +2123,53 @@ impl Mul<f64> for Joint {
     }
 }
 
-/// The degree of a piece: the lowest with which a polynomial meets the value and the first and second derivative at
-/// both of its nodes, six conditions.
-const PIECE_DEGREE: usize = 5;
-
-/// The number of Bézier points of a piece of the guide between two nodes ([`GuideNode::uv_piece`]): one more than
-/// its degree.
-pub const GUIDE_PIECE_POINTS: usize = PIECE_DEGREE + 1;
-
-/// The six coefficients of a piece over s ∈ [0, 1], as Bézier points or in the power basis (`c[j]` belongs to sʲ).
-type Coefficients = [Joint; GUIDE_PIECE_POINTS];
+/// The number of Bézier points of a piece of the guide between two nodes ([`GuideNode::uv_piece`]): those of a
+/// quintic piece.
+pub const GUIDE_PIECE_POINTS: usize = PIECE_POINTS;
 
 /// The Bézier points of the quintic piece between two nodes over s ∈ [0, 1] (t from `n0.t` to `n1.t`): the point and
 /// both points in the parameter planes after Hermite from their values and their first and second derivatives at both
-/// nodes, so that neighbouring pieces join C2.
-fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients {
-    let l = n1.t - n0.t;
-    let value = |n: &GuideNode| Joint {
-        xyz: n.position,
-        a: n.uv_a,
-        b: n.uv_b,
+/// nodes ([`hermite_points`]), so that neighbouring pieces join C2.
+fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
+    let at = |n: &GuideNode| {
+        [
+            Joint {
+                xyz: n.position,
+                a: n.uv_a,
+                b: n.uv_b,
+            },
+            Joint {
+                xyz: n.tangent,
+                a: n.rate_a,
+                b: n.rate_b,
+            },
+            Joint {
+                xyz: n.curvature,
+                a: n.accel_a,
+                b: n.accel_b,
+            },
+        ]
     };
-    let first = |n: &GuideNode| {
-        Joint {
-            xyz: n.tangent,
-            a: n.rate_a,
-            b: n.rate_b,
-        } * l
-    };
-    let second = |n: &GuideNode| {
-        Joint {
-            xyz: n.curvature,
-            a: n.accel_a,
-            b: n.accel_b,
-        } * (l * l)
-    };
-    let (p0, d0, s0) = (value(n0), first(n0), second(n0));
-    let (p1, d1, s1) = (value(n1), first(n1), second(n1));
-    // A Bézier piece of degree n starts with B₁ = B₀ + B′/n and B₂ = B₀ + 2B′/n + B″/(n(n − 1)), and ends alike.
-    let n = PIECE_DEGREE as f64;
-    let bend = 1.0 / (n * (n - 1.0));
-    [
-        p0,
-        p0 + d0 * (1.0 / n),
-        p0 + d0 * (2.0 / n) + s0 * bend,
-        p1 - d1 * (2.0 / n) + s1 * bend,
-        p1 - d1 * (1.0 / n),
-        p1,
-    ]
-}
-
-/// The coefficients in the power basis of the piece with the Bézier points `points`.
-fn power_form(points: &Coefficients) -> Coefficients {
-    let mut power = [Joint::ZERO; PIECE_DEGREE + 1];
-    bernstein_to_power(points, &mut power);
-    power
-}
-
-/// The Bézier points of the piece with the coefficients `power` in the power basis.
-fn bezier_form(power: &Coefficients) -> Coefficients {
-    let mut points = [Joint::ZERO; PIECE_DEGREE + 1];
-    power_to_bernstein(power, &mut points);
-    points
+    hermite_points(n1.t - n0.t, at(n0), at(n1))
 }
 
 /// The piece between two nodes in the power basis.
-fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients {
+fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
     power_form(&piece_points(n0, n1))
 }
 
-/// The value at s of the piece with the coefficients `power` in the power basis and its derivatives in s up to
-/// `order` ([`power_derivatives`]); the derivatives above `order` are zero.
+/// A chunk of an intersection curve: the nodes of its refined guide and the quintic piece between each two
+/// ([`piece_points`]), see the module, with the boxes of the pieces.
 ///
-/// # Cost
-/// O(degree · order) operations on seven coordinates, no allocation.
-fn polynomial(power: &Coefficients, s: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
-    power_derivatives(power, s, order)
-}
-
-/// A chunk of an intersection curve: the nodes of its refined guide and the quintic piece between each two in the
-/// power basis ([`piece_polynomial`]), see the module, with the boxes of the pieces.
-///
-/// Invariant: `breaks` ascend strictly and have one more entry than `pieces` and `boxes`; piece i runs from
-/// `breaks[i]` to `breaks[i + 1]` and lies in `boxes[i]`. Established by [`GuideSpline::new`].
+/// Invariant: `boxes` has one entry per piece of `pieces`, and piece i lies in `boxes[i]`. Established by
+/// [`GuideSpline::new`].
 ///
 /// # Cost
 /// 8 bytes per node and 448 bytes per piece: 336 for its coefficients and 112 for its boxes, which the searches ask for
 /// far more often than they evaluate it.
 #[derive(Debug)]
 struct GuideSpline {
-    breaks: Vec<f64>,
-    pieces: Vec<Coefficients>,
+    pieces: Pieces<Joint>,
     boxes: Vec<PieceBox>,
 }
 
@@ -2234,7 +2191,7 @@ const CUT_ROUNDING: f64 = 2.0 * PIECE_DEGREE as f64 * MODEL_SPACING;
 
 impl PieceBox {
     /// The boxes of the piece with the Bézier points `points`.
-    fn of(points: &Coefficients) -> PieceBox {
+    fn of(points: &Coefficients<Joint>) -> PieceBox {
         PieceBox {
             xyz: Box3::from_points(points.iter().map(|j| j.xyz)),
             a: Box2::from_points(points.iter().map(|j| j.a)),
@@ -2249,117 +2206,16 @@ impl GuideSpline {
     /// # Preconditions
     /// At least two nodes, t ascending strictly.
     fn new(nodes: &[GuideNode]) -> GuideSpline {
-        assert!(
-            nodes.len() >= 2
-                && nodes.windows(2).all(|w| compare_exact(
-                    w[0].t,
-                    w[1].t,
-                    "t of the nodes as given, whose strict order is the precondition, checked as given"
-                ) == Ordering::Less),
-            "the pieces of a curve run between at least two nodes of ascending t"
-        );
-        let points: Vec<Coefficients> = nodes.windows(2).map(|w| piece_points(&w[0], &w[1])).collect();
+        let points: Vec<Coefficients<Joint>> = nodes.windows(2).map(|w| piece_points(&w[0], &w[1])).collect();
         GuideSpline {
-            breaks: nodes.iter().map(|n| n.t).collect(),
-            pieces: points.iter().map(power_form).collect(),
+            pieces: Pieces::from_bezier(nodes.iter().map(|n| n.t).collect(), &points),
             boxes: points.iter().map(PieceBox::of).collect(),
         }
     }
 
-    /// The range of t.
-    fn range(&self) -> (f64, f64) {
-        (self.breaks[0], self.breaks[self.breaks.len() - 1])
-    }
-
-    /// t of the nodes, ascending.
-    fn breaks(&self) -> &[f64] {
-        &self.breaks
-    }
-
-    /// The piece that holds t: on a node the one before it, beyond the range the first or the last.
-    fn piece(&self, t: f64) -> usize {
-        self.breaks
-            .partition_point(|&b| {
-                compare_exact(
-                    b,
-                    t,
-                    "t against the breaks, the knots of the spline: on a node the piece before it, as documented",
-                ) == Ordering::Less
-            })
-            .saturating_sub(1)
-            .min(self.pieces.len() - 1)
-    }
-
-    /// The point and its derivatives in t up to `order` at t.
-    fn derivatives_at(&self, t: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
-        let i = self.piece(t);
-        let (t0, t1) = (self.breaks[i], self.breaks[i + 1]);
-        let l = t1 - t0;
-        let mut d = polynomial(&self.pieces[i], (t - t0) / l, order);
-        let mut scale = 1.0;
-        for value in d.iter_mut().take(order + 1).skip(1) {
-            scale /= l;
-            *value = *value * scale;
-        }
-        d
-    }
-
-    /// The pieces that meet [lo, hi] with more than a node: from the one that holds lo, on a node the one after it,
-    /// to the one that holds hi, on a node the one before it; for a range of one node the piece before it.
-    ///
-    /// Decision: a range that begins on a node does not reach into the piece before it. A span of the curve runs from
-    /// node to node, and [`GuideSpline::piece`] took the piece before the start of each span as well: every box and
-    /// every bound of the speed of a span covered two pieces, its box twice as large as the curve over it, and the
-    /// span next to the end of a chunk took the first piece of the next chunk out to the extension. Rejected: a second
-    /// rule for the evaluation, which takes the piece before a node as [`GuideSpline::piece`] does and is continuous
-    /// there.
-    ///
-    /// # Cost
-    /// Two binary searches in the nodes.
-    fn pieces_over(&self, lo: f64, hi: f64) -> RangeInclusive<usize> {
-        let last = self.piece(hi);
-        let first = self
-            .breaks
-            .partition_point(|&b| {
-                compare_exact(
-                    b,
-                    lo,
-                    "the start of a range against the breaks, the knots of the spline: on a node the piece after it",
-                ) != Ordering::Greater
-            })
-            .saturating_sub(1)
-            .min(last);
-        first..=last
-    }
-
-    /// The Bézier points of the pieces that meet [lo, hi]: the curve over the range lies in their convex hull.
-    fn influencing(&self, lo: f64, hi: f64) -> Vec<Joint> {
-        self.pieces[self.pieces_over(lo, hi)]
-            .iter()
-            .flat_map(bezier_form)
-            .collect()
-    }
-
-    /// A bound of the speed of the pieces that meet [lo, hi] in the seminorm `norm` of their seven coordinates: the
-    /// largest [`Segment::derivative_bound`] of their Bézier points, each over the whole piece between its nodes.
-    ///
-    /// # Cost
-    /// One conversion to Bézier points per piece, no allocation.
-    fn speed_bound(&self, lo: f64, hi: f64, norm: impl Fn(Joint) -> f64 + Copy) -> f64 {
-        let bounds = self.pieces_over(lo, hi).map(|i| {
-            let points = bezier_form(&self.pieces[i]);
-            Segment::polynomial(self.breaks[i], self.breaks[i + 1], &points).derivative_bound(norm)
-        });
-        largest_exact(
-            bounds,
-            0.0,
-            "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-        )
-    }
-
-    /// The boxes of the pieces that meet [lo, hi].
+    /// The boxes of the pieces that meet [lo, hi] ([`Pieces::pieces_over`]).
     fn boxes(&self, lo: f64, hi: f64) -> &[PieceBox] {
-        &self.boxes[self.pieces_over(lo, hi)]
+        &self.boxes[self.pieces.pieces_over(lo, hi)]
     }
 
     /// The boxes in space of the pieces that meet [lo, hi]: those kept where [lo, hi] holds the whole piece, and for a
@@ -2378,8 +2234,9 @@ impl GuideSpline {
     /// A lookup per whole piece; per cut piece a conversion to Bézier points and two steps of de Casteljau on its six
     /// points, no allocation.
     fn space_boxes(&self, lo: f64, hi: f64) -> impl Iterator<Item = Box3> + '_ {
-        self.pieces_over(lo, hi).map(move |i| {
-            let (b0, b1) = (self.breaks[i], self.breaks[i + 1]);
+        let breaks = self.pieces.breaks();
+        self.pieces.pieces_over(lo, hi).map(move |i| {
+            let (b0, b1) = (breaks[i], breaks[i + 1]);
             // A range that holds the whole piece keeps its box; on a tie the cut would be the whole piece.
             if compare_exact(
                 lo,
@@ -2409,7 +2266,7 @@ impl GuideSpline {
                     "a fraction of a piece clamped to it, whose ends are its ends",
                 ),
             );
-            let cut = Segment::polynomial(0.0, 1.0, &bezier_form(&self.pieces[i])).subdivided(
+            let cut = Segment::polynomial(0.0, 1.0, &self.pieces.bezier(i)).subdivided(
                 a,
                 larger_exact(b, a, "a fraction of a piece clamped to it, whose ends are its ends"),
             );
@@ -2702,7 +2559,7 @@ impl CurveEval for IntersectionCurve {
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
         let mut cone: Option<NormalCone> = None;
         for piece in self.branch.pieces(t0, t1) {
-            let points = piece.spline.influencing(piece.lo, piece.hi);
+            let points = piece.spline.pieces.influencing(piece.lo, piece.hi);
             for w in points.windows(2) {
                 if let Some(d) = self.placement.apply_vector(w[1].xyz - w[0].xyz).normalized() {
                     let one = NormalCone::rounded(d, 0.0);
@@ -2716,7 +2573,7 @@ impl CurveEval for IntersectionCurve {
     /// The bound of the hodographs of the pieces over [t0, t1]: the curve is its quintic pieces between the nodes
     /// (see the module), so the bound is proven, not sampled. The placement is a rigid motion and keeps lengths.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
-        let speed = |piece: &Piece<'_>| piece.spline.speed_bound(piece.lo, piece.hi, |j| j.xyz.length());
+        let speed = |piece: &Piece<'_>| piece.spline.pieces.speed_bound(piece.lo, piece.hi, |j| j.xyz.length());
         Some(largest_exact(
             self.branch.pieces(t0, t1).iter().map(speed),
             0.0,
@@ -2784,7 +2641,7 @@ impl CurveEval for IntersectionCurve {
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let mut spans = vec![t0];
         for piece in self.branch.pieces(t0, t1) {
-            for &k in piece.spline.breaks() {
+            for &k in piece.spline.pieces.breaks() {
                 let t = k + piece.offset;
                 // A node within the parameter resolution of an end of the range leaves a sliver to it and is no
                 // boundary: the end is the end.
@@ -2815,8 +2672,8 @@ impl CurveEval for IntersectionCurve {
     /// The piece of the curve that holds t.
     fn span_at(&self, t: f64) -> (f64, f64) {
         let (chunk, local, _) = self.branch.locate(t);
-        let breaks = chunk.spline.breaks();
-        let i = chunk.spline.piece(local);
+        let breaks = chunk.spline.pieces.breaks();
+        let i = chunk.spline.pieces.piece(local);
         let offset = t - local;
         (breaks[i] + offset, breaks[i + 1] + offset)
     }
@@ -2963,12 +2820,12 @@ impl PCurveEval for IntersectionPCurve {
             bound = Vec2::new(
                 larger_exact(
                     bound.x,
-                    piece.spline.speed_bound(lo, hi, |j| pick(j).x.abs()),
+                    piece.spline.pieces.speed_bound(lo, hi, |j| pick(j).x.abs()),
                     "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
                 ),
                 larger_exact(
                     bound.y,
-                    piece.spline.speed_bound(lo, hi, |j| pick(j).y.abs()),
+                    piece.spline.pieces.speed_bound(lo, hi, |j| pick(j).y.abs()),
                     "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
                 ),
             );

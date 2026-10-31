@@ -77,6 +77,7 @@ mod nurbs_surface;
 mod nurbs_surface_tests;
 mod pcurve;
 mod periodic;
+mod pieces;
 mod plane;
 mod sinusoid2;
 mod sphere;

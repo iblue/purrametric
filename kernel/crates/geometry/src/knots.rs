@@ -279,9 +279,23 @@ impl KnotVector {
     /// [`SPAN_REFERENCE_DEGREE`], so that a span has on average no more extrema than a cubic one (a polynomial of
     /// degree p has at most p − 1 extrema per coordinate).
     pub fn parts_per_interval(&self) -> usize {
-        (self.degree.saturating_sub(1))
-            .div_ceil(SPAN_REFERENCE_DEGREE - 1)
-            .max(1)
+        KnotVector::parts_for_degree(self.degree)
+    }
+
+    /// The number of equal parts a polynomial piece of `degree` is divided into as spans, see
+    /// [`KnotVector::parts_per_interval`]: 1 up to the degree [`SPAN_REFERENCE_DEGREE`], 2 for a quintic.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// // A cubic span is a span; a quintic one has up to four extrema per coordinate, twice those of a cubic.
+    /// assert_eq!(KnotVector::parts_for_degree(3), 1);
+    /// assert_eq!(KnotVector::parts_for_degree(5), 2);
+    /// ```
+    pub const fn parts_for_degree(degree: usize) -> usize {
+        let parts = degree.saturating_sub(1).div_ceil(SPAN_REFERENCE_DEGREE - 1);
+        if parts > 1 { parts } else { 1 }
     }
 
     /// The index i of the interval [knot(i), knot(i + 1)) of positive width that contains t (A2.1); at the end of an
