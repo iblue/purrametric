@@ -46,9 +46,9 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Line, Wave, WaveZeros, clamp_periodic, periods_meeting, representative_in,
 };
 use pm_numerics::{
-    Box3, Comparison, Lipschitz, MODEL_EXTENT, Meeting, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at,
-    same_parameter, smaller_exact, sqrt,
+    Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
+    compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at, same_parameter,
+    smaller_exact, sqrt,
 };
 
 use crate::curve_distance::{
@@ -833,8 +833,16 @@ impl Pair<'_> {
 
     /// Two concentric coplanar circles of equal radius within the tolerance: the second circle runs at the angle
     /// φ(s) = φ0 ± s of the first (+ if both run the same way), so its range is an interval of angles of the first,
-    /// repeated every period. Each piece where it meets the range of the first is an overlap, or a tangential point if
-    /// it is not longer than the tolerance.
+    /// repeated every period. Each piece where it meets the range of the first is an overlap; where its length on the
+    /// circle, signed so that the ranges past each other have a negative one, lies within the tolerance, the ranges
+    /// touch in a tangential point, as the general way finds it.
+    ///
+    /// Decision: the periods are counted over the range of the second circle grown by the angle of the tolerance, the
+    /// reach of the decision on each of them. Counted exactly, an end that rounds below the end of the other a whole
+    /// number of periods away has no multiple, and the touch there is lost by the direction of a rounding. Rejected:
+    /// the decision by [`Range::meet`] with the count grown by the parameter resolution, which keeps the touch at a
+    /// rounding but still loses the one the general way finds across a gap within the tolerance; and a count with a
+    /// tolerance in [`periods_meeting`], whose other callers count against enclosing boxes and need none.
     fn concentric(
         &self,
         c1: &Circle,
@@ -855,25 +863,25 @@ impl Pair<'_> {
         };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
         let (own, other) = (Range::new(self.t0, self.t1), Range::spanning(ja, jb));
-        for k in periods_meeting(other, own, Some(TAU)) {
+        let reach = self.tol / c1.radius();
+        for k in periods_meeting(other.plus(Range::new(-reach, reach)), own, Some(TAU)) {
             let turn = TAU * k as f64;
-            // Ranges that meet within the parameter resolution share a point: a piece of no length, a touch.
-            let meeting = own.meet(Range::new(other.lo() + turn, other.hi() + turn));
-            if let Meeting::Overlap(piece) | Meeting::Touch(piece) = meeting {
-                let (lo, hi) = piece.ends();
-                // The length of the piece on the circle against the tolerance: within it, a point.
-                if classify(c1.radius() * (hi - lo), self.tol) != Comparison::Greater {
-                    let middle = (lo + hi) / 2.0;
-                    let s = (middle - turn - phi0) * sign;
-                    if let Some(ts) = self.settle(middle, s) {
-                        points.push(self.point(ts, Contact::Tangential));
-                    }
-                } else {
-                    let s_of = |t: f64| (t - turn - phi0) * sign;
+            let (lo, hi) = own.inner_ends(Range::new(other.lo() + turn, other.hi() + turn));
+            let s_of = |t: f64| (t - turn - phi0) * sign;
+            match classify(c1.radius() * (hi - lo), self.tol) {
+                Comparison::Greater => {
                     if let Some(o) = self.overlap_with(lo, hi, s_of(lo), s_of(hi)) {
                         overlaps.push(o);
                     }
                 }
+                Comparison::Within => {
+                    let middle = (lo + hi) / 2.0;
+                    if let Some(ts) = self.settle(middle, s_of(middle)) {
+                        points.push(self.point(ts, Contact::Tangential));
+                    }
+                }
+                // Past each other by more than the tolerance: nothing in common at this period.
+                Comparison::Less => {}
             }
         }
     }
@@ -2189,6 +2197,101 @@ mod tests {
             &intersect(&reversed, &a, (-2.0, 0.5), (0.0, 1.0)),
             &x.swapped(),
         );
+    }
+
+    /// The circle of radius 2 around the origin of `frame()` that starts at the angle `start` of `circle(0.0, 0.0, 2.0)`
+    /// and runs at φ(s) = `start` + `sign` · s.
+    fn turned_circle(start: f64, sign: f64) -> Curve {
+        let f = frame();
+        let x = f.x() * cos(start) + f.y() * sin(start);
+        let y = (f.y() * cos(start) - f.x() * sin(start)) * sign;
+        Curve::Circle(Circle::new(Frame::from_axes(at(0.0, 0.0), x, y, f.z() * sign), 2.0))
+    }
+
+    /// The range of the arc of `turned_circle(start, sign)` that covers the angles [lo, hi] of the first circle, `turns`
+    /// whole turns along, with the ends computed so that they round.
+    fn arc_over(start: f64, sign: f64, (lo, hi): (f64, f64), turns: i32) -> (f64, f64) {
+        let turn = TAU * f64::from(turns);
+        let (a, b) = (sign * (lo - start) + turn, sign * (hi - start) + turn);
+        (a.min(b), a.max(b))
+    }
+
+    /// The closed form of two concentric circles in both orders, with the points and overlaps of the general way. Not
+    /// [`agree`]: an end where two curves that lie on each other stop has no contact to measure, the probe runs along
+    /// them without parting and the general way calls that crossing, so the contact is left out here.
+    fn agree_at_positions(a: &Curve, b: &Curve, ta: (f64, f64), sb: (f64, f64)) -> CurveIntersection {
+        let closed = intersect(a, b, ta, sb);
+        let other = general(a, b, ta, sb);
+        assert_eq!(closed.points.len(), other.points.len(), "{closed:?} against {other:?}");
+        assert_eq!(
+            closed.overlaps.len(),
+            other.overlaps.len(),
+            "{closed:?} against {other:?}"
+        );
+        for (p, q) in closed.points.iter().zip(&other.points) {
+            assert!(p.position.dist(q.position) <= 2.0 * TOL, "{p:?} against {q:?}");
+        }
+        same_within_tolerance(b, &intersect(b, a, sb, ta), &closed.swapped());
+        closed
+    }
+
+    #[test]
+    fn arcs_of_concentric_circles_touch_at_an_end_whole_turns_away() {
+        // The ends of the second arc are the ends of the first plus whole turns, by computation: they fall on either
+        // side of each other by a rounding, and the touch holds on all of them.
+        let a = circle(0.0, 0.0, 2.0);
+        for i in 0..40 {
+            let t0 = -9.0 + 0.47 * f64::from(i);
+            let t1 = t0 + 0.7;
+            for turns in -6..=6 {
+                for (start, sign) in [(0.0, 1.0), (0.83, 1.0), (0.83, -1.0)] {
+                    let b = turned_circle(start, sign);
+                    for (angles, touch) in [((t0 - 0.3, t0), t0), ((t1, t1 + 2.1), t1)] {
+                        let x = agree_at_positions(&a, &b, (t0, t1), arc_over(start, sign, angles, turns));
+                        assert_eq!(x.points.len(), 1, "{t0} {turns} {start} {sign}: {x:?}");
+                        assert!(x.overlaps.is_empty(), "{x:?}");
+                        assert_eq!(x.points[0].contact, Contact::Tangential);
+                        assert!(x.points[0].position.dist(a.eval(touch)) <= TOL, "{x:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arcs_that_divide_a_concentric_circle_touch_at_both_ends() {
+        let a = circle(0.0, 0.0, 2.0);
+        for i in 0..40 {
+            let t0 = -9.0 + 0.47 * f64::from(i);
+            let t1 = t0 + 2.3;
+            for turns in -6..=6 {
+                let b = turned_circle(0.83, -1.0);
+                let x = agree_at_positions(&a, &b, (t0, t1), arc_over(0.83, -1.0, (t1, t0 + TAU), turns));
+                assert_eq!(x.points.len(), 2, "{t0} {turns}: {x:?}");
+                assert!(x.overlaps.is_empty(), "{x:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_between_arcs_of_concentric_circles_is_a_touch_within_the_tolerance() {
+        // On a circle of radius 2 a gap of an angle covers twice that length: as the general way, a touch over every
+        // scale up to the tolerance, and nothing beyond it.
+        let a = circle(0.0, 0.0, 2.0);
+        let reach = TOL / 2.0;
+        for gap in [1e-15, 1e-13, 1e-12, 1e-11, 1e-9, 1e-7, 0.9 * reach] {
+            for shift in [gap, -gap] {
+                let x = agree_at_positions(&a, &a, (1.0, 2.0), (2.0 + shift, 3.0));
+                assert_eq!(x.points.len(), 1, "{shift}: {x:?}");
+                assert_eq!(x.points[0].contact, Contact::Tangential);
+                assert!(x.overlaps.is_empty(), "{x:?}");
+            }
+        }
+        let apart = agree_at_positions(&a, &a, (1.0, 2.0), (2.0 + 1.5 * reach, 3.0));
+        assert!(apart.points.is_empty(), "{apart:?}");
+        let overlap = intersect(&a, &a, (1.0, 2.0), (2.0 - 1.5 * reach, 3.0));
+        assert!(overlap.points.is_empty(), "{overlap:?}");
+        assert_eq!(overlap.overlaps.len(), 1, "{overlap:?}");
     }
 
     #[test]
