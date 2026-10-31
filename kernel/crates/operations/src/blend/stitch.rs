@@ -108,6 +108,8 @@ struct SewCut {
 /// What the rerouting of the crossing faces (C5) reads.
 #[derive(Clone, Copy)]
 struct RerouteTables<'a> {
+    /// What phase B traced.
+    traced: &'a Traced,
     /// The strips, ascending.
     strips: &'a [FaceId],
     /// The edges of the strips, before any of them goes.
@@ -882,6 +884,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
         .collect();
     let tables = RerouteTables {
+        traced,
         strips: &strips,
         strip_edges: &strip_edges,
         sheet_vertices: &sheet_vertices,
@@ -2134,7 +2137,7 @@ enum Gap {
     /// A run of lanes from anchor to anchor: vertices on the sheet, reached from the ends of the run of lanes in strips
     /// by walking away from it.
     Anchored,
-    /// The whole loop lies on strips: a gap without ends, whose path is a ring.
+    /// The whole loop lies on strips: a gap without ends, whose path is a ring or a closed chain of cuts.
     Strip,
     /// The loop has lanes on strips but no vertex on the sheet: walking from its gap finds no anchor, and the whole
     /// loop lies in the wedge. Its path is the one ring of the face inside it; without one the face is consumed.
@@ -2168,6 +2171,10 @@ enum Gap {
 /// third of the body (106,082 instead of 138,891 mm³). Rejected: a ring whatever its place, which would take a ring on
 /// the continuation of the surface beyond the face for a rest of it.
 ///
+/// Addition: the path of a loop wholly on strips is a closed chain of cuts where the face has no ring: the end face of
+/// a square beam whose four long edges are rounded with half its width, cut by each of the four rounds. The path runs
+/// with the face on its left ([`keeps_left`]), which may shrink or grow up to it, also where it is a ring.
+///
 /// # Errors
 /// [`BlendError::Unclosed`] if a gap has anchors but not exactly one path between them. No path at all is no
 /// consumption: the face has anchors on the sheet, but the sheet misses it between them (a notch over a sharp edge
@@ -2181,6 +2188,7 @@ fn reroute(
     on_paths: &mut BTreeSet<EdgeId>,
 ) -> Result<bool, BlendError> {
     let RerouteTables {
+        traced,
         strips,
         strip_edges,
         sheet_vertices,
@@ -2272,7 +2280,30 @@ fn reroute(
         };
         let path = if kind == Gap::Strip {
             match rings().collect::<Vec<usize>>()[..] {
+                [k] if k < n => vec![(
+                    k,
+                    keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))?,
+                )],
                 [k] => vec![(k, true)],
+                [] => {
+                    let start = mine
+                        .iter()
+                        .find_map(|&k| vertex_of(k, 0))
+                        .ok_or(BlendError::Unclosed(c))?;
+                    let cycles = paths_between(&mine, &|k, s| vertex_of(k, s), start, start);
+                    let oriented: Vec<&Vec<(usize, bool)>> = cycles
+                        .iter()
+                        .filter(|path| {
+                            path.iter()
+                                .find(|&&(k, _)| k < n)
+                                .is_some_and(|&(k, forward)| keeps_left(world, traced, c, &cuts[k]) == Some(forward))
+                        })
+                        .collect();
+                    match oriented[..] {
+                        [path] => path.clone(),
+                        _ => return Err(BlendError::Unclosed(c)),
+                    }
+                }
                 _ => return Err(BlendError::Unclosed(c)),
             }
         } else if kind == Gap::Unanchored {
@@ -2371,6 +2402,24 @@ fn reroute(
         world.reroute_loop(c, from, to, lanes.iter().map(PlannedLane::spec).collect());
     }
     Err(BlendError::Unclosed(c))
+}
+
+/// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the
+/// middle of the cut the side of the face out of the wedge of the piece, which is what the sheet takes (the material
+/// of a convex blend) or fills (the air of a concave one), and a face can grow or shrink to the cut alike. None where
+/// the face runs along the rim of the wedge there.
+fn keeps_left(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> Option<bool> {
+    let t = (cut.t0 + cut.t1) / 2.0;
+    let p = cut.curve.eval(t);
+    let left = world
+        .face(c)
+        .normal(cut.on_other.eval(t))
+        .cross(cut.curve.derivative(t));
+    match toward_wedge(&traced.pieces[cut.piece], left, side_of_edge(traced, cut.piece, p)) {
+        Comparison::Less => Some(true),
+        Comparison::Greater => Some(false),
+        Comparison::Within => None,
+    }
 }
 
 /// The paths from `start` to `end` along the cuts `mine`, each cut once, as (cut, forward) in the order of travel;
@@ -2524,6 +2573,10 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         }
     }
     for ring in rings {
+        if is_around(surface, loop_drift(world, std::slice::from_ref(&ring))) {
+            split_at_ring_around(world, traced, surface, &mut regions, ring);
+            continue;
+        }
         let e = world.edge(ring.edge);
         let probe = ring.pcurve.eval((e.t0() + e.t1()) / 2.0);
         let holder = regions
@@ -2537,6 +2590,127 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         });
     }
     regions
+}
+
+/// The net drift of a loop in the parameter plane: what its lanes add up to along their direction of travel, zero for
+/// a loop that closes there, a whole period in a direction in which it runs around the surface.
+fn loop_drift(world: &World, lanes: &[PlannedLane]) -> Vec2 {
+    lanes.iter().fold(Vec2::ZERO, |drift, l| {
+        let e = world.edge(l.edge);
+        let (from, to) = match l.direction {
+            Direction::Along => (e.t0(), e.t1()),
+            Direction::Against => (e.t1(), e.t0()),
+        };
+        drift + (l.pcurve.eval(to) - l.pcurve.eval(from))
+    })
+}
+
+/// Whether the net drift `d` of a loop in one parameter is at least one `period` of the surface there: a drift is a
+/// whole number of periods up to rounding, and half a period lies far from every such number.
+fn drifts_a_period(d: f64, period: Option<f64>) -> bool {
+    period.is_some_and(|p| {
+        compare_exact(
+            d.abs(),
+            p / 2.0,
+            "a whole number of periods against half a period, never near each other",
+        ) == Ordering::Greater
+    })
+}
+
+/// Whether the net drift of a loop on `surface` is that of a loop around it ([`loop_drift`]).
+fn is_around(surface: &Surface, drift: Vec2) -> bool {
+    let (pu, pv) = surface.periods();
+    drifts_a_period(drift.x, pu) || drifts_a_period(drift.y, pv)
+}
+
+/// Splits the region of a ring piece that holds the closed cut `ring` around the surface in two: a cut around the band
+/// between its two rims (a rim of a disc rounded with more than its height, cut by the face beyond the wall) leaves a
+/// part between it and each rim. A loop stays on the side of the ring it lies on across the band, and the ring runs
+/// against the loops around the surface on its side, as the two rims of a band do. A side without such a loop (at a pole
+/// of the blend) takes the ring in the other direction.
+///
+/// # Preconditions
+/// `ring` runs around the surface, on a piece of a blend, and `regions` hold a loop around it.
+fn split_at_ring_around(
+    world: &World,
+    traced: &Traced,
+    surface: &Surface,
+    regions: &mut Vec<Region>,
+    ring: PlannedLane,
+) {
+    let e = world.edge(ring.edge);
+    let middle = (e.t0() + e.t1()) / 2.0;
+    let piece = regions[0].piece;
+    let band = traced.pieces[piece].band();
+    let centre = (band.min + band.max) * 0.5;
+    let aligned = align(surface, std::slice::from_ref(&ring), world, Some(centre));
+    let ring = aligned.into_iter().next().expect("one lane in, one lane out");
+    let drift = loop_drift(world, std::slice::from_ref(&ring));
+    // Across the band: the parameter in which the ring does not run around.
+    let along_u = drifts_a_period(drift.x, surface.periods().0);
+    let across = |uv: Vec2| {
+        let near = surface.unrolled(uv, centre);
+        if along_u { near.y } else { near.x }
+    };
+    let place = across(ring.pcurve.eval(middle));
+    let of_loop = |lanes: &Vec<PlannedLane>| {
+        let first = &lanes[0];
+        let x = world.edge(first.edge);
+        across(first.pcurve.eval((x.t0() + x.t1()) / 2.0))
+    };
+    let around = |lanes: &Vec<PlannedLane>| is_around(surface, loop_drift(world, lanes));
+    // The region whose loops around the surface enclose the ring across the band, or the first with such a loop.
+    let holder = regions
+        .iter()
+        .position(|r| {
+            let sides: Vec<Ordering> = r
+                .loops
+                .iter()
+                .filter(|&l| around(l))
+                .map(|l| {
+                    compare_exact(
+                        of_loop(l),
+                        place,
+                        "places across the band of curves that do not meet there",
+                    )
+                })
+                .collect();
+            sides.contains(&Ordering::Less) && sides.contains(&Ordering::Greater)
+        })
+        .or_else(|| regions.iter().position(|r| r.loops.iter().any(around)))
+        .expect("a ring piece has a loop around its surface");
+    let region = regions.remove(holder);
+    let (low, high): (Vec<Vec<PlannedLane>>, Vec<Vec<PlannedLane>>) = region.loops.into_iter().partition(|l| {
+        compare_exact(
+            of_loop(l),
+            place,
+            "places across the band of curves that do not meet there",
+        ) == Ordering::Less
+    });
+    // The ring for the side that holds a loop around the surface, against that loop.
+    let against = |loops: &[Vec<PlannedLane>]| {
+        loops.iter().find(|l| around(l)).map(|l| {
+            let same_way = compare_exact(
+                loop_drift(world, l).dot(drift),
+                0.0,
+                "two drifts of whole periods along one direction, far from zero",
+            ) == Ordering::Greater;
+            if same_way { ring.reversed() } else { ring.clone() }
+        })
+    };
+    let (low_ring, high_ring) = match (against(&low), against(&high)) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(a), None) => {
+            let b = a.reversed();
+            (a, b)
+        }
+        (None, Some(b)) => (b.reversed(), b),
+        (None, None) => unreachable!("the holder of the ring has a loop around the surface"),
+    };
+    for (mut loops, ring) in [(low, low_ring), (high, high_ring)] {
+        loops.push(vec![ring]);
+        regions.push(Region { piece, loops });
+    }
 }
 
 /// Whether the loop, its curves in a chain, goes around a period of the surface: it ends half a period or more from

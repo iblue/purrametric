@@ -1,0 +1,15 @@
+description = "The disc of bugs/rim-of-a-disc-rounded-with-its-height with r = 3, above its height: the contact curve on the wall lies beyond the other rim, the face beyond the rim cuts the piece in a closed cut around the blend, and the part between the cut and the top stays. A closed cut around a ring piece took a disc for what it bounds and failed with NotManifold."
+
+# Checked: the disc turned about its axis, the wall ρ(z) = 1.25 + √(9 − (z + 1)²) over z from 0 to 2, ∫π·ρ² dz =
+# 71.5375 by a quadrature of 200,000 steps. The same for r = 2.1 and 4 gives 91.0094 and 49.9987, as the round builds.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 71.53749808240755
+area = 123.8675427729429
+centroid = [-0.000000000000000028474238308109134, 0.00000000000000030075914212940275, 0.8051913916398954]

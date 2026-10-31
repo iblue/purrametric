@@ -1,0 +1,16 @@
+description = "The disc of bugs/rim-of-a-disc-rounded-all-around-as-a-full-round with r = 3, above half its height: the wall goes, and the two rounds meet in a closed cut around both blends, a sharp rim. Failed with NotManifold like a single rim rounded beyond its height."
+
+# Checked: the disc turned about its axis, its wall the smaller of the arcs of the two rounds about the radius 9.7,
+# ∫π·ρ² dz = 2,129.7 by a quadrature of 100,000 steps, plus the two rods of 396.8: 2,526.52. The same for r = 2.5 and
+# 4 gives 2,611.82 and 2,335.39, as the rounds build.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 7
+vertices = 0
+genus = 0
+volume = 2526.520243687036
+area = 1418.3292789482928
+centroid = [0.00000000000000006552063859588948, -3.440672996641581, 0.00000000000000023577979802415034]

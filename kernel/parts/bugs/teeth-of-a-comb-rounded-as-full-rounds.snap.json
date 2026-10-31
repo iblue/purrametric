@@ -152,21 +152,21 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 9023,
-        "Projections": 513,
+        "CurveEvaluations": 9539,
+        "Projections": 685,
         "SurfaceEvaluations": 6930
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 902,
-        "CurveEvaluations": 89920,
-        "CurveSurfaceIntersections": 5335,
+        "Classifications": 898,
+        "CurveEvaluations": 89462,
+        "CurveSurfaceIntersections": 5323,
         "LeafCopies": 168,
-        "Projections": 26527,
-        "RootSteps": 4347,
-        "SurfaceEvaluations": 34150,
+        "Projections": 25977,
+        "RootSteps": 4181,
+        "SurfaceEvaluations": 33204,
         "SurfaceIntersections": 811
       }
     }

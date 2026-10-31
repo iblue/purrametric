@@ -67,11 +67,11 @@
       "counters": {
         "CandidatePairs": 9,
         "Classifications": 137,
-        "CurveEvaluations": 1464,
+        "CurveEvaluations": 1470,
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 3,
         "LeafCopies": 3,
-        "Projections": 563,
+        "Projections": 565,
         "SurfaceEvaluations": 560,
         "SurfaceIntersections": 3
       }
@@ -87,11 +87,11 @@
       "counters": {
         "CandidatePairs": 9,
         "Classifications": 136,
-        "CurveEvaluations": 1544,
+        "CurveEvaluations": 1556,
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 3,
         "LeafCopies": 3,
-        "Projections": 526,
+        "Projections": 530,
         "SurfaceEvaluations": 691,
         "SurfaceIntersections": 3
       }
@@ -100,9 +100,9 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 9,
-        "CurveEvaluations": 732,
+        "CurveEvaluations": 744,
         "LeafCopies": 5,
-        "Projections": 122,
+        "Projections": 126,
         "SurfaceEvaluations": 451,
         "SurfaceIntersections": 9
       }

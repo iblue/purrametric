@@ -1,0 +1,113 @@
+{
+  "test": "bugs/rims-of-a-disc-rounded-beyond-a-full-round",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "5fce9321663e8f1b",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 7,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 2526.520243687036,
+      "area": 1418.3292789482928,
+      "centroid": [
+        6.552063859588948e-17,
+        -3.440672996641581,
+        2.3577979802415034e-16
+      ],
+      "min": [
+        -12.636829283427963,
+        -17.4752,
+        -12.636829283427963
+      ],
+      "max": [
+        12.636829283427963,
+        0.0,
+        12.636829283427963
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 147,
+        "Projections": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 137,
+        "CurveEvaluations": 1470,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 3,
+        "LeafCopies": 3,
+        "Projections": 565,
+        "SurfaceEvaluations": 560,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 136,
+        "CurveEvaluations": 1556,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 3,
+        "LeafCopies": 3,
+        "Projections": 530,
+        "SurfaceEvaluations": 691,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 9,
+        "CurveEvaluations": 785,
+        "CurveSurfaceIntersections": 3,
+        "LeafCopies": 5,
+        "Projections": 32,
+        "SurfaceEvaluations": 682,
+        "SurfaceIntersections": 9
+      }
+    }
+  ]
+}
