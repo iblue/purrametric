@@ -47,7 +47,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
-    compare_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    compare_exact, larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -1603,7 +1603,7 @@ fn polygons(
             (Vec2::new(u1, v1), Vec2::new(u0, v1), nu),
             (Vec2::new(u0, v1), Vec2::new(u0, v0), nv),
         ] {
-            points.extend((0..n).map(|k| from + (to - from) * (k as f64 / n as f64)));
+            points.extend(part_bounds(0.0, 1.0, n).take(n).map(|s| from + (to - from) * s));
         }
         // The bottom, the right side, the top and the left side, in that order: along a periodic direction the
         // opposite sides are copies, piece by piece, the second run backwards.
