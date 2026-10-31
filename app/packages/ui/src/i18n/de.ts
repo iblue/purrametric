@@ -704,6 +704,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
   'error.Sketch.Degenerate': '{o0} würde entarten.',
+  'error.Sketch.NoShape': 'Diese Klicks legen keine Form fest.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoIntersection': '{o0} hat keinen Schnittpunkt, an dem getrimmt werden könnte.',

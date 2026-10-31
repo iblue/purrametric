@@ -674,6 +674,7 @@ export const en = {
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',
   'error.Sketch.WrongEntityKind': '{o0} is of the wrong kind for this.',
   'error.Sketch.Degenerate': '{o0} would degenerate.',
+  'error.Sketch.NoShape': 'These clicks determine no shape.',
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoIntersection': '{o0} has no intersection to trim at.',

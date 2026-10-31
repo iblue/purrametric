@@ -415,6 +415,9 @@ impl Coded for SketchError {
             SketchError::Degenerate(name) => {
                 data.segment("Degenerate").objects([name]);
             }
+            SketchError::NoShape => {
+                data.segment("NoShape");
+            }
             SketchError::NotOnEntity { point, entity } => {
                 data.segment("NotOnEntity").objects([point, entity]);
             }

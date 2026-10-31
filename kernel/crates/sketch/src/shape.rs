@@ -1,0 +1,923 @@
+//! Shapes: what one gesture of a drawing tool creates at once, from the points it was given and the positions of its
+//! last clicks: an arc through three points, an arc around a centre, a straight slot, a rectangle, a circle.
+//!
+//! The construction belongs to the sketch and not to the tool: the sketch decides by its tolerances whether the clicks
+//! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
+//! computation. What a click snapped to stays with the tool: it gives existing or new points as references and adds the
+//! relations a snap implied as constraints of the same batch.
+//!
+//! Decision: new points at constructed positions instead of a free chain of points that the solver pulls into place. A
+//! solve depends on its start values and can flip an arc to the other side; the positions here decide the direction,
+//! and the solve only keeps them.
+//!
+//! Rejected: answering the clicks with positions that the tool then turns into points and entities, which takes two
+//! round trips and splits the construction between two places.
+
+use pm_naming::Name;
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+
+use crate::constraint::{Constraint, GeometricConstraint as G};
+use crate::edit::{SketchEdit, SketchRef};
+use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::sketch::Sketch;
+
+/// Names a [`Shape::ArcThrough`] creates: the arc, its centre and the point in its middle.
+const ARC_THROUGH_NAMES: usize = 3;
+
+/// Names a [`Shape::CenterArc`] creates at least: the arc and the point in its middle; a new end is one more.
+const CENTER_ARC_NAMES: usize = 2;
+
+/// Names a [`Shape::Slot`] creates: its two lines and two arcs, the four ends of the lines, the two points in the middle
+/// of the arcs, four `Tangent` and one `EqualRadius`.
+const SLOT_NAMES: usize = 15;
+
+/// Names a [`Shape::Rectangle`] creates: its four sides, the two corners not given and a constraint per side.
+const RECTANGLE_NAMES: usize = 10;
+
+/// Names a [`Shape::CenterRectangle`] creates: those of a rectangle, its two diagonals, the corner opposite to the given
+/// one and the `Midpoint` of the centre.
+const CENTER_RECTANGLE_NAMES: usize = 14;
+
+/// What one gesture draws, on references `R` to points of the sketch. Positions are in the sketch's coordinates; their
+/// z is discarded. Every shape creates names in this order: its entities, then its new points, then its constraints.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape<R> {
+    /// The circular arc from `start` to `end` that runs through the position `through`, with a new centre and a new
+    /// point in its middle.
+    ArcThrough {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// A position on the arc, which sets its bulge.
+        through: Vec3,
+    },
+    /// The circular arc around `center` from `start` in the given direction up to the direction of `towards`, with a
+    /// new point in its middle.
+    CenterArc {
+        /// Centre point.
+        center: R,
+        /// Start point; the radius is its distance from the centre.
+        start: R,
+        /// A position in the direction of the end, seen from the centre.
+        towards: Vec3,
+        /// The end point, which the solve pulls onto the circle; if empty, a new point on the circle.
+        end: Option<R>,
+        /// Whether the arc runs counterclockwise from `start`, else clockwise.
+        counterclockwise: bool,
+    },
+    /// A straight slot around the centres of its ends: two lines and two half circles on four new points, the lines
+    /// `Tangent` to both arcs (which makes them parallel) and the arcs `EqualRadius`. In order around the slot: the line
+    /// left of the axis from `first` to `second`, the arc around `second`, the other line, the arc around `first`.
+    Slot {
+        /// The centre of the arc at the start of the axis.
+        first: R,
+        /// The centre of the arc at the end of the axis.
+        second: R,
+        /// A position whose distance from the axis is the radius.
+        width: Vec3,
+    },
+    /// A rectangle along the axes from two opposite corners: four lines in order around it from `first` along x, those
+    /// along x with `HorizontalLine`, those along y with `VerticalLine`, on the two corners and two new ones.
+    Rectangle {
+        /// A corner.
+        first: R,
+        /// The corner opposite to it.
+        opposite: R,
+    },
+    /// A rectangle along the axes from its centre and a corner: the [`Shape::Rectangle`] from a new corner opposite to
+    /// `corner` to `corner`, then its two diagonals, always as construction geometry, with the centre as `Midpoint` of
+    /// the first. The second diagonal runs through the centre because the diagonals of a rectangle halve each other; a
+    /// `Midpoint` on it too would be redundant.
+    CenterRectangle {
+        /// Centre point.
+        center: R,
+        /// A corner.
+        corner: R,
+    },
+    /// A circle around `center` through the position `on`.
+    Circle {
+        /// Centre point.
+        center: R,
+        /// A position on the circle, which sets its radius.
+        on: Vec3,
+    },
+}
+
+impl<R> Shape<R> {
+    /// How many names the shape creates.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn created(&self) -> usize {
+        match self {
+            Shape::ArcThrough { .. } => ARC_THROUGH_NAMES,
+            Shape::CenterArc { end: Some(_), .. } => CENTER_ARC_NAMES,
+            Shape::CenterArc { end: None, .. } => CENTER_ARC_NAMES + 1,
+            Shape::Slot { .. } => SLOT_NAMES,
+            Shape::Rectangle { .. } => RECTANGLE_NAMES,
+            Shape::CenterRectangle { .. } => CENTER_RECTANGLE_NAMES,
+            Shape::Circle { .. } => 1,
+        }
+    }
+
+    /// The same shape with every point reference translated by `f`, or the first error of `f`.
+    pub fn try_map<Q, X>(&self, mut f: impl FnMut(&R) -> Result<Q, X>) -> Result<Shape<Q>, X> {
+        Ok(match self {
+            Shape::ArcThrough { start, end, through } => Shape::ArcThrough {
+                start: f(start)?,
+                end: f(end)?,
+                through: *through,
+            },
+            Shape::CenterArc {
+                center,
+                start,
+                towards,
+                end,
+                counterclockwise,
+            } => Shape::CenterArc {
+                center: f(center)?,
+                start: f(start)?,
+                towards: *towards,
+                end: end.as_ref().map(&mut f).transpose()?,
+                counterclockwise: *counterclockwise,
+            },
+            Shape::Slot { first, second, width } => Shape::Slot {
+                first: f(first)?,
+                second: f(second)?,
+                width: *width,
+            },
+            Shape::Rectangle { first, opposite } => Shape::Rectangle {
+                first: f(first)?,
+                opposite: f(opposite)?,
+            },
+            Shape::CenterRectangle { center, corner } => Shape::CenterRectangle {
+                center: f(center)?,
+                corner: f(corner)?,
+            },
+            Shape::Circle { center, on } => Shape::Circle {
+                center: f(center)?,
+                on: *on,
+            },
+        })
+    }
+}
+
+/// The unit direction from `from` to `to` and their distance.
+///
+/// # Errors
+/// [`SketchError::NoShape`] if they coincide within the linear resolution.
+fn span(from: Vec2, to: Vec2) -> Result<(Vec2, f64), SketchError> {
+    let distance = (to - from).length();
+    match classify(distance, LINEAR_RESOLUTION) {
+        Comparison::Within => Err(SketchError::NoShape),
+        Comparison::Less | Comparison::Greater => (to - from)
+            .normalized()
+            .map(|direction| (direction, distance))
+            .ok_or(SketchError::NoShape),
+    }
+}
+
+/// The unit normal of the line from `start` to `end` to the side of `point`, and the distance of `point` from the line.
+///
+/// # Errors
+/// [`SketchError::NoShape`] if `start` and `end` coincide or `point` lies on their line, each within the linear
+/// resolution.
+fn beside_line(start: Vec2, end: Vec2, point: Vec2) -> Result<(Vec2, f64), SketchError> {
+    let (axis, size) = span(start, end)?;
+    let cross = (end - start).cross(point - start);
+    let side = match classify(cross, LINEAR_RESOLUTION * size) {
+        Comparison::Within => return Err(SketchError::NoShape),
+        Comparison::Less => -axis.perpendicular(),
+        Comparison::Greater => axis.perpendicular(),
+    };
+    Ok((side, cross.abs() / size))
+}
+
+/// The objects of a shape as they are added to a working copy of the sketch, kept apart for the order of the names.
+struct ShapeBuilder<'a> {
+    sketch: &'a mut Sketch,
+    construction: bool,
+    entities: Vec<Name>,
+    points: Vec<Name>,
+    constraints: Vec<Name>,
+}
+
+impl ShapeBuilder<'_> {
+    /// Where a point lies in the plane of the sketch.
+    fn at(&self, point: SketchPointId) -> Vec2 {
+        self.sketch.point(point).position.xy()
+    }
+
+    /// A new point at a position.
+    fn point(&mut self, at: Vec2) -> SketchPointId {
+        let (point, name) = self.sketch.insert_point(at.with_z(0.0));
+        self.points.push(name);
+        point
+    }
+
+    /// A new entity.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] if the entity is degenerate.
+    fn entity(&mut self, geometry: EntityGeometry<SketchPointId>, construction: bool) -> Result<EntityId, SketchError> {
+        let name = self.sketch.new_entity_name(geometry.token());
+        self.entities.push(name.clone());
+        self.sketch.insert_checked_entity(name, geometry, construction)
+    }
+
+    /// A new line, construction geometry if `construction`.
+    fn line(&mut self, start: SketchPointId, end: SketchPointId, construction: bool) -> Result<EntityId, SketchError> {
+        self.entity(EntityGeometry::Line(LineEntity { start, end }), construction)
+    }
+
+    /// A new arc of the shape.
+    fn arc(&mut self, geometry: ArcEntity<SketchPointId>) -> Result<EntityId, SketchError> {
+        self.entity(EntityGeometry::Arc(geometry), self.construction)
+    }
+
+    /// A new geometric constraint, which holds by construction.
+    fn constrain(&mut self, constraint: G<SketchPointId, EntityId>) {
+        let (_, name) = self.sketch.insert_constraint(Constraint::Geometric(constraint));
+        self.constraints.push(name);
+    }
+
+    /// See [`Shape::ArcThrough`].
+    fn arc_through(&mut self, start: SketchPointId, end: SketchPointId, through: Vec2) -> Result<(), SketchError> {
+        let (a, b) = (self.at(start), self.at(end));
+        let (bulge, _) = beside_line(a, b, through)?;
+        let at = Vec2::circumcentre(a, b, through).ok_or(SketchError::NoShape)?;
+        let center = self.point(at);
+        // The middle lies on the bisector of the chord, on the side of the third point, also beyond a half circle.
+        let mid = self.point(at + bulge * (a - at).length());
+        let geometry = ArcEntity {
+            center,
+            start,
+            mid,
+            end,
+        };
+        self.arc(geometry).map(drop)
+    }
+
+    /// See [`Shape::CenterArc`].
+    fn center_arc(
+        &mut self,
+        center: SketchPointId,
+        start: SketchPointId,
+        towards: Vec2,
+        end: Option<SketchPointId>,
+        counterclockwise: bool,
+    ) -> Result<(), SketchError> {
+        let (at, from) = (self.at(center), self.at(start));
+        let (_, radius) = span(at, from)?;
+        let (direction, _) = span(at, towards)?;
+        let to = at + direction * radius;
+        // An arc running counterclockwise lies right of its chord, whichever part of a turn it covers.
+        let (chord, _) = span(from, to)?;
+        let left = chord.perpendicular();
+        let mid = self.point(at + if counterclockwise { -left } else { left } * radius);
+        let end = match end {
+            Some(end) => end,
+            None => self.point(to),
+        };
+        let geometry = ArcEntity {
+            center,
+            start,
+            mid,
+            end,
+        };
+        self.arc(geometry).map(drop)
+    }
+
+    /// See [`Shape::Slot`].
+    fn slot(&mut self, first: SketchPointId, second: SketchPointId, width: Vec2) -> Result<(), SketchError> {
+        let (from, to) = (self.at(first), self.at(second));
+        let (_, radius) = beside_line(from, to, width)?;
+        let (axis, _) = span(from, to)?;
+        let across = axis.perpendicular() * radius;
+        let along = axis * radius;
+        let [a, b, c, d] = [from + across, to + across, to - across, from - across].map(|at| self.point(at));
+        let (second_mid, first_mid) = (self.point(to + along), self.point(from - along));
+        let left = self.line(a, b, self.construction)?;
+        let second_arc = self.arc(ArcEntity {
+            center: second,
+            start: b,
+            mid: second_mid,
+            end: c,
+        })?;
+        let right = self.line(c, d, self.construction)?;
+        let first_arc = self.arc(ArcEntity {
+            center: first,
+            start: d,
+            mid: first_mid,
+            end: a,
+        })?;
+        let tangent = [
+            (left, second_arc),
+            (second_arc, right),
+            (right, first_arc),
+            (first_arc, left),
+        ];
+        for (curve_a, curve_b) in tangent {
+            self.constrain(G::Tangent { curve_a, curve_b });
+        }
+        self.constrain(G::EqualRadius {
+            a: first_arc,
+            b: second_arc,
+        });
+        Ok(())
+    }
+
+    /// See [`Shape::Rectangle`]; returns the new corners, the one along x from `first` and the one along y from it.
+    fn rectangle(
+        &mut self,
+        first: SketchPointId,
+        opposite: SketchPointId,
+    ) -> Result<(SketchPointId, SketchPointId), SketchError> {
+        let (a, c) = (self.at(first), self.at(opposite));
+        let (along_x, along_y) = (Vec2::new(c.x, a.y), Vec2::new(a.x, c.y));
+        span(a, along_x)?;
+        span(a, along_y)?;
+        let (b, d) = (self.point(along_x), self.point(along_y));
+        let sides = [
+            (first, b, true),
+            (b, opposite, false),
+            (opposite, d, true),
+            (d, first, false),
+        ];
+        for (start, end, horizontal) in sides {
+            let line = self.line(start, end, self.construction)?;
+            self.constrain(if horizontal {
+                G::HorizontalLine { line }
+            } else {
+                G::VerticalLine { line }
+            });
+        }
+        Ok((b, d))
+    }
+
+    /// See [`Shape::CenterRectangle`].
+    fn center_rectangle(&mut self, center: SketchPointId, corner: SketchPointId) -> Result<(), SketchError> {
+        let first = self.point(self.at(center) * 2.0 - self.at(corner));
+        let (b, d) = self.rectangle(first, corner)?;
+        let line = self.line(first, corner, true)?;
+        self.line(b, d, true)?;
+        self.constrain(G::Midpoint { point: center, line });
+        Ok(())
+    }
+
+    /// See [`Shape::Circle`].
+    fn circle(&mut self, center: SketchPointId, on: Vec2) -> Result<(), SketchError> {
+        let (_, radius) = span(self.at(center), on)?;
+        self.entity(
+            EntityGeometry::Circle(CircleEntity { center, radius }),
+            self.construction,
+        )
+        .map(drop)
+    }
+}
+
+impl Sketch {
+    /// Adds a shape in one solve and returns the names it created: its entities, then its new points, then its
+    /// constraints (see [`Shape`]).
+    ///
+    /// # Errors
+    /// [`SketchError::NoShape`] if the clicks determine no shape: positions that must differ coincide, or a third
+    /// position lies on the line through two, within the linear resolution. [`SketchError::Unknown`] or
+    /// [`SketchError::WrongEntityKind`] for a name that is no point; those of the solve.
+    ///
+    /// # Cost
+    /// See [`Sketch::edit`].
+    pub fn add_shape(&self, shape: Shape<SketchRef>, construction: bool) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, mut created) = self.edit(&[SketchEdit::AddShape { shape, construction }])?;
+        Ok((sketch, created.remove(0)))
+    }
+
+    /// Adds a shape to this working copy and returns the names it created.
+    ///
+    /// # Errors
+    /// [`SketchError::NoShape`] and [`SketchError::Degenerate`] (see [`Sketch::add_shape`]).
+    pub(crate) fn insert_shape(
+        &mut self,
+        shape: &Shape<SketchPointId>,
+        construction: bool,
+    ) -> Result<Vec<Name>, SketchError> {
+        let mut builder = ShapeBuilder {
+            sketch: self,
+            construction,
+            entities: Vec::new(),
+            points: Vec::new(),
+            constraints: Vec::new(),
+        };
+        match *shape {
+            Shape::ArcThrough { start, end, through } => builder.arc_through(start, end, through.xy())?,
+            Shape::CenterArc {
+                center,
+                start,
+                towards,
+                end,
+                counterclockwise,
+            } => builder.center_arc(center, start, towards.xy(), end, counterclockwise)?,
+            Shape::Slot { first, second, width } => builder.slot(first, second, width.xy())?,
+            Shape::Rectangle { first, opposite } => builder.rectangle(first, opposite).map(drop)?,
+            Shape::CenterRectangle { center, corner } => builder.center_rectangle(center, corner)?,
+            Shape::Circle { center, on } => builder.circle(center, on.xy())?,
+        }
+        let mut names = builder.entities;
+        names.extend(builder.points);
+        names.extend(builder.constraints);
+        Ok(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+
+    use pm_geometry::CurveEval;
+    use pm_naming::Name;
+    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+
+    use super::Shape;
+    use crate::constraint::{Constraint, GeometricConstraint as G};
+    use crate::edit::SketchRef;
+    use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
+    use crate::error::SketchError;
+    use crate::id::EntityId;
+    use crate::sketch::Sketch;
+    use crate::test_support::{empty, named};
+
+    /// Agreement of constructed positions: rounding of a few operations.
+    const CLOSE: f64 = 1e-9;
+
+    /// Agreement of positions after a solve.
+    const SOLVED: f64 = 1e-7;
+
+    fn at(x: f64, y: f64) -> Vec3 {
+        Vec3::new(x, y, 0.0)
+    }
+
+    /// A sketch with points at these positions, and references to them.
+    fn with_points(positions: &[(f64, f64)]) -> (Sketch, Vec<SketchRef>) {
+        let mut sketch = empty();
+        let mut references = Vec::new();
+        for &(x, y) in positions {
+            let (next, name) = sketch.add_point(at(x, y)).expect("a free point");
+            sketch = next;
+            references.push(named(&name));
+        }
+        (sketch, references)
+    }
+
+    /// The position of the point `index` of the names.
+    fn position(sketch: &Sketch, names: &[Name], index: usize) -> Vec2 {
+        let id = sketch.point_id(&names[index]).expect("a point");
+        sketch.point(id).position.xy()
+    }
+
+    /// The geometry of the entity `index` of the names.
+    fn geometry(sketch: &Sketch, names: &[Name], index: usize) -> EntityGeometry<crate::id::SketchPointId> {
+        sketch.entity(entity(sketch, names, index)).geometry.clone()
+    }
+
+    fn entity(sketch: &Sketch, names: &[Name], index: usize) -> EntityId {
+        sketch.entity_id(&names[index]).expect("an entity")
+    }
+
+    fn assert_near(actual: Vec2, x: f64, y: f64) {
+        assert!(
+            (actual - Vec2::new(x, y)).length() < SOLVED,
+            "{actual:?} is not at ({x}, {y})"
+        );
+    }
+
+    /// The arc between two points through a third position.
+    fn arc_through(start: (f64, f64), end: (f64, f64), through: Vec3) -> (Sketch, Vec<Name>) {
+        let (sketch, points) = with_points(&[start, end]);
+        let shape = Shape::ArcThrough {
+            start: points[0].clone(),
+            end: points[1].clone(),
+            through,
+        };
+        sketch.add_shape(shape, false).expect("an arc")
+    }
+
+    /// The signed sweep of an arc: positive counterclockwise, from its curve at the start and at its middle.
+    fn sweep_of(sketch: &Sketch, names: &[Name]) -> f64 {
+        let id = entity(sketch, names, 0);
+        let curve = sketch.entity_curve(id).expect("valid").expect("a curve");
+        let EntityGeometry::Arc(arc) = &sketch.entity(id).geometry else {
+            panic!("an arc");
+        };
+        let center = sketch.point(arc.center).position.xy();
+        let start = curve.curve.eval(curve.t0).xy() - center;
+        let mid = sketch.point(arc.mid).position.xy() - center;
+        let sweep = curve.t1 - curve.t0;
+        if start.cross(mid) > 0.0 { sweep } else { -sweep }
+    }
+
+    #[test]
+    fn an_arc_through_three_points_has_their_circle() {
+        let (sketch, names) = arc_through((1.0, 0.0), (-1.0, 0.0), at(0.0, 1.0));
+        assert_near(position(&sketch, &names, 1), 0.0, 0.0);
+        assert_near(position(&sketch, &names, 2), 0.0, 1.0);
+        let (sketch, names) = arc_through((12.0, 5.0), (2.0, 5.0), at(7.0, 10.0));
+        assert_near(position(&sketch, &names, 1), 7.0, 5.0);
+        assert_near(position(&sketch, &names, 2), 7.0, 10.0);
+    }
+
+    #[test]
+    fn an_arc_through_three_points_runs_the_way_through_the_third() {
+        let up = arc_through((1.0, 0.0), (-1.0, 0.0), at(0.0, 1.0));
+        assert!((sweep_of(&up.0, &up.1) - PI).abs() < SOLVED);
+        let down = arc_through((1.0, 0.0), (-1.0, 0.0), at(0.0, -1.0));
+        assert!((sweep_of(&down.0, &down.1) + PI).abs() < SOLVED);
+        let long = arc_through((1.0, 0.0), (0.0, 1.0), at(0.0, -1.0));
+        assert!((sweep_of(&long.0, &long.1) + 1.5 * PI).abs() < SOLVED);
+        assert_near(position(&long.0, &long.1, 2), -FRAC_1_SQRT_2, -FRAC_1_SQRT_2);
+    }
+
+    #[test]
+    fn an_arc_through_three_points_equals_the_arc_built_entity_by_entity() {
+        let (sketch, names) = arc_through((10.0, 0.0), (-10.0, 0.0), at(3.0, 5.0));
+        let center = position(&sketch, &names, 1).with_z(0.0);
+        let mid = position(&sketch, &names, 2).with_z(0.0);
+        let (general, points) = with_points(&[(10.0, 0.0), (-10.0, 0.0)]);
+        let (general, center) = general.add_point(center).expect("a free point");
+        let (general, mid) = general.add_point(mid).expect("a free point");
+        let [start, end] = [points[0].clone(), points[1].clone()].map(|p| match p {
+            SketchRef::Name(name) => name,
+            SketchRef::Created { .. } => panic!("a name"),
+        });
+        let (general, arc) = general
+            .add_entity(
+                EntityGeometry::Arc(ArcEntity {
+                    center,
+                    start,
+                    mid,
+                    end,
+                }),
+                false,
+            )
+            .expect("an arc");
+        let shape = sketch
+            .entity_curve(entity(&sketch, &names, 0))
+            .expect("valid")
+            .expect("a curve");
+        let built = general
+            .entity_curve(general.entity_id(&arc).expect("an entity"))
+            .expect("valid")
+            .expect("a curve");
+        assert!((shape.t0 - built.t0).abs() < CLOSE && (shape.t1 - built.t1).abs() < CLOSE);
+        for t in [shape.t0, (shape.t0 + shape.t1) / 2.0, shape.t1] {
+            assert!(shape.curve.eval(t).dist(built.curve.eval(t)) < CLOSE);
+        }
+    }
+
+    #[test]
+    fn three_points_on_a_line_or_coinciding_determine_no_arc() {
+        let no_shape = |start, end, through| {
+            let (sketch, points) = with_points(&[start, end]);
+            let shape = Shape::ArcThrough {
+                start: points[0].clone(),
+                end: points[1].clone(),
+                through,
+            };
+            sketch.add_shape(shape, false).map(|_| ())
+        };
+        assert_eq!(
+            no_shape((0.0, 0.0), (2.0, 2.0), at(1.0, 1.0)),
+            Err(SketchError::NoShape)
+        );
+        assert_eq!(
+            no_shape((0.0, 0.0), (0.0, 0.0), at(1.0, 1.0)),
+            Err(SketchError::NoShape)
+        );
+        // Nearly on the line: within the linear resolution of it, not only exactly.
+        let within = LINEAR_RESOLUTION / 2.0;
+        assert_eq!(
+            no_shape((0.0, 0.0), (10.0, 0.0), at(5.0, within)),
+            Err(SketchError::NoShape)
+        );
+        assert!(no_shape((0.0, 0.0), (10.0, 0.0), at(5.0, 2.0 * LINEAR_RESOLUTION)).is_ok());
+    }
+
+    /// The arc around (0, 0) from (10, 0) towards a position.
+    fn center_arc(towards: Vec3, counterclockwise: bool) -> (Sketch, Vec<Name>) {
+        let (sketch, points) = with_points(&[(0.0, 0.0), (10.0, 0.0)]);
+        let shape = Shape::CenterArc {
+            center: points[0].clone(),
+            start: points[1].clone(),
+            towards,
+            end: None,
+            counterclockwise,
+        };
+        sketch.add_shape(shape, false).expect("an arc")
+    }
+
+    #[test]
+    fn an_arc_around_a_centre_runs_in_the_given_direction() {
+        let (sketch, names) = center_arc(at(0.0, 5.0), true);
+        assert_near(position(&sketch, &names, 1), 10.0 * FRAC_1_SQRT_2, 10.0 * FRAC_1_SQRT_2);
+        assert_near(position(&sketch, &names, 2), 0.0, 10.0);
+        assert!((sweep_of(&sketch, &names) - PI / 2.0).abs() < SOLVED);
+        let (sketch, names) = center_arc(at(0.0, 5.0), false);
+        assert_near(
+            position(&sketch, &names, 1),
+            -10.0 * FRAC_1_SQRT_2,
+            -10.0 * FRAC_1_SQRT_2,
+        );
+        assert!((sweep_of(&sketch, &names) + 1.5 * PI).abs() < SOLVED);
+    }
+
+    #[test]
+    fn an_arc_around_a_centre_ends_on_a_given_point() {
+        let (sketch, points) = with_points(&[(0.0, 0.0), (10.0, 0.0), (0.0, 12.0)]);
+        let shape = Shape::CenterArc {
+            center: points[0].clone(),
+            start: points[1].clone(),
+            towards: at(0.0, 12.0),
+            end: Some(points[2].clone()),
+            counterclockwise: true,
+        };
+        let (sketch, names) = sketch.add_shape(shape, false).expect("an arc");
+        assert_eq!(names.len(), 2);
+        let EntityGeometry::Arc(arc) = geometry(&sketch, &names, 0) else {
+            panic!("an arc");
+        };
+        let SketchRef::Name(end) = &points[2] else {
+            panic!("a name");
+        };
+        assert_eq!(arc.end, sketch.point_id(end).expect("a point"));
+    }
+
+    #[test]
+    fn an_arc_around_a_centre_needs_a_radius_and_an_end_apart_from_its_start() {
+        let no_shape = |center: (f64, f64), towards| {
+            let (sketch, points) = with_points(&[center, (10.0, 0.0)]);
+            let shape = Shape::CenterArc {
+                center: points[0].clone(),
+                start: points[1].clone(),
+                towards,
+                end: None,
+                counterclockwise: true,
+            };
+            sketch.add_shape(shape, false).map(|_| ())
+        };
+        assert_eq!(no_shape((10.0, 0.0), at(0.0, 5.0)), Err(SketchError::NoShape));
+        assert_eq!(no_shape((0.0, 0.0), at(0.0, 0.0)), Err(SketchError::NoShape));
+        assert_eq!(no_shape((0.0, 0.0), at(3.0, 0.0)), Err(SketchError::NoShape));
+    }
+
+    /// The slot around two centres.
+    fn slot(first: (f64, f64), second: (f64, f64), width: Vec3) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, points) = with_points(&[first, second]);
+        let shape = Shape::Slot {
+            first: points[0].clone(),
+            second: points[1].clone(),
+            width,
+        };
+        sketch.add_shape(shape, false)
+    }
+
+    #[test]
+    fn a_slot_puts_its_sides_at_the_distance_of_the_width_point_tangent_to_its_arcs() {
+        let (sketch, names) = slot((0.0, 0.0), (3.0, 4.0), at(-4.0, 3.0)).expect("a slot");
+        assert_near(position(&sketch, &names, 4), -4.0, 3.0);
+        assert_near(position(&sketch, &names, 5), -1.0, 7.0);
+        assert_near(position(&sketch, &names, 6), 7.0, 1.0);
+        assert_near(position(&sketch, &names, 7), 4.0, -3.0);
+        assert_near(position(&sketch, &names, 8), 6.0, 8.0);
+        assert_near(position(&sketch, &names, 9), -3.0, -4.0);
+    }
+
+    #[test]
+    fn a_slot_measures_its_width_across_the_axis_not_from_a_centre() {
+        let (sketch, names) = slot((0.0, 0.0), (10.0, 0.0), at(25.0, -2.0)).expect("a slot");
+        assert_near(position(&sketch, &names, 4), 0.0, 2.0);
+        assert_near(position(&sketch, &names, 7), 0.0, -2.0);
+    }
+
+    #[test]
+    fn a_slot_joins_its_lines_and_arcs_by_tangents_and_equal_radii() {
+        let (sketch, names) = slot((0.0, 0.0), (10.0, 0.0), at(3.0, 2.0)).expect("a slot");
+        let [left, second_arc, right, first_arc] = [0, 1, 2, 3].map(|i| entity(&sketch, &names, i));
+        let constraint = |i: usize| {
+            let id = sketch.constraint_id(&names[i]).expect("a constraint");
+            sketch.constraint(id).constraint.clone()
+        };
+        let tangent = |curve_a, curve_b| Constraint::Geometric(G::Tangent { curve_a, curve_b });
+        assert_eq!(constraint(10), tangent(left, second_arc));
+        assert_eq!(constraint(11), tangent(second_arc, right));
+        assert_eq!(constraint(12), tangent(right, first_arc));
+        assert_eq!(constraint(13), tangent(first_arc, left));
+        assert_eq!(
+            constraint(14),
+            Constraint::Geometric(G::EqualRadius {
+                a: first_arc,
+                b: second_arc
+            })
+        );
+    }
+
+    #[test]
+    fn a_slot_needs_two_centres_and_a_width() {
+        assert_eq!(
+            slot((1.0, 1.0), (1.0, 1.0), at(3.0, 3.0)).map(|_| ()),
+            Err(SketchError::NoShape)
+        );
+        assert_eq!(
+            slot((0.0, 0.0), (10.0, 0.0), at(4.0, 0.0)).map(|_| ()),
+            Err(SketchError::NoShape)
+        );
+    }
+
+    /// The line among the entities of a shape.
+    fn line(sketch: &Sketch, names: &[Name], index: usize) -> LineEntity<crate::id::SketchPointId> {
+        match geometry(sketch, names, index) {
+            EntityGeometry::Line(line) => line,
+            other => panic!("a line, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_rectangle_has_four_sides_with_their_constraints_on_two_new_corners() {
+        let (sketch, points) = with_points(&[(0.0, 0.0), (4.0, 3.0)]);
+        let shape = Shape::Rectangle {
+            first: points[0].clone(),
+            opposite: points[1].clone(),
+        };
+        let (sketch, names) = sketch.add_shape(shape, true).expect("a rectangle");
+        assert_near(position(&sketch, &names, 4), 4.0, 0.0);
+        assert_near(position(&sketch, &names, 5), 0.0, 3.0);
+        for i in 0..4 {
+            let id = entity(&sketch, &names, i);
+            assert!(sketch.entity(id).construction, "the sides follow the flag");
+            let constraint = sketch.constraint_id(&names[6 + i]).expect("a constraint");
+            let expected = if i % 2 == 0 {
+                G::HorizontalLine { line: id }
+            } else {
+                G::VerticalLine { line: id }
+            };
+            assert_eq!(
+                sketch.constraint(constraint).constraint,
+                Constraint::Geometric(expected)
+            );
+        }
+        assert_eq!(line(&sketch, &names, 0).end, line(&sketch, &names, 1).start);
+        assert_eq!(line(&sketch, &names, 3).end, line(&sketch, &names, 0).start);
+    }
+
+    #[test]
+    fn a_rectangle_needs_corners_apart_along_both_axes() {
+        let no_shape = |opposite| {
+            let (sketch, points) = with_points(&[(0.0, 0.0), opposite]);
+            let shape = Shape::Rectangle {
+                first: points[0].clone(),
+                opposite: points[1].clone(),
+            };
+            sketch.add_shape(shape, false).map(|_| ())
+        };
+        assert_eq!(no_shape((4.0, 0.0)), Err(SketchError::NoShape));
+        assert_eq!(no_shape((0.0, 3.0)), Err(SketchError::NoShape));
+    }
+
+    #[test]
+    fn a_centred_rectangle_is_the_rectangle_through_the_corner_and_its_opposite() {
+        let (sketch, points) = with_points(&[(1.0, 1.0), (5.0, 4.0)]);
+        let shape = Shape::CenterRectangle {
+            center: points[0].clone(),
+            corner: points[1].clone(),
+        };
+        let (centred, names) = sketch.add_shape(shape, false).expect("a rectangle");
+        assert_near(position(&centred, &names, 6), -3.0, -2.0);
+        assert_near(position(&centred, &names, 7), 5.0, -2.0);
+        assert_near(position(&centred, &names, 8), -3.0, 4.0);
+    }
+
+    #[test]
+    fn a_centred_rectangle_has_its_diagonals_as_construction_and_its_centre_as_a_midpoint() {
+        let (sketch, points) = with_points(&[(0.0, 0.0), (4.0, 3.0)]);
+        let shape = Shape::CenterRectangle {
+            center: points[0].clone(),
+            corner: points[1].clone(),
+        };
+        let (sketch, names) = sketch.add_shape(shape, false).expect("a rectangle");
+        let flags = [0, 1, 2, 3, 4, 5].map(|i| sketch.entity(entity(&sketch, &names, i)).construction);
+        assert_eq!(flags, [false, false, false, false, true, true]);
+        let last = sketch.constraint_id(&names[13]).expect("a constraint");
+        let SketchRef::Name(center) = &points[0] else {
+            panic!("a name");
+        };
+        assert_eq!(
+            sketch.constraint(last).constraint,
+            Constraint::Geometric(G::Midpoint {
+                point: sketch.point_id(center).expect("a point"),
+                line: entity(&sketch, &names, 4)
+            })
+        );
+        assert_near(
+            sketch.point(sketch.point_id(center).expect("a point")).position.xy(),
+            0.0,
+            0.0,
+        );
+    }
+
+    #[test]
+    fn a_circle_has_the_radius_to_its_second_click() {
+        let (sketch, points) = with_points(&[(1.0, 1.0)]);
+        let shape = Shape::Circle {
+            center: points[0].clone(),
+            on: at(4.0, 5.0),
+        };
+        let (sketch, names) = sketch.add_shape(shape, false).expect("a circle");
+        let EntityGeometry::Circle(circle) = geometry(&sketch, &names, 0) else {
+            panic!("a circle");
+        };
+        assert!((circle.radius - 5.0).abs() < SOLVED);
+    }
+
+    #[test]
+    fn a_circle_needs_a_radius() {
+        let (sketch, points) = with_points(&[(1.0, 1.0)]);
+        let shape = Shape::Circle {
+            center: points[0].clone(),
+            on: at(1.0, 1.0),
+        };
+        assert_eq!(sketch.add_shape(shape, false).map(|_| ()), Err(SketchError::NoShape));
+    }
+
+    #[test]
+    fn a_shape_creates_as_many_names_as_it_says() {
+        let (sketch, p) = with_points(&[(0.0, 0.0), (10.0, 0.0), (0.0, 7.0)]);
+        let r = |i: usize| p[i].clone();
+        let shapes = [
+            Shape::ArcThrough {
+                start: r(1),
+                end: r(2),
+                through: at(9.0, 9.0),
+            },
+            Shape::CenterArc {
+                center: r(0),
+                start: r(1),
+                towards: at(0.0, 5.0),
+                end: None,
+                counterclockwise: true,
+            },
+            Shape::CenterArc {
+                center: r(0),
+                start: r(1),
+                towards: at(0.0, 7.0),
+                end: Some(r(2)),
+                counterclockwise: true,
+            },
+            Shape::Slot {
+                first: r(0),
+                second: r(1),
+                width: at(3.0, 2.0),
+            },
+            Shape::Rectangle {
+                first: r(1),
+                opposite: r(2),
+            },
+            Shape::CenterRectangle {
+                center: r(1),
+                corner: r(2),
+            },
+            Shape::Circle {
+                center: r(0),
+                on: at(3.0, 0.0),
+            },
+        ];
+        for shape in shapes {
+            let expected = shape.created();
+            let (_, names) = sketch.add_shape(shape, false).expect("a shape");
+            assert_eq!(names.len(), expected);
+        }
+    }
+
+    #[test]
+    fn a_shape_can_start_on_a_point_its_batch_creates() {
+        let edits = [
+            crate::edit::SketchEdit::AddPoint { position: at(1.0, 0.0) },
+            crate::edit::SketchEdit::AddPoint {
+                position: at(-1.0, 0.0),
+            },
+            crate::edit::SketchEdit::AddShape {
+                shape: Shape::ArcThrough {
+                    start: crate::test_support::created(0, 0),
+                    end: crate::test_support::created(1, 0),
+                    through: at(0.0, 1.0),
+                },
+                construction: false,
+            },
+        ];
+        let (sketch, created) = empty().edit(&edits).expect("an arc");
+        let EntityGeometry::Arc(arc) = geometry(&sketch, &created[2], 0) else {
+            panic!("an arc");
+        };
+        assert_eq!(arc.start, sketch.point_id(&created[0][0]).expect("a point"));
+    }
+}

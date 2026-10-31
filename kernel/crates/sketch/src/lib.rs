@@ -56,6 +56,7 @@ mod path;
 mod profiles;
 mod quantity;
 mod regions;
+mod shape;
 mod sketch;
 mod solve;
 mod system;
@@ -88,6 +89,7 @@ pub use loops::{SketchLoop, SketchSegment};
 pub use path::SketchPath;
 pub use profiles::SketchProfile;
 pub use regions::Region;
+pub use shape::Shape;
 pub use sketch::Sketch;
 pub use solve::DragPull;
 

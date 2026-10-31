@@ -20,6 +20,7 @@ use crate::derivation::{DerivationKind, Derived};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
 
@@ -45,8 +46,9 @@ pub const FIRST_YIELDED: usize = 1;
 
 /// One edit of a batch. Each creates names, in this order: `AddPoint`, `AddEntity` and `AddConstraint` their object;
 /// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
-/// the pieces in the order along the entity, then the new points, then the new constraints; `Extend` the constraint
-/// that keeps the new end on the target; the others nothing.
+/// the pieces in the order along the entity, then the new points, then the new constraints; `AddShape` its entities,
+/// then its new points, then its constraints; `Extend` the constraint that keeps the new end on the target; the others
+/// nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; its z is discarded.
@@ -60,6 +62,14 @@ pub enum SketchEdit {
         /// The kind and the points.
         geometry: EntityGeometry<SketchRef>,
         /// Construction geometry: solved, but part of no region.
+        construction: bool,
+    },
+    /// What one gesture draws: new entities with their points and constraints, constructed from the given points and
+    /// positions (see [`Shape`]).
+    AddShape {
+        /// The shape.
+        shape: Shape<SketchRef>,
+        /// Whether its entities are construction geometry; the diagonals of a centred rectangle always are.
         construction: bool,
     },
     /// A new constraint (e.g. Sketch 1 / Constraint 12), after checking that its entities have the kinds it needs.
@@ -365,6 +375,10 @@ impl Sketch {
             SketchEdit::AddEntity { geometry, construction } => {
                 let geometry = geometry.try_map(|r| point(self, r))?;
                 self.add_checked_entity(geometry, *construction)
+            }
+            SketchEdit::AddShape { shape, construction } => {
+                let shape = shape.try_map(|r| point(self, r))?;
+                self.insert_shape(&shape, *construction)
             }
             SketchEdit::AddConstraint { constraint } => {
                 let constraint = constraint.try_map(|r| point(self, r), |r| entity(self, r))?;

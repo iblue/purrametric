@@ -22,6 +22,8 @@ pub enum SketchError {
     /// The operation made the entity degenerate (e.g. `merge_points` with both ends of a line), or the entity gives
     /// no valid curve at its solved position (a length or a radius below the linear resolution).
     Degenerate(Name),
+    /// `add_shape`: the clicks determine no shape, e.g. three points on a line or two that coincide.
+    NoShape,
     /// `split`: the point does not lie on the entity.
     NotOnEntity {
         /// The point.
