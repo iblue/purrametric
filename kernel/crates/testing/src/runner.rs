@@ -21,15 +21,15 @@ use pm_api::file::{OpenedPart, read_part, write_bug};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
-use pm_face_algorithms::prelude::*;
 use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Part, State};
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
+use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
 use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
     TimeCheck, Verdict,
 };
-use pm_topology::{BodyId, BodyKind, BodyRef, FaceId};
+use pm_topology::{BodyId, BodyKind, BodyRef, FaceId, World};
 use pm_trace::Counter;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -509,7 +509,7 @@ fn checked_body(state: &State, b: BodyId) -> (Option<BodySnapshot>, Vec<TestFail
             edge.id()
         )));
     }
-    for [a, b] in side_by_side_on_one_surface(body) {
+    for [a, b] in side_by_side_on_one_surface(world, body) {
         failures.push(failure(format!(
             "{}: the faces {a:?} and {b:?} lie side by side on one surface",
             body.name().to_text()
@@ -524,16 +524,15 @@ fn checked_body(state: &State, b: BodyId) -> (Option<BodySnapshot>, Vec<TestFail
     }
 }
 
-/// The pairs of different faces of the body across one of its edges that share their surface
-/// ([`FaceAlgorithmsFaceRef::shares_surface`]), each once, in the order of their IDs: faces that merging after a
-/// boolean would have made one. A question that fails counts as not shared, as when merging.
-fn side_by_side_on_one_surface(body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
+/// The pairs of different faces of the body across one of its edges that merging after a boolean would have made one
+/// ([`OperationsWorld::merges_faces`]), each once, in the order of their IDs.
+fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
     let mut pairs: Vec<[FaceId; 2]> = body
         .edges()
         .filter_map(|e| {
             let mut faces = e.faces();
             let (a, b) = (faces.next()?, faces.next()?);
-            (a.id() != b.id() && matches!(a.shares_surface(b), Ok(true))).then(|| {
+            (a.id() != b.id() && world.merges_faces(a.id(), b.id())).then(|| {
                 let (a, b) = (a.id().min(b.id()), a.id().max(b.id()));
                 [a, b]
             })

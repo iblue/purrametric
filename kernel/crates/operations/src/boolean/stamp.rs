@@ -27,6 +27,9 @@ pub(crate) struct EdgePair {
     pub(crate) pcurves: Vec<(FaceId, PCurve)>,
     /// The pair comes from a tangential cut piece: where both faces survive, the joined edge is smooth.
     pub(crate) tangential: bool,
+    /// How far apart the two edges lie, the deviation of the piece or the section they come from: the edge joined from
+    /// them lies on the faces of both within it.
+    pub(crate) deviation: f64,
 }
 
 /// What phase 5 leaves for the phases after it.
@@ -131,6 +134,7 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                 opposite: false,
                 pcurves: Vec::new(),
                 tangential: piece.contact == Contact::Tangential,
+                deviation: piece.deviation,
             });
         } else {
             stamped.lonely.insert(created[0]);
@@ -185,6 +189,7 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                             opposite: false,
                             pcurves: Vec::new(),
                             tangential: false,
+                            deviation: s.deviation,
                         });
                     } else {
                         stamped.lonely.insert(new);
@@ -246,6 +251,7 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                         opposite,
                         pcurves: pcurves.clone(),
                         tangential: false,
+                        deviation: s.deviation,
                     });
                 }
             }

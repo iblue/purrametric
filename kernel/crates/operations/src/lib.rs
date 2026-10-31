@@ -377,6 +377,17 @@ pub trait OperationsWorld {
     /// projections. No pass over the bodies.
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
+    /// True if [`OperationsWorld::merge_faces_along`] makes the faces `a` and `b` one along an edge between them: they
+    /// share their surface, and every edge of the face with the larger ID lies on the surface of the other within its
+    /// own tolerance, which merging does not grow. A question that fails counts as not shared.
+    ///
+    /// # Preconditions
+    /// `a` and `b` are different faces of one valid body with an edge between them.
+    ///
+    /// # Cost
+    /// A closed form for the surfaces, and one of curve × surface per lane of the face with the larger ID.
+    fn merges_faces(&self, a: FaceId, b: FaceId) -> bool;
+
     /// New solids in this world from a boundary description, e.g. read from a file, one per solid of `spec`; returns
     /// their IDs in the order of `spec`. `name` gives the names from the index of the object in `spec` (see
     /// [`ImportCell`]): every body and every face; for edges and vertices an empty name leaves them unnamed.
@@ -614,6 +625,10 @@ impl OperationsWorld for World {
 
     fn merge_faces_along(&mut self, edges: &[EdgeId]) {
         merge::merge_faces_along(self, edges);
+    }
+
+    fn merges_faces(&self, a: FaceId, b: FaceId) -> bool {
+        merge::merges_faces(self, a, b)
     }
 
     fn import_solids(

@@ -1,0 +1,23 @@
+description = "Library part 00963505: two window frames, of which Extrude 2 adds a second layer to each. The side of the layer lies 1.118e-5 beside that of the frame, more than the tolerance of an edge and within the sum of two: their edges were joined with a tolerance of 1e-5, off the face of the tool (Internal.Check, EdgeOffTolerance). The joined edge keeps the deviation of the pair. The two sides stay separate faces, because merging does not grow the other edges of a face. Checked: the library compares these bodies with the reference and finds them correct."
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 9 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 9 Right)›))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 4701612.532240001
+area = 364554.1095999999
+centroid = [660.399995669243, -27.607970095151792, -30.286076121431808]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 8), Extrude 1 · Side(Sketch 1 / Line 12), Extrude 1 · Side(Sketch 1 / Line 13), Extrude 1 · Side(Sketch 1 / Line 14), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 8 Left, Sketch 1 / Line 12 Right, Sketch 1 / Line 13 Right, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 8 Left, Sketch 1 / Line 12 Right, Sketch 1 / Line 13 Right, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Right)›))›"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 4557602.997941165
+area = 351470.26352224866
+centroid = [660.3999977662007, -27.436962730126083, -1340.8786324027515]

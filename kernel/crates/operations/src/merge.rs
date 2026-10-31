@@ -66,6 +66,11 @@ pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
     }
 }
 
+/// See [`crate::OperationsWorld::merges_faces`].
+pub(crate) fn merges_faces(world: &World, a: FaceId, b: FaceId) -> bool {
+    matches!(world.face(a).shares_surface(world.face(b)), Ok(true)) && curves_on(world, a.min(b), a.max(b)).is_some()
+}
+
 /// The groups of faces across `edges` that lie on one surface, each sorted, ordered by their first face: every pair
 /// of faces across one of the edges is asked once whether it shares its surface, and the pairs that do are joined
 /// into groups together, so that the result does not depend on the order of the edges.

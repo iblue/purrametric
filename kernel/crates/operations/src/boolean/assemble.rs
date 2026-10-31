@@ -57,7 +57,10 @@ use pm_face_algorithms::{Containment, Containment3, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurve};
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, compare_exact, compare_with_tolerance, larger_tolerance};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, classify, compare_exact, compare_with_tolerance, larger_tolerance,
+    largest_tolerance,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneId, LaneRef, ShellId, VertexId, World};
 
@@ -326,6 +329,10 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
 /// Merges `edges[1]` of the tool, whose ends are merged already, into `edges[0]` of the target, together at most two
 /// lanes, as the sides of `pair`: the moved lanes get the curves of the pair on their faces (which then go into
 /// `moved`), and the edge becomes smooth if the pair is tangential.
+///
+/// The joined edge keeps the curve of the target, so it lies on the faces of the tool only as near as the two edges lie
+/// to each other: its tolerance is at least the deviation of the pair. Two edges of tolerance 10⁻⁵ whose sketches lie
+/// 1.1 · 10⁻⁵ apart, within the sum of their tolerances, became an edge of tolerance 10⁻⁵ off the face of the tool.
 fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [EdgeId; 2], moved: &mut BTreeSet<FaceId>) {
     let [a, b] = edges;
     let pcurves: Vec<PCurve> = if pair.pcurves.is_empty() {
@@ -352,7 +359,7 @@ fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [Edg
     if !pcurves.is_empty() {
         moved.extend(world.edge(b).faces().map(|f| f.id()));
     }
-    let tol = larger_tolerance(world.edge(a).tolerance(), world.edge(b).tolerance());
+    let tol = largest_tolerance([world.edge(a).tolerance(), world.edge(b).tolerance(), pair.deviation]);
     world.merge_edges(a, b, pair.opposite, pcurves, tol);
     if pair.tangential {
         world.edge_mut(a).set_smooth(true);
