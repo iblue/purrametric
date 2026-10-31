@@ -18,7 +18,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, World};
 
 use crate::blend::blend;
-use crate::boolean_tests::{block, column, column_on, extruded, name_all};
+use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
@@ -101,7 +101,7 @@ fn assert_valid_with_volume_to(world: &mut World, body: BodyId, volume: f64, tar
 
 /// The cube of edge 10 at the origin, its edges and vertices named.
 fn cube(world: &mut World) -> BodyId {
-    let body = block(world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let body = boolean_tests::cube(world);
     name_all(world);
     body
 }
@@ -237,15 +237,7 @@ fn spandrel_centroid(r: f64) -> f64 {
 
 /// The polygon of `corners` (counterclockwise in the xy-plane) extruded 10 up from z = 0, its objects named.
 fn prism(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
-    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
-    let count = points.len();
-    let loops = [ProfileLoop {
-        segments: (0..count)
-            .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
-            .collect(),
-        corners: points,
-    }];
-    let body = extruded(world, 1, 0.0, &loops, 10.0);
+    let body = prism_at(world, 1, corners, 0.0, 10.0);
     name_all(world);
     body
 }

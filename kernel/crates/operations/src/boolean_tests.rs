@@ -16,6 +16,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
+use crate::tests::segment;
 use crate::{BoolOp, BooleanError, BooleanResult, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
 
 /// The relative target of the volumes.
@@ -23,18 +24,6 @@ const VOLUME_TARGET: f64 = 1e-9;
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
-}
-
-/// The segment of a line from `a` to `b`.
-fn segment(a: Vec3, b: Vec3, n: u32) -> ProfileSegment {
-    let d = b - a;
-    ProfileSegment {
-        curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
-        t0: 0.0,
-        t1: d.length(),
-        direction: Direction::Along,
-        name: Name::numbered(None, Token::Line, n),
-    }
 }
 
 /// Extrudes `loops` in the plane z = `z` by `height` along z into a solid named after `n`.
@@ -102,7 +91,7 @@ pub(crate) fn column_on(world: &mut World, n: u32, frame: Frame, r: f64, height:
 }
 
 /// The cube of edge 10 at the origin.
-fn cube(world: &mut World) -> BodyId {
+pub(crate) fn cube(world: &mut World) -> BodyId {
     block(world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0))
 }
 
@@ -789,9 +778,9 @@ fn bars_through_the_cup_at_angles() {
     }
 }
 
-/// A prism about z whose cross section is the polygon `corners` in the plane z = −30, 60 high.
-pub(crate) fn prism(world: &mut World, n: u32, corners: &[(f64, f64)]) -> BodyId {
-    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, -30.0)).collect();
+/// A prism about z whose cross section is the polygon `corners` in the plane z = `z`, `height` high.
+pub(crate) fn prism_at(world: &mut World, n: u32, corners: &[(f64, f64)], z: f64, height: f64) -> BodyId {
+    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, z)).collect();
     let count = points.len();
     let loops = [ProfileLoop {
         segments: (0..count)
@@ -799,7 +788,12 @@ pub(crate) fn prism(world: &mut World, n: u32, corners: &[(f64, f64)]) -> BodyId
             .collect(),
         corners: points,
     }];
-    extruded(world, n, -30.0, &loops, 60.0)
+    extruded(world, n, z, &loops, height)
+}
+
+/// A prism about z whose cross section is the polygon `corners` in the plane z = −30, 60 high.
+pub(crate) fn prism(world: &mut World, n: u32, corners: &[(f64, f64)]) -> BodyId {
+    prism_at(world, n, corners, -30.0, 60.0)
 }
 
 #[test]
