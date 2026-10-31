@@ -93,8 +93,12 @@ impl SurfaceEval for ExtrusionSurface {
         (self.profile.period(), None)
     }
 
-    /// In u the domain of the profile with its reasons, in v unbounded.
+    /// In u the domain of the profile with its reasons, in v unbounded. An empty request asks the profile nothing: it
+    /// has no range in u to ask over.
     fn domain(&self, within: Box2) -> Domain {
+        if within.is_empty() {
+            return Domain::unlimited(Box2::empty());
+        }
         let curve = self.profile.domain(within.min.x, within.max.x);
         let mut limits = [None; 4];
         limits[SurfaceSide::UMin.index()] = curve.start;

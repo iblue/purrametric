@@ -183,8 +183,12 @@ impl Domain {
 
     /// The request cut to the fixed range [v_min, v_max] in v, with `limit` at each side the fixed range cuts.
     /// Unbounded ends of the fixed range are ±∞. A side of the request within the parameter resolution of the fixed
-    /// end reaches it: the end of the range is the end, and the side gets its limit.
+    /// end reaches it: the end of the range is the end, and the side gets its limit. An empty request has no side to
+    /// cut and no range in v to meet the fixed one: it stays empty, without limits.
     pub(crate) fn cut_in_v(within: Box2, v_min: f64, v_max: f64, limit: DomainLimit) -> Domain {
+        if within.is_empty() {
+            return Domain::unlimited(Box2::empty());
+        }
         let mut limits = [None; 4];
         match compare_parameters(within.min.y, v_min) {
             Comparison::Less | Comparison::Within => limits[SurfaceSide::VMin.index()] = Some(limit),
@@ -284,15 +288,21 @@ impl CurveDomain {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
+    use std::sync::Arc;
 
     use pm_numerics::{Vec2, Vec3};
 
     use super::*;
     use crate::cone::Cone;
+    use crate::curve::Curve;
+    use crate::extrusion::ExtrusionSurface;
     use crate::frame::Frame;
+    use crate::knots::KnotVector;
+    use crate::nurbs::NurbsCurve;
     use crate::periodic::ANGLE_SPAN;
     use crate::plane::Plane;
     use crate::sphere::Sphere;
+    use crate::torus::Torus;
 
     fn axis() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")
@@ -405,6 +415,35 @@ mod tests {
         let d = Domain::cut_in_v(within, -1.0, 1.0, DomainLimit::Pole);
         assert!(d.range.is_empty());
         assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::Pole));
+    }
+
+    #[test]
+    fn a_request_of_nothing_is_empty_on_every_kind_of_domain() {
+        let knots = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("one span");
+        let points = vec![Vec3::ZERO, Vec3::X];
+        let profile = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular in its range");
+        let surfaces = [
+            Surface::Plane(Plane::new(axis())),
+            Surface::Sphere(Sphere::new(axis(), 2.0)),
+            Surface::Cone(Cone::new(axis(), 1.0, PI / 6.0)),
+            Surface::Torus(Torus::new(axis(), 1.0, 2.0)),
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+                Curve::Nurbs(Arc::new(profile)),
+                Vec3::Z,
+            ))),
+        ];
+        // Empty in both directions, and in one direction only: the box of the invariant of `Box2` either way.
+        let empty_in_v = Box2 {
+            min: Vec2::new(0.0, 1.0),
+            max: Vec2::new(1.0, 0.0),
+        };
+        for s in &surfaces {
+            for within in [Box2::empty(), empty_in_v] {
+                let d = s.domain(within);
+                assert!(d.range.is_empty(), "{s} over {within:?}: {d:?}");
+                assert_eq!(d.limits, [None; 4], "{s} over {within:?}");
+            }
+        }
     }
 
     #[test]

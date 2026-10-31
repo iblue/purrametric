@@ -88,7 +88,8 @@ pub trait SurfaceEval {
     }
 
     /// The part of `within` in which the surface is defined and regular, with the reason at each side where it ends.
-    /// For the whole range: `within` unbounded.
+    /// For the whole range: `within` unbounded. An empty `within` has an empty range and no limits: nothing was asked,
+    /// so no side ends for a reason of the surface.
     fn domain(&self, within: Box2) -> Domain;
 
     /// A box in space that surely contains the image of `region`: conservative and deterministic.
