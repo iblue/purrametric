@@ -911,24 +911,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
 
     // C5: crossing faces rerouted along their cuts.
-    // The vertices on the sheet; not those only cuts beyond the contact curves of their piece end at, which no region
-    // holds and no face reaches for: the ends of such a cut on an edge of a wall anchor nothing.
-    let mut sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
-    let cut_ends = |dead: bool| -> BTreeSet<VertexId> {
-        cuts.iter()
-            .zip(&beyond_contacts)
-            .filter(|&(_, &beyond)| beyond == dead)
-            .flat_map(|(c, _)| c.ends.into_iter().flatten())
-            .filter_map(|k| points[k].vertex)
-            .collect()
-    };
-    let corners: BTreeSet<VertexId> = points[..sheet.corners.len()].iter().filter_map(|p| p.vertex).collect();
-    let live = cut_ends(false);
-    for v in cut_ends(true) {
-        if !live.contains(&v) && !corners.contains(&v) {
-            sheet_vertices.remove(&v);
-        }
-    }
+    let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
     let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
     let strip_edges: BTreeSet<EdgeId> = strips
         .iter()
