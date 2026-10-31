@@ -54,7 +54,7 @@ use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
     FilletFeature, FilletSet, ParameterError, Part, PlaneChoice, SketchEntry, SketchFeature, State, ToolOperation,
 };
-use pm_geometry::Frame;
+use pm_geometry::{CurveEval, Frame};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2,
@@ -1061,7 +1061,11 @@ impl Builder<'_> {
     /// lies inside the area of the sketch if every edge its entities lie on lies between two regions, an entity lying
     /// on another counting with the edges it shares ([`Region::entities_on`]). The regions not enclosed by such
     /// chains are those reached from a region on the outer boundary of the sketch (one with an edge that has no region
-    /// on its other side) across edges on which no chain lies; the others are left out.
+    /// on its other side) across edges on which no chain lies, and those with a corner on the outer boundary; the
+    /// others are left out. Where what a chain encloses reaches the outer boundary at a corner, the regions around it do
+    /// not close around it, and it is no hole of their union: a hexagon whose corners lie on the outline of the sketch
+    /// keeps its inside (library part 00336758, four regions around a hexagon, 1 solid). The strips drawn as rectangles
+    /// along the sides of a rectangle end on the outer boundary with their sides, but the rectangle they enclose does not.
     ///
     /// Decision (only the regions in a hole of another region were left out): Onshape leaves out the regions inside
     /// such a chain whether or not another entity divides them; measured on the library, a circle inside a rectangle
@@ -1105,6 +1109,7 @@ impl Builder<'_> {
                     .or_insert_with(|| RegionEdge {
                         regions: Vec::new(),
                         on: region.entities_on(s, sketch).iter().map(entity).collect(),
+                        ends: [s.curve.eval(s.t0), s.curve.eval(s.t1)],
                     })
                     .regions
                     .push(i);
@@ -1156,13 +1161,27 @@ impl Builder<'_> {
                 reached.union(a, b);
             }
         }
-        let outer: BTreeSet<usize> = edges
+        let mut outer: BTreeSet<usize> = edges
             .values()
             .filter_map(|edge| match edge.regions[..] {
                 [one] => Some(reached.find(one)),
                 _ => None,
             })
             .collect();
+        // What a chain encloses with a corner on the outer boundary is no hole of the regions around it.
+        let outer_corners: Vec<Vec3> = edges
+            .values()
+            .filter(|edge| edge.regions.len() == 1)
+            .flat_map(|edge| edge.ends)
+            .collect();
+        let at_outer_corner = |p: Vec3| outer_corners.iter().any(|c| c.coincides(p, LINEAR_RESOLUTION));
+        for edge in edges.values() {
+            if edge.ends.into_iter().any(at_outer_corner) {
+                for &region in &edge.regions {
+                    outer.insert(reached.find(region));
+                }
+            }
+        }
         Ok(regions
             .iter()
             .enumerate()
@@ -1536,6 +1555,8 @@ struct RegionEdge {
     regions: Vec<usize>,
     /// The entities lying on it, the one it comes from first ([`Region::entities_on`]).
     on: Vec<EntityId>,
+    /// Its ends in the coordinates of the sketch.
+    ends: [Vec3; 2],
 }
 
 /// A piece of an entity that an imprint face query names as a boundary of its region.
@@ -2501,6 +2522,30 @@ mod tests {
             let translation = translate(&program).unwrap_or_else(|e| panic!("{stale}: {e:?}"));
             assert_volumes(&translation, &[100.0]);
         }
+    }
+
+    #[test]
+    fn what_a_chain_encloses_with_a_corner_on_the_outer_boundary_is_no_hole() {
+        // A diamond through the middles of the sides of the rectangle, a chain of lines between regions: the triangles
+        // around it meet only at its corners on the outline, and the filter of inner loops keeps it.
+        let diamond = rectangle(
+            "skLineSegment(sketch, \"E4\", {\"start\": v(10, 0) * mm, \"end\": v(20, 5) * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(20, 5) * mm, \"end\": v(10, 10) * mm});\n\
+             skLineSegment(sketch, \"E6\", {\"start\": v(10, 10) * mm, \"end\": v(0, 5) * mm});\n\
+             skLineSegment(sketch, \"E7\", {\"start\": v(0, 5) * mm, \"end\": v(10, 0) * mm});",
+        );
+        let all = "qUnion([qSketchRegion(id + \"F0\", true)])";
+        let translation = translate(&format!("{diamond}\n{}", extrude("F1", all, 1.0))).expect("translated");
+        assert_volumes(&translation, &[200.0]);
+        // The same diamond inside the rectangle encloses a hole of the region around it.
+        let inside = rectangle(
+            "skLineSegment(sketch, \"E4\", {\"start\": v(10, 1) * mm, \"end\": v(19, 5) * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(19, 5) * mm, \"end\": v(10, 9) * mm});\n\
+             skLineSegment(sketch, \"E6\", {\"start\": v(10, 9) * mm, \"end\": v(1, 5) * mm});\n\
+             skLineSegment(sketch, \"E7\", {\"start\": v(1, 5) * mm, \"end\": v(10, 1) * mm});",
+        );
+        let translation = translate(&format!("{inside}\n{}", extrude("F1", all, 1.0))).expect("translated");
+        assert_volumes(&translation, &[200.0 - 72.0]);
     }
 
     #[test]
