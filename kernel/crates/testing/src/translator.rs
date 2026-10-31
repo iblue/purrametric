@@ -1319,7 +1319,13 @@ impl Builder<'_> {
                                 if hits.len() > 1 {
                                     ordered.insert(pair, hits.len());
                                 }
-                                at.and_then(|i| hits.get(i)).map(|h| h.position).into_iter().collect()
+                                // Entities that touch within the resolution have one point here, where a program may
+                                // count two crossings a rounding apart: every order names it.
+                                let only = if let [hit] = hits[..] { Some(hit) } else { None };
+                                only.or(at.and_then(|i| hits.get(i).copied()))
+                                    .map(|h| h.position)
+                                    .into_iter()
+                                    .collect()
                             }
                             None => hits.iter().map(|h| h.position).collect(),
                         }
@@ -2546,6 +2552,18 @@ mod tests {
         );
         let translation = translate(&format!("{inside}\n{}", extrude("F1", all, 1.0))).expect("translated");
         assert_volumes(&translation, &[200.0 - 72.0]);
+    }
+
+    #[test]
+    fn every_order_names_the_one_point_of_a_touch() {
+        // A circle tangent to the sides y = 0 and y = 10 of the rectangle, a circle a program may have crossing a side
+        // twice a rounding apart.
+        let tangent = rectangle("skCircle(sketch, \"E4\", {\"center\": v(10, 5) * mm, \"radius\": 5 * mm});");
+        for k in [0, 1] {
+            let piece = imprint_face("E4", -1.0, &vertex("E4", "E0", Some(k), 1.0));
+            let translation = translate(&format!("{tangent}\n{}", extrude("F1", &union(&[piece]), 1.0)));
+            assert!(translation.is_ok(), "order {k}: {:?}", translation.err());
+        }
     }
 
     #[test]
