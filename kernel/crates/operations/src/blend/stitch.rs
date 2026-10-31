@@ -48,8 +48,8 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, co
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, consecutive_stops, larger_exact, orient, part_bound,
-    second_order_reach,
+    classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance, larger_tolerance, orient,
+    part_bound, second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -416,11 +416,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 {
                     continue;
                 }
-                let tol = larger_exact(
-                    e.tolerance(),
-                    LINEAR_RESOLUTION,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                );
+                let tol = floored_tolerance(e.tolerance());
                 let x = e
                     .curve()
                     .intersect_surface(&piece.blended.surface, e.t0(), e.t1(), region, tol)
@@ -613,11 +609,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .iter()
         .map(|p| GroupMember {
             position: p.position,
-            tol: larger_exact(
-                p.tol,
-                LINEAR_RESOLUTION,
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            ),
+            tol: floored_tolerance(p.tol),
             vertex: p.vertex,
             owner: None,
         })
@@ -1113,21 +1105,13 @@ fn merge_extension(
     } else {
         (t1, (edge.t0(), t1), edge.t0())
     };
-    let mut tol = larger_exact(
-        edge.tolerance(),
-        world.edge(extension).tolerance(),
-        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-    );
+    let mut tol = larger_tolerance(edge.tolerance(), world.edge(extension).tolerance());
     let mut pcurves = Vec::with_capacity(edge.lanes().count());
     for lane in edge.lanes() {
         let (pcurve, deviation) =
             edge.curve()
                 .continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
-        tol = larger_exact(
-            tol,
-            deviation,
-            "a tolerance and a measured deviation, of which the largest bounds all; a tie changes nothing",
-        );
+        tol = larger_tolerance(tol, deviation);
         pcurves.push(pcurve);
     }
     world.merge_edges_at(v, piece, far, pcurves, tol);
@@ -1349,11 +1333,7 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
         for l in world.face(f).lanes() {
             if let Some(v) = l.start_vertex() {
                 let near = points.iter().any(|p| {
-                    let tol = larger_exact(
-                        p.tol,
-                        LINEAR_RESOLUTION,
-                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                    );
+                    let tol = floored_tolerance(p.tol);
                     p.position.coincides(v.point(), tol + v.tolerance())
                 });
                 if near {
@@ -2073,13 +2053,8 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
         .surfaces
         .iter()
         .zip(lanes)
-        .fold(cut.deviation, |tol, (surface, pcurve)| {
-            larger_exact(
-                tol,
-                cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1),
-                "a tolerance and measured deviations, of which the largest bounds all; a tie changes nothing",
-            )
-        });
+        .map(|(surface, pcurve)| cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1))
+        .fold(cut.deviation, larger_tolerance);
     let beyond = compare_exact(
         tol,
         MAX_LOCAL_TOL,

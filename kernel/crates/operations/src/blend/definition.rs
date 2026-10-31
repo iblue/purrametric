@@ -10,8 +10,8 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos,
-    larger_exact, part_bounds,
+    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
+    part_bounds,
 };
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
@@ -205,20 +205,7 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
         return Err(BlendError::SmoothEdge(edge));
     }
     let tol = e.tolerance();
-    let largest = e.vertices().map(|v| v.tolerance()).fold(
-        larger_exact(
-            tol,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        ),
-        |largest, v| {
-            larger_exact(
-                largest,
-                v,
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            )
-        },
-    );
+    let largest = e.largest_tolerance();
     // A measured length: within the tolerance (of the edge and its vertices) of the minimum size it does not surely
     // reach it, and fails as below it.
     match compare_with_tolerance(smallest, MIN_FEATURE_FACTOR * largest, largest) {

@@ -18,8 +18,8 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, larger_exact,
-    same_parameter,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters,
+    larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, VertexId, VertexRef, World};
@@ -225,11 +225,7 @@ fn merge_edges_at(world: &mut World, vertex: VertexId) {
     } else {
         (t, k.t1())
     };
-    let tol = larger_exact(
-        k.tolerance(),
-        o.tolerance(),
-        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-    );
+    let tol = larger_tolerance(k.tolerance(), o.tolerance());
     let at = if k.end().map(|v| v.id()) == Some(vertex) {
         k.t1()
     } else {

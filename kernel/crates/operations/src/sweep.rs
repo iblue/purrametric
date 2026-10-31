@@ -26,7 +26,7 @@ use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurve, Surface, Surfac
 use pm_naming::Name;
 use pm_numerics::{
     Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_with_tolerance, larger_exact, smaller_exact,
+    compare_with_tolerance, larger_exact, largest_tolerance, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -212,13 +212,7 @@ fn profile(world: &World, body: BodyId) -> Option<Profile> {
 fn tolerance(world: &World, p: &Profile) -> f64 {
     let edges = p.edges.iter().map(|&e| world.edge(e).tolerance());
     let vertices = p.vertices.iter().map(|&v| world.vertex(v).tolerance());
-    edges.chain(vertices).fold(LINEAR_RESOLUTION, |largest, tol| {
-        larger_exact(
-            largest,
-            tol,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        )
-    })
+    largest_tolerance(edges.chain(vertices))
 }
 
 /// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the lane

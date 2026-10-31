@@ -15,7 +15,7 @@ use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientati
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
-    compare_parameters, larger_exact, same_parameter,
+    compare_parameters, floored_tolerance, larger_tolerance, largest_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -224,23 +224,10 @@ impl Table {
     /// questions answer with the sum of the tolerances, so a point where an edge touches a face lies up to that sum
     /// off the face. A vertex carrier needs no such distance, because it joins the group as a member of its own.
     fn event(&mut self, world: &World, position: Vec3, tol: f64, on: [Carrier; 2]) -> usize {
-        let off = on
-            .iter()
-            .map(|c| c.point(world).map_or(0.0, |p| p.dist(position)))
-            .fold(LINEAR_RESOLUTION, |largest, d| {
-                larger_exact(
-                    largest,
-                    d,
-                    "distances from the carriers, of which the largest bounds the event; a tie changes nothing",
-                )
-            });
+        let off = largest_tolerance(on.iter().map(|c| c.point(world).map_or(0.0, |p| p.dist(position))));
         self.events.push(Event {
             position,
-            tol: larger_exact(
-                tol,
-                off,
-                "a tolerance and a distance, the larger of which bounds the event; a tie changes nothing",
-            ),
+            tol: larger_tolerance(tol, off),
             on,
         });
         let index = self.events.len() - 1;
@@ -276,11 +263,7 @@ impl Table {
             CandidatePair::VertexVertex(a, b) => {
                 let (va, vb) = (world.vertex(a), world.vertex(b));
                 if va.point().coincides(vb.point(), va.tolerance() + vb.tolerance()) {
-                    let tol = larger_exact(
-                        va.tolerance(),
-                        vb.tolerance(),
-                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                    );
+                    let tol = larger_tolerance(va.tolerance(), vb.tolerance());
                     self.event(world, va.point(), tol, [Carrier::OnVertex(a), Carrier::OnVertex(b)]);
                 }
             }
@@ -289,22 +272,14 @@ impl Table {
                 if let Some(t) = vertex.on_edge(edge) {
                     let side = side(ops.side_of_vertex(v));
                     let on = sided(side, Carrier::OnVertex(v), Carrier::OnEdge(e, t));
-                    let tol = larger_exact(
-                        vertex.tolerance(),
-                        edge.tolerance(),
-                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                    );
+                    let tol = larger_tolerance(vertex.tolerance(), edge.tolerance());
                     self.event(world, vertex.point(), tol, on);
                 }
             }
             CandidatePair::EdgeEdge(a, b) => {
                 let (ea, eb) = (world.edge(a), world.edge(b));
                 let x = ea.intersect_edge(eb)?;
-                let tol = larger_exact(
-                    ea.tolerance(),
-                    eb.tolerance(),
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                );
+                let tol = larger_tolerance(ea.tolerance(), eb.tolerance());
                 for p in &x.points {
                     self.event(
                         world,
@@ -383,11 +358,7 @@ impl Table {
                                     pcurve: s.pcurve.clone(),
                                 },
                                 ends,
-                                deviation: larger_exact(
-                                    s.deviation,
-                                    LINEAR_RESOLUTION,
-                                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                                ),
+                                deviation: floored_tolerance(s.deviation),
                             });
                         }
                     }
@@ -645,11 +616,7 @@ impl Table {
                 t1: piece.t1,
                 ends,
                 contact: piece.contact,
-                deviation: larger_exact(
-                    piece.deviation,
-                    LINEAR_RESOLUTION,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                ),
+                deviation: floored_tolerance(piece.deviation),
                 imprinted: piece.contact == Contact::Transversal,
             });
         }

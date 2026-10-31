@@ -41,8 +41,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, clamp_exact,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, parameter_step, same_parameter,
-    smaller_exact,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact,
+    larger_tolerance, parameter_step, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
@@ -1166,16 +1166,7 @@ impl Corners<'_> {
         });
         if let Some(i) = known {
             let corner = &mut self.corners[i];
-            corner.tol = larger_exact(
-                larger_exact(
-                    corner.tol,
-                    tol,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                ),
-                corner.position.dist(position),
-                "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes \
-                 nothing",
-            );
+            corner.tol = larger_tolerance(larger_tolerance(corner.tol, tol), corner.position.dist(position));
             return i;
         }
         self.corners.push(SheetCorner { position, tol, on });
@@ -1195,11 +1186,7 @@ impl Corners<'_> {
             "a tolerance is not negative, got {tol}"
         );
         let c = &mut self.corners[corner];
-        c.tol = larger_exact(
-            c.tol,
-            c.position.dist(position) + tol,
-            "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes nothing",
-        );
+        c.tol = larger_tolerance(c.tol, c.position.dist(position) + tol);
         c.tol
     }
 
@@ -1229,16 +1216,7 @@ impl Corners<'_> {
                 position.dist(edge.curve().eval(t)) + edge.tolerance()
             }
         };
-        larger_exact(
-            larger_exact(
-                tol,
-                body,
-                "tolerances of the curves and of the body at a corner, the larger of which encloses both; a tie \
-                 changes nothing",
-            ),
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        )
+        floored_tolerance(larger_tolerance(tol, body))
     }
 }
 
@@ -2843,11 +2821,7 @@ impl<'w> Builder<'w> {
                         let (Some(ca), Some(cb)) = (&a.contacts[si], &b.contacts[sj]) else {
                             continue;
                         };
-                        let tol = larger_exact(
-                            ca.tolerance(),
-                            cb.tolerance(),
-                            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                        );
+                        let tol = larger_tolerance(ca.tolerance(), cb.tolerance());
                         let x = ca
                             .curve
                             .intersect_curve(&cb.curve, a.range.0, a.range.1, b.range.0, b.range.1, tol)
@@ -2893,11 +2867,7 @@ impl<'w> Builder<'w> {
             t1: v(1),
             start: Some(corners[0]),
             end: Some(corners[1]),
-            tol: larger_exact(
-                piece.contact(0).tolerance(),
-                piece.contact(1).tolerance(),
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            ),
+            tol: larger_tolerance(piece.contact(0).tolerance(), piece.contact(1).tolerance()),
             kind,
         });
         self.curves.len() - 1
@@ -2956,11 +2926,7 @@ impl<'w> Builder<'w> {
         {
             return None;
         }
-        c.tol = larger_exact(
-            c.tol,
-            apart,
-            "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes nothing",
-        );
+        c.tol = larger_tolerance(c.tol, apart);
         for (side, &corner) in corners.iter().enumerate() {
             let contact = piece.contact(side);
             let tol = contact.tolerance();
@@ -3033,11 +2999,7 @@ impl<'w> Builder<'w> {
             (crossing.t0, span.lane_t0)
         };
         let position = contact.curve.eval(t);
-        let tol = larger_exact(
-            contact.deviation,
-            edge.tolerance(),
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        );
+        let tol = larger_tolerance(contact.deviation, edge.tolerance());
         let on = match vertex_at(edge, s) {
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(edge.id(), s),
@@ -3602,11 +3564,7 @@ impl<'w> Builder<'w> {
             t1,
             start: Some(start),
             end: Some(end),
-            tol: larger_exact(
-                e.tolerance(),
-                LINEAR_RESOLUTION,
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            ),
+            tol: floored_tolerance(e.tolerance()),
             kind: SheetCurveKind::Extension(e.id()),
         });
         Ok(Some((c.t, corner)))
@@ -3713,11 +3671,7 @@ impl<'w> Builder<'w> {
             Comparison::Within | Comparison::Greater => return Ok(None),
         }
         let contact = piece.contact(side);
-        let tol = larger_exact(
-            contact.tolerance(),
-            e.tolerance(),
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        );
+        let tol = larger_tolerance(contact.tolerance(), e.tolerance());
         let x = contact
             .curve
             .intersect_curve(e.curve(), c0, c1, s0, s1, tol)
@@ -3895,12 +3849,7 @@ impl<'w> Builder<'w> {
             return Err(BlendError::NoCap(v));
         };
         let vertex = self.world.vertex(v);
-        let tol = vertex.tolerance()
-            + larger_exact(
-                piece.contact(0).tolerance(),
-                piece.contact(1).tolerance(),
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            );
+        let tol = vertex.tolerance() + larger_tolerance(piece.contact(0).tolerance(), piece.contact(1).tolerance());
         match classify((vertex.point() - centre).dot(normal), tol) {
             Comparison::Within => {}
             // The vertex lies off the plane of the cross section: the end face cannot close the blend.
@@ -4005,21 +3954,13 @@ impl<'w> Builder<'w> {
                         t1,
                         start: Some(start),
                         end: Some(end),
-                        tol: larger_exact(
-                            e.tolerance(),
-                            LINEAR_RESOLUTION,
-                            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                        ),
+                        tol: floored_tolerance(e.tolerance()),
                         kind: SheetCurveKind::OnEdge(x),
                     }
                 }
                 None => {
                     let support = self.world.face(piece.supports[side]);
-                    let tol = larger_exact(
-                        vertex.tolerance(),
-                        target.tol,
-                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                    );
+                    let tol = larger_tolerance(vertex.tolerance(), target.tol);
                     let rim =
                         section_rim(&section.plane, support, vertex.point(), target.position, tol).map_err(|why| {
                             BlendError::IntersectionFailed(
@@ -4035,11 +3976,7 @@ impl<'w> Builder<'w> {
                         t1: rim.t1,
                         start: Some(start),
                         end: Some(end),
-                        tol: larger_exact(
-                            tol,
-                            rim.deviation,
-                            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                        ),
+                        tol: larger_tolerance(tol, rim.deviation),
                         kind: SheetCurveKind::EndOn(support.id(), rim.on_support),
                     }
                 }
@@ -4152,19 +4089,11 @@ impl<'w> Builder<'w> {
                     why,
                 )
             })?;
-            let tol = larger_exact(
-                self.curves[curve].tol,
-                deviation,
-                "a tolerance and a distance it has to enclose, the larger of which encloses both; a tie changes nothing",
-            );
+            let tol = larger_tolerance(self.curves[curve].tol, deviation);
             self.curves[curve].tol = tol;
             for end in [self.curves[curve].start, self.curves[curve].end].into_iter().flatten() {
                 let corner = &mut self.corners.corners[end];
-                corner.tol = larger_exact(
-                    corner.tol,
-                    tol,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                );
+                corner.tol = larger_tolerance(corner.tol, tol);
             }
             uses.push(SheetUse {
                 curve,
@@ -4462,11 +4391,7 @@ impl<'w> Builder<'w> {
                     ),
                     start: Some(if along { s.start } else { s.end }),
                     end: Some(if along { s.end } else { s.start }),
-                    tol: larger_exact(
-                        e.tolerance(),
-                        LINEAR_RESOLUTION,
-                        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                    ),
+                    tol: floored_tolerance(e.tolerance()),
                     kind: s.kind.clone(),
                 });
                 self.curves.len() - 1

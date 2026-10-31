@@ -14,8 +14,8 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
 use pm_numerics::{
-    Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
-    is_tangent_within, larger_exact, smaller_exact,
+    Box2, DisjointSets, MAX_LOCAL_TOL, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact, is_tangent_within,
+    larger_exact, largest_tolerance, smaller_exact,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -146,16 +146,11 @@ fn group(members: &[GroupMember], indices: Vec<usize>) -> Result<PointGroup, Gro
             sum * (1.0 / indices.len() as f64)
         }
     };
-    let tol = indices
-        .iter()
-        .map(|&i| members[i].position.dist(position) + members[i].tol)
-        .fold(LINEAR_RESOLUTION, |largest, tol| {
-            larger_exact(
-                largest,
-                tol,
-                "the reaches of the members, of which the largest bounds the group; a tie changes nothing",
-            )
-        });
+    let tol = largest_tolerance(
+        indices
+            .iter()
+            .map(|&i| members[i].position.dist(position) + members[i].tol),
+    );
     if compare_exact(
         tol,
         MAX_LOCAL_TOL,
@@ -1291,6 +1286,7 @@ mod tests {
 
     use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
     use pm_naming::{Name, Token};
+    use pm_numerics::LINEAR_RESOLUTION;
     use pm_topology::{BodyId, CheckScope};
 
     use super::*;

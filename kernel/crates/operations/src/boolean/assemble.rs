@@ -57,7 +57,7 @@ use pm_face_algorithms::{Containment, Containment3, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurve};
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, compare_exact, compare_with_tolerance, larger_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, compare_exact, compare_with_tolerance, larger_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneId, LaneRef, ShellId, VertexId, World};
 
@@ -317,11 +317,7 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
             continue;
         }
         let (k, r) = (world.vertex(keep), world.vertex(remove));
-        let tol = larger_exact(
-            k.tolerance(),
-            r.tolerance() + k.point().dist(r.point()),
-            "a tolerance and the reach of the other vertex, the larger of which bounds both; a tie changes nothing",
-        );
+        let tol = larger_tolerance(k.tolerance(), r.tolerance() + k.point().dist(r.point()));
         world.merge_vertices(keep, remove, tol);
     }
     vec![sa, ta]
@@ -356,11 +352,7 @@ fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [Edg
     if !pcurves.is_empty() {
         moved.extend(world.edge(b).faces().map(|f| f.id()));
     }
-    let tol = larger_exact(
-        world.edge(a).tolerance(),
-        world.edge(b).tolerance(),
-        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-    );
+    let tol = larger_tolerance(world.edge(a).tolerance(), world.edge(b).tolerance());
     world.merge_edges(a, b, pair.opposite, pcurves, tol);
     if pair.tangential {
         world.edge_mut(a).set_smooth(true);
