@@ -20,6 +20,12 @@ function choose(chosen: { text(): Promise<string> } | 'cancel'): void {
 }
 
 describe('browserEnvironment', () => {
+  it('opens a page in a new tab that cannot reach the app', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    browserEnvironment('.purr').openPage('/debug/docs/');
+    expect(open).toHaveBeenCalledWith('/debug/docs/', '_blank', 'noopener');
+  });
+
   it('reads the file the user chooses', async () => {
     choose(new File(['the part'], 'a.purr'));
     await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'read', content: 'the part' });

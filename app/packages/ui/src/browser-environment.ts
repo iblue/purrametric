@@ -1,4 +1,5 @@
-// Files and questions in a browser: a file input to open, a download to save, the browser's confirmation dialog.
+// Files, pages and questions in a browser: a file input to open, a download to save, a new tab for a page, the
+// browser's confirmation dialog.
 import type { UiEnvironment } from './commands/command';
 
 /**
@@ -36,6 +37,9 @@ export function browserEnvironment(accept: string): UiEnvironment {
       link.download = fileName;
       link.click();
       URL.revokeObjectURL(url);
+    },
+    openPage(url) {
+      window.open(url, '_blank', 'noopener');
     },
     confirm: (question) => window.confirm(question),
   };

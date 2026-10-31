@@ -375,6 +375,8 @@ export class ViewerDouble implements Viewer {
 /** An environment that confirms everything and records saved files. */
 export class EnvironmentDouble implements UiEnvironment {
   readonly saved: { content: string; fileName: string }[] = [];
+  /** The pages opened, in order. */
+  readonly pages: string[] = [];
   /** What choosing a file brings. */
   opened: OpenedFile = { kind: 'read', content: 'opened file' };
   openFile(): Promise<OpenedFile> {
@@ -382,6 +384,9 @@ export class EnvironmentDouble implements UiEnvironment {
   }
   saveFile(content: string, fileName: string): void {
     this.saved.push({ content, fileName });
+  }
+  openPage(url: string): void {
+    this.pages.push(url);
   }
   confirm(): boolean {
     return true;

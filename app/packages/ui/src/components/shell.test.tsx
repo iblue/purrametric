@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
 import { base64, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
@@ -898,6 +899,14 @@ describe('Shell with a debugger', () => {
   it('has no Debug tab without a debugger', () => {
     renderShell();
     expect(screen.queryByRole('tab', { name: t('tab.debug') })).toBeNull();
+  });
+
+  it('opens the documentation of the kernel from the Debug tab', () => {
+    const { debug } = scriptedDebugger();
+    const { environment } = renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    fireEvent.click(screen.getByRole('button', { name: t('command.debugDocs') }));
+    expect(environment.pages).toEqual([`${DOCS_PATH}/`]);
   });
 
   it('shows where the kernel stopped: the stack, the variables with their types and the source', async () => {

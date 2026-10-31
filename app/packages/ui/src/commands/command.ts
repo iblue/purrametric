@@ -17,7 +17,7 @@ import type { MessageKey, Translate } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import type { UiState } from '../ui-store';
 
-/** What the browser provides for files and questions; replaced in tests. */
+/** What the browser provides for files, pages and questions; replaced in tests. */
 export interface UiEnvironment {
   /**
    * Lets the user choose a part file and resolves with its content, or with why there is none: the user cancelled, or
@@ -26,6 +26,8 @@ export interface UiEnvironment {
   openFile(): Promise<OpenedFile>;
   /** Offers content as a file to download. */
   saveFile(content: string, fileName: string): void;
+  /** Opens a page in a new tab, beside the app. */
+  openPage(url: string): void;
   /** Asks the user to confirm something that cannot be undone. */
   confirm(question: string): boolean;
 }

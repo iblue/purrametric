@@ -1,5 +1,6 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
+import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import type { DerivationKindSpec, FrameView, Revived } from '@purrametric/protocol';
 import { type AppState, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
@@ -598,6 +599,13 @@ const DEBUG_COMMANDS: readonly Command[] = [
     active: ({ uiState }) => uiState.debugModelHidden,
     run: ({ ui, uiState }) => ui.setState({ debugModelHidden: !uiState.debugModelHidden }),
   }),
+  command({
+    id: 'debug.docs',
+    icon: 'docs',
+    label: 'command.debugDocs',
+    tip: 'tip.debugDocs',
+    run: ({ environment }) => environment.openPage(`${DOCS_PATH}/`),
+  }),
 ];
 
 /** The tests that changed in the last run of the part tests. */
@@ -689,6 +697,8 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tests.show',
     'tests.save',
     'tests.approve',
+    SEPARATOR,
+    'debug.docs',
   ],
   evaluate: ['xray'],
   features: FEATURE_TOOLBAR,

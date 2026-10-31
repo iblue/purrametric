@@ -58,6 +58,11 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The path of the URL of a request, without its query. */
+export function requestPath(request: Request): string {
+  return new URL(request.url ?? '', REQUEST_ORIGIN).pathname;
+}
+
 /** Answers a request with an error status and its reason, for the developer who reads the answer. */
 export function answerError(reply: Reply, status: number, reason: string): void {
   reply.statusCode = status;
@@ -94,26 +99,35 @@ export interface ServedFiles {
 }
 
 /**
- * Answers a request for a file named by a query parameter: with its content, with 404 if it is not served or does not
- * exist, with 500 if it cannot be read; an error answer says why.
+ * Answers with the content of the file `name` stands for: with 404 if it is not served or does not exist, with 500 if
+ * it cannot be read; an error answer says why.
  *
  * # Preconditions
  * None.
  */
-export function serveFile(request: Request, reply: Reply, files: ServedFiles): void {
-  const name = new URL(request.url ?? '', REQUEST_ORIGIN).searchParams.get(files.parameter) ?? '';
-  files
-    .find(name)
+export function answerFile(reply: Reply, name: string, find: ServedFiles['find'], contentType: string): void {
+  find(name)
     .then(async (file) => {
       if (file === null) {
         answerError(reply, STATUS_NOT_FOUND, `not served: ${name}`);
         return;
       }
       const content = await readFile(file, 'utf8');
-      reply.setHeader('Content-Type', files.contentType);
+      reply.setHeader('Content-Type', contentType);
       reply.end(content);
     })
     .catch((error: unknown) => {
       answerError(reply, isMissingFile(error) ? STATUS_NOT_FOUND : STATUS_FAILED, errorMessage(error));
     });
+}
+
+/**
+ * Answers a request for a file named by a query parameter, as [`answerFile`].
+ *
+ * # Preconditions
+ * None.
+ */
+export function serveFile(request: Request, reply: Reply, files: ServedFiles): void {
+  const name = new URL(request.url ?? '', REQUEST_ORIGIN).searchParams.get(files.parameter) ?? '';
+  answerFile(reply, name, files.find, files.contentType);
 }

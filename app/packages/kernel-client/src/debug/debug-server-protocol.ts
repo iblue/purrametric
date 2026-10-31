@@ -1,6 +1,9 @@
 // The contract between the debug endpoints of the development server and the pages: where the server runs, approves
-// and creates the kernel's part tests, where it serves their parts, and where it writes bug reports. A module without
-// imports, so that the development server, which Node loads with its configuration, can import it as it is.
+// and creates the kernel's part tests, where it serves their parts and the documentation of the kernel, and where it
+// writes bug reports. A module without imports, so that the development server, which Node loads with its configuration, can import it as it is.
+
+/** The path under which the development server serves the built documentation of the kernel, as static pages. */
+export const DOCS_PATH = '/debug/docs';
 
 /** The path under which the development server runs the part tests and answers with their report as JSON. */
 export const PART_TESTS_PATH = '/debug/part-tests';

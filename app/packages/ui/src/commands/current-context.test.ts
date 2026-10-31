@@ -11,6 +11,7 @@ import { currentCommandContext, runShortcut } from './current-context';
 const ENVIRONMENT: UiEnvironment = {
   openFile: () => Promise.resolve({ kind: 'cancelled' }),
   saveFile: () => undefined,
+  openPage: () => undefined,
   confirm: () => false,
 };
 
