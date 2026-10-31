@@ -1,0 +1,15 @@
+description = "The beam of bugs/four-edges-of-a-square-beam-rounded-to-a-round-beam with r = 25, above half its width: the four blends cut each other along four ridges, and the cuts of each with the end face reach on beyond the chain of the four that closes the end face, whose search began at such an end. Failed with Unclosed."
+
+# Checked: the cross section is the meet of the discs of radius 25 about (±5, ±5), 1,070.23 by a grid of 0.025, times
+# the length 1200: 1,284,273.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 1284243.1895533947
+area = 142310.06354163084
+centroid = [41.11980274319649, -20.0, -62.49537701701901]

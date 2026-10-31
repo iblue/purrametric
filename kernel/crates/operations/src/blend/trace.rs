@@ -4497,7 +4497,8 @@ impl<'w> Builder<'w> {
     ///
     /// # Errors
     /// [`BlendUnsupported::Overflow`] if it lies along more than one edge (the spans of single points at its ends, the
-    /// vertices where it meets the edges beyond, aside), or the parameters are not related affinely.
+    /// vertices where it meets the edges beyond, aside), along an edge the round blends itself, or the parameters are
+    /// not related affinely.
     fn along_edge(
         &self,
         face: pm_topology::FaceRef<'_>,
@@ -4523,7 +4524,10 @@ impl<'w> Builder<'w> {
         let first = runs.first().map_or(crossing.lanes[0], |l| **l);
         let edge = face.lane_at(first.lane).edge();
         let unsupported = BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, edge.id()));
-        if runs.len() != 1 || !matches!(contact.on_blend, PCurve::Line2(_)) {
+        // Along an edge that is rounded itself (a lid as wide as the radius of the round of its rim) the contact curve
+        // bounds no face: the edge goes with its own round, and the blend meets that round where the two blends cross.
+        let rounded = self.chains.iter().any(|c| c.edges.contains(&edge.id()));
+        if rounded || runs.len() != 1 || !matches!(contact.on_blend, PCurve::Line2(_)) {
             return Err(unsupported);
         }
         let span = first;

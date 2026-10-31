@@ -2345,11 +2345,15 @@ fn reroute(
                 )],
                 [k] => vec![(k, true)],
                 [] => {
-                    let start = mine
+                    // The cuts reach beyond the corners of the chain they close (the rounds of a box beyond its
+                    // bottom face, each cut running on to the end of its piece): the chain runs through a vertex that
+                    // lies on a cycle, not through every end of a cut.
+                    let cycles = mine
                         .iter()
-                        .find_map(|&k| vertex_of(k, 0))
-                        .ok_or(BlendError::Unclosed(c))?;
-                    let cycles = paths_between(&mine, &|k, s| vertex_of(k, s), start, start);
+                        .filter_map(|&k| vertex_of(k, 0))
+                        .map(|start| paths_between(&mine, &|k, s| vertex_of(k, s), start, start))
+                        .find(|cycles| !cycles.is_empty())
+                        .unwrap_or_default();
                     let oriented: Vec<&Vec<(usize, bool)>> = cycles
                         .iter()
                         .filter(|path| {
