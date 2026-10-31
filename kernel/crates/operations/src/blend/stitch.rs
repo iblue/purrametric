@@ -2635,7 +2635,14 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         }
     }
     for ring in rings {
-        if is_around(surface, loop_drift(world, std::slice::from_ref(&ring))) {
+        // On a band between two rims around the surface. A closed cut around the surface of a piece of its width
+        // alone, whose rim closes in the parameter plane, bounds a region inside it like any ring.
+        let in_band = piece < traced.pieces.len()
+            && is_around(surface, loop_drift(world, std::slice::from_ref(&ring)))
+            && regions
+                .iter()
+                .any(|r| r.loops.iter().any(|l| is_around(surface, loop_drift(world, l))));
+        if in_band {
             split_at_ring_around(world, traced, surface, &mut regions, ring);
             continue;
         }
