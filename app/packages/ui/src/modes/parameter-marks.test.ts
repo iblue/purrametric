@@ -135,6 +135,13 @@ describe('markAt', () => {
     expect(markAt(TOP_VIEW, [near, other], { x: 20, y: 0 })).toBe(other);
     expect(markAt(TOP_VIEW, [near], { x: 15 + KNOB_HIT_PX + 1, y: 0 })).toBeNull();
   });
+
+  it('takes the first of several knobs at the same place', () => {
+    const first = alongX(5);
+    const second = { ...first };
+    expect(markAt(TOP_VIEW, [first, second], { x: 16, y: 0 })).toBe(first);
+    expect(markAt(TOP_VIEW, [second, first], { x: 16, y: 0 })).toBe(second);
+  });
 });
 
 describe('the marks of the open page', () => {

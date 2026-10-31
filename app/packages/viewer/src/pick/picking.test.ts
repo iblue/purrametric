@@ -210,6 +210,13 @@ describe('pick with debug values', () => {
     );
   });
 
+  it('takes the first of two debug points at the same place', () => {
+    const twins = assembleDebugGeometry([debugValue('twins', [debugPoints([[0, 3, 10]]), debugPoints([[0, 3, 10]])])]);
+    expect(picked(pick(geometry, [], twins, WITH_DEBUG, camera(TOP), screen(TOP, [0.1, 3, 10]), true))).toBe(
+      'debug 0.0',
+    );
+  });
+
   it('gives the point hit on a debug mesh', () => {
     const hit = pick(geometry, [], debug, WITH_DEBUG, camera(TOP), screen(TOP, [1, 2, 10]), true);
     expect(hit?.point).toEqual(near([1, 2, 10], 9));

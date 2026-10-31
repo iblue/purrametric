@@ -40,6 +40,17 @@ describe('snap', () => {
     });
   });
 
+  it('snaps to the first of two points at the same place', () => {
+    const twins: ScreenIndex = {
+      ...INDEX,
+      points: [
+        { name: 7, screen: { x: 30, y: 30 }, position: [30, -30, 0] },
+        { name: 8, screen: { x: 30, y: 30 }, position: [30, -30, 0] },
+      ],
+    };
+    expect(snap({ x: 31, y: 30 }, twins, toSketch, null)?.target).toEqual({ kind: 'point', point: 7 });
+  });
+
   it('snaps to the middle of a line', () => {
     expect(snap({ x: 52, y: 3 }, INDEX, toSketch, null)?.target).toEqual({ kind: 'midpoint', line: LINE_1 });
   });

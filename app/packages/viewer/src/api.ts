@@ -244,4 +244,12 @@ export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
 
 export { fillArrowHead, originAxisEnd, paintOriginMark } from './marks';
 export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
+export {
+  nearestOnScreen,
+  nearestOnSegment,
+  screenDelta,
+  screenDistance,
+  screenLength,
+  segmentParameter,
+} from './math/screen';
 export { debugCssColor, emphasisCssColor, ORIGIN_AXIS_PIXELS, ORIGIN_COLOR } from './render/palette';

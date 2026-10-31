@@ -7,7 +7,7 @@ import { frameToWorld, worldToFrame } from './frame';
 import { fromColumns, multiply, rotationBlock } from './mat4';
 import { transformPoint } from '../testing/transform';
 import { fromAxisAngle, fromBasis, lookingAlong, multiply as multiplyQuat, rotate, slerp } from './quat';
-import { pointOnRay, rayHitsBox, rayPlane, rayTriangle, segmentParameter } from './ray';
+import { pointOnRay, rayHitsBox, rayPlane, rayTriangle } from './ray';
 import { cross, dot, length, normalize, pointAt, X_AXIS, Y_AXIS, Z_AXIS } from './vec3';
 
 const PRECISION = 9;
@@ -146,12 +146,5 @@ describe('ray', () => {
     expect(rayHitsBox(down(1.5, 0.5), box, 1)).toBe(true);
     expect(rayHitsBox({ origin: [0.5, 0.5, -5], direction: [0, 0, -1] }, box, 0)).toBe(false);
     expect(rayHitsBox({ origin: [0.5, 0.5, 0.5], direction: [1, 0, 0] }, box, 0)).toBe(true);
-  });
-
-  it('finds the nearest point of a screen segment', () => {
-    expect(segmentParameter(5, 3, 0, 0, 10, 0)).toBeCloseTo(0.5, PRECISION);
-    expect(segmentParameter(-5, 3, 0, 0, 10, 0)).toBe(0);
-    expect(segmentParameter(15, 3, 0, 0, 10, 0)).toBe(1);
-    expect(segmentParameter(1, 1, 2, 2, 2, 2)).toBe(0);
   });
 });

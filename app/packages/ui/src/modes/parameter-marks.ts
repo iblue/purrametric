@@ -8,8 +8,11 @@ import { type App, type AppState, shownAnswer, type Spec } from '@purrametric/st
 import {
   emphasisCssColor,
   fillArrowHead,
+  nearestOnScreen,
   type OverlayContext,
   type ScreenPoint,
+  screenDelta,
+  screenLength,
   type Vec3,
   type Viewer,
 } from '@purrametric/viewer/api';
@@ -133,16 +136,6 @@ export function markPoint(geometry: Revived<ParameterGeometryView>, value: numbe
     : [geometry.radius * Math.cos(along), geometry.radius * Math.sin(along), 0];
 }
 
-/** The difference of two screen positions, `a − b`. */
-function screenDelta(a: ScreenPoint, b: ScreenPoint): ScreenPoint {
-  return { x: a.x - b.x, y: a.y - b.y };
-}
-
-/** The length of a difference of screen positions. */
-function screenLength(d: ScreenPoint): number {
-  return Math.hypot(d.x, d.y);
-}
-
 /**
  * How long an axis of `frame` (one millimetre) shows on the screen relative to a millimetre seen side on, from 0 (seen
  * end on) to 1. The view is orthographic, so an orthonormal frame's three unit axes show with lengths whose squares add
@@ -214,7 +207,7 @@ export function knobAt(view: Pick<MarkView, 'project'>, mark: ParameterMark): Sc
 }
 
 /**
- * The mark whose knob lies under the pointer at `at` (within `KNOB_HIT_PX`), the nearest if several; none if none.
+ * The mark whose knob lies under the pointer at `at` (within `KNOB_HIT_PX`), the nearest if several (the first at equal distance); none if none.
  *
  * # Preconditions
  * None.
@@ -224,17 +217,7 @@ export function markAt(
   marks: readonly ParameterMark[],
   at: ScreenPoint,
 ): ParameterMark | null {
-  let found: ParameterMark | null = null;
-  let nearest = KNOB_HIT_PX;
-  for (const mark of marks) {
-    const knob = knobAt(view, mark);
-    const distance = knob === null ? Infinity : screenLength(screenDelta(knob, at));
-    if (distance <= nearest) {
-      found = mark;
-      nearest = distance;
-    }
-  }
-  return found;
+  return nearestOnScreen(marks, at, KNOB_HIT_PX, (mark) => knobAt(view, mark))?.item ?? null;
 }
 
 /** The text of a mark's value in its label: the value with its unit, in the language of the UI. */

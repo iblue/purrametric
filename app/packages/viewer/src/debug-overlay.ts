@@ -5,6 +5,7 @@
 import type { ScreenPoint, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
 import { arrowHeadBase } from './marks';
+import { screenDistance } from './math/screen';
 import { addScaled } from './math/vec3';
 import {
   cssColor,
@@ -28,7 +29,7 @@ import type { DebugGeometry } from './scene/debug-geometry';
  * None.
  */
 export function arrowHead(start: ScreenPoint, tip: ScreenPoint): readonly [ScreenPoint, ScreenPoint] | null {
-  const shaft = Math.hypot(start.x - tip.x, start.y - tip.y);
+  const shaft = screenDistance(start, tip);
   const scale = Math.min(DEBUG_ARROW_HEAD_PIXELS, shaft) / DEBUG_ARROW_HEAD_PIXELS;
   const head = { length: DEBUG_ARROW_HEAD.length * scale, halfWidth: DEBUG_ARROW_HEAD.halfWidth * scale };
   return arrowHeadBase(start, tip, head);

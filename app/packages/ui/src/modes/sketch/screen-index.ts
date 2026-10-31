@@ -2,7 +2,7 @@
 // drew. Hit tests and snapping run against it, so that they test exactly what the user sees, in pixels.
 import type { NameId } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { nearestOnScreen, type ScreenPoint, screenDistance, segmentParameter } from '@purrametric/viewer/api';
 
 /** A point of the sketch on the screen. */
 export interface ScreenSketchPoint {
@@ -59,20 +59,6 @@ export interface ScreenIndex {
 /** The index before anything was drawn. */
 export const EMPTY_INDEX: ScreenIndex = { points: [], curves: [], midpoints: [], labels: [], origin: null };
 
-/** The distance of a screen point from a segment, and the nearest point of the segment. */
-export function nearestOnSegment(
-  at: ScreenPoint,
-  a: ScreenPoint,
-  b: ScreenPoint,
-): { readonly distance: number; readonly point: ScreenPoint } {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const span = dx * dx + dy * dy;
-  const t = span === 0 ? 0 : Math.min(1, Math.max(0, ((at.x - a.x) * dx + (at.y - a.y) * dy) / span));
-  const point = { x: a.x + t * dx, y: a.y + t * dy };
-  return { distance: Math.hypot(at.x - point.x, at.y - point.y), point };
-}
-
 /**
  * The curve nearest to a screen point within a distance, with the nearest point on it.
  *
@@ -92,9 +78,11 @@ export function nearestCurve(
       if (!a || !b) {
         continue;
       }
-      const near = nearestOnSegment(at, a, b);
-      if (near.distance <= within && (!best || near.distance < best.distance)) {
-        best = { name: curve.name, point: near.point, distance: near.distance };
+      const t = segmentParameter(at.x, at.y, a.x, a.y, b.x, b.y);
+      const point = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+      const distance = screenDistance(at, point);
+      if (distance <= within && (!best || distance < best.distance)) {
+        best = { name: curve.name, point, distance };
       }
     }
   }
@@ -102,7 +90,7 @@ export function nearestCurve(
 }
 
 /**
- * The nearest of some screen positions within a distance.
+ * The nearest of some screen positions within a distance; the first at equal distance.
  *
  * # Cost
  * O(items).
@@ -112,16 +100,7 @@ export function nearest<T extends { readonly screen: ScreenPoint }>(
   at: ScreenPoint,
   within: number,
 ): T | null {
-  let best: T | null = null;
-  let bestDistance = within;
-  for (const item of items) {
-    const distance = Math.hypot(item.screen.x - at.x, item.screen.y - at.y);
-    if (distance <= bestDistance) {
-      best = item;
-      bestDistance = distance;
-    }
-  }
-  return best;
+  return nearestOnScreen(items, at, within, (item) => item.screen)?.item ?? null;
 }
 
 /** Whether a screen point lies in a box. */

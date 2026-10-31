@@ -2,6 +2,7 @@
 // button does the same, the right button pans, the wheel zooms about the pointer. The left button without Alt stays
 // with the UI, for picking and sketching.
 import type { ScreenPoint } from './api';
+import { screenDistance } from './math/screen';
 
 /** The three ways a drag moves the view. */
 export type Gesture = 'orbit' | 'pan' | 'zoom';
@@ -32,7 +33,7 @@ export const CLICK_TOLERANCE_PX = 3;
  * None.
  */
 export function staysClick(from: ScreenPoint, to: ScreenPoint): boolean {
-  return Math.hypot(to.x - from.x, to.y - from.y) <= CLICK_TOLERANCE_PX;
+  return screenDistance(from, to) <= CLICK_TOLERANCE_PX;
 }
 
 /** The modifier keys held at the start of a drag. */

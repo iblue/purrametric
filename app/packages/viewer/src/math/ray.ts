@@ -126,20 +126,3 @@ export function rayHitsBox(ray: Ray, bounds: Bounds, margin: number): boolean {
   }
   return near <= far && far >= 0;
 }
-
-/**
- * The parameter in [0, 1] of the point of the screen segment from (ax, ay) to (bx, by) nearest to (px, py); 0 for a
- * segment of zero length.
- *
- * # Cost
- * Constant, no allocation.
- */
-export function segmentParameter(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const abx = bx - ax;
-  const aby = by - ay;
-  const squared = abx * abx + aby * aby;
-  if (squared === 0) {
-    return 0;
-  }
-  return Math.min(1, Math.max(0, ((px - ax) * abx + (py - ay) * aby) / squared));
-}

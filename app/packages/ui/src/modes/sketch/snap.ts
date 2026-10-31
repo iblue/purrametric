@@ -6,9 +6,9 @@
 // kernel takes its reference geometry into the sketch.
 import type { NameId } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { nearestOnSegment, type ScreenPoint } from '@purrametric/viewer/api';
 
-import { inBox, nearest, nearestCurve, nearestOnSegment, type ScreenIndex } from './screen-index';
+import { inBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
 
 /**
  * How close in pixels the pointer must come to a point or the middle of a line to snap to it: about the size of a

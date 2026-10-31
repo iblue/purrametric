@@ -3,6 +3,7 @@
 // the triad of the world's axes in the corner of the view. The viewer draws the origin of the world and the triad with
 // them, the UI the origin of an open sketch.
 import type { ArrowHeadShape, ScreenPoint } from './api';
+import { screenDelta, screenDistance, screenLength } from './math/screen';
 import { ARROW_HEAD_LENGTH, FILLED_ARROW_HEAD, ORIGIN_DOT_RADIUS, ORIGIN_LINE_WIDTH } from './render/palette';
 
 /** What drawing a filled path needs of a 2D context. */
@@ -22,14 +23,13 @@ export function arrowHeadBase(
   tip: ScreenPoint,
   head: ArrowHeadShape,
 ): readonly [ScreenPoint, ScreenPoint] | null {
-  const dx = tip.x - from.x;
-  const dy = tip.y - from.y;
-  const length = Math.hypot(dx, dy);
+  const delta = screenDelta(tip, from);
+  const length = screenLength(delta);
   if (length === 0) {
     return null;
   }
-  const ux = dx / length;
-  const uy = dy / length;
+  const ux = delta.x / length;
+  const uy = delta.y / length;
   const baseX = tip.x - ux * head.length;
   const baseY = tip.y - uy * head.length;
   return [
@@ -67,7 +67,7 @@ export function fillArrowHead(context: PathContext, from: ScreenPoint, tip: Scre
  * None.
  */
 export function originAxisEnd(origin: ScreenPoint, end: ScreenPoint): ScreenPoint | null {
-  return Math.hypot(end.x - origin.x, end.y - origin.y) < ARROW_HEAD_LENGTH ? null : end;
+  return screenDistance(origin, end) < ARROW_HEAD_LENGTH ? null : end;
 }
 
 /**

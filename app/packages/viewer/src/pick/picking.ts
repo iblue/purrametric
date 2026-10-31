@@ -7,7 +7,8 @@ import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
 import { worldToFrame } from '../math/frame';
 import type { Ray } from '../math/ray';
-import { pointOnRay, rayHitsBox, rayPlane, rayTriangle, segmentParameter } from '../math/ray';
+import { pointOnRay, rayHitsBox, rayPlane, rayTriangle } from '../math/ray';
+import { nearestOnScreen, segmentParameter } from '../math/screen';
 import { dot, lerp, pointAt, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
 import type { DebugGeometry } from '../scene/debug-geometry';
@@ -142,7 +143,7 @@ export function nearestPolyline<P extends PolylineShape>(
  * The point nearest to the pointer on screen within `radius` CSS pixels that `accept` takes, or none.
  *
  * # Cost
- * O(n) for n points.
+ * O(n) for n points, one allocation per point (its projection).
  */
 export function nearestPoint<P extends PointShape>(
   projection: ScreenProjection,
@@ -151,15 +152,14 @@ export function nearestPoint<P extends PointShape>(
   radius: number,
   accept: (point: Vec3) => boolean,
 ): ScreenHit<P> | null {
-  let best: ScreenHit<P> | null = null;
-  for (const item of points) {
-    const s = projection.point(item.point);
-    const distance = Math.hypot(at.x - s.x, at.y - s.y);
-    if (distance <= radius && (best === null || distance < best.distance) && accept(item.point)) {
-      best = { item, distance, point: item.point };
-    }
-  }
-  return best;
+  const hit = nearestOnScreen(
+    points,
+    at,
+    radius,
+    (item) => projection.point(item.point),
+    (item) => accept(item.point),
+  );
+  return hit && { item: hit.item, distance: hit.distance, point: hit.item.point };
 }
 
 /** A base plane or a construction plane under the pointer. */
