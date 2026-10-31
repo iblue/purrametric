@@ -1,0 +1,26 @@
+description = "Library part 00761341: a plate 7 thick in the outline of a stadium, its upper and lower rim rounded with r = 3.5, half its thickness. The rounds of the straight parts are cylinders, those of the arcs tori of one tube: the blends of the upper straight rim and of the lower arc touch along the whole circle where the wall turns from a plane into a cylinder, and the subdivision ran out of pieces along it."
+
+# Checked: the library compares this part with the shape the other kernel exported, volume and area within its
+# tolerance (Correct).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 1011.6445812861581
+area = 923.9701833167882
+centroid = [35.46630218625069, -1.6562375198458128, 24.521945044398308]
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 15
+edges = 35
+vertices = 18
+genus = 4
+volume = 10621.037140030829
+area = 6390.505646280828
+centroid = [-0.0000000000000075403077584762, -3.5, -0.00000000000001509903313490213]

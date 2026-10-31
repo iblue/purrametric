@@ -43,8 +43,8 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
+use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, SearchRegion};
+use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
@@ -1799,7 +1799,7 @@ fn cut_pieces(
                 .collect();
             let hints = Hints {
                 through: through.iter().map(|&(p, _)| p).collect(),
-                known: Vec::new(),
+                known: common_cross_sections(traced, i, j),
                 touching,
             };
             // Decision: the linear resolution, not the sum of the deviations of both fits plus the resolution. A face
@@ -2143,6 +2143,60 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
         let corner = &sheet.corners[k];
         touches.iter().any(|t| t.coincides(corner.position, corner.tol))
     })
+}
+
+/// The cross sections in which the blends `i` and `j` touch: where both end at a joint of their chains, on one circle.
+/// The rounds of the upper and the lower rim of a wall of twice their radius end there where the wall turns from a plane
+/// into a cylinder, a cylinder and a torus of one tube, and the surfaces touch along the whole of that circle, of which
+/// the ranges of both hold an arc: the subdivision would halve its way along it to no end. Each piece lies on its side
+/// of the circle and ends on it, so the branch is known, and no branch of the sheet.
+///
+/// The circle as a closed branch from the side of the first blend opposite its band, so that its parameters on both
+/// surfaces run on through the ranges of their bands. Procedural blends, whose cross sections are not related affinely,
+/// give none.
+///
+/// # Cost
+/// Per pair of joints the map of the parameters of two circles: one projection and five evaluations.
+fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<IntersectionBranch> {
+    let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+    // The ends of a piece at a joint with the range of the circle there, half a turn on each side of its band.
+    let sections = |p: usize, piece: &TracedPiece| -> Vec<(f64, (f64, f64))> {
+        let (v0, v1) = piece.blended.contact_places();
+        let middle = (v0 + v1) / 2.0;
+        let ends = [piece.range.0, piece.range.1];
+        traced.ends[p]
+            .iter()
+            .zip(ends)
+            .filter(|(end, _)| matches!(end, PieceEnd::Joint(..)))
+            .map(|(_, u)| (u, (middle - PI, middle + PI)))
+            .collect()
+    };
+    let mut known = Vec::new();
+    for (ua, (t0, t1)) in sections(i, a) {
+        let circle = a.blended.cross_curve(ua);
+        for (ub, (s0, s1)) in sections(j, b) {
+            let Some((alpha, beta)) =
+                b.blended
+                    .cross_curve(ub)
+                    .parameter_map(s0, s1, &circle, t0, t1, LINEAR_RESOLUTION)
+            else {
+                continue;
+            };
+            let start = b.blended.on_surface(ub, beta);
+            let direction = b.blended.on_surface(ub, alpha + beta) - start;
+            known.push(IntersectionBranch {
+                curve: circle.clone(),
+                pcurve_a: a.blended.cross(ua),
+                pcurve_b: PCurve::Line2(Line2::new(start, direction)),
+                t0,
+                t1,
+                ends: BranchEnds::Closed,
+                contact: Contact::Tangential,
+                deviation: LINEAR_RESOLUTION,
+            });
+        }
+    }
+    known
 }
 
 /// The corners where curves of both sets end: the crossings of contact curves of two pieces (B6) and the corners of
