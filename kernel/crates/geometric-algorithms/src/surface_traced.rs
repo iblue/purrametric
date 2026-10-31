@@ -1201,7 +1201,7 @@ impl Search<'_> {
         use pm_trace::{Module, Tagged, Trace, TraceValue};
         Trace::step(Module::GeometricAlgorithms, "ssi.classify", || {
             let (l1, l2) = self.separation(p);
-            let (w1, w2) = self.reaches(p);
+            let (w1, w2) = self.widths(l1, l2);
             let half = self.region.space.diagonal() / 2.0;
             let mut values: Vec<std::sync::Arc<dyn TraceValue>> = vec![Tagged::value(
                 "singular",
@@ -1784,8 +1784,8 @@ impl<'s> Search<'s> {
     /// # Cost
     /// One projection onto b per sample, at most 2 · log₂(`limit` / w₂).
     fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64) -> f64 {
-        let (_, l2) = self.separation(p);
-        let w2 = self.reaches(p).1;
+        let (l1, l2) = self.separation(p);
+        let w2 = self.widths(l1, l2).1;
         if compare_exact(
             l2,
             0.0,
@@ -2050,13 +2050,13 @@ impl<'s> Search<'s> {
     /// 2 · (k + 1) per place along, at most log₂(`limit` / w₂) + 1 places each way.
     fn verified_capsule(&self, p: &GuidePoint, limit: f64) -> Option<Capsule> {
         let ([e1, e2], [q11, q12, q22]) = self.second_order(p)?;
-        let (_, l2) = self.separation(p);
-        let w2 = self.reaches(p).1;
+        let eigen = SymmetricEigen2::new(q11, q12, q22);
+        let (l1, l2) = eigen.by_magnitude();
+        let w2 = self.widths(l1, l2).1;
         if !w2.is_finite() {
             return None;
         }
         // The eigenvector of λ₂ in the basis (e₁, e₂), and the null direction perpendicular to it.
-        let eigen = SymmetricEigen2::new(q11, q12, q22);
         let across = eigen.dominant_axis();
         let along = across.perpendicular();
         let in_space = |x: Vec2| e1 * x.x + e2 * x.y;
@@ -3019,7 +3019,7 @@ impl<'s> Search<'s> {
                 return Err(IntersectionError::NotConverged(p.position));
             }
             let (l1, l2) = self.separation(&p);
-            let (w1, w2) = self.reaches(&p);
+            let (w1, w2) = self.widths(l1, l2);
             // Half the space of the region lies in the zone of the touch along an eigenvector of Q: the surfaces stay
             // within the tolerance of each other by their second order across the region that way (w ≥ D).
             let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
@@ -3768,6 +3768,12 @@ impl<'s> Search<'s> {
     /// w₁ ≥ w₂.
     fn reaches(&self, p: &GuidePoint) -> (f64, f64) {
         let (l1, l2) = self.separation(p);
+        self.widths(l1, l2)
+    }
+
+    /// [`Search::reaches`] from the eigenvalues of [`Search::separation`], for whoever has them already: the second
+    /// order at a point costs an evaluation of both surfaces.
+    fn widths(&self, l1: f64, l2: f64) -> (f64, f64) {
         (second_order_reach(l1, self.tol), second_order_reach(l2, self.tol))
     }
 
