@@ -1,0 +1,5 @@
+blend.A | chain of 1 edges, convex, cross section Some(30.0); chain of 1 edges, convex, cross section Some(30.0); chain of 1 edges, convex, cross section Some(30.0); chain of 1 edges, convex, cross section Some(30.0)
+blend.B1 | cylinder r=30: normal_reversed false, radius 30, width 30.0000
+blend.B1 | cylinder r=30: normal_reversed false, radius 30, width 30.0000
+blend.B1 | cylinder r=30: normal_reversed false, radius 30, width 30.0000
+blend.failed | CannotExtend(Edge(EdgeId(11)), Loop)

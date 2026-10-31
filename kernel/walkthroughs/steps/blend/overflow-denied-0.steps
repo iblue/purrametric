@@ -1,0 +1,5 @@
+blend.A | chain of 1 edges, convex, cross section Some(12.0)
+blend.B1 | cylinder r=12: normal_reversed false, radius 12, width 12.0000
+blend.B4 | edge over [0.000, 10.000], piece over [-24.000, 34.000]
+blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(2): []
+blend.failed | Overflow(EdgeId(5), EdgeId(4))

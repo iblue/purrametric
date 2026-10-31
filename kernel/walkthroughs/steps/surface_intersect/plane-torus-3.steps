@@ -1,0 +1,76 @@
+ssi.no-closed-form | plane x torus R=20 r=6: no closed form applies to this position
+ssi.region | a = plane, b = torus R=20 r=6, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 6.283185307179586, y: 6.283185307179586 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 0 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 4: 0 away, 8 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 5: 2 away, 10 split, 4 leaf, 0 suspicious
+ssi.subdivide | level 6: 4 away, 10 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 7: 6 away, 10 split, 4 leaf, 0 suspicious
+ssi.subdivide | level 8: 6 away, 4 split, 10 leaf, 0 suspicious
+ssi.subdivide | level 9: 8 away, 0 split, 0 leaf, 0 suspicious
+ssi.rim | circle r=26 along u over [0.9817, 1.5708] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [1.091068]
+ssi.rim | circle r=26 along u over [4.7124, 5.3014] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [5.192118]
+ssi.rim | circle r=24.242640687119284 along u over [0.9817, 1.5708] at v = 0.7854, f = d ∘ C by closed form, zeros at t = [1.377725]
+ssi.rim | circle r=24.242640687119284 along u over [4.7124, 5.3014] at v = 0.7854, f = d ∘ C by closed form, zeros at t = [4.905460]
+ssi.rim | circle r=20 along u over [0.0000, 1.5708] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [1.490325]
+ssi.rim | circle r=20 along u over [4.7124, 6.2832] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [4.792861]
+ssi.rim | circle r=14 along u over [0.0000, 1.5708] at v = 3.1416, f = d ∘ C by closed form, zeros at t = [0.541100]
+ssi.rim | circle r=14 along u over [4.7124, 6.2832] at v = 3.1416, f = d ∘ C by closed form, zeros at t = [5.742086]
+ssi.rim | circle r=15.757359312880714 along u over [0.0000, 0.7854] at v = 3.9270, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=15.757359312880714 along u over [5.4978, 6.2832] at v = 3.9270, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=20 along u over [0.0000, 1.1781] at v = 4.7124, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=20 along u over [5.1051, 6.2832] at v = 4.7124, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=26 along u over [0.0000, 1.1781] at v = 6.2832, f = d ∘ C by closed form, zeros at t = [1.091068]
+ssi.rim | circle r=26 along u over [5.1051, 6.2832] at v = 6.2832, f = d ∘ C by closed form, zeros at t = [5.192118]
+ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [3.347722]
+ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [5.029859]
+ssi.rim | circle r=6 along v over [3.1416, 3.9270] at u = 0.3927, f = d ∘ C by closed form, zeros at t = [3.233899]
+ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 0.7854, f = d ∘ C by closed form, zeros at t = [2.946010]
+ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 0.7854, f = d ∘ C by closed form, zeros at t = [5.703574]
+ssi.rim | circle r=6 along v over [0.0000, 0.7854] at u = 0.9817, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [0.0000, 3.1416] at u = 1.1781, f = d ∘ C by closed form, zeros at t = [0.203226, 2.503468]
+ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 1.1781, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [0.0000, 1.5708] at u = 1.3744, f = d ∘ C by closed form, zeros at t = [0.773528]
+ssi.rim | circle r=6 along v over [0.0000, 3.1416] at u = 1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [0.0000, 3.1416] at u = 4.7124, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [0.0000, 1.5708] at u = 4.9087, f = d ∘ C by closed form, zeros at t = [0.773528]
+ssi.rim | circle r=6 along v over [0.0000, 3.1416] at u = 5.1051, f = d ∘ C by closed form, zeros at t = [0.203226, 2.503468]
+ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 5.1051, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [0.0000, 0.7854] at u = 5.3014, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 5.4978, f = d ∘ C by closed form, zeros at t = [2.946010]
+ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 5.4978, f = d ∘ C by closed form, zeros at t = [5.703574]
+ssi.rim | circle r=6 along v over [3.1416, 3.9270] at u = 5.8905, f = d ∘ C by closed form, zeros at t = [3.233899]
+ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 6.2832, f = d ∘ C by closed form, zeros at t = [3.347722]
+ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 6.2832, f = d ∘ C by closed form, zeros at t = [5.029859]
+ssi.roots | 96 rims of leaves, 26 zeros of the distance along them
+ssi.clean | 26 start points, 22 after merging those within the tolerance
+num.newton | 2 unknowns, target 7.45e-9
+0: |r| = 0.000e0
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7454
+ssi.guide | ahead: 152 nodes, step width 0.000 .. 6.611, ended by Loop
+ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [0.0000, 134.1764], closed: true, seed 0 from its start
+ssi.skip | start at [17.691850197460152, 17.69185019746015, -3.286191243690643] lies on a branch already traced
+ssi.skip | start at [17.69185019746015, -17.691850197460155, -3.286191243690643] lies on a branch already traced
+ssi.skip | start at [14.127016653792584, 0.0, -1.2280336376379637] lies on a branch already traced
+ssi.skip | start at [12.957912244128252, 5.36734299155831, -0.5530508920074828] lies on a branch already traced
+ssi.skip | start at [12.957912244128247, -5.367342991558319, -0.5530508920074828] lies on a branch already traced
+ssi.skip | start at [12.000000000000004, 23.06512518934159, 0.0] lies on a branch already traced
+ssi.skip | start at [12.0, 7.2111025509279765, 7.347880794884119e-16] lies on a branch already traced
+ssi.skip | start at [12.0, -7.2111025509279765, 7.347880794884119e-16] lies on a branch already traced
+ssi.skip | start at [11.999999999999998, -23.065125189341593, 0.0] lies on a branch already traced
+ssi.skip | start at [9.980382300364337, 9.980382300364337, 1.1660268225447836] lies on a branch already traced
+ssi.skip | start at [9.980382300364335, -9.98038230036434, 1.1660268225447836] lies on a branch already traced
+ssi.skip | start at [9.902516592044863, -23.90678985813929, 1.2109826102036736] lies on a branch already traced
+ssi.skip | start at [9.902516592044858, 23.906789858139295, 1.210982610203676] lies on a branch already traced
+ssi.skip | start at [5.809407570842397, -14.025150546880639, 3.5741402054174007] lies on a branch already traced
+ssi.skip | start at [5.809407570842394, 14.025150546880644, 3.574140205417403] lies on a branch already traced
+ssi.skip | start at [4.739270577668623, 23.82592213898354, 4.191984086496056] lies on a branch already traced
+ssi.skip | start at [4.739270577668622, -23.82592213898354, 4.191984086496056] lies on a branch already traced
+ssi.skip | start at [4.651530771650468, 23.792202272281568, 4.242640687119285] lies on a branch already traced
+ssi.skip | start at [4.651530771650452, -23.79220227228157, 4.242640687119285] lies on a branch already traced
+ssi.skip | start at [1.6076951545867348, 19.935278184412635, 6.0] lies on a branch already traced
+ssi.skip | start at [1.6076951545867213, -19.93527818441264, 6.0] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 1 branches, points []

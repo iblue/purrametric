@@ -1,0 +1,2 @@
+blend.A | chain of 1 edges, convex, cross section Some(1.0); chain of 1 edges, convex, cross section Some(1.5); chain of 1 edges, convex, cross section Some(2.0)
+blend.failed | Unsupported(Vertex(VertexId(5)))

@@ -1,0 +1,15 @@
+blend.A | chain of 1 edges, convex, cross section Some(6.0)
+blend.B1 | torus R=4 r=6: normal_reversed false, radius 6, width 6.0000
+blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
+blend.B2 | 
+blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(3)]
+blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
+ssi.closed-form | torus R=4 r=6 x plane: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points []
+blend.C2 | 0 cuts: ; 0 points
+blend.C3 | 0 points in 0 groups
+blend.C4 | 2 strips: [FaceId(2), FaceId(9)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(9)}
+blend.C6 | 1 regions, 1 kept
+blend.C7 | 1 new faces
+blend.D | check_topology: 0 errors

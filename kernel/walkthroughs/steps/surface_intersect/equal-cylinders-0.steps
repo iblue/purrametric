@@ -1,0 +1,2 @@
+ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 4 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]

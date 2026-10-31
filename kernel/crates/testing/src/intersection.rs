@@ -179,7 +179,7 @@ impl IntersectionTest {
     ///
     /// # Errors
     /// A text for the developer if a surface cannot be built or a polygon cannot become a sheet.
-    fn sheets(&self) -> Result<(World, [FaceId; 2]), String> {
+    pub fn sheets(&self) -> Result<(World, [FaceId; 2]), String> {
         let mut world = World::new();
         let mut faces = Vec::with_capacity(2);
         for (i, face) in [&self.file.a, &self.file.b].into_iter().enumerate() {
@@ -206,7 +206,7 @@ impl IntersectionTest {
     }
 
     /// The points every piece through which is split there.
-    fn through(&self) -> Vec<Vec3> {
+    pub fn through(&self) -> Vec<Vec3> {
         self.file.through.iter().map(|&p| Vec3::from(p)).collect()
     }
 }

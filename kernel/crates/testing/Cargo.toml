@@ -32,3 +32,11 @@ zip.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "walkthrough"
+path = "src/bin/walkthrough.rs"
+
+[[bin]]
+name = "fillet_scan"
+path = "src/bin/fillet_scan.rs"

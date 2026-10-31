@@ -1,0 +1,112 @@
+# The test cases of the walkthrough of GeometricAlgorithmsSurface::intersect, simple to complex, then one per error.
+function = "GeometricAlgorithmsSurface::intersect"
+
+[[case]]
+id = "two-planes"
+title = "Two planes"
+group = "ladder"
+why = "The first of the closed forms: a line, no search."
+model = "plane-plane"
+stops = [[45.0, "1 branches"]]
+
+[[case]]
+id = "plane-cylinder"
+title = "Plane oblique to a cylinder"
+group = "ladder"
+why = "A special case with a closed form: an ellipse."
+model = "plane-cylinder"
+stops = [[30.0, "1 branches"], [60.0, "1 branches"]]
+
+[[case]]
+id = "plane-torus"
+title = "Plane through a torus"
+group = "ladder"
+why = "No closed form, the plane enters by its distance. The critical heights are d = 4 and d = 16: there the topology changes. The rims are circles, whose zeros have a closed form."
+model = "plane-torus"
+stops = [[0.0, "2 branches"], [2.0, "2 branches"], [4.0, "2 branches, Junction"], [6.0, "1 branches"], [10.0, "1 branches"], [14.0, "1 branches"], [16.0, "0 branches, Touching"], [18.0, "0 branches"], [-3.0, "2 branches"]]
+
+[[case]]
+id = "cylinder-torus"
+title = "Cylinder through a torus"
+group = "ladder"
+why = "The rims of the torus are circles again, but a circle against a tilted cylinder has no closed form: here Lipschitz::isolate does the work, level by level."
+model = "cylinder-torus"
+stops = [[2.0, "1 branches"], [6.0, "2 branches"], [12.0, "1 branches"]]
+
+[[case]]
+id = "plane-nurbs"
+title = "Plane through a NURBS patch"
+group = "ladder"
+why = "The rims are NURBS curves, and every zero comes from the isolation."
+test = "ssi/nurbs-patch-and-plane"
+
+[[case]]
+id = "two-nurbs"
+title = "Two NURBS patches"
+group = "ladder"
+why = "Neither side has a signed distance: the general way subdivides pairs of pieces, and the rims are intersected with the other surface."
+test = "ssi/two-nurbs-patches"
+
+[[case]]
+id = "torus-touch"
+title = "Torus touching a plane"
+group = "ladder"
+why = "One isolated point where the normals are parallel, in a zone of touch that the tolerance cannot resolve further."
+test = "ssi/torus-touching-a-plane-without-a-hint"
+
+[[case]]
+id = "equal-cylinders"
+title = "Equal cylinders with crossing axes"
+group = "ladder"
+why = "Two ellipses that cross where the cylinders touch: a closed form with a junction."
+test = "ssi/two-cylinders-of-equal-radius-with-crossing-axes"
+
+[[case]]
+id = "blend-plane"
+title = "Blend band and oblique plane"
+group = "ladder"
+why = "A procedural surface: every evaluation solves for a cross section."
+test = "ssi/blend-band-and-oblique-plane"
+
+[[case]]
+id = "blend-mitre"
+title = "Two blend bands in a mitre"
+group = "ladder"
+why = "Two procedural surfaces, the case behind every mitre of a free-form round."
+test = "ssi/two-blend-bands-in-a-mitre"
+
+[[case]]
+id = "identical-patches"
+title = "Two identical patches"
+group = "error"
+why = "The surfaces lie on each other everywhere. The normal cones never separate, so the subdivision stops at SUBDIVISION_MAX_PAIRS before a piece gets small enough to become a candidate: NotConverged, although the case reads like Coincident."
+model = "identical-patches"
+stops = [[0.0, "NotConverged"]]
+
+[[case]]
+id = "parabola-touch"
+title = "Patch touching a plane along a line"
+group = "error"
+why = "The same over a whole line: the subdivision runs out of pieces along the touch before Tangential is decided."
+model = "parabola-touch"
+stops = [[0.0, "NotConverged"]]
+
+[[case]]
+id = "coincident"
+title = "Surfaces on each other in a small region"
+group = "error"
+why = "Only a region small enough for the subdivision to reach the minimum size gets a candidate. There both eigenvalues of Q are flat across the region."
+model = "coincident"
+stops = [[0.002, "Coincident"], [0.001, "Coincident"]]
+
+[[case]]
+id = "tangential"
+title = "Touch along a curve nobody knows, small region"
+group = "error"
+why = "One eigenvalue of Q is flat across the region, and no known curve explains the touch."
+model = "tangential"
+stops = [[0.01, "Tangential"], [0.006, "Tangential"]]
+
+[[uncovered]]
+error = "Unsupported"
+reason = "Raised by a curve against an extrusion, one level below; line_starts turns it into a start point, so that it does not leave intersect in any test."

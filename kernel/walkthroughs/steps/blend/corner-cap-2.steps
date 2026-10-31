@@ -1,0 +1,39 @@
+blend.A | chain of 1 edges, convex, cross section Some(3.0); chain of 1 edges, convex, cross section Some(3.0); chain of 1 edges, convex, cross section Some(3.0)
+blend.B1 | cylinder r=3: normal_reversed false, radius 3, width 3.0000
+blend.B1 | cylinder r=3: normal_reversed false, radius 3, width 3.0000
+blend.B1 | cylinder r=3: normal_reversed false, radius 3, width 3.0000
+blend.B4 | edge over [0.000, 10.000], piece over [3.000, 16.000]; edge over [0.000, 10.000], piece over [-6.000, 7.000]; edge over [0.000, 10.000], piece over [-6.000, 7.000]
+blend.B2 | piece 0 side 0 on FaceId(3): [Leaving]; piece 0 side 1 on FaceId(2): [Leaving]; piece 1 side 0 on FaceId(6): [Entering]; piece 1 side 1 on FaceId(2): [Entering]; piece 2 side 0 on FaceId(3): [Entering]; piece 2 side 1 on FaceId(6): [Entering]
+blend.B6 | 4 pieces, 18 curves, 15 corners, supports [FaceId(2), FaceId(3), FaceId(6)]
+blend.C1 | 15 corners became vertices, 6 edges of the body split at them, 18 curves became edges
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+blend.C2 | 3 cuts: piece 0 x Face(FaceId(4)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(1)); 27 points
+blend.C3 | 27 points in 15 groups
+blend.C4 | 3 strips: [FaceId(2), FaceId(9), FaceId(10)]
+blend.C5 | rerouted {FaceId(1), FaceId(4), FaceId(5)}, lost {FaceId(2), FaceId(9), FaceId(10)}
+blend.C6 | 7 regions, 4 kept
+blend.C7 | 4 new faces
+blend.D | check_topology: 0 errors

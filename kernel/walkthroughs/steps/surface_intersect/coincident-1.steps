@@ -1,0 +1,18 @@
+ssi.no-closed-form | plane x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
+ssi.region | a = plane, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.49995, y: 0.49995 }, max: Vec2 { x: 0.50005, y: 0.50005 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 0 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 0 away, 8 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 4: 0 away, 16 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 5: 0 away, 32 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 6: 0 away, 64 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 7: 0 away, 128 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 8: 0 away, 256 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 9: 0 away, 512 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 10: 0 away, 1024 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 11: 0 away, 0 split, 0 leaf, 2048 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.classify | λ₁ = 0.00000, λ₂ = 0.00000, λ₁·λ₂ > 0, w₁ = inf, w₂ = inf, gap 7.45e-16: Coincident, both eigenvalues flat across the region: the surfaces lie on each other
+ssi.failed | Coincident(Vec3 { x: -0.0009687500000002958, y: -0.0009843749999996487, z: 0.0 })

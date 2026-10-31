@@ -1,0 +1,53 @@
+# The functions whose pages show an instrument, and what opens first. `kind` is a catalog, `only` narrows it to the
+# cases that show the function, and `start` is a case with a stop and a step. `tier` says how much the page explains.
+
+[[page]]
+function = "OperationsWorld::blend"
+tier = "Operation"
+kind = "blend"
+coverage = true
+start = ["cube-with-a-hole", 2, "blend.B1"]
+
+[[page]]
+function = "GeometricAlgorithmsSurface::intersect"
+tier = "Algorithm"
+kind = "surface_intersect"
+coverage = true
+start = ["cylinder-torus", 1, "num.isolate"]
+
+[[page]]
+function = "GeometricAlgorithmsCurve::intersect_surface"
+tier = "Algorithm"
+kind = "surface_intersect"
+only = ["two-nurbs", "blend-mitre"]
+start = ["two-nurbs", 0, "ssi.rim-general"]
+startKey = "ssi.rim-general"
+
+[[page]]
+function = "Lipschitz::isolate"
+tier = "Algorithm"
+kind = "surface_intersect"
+only = ["cylinder-torus", "torus-touch"]
+start = ["cylinder-torus", 1, "num.isolate"]
+startKey = "num.isolate"
+
+[[page]]
+function = "Roots::find_in"
+tier = "Algorithm"
+kind = "surface_intersect"
+only = ["cylinder-torus", "plane-torus"]
+start = ["cylinder-torus", 1, "num.find-in"]
+startKey = "num.find-in"
+
+[[page]]
+function = "Newton::solve"
+tier = "Algorithm"
+kind = "surface_intersect"
+only = ["cylinder-torus", "plane-torus"]
+start = ["cylinder-torus", 1, "num.newton"]
+startKey = "num.newton"
+
+[[page]]
+function = "GeometricAlgorithmsCurve::sample"
+tier = "Function"
+sample = true

@@ -1,0 +1,5 @@
+blend.A | chain of 1 edges, concave, cross section Some(0.5)
+blend.B1 | torus R=2 r=0.5: normal_reversed false, radius 0.5, width 0.5000
+blend.B4 | edge over [0.000, 2.443], piece over [-0.679, 3.123]
+blend.B2 | piece 0 side 0 on FaceId(43): [Entering, Leaving]; piece 0 side 1 on FaceId(16): [Touching]
+blend.failed | Unsupported(Support(EdgeId(72), EdgeId(46)))

@@ -1,0 +1,41 @@
+blend.A | chain of 1 edges, convex, cross section Some(1.0)
+blend.B1 | torus R=4 r=1: normal_reversed false, radius 1, width 1.0000
+blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
+blend.B2 | 
+blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(11)]
+blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
+ssi.no-closed-form | torus R=4 r=1 x plane: no closed form applies to this position
+ssi.region | a = torus R=4 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.7853981633974483 }, max: Vec2 { x: 6.283185307179586, y: 3.9269908169872414 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=4 r=1 x plane: no closed form applies to this position
+ssi.region | a = torus R=4 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.7853981633974483 }, max: Vec2 { x: 6.283185307179586, y: 3.9269908169872414 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=4 r=1 x plane: no closed form applies to this position
+ssi.region | a = torus R=4 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.7853981633974483 }, max: Vec2 { x: 6.283185307179586, y: 3.9269908169872414 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=4 r=1 x plane: no closed form applies to this position
+ssi.region | a = torus R=4 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.7853981633974483 }, max: Vec2 { x: 6.283185307179586, y: 3.9269908169872414 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+blend.C2 | 0 cuts: ; 0 points
+blend.C3 | 0 points in 0 groups
+blend.C4 | 2 strips: [FaceId(11), FaceId(16)]
+blend.C5 | rerouted {}, lost {FaceId(11), FaceId(16)}
+blend.C6 | 1 regions, 1 kept
+blend.C7 | 1 new faces
+blend.D | check_topology: 0 errors

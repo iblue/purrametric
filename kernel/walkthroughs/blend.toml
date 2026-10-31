@@ -1,0 +1,288 @@
+# The test cases of the walkthrough of OperationsWorld::blend, simple to complex, then one failure per error.
+# A case names a part test or a model, the stops of its radius and what each stop must give. The first failing stop of
+# an error case is the example of that error.
+function = "OperationsWorld::blend"
+
+[[case]]
+id = "edge-of-a-block"
+title = "One edge of a block"
+group = "ladder"
+why = "The smallest blend: a line between two planes folds to a quarter cylinder, capped by the end faces."
+part = "fillet/one-edge-of-a-block"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "rim-of-a-cylinder"
+title = "Rim of a cylinder"
+group = "ladder"
+why = "A ring edge without vertices: no ends, no caps, the blend is a torus."
+part = "fillet/rim-of-a-cylinder"
+stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"], [6.0, "Built"]]
+
+[[case]]
+id = "cube-with-a-hole"
+title = "Block with a hole"
+group = "ladder"
+why = "From r = 5 the contact curve runs across the hole: a third cut, the blend against the wall of the hole."
+part = "fillet/hole-crossing-the-contact-curve"
+stops = [[3.0, "Built"], [5.5, "Built"], [10.0, "Built"], [20.0, "Built"]]
+
+[[case]]
+id = "mitre"
+title = "Several rounds meeting in mitres"
+group = "ladder"
+why = "The lid of a block chosen as a face: four blends cut each other at the corners, and the free ends of the sheets go."
+part = "fillet/lid-of-a-block"
+stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "corner-cap"
+title = "Corner cap: three rounds at a vertex"
+group = "ladder"
+why = "Three blends of one radius at a vertex: a piece of a sphere closes the corner, and the blends end at cross sections through its centre."
+part = "fillet/corner-of-a-cube"
+stops = [[1.0, "Built"], [2.0, "Built"], [3.0, "Built"]]
+
+[[case]]
+id = "every-edge"
+title = "Every edge of a cube"
+group = "ladder"
+why = "Twelve cylinders and eight spheres in one call, every corner a cap."
+part = "fillet/every-edge-of-a-cube"
+stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "tangent-chain"
+title = "Rim of tangent lines and arcs"
+group = "ladder"
+why = "Propagation follows the tangential edges: one chain over lines and arcs, joined at cross sections."
+part = "fillet/rounded-rim-by-propagation"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "curved-supports"
+title = "Round between two swept tori"
+group = "ladder"
+why = "The edge is an intersection curve: nothing folds, the blend is the procedural surface, traced and fitted."
+part = "fillet/round-where-two-swept-tori-meet"
+stops = [[1.0, "Built"], [2.0, "Built"], [5.0, "Built"], [10.0, "Built"]]
+
+[[case]]
+id = "freeform-edge"
+title = "Free-form surface, one edge"
+group = "ladder"
+why = "A block whose top is a bicubic NURBS patch, imported as a boundary: the first edge between the patch and a planar side."
+model = "freeform-edge"
+stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "freeform-mitre"
+title = "Free-form surface with mitres"
+group = "ladder"
+why = "All four edges of the patch at once: four procedural blends meeting in mitres at the corners."
+model = "freeform-mitre"
+stops = [[1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "freeform-cap"
+title = "Free-form surface with a corner cap"
+group = "ladder"
+why = "Two edges of the patch and the vertical edge at their vertex: three blends of one radius, where no sphere touches the patch exactly."
+model = "freeform-cap"
+stops = [[1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "too-small"
+title = "Radius below the minimum size"
+group = "error"
+why = "Phase A refuses it before anything is computed."
+part = "fillet/one-edge-of-a-block"
+stops = [[1.0, "Built"], [0.000001, "Operation.Blend.TooSmall"]]
+
+[[case]]
+id = "too-big"
+title = "Radius too large for the cube"
+group = "error"
+why = "The contact curve would lie beyond the far side of the face: no support left to touch."
+part = "fillet/round-of-an-edge-of-a-cube-r12"
+stops = [[6.0, "Built"], [12.0, "Operation.Blend.TooBig"]]
+
+[[case]]
+id = "smooth-edge"
+title = "Edge that is already smooth"
+group = "error"
+why = "A contact edge of an earlier round: the faces are tangent along it, and there is nothing to round."
+model = "smooth-edge"
+stops = [[1.0, "Operation.Blend.SmoothEdge"]]
+
+[[case]]
+id = "laminar-edge"
+title = "Edge on the rim of a sheet"
+group = "error"
+why = "The edge has one lane: a round needs a face on both sides."
+model = "laminar-edge"
+stops = [[1.0, "Operation.Blend.LaminarEdge"]]
+
+[[case]]
+id = "chain-conflict"
+title = "Tangent edges with different radii"
+group = "error"
+why = "Two chains continue each other tangentially at a vertex with different cross sections."
+model = "chain-conflict"
+stops = [[1.0, "Operation.Blend.ChainConflict"]]
+
+[[case]]
+id = "corner-different-radii"
+title = "Corner of different radii"
+group = "error"
+why = "Three rounds at a vertex, no sphere fits: the setback patch is missing."
+model = "corner-radii"
+stops = [[1.0, "Operation.Blend.Unsupported.Vertex"]]
+
+[[case]]
+id = "corner-failed"
+title = "Corner cap beyond the far end of an edge"
+group = "error"
+why = "At half the edge length the blend would end beyond the far vertex: the corner cannot be built."
+part = "fillet/corner-of-a-cube"
+stops = [[3.0, "Built"], [6.0, "Built"], [10.0, "Operation.Blend.CornerFailed"]]
+
+[[case]]
+id = "overflow-denied"
+title = "Overflow without an allowed resolution"
+group = "error"
+why = "The same round as too-big, with cliff edges and notches forbidden by the options."
+model = "overflow-denied"
+stops = [[12.0, "Operation.Blend.Overflow"]]
+
+[[case]]
+id = "cannot-extend"
+title = "Sheet cannot reach its cap"
+group = "error"
+why = "The sheet has to reach beyond the end of the arc, and the arc closes its period first."
+part = "fillet/top-edges-of-a-d-shaped-block"
+stops = [[15.0, "Built"], [30.0, "Operation.Blend.CannotExtend"]]
+
+[[case]]
+id = "no-cap"
+title = "Contact curve without a cap"
+group = "error"
+why = "The contact curve stays on its support beyond the end of the chain, and nothing ends it there."
+part = "fillet/round-where-two-swept-tori-meet"
+stops = [[10.0, "Built"], [30.0, "Operation.Blend.NoCap"]]
+
+[[case]]
+id = "unclosed"
+title = "Rounds too wide for the lid"
+group = "error"
+why = "The strips of the four rounds use up the lid: a face finds no single path along its cuts."
+part = "fillet/lid-of-a-block"
+stops = [[4.0, "Built"], [6.0, "Operation.Blend.Unclosed"]]
+
+[[case]]
+id = "not-manifold"
+title = "Round reaching past the cube around a hole"
+group = "error"
+why = "After the choice of the pieces edges would have one or three lanes."
+part = "fillet/rim-of-a-hole"
+stops = [[1.0, "Built"], [5.0, "Operation.Blend.NotManifold"]]
+
+[[case]]
+id = "intersection-failed"
+title = "Intersection of a piece fails"
+group = "error"
+why = "The sewing asks for a cut the intersection cannot give: its failure is reported with the piece and its partner."
+part = "fillet/round-of-the-rim-of-the-end-face-of-a-revolved-teardrop-with-a-rounded-tip"
+stops = [[1.0, "Built"], [1.25, "Operation.Blend.IntersectionFailed"]]
+
+[[case]]
+id = "splits-body"
+title = "Round splits the body"
+group = "error"
+why = "The round takes all the material that joins two parts of the body."
+part = "bugs/two-united-spheres-cut-by-two-prisms-one-edge-r36"
+stops = [[36.0, "Operation.Blend.SplitsBody"]]
+
+[[case]]
+id = "consumed"
+title = "Edge consumed by the first round"
+group = "error"
+why = "Two rounds of different convexity: the first takes the edge of the second completely."
+part = "fillet/corner-and-foot-edges-of-a-web-whose-short-foot-the-corner-round-consumes"
+stops = []
+
+[[case]]
+id = "unsupported-ring"
+title = "Ring whose contact curve leaves its support"
+group = "error"
+why = "A closed contact curve would need splitting at corners around its period. Not built yet, so the operation says so."
+part = "fillet/rim-of-a-cylinder"
+stops = [[6.0, "Built"], [10.0, "Operation.Blend.Unsupported.Ring"]]
+
+[[case]]
+id = "unsupported-overflow"
+title = "Cliff edge"
+group = "error"
+why = "The contact curve leaves its support over a sharp edge: a cliff edge needs a support by a curve."
+part = "fillet/inner-edge-of-an-angle"
+stops = [[6.0, "Built"], [10.0, "Operation.Blend.Unsupported.Overflow"]]
+
+[[case]]
+id = "unsupported-surface"
+title = "Blend that does not fold in a chain"
+group = "error"
+why = "At r = 3 the arc of the rim has no cross section of its own."
+part = "fillet/rounded-rim-by-propagation"
+stops = [[2.0, "Built"], [3.0, "Operation.Blend.Unsupported.Surface"]]
+
+[[case]]
+id = "unsupported-support"
+title = "Change of support at an end"
+group = "error"
+why = "The contact curve crosses an edge that joins the supports of two pieces of a chain."
+part = "fillet/round-of-an-arc-foot-rolling-over-a-rim-round-through-a-vertex"
+stops = [[1.0, "Built"], [0.5, "Operation.Blend.Unsupported.Support"]]
+
+[[case]]
+id = "unsupported-runout"
+title = "Runout"
+group = "error"
+why = "The opening of the edge becomes smooth along it: the closed form of the cross section is missing there."
+part = "bugs/partly-revolved-region-rounded-r29-and-r11-then-an-edge-r1"
+stops = [[1.0, "Operation.Blend.Unsupported.RunOut"]]
+
+[[uncovered]]
+error = "Operation.Blend.ConsumesBody"
+reason = "The second defence behind the check of the contact curves: its doc comment says no test reaches it since tracing fails such a round as TooBig."
+
+[[uncovered]]
+error = "Operation.Blend.ToleranceExceeded"
+reason = "Needs a group of points beyond MAX_LOCAL_TOL. No model in the parts and the radius scans reached it."
+
+[[uncovered]]
+error = "Operation.Blend.BelowMinimumSize"
+reason = "Needs two vertices of the body in one group of the sewing. No model in the parts and the radius scans reached it."
+
+[[uncovered]]
+error = "Operation.Blend.Unsupported.Strip"
+reason = "Needs two contact curves that lie on each other along a part only. No model in the parts and the radius scans reached it."
+
+[[uncovered]]
+error = "Operation.Blend.SlitEdge"
+reason = "Nothing builds such an edge today: the import refuses a face that uses an edge twice (ImportError::Seam), and sketch regions do not make one."
+
+[[case]]
+id = "bug-lid-r10"
+title = "Lid of a block, r = 10"
+group = "bug"
+why = "Found by the radius scan: the kernel aborts with a bug where a failure was due. r = 6 fails cleanly with Unclosed, r = 20 with TooBig."
+part = "fillet/lid-of-a-block"
+stops = [[6.0, "Operation.Blend.Unclosed"], [10.0, "Internal.Unspecified"], [20.0, "Operation.Blend.TooBig"]]
+
+[[case]]
+id = "bug-d-block"
+title = "Top edges of a D-shaped block, r = 2.25"
+group = "bug"
+why = "Found by the radius scan: between r = 1.5 and r = 2.7, both of which build, the kernel aborts with a bug."
+part = "fillet/top-edges-of-a-d-shaped-block"
+stops = [[1.5, "Built"], [2.25, "Internal.Unspecified"], [2.7, "Built"]]

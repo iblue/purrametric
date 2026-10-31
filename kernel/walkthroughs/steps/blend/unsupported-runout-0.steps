@@ -1,0 +1,11 @@
+blend.A | chain of 7 edges, convex, cross section Some(1.0)
+blend.B1 | blend along circle r=29: normal_reversed false, radius 1, width 1.0000
+blend.B1 | blend along circle r=107.25306430720124: normal_reversed false, radius 1, width 1.0037
+blend.B1 | blend along intersection of blend along circle r=61.14509030399424 and torus R=111.98037215276963 r=107.25306430720124: normal_reversed false, radius 1, width 1.0705
+blend.B1 | torus R=195.35435260938723 r=1: normal_reversed false, radius 1, width 0.3698
+blend.B1 | blend along intersection of blend along circle r=61.14509030399424 and torus R=111.98037215276963 r=107.25306430720124: normal_reversed false, radius 1, width 1.0705
+blend.B1 | blend along circle r=107.25306430720124: normal_reversed false, radius 1, width 1.0037
+blend.B1 | blend along circle r=29: normal_reversed false, radius 1, width 1.0000
+blend.B4 | edge over [1.580, 2.662], piece over [1.580, 2.733]; edge over [0.173, 0.915], piece over [0.173, 0.915]; edge over [-37.440, -13.453], piece over [-37.440, -13.453]; edge over [0.059, 2.018], piece over [0.059, 2.018]; edge over [13.453, 37.440], piece over [13.453, 37.440]; edge over [0.173, 0.915], piece over [0.173, 0.915]; edge over [1.580, 2.662], piece over [1.580, 2.733]
+blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(1): []; piece 1 side 0 on FaceId(3): []; piece 1 side 1 on FaceId(1): []; piece 2 side 0 on FaceId(3): []; piece 2 side 1 on FaceId(30): []; piece 3 side 0 on FaceId(25): []; piece 3 side 1 on FaceId(3): []; piece 4 side 0 on FaceId(3): []; piece 4 side 1 on FaceId(26): []; piece 5 side 0 on FaceId(26): []; piece 5 side 1 on FaceId(3): []; piece 6 side 0 on FaceId(26): []; piece 6 side 1 on FaceId(3): []; piece 7 side 0 on FaceId(18): []; piece 7 side 1 on FaceId(1): []; piece 8 side 0 on FaceId(3): []; piece 8 side 1 on FaceId(1): []; piece 9 side 0 on FaceId(3): []; piece 9 side 1 on FaceId(34): []; piece 10 side 0 on FaceId(26): []; piece 10 side 1 on FaceId(18): []; piece 11 side 0 on FaceId(18): []; piece 11 side 1 on FaceId(28): []; piece 12 side 0 on FaceId(29): []; piece 12 side 1 on FaceId(18): []
+blend.failed | Unsupported(RunOut(EdgeId(89)))

@@ -1,0 +1,3 @@
+ssi.no-closed-form | plane x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
+ssi.region | a = plane, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 1.0, y: 1.0 } }
+ssi.failed | NotConverged(Vec3 { x: -0.0048828125, y: -9.9560546875, z: 1.9073486328125e-6 })

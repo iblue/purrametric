@@ -1,0 +1,360 @@
+# What each step of a walkthrough means, and the code that does it: `anchor` is a line of `file`, shown with `before`
+# lines above and `after` lines below. The build stops if the line is gone, so that the text is looked at again.
+
+[[step]]
+key = "ssi.no-closed-form"
+title = "No closed form"
+text = "Pairs with a closed form give lines, circles and ellipses. No family fits this position, so the pair is traced."
+file = "geometric-algorithms/src/surface_surface.rs"
+anchor = "let geometry = match closed_form(a, b, region, hints, tol) {"
+before = 1
+after = 5
+
+[[step]]
+key = "ssi.closed-form"
+title = "Closed form"
+text = "A family of closed forms fits this position: the branches follow without a search. This is the special case the traced way is tested against."
+file = "geometric-algorithms/src/surface_surface.rs"
+anchor = "let geometry = match closed_form(a, b, region, hints, tol) {"
+before = 1
+after = 5
+
+[[step]]
+key = "ssi.region"
+title = "Bound the region, choose the form"
+text = "The parameter ranges are cut to the domains of their surfaces. A surface with a signed distance d enters by it; if both have one, the one with the earlier variant of Surface. Only the other side P is subdivided: the start points are the zeros of f = d ∘ S_P in its parameter plane, drawn as the sign of f. Without a signed distance both sides are subdivided into pairs and the kernel has no f. The colour then shows the side of b at the foot of each point, measured for this picture only, and stays empty where a point has no foot on b."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "let implicit = implicit_side(a, b);"
+before = 3
+after = 5
+
+[[step]]
+key = "ssi.subdivide"
+title = "Subdivide"
+text = "A list of pieces starts with the parameter range. A piece falls away where its box lies farther than the tolerance from the other surface. It is a leaf where its normal cone is separated from the cone of the gradients of d: f has no critical point over it, so there is no closed branch and no singular point, and every branch over the leaf crosses its rim. It is suspicious below the minimum size. Otherwise it is halved."
+file = "geometric-algorithms/src/surface_traced/implicit.rs"
+anchor = "if surface.normal_cone(piece).is_separated(&gradients) {"
+before = 6
+after = 17
+
+[[step]]
+key = "ssi.subdivide.general"
+title = "Subdivide pairs"
+text = "Neither surface has a signed distance, so a list of pairs of pieces starts with the two ranges. A pair falls away where the boxes of its pieces do not meet. It is a leaf where the normal cones of its pieces are separated: the surfaces cross transversally over it, with no closed branch and no singular point, so every branch crosses a rim of one of the pieces. It is suspicious below the minimum size. Otherwise the larger piece is halved. The boxes drawn are those of a; a box can appear more than once, in pairs with different pieces of b."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "if cone_a.is_separated(&cone_b) {"
+before = 3
+after = 13
+
+[[step]]
+key = "ssi.rims"
+title = "Search the rims for zeros"
+text = "The rims of the leaves are merged per parameter line. Along a line C the question is one-dimensional: where is f(t) = d(C(t)) zero? Each interval takes one of three ways: a closed form of the line against the surface, the isolation by a Lipschitz constant, or the general intersection of a curve and a surface."
+
+[[step]]
+key = "ssi.rim"
+title = "One rim line"
+text = "f(t) = d(C(t)) along this parameter line. A closed form answers at once where the line has one against the implicit surface and crosses it. Otherwise the Lipschitz constant L bounds the speed of C, and since d is 1-Lipschitz in space, |f′| ≤ L over the interval. The plot shows f; the steps below show how its zeros are found."
+file = "geometric-algorithms/src/surface_traced/implicit.rs"
+anchor = "if let Some(roots) = closed_roots(&curve, implicit, (lo, hi), &f, &bend, self.tol) {"
+before = 2
+after = 12
+
+[[step]]
+key = "ssi.rim-general"
+title = "Rim, general way"
+text = "Neither side has a signed distance here: the parameter line is intersected with the other surface as a curve against a surface, over its whole range, once per line."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "let x = match curve.intersect_surface(other, t0, t1, other_range, self.tol) {"
+before = 1
+after = 8
+
+[[step]]
+key = "num.isolate"
+title = "Lipschitz: one depth of the halving"
+text = "Each part [c, d] is judged at its middle m with its reach h = (d − c) / 2. Since |f(x) − f(m)| ≤ L · h, the bow tie around (m, f(m)) holds the graph over the part. Where the bow tie misses zero, |f(m)| > L · h + ε, the part holds no zero and falls away: that is a proof, not a sample. A part that cannot be excluded is halved until it is no wider than the leaf width."
+file = "numerics/src/lipschitz.rs"
+anchor = "let excluded = Lipschitz::excludes(fm, constant, half, target);"
+before = 7
+after = 19
+
+[[step]]
+key = "num.places"
+title = "Runs of leaves become places"
+text = "Leaves that share an end form a run. Within a run the values of f are sampled in order: a passage from below −ε to above +ε is a crossing, a Root refined between those two samples. A run without a crossing is a Touch: f may vanish there without a change of sign, where a sampling would see two values of one sign and miss it."
+file = "numerics/src/lipschitz.rs"
+anchor = "let r = match &mut run {"
+before = 0
+after = 21
+
+[[step]]
+key = "num.find-in"
+title = "Refine the root"
+text = "Newton inside a bracket with a change of sign. A step that leaves the bracket, or a bracket that does not shrink by half, is replaced by halving, so that it converges for every continuous f. Done when |f(x)| lies below the target."
+file = "numerics/src/roots.rs"
+anchor = "let newton = x - fx / dfx;"
+before = 14
+after = 8
+
+[[step]]
+key = "ssi.touch"
+title = "Decide a touch"
+text = "Where the slope of f changes sign over the enclosure, its extremum is refined as a root of the slope. If it lies beyond zero, the two roots beside it are crossings that the isolation joined into one place. Otherwise no start point: a branch that only touches a rim is found where it crosses another."
+file = "geometric-algorithms/src/surface_traced/implicit.rs"
+anchor = "let ((v0, s0), (v1, s1)) = (f(e.t0), f(e.t1));"
+before = 0
+after = 10
+
+[[step]]
+key = "ssi.joined"
+title = "Join zeros of one touch"
+text = "Neighbouring zeros between which f stays within the tolerance are one place: the curve passes the surface within the tolerance there, and the start point belongs to the touch."
+file = "geometric-algorithms/src/surface_traced/implicit.rs"
+anchor = "let within = |a: f64, b: f64| -> Result<bool, SolveError> {"
+before = 0
+after = 12
+
+[[step]]
+key = "ssi.rim-done"
+title = "Zeros of this rim"
+text = "What the rim contributes to the start points, before the test that the foot on the implicit side lies in its range."
+file = "geometric-algorithms/src/surface_traced/implicit.rs"
+anchor = "Isolated::Root { t, .. } => points.push(t),"
+before = 3
+after = 5
+
+[[step]]
+key = "ssi.roots"
+title = "All start points"
+text = "The zeros of all rims are the start points, with the bounds of the range of the implicit side where leaves reach them."
+file = "geometric-algorithms/src/surface_traced/implicit.rs"
+anchor = "self.isolated_starts(distance, group, &mut starts, touches)?;"
+before = 2
+after = 3
+
+[[step]]
+key = "ssi.clean"
+title = "Clean the start points"
+text = "Start points on a known branch fall away, those within the tolerance of an earlier one merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "let starts = self.cleaned(self.through.iter().copied().chain(starts).collect(), &touches, hints);"
+before = 2
+after = 2
+
+[[step]]
+key = "ssi.seed"
+title = "Correct to a seed"
+text = "The corrector pulls the start point onto both surfaces, moving in the plane across n_a × n_b: two equations, the distance and the plane, in the two parameters of P. A start in a zone of touch is no seed: tangent and curvature of the intersection are not determined there."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "fn seed(&self, start: &GuidePoint) -> Option<GuidePoint> {"
+before = 0
+after = 8
+
+[[step]]
+key = "num.newton"
+title = "Newton of the corrector"
+text = "The residual per iteration, drawn on a logarithmic axis: quadratic convergence is the straight fall towards the target."
+file = "numerics/src/solve.rs"
+anchor = "let mut step = solve_small(jacobian, value.map(|v| -v)).ok_or(SolveError::Singular)?;"
+before = 6
+after = 5
+
+[[step]]
+key = "ssi.guide"
+title = "Read the guide"
+text = "From the seed the guide of the intersection curve is read in chunks of nodes, each with its tangent and curvature. The step width follows the curvature. The walk ends where a node leaves a parameter range, where the guide comes back to its seed, or where it runs into a singular point."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "if let Some((q, side, index)) = self.exit(&w[0], &w[1])? {"
+before = 8
+after = 6
+
+[[step]]
+key = "ssi.branch"
+title = "A branch"
+text = "The nodes become the intersection curve with both curves in the parameter planes. A branch that came back to its seed is built again as closed."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "let (raw, singular) = self.branch(seed)?;"
+before = 8
+after = 8
+
+[[step]]
+key = "ssi.skip"
+title = "Drop known starts"
+text = "A start point within the tolerance of a branch already traced lies on it and starts nothing."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "if on_known(start.position, &branches) {"
+before = 2
+after = 3
+
+[[step]]
+key = "ssi.classify"
+title = "Classify a singular point"
+text = "With Q = σ · II_b − II_a in the common tangent plane, eigenvalues λ₁, λ₂ with |λ₁| ≤ |λ₂|, and w_i = √(2 · tol / |λ_i|), how far the surfaces stay within the tolerance along each eigenvector. Q indefinite: two branches cross, a Junction with four half directions. Q definite: an isolated Touching. w₁ reaching across the region: Tangential; both: Coincident. The drawn ellipse is the zone of touch."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "let (l1, l2) = self.separation(&p);"
+before = 1
+after = 11
+
+[[step]]
+key = "ssi.singular"
+title = "Singular points done"
+text = "Every candidate is resolved, or the search fails."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones)?;"
+before = 0
+after = 5
+
+[[step]]
+key = "ssi.assemble"
+title = "Assemble"
+text = "The branches get both curves in the parameter planes, split at the hints, in the order of their seeds. Points keep their kind."
+file = "geometric-algorithms/src/surface_surface.rs"
+anchor = "assemble(a, b, region, hints, tol, geometry)"
+before = 6
+after = 1
+
+[[step]]
+key = "ssi.failed"
+title = "Failed"
+text = "The intersection reports its failure with the place it occurred. The caller reports it like any other."
+
+[[step]]
+key = "ssi.call"
+title = "Surface::intersect"
+text = "The same function as in the example below, called by the sewing. Its steps sit in this recording as a subtree, without any work by the caller."
+
+[[step]]
+key = "blend.A"
+title = "A · Definition"
+text = "Edges are checked, their opening is measured, and they are grouped into chains along tangential edges."
+file = "operations/src/blend.rs"
+anchor = "let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {"
+before = 1
+after = 7
+
+[[step]]
+key = "blend.B1"
+title = "B1 · Blend surface"
+text = "Per edge the blend surface: the ball of the radius rolls along the edge and touches both supports. Where the edge and its supports keep their shape, it folds to a cylinder, torus or sphere; otherwise it is the procedural surface. The drawn arcs are cross curves at five places of the edge."
+file = "operations/src/blend/trace.rs"
+anchor = "let blended = Surface::blend("
+before = 7
+after = 11
+
+[[step]]
+key = "blend.B2"
+title = "B2 · Contact curves"
+text = "The contact curves over the range of the piece, cut against the loops of their supports. Every crossing later becomes a corner of the sheet."
+file = "operations/src/blend/trace.rs"
+anchor = "let (crossed, overlapping) = builder.crossed(&traced)?;"
+before = 8
+after = 5
+
+[[step]]
+key = "blend.B4"
+title = "B4 · Extension"
+text = "The sheet reaches beyond every end of a chain as far as the geometry at its vertex asks (cap_reach), so that the face that caps it cuts it inside the sheet, off its rim. The code decides this before the crossings of B2, because those run over the extended range."
+file = "operations/src/blend/trace.rs"
+anchor = "let at_end = cap_reach(world, edge, k, &blends[i], widest)?;"
+before = 1
+after = 4
+
+[[step]]
+key = "blend.sheet"
+title = "B · Sheet"
+text = "Pieces with their loops. The curves of their rims are split at every crossing: Contact inside the support, OnEdge along an edge, Off outside, Free where the sheet ends. The body is still untouched."
+file = "operations/src/blend/trace.rs"
+anchor = "Ok(Tracing::Traced(Box::new(Traced {"
+before = 0
+after = 7
+
+[[step]]
+key = "blend.C1"
+title = "C1 · Rim"
+text = "The corners and curves of the sheet become vertices and edges, and edges of the body are split at the corners on them. The pieces are planned faces."
+file = "operations/src/blend/stitch.rs"
+anchor = "// C1: corners, splits, curves, planned loops."
+before = 0
+after = 10
+
+[[step]]
+key = "blend.C2"
+title = "C2 · Cuts"
+text = "First the events, every question once: the edges of the body and the curves of the sheet against the pieces. Then every piece against every face near it that does not lie on the surface of one of its supports. The branches inside the piece stay."
+file = "operations/src/blend/stitch.rs"
+anchor = "// C2: cuts."
+before = 0
+after = 8
+
+[[step]]
+key = "blend.C3"
+title = "C3 · Groups"
+text = "All points of the table and the vertices of the body near them are grouped once, so that one place is one vertex."
+file = "operations/src/blend/stitch.rs"
+anchor = "// C3: groups of all points with the vertices of the body near them."
+before = 0
+after = 12
+
+[[step]]
+key = "blend.C4"
+title = "C4 · Imprint"
+text = "Edges are split at the groups on them, every support is imprinted with its contact curves, and the strips are found by reaching from the blended edges. The strips are tinted."
+file = "operations/src/blend/stitch.rs"
+anchor = "let strips = strips(world, traced, &support_pieces, &origin, &contact_edges, &split_pieces);"
+before = 6
+after = 1
+
+[[step]]
+key = "blend.C5"
+title = "C5 · Reroute"
+text = "Every crossing face gets the path along its cuts with the sheet between the anchors of each gap in its rim. The lost faces are the strips, the consumed faces and what hangs only on them."
+file = "operations/src/blend/stitch.rs"
+anchor = "// C5: crossing faces rerouted along their cuts."
+before = 0
+after = 9
+
+[[step]]
+key = "blend.C6"
+title = "C6 · Choice"
+text = "Every piece is split by its cuts into regions. A region at a free rim goes, and from there every edge asks for exactly two lanes."
+file = "operations/src/blend/stitch.rs"
+anchor = "let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;"
+before = 3
+after = 1
+
+[[step]]
+key = "blend.C7"
+title = "C7 · Assembly"
+text = "The lost faces are removed, the chosen regions added, the edges nobody uses removed, and the tangential edges marked smooth."
+file = "operations/src/blend/stitch.rs"
+anchor = "// C7: assembly."
+before = 0
+after = 8
+
+[[step]]
+key = "blend.D"
+title = "D · Check"
+text = "check_topology of what the operation touched. A violation is a bug of the operation."
+file = "operations/src/blend.rs"
+anchor = "let errors = world.check_topology(CheckScope::Operation);"
+before = 2
+after = 9
+
+[[step]]
+key = "blend.failed"
+title = "Failed"
+text = "The operation stops here and reports the error with the objects it names, marked in red."
+
+[[step]]
+key = "run.failed"
+title = "Stopped"
+text = "The run ends here. A code Internal.* is a bug of the kernel, caught at the boundary of the feature; every other code is a failure the model causes."
+
+[[step]]
+key = "sample"
+title = "sample"
+text = ""
+file = "geometric-algorithms/src/sample.rs"
+anchor = "fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {"
+before = 0
+after = 34
