@@ -35,7 +35,7 @@ mod sign;
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
 use pm_numerics::{Box2, Box3, Vec2, Vec3, compare_exact};
 use pm_topology::{
     Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
@@ -413,16 +413,7 @@ impl OrientedLaneRef for LaneRef<'_> {
         let inward = normal.cross(self.tangent(t));
         let x = d.dot(inward) / inward.length();
         let y = -d.dot(normal) / normal.length();
-        let angle = Vec2::new(x, y).azimuth();
-        // The representation of the angle in [0, 2π), not a decision about it: either branch names the same direction.
-        match compare_exact(
-            angle,
-            0.0,
-            "the branch of the representation of an angle, which names one direction",
-        ) {
-            Ordering::Less => angle + TAU,
-            Ordering::Equal | Ordering::Greater => angle,
-        }
+        representative_from(Vec2::new(x, y).azimuth(), 0.0, TAU)
     }
 
     fn normal_curvature(self, t: f64) -> Option<f64> {

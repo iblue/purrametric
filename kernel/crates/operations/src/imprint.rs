@@ -751,22 +751,14 @@ impl Departure {
         )
     }
 
-    /// The angle from `self` to `other` counterclockwise, in [0, 2π). Tangent to `self` it is 0 if `other` bends at
+    /// The angle from `self` to `other` counterclockwise, in [0, 2π]. Tangent to `self` it is 0 if `other` bends at
     /// least as much to the left (it lies at the start of the corner that begins with `self`), and 2π if it bends less
     /// (it lies just before `self`, at the end of the corner that ends there).
     fn turn_to(self, other: Departure) -> f64 {
         if self.is_tangent_to(other) {
             return if other.bends_at_least(self) { 0.0 } else { TAU };
         }
-        let angle = self.tangent.angle(other.tangent);
-        match compare_exact(
-            angle,
-            0.0,
-            "an angle in (−π, π] moved into [0, 2π): its representation, exactly",
-        ) {
-            Ordering::Less => angle + TAU,
-            Ordering::Equal | Ordering::Greater => angle,
-        }
+        representative_from(self.tangent.angle(other.tangent), 0.0, TAU)
     }
 
     /// True if `x` comes before `y` counterclockwise from `self`: by their angles, and where the two are tangent, by
