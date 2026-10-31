@@ -40,3 +40,7 @@ path = "src/bin/walkthrough.rs"
 [[bin]]
 name = "fillet_scan"
 path = "src/bin/fillet_scan.rs"
+
+[[bin]]
+name = "fit_bench"
+path = "src/bin/fit_bench.rs"
