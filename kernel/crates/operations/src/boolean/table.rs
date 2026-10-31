@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_face_algorithms::LaneIndex;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
-use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, IntersectionPoint, Orientation, PointKind};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
@@ -599,7 +600,7 @@ impl Table {
                         Some(&ev) => ev,
                         None => {
                             let p = &x.points[k];
-                            let on = [Carrier::OnFace(a, p.uv_a), Carrier::OnFace(b, p.uv_b)];
+                            let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
                             let ev = self.event(world, p.position, piece.tolerance(), on);
                             event_of_point.insert(k, ev);
                             ev
@@ -621,6 +622,50 @@ impl Table {
             });
         }
         Ok(())
+    }
+
+    /// The carriers of the point `p` where a piece of the faces `faces` ends without a point of the hints: the faces at
+    /// its parameters, but an edge of a section of the pair that it lies on inside the edge. There a cut leaves a touch
+    /// along an edge, and no pair of lower dimension has the place: the edge lies on the other face over all of it, so
+    /// its question gives no point. The edge has to be split there for the cut to end on it. A cylinder and the torus
+    /// revolved from its end touch along the arc of the end, and the branch where they part ends at the middle of it.
+    ///
+    /// # Cost
+    /// A projection per section of the pair.
+    fn carriers_of_end(
+        &self,
+        world: &World,
+        sections: &[usize],
+        p: &IntersectionPoint,
+        faces: [FaceId; 2],
+        tol: f64,
+    ) -> [Carrier; 2] {
+        let mut on = [Carrier::OnFace(faces[0], p.uv_a), Carrier::OnFace(faces[1], p.uv_b)];
+        let lies_on = |e: EdgeId, range: (f64, f64)| {
+            let edge = world.edge(e);
+            let (t, distance) = edge.curve().project(p.position, range.0, range.1);
+            let inside = !same_parameter(t, edge.t0()) && !same_parameter(t, edge.t1());
+            (classify(distance, tol + edge.tolerance()) != Comparison::Greater && inside).then_some((e, t))
+        };
+        for &i in sections {
+            let s = &self.sections[i];
+            let Some((e, t)) = lies_on(s.edge, (s.t0, s.t1)) else {
+                continue;
+            };
+            let carrier = Carrier::OnEdge(e, t);
+            match &s.partner {
+                SectionPartner::OnFace { face, .. } if *face == faces[1] => on[0] = carrier,
+                SectionPartner::OnFace { .. } => on[1] = carrier,
+                SectionPartner::OnEdge { edge, .. } => {
+                    on[0] = carrier;
+                    let other = world.edge(*edge);
+                    if let Some((e, t)) = lies_on(*edge, (other.t0(), other.t1())) {
+                        on[1] = Carrier::OnEdge(e, t);
+                    }
+                }
+            }
+        }
+        on
     }
 
     /// Phase 4: the events with their positions and tolerances, without a vertex; the vertices of both operands whose
