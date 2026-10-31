@@ -502,10 +502,15 @@ fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), Import
 
 /// The range in which the parameters of the vertices of an edge on `curve` are sought: one period of a periodic
 /// curve, the whole line, the knot range of a NURBS curve. Empty for curves a file does not give.
+///
+/// A NURBS curve gets its knot range, not [`CurveEval::principal_range`]: a file gives only that range, while the
+/// continuation beyond it belongs to the definition of the curve in the kernel, and a vertex just beyond the end
+/// would be projected onto the continuation instead of being reported as the distance from the curve.
 fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
     match curve {
-        Curve::Line(_) => Some((f64::NEG_INFINITY, f64::INFINITY)),
-        Curve::Circle(_) | Curve::Ellipse(_) => curve.period().map(|p| (0.0, p)),
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {
+            Some(curve.principal_range(f64::NEG_INFINITY, f64::INFINITY))
+        }
         Curve::Nurbs(n) => Some(n.knots().range()),
         Curve::Intersection(_) | Curve::Surface(_) => None,
     }
