@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Comparison, Range, Vec2, atan2, classify as classify_value, compare_exact, compare_with_tolerance,
-    is_tangent_within, larger_exact, parameter_resolution_at,
+    equal_exact, is_tangent_within, larger_exact, parameter_resolution_at,
 };
 use pm_topology::LanePos;
 use pm_trace::{Counter, Module, Trace};
@@ -300,11 +300,12 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
         let edge = source.lane_edge(lane);
         let (t0, t1) = (edge.t0(), edge.t1());
         let base = source.lane_pcurve(lane);
-        let pcurve = if shift == Vec2::ZERO {
-            base.clone()
-        } else {
-            base.shifted(shift)
-        };
+        let unshifted = equal_exact(
+            &shift,
+            &Vec2::ZERO,
+            "a shift by whole periods, exactly 0 where there is none",
+        );
+        let pcurve = if unshifted { base.clone() } else { base.shifted(shift) };
         let points = segment_meets(&segment, reach, length, &pcurve, t0, t1)?;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
@@ -321,7 +322,7 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
                 s: p.s,
                 contact: p.contact,
                 at_vertex: (wound || !edge.is_ring()) && (near(t0) || near(t1)),
-                shifted: shift != Vec2::ZERO,
+                shifted: !unshifted,
                 on_lane: pcurve.eval(p.s),
             })?;
         }

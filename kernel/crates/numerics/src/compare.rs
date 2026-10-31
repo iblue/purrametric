@@ -23,6 +23,8 @@
 //! The functions for the kinds of quantities live beside the types they compare: [`crate::Vec3::coincides`] and
 //! [`crate::Vec3::side_within`] for points and directions (and those of [`crate::Vec2`]),
 //! [`crate::compare_parameters`] and [`crate::Range`] for parameters, [`crate::touch_zone`] for touches.
+//!
+//! Comparisons with operators: this module is where the comparisons of the kernel are written, once each.
 
 use std::cmp::Ordering;
 
@@ -212,6 +214,19 @@ pub fn largest_exact(values: impl IntoIterator<Item = f64>, floor: f64, reason: 
         .fold(floor, |largest, value| larger_exact(largest, value, reason))
 }
 
+/// True if two values of floating-point numbers (a point, a vector, an optional or a slice of parameters) are equal
+/// number by number, with the reason why an exact comparison is right at the call, as for [`compare_exact`]: values
+/// of one origin, copied and not computed again, a definition compared with a definition, or a number that is exactly
+/// 0 by its construction.
+///
+/// # Cost
+/// That of `==` on the type.
+#[inline]
+pub fn equal_exact<T: PartialEq + ?Sized>(a: &T, b: &T, reason: &'static str) -> bool {
+    assert!(!reason.is_empty(), "an exact comparison says why it is right");
+    a == b
+}
+
 /// `value` restricted to [lo, hi], compared exactly ([`compare_exact`]): lo below it, hi above it, `value` itself
 /// within. Instead of `f64::clamp`, with the reason why they are exactly comparable at the call.
 ///
@@ -266,6 +281,15 @@ mod tests {
     use super::*;
 
     const REASON: &str = "values of a test";
+
+    #[test]
+    fn values_are_equal_number_by_number() {
+        let reason = "the same numbers";
+        assert!(equal_exact(&Some(1.5), &Some(1.5), reason));
+        assert!(!equal_exact(&Some(1.5), &None, reason));
+        assert!(equal_exact(&[1.0, 2.0][..], &[1.0, 2.0][..], reason));
+        assert!(!equal_exact(&[1.0, 2.0][..], &[1.0, 2.5][..], reason));
+    }
 
     #[test]
     fn a_comparison_has_three_answers_and_the_bounds_are_within() {

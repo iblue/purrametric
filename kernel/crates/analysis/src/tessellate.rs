@@ -47,7 +47,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
-    compare_exact, larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, smallest_exact, sqrt,
+    compare_exact, equal_exact, larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact,
+    smallest_exact, sqrt,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -301,12 +302,12 @@ pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64) -> Vec<f64
 }
 
 /// Leaves out the inner samples of the edge in a zone of touch of its curve: there two surfaces lie on each other
-/// within their fits, so that the exact intersection turns around the end of the edge on an arm of a hyperbola (a
-/// few 10⁻³ mm wide, see [`pm_geometry::TouchZone`]) instead of running into it, and the samples of that arm can lie across the
-/// neighbouring edge at the vertex. The way of the curve across the zone says nothing about the boundary; its end
+/// within their fits, so that the exact intersection turns around the end of the edge on an arm of a hyperbola (a few
+/// 10⁻³ mm wide, see [`pm_geometry::TouchZone`]) instead of running into it, and the samples of that arm can lie across
+/// the neighbouring edge at the vertex. The way of the curve across the zone says nothing about the boundary; its end
 /// does, and that is the vertex. Rejected: asking the distance from the neighbouring edge as
-/// [`without_corner_samples`] does, because the arm lies farther from it than the tolerances: the zone is a matter
-/// of the second order, the tolerances of the first. Decided per edge, so that every face of the edge keeps the same
+/// [`without_corner_samples`] does, because the arm lies farther from it than the tolerances: the zone is a matter of
+/// the second order, the tolerances of the first. Decided per edge, so that every face of the edge keeps the same
 /// samples and the meshes meet at it. `ts` ascends along the curve.
 ///
 /// # Cost
@@ -591,9 +592,20 @@ impl<'w> PlaneRegion<'w> {
             };
             let (s, t) = lp.lane.uv_range();
             if is_descending(s, t) {
-                lp.ts.iter().rev().eq(shared.iter())
+                lp.ts.len() == shared.len()
+                    && lp.ts.iter().rev().zip(shared.iter()).all(|(&a, &b)| {
+                        equal_exact(
+                            &a,
+                            &b,
+                            "samples of one edge, copied from one list and not computed again",
+                        )
+                    })
             } else {
-                lp.ts[..] == shared[..]
+                equal_exact(
+                    &lp.ts[..],
+                    &shared[..],
+                    "samples of one edge, copied from one list and not computed again",
+                )
             }
         })
     }
@@ -1141,7 +1153,11 @@ fn place_chains(
     seam: Option<SeamLine>,
 ) {
     for (c, &by) in chains.iter_mut().zip(shifts) {
-        if by != Vec2::ZERO {
+        if !equal_exact(
+            &by,
+            &Vec2::ZERO,
+            "a shift by whole periods, exactly 0 where there is none",
+        ) {
             c.shift(by);
         }
     }

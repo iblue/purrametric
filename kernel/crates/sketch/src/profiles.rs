@@ -33,7 +33,7 @@ use pm_geometry::{CurveEval, unroll};
 use pm_naming::Name;
 use pm_numerics::{
     Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, compare_exact, compare_with_tolerance,
-    same_parameter,
+    equal_exact, same_parameter,
 };
 
 use crate::error::SketchError;
@@ -224,7 +224,13 @@ fn trace(pieces: Vec<Piece>) -> Result<Vec<SketchLoop>, SketchError> {
             let current = &pieces[*lane.last().expect("a loop has a piece")];
             let corner = current.end.expect("a piece with a start corner has an end corner");
             let candidates: Vec<usize> = (0..pieces.len())
-                .filter(|&k| pieces[k].start == Some(corner) && (k == first || !used[k]))
+                .filter(|&k| {
+                    equal_exact(
+                        &pieces[k].start,
+                        &Some(corner),
+                        "corners of pieces, copies of the position of one point where they meet",
+                    ) && (k == first || !used[k])
+                })
                 .collect();
             let next = match candidates.as_slice() {
                 [] => panic!("the boundary of regions is closed at every corner"),
@@ -296,7 +302,19 @@ fn join(lane: &mut SketchLoop) {
     let mut i = 0;
     while lane.segments.len() > 1 && i < lane.segments.len() {
         let next = (i + 1) % lane.segments.len();
-        let alone = lane.corners.is_empty() || lane.corners.iter().filter(|&&c| c == lane.corners[next]).count() == 1;
+        let alone = lane.corners.is_empty()
+            || lane
+                .corners
+                .iter()
+                .filter(|&&c| {
+                    equal_exact(
+                        &c,
+                        &lane.corners[next],
+                        "corners of pieces, copies of the position of one point where they meet",
+                    )
+                })
+                .count()
+                == 1;
         if alone && continues(&lane.segments[i], &lane.segments[next]) {
             let one = joined(&lane.segments[i], &lane.segments[next]);
             lane.segments[i] = one;

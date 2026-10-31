@@ -18,7 +18,7 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, equal_exact,
     larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
@@ -242,7 +242,11 @@ fn merge_edges_at(world: &mut World, vertex: VertexId) {
         let face = lane.face();
         let along = o.lane_in(face.id()).map(|l| l.pcurve());
         if shared && let Some(by) = along.and_then(|a| moved_by_periods(lane.pcurve(), a, at, face.surface())) {
-            moved |= by != Vec2::ZERO;
+            moved |= !equal_exact(
+                &by,
+                &Vec2::ZERO,
+                "a shift by whole periods, exactly 0 where there is none",
+            );
             pcurves.push(lane.pcurve().clone());
             continue;
         }
@@ -277,7 +281,12 @@ fn moved_by_periods(pcurve: &PCurve, other: &PCurve, t: f64, surface: &Surface) 
         pu.map_or(0.0, |p| p * periods_between(0.0, d.x, p)),
         pv.map_or(0.0, |p| p * periods_between(0.0, d.y, p)),
     );
-    (by != Vec2::ZERO && pcurve.shifted(by) == *other).then_some(by)
+    (!equal_exact(
+        &by,
+        &Vec2::ZERO,
+        "a shift by whole periods, exactly 0 where there is none",
+    ) && pcurve.shifted(by) == *other)
+        .then_some(by)
 }
 
 /// True for a closed edge: it starts and ends at the same vertex.

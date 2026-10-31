@@ -1,0 +1,19 @@
+warning: an exception of the comparison of floats below an item
+  --> $DIR/exceptions.rs:10:49
+   |
+LL |     #[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "at a statement"))]
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: an exception stands at the item, where it says why
+   = note: `#[warn(float_comparison)]` on by default
+
+warning: an exception of the comparison of floats below an item
+  --> $DIR/exceptions.rs:12:49
+   |
+LL |     #[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "at an expression"))]
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: an exception stands at the item, where it says why
+
+warning: 2 warnings emitted
+

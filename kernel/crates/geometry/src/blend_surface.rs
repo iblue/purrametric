@@ -41,8 +41,8 @@ use pm_cache::ChainCache;
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
     Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact,
-    largest_exact, same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
+    compare_exact, compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, equal_exact, is_sliver,
+    larger_exact, largest_exact, same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
@@ -2737,7 +2737,11 @@ impl PartialEq for BlendSurface {
                 "the definition as stored: the same range is the same surface",
             ) == Ordering::Equal
             && self.start == o.start
-            && self.placement == o.placement
+            && equal_exact(
+                &self.placement,
+                &o.placement,
+                "a placement compared as a part of a definition",
+            )
     }
 }
 

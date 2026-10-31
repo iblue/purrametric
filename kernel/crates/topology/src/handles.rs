@@ -429,7 +429,7 @@ impl<'w> LoopRef<'w> {
     /// junction whose ends lie periods apart the test for a pole.
     pub fn is_aligned(self) -> bool {
         let surface = self.face().surface();
-        if surface.periods() == (None, None) {
+        if !surface.is_periodic() {
             return true;
         }
         let mut lanes = self.lanes();

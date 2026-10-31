@@ -227,7 +227,7 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
     }
     // Without a period the loops need no placing; where the face lies inside its outer loop, whose box holds the
     // others (a plane), the range is their union without asking which loop that is.
-    if periods == (None, None) && surely_inside_a_loop(surface, loops[0]) {
+    if !surface.is_periodic() && surely_inside_a_loop(surface, loops[0]) {
         return UvLayout {
             range: union(&boxes),
             shifts,

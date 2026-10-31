@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometry::{CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
-use pm_numerics::{Box3, Transform};
+use pm_numerics::{Box3, Transform, equal_exact};
 use pm_sketch::{Region, Sketch, SketchObject};
 use pm_topology::{BodyId, World};
 
@@ -425,7 +425,11 @@ impl State {
         rest.iter().all(|&o| match (first, o) {
             (Located::Face(a), Located::Face(b)) => self.world.face(a).surface() == self.world.face(b).surface(),
             (Located::Edge(a), Located::Edge(b)) => self.world.edge(a).curve() == self.world.edge(b).curve(),
-            (Located::Vertex(a), Located::Vertex(b)) => self.world.vertex(a).point() == self.world.vertex(b).point(),
+            (Located::Vertex(a), Located::Vertex(b)) => equal_exact(
+                &self.world.vertex(a).point(),
+                &self.world.vertex(b).point(),
+                "the points of two vertices as the same geometry, the identity of a definition as for surfaces",
+            ),
             (a, b) => a == b,
         })
     }

@@ -39,7 +39,8 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, bernstein_product, binomial,
-    compare_exact, compare_parameters, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact,
+    compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact,
+    smallest_exact,
 };
 
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
@@ -104,10 +105,20 @@ pub struct NurbsSurface {
     regular: Cache<RegularRange>,
 }
 
-/// The cache of the regular range is derived; it does not enter equality.
 impl PartialEq for NurbsSurface {
     fn eq(&self, o: &NurbsSurface) -> bool {
-        self.u_knots == o.u_knots && self.v_knots == o.v_knots && self.points == o.points && self.weights == o.weights
+        self.u_knots == o.u_knots
+            && self.v_knots == o.v_knots
+            && equal_exact(
+                &self.points,
+                &o.points,
+                "the control points and weights of a definition, compared as given",
+            )
+            && equal_exact(
+                &self.weights,
+                &o.weights,
+                "the control points and weights of a definition, compared as given",
+            )
     }
 }
 

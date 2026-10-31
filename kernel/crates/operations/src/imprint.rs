@@ -305,7 +305,7 @@ fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> 
 /// the lanes of a loop come from the old loops and from the chains, and a chain that winds around the surface ends a
 /// period away from where the old lanes continue.
 pub(crate) fn align_loops(world: &mut World, face: FaceId) {
-    if world.face(face).surface().periods() == (None, None) {
+    if !world.face(face).surface().is_periodic() {
         return;
     }
     let loops: Vec<LoopId> = world.face(face).loops().map(|l| l.id()).collect();
@@ -322,7 +322,7 @@ pub(crate) fn align_loops(world: &mut World, face: FaceId) {
 /// O(1) on a surface without periods, else O(lanes of the loop) evaluations and a clone of every curve.
 fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
     let surface = world.r#loop(l).face().surface().clone();
-    if surface.periods() == (None, None) {
+    if !surface.is_periodic() {
         return;
     }
     let anchor = in_place.then(|| world.r#loop(l).lanes().next().expect("a loop has a lane").start_uv());
@@ -372,7 +372,7 @@ fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
 /// O(lanes of the loops along the edges) for the alignment and O(lanes of the pieces) for the check, as for the
 /// classification of the loops of the next step.
 fn align_inserted(world: &mut World, edges: &[EdgeId], pieces: &[FaceId]) {
-    let surface_has_periods = world.face(pieces[0]).surface().periods() != (None, None);
+    let surface_has_periods = world.face(pieces[0]).surface().is_periodic();
     if !surface_has_periods {
         return;
     }
@@ -845,7 +845,7 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
     let region = [ring];
     let reach = face.spec_uv_box(&region);
     let bounded = bounding_reach(surface, reach, |p| face.classify_against(&region, p)).is_some();
-    let complement = if bounded || surface.periods() != (None, None) {
+    let complement = if bounded || surface.is_periodic() {
         None
     } else {
         let reversed = [region[0].reversed()];
@@ -910,8 +910,7 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
 fn bounding_reach(surface: &Surface, reach: Box2, classify: impl FnOnce(Vec2) -> Containment) -> Option<Box2> {
     // A loop bounds an area, so its box has width and height, and this point lies beyond it.
     let beyond = reach.max + (reach.max - reach.min);
-    (surface.periods() == (None, None) && reach.is_finite() && classify(beyond) == Containment::Outside)
-        .then_some(reach)
+    (!surface.is_periodic() && reach.is_finite() && classify(beyond) == Containment::Outside).then_some(reach)
 }
 
 /// [`loops_inside`] for a planned loop `ring` that winds (`winding`) on a surface periodic in both directions: the

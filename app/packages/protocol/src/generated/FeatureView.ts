@@ -30,7 +30,7 @@ hidden: boolean,
  */
 status: FeatureStatus, 
 /**
- * What it said about its result, as data: `Warning`-less codes of the variants, e.g. `Sweep.SelfIntersecting`,
- * which the UI's translations look up under `warning.`. Empty for almost every feature, and for one not computed.
+ * What it said about its result, as data: codes such as `Sweep.SelfIntersecting`, which the UI's translations look
+ * up under `warning.`. Empty for almost every feature, and for one not computed.
  */
 warnings: Array<ErrorView>, };

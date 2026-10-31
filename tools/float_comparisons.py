@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Counts the reports of the lint `float_comparison` per crate of the kernel.
 
-Runs `cargo dylint --all` in `kernel/` with messages as JSON, counts each place the lint reports once per crate (a
+Runs `cargo dylint --all -- --all-targets` in `kernel/` with messages as JSON, counts each place the lint reports once per crate (a
 crate built for several targets reports a place more than once), and prints the crates in the order of the layers,
 top to bottom, with the total at the end. The packages that migrate the comparisons of a crate measure their progress
 by it; a crate at zero can deny the lint.
@@ -33,7 +33,7 @@ def layer_order():
 
 def reports():
     """The places the lint reports, as a map crate → set of (file, line, column, message)."""
-    command = ["cargo", "dylint", "--all", "--", "--message-format=json"]
+    command = ["cargo", "dylint", "--all", "--", "--all-targets", "--message-format=json"]
     result = subprocess.run(command, cwd=KERNEL, stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         sys.exit(f"`{' '.join(command)}` failed with exit code {result.returncode}")

@@ -393,8 +393,8 @@ pub struct FeatureView {
     pub hidden: bool,
     /// How its last regeneration went.
     pub status: FeatureStatus,
-    /// What it said about its result, as data: `Warning`-less codes of the variants, e.g. `Sweep.SelfIntersecting`,
-    /// which the UI's translations look up under `warning.`. Empty for almost every feature, and for one not computed.
+    /// What it said about its result, as data: codes such as `Sweep.SelfIntersecting`, which the UI's translations look
+    /// up under `warning.`. Empty for almost every feature, and for one not computed.
     pub warnings: Vec<ErrorView>,
 }
 

@@ -65,6 +65,12 @@ pub trait SurfaceEval {
     /// The period in u and in v; empty where the direction is not periodic.
     fn periods(&self) -> (Option<f64>, Option<f64>);
 
+    /// True if the surface is periodic in u or in v.
+    fn is_periodic(&self) -> bool {
+        let (pu, pv) = self.periods();
+        pu.is_some() || pv.is_some()
+    }
+
     /// True if the surface is periodic in u and in v, e.g. a ring torus: a face on it may have no boundary at all.
     fn is_doubly_periodic(&self) -> bool {
         let (pu, pv) = self.periods();

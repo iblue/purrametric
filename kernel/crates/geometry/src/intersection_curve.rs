@@ -64,7 +64,7 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, clamp_exact,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, largest_exact, same_parameter,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, same_parameter,
     sin, smaller_exact,
 };
 
@@ -2365,7 +2365,13 @@ impl IntersectionCurve {
     /// passes the fixed end of the zone within its length, that end on both surfaces within the tolerance.
     pub fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> IntersectionCurve {
         assert!(
-            !self.branch.closed && !self.swapped && self.placement == Transform::IDENTITY,
+            !self.branch.closed
+                && !self.swapped
+                && equal_exact(
+                    &self.placement,
+                    &Transform::IDENTITY,
+                    "the identity as given, the placement of a curve no transform has moved"
+                ),
             "zones of touch belong to an open branch as it was traced"
         );
         IntersectionCurve::defined(self.branch.pair.clone(), self.branch.seed, false, zones)
@@ -2514,7 +2520,11 @@ impl IntersectionCurve {
 
     /// `b`, a box in the space of the branch, moved by the placement as the box of its eight corners.
     fn placed(&self, b: Box3) -> Box3 {
-        if self.placement == Transform::IDENTITY {
+        if equal_exact(
+            &self.placement,
+            &Transform::IDENTITY,
+            "the identity as given, the placement of a curve no transform has moved",
+        ) {
             b
         } else {
             b.transformed(&self.placement)
@@ -2539,7 +2549,11 @@ impl PartialEq for IntersectionCurve {
     fn eq(&self, other: &IntersectionCurve) -> bool {
         (Arc::ptr_eq(&self.branch, &other.branch) || self.branch == other.branch)
             && self.swapped == other.swapped
-            && self.placement == other.placement
+            && equal_exact(
+                &self.placement,
+                &other.placement,
+                "a placement compared as a part of a definition",
+            )
     }
 }
 
@@ -2799,9 +2813,13 @@ impl PCurveEval for IntersectionPCurve {
     /// The period of the curve if (u, v) do not wind over it: a closed curve in the plane. A curve that winds around a
     /// periodic surface is no closed curve in the plane.
     fn period(&self) -> Option<f64> {
-        self.curve
-            .period()
-            .filter(|_| self.curve.winding(self.side) == Vec2::ZERO)
+        self.curve.period().filter(|_| {
+            equal_exact(
+                &self.curve.winding(self.side),
+                &Vec2::ZERO,
+                "a winding of whole periods, exactly 0 where there is none",
+            )
+        })
     }
 
     /// The period of a closed branch, also where (u, v) wind over it.

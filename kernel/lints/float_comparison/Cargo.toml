@@ -32,6 +32,14 @@ path = "ui/methods.rs"
 name = "calls"
 path = "ui/calls.rs"
 
+[[example]]
+name = "containers"
+path = "ui/containers.rs"
+
+[[example]]
+name = "exceptions"
+path = "ui/exceptions.rs"
+
 # Compiled as a build of tests (`--test`); a library, so that it needs no `main` when cargo builds the examples.
 [[example]]
 name = "test_build"

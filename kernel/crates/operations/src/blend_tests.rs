@@ -24,8 +24,9 @@ use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, p
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BoolOp, BoundaryEdge, BoundaryFace, BoundarySolid,
-    BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell, SweepEnd,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BoolOp, BoundaryEdge, BoundaryFace,
+    BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell,
+    SweepEnd,
 };
 
 /// The relative target of the volumes.

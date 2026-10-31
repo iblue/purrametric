@@ -448,7 +448,7 @@ impl World {
     /// O(1) on a surface without periods, else two evaluations of curves in the parameter plane per lane of the face.
     pub fn check_aligned(&self, face: FaceId) {
         let f = self.face(face);
-        if f.surface().periods() == (None, None) {
+        if !f.surface().is_periodic() {
             return;
         }
         if let Some(l) = f.loops().find(|l| !l.is_aligned()) {

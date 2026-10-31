@@ -2,7 +2,7 @@
 
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2};
+use pm_numerics::{BitHash, Box2, Vec2, equal_exact};
 
 use crate::analytic_box::{box2, segment};
 use crate::derivatives::PCurveDerivatives;
@@ -32,7 +32,7 @@ impl Line2 {
     /// `direction` is not zero and finite.
     pub fn new(origin: Vec2, direction: Vec2) -> Line2 {
         assert!(
-            direction != Vec2::ZERO && direction.is_finite(),
+            !equal_exact(&direction, &Vec2::ZERO, "a direction as given, checked as given") && direction.is_finite(),
             "the direction of a line in the plane is finite and not zero, got {direction:?}"
         );
         Line2 { origin, direction }

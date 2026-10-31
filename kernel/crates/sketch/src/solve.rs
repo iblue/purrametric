@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 
 use pm_naming::Name;
 use pm_numerics::{
-    GaussNewton, LINEAR_RESOLUTION, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector, compare_exact,
+    GaussNewton, LINEAR_RESOLUTION, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -169,7 +169,11 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
         let p = Vec3::new(x[c], x[c + 1], 0.0);
-        if out.point(id).position != p {
+        if !equal_exact(
+            &out.point(id).position,
+            &p,
+            "a position against the copy taken before the solve: moved or not",
+        ) {
             out.set_position(id, p);
         }
     }

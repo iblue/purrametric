@@ -47,8 +47,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at, same_parameter,
-    smaller_exact, sqrt,
+    compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, parameter_resolution_at,
+    same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::{
@@ -662,10 +662,17 @@ impl Pair<'_> {
                 larger_exact(ya, yb, "the range of the second line on the first, in either order"),
             )
         };
-        let in_both = "the ends of the ranges of both lines on the first, of which the intersection is taken";
         let (start, end) = (
-            larger_exact(self.t0, y_lo, in_both),
-            smaller_exact(self.t1, y_hi, in_both),
+            larger_exact(
+                self.t0,
+                y_lo,
+                "the ends of the ranges of both lines on the first, of which the intersection is taken",
+            ),
+            smaller_exact(
+                self.t1,
+                y_hi,
+                "the ends of the ranges of both lines on the first, of which the intersection is taken",
+            ),
         );
         let lo = larger_exact(
             near_lo,
@@ -1463,7 +1470,13 @@ fn halve_near(
         if near.meets(&b.expanded(tol)) {
             let from = parts.len();
             halve_near(curve, half, &b, (near, tol), depth + 1, parts);
-            if parts.len() == from + 1 && parts[from] == half {
+            let whole = parts.len() == from + 1
+                && equal_exact(
+                    &parts[from],
+                    &half,
+                    "a piece handed on as it came: its bounds are copies",
+                );
+            if whole {
                 kept_whole += 1;
             }
         }

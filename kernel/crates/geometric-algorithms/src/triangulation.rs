@@ -13,7 +13,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Vec2, compare_exact, in_circle, larger_exact, orient};
+use pm_numerics::{Box2, Vec2, compare_exact, equal_exact, in_circle, larger_exact, orient};
 
 /// No triangle: across a side of the enclosing triangle.
 const NONE: u32 = u32::MAX;
@@ -502,7 +502,11 @@ impl Triangulation {
             }
             self.last = t;
             for (k, &v) in c.iter().enumerate() {
-                if self.pt(v) == p {
+                if equal_exact(
+                    &self.pt(v),
+                    &p,
+                    "a point of the input against the vertices made of it: copies, or another point",
+                ) {
                     return (t, Location::Corner(c[k]));
                 }
             }

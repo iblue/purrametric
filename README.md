@@ -130,10 +130,11 @@ Kernel, im Verzeichnis `kernel/`:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo dylint --all
+cargo dylint --all -- --all-targets
+cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
 ```
 
-`cargo dylint --all` lässt die eigenen Lints aus `kernel/lints/` laufen. `float_comparison` meldet Vergleiche von Gleitkommazahlen außerhalb von `pm-numerics`; es warnt, bis ein Crate keine Meldung mehr hat und es dort verbietet. `python3 tools/float_comparisons.py` zählt die Meldungen pro Crate (`--places` listet sie auf). Die UI-Tests eines Lints laufen in seinem Verzeichnis mit `cargo test` (z. B. in `kernel/lints/float_comparison/`).
+`cargo dylint --all -- --all-targets` lässt die eigenen Lints aus `kernel/lints/` laufen, auch über Binaries, Benches und Beispiele (Builds von Tests bleiben ausgenommen). `float_comparison` meldet Vergleiche von Gleitkommazahlen außerhalb von `pm-numerics`; es warnt, bis ein Crate keine Meldung mehr hat und es dort verbietet. `python3 tools/float_comparisons.py` zählt die Meldungen pro Crate (`--places` listet sie auf). Die UI-Tests eines Lints laufen in seinem Verzeichnis mit `cargo test` (z. B. in `kernel/lints/float_comparison/`).
 
 `cargo test --workspace` lässt auch alle Part-Tests laufen; keiner darf scheitern. Geänderte Tests bestehen und werden aufgelistet. Einzeln und mit Freigabe:
 

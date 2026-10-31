@@ -41,7 +41,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, clamp_exact,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, floored_tolerance, larger_exact,
     larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter, smaller_exact,
     smallest_exact,
 };
@@ -1003,10 +1003,13 @@ fn sphere_corner(
     }
     let unsupported = || BlendError::Unsupported(BlendUnsupported::Vertex(v));
     let radius = chain_of(here[0].0).section.constant_size().ok_or_else(unsupported)?;
-    if here
-        .iter()
-        .any(|&(i, _)| chain_of(i).section.constant_size() != Some(radius))
-    {
+    if here.iter().any(|&(i, _)| {
+        !equal_exact(
+            &chain_of(i).section.constant_size(),
+            &Some(radius),
+            "radii as the feature gives them: the same radius is the same number",
+        )
+    }) {
         return Err(unsupported());
     }
     let end_of = |(i, k): (usize, usize)| {
