@@ -22,6 +22,7 @@ use crate::domain::{CurveDomain, SurfaceSide};
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
+use crate::periodic::periods_between;
 use crate::surface::Surface;
 
 /// The curve surface(pcurve(t)).
@@ -411,7 +412,7 @@ impl CurveEval for SurfaceCurve {
             let none =
                 compare_exact(w, 0.0, "a winding as stored: a closure only up to rounding is none") == Ordering::Equal;
             none || period.is_some_and(|p| {
-                let count = (w / p).round();
+                let count = periods_between(0.0, w, p);
                 compare_exact(count, 0.0, "a count of periods, a whole number") != Ordering::Equal
                     && compare_exact(
                         w,

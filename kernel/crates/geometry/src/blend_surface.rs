@@ -57,7 +57,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
-use crate::periodic::{ANGLE_SPAN, angle_spans};
+use crate::periodic::{ANGLE_SPAN, angle_spans, periods_from, periods_up_to, representative_from};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
@@ -1423,8 +1423,8 @@ impl BlendSurface {
         let core = self.core_fit();
         if self.is_closed() {
             let period = self.t1 - self.t0;
-            let first = ((u0 - self.t0) / period).floor() as i64;
-            let last = (((u1 - self.t0) / period).ceil() as i64).max(first + 1);
+            let first = periods_up_to(self.t0, u0, period) as i64;
+            let last = (periods_from(self.t0, u1, period) as i64).max(first + 1);
             return (first..last).map(|k| (core, k as f64 * period)).collect();
         }
         let mut out = Vec::new();
@@ -1511,7 +1511,7 @@ impl BlendSurface {
         let core = self.core_fit();
         if self.is_closed() {
             let period = self.t1 - self.t0;
-            return (core, self.t0 + (u - self.t0).rem_euclid(period));
+            return (core, representative_from(u, self.t0, period));
         }
         // On an end of the core the core, which the chunks beyond join C2.
         let ahead = compare_exact(
@@ -2908,6 +2908,46 @@ mod tests {
         assert!(b.is_closed());
         assert_eq!(b.periods(), (Some(2.0 * PI), Some(TAU)));
         check_tangent_to_supports(b, &[0.5, 4.0]);
+    }
+
+    #[test]
+    fn a_parameter_beside_the_seam_of_a_closed_edge_is_reduced_into_its_range() {
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+            5.0,
+        ));
+        let g = compare_with_folded(
+            (&mantle, NormalSide::Negative),
+            (&top, NormalSide::Negative),
+            1.5,
+            &rim,
+            (0.0, 2.0 * PI),
+            &[0.0, 3.0],
+        );
+        let Surface::Blend(b) = &g.surface else {
+            unreachable!("compared above")
+        };
+        let period = b.t1 - b.t0;
+        for u in [
+            b.t0 - f64::EPSILON,
+            b.t0 - period,
+            b.t1 + period,
+            b.t0 + 3.0 * period,
+            1.0 - 2.0 * period,
+        ] {
+            let (_, reduced) = b.chunk_at(u);
+            assert!(
+                b.t0 <= reduced && reduced < b.t1,
+                "{u} reduced to {reduced} outside [{}, {})",
+                b.t0,
+                b.t1
+            );
+        }
     }
 
     #[test]

@@ -753,8 +753,8 @@ pub(crate) fn pcurve_on(
         let (_, first) = table[0];
         let (_, last) = table[table.len() - 1];
         let (pu, pv) = surface.periods();
-        let turns = |d: f64, period: Option<f64>| period.map_or(0.0, |p| (d / p).round() * p);
-        let winding = Vec2::new(turns(last.x - first.x, pu), turns(last.y - first.y, pv));
+        let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
+        let winding = Vec2::new(turns(first.x, last.x, pu), turns(first.y, last.y, pv));
         NurbsCurve2::fit_closed(breaks, winding, exact, deviation)
     } else {
         NurbsCurve2::fit(breaks, exact, deviation)
