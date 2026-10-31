@@ -2,6 +2,9 @@
 //! for whoever needs it, the orientation of every member relative to its representative (e.g. curves lying on each
 //! other in the same or the opposite direction). And the union of members whose balls meet, e.g. points that are the
 //! same within their tolerances.
+//!
+//! Comparisons with operators: the distance of two balls against the sum of their radii, the definition of the touching
+//! by which groups are formed.
 
 use crate::box_tree::BoxTree;
 use crate::boxes::Box3;

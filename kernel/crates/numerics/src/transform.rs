@@ -3,6 +3,9 @@
 //! Only similarities, because under them every analytic type stays the same type: a circle stays a circle, a
 //! cylinder a cylinder. A non-uniform scaling makes an ellipse of a circle and a surface we do not represent
 //! analytically of a sphere; it is therefore no transform but an operation that rebuilds geometry.
+//!
+//! Comparisons with operators: the Gram matrix of the linear part against the definition of a similarity, the factor of
+//! a scale, and the sign of the determinant of a transform that preserves or mirrors.
 
 use crate::accuracy::ANGULAR_RESOLUTION;
 use crate::math::sin_cos;

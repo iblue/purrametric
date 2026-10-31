@@ -4,6 +4,8 @@
 //! of its n + 1 coefficients b_0 … b_n, p(x) = Σ binom(n, i) · (1 − x)^(n−i) · x^i · b_i. Every function works in
 //! place, on a slice given to it or on the stack, without allocation, so that it can run in the inner loops of
 //! subdivisions and root searches.
+//!
+//! Comparisons with operators: the sign of a product, which is what the angle of two real values is defined by.
 
 use std::f64::consts::PI;
 use std::ops::{Add, Mul, Sub};

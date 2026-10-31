@@ -7,6 +7,9 @@
 //!
 //! Every threshold in the kernel is derived from these constants or from a local tolerance, never written as an
 //! absolute number, so that it is clear what it depends on.
+//!
+//! Comparisons with operators: the rules of the tolerance model themselves, written out once each, with their
+//! preconditions.
 
 use std::cmp::Ordering;
 

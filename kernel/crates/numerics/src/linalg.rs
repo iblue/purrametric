@@ -5,6 +5,10 @@
 //! the platform. The one sparse matrix is the symmetric one within its envelope ([`SymmetricEnvelope`]), e.g. the
 //! normal equations of a fit with B-splines; other systems are solved densely (see [`crate::GaussNewton`]), and a
 //! matrix whose rows and columns fall apart into blocks ([`Matrix::blocks`]) can be decomposed block by block.
+//!
+//! Comparisons with operators: pivots against `SINGULAR_PIVOT` and the choice of the largest pivot. A pivot is compared
+//! with the bound that defines singular, and which of two equal pivots is taken changes nothing but the order of the
+//! rows.
 
 use std::cmp::Ordering;
 use std::ops::{Index, IndexMut};

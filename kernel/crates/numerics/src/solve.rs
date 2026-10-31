@@ -3,6 +3,9 @@
 //!
 //! No solver uses threads, and every reduction runs in index order, so that the iterates are the same bits on every
 //! platform.
+//!
+//! Comparisons with operators: residuals and steps against the targets of the solver and values against its bounds.
+//! This is the arithmetic of the iteration; its result carries the accuracy reached, and the caller decides with that.
 
 use pm_trace::{Counter, Trace};
 

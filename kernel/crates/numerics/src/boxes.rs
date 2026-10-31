@@ -3,6 +3,9 @@
 //!
 //! A box is closed: points on its boundary are inside, and boxes that touch intersect. The empty box has `min` = +∞
 //! and `max` = −∞ in every coordinate; it is the neutral element of `union`, contains nothing and intersects nothing.
+//!
+//! Comparisons with operators: bounds against bounds and points. A box is exact data and conservative by construction;
+//! who needs a tolerance grows it (`expanded`), so that containment itself has two answers.
 
 use std::cmp::Ordering;
 

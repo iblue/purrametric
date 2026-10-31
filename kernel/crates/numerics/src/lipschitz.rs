@@ -15,6 +15,10 @@
 //!
 //! The same rule on one side covers where f may be at most zero ([`Lipschitz::cover`]): a cell holds no point with
 //! f ≤ 0 if f(p) > L · h, and every point of it has f < 0 if f(p) < −L · h.
+//!
+//! Comparisons with operators: lower bounds against the best value so far, in a search whose bounds are conservative. A
+//! cell is dropped only where its bound proves it, so a tie changes the order of the work, not the result within the
+//! target.
 
 use crate::Vec3;
 use crate::accuracy::parameter_resolution_at;

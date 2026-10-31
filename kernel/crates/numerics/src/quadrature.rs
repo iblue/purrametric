@@ -4,6 +4,9 @@
 //! Every rule estimates its own error; a piece whose estimate exceeds its share of the target (proportional to its
 //! length or area) is subdivided. Pieces are processed depth first, left before right, and their results are summed
 //! in that order, so that the sum is the same bits on every platform.
+//!
+//! Comparisons with operators: the error estimates of the cells against their shares of the target. They decide where
+//! to refine, and the result carries the target it reached.
 
 use pm_trace::{Counter, Trace};
 

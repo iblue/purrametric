@@ -1,4 +1,6 @@
 //! The dense 3×3 matrix of fixed size, for transforms.
+//!
+//! Comparisons with operators: a determinant against exactly 0, the matrix that has no inverse.
 
 use std::ops::Mul;
 
