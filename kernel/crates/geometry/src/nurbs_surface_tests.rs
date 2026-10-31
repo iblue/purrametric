@@ -203,6 +203,12 @@ fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
 }
 
 #[test]
+fn a_parameter_a_rounding_beyond_a_pole_is_the_pole() {
+    let s = cap();
+    assert_eq!(s.eval(0.5, -1e-13), s.eval(0.5, 0.0));
+}
+
+#[test]
 fn a_pole_has_the_limit_normal_and_ends_the_domain() {
     let s = cap();
     assert_eq!(s.poles(), [false, false, true, false]);

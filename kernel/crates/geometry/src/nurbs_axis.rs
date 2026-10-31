@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Comparison, Range, clamp_exact, compare_exact, compare_parameters, is_sliver, larger_exact, part_at, part_bound,
-    smaller_exact,
+    same_parameter, smaller_exact,
 };
 
 use crate::knots::KnotVector;
@@ -138,10 +138,12 @@ impl Axis<'_> {
         self.transition[end.index()].expect("the end is continued")
     }
 
-    /// Where t lies: in the range (periodic: reduced, an end of an open range included) or beyond an end.
+    /// Where t lies: in the range (periodic: reduced, an end of an open range included) or beyond an end. A t beyond an
+    /// end that is not continued by at most the parameter resolution is that end: parameters within the resolution of
+    /// each other are the same parameter, and a curve in the parameter plane that ends at the pole reaches it rounded.
     ///
     /// # Preconditions
-    /// t lies in the range or beyond an end that is continued.
+    /// t lies in the range, within the parameter resolution of it, or beyond an end that is continued.
     pub(crate) fn place(&self, t: f64) -> Place {
         if self.knots.is_periodic() {
             return Place::Inside(self.knots.reduce(t));
@@ -165,6 +167,9 @@ impl Axis<'_> {
         } else {
             return Place::Inside(t);
         };
+        if self.transition[end.index()].is_none() && same_parameter(t, self.end(end)) {
+            return Place::Inside(self.end(end));
+        }
         assert!(
             self.transition[end.index()].is_some(),
             "a NURBS is not continued beyond a pole, got the parameter {t} outside [{lo}, {hi}]"

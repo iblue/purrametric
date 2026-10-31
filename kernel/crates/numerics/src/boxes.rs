@@ -10,6 +10,7 @@
 use std::cmp::Ordering;
 
 use crate::accuracy::MODEL_SPACING;
+use crate::compare::clamp_exact;
 use crate::range::Range;
 use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
@@ -152,6 +153,21 @@ impl Box2 {
     /// True if `p` lies in the box or on its boundary.
     pub fn contains(&self, p: Vec2) -> bool {
         self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
+    }
+
+    /// The point of the box nearest to `p`: `p` itself in the box, coordinate by coordinate its end beyond that.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held(&self, p: Vec2) -> Vec2 {
+        let reason = "a coordinate held in a box, whose end is the decision";
+        Vec2::new(
+            clamp_exact(p.x, self.min.x, self.max.x, reason),
+            clamp_exact(p.y, self.min.y, self.max.y, reason),
+        )
     }
 
     /// The distance of `p` from the box: 0 inside or on it, otherwise to the nearest point of the box.
@@ -490,6 +506,18 @@ fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<Range>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_holds_a_point_coordinate_by_coordinate() {
+        let b = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, f64::INFINITY));
+        assert_eq!(b.held(Vec2::new(1.0, 5.0)), Vec2::new(1.0, 5.0), "inside it stays");
+        assert_eq!(b.held(Vec2::new(-1.0, 0.0)), Vec2::new(0.0, 1.0), "before the ends");
+        assert_eq!(
+            b.held(Vec2::new(3.0, 1e300)),
+            Vec2::new(2.0, 1e300),
+            "beyond an end, unbounded in the other"
+        );
+    }
 
     #[test]
     fn the_quarters_of_a_box_are_the_box_in_the_order_of_x_then_y() {

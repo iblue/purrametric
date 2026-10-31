@@ -956,14 +956,18 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_through_a_pole_without_a_period_is_searched_in_a_finite_range_and_fails_as_a_fit() {
-        // The curve of the lane cannot follow into the pole, so the intersection is asked; it asks a finite range.
-        let error = World::new().import_solids(&wedge(), named).expect_err("fails");
-        assert!(matches!(error, ImportError::Fit { face: 0, .. }), "{error:?}");
+    fn a_wedge_of_a_patch_with_a_pole_without_a_period_is_imported() {
+        // The edges from the pole leave it along a parameter line of the patch, whose other parameter no foot at the
+        // pole determines: the curve in the parameter plane takes its limit along the edge. A tetrahedron of base 1 and
+        // height 1.
+        let mut world = World::new();
+        let ids = world.import_solids(&wedge(), named).expect("imported");
+        assert_eq!(ids.len(), 1);
+        assert!(world.deep_check(Some(ids[0])).is_empty());
     }
 
     #[test]
-    fn an_edge_beside_its_faces_through_a_pole_without_a_period_stays_out_of_tolerance() {
+    fn an_edge_beside_its_faces_through_a_pole_without_a_period_fails_as_a_fit() {
         use std::sync::Arc;
 
         use pm_geometry::{KnotVector, NurbsCurve};
@@ -976,17 +980,9 @@ mod tests {
         let middle = end * 0.5 + out * (4.0 * MAX_LOCAL_TOL);
         let bent = NurbsCurve::new(Arc::new(knots), vec![Vec3::ZERO, middle, end], Vec::new());
         spec.edges[0].curve = Curve::Nurbs(Arc::new(bent.expect("regular")));
+        // Its inverse leaves the pole beside the patch, on the continuation of a side, with no limit a fit can follow.
         let error = World::new().import_solids(&spec, named).expect_err("fails");
-        assert!(
-            matches!(
-                error,
-                ImportError::OutOfTolerance {
-                    cell: ImportCell::Edge(0),
-                    ..
-                }
-            ),
-            "{error:?}"
-        );
+        assert!(matches!(error, ImportError::Fit { face: 0, .. }), "{error:?}");
     }
 
     #[test]
