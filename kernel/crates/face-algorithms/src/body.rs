@@ -161,14 +161,17 @@ fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Contain
 /// hit lies on the boundary of a face, grazes a surface, or another hit lies as near within the sum of the tolerances.
 ///
 /// The hit at q itself is known: q lies inside `target` by construction, and the segment grazes there only if it runs
-/// within the angular resolution of the tangent plane. Decision (the intersection of the segment with the surface of
-/// the target was to find it): the intersection reports a piercing at the end of its range only as far as the
-/// rounding of the distance there lets it, which has either sign at a point on the surface. A point inside an apple
-/// (a torus whose tube is wider than its radius), whose only face holds the segment to its inner point, met no
-/// surface at all, and every segment was taken as degenerate. A hit the intersection reports within the linear
-/// resolution of q on the target is the same hit. Rejected: segments running a little beyond q, whose end then
-/// depends on a length chosen for the purpose and may reach other faces; and reporting points at the ends of the
-/// range from the intersection, which every caller of it would have to tell from the points inside.
+/// within the angular resolution of the tangent plane (the angle itself, not its product with a length: the dot product
+/// of the unit direction and the unit normal is the sine of the angle between them).
+///
+/// Decision (the intersection of the segment with the surface of the target was to find it): the intersection reports a
+/// piercing at the end of its range only as far as the rounding of the distance there lets it, which has either sign at
+/// a point on the surface. A point inside an apple (a torus whose tube is wider than its radius), whose only face holds
+/// the segment to its inner point, met no surface at all, and every segment was taken as degenerate. A hit the
+/// intersection reports within the linear resolution of q on the target is the same hit. Rejected: segments running a
+/// little beyond q, whose end then depends on a length chosen for the purpose and may reach other faces; and reporting
+/// points at the ends of the range from the intersection, which every caller of it would have to tell from the points
+/// inside.
 fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceIndex) -> Option<Containment3> {
     let q = target.point(uv);
     let length = p.dist(q);
@@ -184,7 +187,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         uv,
         tol: LINEAR_RESOLUTION,
         boundary: false,
-        grazing: grazes(direction, target.normal(uv)),
+        grazing: direction.is_perpendicular_within(target.normal(uv), 1.0, ANGULAR_RESOLUTION),
     }];
     for i in index.tree.query_segment(p, q) {
         let face = world.face(index.faces[i]);
@@ -204,7 +207,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
                 Containment::Outside => continue,
             };
             let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential
-                || grazes(direction, face.normal(point.uv));
+                || direction.is_perpendicular_within(face.normal(point.uv), 1.0, ANGULAR_RESOLUTION);
             hits.push(Hit {
                 t: point.t,
                 face: face.id(),
@@ -255,10 +258,4 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
             Ordering::Less | Ordering::Equal => Containment3::Outside,
         },
     )
-}
-
-/// True if the segment along the unit `direction` grazes a surface with the unit `normal`: it runs within the angular
-/// resolution of the tangent plane, the dot product being the sine of the angle between them.
-fn grazes(direction: Vec3, normal: Vec3) -> bool {
-    classify_value(direction.dot(normal), ANGULAR_RESOLUTION) == Comparison::Within
 }
