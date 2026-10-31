@@ -1,0 +1,16 @@
+description = "The corner round of an L bar with r = 9.99999 on the arc of radius 10 between the two edges. The contact circle on the end face has a radius of 10⁻⁵: taken for a pole, with the round a sphere, the neighbouring blends ended up to twice the tolerance off the pole and a full resolution off the sphere, and the check of the result found a bug. Sphere and pole now hold only a circle whose diameter meets the linear resolution; this one stays a curve, and the fillet fails cleanly (the strips of the round do not fit)."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.NotManifold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 367087.4432917636
+area = 41583.39067900024
+centroid = [-0.000000000000000576557379133481, 10.741122842904758, -3.855400379057712]

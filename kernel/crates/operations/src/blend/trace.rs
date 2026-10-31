@@ -2809,9 +2809,22 @@ impl<'w> Builder<'w> {
             }
             // Where the sphere of a corner at which both end touches their common face, their contact curves end, and
             // a fitted one may meet the other there a little off the end of its range.
+            // Likewise at the pole of a blend between the two, on the circle of which, the pole stands for it, the contact
+            // curves of its neighbours on that support end.
             let at_corner = (0..2).any(|k| {
                 (0..2).any(|l| {
-                    matches!((ends[i][k], ends[j][l]), (PieceEnd::Corner(x), PieceEnd::Corner(y)) if x == y) && {
+                    let same_corner = match (ends[i][k], ends[j][l]) {
+                        (PieceEnd::Corner(x), PieceEnd::Corner(y)) => x == y,
+                        (PieceEnd::Joint(x, _), PieceEnd::Joint(y, _)) => {
+                            let between = &pieces[x];
+                            x == y
+                                && (0..2).any(|side| {
+                                    between.supports[side] == pieces[i].supports[si] && between.contacts[side].is_none()
+                                })
+                        }
+                        _ => false,
+                    };
+                    same_corner && {
                         let u = if k == 0 { pieces[i].range.0 } else { pieces[i].range.1 };
                         pieces[i]
                             .contact(si)

@@ -36,6 +36,15 @@ use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
 use crate::wave::Wave;
 
+/// How near the axis of a folded blend the centre of its ball or a contact point lies on it: half the linear
+/// resolution. On the axis the torus is taken for a sphere and its circle of contact for a pole, one object for what
+/// is a circle of up to this radius: the blends next to it end on that circle, and the sphere and the pole have to
+/// hold all of it within the linear resolution, the tolerance of a vertex there. So it is its diameter, not its radius,
+/// that meets the resolution. Rejected: the linear resolution itself, which left the contact curves of the neighbours
+/// up to twice their tolerance from the pole and the surface a full resolution from them: rounding an arc of radius 10
+/// with 9.99999 gave a body the check rejected. A wider circle stays a curve, whose edges the check measures.
+const ON_AXIS: f64 = LINEAR_RESOLUTION / 2.0;
+
 /// A support point of a course: a value at a fraction of the arc length of the edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -949,13 +958,13 @@ impl Surface {
         let (Some(cl), Some(cr)) = (sl.foot(m2), sr.foot(m2)) else {
             return no_section;
         };
-        // About an axis, a centre within the linear resolution of it lies on it: the edge is a circle of the radius
-        // of the blend (a designer rounds an arc of radius r with r), and the torus would be a sphere within the
-        // resolution, with a major radius of rounding noise and parameters that degenerate. A centre beyond the axis
-        // by more than the resolution has no section: the edge is more tightly curved than the radius.
+        // About an axis, a centre within `ON_AXIS` of it lies on it: the edge is a circle of the radius of the blend (a
+        // designer rounds an arc of radius r with r), and the torus would be a sphere within the resolution, with a
+        // major radius of rounding noise and parameters that degenerate. A centre beyond the axis by more has no
+        // section: the edge is more tightly curved than the radius.
         let on_axis = match symmetry {
             Symmetry::Translation(_) => false,
-            Symmetry::Rotation(_) => match classify(m2.x, LINEAR_RESOLUTION) {
+            Symmetry::Rotation(_) => match classify(m2.x, ON_AXIS) {
                 Comparison::Less => return no_section,
                 Comparison::Within => true,
                 Comparison::Greater => false,
@@ -998,10 +1007,9 @@ impl Surface {
                 let (rho, h) = (m2.x, m2.y);
                 // A contact point on the axis is a pole of the sphere (the rim of a rod rounded with its own radius),
                 // otherwise it lies off the axis on the side of the edge.
-                // Within the linear resolution of the axis a contact point lies on it, a pole only of the sphere;
-                // about the circle of a torus it would be a pole of a torus that touches its axis, which does not
-                // fold.
-                let off_axis = |p: Vec3| match classify(plane.direction(p - frame.origin()).x, LINEAR_RESOLUTION) {
+                // Within `ON_AXIS` of the axis a contact point lies on it, a pole only of the sphere; about the circle
+                // of a torus it would be a pole of a torus that touches its axis, which does not fold.
+                let off_axis = |p: Vec3| match classify(plane.direction(p - frame.origin()).x, ON_AXIS) {
                     Comparison::Greater => true,
                     Comparison::Within => on_axis,
                     Comparison::Less => false,
@@ -1429,8 +1437,8 @@ impl Blended {
     }
 
     /// The pole where the contact curve with the support `side` collapses to a point: the contact point of a blend
-    /// folded about an axis that lies on the axis (the sphere that rounds the rim of a rod with the radius of the rod
-    /// touches its end in the point on the axis); empty otherwise.
+    /// folded about an axis that lies on the axis, within [`ON_AXIS`] (the sphere that rounds the rim of a rod with the
+    /// radius of the rod touches its end in the point on the axis); empty otherwise.
     ///
     /// Addition: the contact curve of such a side is no curve, and the callers leave it out.
     pub fn pole(&self, side: SupportSide) -> Option<Vec3> {
@@ -1439,8 +1447,8 @@ impl Blended {
         };
         let p = self.contact_ref[side.index()].position;
         let rho = (p - frame.origin()).perpendicular_to(frame.z()).length();
-        // Within the linear resolution of the axis the contact point lies on it; a distance is not negative.
-        match classify(rho, LINEAR_RESOLUTION) {
+        // A distance is not negative.
+        match classify(rho, ON_AXIS) {
             Comparison::Less | Comparison::Within => Some(p),
             Comparison::Greater => None,
         }
@@ -1603,13 +1611,13 @@ impl Blended {
     }
 
     /// The circle that `point` describes about the axis of `frame`, with the angle about the axis from the x of the
-    /// frame as its parameter; empty for a point on the axis, within the linear resolution of it as the folding and
+    /// frame as its parameter; empty for a point on the axis, within [`ON_AXIS`] of it as the folding and
     /// [`Blended::pole`] decide.
     fn around_axis(&self, frame: &Frame, point: Vec3) -> Option<Curve> {
         let d = point - frame.origin();
         let h = d.dot(frame.z());
         let rho = d.perpendicular_to(frame.z()).length();
-        let off_axis = match classify(rho, LINEAR_RESOLUTION) {
+        let off_axis = match classify(rho, ON_AXIS) {
             Comparison::Greater => true,
             Comparison::Less | Comparison::Within => false,
         };
@@ -1925,6 +1933,26 @@ mod tests {
         );
         let pole = ball.pole(SupportSide::Right).expect("the contact on the top is a pole");
         assert!(pole.dist(Vec3::new(0.0, 0.0, height)) < 1e-12, "{pole:?}");
+        // The sphere and the pole stand for a circle of contact whose diameter meets the linear resolution, no wider.
+        let with = |r: f64| {
+            Surface::blend(
+                &support(&mantle, NormalSide::Negative),
+                &support(&top, NormalSide::Negative),
+                &section(r),
+                &rim,
+                0.0,
+                2.0 * PI,
+                true,
+                SEEDS,
+            )
+            .expect("folds")
+        };
+        let narrow = with(radius - 0.9 * ON_AXIS);
+        assert!(matches!(narrow.surface, Surface::Sphere(_)) && narrow.pole(SupportSide::Right).is_some());
+        let wide = with(radius - 1.1 * ON_AXIS);
+        assert!(matches!(wide.surface, Surface::Torus(_)) && wide.pole(SupportSide::Right).is_none());
+        wide.contact(SupportSide::Right, 0.0, 1.0)
+            .expect("a circle that small is a contact curve");
         assert!(
             b.pole(SupportSide::Left).is_none() && b.pole(SupportSide::Right).is_none(),
             "the torus has none"
