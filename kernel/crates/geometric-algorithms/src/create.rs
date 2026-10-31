@@ -410,31 +410,6 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
     (Surface::Cone(cone), start, end)
 }
 
-/// The components of a direction along the parameter axes of `plane`.
-pub(crate) fn along(plane: &Plane, d: Vec3) -> Vec2 {
-    Vec2::new(d.dot(plane.frame().x()), d.dot(plane.frame().y()))
-}
-
-/// The frame in the plane of the axes `x` and `y` of a plane curve: x projected and normalized, y the projected x
-/// turned by ±90° towards the projected y, so that the invariant of [`Frame2`] holds exactly.
-fn frame_in(plane: &Plane, frame: &Frame) -> Frame2 {
-    let x = along(plane, frame.x())
-        .normalized()
-        .expect("the axes of a curve in a plane lie in the plane");
-    let turned = x.perpendicular();
-    // The y axis of a curve in the plane lies in the plane, perpendicular to x: its dot product with the turned x is
-    // ±1.
-    let y = match compare_exact(
-        along(plane, frame.y()).dot(turned),
-        0.0,
-        "the y axis of a curve in the plane against its turned x axis, which is ±1",
-    ) {
-        Ordering::Greater | Ordering::Equal => turned,
-        Ordering::Less => -turned,
-    };
-    Frame2::new(plane.uv_of(frame.origin(), Vec2::ZERO), x, y)
-}
-
 /// True if the curve lies in `plane` within the resolutions the exact conversion into its parameter plane needs: a
 /// line with its origin on the plane within the linear resolution and its direction in the plane within the angular
 /// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise, a NURBS curve with
@@ -465,26 +440,6 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
         && classify(tilt, ANGULAR_RESOLUTION) == Comparison::Within
 }
 
-/// The projection of `line` onto `plane` in its coordinates, with the parameter of the line: exact for a line in the
-/// plane, and for a line parallel to it within its height above the plane, because the projection is affine. A line
-/// within the tolerance of a plane but not within the linear resolution (an edge 1.07e-5 above a face, which the sum
-/// of the tolerances of an edge and a face takes as lying on it) needs its curve on the plane all the same.
-///
-/// # Preconditions
-/// The line is not perpendicular to the plane.
-pub(crate) fn line_on_plane(line: &Line, plane: &Plane) -> PCurve {
-    let direction = along(plane, line.direction());
-    assert!(
-        compare_exact(
-            direction.length(),
-            0.0,
-            "the precondition that the line is not perpendicular, as given"
-        ) == Ordering::Greater,
-        "a line perpendicular to the plane has no curve on it: {line:?}"
-    );
-    PCurve::Line2(Line2::new(plane.uv_of(line.origin(), Vec2::ZERO), direction))
-}
-
 /// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane; a
 /// NURBS curve with its control points in those coordinates, the same knots and weights, exact because the map into
 /// the plane is affine.
@@ -494,10 +449,12 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
         "the curve does not lie in the plane within the resolutions: {curve:?}"
     );
     match curve {
-        Curve::Line(line) => line_on_plane(line, plane),
-        Curve::Circle(circle) => PCurve::Circle2(Circle2::new(frame_in(plane, circle.frame()), circle.radius())),
+        Curve::Line(line) => plane.line_on_plane(line),
+        Curve::Circle(circle) => {
+            PCurve::Circle2(Circle2::new(circle.frame().frame2_in(plane.frame()), circle.radius()))
+        }
         Curve::Ellipse(ellipse) => PCurve::Ellipse2(Ellipse2::new(
-            frame_in(plane, ellipse.frame()),
+            ellipse.frame().frame2_in(plane.frame()),
             ellipse.major(),
             ellipse.minor(),
         )),
@@ -507,7 +464,7 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
                 Arc::clone(n.knots()),
                 points,
                 n.weights().to_vec(),
-                along(plane, n.winding()),
+                plane.frame().local_vector(n.winding()).xy(),
             )
             .expect("the image of a regular curve in its own plane is regular");
             PCurve::Nurbs2(Arc::new(image))
@@ -869,8 +826,8 @@ pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Option<PCurve> 
     let (f, e) = (cylinder.frame(), ellipse.frame());
     let r = cylinder.radius();
     let (a, b) = (e.x() * ellipse.major(), e.y() * ellipse.minor());
-    let across = |v: Vec3| Vec2::new(v.dot(f.x()), v.dot(f.y()));
-    let (centre, a2, b2) = (across(e.origin() - f.origin()), across(a), across(b));
+    let across = |v: Vec3| f.local_vector(v).xy();
+    let (centre, a2, b2) = (f.local(e.origin()).xy(), across(a), across(b));
     // The sense of the turn: the sign of the area spanned by the projected semi-axes, ±r² for a section of the
     // cylinder. A projection that spans no area is no section; a sign taken from a near zero yields an expected B′ of
     // length r opposite to a B′ near zero, which the offset below refuses.

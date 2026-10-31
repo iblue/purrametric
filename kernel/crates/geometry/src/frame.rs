@@ -178,6 +178,33 @@ impl Frame {
         self.x * d.x + self.y * d.y
     }
 
+    /// This frame seen in the parameter plane of `plane`: the origin in its coordinates, x projected and normalized, y
+    /// the projected x turned by ±90° towards the projected y, so that the invariant of [`Frame2`] holds exactly. For
+    /// a frame tilted against the plane, e.g. of an edge that lies on it only within its tolerance, the axes in the
+    /// plane are no longer shortened; the curve on them deviates from the projection by about s²·r/2 for a tilt s and
+    /// a size r, far below that tolerance.
+    ///
+    /// # Preconditions
+    /// The x axis is not perpendicular to `plane`.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    pub fn frame2_in(&self, plane: &Frame) -> Frame2 {
+        let Some(x) = plane.local_vector(self.x).xy().normalized() else {
+            panic!("the x axis of a frame perpendicular to a plane has no image in it: {self:?} in {plane:?}");
+        };
+        let turned = x.perpendicular();
+        let y = match compare_exact(
+            plane.local_vector(self.y).xy().dot(turned),
+            0.0,
+            "the y axis of a frame nearly in the plane against its turned x axis, which is ±1",
+        ) {
+            Ordering::Greater | Ordering::Equal => turned,
+            Ordering::Less => -turned,
+        };
+        Frame2::new(plane.local(self.origin).xy(), x, y)
+    }
+
     /// The radial direction r(angle) = cos(angle)·x + sin(angle)·y.
     pub fn radial(&self, angle: f64) -> Vec3 {
         self.radial_derivative(angle, 0)
@@ -446,6 +473,47 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         a.dist(b) <= 1e-12
+    }
+
+    #[test]
+    fn a_frame_in_a_plane_has_its_axes_and_its_origin_in_the_coordinates_of_the_plane() {
+        let plane = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::Y).expect("frame");
+        let frame = Frame::new(Vec3::new(4.0, 6.0, 3.0), Vec3::Z, Vec3::X).expect("frame");
+        let image = frame.frame2_in(&plane);
+        assert!((image.origin() - Vec2::new(4.0, -3.0)).length() <= 1e-12);
+        assert!((image.x() - Vec2::new(0.0, -1.0)).length() <= 1e-12);
+        assert!((image.y() - Vec2::new(1.0, 0.0)).length() <= 1e-12);
+        assert!(!image.is_mirrored());
+    }
+
+    #[test]
+    fn a_frame_seen_from_behind_its_plane_is_mirrored_in_it() {
+        let plane = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
+        let frame = Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::X).expect("frame");
+        assert!(frame.frame2_in(&plane).is_mirrored());
+    }
+
+    /// The projection of an axis tilted by s has the squared length 1 − s², which at s = 1e-5 is no unit vector for
+    /// the invariant of [`Frame2`].
+    #[test]
+    fn a_frame_tilted_against_its_plane_has_unit_axes_in_it() {
+        let tilt = 1e-5;
+        let plane = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
+        let frame = Frame::new(Vec3::ZERO, Vec3::new(tilt, tilt, 1.0), Vec3::X).expect("frame");
+        assert!(!plane.local_vector(frame.x()).xy().is_unit());
+        let image = frame.frame2_in(&plane);
+        assert!(image.x().is_unit() && image.y().is_unit());
+        assert!(!image.is_mirrored());
+        assert!((image.x() - Vec2::new(1.0, 0.0)).length() <= tilt * tilt);
+    }
+
+    #[test]
+    #[should_panic(expected = "has no image in it")]
+    fn a_frame_with_its_x_axis_along_the_normal_of_a_plane_is_a_bug() {
+        let plane = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
+        Frame::new(Vec3::ZERO, Vec3::X, Vec3::Z)
+            .expect("frame")
+            .frame2_in(&plane);
     }
 
     #[test]

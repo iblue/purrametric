@@ -28,15 +28,13 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    AnalyticSurface, Curve, CurveEval, DomainLimit, Line, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
-    representative_from,
+    Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_parameters, larger_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters, larger_exact,
     smaller_exact,
 };
 
-use crate::create::along;
 use crate::curve_distance::{is_longer_than, project};
 use crate::surface_axial::{about, axial, common_axis};
 use crate::surface_distance;
@@ -338,14 +336,20 @@ fn plane_plane(a: &Plane, b: &Plane, region: &SearchRegion, tol: f64) -> Geometr
     let (ha, hb) = (na.dot(a.frame().origin()), nb.dot(b.frame().origin()));
     let on_both = (nb.cross(c) * ha + c.cross(na) * hb) * (1.0 / c.dot(c));
     let x = on_both + d * (region.space.center() - on_both).dot(d);
-    let pa = PCurve::Line2(Line2::new(a.uv_of(x, Vec2::ZERO), along(a, d)));
-    let pb = PCurve::Line2(Line2::new(b.uv_of(x, Vec2::ZERO), along(b, d)));
+    let line = Line::new(x, d);
+    let (pa, pb) = (a.line_on_plane(&line), b.line_on_plane(&line));
     let Some((t0, t1)) = line_range(x, d, &pa, &pb, region) else {
         return Geometry::default();
     };
-    let line = Curve::Line(Line::new(x, d));
     Geometry {
-        branches: vec![Raw::exact(line, pa, pb, (t0, t1), false, Contact::Transversal)],
+        branches: vec![Raw::exact(
+            Curve::Line(line),
+            pa,
+            pb,
+            (t0, t1),
+            false,
+            Contact::Transversal,
+        )],
         ..Geometry::default()
     }
 }
@@ -730,9 +734,9 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, FIT_ACCURACY, Frame, Sphere};
-    use pm_numerics::Box2;
+    use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, FIT_ACCURACY, Frame, Line2, Sphere};
     use pm_numerics::Box3;
+    use pm_numerics::{Box2, Vec2};
 
     use super::*;
     use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};

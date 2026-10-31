@@ -1,8 +1,9 @@
 //! The plane: S(u, v) = o + u·x + v·y, u and v arc lengths.
 
+use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
 use crate::curve::Curve;
@@ -11,7 +12,9 @@ use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
+use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
+use crate::pcurve::PCurve;
 use crate::periodic::single_span;
 use crate::surface::Surface;
 
@@ -35,6 +38,30 @@ impl Plane {
     /// The frame: origin, the parameter axes x and y, the normal axis z.
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// The projection of `line` onto this plane in its coordinates, with the parameter of the line: exact for a line
+    /// in the plane, and for a line parallel to it within its height above the plane, because the projection is
+    /// affine. A line within the tolerance of a plane but not within the linear resolution (an edge 1.07e-5 above a
+    /// face, which the sum of the tolerances of an edge and a face takes as lying on it) needs its curve on the plane
+    /// all the same.
+    ///
+    /// # Preconditions
+    /// The line is not perpendicular to the plane.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn line_on_plane(&self, line: &Line) -> PCurve {
+        let direction = self.frame.local_vector(line.direction()).xy();
+        assert!(
+            compare_exact(
+                direction.length(),
+                0.0,
+                "the precondition that the line is not perpendicular, as given"
+            ) == Ordering::Greater,
+            "a line perpendicular to the plane has no curve on it: {line:?}"
+        );
+        PCurve::Line2(Line2::new(self.frame.local(line.origin()).xy(), direction))
     }
 }
 
@@ -158,6 +185,7 @@ impl BitHash for Plane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eval::{CurveEval, PCurveEval};
     use crate::test_support::*;
 
     fn plane() -> Plane {
@@ -166,6 +194,38 @@ mod tests {
 
     fn region() -> Box2 {
         Box2::new(Vec2::new(-2.0, 0.5), Vec2::new(1.0, 3.0))
+    }
+
+    #[test]
+    fn a_line_in_the_plane_keeps_its_parameter_on_it() {
+        let plane = plane();
+        let f = plane.frame();
+        let line = Line::new(f.origin() + f.x() * 2.0 + f.y(), (f.x() * 3.0 + f.y() * 4.0) * 0.2);
+        let on_plane = plane.line_on_plane(&line);
+        for t in [-1.0, 0.0, 2.5] {
+            let uv = on_plane.eval(t);
+            assert!(plane.eval(uv.x, uv.y).dist(line.eval(t)) <= 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_line_above_the_plane_is_projected_with_its_parameter() {
+        let plane = plane();
+        let f = plane.frame();
+        let height = 1.07e-5;
+        let line = Line::new(f.origin() + f.y() + f.z() * height, f.x());
+        let on_plane = plane.line_on_plane(&line);
+        for t in [0.0, 3.0] {
+            let uv = on_plane.eval(t);
+            assert!(plane.eval(uv.x, uv.y).dist(line.eval(t) - f.z() * height) <= 1e-12);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "has no curve on it")]
+    fn a_line_perpendicular_to_the_plane_is_a_bug() {
+        let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+        plane.line_on_plane(&Line::new(Vec3::ZERO, Vec3::Z));
     }
 
     #[test]

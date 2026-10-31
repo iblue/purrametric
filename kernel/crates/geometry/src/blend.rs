@@ -22,7 +22,7 @@ use crate::circle2::Circle2;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::eval::{CurveEval, SurfaceEval};
-use crate::frame::{Frame, Frame2};
+use crate::frame::Frame;
 use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line::Line;
 use crate::line2::Line2;
@@ -1276,23 +1276,19 @@ impl Blended {
         let on_blend = self.along(point.v);
         let mut deviation = 0.0;
         let on_support = match (support, self.folded()) {
-            (Surface::Plane(p), Symmetry::Translation(d)) => PCurve::Line2(Line2::new(
-                p.frame().local(point.position - d * self.t_ref).xy(),
-                p.frame().local_vector(d).xy(),
-            )),
-            (Surface::Plane(p), Symmetry::Rotation(frame)) => {
+            // The contact curve lies on the plane within the tolerance of the edge, not within the resolutions: a
+            // circle of an imported edge may be tilted against it.
+            (Surface::Plane(p), Symmetry::Translation(_)) => {
+                let Curve::Line(line) = &curve else {
+                    unreachable!("a contact curve along a translation is a line")
+                };
+                p.line_on_plane(line)
+            }
+            (Surface::Plane(p), Symmetry::Rotation(_)) => {
                 let Curve::Circle(circle) = &curve else {
                     unreachable!("a contact curve about an axis is a circle")
                 };
-                let f = p.frame();
-                PCurve::Circle2(Circle2::new(
-                    Frame2::new(
-                        f.local(circle.frame().origin()).xy(),
-                        f.local_vector(frame.x()).xy(),
-                        f.local_vector(frame.y()).xy(),
-                    ),
-                    circle.radius(),
-                ))
+                PCurve::Circle2(Circle2::new(circle.frame().frame2_in(p.frame()), circle.radius()))
             }
             (_, Symmetry::Translation(d)) => {
                 let along = support.derivatives(point.uv.x, point.uv.y, 1).at(0, 1).dot(d);
@@ -1902,6 +1898,44 @@ mod tests {
         .expect("folds");
         assert!(foot.centre_at(0.0).dist(Vec3::new(radius + R, 0.0, height + R)) < 1e-14);
         check_against_definition(&foot, [&mantle, &top], &[0.5, 3.0]);
+    }
+
+    /// An edge tilted by 1e-5 against its plane, as the tolerance 1e-4 of an imported circle of radius 10 allows.
+    #[test]
+    fn the_contact_curve_on_a_plane_of_a_circle_tilted_within_the_tolerance_of_its_edge_is_a_circle_in_the_plane() {
+        let (radius, height, tilt) = (5.0, 3.0, 1e-5);
+        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::new(tilt, 0.0, 1.0), Vec3::X).expect("frame"),
+            radius,
+        ));
+        let hole = Surface::blend(
+            &support(&top, NormalSide::Negative),
+            &support(&mantle, NormalSide::Positive),
+            &section(R),
+            &circle,
+            0.0,
+            2.0 * PI,
+            true,
+            SEEDS,
+        )
+        .expect("folds");
+        let contact = hole.contact(SupportSide::Left, 0.0, 2.0 * PI).expect("a contact curve");
+        let PCurve::Circle2(on_plane) = &contact.on_support else {
+            panic!("a circle")
+        };
+        assert!(on_plane.frame().x().is_unit() && on_plane.frame().y().is_unit());
+        assert!(!on_plane.frame().is_mirrored());
+        // The shortening of the projection, s²·r/2 with s the tilt, is far below the tolerance of the edge.
+        let Surface::Plane(p) = &top else { panic!("a plane") };
+        for t in [0.0, 1.0, 2.5, 4.0] {
+            let projected = p.frame().local(contact.curve.eval(t)).xy();
+            assert!((projected - on_plane.eval(t)).length() < tilt * tilt * (radius + R));
+        }
     }
 
     #[test]

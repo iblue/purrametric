@@ -62,7 +62,7 @@ use pm_numerics::{
     classify, compare_exact, is_finite_range, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
-use crate::create::{distance_along, has_inverse, in_plane, line_on_plane, on_cylinder};
+use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{distance_samples, is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
@@ -450,7 +450,7 @@ impl<'g> Job<'g> {
                 // A line is projected: it may lie within the tolerance of the plane but not within the resolution
                 // the exact conversion of a conic needs.
                 let section = match self.curve {
-                    Curve::Line(line) => self.whole(line_on_plane(line, plane), highest),
+                    Curve::Line(line) => self.whole(plane.line_on_plane(line), highest),
                     _ => match in_plane(self.curve, plane) {
                         Some(pcurve) => self.whole(pcurve, highest),
                         None => self.fitted(self.t0, self.t1, highest)?,

@@ -12,12 +12,11 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface,
-    SurfaceEval, covers_period,
+    Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval, covers_period,
 };
 use pm_numerics::{Box2, Comparison, Transform, Vec2, Vec3, classify, compare_parameters, larger_exact, smaller_exact};
 
-use crate::create::{along, lies_in_plane, on_plane};
+use crate::create::{lies_in_plane, on_plane};
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, Contact, GeometricAlgorithmsCurve, SearchRegion};
 
@@ -252,7 +251,7 @@ fn clip(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> Option<(f64, f64)> {
 /// at the parameter s: on a plane its image, on a cylinder or an extrusion the line of constant u = s.
 fn lift(surface: &Surface, s: f64, x: Vec3, d: Vec3) -> PCurve {
     match surface {
-        Surface::Plane(p) => PCurve::Line2(Line2::new(p.uv_of(x, Vec2::ZERO), along(p, d))),
+        Surface::Plane(p) => p.line_on_plane(&Line::new(x, d)),
         Surface::Cylinder(c) => {
             let f = c.frame();
             PCurve::Line2(Line2::new(Vec2::new(s, f.local(x).z), Vec2::new(0.0, d.dot(f.z()))))
