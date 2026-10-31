@@ -11,13 +11,16 @@
 //! ([`BlendProjection`]), a special case of the general way tested against it.
 
 use std::cell::{Cell, OnceCell};
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
     AnalyticSurface, BlendSurface, CurveEval, ExtrusionSurface, ParameterAxis, SectionCircle, Surface, SurfaceEval,
     clamp_periodic, representative_in,
 };
-use pm_numerics::{Box2, Box3, BoxTree, Newton, Vec2, Vec3};
+use pm_numerics::{
+    Box2, Box3, BoxTree, Comparison, Newton, Vec2, Vec3, classify, compare_exact, larger_exact, smaller_exact,
+};
 use pm_trace::{Counter, Trace};
 
 use crate::curve_distance::distance_samples;
@@ -57,7 +60,10 @@ pub(crate) fn max_distance(
     inside: impl Fn(Vec2) -> bool,
     tol: f64,
 ) -> DistanceCheck {
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     assert!(
         uv.is_finite() && !uv.is_empty(),
         "the largest distance needs a finite range, got {uv:?}"
@@ -73,10 +79,16 @@ pub(crate) fn max_distance(
             }
             let p = surface.eval(u, v);
             let (_, d) = project(other, p, other_uv);
-            if d > tol {
-                return DistanceCheck::Exceeds(p, d);
+            // A distance against the tolerance: within it the point lies on the other surface.
+            match classify(d, tol) {
+                Comparison::Greater => return DistanceCheck::Exceeds(p, d),
+                Comparison::Less | Comparison::Within => {}
             }
-            largest = largest.max(d);
+            largest = larger_exact(
+                largest,
+                d,
+                "distances of samples, the largest of which is the answer; a tie changes nothing",
+            );
         }
     }
     DistanceCheck::Within(largest)
@@ -90,13 +102,14 @@ fn best_on_side(foot: f64, lo: f64, hi: f64, circle: bool, distance: impl Fn(f64
         return inside;
     }
     match (lo.is_finite(), hi.is_finite()) {
-        (true, true) => {
-            if distance(hi) < distance(lo) {
-                hi
-            } else {
-                lo
-            }
-        }
+        (true, true) => match compare_exact(
+            distance(hi),
+            distance(lo),
+            "the nearer of two candidates, on equal distances lo, so the answer does not depend on rounding",
+        ) {
+            Ordering::Less => hi,
+            Ordering::Equal | Ordering::Greater => lo,
+        },
         (true, false) => lo,
         (false, true) => hi,
         (false, false) => foot,
@@ -115,10 +128,27 @@ fn reference(lo: f64, hi: f64) -> f64 {
 }
 
 /// Keeps the better of two candidates: the smaller distance, on equal distances the lexicographically smaller (u, v).
+/// Compared exactly, so that the winner does not depend on the order of the candidates.
 fn better(best: &mut Option<(Vec2, f64)>, uv: Vec2, d: f64) {
     let replace = match best {
         None => true,
-        Some((b, bd)) => d < *bd || (d == *bd && (uv.x, uv.y) < (b.x, b.y)),
+        Some((b, bd)) => {
+            compare_exact(
+                d,
+                *bd,
+                "the nearer of candidates, a total order with (u, v) so that their order does not matter",
+            )
+            .then(compare_exact(
+                uv.x,
+                b.x,
+                "candidates at equal distances, ordered by (u, v) so that their order does not matter",
+            ))
+            .then(compare_exact(
+                uv.y,
+                b.y,
+                "candidates at equal distances, ordered by (u, v) so that their order does not matter",
+            )) == Ordering::Less
+        }
     };
     if replace {
         *best = Some((uv, d));
@@ -185,16 +215,31 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for corner in profile.corners() {
         let foot = (p - corner).dot(d);
-        lo = lo.min(foot);
-        hi = hi.max(foot);
+        lo = smaller_exact(
+            lo,
+            foot,
+            "feet of the corners, the outermost of which bound them; a tie changes nothing",
+        );
+        hi = larger_exact(
+            hi,
+            foot,
+            "feet of the corners, the outermost of which bound them; a tie changes nothing",
+        );
     }
-    let (v0, v1) = if uv.max.y < lo {
-        (uv.max.y, uv.max.y)
-    } else if uv.min.y > hi {
-        (uv.min.y, uv.min.y)
-    } else {
-        (uv.min.y.max(lo), uv.max.y.min(hi))
-    };
+    // Cutting [v0, v1] to the range of the feet changes no clamped value, whichever way a tie goes.
+    let (v0, v1) =
+        if compare_exact(uv.max.y, lo, "a bound against the feet; a tie changes no clamped value") == Ordering::Less {
+            (uv.max.y, uv.max.y)
+        } else if compare_exact(uv.min.y, hi, "a bound against the feet; a tie changes no clamped value")
+            == Ordering::Greater
+        {
+            (uv.min.y, uv.min.y)
+        } else {
+            (
+                larger_exact(uv.min.y, lo, "a bound cut to the feet; a tie changes no clamped value"),
+                smaller_exact(uv.max.y, hi, "a bound cut to the feet; a tie changes no clamped value"),
+            )
+        };
     project_general(surface, p, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
 }
 
@@ -329,7 +374,13 @@ impl General {
             steps
                 .iter()
                 .all(|&(di, dj)| match (i.checked_add_signed(di), j.checked_add_signed(dj)) {
-                    (Some(k), Some(l)) if k < nu && l < nv && (rim(i, j) || !rim(k, l)) => at(i, j) <= at(k, l),
+                    (Some(k), Some(l)) if k < nu && l < nv && (rim(i, j) || !rim(k, l)) => {
+                        compare_exact(
+                            at(i, j),
+                            at(k, l),
+                            "distances of samples: a local minimum of the grid starts Newton, a tie from both",
+                        ) != Ordering::Greater
+                    }
                     _ => true,
                 })
         };
@@ -339,7 +390,7 @@ impl General {
         let mut best = None;
         let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
         for (reach, a, b) in areas {
-            if best.is_some_and(|(_, d): (Vec2, f64)| reach > d) {
+            if best.is_some_and(|(_, d): (Vec2, f64)| farther_than_best(reach, d)) {
                 break;
             }
             let (is, js) = (self.owned(0, a), self.owned(1, b));
@@ -414,11 +465,38 @@ fn side_foot(s: &Surface, p: Vec3, line: ParameterAxis, side: f64, start: f64, b
         let (slope, curvature) = s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
         ([slope], [[curvature]])
     };
-    if target <= 0.0 {
+    if compare_exact(
+        target,
+        0.0,
+        "a target from a speed as computed: only 0 means the line does not move",
+    ) != Ordering::Greater
+    {
         return None;
     }
     let [w] = Newton::solve(along, [start], [bounds.0], [bounds.1], target).ok()?;
     Some(point(w))
+}
+
+/// True if a span area whose box lies at the distance `reach` from the point lies farther than the best candidate so
+/// far, at the distance `best`: it holds no better candidate, and the visit stops. Exact: a box at the best distance
+/// may hold a candidate that wins the tie by (u, v), so it is visited.
+fn farther_than_best(reach: f64, best: f64) -> bool {
+    compare_exact(
+        reach,
+        best,
+        "the distance of a box against the best candidate: only a farther box holds no better one",
+    ) == Ordering::Greater
+}
+
+/// The order of span areas as (distance of their box, index): nearest first, on equal distances by index, exactly, so
+/// that the order of the visit does not depend on rounding.
+fn nearer_area(x: (f64, usize), y: (f64, usize)) -> Ordering {
+    compare_exact(
+        x.0,
+        y.0,
+        "distances of boxes, sorted exactly with the index as the tie break",
+    )
+    .then(x.1.cmp(&y.1))
 }
 
 /// The span areas of a range by the boxes of the surface over them, to visit them nearest to a point first (see the
@@ -460,7 +538,7 @@ impl NearestAreas {
             if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
         };
         let mut loose: Vec<(f64, usize)> = self.loose.iter().map(|&k| (reach(k), k)).collect();
-        loose.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        loose.sort_by(|x, y| nearer_area(*x, *y));
         let mut loose = loose.into_iter().peekable();
         let mut near = self
             .tree
@@ -472,7 +550,7 @@ impl NearestAreas {
             .peekable();
         std::iter::from_fn(move || {
             let take_loose = match (loose.peek(), near.peek()) {
-                (Some(x), Some(y)) => x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).is_lt(),
+                (Some(x), Some(y)) => nearer_area(*x, *y).is_lt(),
                 (Some(_), None) => true,
                 (None, _) => false,
             };
@@ -599,7 +677,7 @@ impl<'s> BlendProjection<'s> {
         let rim = |i: usize| i == 0 || i + 1 == n;
         let mut best = None;
         for (reach, k) in self.areas.nearest_first(p) {
-            if best.is_some_and(|(_, d): (Vec2, f64)| reach > d) {
+            if best.is_some_and(|(_, d): (Vec2, f64)| farther_than_best(reach, d)) {
                 break;
             }
             let owned = owned_starts(n, self.spans, k);
@@ -620,10 +698,14 @@ impl<'s> BlendProjection<'s> {
             }
             for i in owned {
                 let neighbours = [i.checked_sub(1), (i + 1 < n).then_some(i + 1)];
-                let lowest = neighbours
-                    .into_iter()
-                    .flatten()
-                    .all(|j| rim(j) || at(i).distance <= at(j).distance);
+                let lowest = neighbours.into_iter().flatten().all(|j| {
+                    rim(j)
+                        || compare_exact(
+                            at(i).distance,
+                            at(j).distance,
+                            "distances of samples: a local minimum starts Newton, a tie from both",
+                        ) != Ordering::Greater
+                });
                 if rim(i) || !lowest {
                     continue;
                 }

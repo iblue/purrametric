@@ -266,7 +266,7 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         // Cut where the ranges left anything but the whole piece, whose ends the parts keep exactly.
         let cut = kept.len() != 1 || !at_stop(kept[0].0, p0) || !at_stop(kept[0].1, p1);
         for (x, y) in kept {
-            let at = |t: f64, stop: Option<Stop>, edge: f64| if t == edge { stop } else { None };
+            let at = |t: f64, stop: Option<Stop>, edge: f64| if at_stop(t, edge) { stop } else { None };
             let (s, e) = (at(x, start, p0), at(y, end, p1));
             let limit = |stop: Option<Stop>| match stop {
                 Some(Stop::Pole(_)) => Some(DomainLimit::Pole),
