@@ -10,9 +10,9 @@
 //!
 //! Some quantities are not measurements: knots of the same curve, values of the same origin whose order the
 //! construction guarantees, the nearer of two candidates where a tie changes nothing. They are compared exactly
-//! ([`compare_exact`] and [`smaller_exact`], [`larger_exact`], [`clamp_exact`] built on it), and the call says why. An
-//! ε there makes the comparison intransitive (a ≈ b, b ≈ c, but a ≉ c), breaks sorting and hides that one question is
-//! asked twice.
+//! ([`compare_exact`] and [`smaller_exact`], [`larger_exact`], [`smallest_exact`], [`largest_exact`], [`clamp_exact`]
+//! built on it), and the call says why. An ε there makes the comparison intransitive (a ≈ b, b ≈ c, but a ≉ c), breaks
+//! sorting and hides that one question is asked twice.
 //!
 //! Decision: one function for each kind of comparison, with the tolerance as an argument named at the call and derived
 //! from the tolerance model (linear, angle times lever, parameter resolution, second order). Rejected: an ε on every
@@ -175,6 +175,41 @@ pub fn larger_exact(a: f64, b: f64, reason: &'static str) -> f64 {
         Ordering::Greater | Ordering::Equal => a,
         Ordering::Less => b,
     }
+}
+
+/// The smallest of `values` and `ceiling`, compared exactly ([`compare_exact`]): `ceiling` without values, or where no
+/// value lies below it. Where values are equal, the earliest; `ceiling` before all of them.
+///
+/// The ceiling is part of the call, not a fallback for no values: it may be a value of its own, a bound or an infinity.
+///
+/// # Preconditions
+/// `ceiling` and every value are not NaN.
+///
+/// # Cost
+/// O(n) for n values, without allocation.
+#[inline]
+pub fn smallest_exact(values: impl IntoIterator<Item = f64>, ceiling: f64, reason: &'static str) -> f64 {
+    values
+        .into_iter()
+        .fold(ceiling, |smallest, value| smaller_exact(smallest, value, reason))
+}
+
+/// The largest of `values` and `floor`, compared exactly ([`compare_exact`]): `floor` without values, or where no
+/// value lies above it. Where values are equal, the earliest; `floor` before all of them.
+///
+/// The floor is part of the call, not a fallback for no values: it may be a value of its own, a bound or an infinity
+/// (0 loses negative values).
+///
+/// # Preconditions
+/// `floor` and every value are not NaN.
+///
+/// # Cost
+/// O(n) for n values, without allocation.
+#[inline]
+pub fn largest_exact(values: impl IntoIterator<Item = f64>, floor: f64, reason: &'static str) -> f64 {
+    values
+        .into_iter()
+        .fold(floor, |largest, value| larger_exact(largest, value, reason))
 }
 
 /// `value` restricted to [lo, hi], compared exactly ([`compare_exact`]): lo below it, hi above it, `value` itself
@@ -373,6 +408,57 @@ mod tests {
         // Where they are equal, the first; the zeros tell which.
         assert!(smaller_exact(-0.0, 0.0, REASON).is_sign_negative());
         assert!(larger_exact(0.0, -0.0, REASON).is_sign_positive());
+    }
+
+    #[test]
+    fn without_values_the_smallest_is_the_ceiling_and_the_largest_the_floor() {
+        assert_eq!(smallest_exact([], 2.0, REASON), 2.0);
+        assert_eq!(largest_exact([], -2.0, REASON), -2.0);
+        assert_eq!(smallest_exact([], f64::INFINITY, REASON), f64::INFINITY);
+        assert_eq!(largest_exact([], f64::NEG_INFINITY, REASON), f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn the_smallest_and_the_largest_are_the_pairs_folded() {
+        let values = [0.5, -3.0, 2.0, -1e-300, 2.0];
+        for bound in [-4.0, 0.0, 1.0, 3.0, f64::INFINITY, f64::NEG_INFINITY] {
+            let smallest = values.iter().fold(bound, |m: f64, &v| smaller_exact(m, v, REASON));
+            let largest = values.iter().fold(bound, |m: f64, &v| larger_exact(m, v, REASON));
+            assert_eq!(smallest_exact(values, bound, REASON), smallest, "below {bound}");
+            assert_eq!(largest_exact(values, bound, REASON), largest, "above {bound}");
+        }
+    }
+
+    #[test]
+    fn a_bound_beyond_the_values_stands_and_a_value_beyond_it_replaces_it() {
+        assert_eq!(largest_exact([-3.0, -2.0], 0.0, REASON), 0.0, "0 loses negative values");
+        assert_eq!(largest_exact([-3.0, -2.0], f64::NEG_INFINITY, REASON), -2.0);
+        assert_eq!(smallest_exact([3.0, 2.0], 0.0, REASON), 0.0);
+        assert_eq!(smallest_exact([3.0, 2.0], f64::INFINITY, REASON), 2.0);
+    }
+
+    #[test]
+    fn where_they_tie_the_bound_comes_first() {
+        // The zeros are equal, and their signs tell which one stood.
+        assert!(largest_exact([-0.0], 0.0, REASON).is_sign_positive());
+        assert!(largest_exact([0.0], -0.0, REASON).is_sign_negative());
+        assert!(smallest_exact([0.0], -0.0, REASON).is_sign_negative());
+        assert!(smallest_exact([-0.0], 0.0, REASON).is_sign_positive());
+        // Among values, the earliest.
+        assert!(largest_exact([0.0, -0.0], f64::NEG_INFINITY, REASON).is_sign_positive());
+        assert!(smallest_exact([-0.0, 0.0], f64::INFINITY, REASON).is_sign_negative());
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly comparable quantities are numbers, got 0 and NaN (values of a test)")]
+    fn a_largest_among_nan_is_a_bug_and_names_the_reason() {
+        let _ = largest_exact([-1.0, f64::NAN], 0.0, REASON);
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly comparable quantities are numbers, got 0 and NaN (values of a test)")]
+    fn a_smallest_among_nan_is_a_bug_and_names_the_reason() {
+        let _ = smallest_exact([1.0, f64::NAN], 0.0, REASON);
     }
 
     #[test]

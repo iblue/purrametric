@@ -3,7 +3,7 @@
 
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact,
-    smaller_exact,
+    largest_exact, smaller_exact, smallest_exact,
 };
 
 fn exact(a: f64, b: f64, reason: &'static str) -> f64 {
@@ -13,6 +13,10 @@ fn exact(a: f64, b: f64, reason: &'static str) -> f64 {
     let _ = compare_exact(a, b, reason);
     let _ = smaller_exact(a, b, "the nearer of two candidates, a tie changes nothing");
     let _ = larger_exact(a, b, "values of the same origin, ordered by their construction");
+    let _ = smallest_exact([a, b], 1.0, "the nearest of the candidates, a tie changes nothing");
+    let _ = largest_exact([a, b], 0.0, "values of the same origin, ordered by their construction");
+    let _ = smallest_exact([a, b], 1.0, "");
+    let _ = largest_exact([a, b], 0.0, reason);
     clamp_exact(a, 0.0, 1.0, reason)
 }
 

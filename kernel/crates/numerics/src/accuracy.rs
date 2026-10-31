@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance};
+use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance, larger_exact};
 use crate::math::sqrt;
 
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
@@ -79,6 +79,50 @@ const MAX_LOCAL_TOL_FACTOR: f64 = 100.0;
 /// tolerances. At the full [`MAX_LOCAL_TOL`] the minimum size is 10⁻² mm, well below the smallest manufactured detail
 /// of mechanical parts.
 pub const MIN_FEATURE_FACTOR: f64 = 10.0;
+
+/// The larger of the tolerances `a` and `b`: the tolerance that bounds both. For two stored tolerances, or a tolerance
+/// and a deviation that a result has to carry. Exact, because a stored tolerance is a value, not a measurement, and
+/// the larger one holds wherever the smaller one does.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn larger_tolerance(a: f64, b: f64) -> f64 {
+    larger_exact(
+        a,
+        b,
+        "stored tolerances, of which the largest bounds all; a tie changes nothing",
+    )
+}
+
+/// `tol`, at least [`LINEAR_RESOLUTION`], the lower bound of every tolerance: an empty tolerance means this value. Only
+/// for tolerances; a measured deviation reported as such keeps its value.
+///
+/// # Preconditions
+/// `tol` is not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn floored_tolerance(tol: f64) -> f64 {
+    larger_tolerance(tol, LINEAR_RESOLUTION)
+}
+
+/// The largest of `tols`, at least [`LINEAR_RESOLUTION`]: the tolerance that bounds them all, which is the lower bound
+/// without any. [`larger_tolerance`] over all of them; only for tolerances, like [`floored_tolerance`].
+///
+/// # Preconditions
+/// No tolerance is NaN.
+///
+/// # Cost
+/// O(n) for n tolerances, without allocation.
+#[inline]
+pub fn largest_tolerance(tols: impl IntoIterator<Item = f64>) -> f64 {
+    tols.into_iter().fold(LINEAR_RESOLUTION, larger_tolerance)
+}
 
 /// The parameter resolution at parameters of the magnitude `magnitude`: `PARAMETER_RESOLUTION` · (1 + |magnitude|).
 /// Absolute near 0, relative above 1, because parameters have no unit and the spacing of `f64` grows with their
@@ -241,6 +285,57 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_larger_tolerance_bounds_both_on_either_side() {
+        assert_eq!(larger_tolerance(1e-4, 1e-3), 1e-3);
+        assert_eq!(larger_tolerance(1e-3, 1e-4), 1e-3);
+        assert_eq!(larger_tolerance(1e-4, 1e-4), 1e-4);
+    }
+
+    #[test]
+    fn a_larger_tolerance_has_no_floor() {
+        assert_eq!(
+            larger_tolerance(0.0, LINEAR_RESOLUTION / TENTH),
+            LINEAR_RESOLUTION / TENTH
+        );
+    }
+
+    #[test]
+    fn a_floored_tolerance_is_at_least_the_resolution() {
+        assert_eq!(
+            floored_tolerance(0.0),
+            LINEAR_RESOLUTION,
+            "an empty tolerance means the resolution"
+        );
+        assert_eq!(floored_tolerance(LINEAR_RESOLUTION / TENTH), LINEAR_RESOLUTION);
+        assert_eq!(floored_tolerance(LINEAR_RESOLUTION), LINEAR_RESOLUTION);
+        assert_eq!(floored_tolerance(MAX_LOCAL_TOL), MAX_LOCAL_TOL);
+    }
+
+    #[test]
+    fn the_largest_tolerance_bounds_all_and_keeps_the_floor() {
+        assert_eq!(
+            largest_tolerance([]),
+            LINEAR_RESOLUTION,
+            "without tolerances, the lower bound"
+        );
+        assert_eq!(largest_tolerance([0.0, LINEAR_RESOLUTION / TENTH]), LINEAR_RESOLUTION);
+        assert_eq!(largest_tolerance([1e-4, MAX_LOCAL_TOL, 2e-5]), MAX_LOCAL_TOL);
+    }
+
+    #[test]
+    fn the_largest_of_one_tolerance_is_that_tolerance_floored() {
+        for tol in [0.0, LINEAR_RESOLUTION / TENTH, LINEAR_RESOLUTION, 1e-4, MAX_LOCAL_TOL] {
+            assert_eq!(largest_tolerance([tol]), floored_tolerance(tol), "{tol}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly comparable quantities are numbers")]
+    fn a_tolerance_of_nan_is_a_bug() {
+        let _ = largest_tolerance([1e-4, f64::NAN]);
+    }
 
     #[test]
     fn a_step_is_the_length_over_the_speed() {

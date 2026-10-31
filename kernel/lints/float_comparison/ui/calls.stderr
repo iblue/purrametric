@@ -24,7 +24,23 @@ LL |     let _ = compare_exact(a, b, reason);
    = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
 
 warning: the reason of an exact comparison is not a non-empty string literal
-  --> $DIR/calls.rs:16:30
+  --> $DIR/calls.rs:18:41
+   |
+LL |     let _ = smallest_exact([a, b], 1.0, "");
+   |                                         ^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: the reason of an exact comparison is not a non-empty string literal
+  --> $DIR/calls.rs:19:40
+   |
+LL |     let _ = largest_exact([a, b], 0.0, reason);
+   |                                        ^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: the reason of an exact comparison is not a non-empty string literal
+  --> $DIR/calls.rs:20:30
    |
 LL |     clamp_exact(a, 0.0, 1.0, reason)
    |                              ^^^^^^
@@ -32,7 +48,7 @@ LL |     clamp_exact(a, 0.0, 1.0, reason)
    = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
 
 warning: the tolerance of a comparison is a number chosen at the call
-  --> $DIR/calls.rs:22:47
+  --> $DIR/calls.rs:26:47
    |
 LL |     let chosen = compare_with_tolerance(a, b, 1e-6) == Comparison::Within;
    |                                               ^^^^
@@ -40,7 +56,7 @@ LL |     let chosen = compare_with_tolerance(a, b, 1e-6) == Comparison::Within;
    = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
 
 warning: the tolerance of a comparison is a number chosen at the call
-  --> $DIR/calls.rs:23:31
+  --> $DIR/calls.rs:27:31
    |
 LL |     let negated = classify(a, -1e-6) == Comparison::Less;
    |                               ^^^^^
@@ -48,7 +64,7 @@ LL |     let negated = classify(a, -1e-6) == Comparison::Less;
    = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
 
 warning: the tolerance of a comparison is a number chosen at the call
-  --> $DIR/calls.rs:24:54
+  --> $DIR/calls.rs:28:54
    |
 LL |     let method = d.is_parallel_within(Vec3::X, 10.0, 1e-4);
    |                                                      ^^^^
@@ -56,12 +72,12 @@ LL |     let method = d.is_parallel_within(Vec3::X, 10.0, 1e-4);
    = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
 
 warning: the tolerance of a comparison is a number chosen at the call
-  --> $DIR/calls.rs:25:47
+  --> $DIR/calls.rs:29:47
    |
 LL |     let path = Vec3::coincides(d, Vec3::ZERO, 1e-4);
    |                                               ^^^^
    |
    = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
 
-warning: 8 warnings emitted
+warning: 10 warnings emitted
 

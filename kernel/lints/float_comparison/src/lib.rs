@@ -112,6 +112,8 @@ const EXACT: &[(&str, usize)] = &[
     ("compare_exact", 2),
     ("smaller_exact", 2),
     ("larger_exact", 2),
+    ("smallest_exact", 2),
+    ("largest_exact", 2),
     ("clamp_exact", 3),
 ];
 
