@@ -63,6 +63,10 @@ fn rust_printers() -> String {
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a Release build has line tables only (debug = 1 in the workspace): gdb sees no variable to print"
+)]
 fn gdb_shows_the_kernels_types_as_a_developer_reads_them() {
     if std::env::var_os(SAMPLE_VARIABLE).is_some() {
         sample();
