@@ -825,7 +825,7 @@ pub(crate) fn pcurve_on(
     // fit; what the fit measures, and the curve, stay on the surface.
     let bounds = surface_bounds(surface);
     let deviation = |_: f64, fitted: Vec2, exact: Vec2| {
-        let fitted = bounds.held(fitted);
+        let fitted = bounds.map_or(fitted, |b| b.held(fitted));
         surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y))
     };
     let breaks = curve.spans(t0, t1);
@@ -840,22 +840,17 @@ pub(crate) fn pcurve_on(
         NurbsCurve2::fit(breaks, exact, deviation)
     };
     let (pcurve, error) = fitted.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?;
-    Ok((PCurve::Nurbs2(Arc::new(pcurve.held_in(bounds))), error))
+    let pcurve = match bounds {
+        Some(b) => pcurve.held_in(b),
+        None => pcurve,
+    };
+    Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
 }
 
 /// The range in the parameter plane a curve on `surface` stays in: the domain of a NURBS surface, whose evaluation ends
-/// at a side it does not continue; unbounded on the others.
-fn surface_bounds(surface: &Surface) -> Box2 {
-    match surface {
-        Surface::Nurbs(_) => surface.domain(Box2::unbounded()).bounds(),
-        Surface::Plane(_)
-        | Surface::Cylinder(_)
-        | Surface::Cone(_)
-        | Surface::Sphere(_)
-        | Surface::Torus(_)
-        | Surface::Extrusion(_)
-        | Surface::Blend(_) => Box2::unbounded(),
-    }
+/// at a side it does not continue; empty on the others, which evaluate everywhere.
+fn surface_bounds(surface: &Surface) -> Option<Box2> {
+    matches!(surface, Surface::Nurbs(_)).then(|| surface.domain(Box2::unbounded()).bounds())
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::continued_pcurve`].

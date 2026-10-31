@@ -1040,7 +1040,12 @@ fn leftmost_next(
 /// cylinder touches a plane runs between the circles where the cylinder meets two other planes. From the line the path
 /// runs around the second circle back to its tangent point; that circle is the ring, and the line joins the loops the
 /// circles become.
-fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> (Vec<LaneSpec>, Vec<usize>) {
+fn leftmost_ring(
+    world: &World,
+    piece: FaceId,
+    chains: &[Chain],
+    pending: &[usize],
+) -> Option<(Vec<LaneSpec>, Vec<usize>)> {
     let face = world.face(piece);
     let first = &chains[pending[0]];
     let start = first.lanes[0].start_vertex(world).expect("a chain of a net has ends");
@@ -1053,7 +1058,7 @@ fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
         let last = &current.lanes[current.lanes.len() - 1];
         let v = last.end_vertex(world).expect("a chain of a net has ends");
         if let Some(&(_, lanes, count)) = passed.iter().find(|(x, _, _)| *x == v) {
-            return (ring[lanes..].to_vec(), used[count..].to_vec());
+            return Some((ring[lanes..].to_vec(), used[count..].to_vec()));
         }
         passed.push((v, ring.len(), used.len()));
         let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
@@ -1063,11 +1068,25 @@ fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
         used.push(c);
         current = chain;
     }
-    inconsistent(world, piece, "a net of chains in a face closes no ring")
+    None
 }
 
 /// See [`crate::OperationsWorld::imprint_face`].
 pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId> {
+    try_imprint_face(world, face, edges)
+        .unwrap_or_else(|NoRing(piece)| inconsistent(world, piece, "a net of chains in a face closes no ring"))
+}
+
+/// A net of chains in the piece of a face closes no ring: chains whose ends lie apart from each other and from the
+/// loops of the piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoRing(pub(crate) FaceId);
+
+/// [`imprint_face`] for edges that need not bound anything: a blend whose contact curves do not close around a face.
+///
+/// # Errors
+/// [`NoRing`] for a net of chains that closes no ring; the pieces inserted before it stay.
+pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge]) -> Result<Vec<FaceId>, NoRing> {
     let chains = chains(world, face, edges);
     let mut pieces = vec![face];
     let mut piece_of = vec![face; chains.len()];
@@ -1110,7 +1129,7 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
                     part => {
                         let (ring, used) = match part {
                             Some(NetPart::Ring(ring, used)) => (ring, used),
-                            _ => leftmost_ring(world, piece, &chains, &in_piece),
+                            _ => leftmost_ring(world, piece, &chains, &in_piece).ok_or(NoRing(piece))?,
                         };
                         pending.retain(|c| !used.contains(c));
                         let ring = attached(
@@ -1151,7 +1170,7 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
     for &piece in &pieces {
         align_loops(world, piece);
     }
-    pieces
+    Ok(pieces)
 }
 
 /// The chains of `pending` (all in `piece` before it was split) that lie in the piece `new` split off it, by the

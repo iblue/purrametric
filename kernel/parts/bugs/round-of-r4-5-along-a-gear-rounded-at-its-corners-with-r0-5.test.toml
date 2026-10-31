@@ -1,0 +1,16 @@
+description = "Library part 00600312: Fillet 2 rounds a chain of edges with r = 4.5 across corners Fillet 1 rounded with r = 0.5. The contact curves on the end face give up over the stretches 0.5 long at those corners, so their chains close no ring on the face: this aborted (Internal.Inconsistent, a net of chains closes no ring). Expected for now: the clean failure Operation.Blend.Unclosed. Onshape builds the part, so the failure gives way to checked bodies when a round passes corners tighter than its radius."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 74
+edges = 216
+vertices = 144
+genus = 6
+volume = 49357.52401653953
+area = 18482.256388600526
+centroid = [0.00000000000007794257786017714, -0.00000000000021175343007226116, 0.00000000000000018061639138247876]

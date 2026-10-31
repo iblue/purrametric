@@ -60,7 +60,7 @@ use super::trace::{PieceEnd, PiecePlace, Traced, TracedPiece, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
 use crate::imprint::{
-    EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
+    EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, NoRing, PointGroups, split_edges, try_imprint_face,
 };
 
 /// A point of the table of sewing: a corner of the sheet or a point found in C2.
@@ -833,7 +833,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             Some(_) if whole.contains(&face) => {
                 return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
             }
-            Some(list) => imprint_face(world, face, list),
+            // Contact curves that end apart from each other on the support bound nothing there: a chain of rounds whose
+            // curves give up over the short stretches between them, as a radius larger than a concave corner does.
+            Some(list) => try_imprint_face(world, face, list).map_err(|NoRing(piece)| BlendError::Unclosed(piece))?,
             None => vec![face],
         };
         support_pieces.insert(face, pieces);

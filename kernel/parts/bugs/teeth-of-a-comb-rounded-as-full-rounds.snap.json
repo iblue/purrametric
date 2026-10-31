@@ -161,7 +161,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 908,
-        "CurveEvaluations": 89622,
+        "CurveEvaluations": 89722,
         "CurveSurfaceIntersections": 5323,
         "LeafCopies": 168,
         "Projections": 25977,
