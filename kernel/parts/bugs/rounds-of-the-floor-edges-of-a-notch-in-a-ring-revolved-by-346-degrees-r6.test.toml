@@ -1,0 +1,12 @@
+description = "Bug report 2026-10-30-235314 at 346°, one degree beyond the 345° of the report, as its note says: the ring of bugs/round-of-the-chord-edge-of-a-notched-ring-revolved-by-324-degrees-r12, the two circular edges of the inner side of the notch rounded with r = 6 (Fillet 6). It failed with CannotExtend from 346° up to 359°, the width of the strip (6 mm) more than half the gap between the end faces. The volume per degree equals that of the full turn (checked over 1° to 360°)."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 2148949.104652787
+area = 157957.1577054841
+centroid = [48.18099141048805, 45.41892429705655, -0.3658106589041355]

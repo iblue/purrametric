@@ -1,0 +1,12 @@
+description = "Bug report 2026-10-30-220631: a slot outline (two arcs of equal radius joined by tangent lines) on Top, cut along a chord and notched by a rectangle across it, revolved by 324° about a line beside it; the circular edge between the top of the notch and the chord face rounded with r = 12 (Fillet 6). It failed with CannotExtend from 324° up to 359° and built on the full turn: the planar end faces stand across the edge, but the reach of the blend asked one width beyond each end, more than half the gap of 36° between them. The volume per degree equals that of the full turn (checked over 1° to 360°)."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 1974096.4335285323
+area = 143673.7432454841
+centroid = [52.43581048709211, 47.68204065437785, -2.516050517676747]

@@ -23,7 +23,7 @@ use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
     BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, MixedOrder,
-    OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell,
+    OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell, SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -2010,12 +2010,10 @@ fn the_spandrel_of_a_right_corner_is_that_of_the_quarter_cylinder() {
     assert!(centroid.dist(Vec3::new(c, c, 0.0)) < 1e-12, "{centroid:?}");
 }
 
-#[test]
-fn the_rims_of_a_frustum_become_tori_between_cone_and_planes() {
-    // The frustum from radius 10 at y = 0 to 6 at y = 10 about the y axis, its two rims with r = 1: each removes its
-    // spandrel turned about the axis at the distance of its centroid (Pappus). The volume of the frustum is
-    // π·10/3·(100 + 60 + 36).
-    let mut world = World::new();
+/// The frustum from radius 10 at y = 0 to 6 at y = 10 about the y axis (its profile in the plane z = 0), revolved by
+/// `angle` from that plane, a full turn or less; with the edges of its two rims, rings on a full turn and arcs from the
+/// end face at the profile to the one at `angle` otherwise.
+fn frustum(world: &mut World, angle: f64) -> (BodyId, [EdgeId; 2]) {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let corners = [p(0.0, 0.0), p(10.0, 0.0), p(6.0, 10.0), p(0.0, 10.0)];
     let loops = [ProfileLoop {
@@ -2024,12 +2022,12 @@ fn the_rims_of_a_frustum_become_tori_between_cone_and_planes() {
             .collect(),
         corners: corners.to_vec(),
     }];
-    let profile = sheet(&mut world, &loops);
+    let profile = sheet(world, &loops);
     let body = world
         .revolve(
             profile,
             &Line::new(Vec3::ZERO, Vec3::Y),
-            2.0 * PI,
+            angle,
             Name::numbered(None, Token::Body, 2),
             |w, cell| {
                 let feature = Name::numbered(None, Token::Revolve, 1);
@@ -2039,30 +2037,63 @@ fn the_rims_of_a_frustum_become_tori_between_cone_and_planes() {
                         Token::Side,
                         w.edge(e).name().into_iter().cloned().collect(),
                     )),
+                    SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature, Token::Start, vec![])),
+                    SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature, Token::End, vec![])),
                     _ => None,
                 }
             },
         )
         .expect("a solid of revolution");
     world.remove_body(profile);
-    name_all(&mut world);
+    name_all(world);
     let rim = |world: &World, y: f64| {
         world
             .body(body)
             .edges()
-            .find(|e| e.is_ring() && (e.curve().eval(0.0).y - y).abs() < 1e-9)
+            .find(|e| matches!(e.curve(), Curve::Circle(_)) && (e.curve().eval(e.t0()).y - y).abs() < 1e-9)
             .map(|e| e.id())
             .expect("a rim")
     };
-    let (bottom, top) = (rim(&world, 0.0), rim(&world, 10.0));
-    let result = fillet(&mut world, body, &[(vec![bottom, top], 1.0)]).expect("the blend succeeds");
-    assert_eq!(result.faces.len(), 2);
+    (body, [rim(world, 0.0), rim(world, 10.0)])
+}
+
+/// The volume of the frustum of [`frustum`] revolved by `angle`, its two rims rounded with r = 1: each removes its
+/// spandrel turned about the axis at the distance of its centroid (Pappus). The volume of the full frustum is
+/// π·10/3·(100 + 60 + 36).
+fn rounded_frustum_volume(angle: f64) -> f64 {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let side = (p(6.0, 10.0) - p(10.0, 0.0)).normalized().expect("not zero");
     let (a0, c0) = spandrel_at(p(10.0, 0.0), -Vec3::X, side, 1.0);
     let (a1, c1) = spandrel_at(p(6.0, 10.0), -Vec3::X, -side, 1.0);
     let removed = 2.0 * PI * (a0 * c0.x + a1 * c1.x);
     let frustum = PI * 10.0 / 3.0 * (100.0 + 60.0 + 36.0);
-    assert_valid_with_volume(&mut world, body, frustum - removed);
+    (frustum - removed) * angle / (2.0 * PI)
+}
+
+#[test]
+fn the_rims_of_a_frustum_become_tori_between_cone_and_planes() {
+    let mut world = World::new();
+    let (body, rims) = frustum(&mut world, 2.0 * PI);
+    let result = fillet(&mut world, body, &[(rims.to_vec(), 1.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 2);
+    assert_valid_with_volume(&mut world, body, rounded_frustum_volume(2.0 * PI));
+}
+
+#[test]
+fn the_rims_of_a_frustum_revolved_by_less_than_a_turn_end_at_its_end_faces() {
+    // The special case of the full turn against a part of it: the end faces in the planes through the axis stand
+    // across the rims and cap their blends at the ends of the edges, so the result is the share of the angle in the
+    // full turn. Down to a gap of 1° between the end faces, where half the gap at the rims (about 0.08 mm) is far
+    // shorter than the width of the strip (1 mm), the reach beyond each end that the rest of the turn leaves.
+    for degrees in [90.0, 300.0, 359.0] {
+        let angle = degrees * PI / 180.0;
+        let mut world = World::new();
+        let (body, rims) = frustum(&mut world, angle);
+        let result = fillet(&mut world, body, &[(rims.to_vec(), 1.0)])
+            .unwrap_or_else(|e| panic!("the blend at {degrees}° succeeds: {e:?}"));
+        assert_eq!(result.faces.len(), 2, "at {degrees}°");
+        assert_valid_with_volume(&mut world, body, rounded_frustum_volume(angle));
+    }
 }
 
 #[test]

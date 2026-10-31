@@ -1,0 +1,81 @@
+{
+  "test": "bugs/rounds-of-the-floor-edges-of-a-notch-in-a-ring-revolved-by-346-degrees-r6",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "45b0a557df204a5f",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 30,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 2148949.104652787,
+      "area": 157957.1577054841,
+      "centroid": [
+        48.18099141048805,
+        45.41892429705655,
+        -0.3658106589041355
+      ],
+      "min": [
+        -61.26667520134852,
+        -48.837074741187436,
+        -118.28491818583663
+      ],
+      "max": [
+        148.74282025902264,
+        130.63581090565702,
+        118.28491818583663
+      ],
+      "faceNames": [
+        "Fillet 6 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 3), Revolve 1 · Side(Sketch 2 / Line 4)))",
+        "Fillet 6 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 4), Revolve 1 · Side(Sketch 2 / Line 5)))",
+        "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Line 5 Right, Sketch 2 / Line 8 Left, Sketch 2 / Arc 2 Right)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 2)",
+        "Revolve 1 · Side(Sketch 2 / Line 1)",
+        "Revolve 1 · Side(Sketch 2 / Line 2)",
+        "Revolve 1 · Side(Sketch 2 / Line 3)",
+        "Revolve 1 · Side(Sketch 2 / Line 4)",
+        "Revolve 1 · Side(Sketch 2 / Line 5)",
+        "Revolve 1 · Side(Sketch 2 / Line 8) ‹Revolve 1: Twin, Around(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Line 3))›",
+        "Revolve 1 · Side(Sketch 2 / Line 8) ‹Revolve 1: Twin, Around(Revolve 1 · Side(Sketch 2 / Line 2), Revolve 1 · Side(Sketch 2 / Line 5))›",
+        "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Line 5 Right, Sketch 2 / Line 8 Left, Sketch 2 / Arc 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 176,
+        "Projections": 38
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 1184,
+        "Projections": 38,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 944
+      }
+    },
+    {
+      "feature": "Fillet 6",
+      "counters": {
+        "Classifications": 29,
+        "CurveEvaluations": 2787,
+        "CurveSurfaceIntersections": 130,
+        "LeafCopies": 11,
+        "Projections": 153,
+        "QuadratureIntervals": 52,
+        "RootSteps": 20,
+        "SurfaceEvaluations": 2429,
+        "SurfaceIntersections": 17
+      }
+    }
+  ]
+}

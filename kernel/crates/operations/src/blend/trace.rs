@@ -566,8 +566,9 @@ struct CapReach {
 /// at v, the contact curve runs parallel to the extension d of the chain at the width w of the strip on that side, and
 /// the half line of x (or of its continuation) that points to the side of the contact curve meets it at the distance
 /// w / sin γ from v along that line, γ its angle to d, which is w · cot γ along the chain beyond v; behind v (γ ≥ 90°)
-/// it meets it at the end of the chain, a cap across the edge. A rounded arc that runs into a line at a kink of 25° so
-/// has its cap point at w / sin 25° ≈ 2.4 widths along the line, 2.1 widths beyond the end of the arc. Where x ends
+/// it meets it at the end of the chain, a cap across the edge, which needs no length beyond v. A rounded arc that
+/// runs into a line at a kink of 25° so has its cap point at w / sin 25° ≈ 2.4 widths along the line, 2.1 widths
+/// beyond the end of the arc. Where x ends
 /// before it reaches the side of the contact curve (its far vertex lies nearer to the chain), the cap runs over the
 /// faces beyond: the walk goes on along the loop of the support, chord by chord, to where the loop reaches the
 /// contact curve. Beyond the farthest of these places the sheet reaches one more width (of the widest strip at v,
@@ -579,6 +580,15 @@ struct CapReach {
 /// The estimate is that of planes; a support or an edge that curves away from the contact curve may never meet it
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
 /// then no face caps the blend, which the segments find ([`BlendError::NoCap`]).
+///
+/// Decision: a cap across the edge or behind v needs nothing beyond v, not one width. The two give the same reach, at
+/// least [`BLEND_EXTENSION_LIMIT`] widths, but on a closed curve `need` is also checked against the share of each end
+/// in the rest of the period ([`Builder::piece`]): the round of the circular edge of a body revolved by less than a
+/// full turn, between the two planar end faces across the edge, needed one width at each end and failed with
+/// [`DomainLimit::Loop`] once half the gap between the end faces was shorter than that (bug reports 2026-10-30-220631,
+/// r = 12 from 324°, and 2026-10-30-235314, r = 6 from 346°), while the end faces cap the blend at the ends of the
+/// edge and the same round builds on the full turn. Rejected: one width as a margin for the cut of the cap, which the
+/// reach already keeps beyond `need` and which the share of a short gap bounds in any case.
 ///
 /// Decision: an edge x whose line lies almost along d (the sine of its angle to d below [`CAP_MIN_SINE`], whichever
 /// way x points) caps nothing through x: the estimate has no answer there, neither a place beyond v nor one behind it,
@@ -661,20 +671,14 @@ fn cap_reach<'w>(
         let (ha, hb) = (h.dot(d), h.dot(c));
         // The cap meets the contact curve w · cot γ beyond v along the chain, about w · (h · d): within the linear
         // resolution of v, x is perpendicular to d (γ = 90°, the edge at the corner of a box). That is the case
-        // "behind v" of the derivation (γ ≥ 90°), and the reach is the same either way: need = w or need ≈ 0 both lie
-        // within the least reach of BLEND_EXTENSION_LIMIT widths.
+        // "behind v" of the derivation (γ ≥ 90°).
         let behind = match h.side_within(d, w, LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => true,
             Comparison::Greater => false,
         };
         if behind {
-            // Behind v: the contact curve meets x or its continuation at the end of the chain.
-            need = larger_exact(
-                need,
-                w,
-                "places along the chain where a face caps the blend, the farthest of which the sheet needs; a tie \
-                 changes nothing",
-            );
+            // Behind v: the contact curve meets x or its continuation at the end of the chain, which needs no length
+            // beyond it.
             continue;
         }
         let mut found = w * ha / hb;
@@ -4877,11 +4881,11 @@ mod tests {
         Tracing, blend_of_edge, cap_reach, caps_beyond_end, change_place, end_widths, first_change, is_own_end,
         on_edge_within, support_change, trace,
     };
-    use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
     use crate::blend_tests::{CAP_EDGE_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
+    use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
     use pm_face_algorithms::Transition;
     use pm_face_algorithms::prelude::*;
 
@@ -5374,7 +5378,7 @@ mod tests {
         // edge is the extension of the chain, which the contact curve on the flank runs beside at the width of the
         // strip and never meets. It caps nothing, and the reach is that of the other side. At the back end of the
         // chain the edges of the back of the pocket stand across it: they cap the blend there at the end of the chain,
-        // one width beyond, and none is tangent.
+        // which needs nothing beyond it, and none is tangent.
         let mut world = World::new();
         let (body, cap) = rounded_mouth(&mut world);
         let (chain, front) = cap_edge_chain(&world, body, cap);
@@ -5410,9 +5414,10 @@ mod tests {
         let back = usize::from(world.edge(last).end().is_some_and(|v| v.point().x > 10.0));
         let reach = cap_reach(&world, last, back, &blend, widths[back]).expect("the end has cross sections");
         assert!(reach.tangent.is_empty(), "the back stands across the chain: {reach:?}");
+        assert!(reach.need.abs() < LINEAR_RESOLUTION, "a cap across: {reach:?}");
         assert!(
-            (reach.need - widths[back]).abs() < LINEAR_RESOLUTION,
-            "a cap across: {reach:?}"
+            (reach.reach - BLEND_EXTENSION_LIMIT * widths[back]).abs() < LINEAR_RESOLUTION,
+            "the least reach: {reach:?}"
         );
         // The other way: at the end of the straight top edge of `rounded_block` the arc of the corner on the top face
         // leaves the vertex forwards, along the extension of the edge, and caps nothing either.

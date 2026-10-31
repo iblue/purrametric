@@ -1,0 +1,12 @@
+description = "Bug report 2026-10-30-220631 at 359° instead of 324°, the narrowest gap of whole degrees between the end faces: the same round with r = 12 (Fillet 6), whose width of about 19 mm is far more than half the gap. The volume per degree equals that of the full turn (checked over 1° to 360°)."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 2187347.5914714294
+area = 158075.24870169308
+centroid = [46.39099033189075, 43.181710389073594, -0.0018108768195687396]
