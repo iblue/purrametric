@@ -904,10 +904,6 @@ mod tests {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
     }
 
-    fn close(a: Vec3, b: Vec3, tol: f64) -> bool {
-        a.dist(b) <= tol
-    }
-
     /// Checks the invariant of [`Extruded`] at sample parameters within `tol`.
     fn check(curve: &Curve, vector: Vec3, e: &Extruded, tol: f64) {
         let direction = vector.normalized().expect("not zero");
@@ -917,11 +913,11 @@ mod tests {
                 let uv = c.eval(x);
                 e.surface.eval(uv.x, uv.y)
             };
-            assert!(close(at(&e.start, t), curve.eval(t), tol), "the start at {t}");
-            assert!(close(at(&e.end, t), curve.eval(t) + vector, tol), "the end at {t}");
+            assert!(at(&e.start, t).coincides(curve.eval(t), tol), "the start at {t}");
+            assert!(at(&e.end, t).coincides(curve.eval(t) + vector, tol), "the end at {t}");
             for s in [0.0, 0.3 * vector.length(), vector.length()] {
                 assert!(
-                    close(at(&e.side(t), s), curve.eval(t) + direction * s, tol),
+                    at(&e.side(t), s).coincides(curve.eval(t) + direction * s, tol),
                     "the side at {t}, {s}"
                 );
             }
@@ -1001,8 +997,11 @@ mod tests {
             for i in 0..=10 {
                 let t = TAU * i as f64 / 10.0;
                 let uv = p.eval(t);
-                assert!(close(plane.eval(uv.x, uv.y), curve.eval(t), 1e-12), "on_plane at {t}");
-                assert!(close(back.eval(t), curve.eval(t), 1e-12), "on at {t}");
+                assert!(
+                    plane.eval(uv.x, uv.y).coincides(curve.eval(t), 1e-12),
+                    "on_plane at {t}"
+                );
+                assert!(back.eval(t).coincides(curve.eval(t), 1e-12), "on at {t}");
             }
         }
     }
@@ -1376,11 +1375,11 @@ mod tests {
         for i in 0..=8 {
             let t = t0 + (t1 - t0) * i as f64 / 8.0;
             let p = curve.eval(t);
-            assert!(close(at(&r.start, t), p, tol), "the start at {t}");
-            assert!(close(at(&r.end, t), turned(p, angle), tol), "the end at {t}");
+            assert!(at(&r.start, t).coincides(p, tol), "the start at {t}");
+            assert!(at(&r.end, t).coincides(turned(p, angle), tol), "the end at {t}");
             if (p - a.origin()).perpendicular_to(a.direction()).length() > tol {
                 for s in [0.0, 0.3 * angle, angle] {
-                    assert!(close(at(&r.side(t), s), turned(p, s), tol), "the side at {t}, {s}");
+                    assert!(at(&r.side(t), s).coincides(turned(p, s), tol), "the side at {t}, {s}");
                 }
                 let uv = r.start.eval(t);
                 let swept = curve.derivative(t).cross(a.direction().cross(p - a.origin()));

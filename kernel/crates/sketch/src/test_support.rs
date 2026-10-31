@@ -189,10 +189,6 @@ pub(crate) fn entity_id(s: &Sketch, name: &Name) -> EntityId {
     e
 }
 
-pub(crate) fn near(a: Vec3, b: Vec3, tol: f64) -> bool {
-    a.dist(b) <= tol
-}
-
 /// A rectangle from (0, 0) to (10, 5) with its lower left corner fixed and width 20, height 8.
 pub(crate) fn dimensioned_rectangle() -> Vec<SketchEdit> {
     let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);

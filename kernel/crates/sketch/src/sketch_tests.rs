@@ -15,14 +15,14 @@ use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, condition, constrain, created, dimension, dimensioned_rectangle, empty,
-    entity, entity_id, halved_rectangle, line, line_edits, named, near, point, position, rectangle,
+    entity, entity_id, halved_rectangle, line, line_edits, named, point, position, rectangle,
 };
 
 #[test]
 fn a_dimensioned_rectangle_is_fully_determined() {
     let (s, c) = build(&dimensioned_rectangle());
-    assert!(near(position(&s, &c[2][0]), Vec3::new(20.0, 8.0, 0.0), SOLVED));
-    assert!(near(position(&s, &c[0][0]), Vec3::ZERO, SOLVED));
+    assert!(position(&s, &c[2][0]).coincides(Vec3::new(20.0, 8.0, 0.0), SOLVED));
+    assert!(position(&s, &c[0][0]).coincides(Vec3::ZERO, SOLVED));
     let analysis = s.analysis();
     assert_eq!(analysis.degrees_of_freedom, 0);
     for names in &c[..8] {
@@ -76,7 +76,7 @@ fn dragging_a_corner_keeps_the_rectangle() {
         position(&dragged, &c[2][0]),
         position(&dragged, &c[3][0]),
     );
-    assert!(near(p2, Vec3::new(12.0, 7.0, 0.0), 1e-3));
+    assert!(p2.coincides(Vec3::new(12.0, 7.0, 0.0), 1e-3));
     assert!((p1.x - p2.x).abs() < 1e-7 && (p3.y - p2.y).abs() < 1e-7);
     assert_eq!(dragged.analysis(), s.analysis());
     // The end of the drag: solved and analysed as it is.
@@ -88,7 +88,7 @@ fn dragging_a_corner_keeps_the_rectangle() {
 fn a_fixed_point_cannot_be_dragged() {
     let (s, c) = build(&dimensioned_rectangle());
     let dragged = s.drag(&c[0][0], Vec3::new(3.0, 3.0, 0.0)).expect("solves");
-    assert!(near(position(&dragged, &c[0][0]), Vec3::ZERO, SOLVED));
+    assert!(position(&dragged, &c[0][0]).coincides(Vec3::ZERO, SOLVED));
 }
 
 #[test]
@@ -397,8 +397,13 @@ fn trimming_removes_the_piece_at_the_pick() {
     let EntityGeometry::Line(l) = piece.geometry else {
         panic!("a line piece");
     };
-    assert!(near(trimmed.point(l.start).position, Vec3::new(5.0, 0.0, 0.0), 1e-9));
-    assert!(near(trimmed.point(l.end).position, Vec3::new(5.0, 7.0, 0.0), 1e-9));
+    assert!(
+        trimmed
+            .point(l.start)
+            .position
+            .coincides(Vec3::new(5.0, 0.0, 0.0), 1e-9)
+    );
+    assert!(trimmed.point(l.end).position.coincides(Vec3::new(5.0, 7.0, 0.0), 1e-9));
     // The old lower end is gone; the new end lies on the bottom line.
     assert!(trimmed.object(&c[12][0]).is_err());
     let last = trimmed.constraints().last().expect("a constraint").0;
@@ -420,11 +425,7 @@ fn trimming_a_circle_leaves_an_arc() {
         .0;
     let curve = trimmed.entity_curve(arc).expect("valid").expect("a curve");
     assert!((curve.t1 - PI).abs() < 1e-9);
-    assert!(near(
-        pm_geometry::CurveEval::eval(&curve.curve, PI / 2.0),
-        Vec3::new(2.0, 0.0, 0.0),
-        1e-9
-    ));
+    assert!(pm_geometry::CurveEval::eval(&curve.curve, PI / 2.0).coincides(Vec3::new(2.0, 0.0, 0.0), 1e-9));
     let lonely = build(&circle_edits(0, 0.0, 0.0, 2.0));
     assert_eq!(
         lonely.0.trim(&lonely.1[1][0], Vec3::ZERO).err(),
@@ -438,7 +439,7 @@ fn extending_a_line_reaches_its_target() {
     edits.extend(line_edits(3, 5.0, -1.0, 5.0, 1.0));
     let (s, c) = build(&edits);
     let extended = s.extend(&c[2][0], &c[1][0], &c[5][0]).expect("extends");
-    assert!(near(position(&extended, &c[1][0]), Vec3::new(5.0, 0.0, 0.0), 1e-9));
+    assert!(position(&extended, &c[1][0]).coincides(Vec3::new(5.0, 0.0, 0.0), 1e-9));
     let backwards = s.extend(&c[2][0], &c[0][0], &c[5][0]);
     assert_eq!(backwards.err(), Some(SketchError::NoIntersection(c[2][0].clone())));
     let not_an_end = s.extend(&c[2][0], &c[3][0], &c[5][0]);
@@ -542,16 +543,8 @@ fn trimming_the_middle_of_a_line_leaves_two_collinear_pieces() {
     assert!(created[0][..2].iter().all(|n| n.root() == c[2][0]));
     let tie = trimmed.constraint_id(&created[0][6]).expect("a constraint");
     assert!(format!("{:?}", trimmed.named_constraint(tie)).starts_with("Geometric(Collinear"));
-    assert!(near(
-        position(&trimmed, &created[0][2]),
-        Vec3::new(3.0, 0.0, 0.0),
-        SOLVED
-    ));
-    assert!(near(
-        position(&trimmed, &created[0][3]),
-        Vec3::new(7.0, 0.0, 0.0),
-        SOLVED
-    ));
+    assert!(position(&trimmed, &created[0][2]).coincides(Vec3::new(3.0, 0.0, 0.0), SOLVED));
+    assert!(position(&trimmed, &created[0][3]).coincides(Vec3::new(7.0, 0.0, 0.0), SOLVED));
 }
 
 #[test]
@@ -571,7 +564,7 @@ fn extending_an_arc_grows_it_around_its_centre() {
     let extended = s.extend(&names[0], &end, &names[1]).expect("extends");
     // Past 1 rad, the arc meets y = 0.5 first at π − asin(0.5).
     let reached = position(&extended, &end);
-    assert!(near(reached, Vec3::new(-pm_numerics::sqrt(0.75), 0.5, 0.0), SOLVED));
+    assert!(reached.coincides(Vec3::new(-pm_numerics::sqrt(0.75), 0.5, 0.0), SOLVED));
     let curve = extended
         .entity_curve(entity_id(&extended, &names[0]))
         .expect("valid")
@@ -612,7 +605,7 @@ fn every_sketch_has_its_origin_fixed_at_zero() {
     assert_eq!(solved.analysis().degrees_of_freedom, 0);
     assert!(solved.analysis().is_determined(&origin.name));
     let dragged = solved.drag(&origin.name, Vec3::new(3.0, 3.0, 0.0)).expect("solves");
-    assert!(near(dragged.point(dragged.origin()).position, Vec3::ZERO, SOLVED));
+    assert!(dragged.point(dragged.origin()).position.coincides(Vec3::ZERO, SOLVED));
 }
 
 #[test]
@@ -663,8 +656,8 @@ fn a_dragged_line_moves_with_the_pointer_and_keeps_its_length() {
         .entity_pulls(&c[2][0], Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 5.0, 0.0))
         .expect("a line");
     let dragged = s.drag_pulls(&pulls).expect("solves");
-    assert!(near(position(&dragged, &c[0][0]), Vec3::new(1.0, 5.0, 0.0), SOLVED));
-    assert!(near(position(&dragged, &c[1][0]), Vec3::new(5.0, 5.0, 0.0), SOLVED));
+    assert!(position(&dragged, &c[0][0]).coincides(Vec3::new(1.0, 5.0, 0.0), SOLVED));
+    assert!(position(&dragged, &c[1][0]).coincides(Vec3::new(5.0, 5.0, 0.0), SOLVED));
 }
 
 #[test]
@@ -674,7 +667,7 @@ fn a_dragged_circle_keeps_its_centre_and_takes_the_radius_to_the_pointer() {
         .entity_pulls(&c[1][0], Vec3::new(3.0, 1.0, 0.0), Vec3::new(1.0, 6.0, 0.0))
         .expect("a circle");
     let dragged = s.drag_pulls(&pulls).expect("solves");
-    assert!(near(position(&dragged, &c[0][0]), Vec3::new(1.0, 1.0, 0.0), SOLVED));
+    assert!(position(&dragged, &c[0][0]).coincides(Vec3::new(1.0, 1.0, 0.0), SOLVED));
     let EntityGeometry::Circle(circle) = &dragged.entity(entity_id(&dragged, &c[1][0])).geometry else {
         panic!("a circle");
     };
@@ -804,7 +797,7 @@ fn dragging_a_side_the_constraints_hold_moves_nothing() {
     }
     assert!((radius_of(&dragged, k) - radius_of(&s, k)).abs() <= SOLVED);
     for (id, p) in s.points() {
-        assert!(near(dragged.point(id).position, p.position, SOLVED), "{:?}", p.name);
+        assert!(dragged.point(id).position.coincides(p.position, SOLVED), "{:?}", p.name);
     }
 }
 
@@ -827,7 +820,7 @@ fn dragging_the_circle_on_the_trapezoid_takes_its_radius_to_the_pointer() {
     // The centre is held, the radius follows the pointer, and the sides stay tangent at their upper ends.
     let radius = radius_of(&dragged, k);
     assert!((radius - radius_of(&s, k) - 10.0).abs() <= 1e-3, "{radius}");
-    assert!(near(dragged.point(circle.center).position, center, 1e-3));
+    assert!(dragged.point(circle.center).position.coincides(center, 1e-3));
     for side in [left, right] {
         let l = dragged.entity(side).geometry.line();
         let (a, b) = (dragged.point(l.start).position, dragged.point(l.end).position);

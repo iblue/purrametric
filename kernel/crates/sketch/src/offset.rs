@@ -574,7 +574,7 @@ mod tests {
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
-        a.dist(b) <= 1e-9
+        a.coincides(b, 1e-9)
     }
 
     const SQUARE: [(f64, f64); 4] = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];

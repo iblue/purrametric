@@ -472,7 +472,7 @@ mod tests {
     use super::*;
 
     fn close(a: Vec3, b: Vec3) -> bool {
-        a.dist(b) <= 1e-12
+        a.coincides(b, 1e-12)
     }
 
     #[test]

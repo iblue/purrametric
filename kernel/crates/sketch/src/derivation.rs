@@ -535,7 +535,7 @@ mod tests {
     use crate::content::SketchContent;
     use crate::edit::SketchEdit;
     use crate::entity::{ArcEntity, LineEntity};
-    use crate::test_support::{SOLVED, build, created, empty, line_edits, named, near, position};
+    use crate::test_support::{SOLVED, build, created, empty, line_edits, named, position};
 
     /// A name of an object of the model, e.g. a vertex or an edge, made up for the tests.
     fn model(number: u32) -> Name {
@@ -632,9 +632,9 @@ mod tests {
         let (s, c) = build(&edits);
         assert!((position(&s, &c[1][0]).x - 6.0).abs() <= SOLVED);
         // Held by an equation like the origin: within the target of the solver.
-        assert!(near(position(&s, &c[0][2]), Vec3::new(10.0, 0.0, 0.0), SOLVED));
+        assert!(position(&s, &c[0][2]).coincides(Vec3::new(10.0, 0.0, 0.0), SOLVED));
         let dragged = s.drag(&c[0][2], Vec3::new(20.0, 20.0, 0.0)).expect("solves");
-        assert!(near(position(&dragged, &c[0][2]), Vec3::new(10.0, 0.0, 0.0), SOLVED));
+        assert!(position(&dragged, &c[0][2]).coincides(Vec3::new(10.0, 0.0, 0.0), SOLVED));
     }
 
     #[test]
@@ -708,7 +708,7 @@ mod tests {
             assert_eq!(name, fresh_name);
         }
         for name in c[0][2..].iter().chain(&c[1]) {
-            assert!(near(position(&changed, name), position(&fresh, name), SOLVED));
+            assert!(position(&changed, name).coincides(position(&fresh, name), SOLVED));
         }
     }
 
@@ -773,7 +773,7 @@ mod tests {
             let (merged, _) = s.edit(&[SketchEdit::MergePoints { keep, remove }]).expect("solves");
             assert!(merged.object(&c[0][2]).is_ok());
             assert!(merged.object(&c[2][0]).is_err());
-            assert!(near(position(&merged, &c[0][2]), Vec3::new(10.0, 0.0, 0.0), SOLVED));
+            assert!(position(&merged, &c[0][2]).coincides(Vec3::new(10.0, 0.0, 0.0), SOLVED));
         }
         let held = s.edit(&[SketchEdit::MergePoints {
             keep: vertex.clone(),
@@ -796,7 +796,7 @@ mod tests {
         let (_, line) = freed.entities().next().expect("the line");
         let end = freed.point(line.geometry.line().end);
         assert_eq!(end.derivation, None);
-        assert!(near(end.position, Vec3::new(10.0, 0.0, 0.0), SOLVED));
+        assert!(end.position.coincides(Vec3::new(10.0, 0.0, 0.0), SOLVED));
         assert_eq!(end.name.to_text(), "Sketch 1 / SketchPoint 3");
     }
 

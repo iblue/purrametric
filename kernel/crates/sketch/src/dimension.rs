@@ -373,7 +373,7 @@ mod tests {
 
     use super::*;
     use crate::edit::SketchEdit;
-    use crate::test_support::{SOLVED, build, circle_edits, created, line_edits, named, near, position};
+    use crate::test_support::{SOLVED, build, circle_edits, created, line_edits, named, position};
     use pm_numerics::Vec3;
 
     /// The kinds and values of the candidates of a selection.
@@ -504,7 +504,7 @@ mod tests {
                     .expect("a measured dimension is consistent");
                 for name in [&c[0][0], &c[1][0], &c[3][0], &c[4][0], &c[6][0]] {
                     assert!(
-                        near(position(&added, name), position(&s, name), SOLVED),
+                        position(&added, name).coincides(position(&s, name), SOLVED),
                         "{:?}",
                         candidate
                     );

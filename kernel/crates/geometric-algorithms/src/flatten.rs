@@ -153,7 +153,7 @@ mod tests {
     }
 
     fn near(a: Vec2, b: Vec2) -> bool {
-        (a - b).length() <= 1e-12
+        a.coincides(b, 1e-12)
     }
 
     #[test]

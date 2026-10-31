@@ -79,7 +79,7 @@ fn sketch_frame_on(part: &mut Part, placement: PlaneChoice, flip: bool) -> Frame
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {
-    (a - b).length() <= LINEAR_RESOLUTION
+    a.coincides(b, LINEAR_RESOLUTION)
 }
 
 #[test]
