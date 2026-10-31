@@ -286,7 +286,7 @@ impl WireNames<'_> {
                     .collect::<Result<Vec<Bound>, Refusal>>()?;
                 Ok(Evidence::bounded(bounds))
             }
-            "Around" => Ok(Evidence::Around(self.names(&view.names)?)),
+            "Around" => Ok(Evidence::around(self.names(&view.names)?)),
             other => Err(bad(format!("no evidence is {other}"))),
         }
     }
@@ -312,7 +312,7 @@ fn bad(detail: String) -> Refusal {
 
 #[cfg(test)]
 mod tests {
-    use pm_naming::{Bound, Key, Link, Token};
+    use pm_naming::{Bound, Key, Link, NAME_AROUND_LIMIT, Token};
 
     use super::*;
 
@@ -537,5 +537,67 @@ mod tests {
         let extrude = |n: u32| Name::numbered(None, Token::Extrude, n);
         let flat = Name::merged(vec![extrude(1), extrude(2), extrude(3)]);
         assert_eq!(table.name(read[0]), Some(&flat));
+    }
+
+    #[test]
+    fn a_neighbourhood_from_the_wire_is_normalised_as_everywhere() {
+        let mut table = NameTable::new();
+        let extrude = |n: u32| Name::numbered(None, Token::Extrude, n);
+        let count = u32::try_from(NAME_AROUND_LIMIT).expect("the limit is small") + 2;
+        let mut nodes: Vec<NameNode> = (1..=count)
+            .map(|n| NameNode {
+                id: NameId(n),
+                body: NameBody::Numbered {
+                    owner: None,
+                    kind: "Extrude".to_string(),
+                    number: n,
+                },
+            })
+            .collect();
+        let feature = NameId(count + 1);
+        nodes.push(NameNode {
+            id: feature,
+            body: NameBody::Numbered {
+                owner: None,
+                kind: "Sketch".to_string(),
+                number: 1,
+            },
+        });
+        // Descending, with the first name twice and more names than the limit allows.
+        let mut around: Vec<NameId> = (1..=count).rev().map(NameId).collect();
+        around.push(NameId(1));
+        let linked = NameId(count + 2);
+        nodes.push(NameNode {
+            id: linked,
+            body: NameBody::Linked {
+                base: NameId(1),
+                link: LinkView {
+                    kind: "Twin".to_string(),
+                    feature,
+                    evidence: EvidenceView {
+                        kind: "Around".to_string(),
+                        names: around,
+                        numbers: Vec::new(),
+                    },
+                    rank: None,
+                    ambiguous: false,
+                },
+            },
+        });
+        let read = table.resync(&nodes, &[linked]).expect("the nodes are names");
+        let expected = Name::linked(
+            extrude(1),
+            Link::new(
+                LinkKind::Twin,
+                sketch(),
+                Key {
+                    evidence: Evidence::around((1..=count).map(extrude).collect()),
+                    rank: NO_RANK,
+                    ambiguous: false,
+                },
+                None,
+            ),
+        );
+        assert_eq!(table.name(read[0]), Some(&expected));
     }
 }
