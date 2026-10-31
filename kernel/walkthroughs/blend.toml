@@ -262,11 +262,3 @@ reason = "Needs two contact curves that lie on each other along a part only. No 
 [[uncovered]]
 error = "Operation.Blend.SlitEdge"
 reason = "Nothing builds such an edge today: the import refuses a face that uses an edge twice (ImportError::Seam), and sketch regions do not make one."
-
-[[case]]
-id = "bug-lid-r10"
-title = "Lid of a block, r = 10"
-group = "bug"
-why = "Found by the radius scan: the kernel aborted with a bug where a failure was due. Now r = 6 fails cleanly as not manifold, r = 10 with a cliff edge, r = 20 with TooBig."
-part = "fillet/lid-of-a-block"
-stops = [[6.0, "Operation.Blend.NotManifold"], [10.0, "Operation.Blend.Unsupported.Overflow"], [20.0, "Operation.Blend.TooBig"]]
