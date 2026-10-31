@@ -328,7 +328,7 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
 
 /// Merges `edges[1]` of the tool, whose ends are merged already, into `edges[0]` of the target, together at most two
 /// lanes, as the sides of `pair`: the moved lanes get the curves of the pair on their faces (which then go into
-/// `moved`), and the edge becomes smooth if the pair is tangential.
+/// `moved`), and the edge is smooth exactly if the pair is tangential.
 ///
 /// The joined edge keeps the curve of the target, so it lies on the faces of the tool only as near as the two edges lie
 /// to each other: its tolerance is at least the deviation of the pair. Two edges of tolerance 10⁻⁵ whose sketches lie
@@ -361,9 +361,9 @@ fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [Edg
     }
     let tol = largest_tolerance([world.edge(a).tolerance(), world.edge(b).tolerance(), pair.deviation]);
     world.merge_edges(a, b, pair.opposite, pcurves, tol);
-    if pair.tangential {
-        world.edge_mut(a).set_smooth(true);
-    }
+    // The edge lies between other faces now: what it stored for its faces before says nothing about them. The contact
+    // curve of a round on a wall, cut off along it by a plane, stayed smooth and refused the next round.
+    world.edge_mut(a).set_smooth(pair.tangential);
 }
 
 /// The direction of a lane at `pair` relative to the edge of the target: that of a lane of the tool switched where

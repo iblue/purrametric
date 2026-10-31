@@ -1,0 +1,15 @@
+description = "Bug report 2026-10-31-034515: the cut of Extrude 2 runs along the contact curve of the round of r = 21 on the wall, at z = 47.5, and takes the round away. The edge stays, between the wall and the plane of the cut, at a right angle, but it kept its mark as smooth from the round, and Fillet 3 on it failed with SmoothEdge for every radius."
+
+# Checked: the sweep from r = 1 to 20 builds and is smooth, the volume falling with r², and the round is the only
+# change against the part before it, a concave or convex quarter over the arc of the edge.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 32
+edges = 69
+vertices = 39
+genus = 0
+volume = 1433626.5577489864
+area = 74974.94468755742
+centroid = [10.375569529101323, 68.8348339559337, -9.038770950901934]
