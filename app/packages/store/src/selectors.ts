@@ -1,7 +1,7 @@
 // Questions the UI asks of the state, answered from what the kernel reported, without any geometry.
-import type { FeatureView, NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
+import type { BasePlaneView, FeatureView, NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
 
-import type { AppState } from './app-store';
+import type { AppState, Connection } from './app-store';
 import type { Mode, PreviewAnswer, PreviewState } from './mode';
 
 /**
@@ -39,6 +39,18 @@ export function activeView(mode: Mode): ViewKind {
     return 'Base';
   }
   return 'Main';
+}
+
+const NO_BASE_PLANES: readonly Revived<BasePlaneView>[] = [];
+
+/**
+ * The base planes the kernel reported in its handshake, or none while no session is open.
+ *
+ * # Preconditions
+ * None.
+ */
+export function basePlanesOf(connection: Connection): readonly Revived<BasePlaneView>[] {
+  return connection.status === 'ready' ? connection.basePlanes : NO_BASE_PLANES;
 }
 
 /** How far the constraints determine the open sketch. */

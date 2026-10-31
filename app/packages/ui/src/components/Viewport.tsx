@@ -2,7 +2,7 @@
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
 // pointer, wheel and key events to the controller of the mode.
-import { activeView, hoveredObjects, shownAnswer } from '@purrametric/store';
+import { activeView, basePlanesOf, hoveredObjects, shownAnswer } from '@purrametric/store';
 import { type EmphasisSet, type PickKind, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -144,8 +144,7 @@ function useViewerState(viewer: Viewer | null) {
     viewer?.setEmphasis(sets);
   }, [viewer, selection, hovered, hoverPlane, errorObjects, placedOn]);
   useEffect(() => {
-    const planes = connection.status === 'ready' ? connection.basePlanes : [];
-    viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? planes : []);
+    viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? basePlanesOf(connection) : []);
   }, [viewer, connection, basePlanesShown, mode.kind]);
   // The construction planes leave the view with the base planes while a sketch is edited; a plane in the plane of the
   // sketch would lie over it.

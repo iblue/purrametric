@@ -95,6 +95,7 @@ export {
 export type { Notice, NoticeMessage } from './notices';
 export {
   activeView,
+  basePlanesOf,
   bodyNames,
   isReady,
   type PlacedFeature,

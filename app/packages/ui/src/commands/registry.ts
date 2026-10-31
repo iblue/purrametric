@@ -2,7 +2,7 @@
 // application through the store's actions; none talks to the kernel itself.
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import type { DerivationKindSpec, FrameView, Revived } from '@purrametric/protocol';
-import { type AppState, type Op, selectedFeature, viewObjects } from '@purrametric/store';
+import { type AppState, basePlanesOf, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { draftComplete } from '../features/pages';
@@ -447,8 +447,7 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
 function menuPlaneFrame({ state, uiState }: CommandContext): Revived<FrameView> | null {
   const target = uiState.menu?.target;
   if (target?.kind === 'basePlane') {
-    const ready = state.connection.status === 'ready' ? state.connection.basePlanes : [];
-    return ready.find((view) => view.plane === target.plane)?.frame ?? null;
+    return basePlanesOf(state.connection).find((view) => view.plane === target.plane)?.frame ?? null;
   }
   if (target?.kind === 'plane') {
     return state.views.Main.planes.find((plane) => plane.name === target.name)?.frame ?? null;
