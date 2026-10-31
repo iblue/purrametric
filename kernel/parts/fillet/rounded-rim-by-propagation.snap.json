@@ -72,7 +72,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 37,
-        "CurveEvaluations": 2072,
+        "CurveEvaluations": 2088,
         "LeafCopies": 14,
         "Projections": 252,
         "QuadratureIntervals": 48,

@@ -997,10 +997,29 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let mut faces = Vec::new();
     let mut names = names;
-    for (k, r) in all_regions.iter().enumerate() {
-        if !chosen[k] {
-            continue;
-        }
+    // A region joins the shell of a face it borders, of the body or of a region added before it, so a region whose
+    // edges all wait for regions behind it comes later: a small region at a place where three surfaces meet just off a
+    // corner (the corner of the arc of a D-shaped block at r = 2.25) borders only others of the sheet.
+    let mut pending: Vec<usize> = (0..all_regions.len()).filter(|&k| chosen[k]).collect();
+    while !pending.is_empty() {
+        let shell_of = |k: usize| {
+            all_regions[k]
+                .loops
+                .iter()
+                .flatten()
+                .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
+        };
+        let Some((at, shell)) = pending
+            .iter()
+            .enumerate()
+            .find_map(|(at, &k)| shell_of(k).map(|shell| (at, shell)))
+        else {
+            // The rest borders nothing that stays: it would be a shell of its own.
+            let first = traced.pieces.first().expect("a blend with regions has pieces");
+            return Err(BlendError::SplitsBody(first.edge));
+        };
+        let k = pending.remove(at);
+        let r = &all_regions[k];
         let piece = &sheet.pieces[r.piece];
         let loops: Vec<LoopSpec> = r
             .loops
@@ -1009,12 +1028,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 lanes: l.iter().map(PlannedLane::spec).collect(),
             })
             .collect();
-        let shell = r
-            .loops
-            .iter()
-            .flatten()
-            .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
-            .expect("a chosen region borders a face of the body or a region added before it");
         // An end face over which a face of the body grows becomes part of that face, with its name.
         let grows = traced
             .end_face(r.piece)

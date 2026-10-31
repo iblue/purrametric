@@ -278,11 +278,3 @@ group = "bug"
 why = "Found by the radius scan: the kernel aborts with a bug where a failure was due. r = 6 fails cleanly with Unclosed, r = 20 with TooBig."
 part = "fillet/lid-of-a-block"
 stops = [[6.0, "Operation.Blend.Unclosed"], [10.0, "Internal.Unspecified"], [20.0, "Operation.Blend.TooBig"]]
-
-[[case]]
-id = "bug-d-block"
-title = "Top edges of a D-shaped block, r = 2.25"
-group = "bug"
-why = "Found by the radius scan: between r = 1.5 and r = 2.7, both of which build, the kernel aborts with a bug."
-part = "fillet/top-edges-of-a-d-shaped-block"
-stops = [[1.5, "Built"], [2.25, "Internal.Unspecified"], [2.7, "Built"]]
