@@ -54,6 +54,18 @@ function overlayOf(container: HTMLElement): HTMLElement {
   return overlay;
 }
 
+/** Opens the sketch, chooses the slot tool and places the two centres of a slot. */
+async function slotCentres() {
+  const rendered = renderShell({ viewer: new ViewerDouble() });
+  fireEvent.doubleClick(await row(feature('Sketch', 1)));
+  await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+  fireEvent.click(screen.getByRole('button', { name: t('tool.slot') }));
+  const overlay = overlayOf(rendered.container);
+  fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
+  fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0 });
+  return { ...rendered, overlay };
+}
+
 /** A right click that does not move, which opens the context menu of the 3D view. */
 function rightClick(overlay: HTMLElement): void {
   fireEvent.pointerDown(overlay, { button: 2, clientX: 10, clientY: 10 });
@@ -537,6 +549,29 @@ describe('Viewport', () => {
       type: 'addEntity',
       geometry: { type: 'line', start: { type: 'name', name: 17 }, end: { type: 'created', op: 0, index: 0 } },
     });
+  });
+
+  it('has the kernel preview a shape at the pointer and applies the same batch on the last click', async () => {
+    const { overlay, transport } = await slotCentres();
+    expect(transport.requestsOf('previewSketch')).toEqual([]);
+    fireEvent.pointerMove(overlay, { clientX: 120, clientY: 20 });
+    await waitFor(() => expect(transport.requestsOf('previewSketch')).toHaveLength(1));
+    const [preview] = transport.requestsOf('previewSketch');
+    expect(preview?.ops.at(-1)).toMatchObject({ type: 'addShape', shape: { type: 'slot' } });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 120, clientY: 20 });
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual(preview?.ops);
+    expect(transport.requestsOf('endSketchPreview')).toEqual([]);
+  });
+
+  it('previews a position once and ends the preview on Escape', async () => {
+    const { overlay, transport } = await slotCentres();
+    fireEvent.pointerMove(overlay, { clientX: 120, clientY: 20 });
+    fireEvent.pointerMove(overlay, { clientX: 120, clientY: 20 });
+    await waitFor(() => expect(transport.requestsOf('previewSketch')).toHaveLength(1));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(transport.requestsOf('endSketchPreview')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')).toEqual([]);
   });
 
   it('converts a face of the model selected in the sketch', async () => {

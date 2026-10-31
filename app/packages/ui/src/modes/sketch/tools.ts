@@ -93,19 +93,9 @@ export interface ToolStep<S> {
   readonly effects: readonly ToolEffect[];
 }
 
-/** A circular arc to preview, in the sketch's coordinates; angles in radians from the x axis, counterclockwise. */
-export interface PreviewArc {
-  readonly center: SketchPosition;
-  readonly radius: number;
-  readonly from: number;
-  /** Signed: positive counterclockwise. */
-  readonly sweep: number;
-}
-
-/** What a tool shows while it works, in the sketch's coordinates. */
+/** What a tool shows itself while it works, in the sketch's coordinates; what it will create the kernel previews. */
 export interface ToolPreview {
   readonly segments: readonly (readonly [SketchPosition, SketchPosition])[];
-  readonly arcs: readonly PreviewArc[];
   readonly points: readonly SketchPosition[];
   /** An alignment with the anchor, drawn as a marker at the pointer. */
   readonly inference: { readonly kind: Inference; readonly at: SketchPosition } | null;
@@ -120,7 +110,6 @@ export interface ToolPreview {
 /** A preview showing nothing. */
 export const NO_PREVIEW: ToolPreview = {
   segments: [],
-  arcs: [],
   points: [],
   inference: null,
   picked: [],
@@ -135,6 +124,8 @@ export interface SketchTool<S> {
   initial(): S;
   /** The next state after an event. */
   handle(state: S, event: ToolEvent, context: ToolContext): ToolStep<S>;
+  /** The batch a click at `cursor` would send, for the kernel to preview; none if the click would send none. */
+  draft?(state: S, cursor: Snap, context: ToolContext): SketchBatch | null;
   /** What to draw for a state, with the pointer at `cursor`. */
   preview(state: S, cursor: Snap | null): ToolPreview;
   /** The position the tool draws from, for aligning the pointer with it, or none. */
@@ -145,6 +136,8 @@ export interface SketchTool<S> {
 export interface ToolInstance {
   readonly id: SketchToolId;
   handle(event: ToolEvent, context: ToolContext): readonly ToolEffect[];
+  /** The operations a click at `cursor` would send, or none. */
+  draft(cursor: Snap, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
 }
@@ -164,6 +157,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
       state = step.state;
       return step.effects;
     },
+    draft: (cursor, context) => tool.draft?.(state, cursor, context)?.ops ?? null,
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
   };
@@ -188,11 +182,6 @@ export function pointRef(snapped: Snap, batch: SketchBatch): Ref {
     batch.add({ type: 'addConstraint', constraint: { type: 'pointOnCurve', point, curve: named(target.curve) } });
   }
   return point;
-}
-
-/** Adds a new free point at a position to a batch. */
-export function freePoint(position: SketchPosition, batch: SketchBatch): Ref {
-  return batch.add({ type: 'addPoint', position });
 }
 
 /** The effect that sends a batch. */

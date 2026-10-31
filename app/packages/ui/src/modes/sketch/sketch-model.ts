@@ -21,6 +21,9 @@ export type ViewConstraint = Revived<SketchConstraintView>['constraint'];
 /** The geometry of an entity in an operation, on references to its points. */
 export type OpGeometry = Extract<Op, { readonly type: 'addEntity' }>['geometry'];
 
+/** A shape in an operation, on references to its points. */
+export type OpShape = Extract<Op, { readonly type: 'addShape' }>['shape'];
+
 /** A constraint in an operation, on references. */
 export type OpConstraint = Extract<Op, { readonly type: 'addConstraint' }>['constraint'];
 

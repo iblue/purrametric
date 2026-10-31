@@ -37,12 +37,15 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let inFlight = false;
   /** The events (but pointer moves) that arrived while a batch was on its way, in order. */
   const waiting: ToolEvent[] = [];
+  /** The operations the kernel was last asked to preview, as text, or none if it shows no preview of the tool. */
+  let previewed: string | null = null;
 
   const unsubscribe = ui.subscribe((state, previous) => {
     if (state.sketchTool !== previous.sketchTool) {
       tool = createTool(state.sketchTool);
       waiting.length = 0;
       cursor = null;
+      syncPreview();
       viewer.requestRender();
     }
   });
@@ -158,11 +161,39 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     });
   };
 
+  /**
+   * Has the kernel preview what a click at the pointer would create, or end the preview if nothing. Not while a batch
+   * is on its way: it would be previewed on top of itself, and its answer settles the preview. A preview the kernel
+   * refuses ends too, or the one before it would stay at a position the pointer has left.
+   */
+  const syncPreview = () => {
+    const open = sketch();
+    if (inFlight || !open) {
+      return;
+    }
+    const ops = cursor && tool.draft(cursor, context(open));
+    const wanted = ops && JSON.stringify(ops);
+    if (wanted === previewed) {
+      return;
+    }
+    previewed = wanted;
+    if (!ops) {
+      void app.actions.endSketchPreview();
+      return;
+    }
+    void app.actions.previewSketch(ops).then((result) => {
+      if (result.kind === 'refused' && previewed === wanted) {
+        void app.actions.endSketchPreview();
+      }
+    });
+  };
+
   /** Hands an event to the tool now. */
   const deliver = (event: ToolEvent) => {
     const open = sketch();
     if (open) {
       apply(tool.handle(event, context(open)));
+      syncPreview();
     }
   };
 
@@ -181,8 +212,14 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const sender = tool;
     void app.actions.editSketch(ops).then((result) => {
       inFlight = false;
+      if (result.kind === 'ok') {
+        // The edit replaces the preview in the kernel.
+        previewed = null;
+      }
       if (tool === sender) {
         deliver(result.kind === 'ok' ? { type: 'applied', created: result.sketch.created } : { type: 'refused' });
+      } else {
+        syncPreview();
       }
       flush();
     });
@@ -233,6 +270,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       cursor = null;
       ui.setState({ cursor: null });
       app.actions.setHover(null);
+      syncPreview();
       viewer.requestRender();
     },
     wheel: () => false,

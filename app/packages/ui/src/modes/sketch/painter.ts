@@ -8,7 +8,6 @@ import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
-import { sampleArc } from './planar';
 import { constrainedNames, type ViewConstraint } from './sketch-model';
 import type {
   ScreenCurve,
@@ -19,7 +18,7 @@ import type {
   ScreenSketchPoint,
 } from './screen-index';
 import type { Inference } from './snap';
-import type { PreviewArc, ToolPreview } from './tools';
+import type { ToolPreview } from './tools';
 
 /**
  * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, purple taken from the
@@ -116,6 +115,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       origin === paint.hover ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
     );
   }
+  // A preview of the kernel is drawn in the preview's colours and stays out of the index, or the pointer would snap to
+  // what it is about to create.
+  const previewed = new Set(paint.sketch.previewed ? paint.sketch.created.flat() : []);
   const curves: ScreenCurve[] = [];
   const midpoints: ScreenMidpoint[] = [];
   const positions = new Map(paint.sketch.points.map((point) => [point.name, point.position]));
@@ -124,6 +126,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       continue;
     }
     const screen = polylineOnScreen(entity, project);
+    if (previewed.has(entity.name)) {
+      stroke(context, screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
+      continue;
+    }
     curves.push({ name: entity.name, screen });
     const emphasized = paint.selection.has(entity.name) || paint.preview.picked.includes(entity.name);
     const color =
@@ -159,6 +165,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     if (!at || (point.name === origin && !paint.originShown)) {
       continue;
     }
+    if (previewed.has(point.name)) {
+      drawPoint(context, at, SKETCH_COLORS.preview);
+      continue;
+    }
     points.push({ name: point.name, screen: at, position: point.position });
     if (point.name === origin) {
       continue;
@@ -174,13 +184,15 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
             : point.defined
               ? SKETCH_COLORS.full
               : SKETCH_COLORS.under;
-    context.fillStyle = color;
-    context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
+    drawPoint(context, at, color);
   }
   const screenOf = anchorOnScreen(points, curves);
   const labels: ScreenLabel[] = [];
   const moved = paint.preview.movedLabel;
   for (const constraint of paint.sketch.constraints) {
+    if (previewed.has(constraint.name)) {
+      continue;
+    }
     const { dimension } = constraint;
     if (dimension && isDimension(constraint.constraint)) {
       const hovered = constraint.name === paint.hover;
@@ -284,6 +296,12 @@ function polylineOnScreen(entity: Revived<SketchEntityView>, project: Project): 
   return screen;
 }
 
+/** Draws a point as a small square. */
+function drawPoint(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
+  context.fillStyle = color;
+  context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
+}
+
 function stroke(
   context: CanvasRenderingContext2D,
   screen: readonly (ScreenPoint | null)[],
@@ -336,26 +354,12 @@ function drawLabel(context: CanvasRenderingContext2D, text: string, at: ScreenPo
   return box;
 }
 
-/** Positions along a previewed arc. */
-function arcPositions(arc: PreviewArc): SketchPosition[] {
-  return sampleArc(arc.sweep, (angle) => [
-    arc.center[0] + arc.radius * Math.cos(arc.from + angle),
-    arc.center[1] + arc.radius * Math.sin(arc.from + angle),
-    0,
-  ]);
-}
-
 function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, project: Project, labels: SketchLabels) {
-  const onScreen = (positions: readonly SketchPosition[]) => positions.map(project);
-  for (const [a, b] of preview.segments) {
-    stroke(context, onScreen([a, b]), SKETCH_COLORS.preview, CURVE_WIDTH, true);
+  for (const segment of preview.segments) {
+    stroke(context, segment.map(project), SKETCH_COLORS.preview, CURVE_WIDTH, true);
   }
-  for (const arc of preview.arcs) {
-    stroke(context, onScreen(arcPositions(arc)), SKETCH_COLORS.preview, CURVE_WIDTH, true);
-  }
-  context.fillStyle = SKETCH_COLORS.preview;
   for (const at of preview.points.map(project).filter((point): point is ScreenPoint => point !== null)) {
-    context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
+    drawPoint(context, at, SKETCH_COLORS.preview);
   }
   const inference = preview.inference;
   const at = inference && project(inference.at);
