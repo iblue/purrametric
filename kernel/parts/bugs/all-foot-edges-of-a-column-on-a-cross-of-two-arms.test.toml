@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-30-204340: the part of bugs/foot-of-a-column-on-a-cross-of-two-arms with the twelve foot edges of its three arms rounded with r = 5. Two blends end at each vertex, and the two end faces share the edge between their strips, which goes with the strips unless it is kept; each face in the plane of an end face can be a strip of the other blend, so that the other flush face takes it. Failed with NotManifold."
+
+# Checked: the twelve foot edges have 1,094 of length together, 4·(109.149 + 91.347 + 73); a round of r adds (1 −
+# π/4)·r² per length, which fits the kernel's 8,952,590 and 8,958,226 at r = 1 and 5 (5,636 against 24·0.2146·1,094 =
+# 5,635).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 66
+edges = 120
+vertices = 56
+genus = 0
+volume = 8958225.654820371
+area = 414717.35537684965
+centroid = [19.743370635513187, -16.8184268376594, 52.26219713287885]

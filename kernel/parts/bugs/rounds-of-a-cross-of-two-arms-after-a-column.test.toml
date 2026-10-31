@@ -1,0 +1,14 @@
+description = "Bug report 2026-10-30-204557: Fillet 3 on the part of bugs/foot-of-a-column-on-a-cross-of-two-arms with a further extrusion and a first round, the same end at a vertex where two faces of one plane meet. Failed with Unclosed."
+
+# Not checked by hand: the values are the kernel's, its radii on both sides build alike.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 42
+edges = 92
+vertices = 52
+genus = 0
+volume = 10737478.89239681
+area = 422100.4046223394
+centroid = [16.471796695756638, -32.66126775759466, 65.55873213157791]

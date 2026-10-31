@@ -58,6 +58,7 @@ use pm_trace::Module;
 use super::sheet::{CornerOn, SheetCurveKind, inside};
 use super::trace::{PieceEnd, PiecePlace, Traced, TracedPiece, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
+use crate::OperationsWorld;
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
 };
@@ -996,6 +997,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     });
 
     // C7: assembly.
+    keep_edges_of_regions(world, &mut all_regions, &chosen, &lost);
     for &f in &lost {
         if world.faces().try_get(f).is_some() {
             world.remove_face(f);
@@ -1003,6 +1005,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let mut faces = Vec::new();
     let mut names = names;
+    // The rims of end faces a face of the body grew over: another face beyond such a rim may lie on the same plane.
+    let mut flush_rims: Vec<EdgeId> = Vec::new();
+    let mut grown: Vec<(FaceId, FaceId)> = Vec::new();
     // A region joins the shell of a face it borders, of the body or of a region added before it, so a region whose
     // edges all wait for regions behind it comes later: a small region at a place where three surfaces meet just off a
     // corner (the corner of the arc of a D-shaped block at r = 2.25) borders only others of the sheet.
@@ -1035,10 +1040,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             })
             .collect();
         // An end face over which a face of the body grows becomes part of that face, with its name.
-        let grows = traced
-            .end_face(r.piece)
-            .and_then(|end| end.grows)
-            .filter(|&g| world.faces().try_get(g).is_some());
+        let grows = traced.end_face(r.piece).and_then(|end| {
+            end.grows.into_iter().flatten().find(|&g| {
+                world.faces().try_get(g).is_some()
+                    && r.loops
+                        .iter()
+                        .flatten()
+                        .any(|l| world.edge(l.edge).lanes().any(|o| o.face().id() == g))
+            })
+        });
         let name = match grows {
             Some(g) => world.face(g).name().clone(),
             None => names[r.piece].clone(),
@@ -1053,10 +1063,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         );
         match grows {
             Some(g) => {
-                world.merge_faces(g, face, Vec::new());
+                grown.push((g, face));
+                flush_rims.extend(r.loops.iter().flatten().map(|l| l.edge));
             }
             None => faces.push((r.piece, face)),
         }
+    }
+    // After the last region: a merge removes the edges between the two faces, which another region may hold (the two
+    // end faces of the blends that end at one vertex in one plane).
+    for (g, face) in grown {
+        world.merge_faces(g, face, Vec::new());
     }
     names.clear();
     let created: Vec<EdgeId> = curve_edges
@@ -1101,6 +1117,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(x), why))?;
         }
     }
+    flush_rims.retain(|&e| world.edges().try_get(e).is_some());
+    world.merge_faces_along(&flush_rims);
     if world.body(body).shells().count() > 0 {
         world.regroup_shells(body);
     }
@@ -2550,6 +2568,36 @@ fn reroute(
         world.reroute_loop(c, from, to, lanes.iter().map(PlannedLane::spec).collect());
     }
     Err(BlendError::Unclosed(c))
+}
+
+/// The edges the chosen regions hold whose lanes all lie in lost faces get a copy without lanes, which the regions hold
+/// instead: the lost faces take their edges with them. Such an edge lies between two regions: the rim of the end faces
+/// of two blends that end at one vertex, along the edge between their strips.
+///
+/// # Cost
+/// A walk over the lanes of the chosen regions; one edge per such edge.
+fn keep_edges_of_regions(world: &mut World, regions: &mut [Region], chosen: &[bool], lost: &BTreeSet<FaceId>) {
+    let mut copies: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+    for (r, _) in regions.iter_mut().zip(chosen).filter(|&(_, &c)| c) {
+        for l in r.loops.iter_mut().flatten() {
+            let e = world.edge(l.edge);
+            let goes = e.lanes().count() > 0 && e.lanes().all(|o| lost.contains(&o.face().id()));
+            if !goes && !copies.contains_key(&l.edge) {
+                continue;
+            }
+            let copy = match copies.get(&l.edge) {
+                Some(&copy) => copy,
+                None => {
+                    let (curve, t0, t1, tol) = (e.curve().clone(), e.t0(), e.t1(), e.tolerance());
+                    let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
+                    let copy = world.add_edge(curve, t0, t1, start, end, Some(tol), None);
+                    copies.insert(l.edge, copy);
+                    copy
+                }
+            };
+            l.edge = copy;
+        }
+    }
 }
 
 /// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the

@@ -557,8 +557,9 @@ impl SphereCorner {
 pub(super) struct EndFace {
     /// The index of the piece it closes.
     pub piece: usize,
-    /// The face of the body that grows over it instead of a face of its own.
-    pub grows: Option<FaceId>,
+    /// The faces of the body one of which grows over it instead of a face of its own: those beyond its rims in its
+    /// plane, the first that still borders it in C7.
+    pub grows: [Option<FaceId>; 2],
 }
 
 /// The meetings of B6: per piece and side the places on its contact curve where the contact curve of another piece
@@ -1163,8 +1164,8 @@ struct SectionEnd {
     facing: Facing,
     /// The face beyond an edge in `along` that lies in the plane, with its normal on the same side: it grows over the
     /// end face (the face of a wall that rises flush with the cross section, the cap that grows at the inner corner
-    /// of an L), which adds no face of its own then.
-    grows: Option<FaceId>,
+    /// of an L), which adds no face of its own then; per edge of `along`, the first that stays in C7 does.
+    grows: [Option<FaceId>; 2],
 }
 
 /// The corners of the sheet while it is built, each place once, on the objects of `world`.
@@ -1397,6 +1398,17 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     // closed by an end face ([`SectionEnd`]), where the loops find no cap ([`Builder::uncapped`]); the loops are then
     // built again from the state before them.
     let mut sections: BTreeMap<(usize, usize), SectionEnd> = BTreeMap::new();
+    for i in 0..traced.len() {
+        for k in 0..2 {
+            let PieceEnd::Open(v) = ends[i][k] else {
+                continue;
+            };
+            if let Some(section) = builder.flush_end((i, &traced[i]), k, v, &meets)? {
+                end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+                sections.insert((i, k), section);
+            }
+        }
+    }
     let before = (
         builder.corners.corners.clone(),
         builder.curves.clone(),
@@ -4037,6 +4049,60 @@ impl<'w> Builder<'w> {
         v: VertexId,
         meets: &Meets,
     ) -> Result<Option<SectionEnd>, BlendError> {
+        self.end_at_cross_section((index, piece), k, v, meets, false)
+    }
+
+    /// The end `k` of the piece `index` at the vertex `v` where its chain ends, if both contact curves leave their
+    /// supports right there and a face beyond their edges lies flush with the cross section. No face caps such a blend:
+    /// two faces on one plane meet in v (the walls of an arm and of the column on it, at the foot of the column), the
+    /// cross section of the blend lies in that plane, and the spandrel between it and v closes the plane between them. The search for a cap finds nothing wrong there, since the contact curves do leave their supports, and the
+    /// faces find no path around the spandrel in C5. So the end is decided before the loops, as a [`SectionEnd`].
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if a crossing or a continuation fails.
+    ///
+    /// # Cost
+    /// That of [`Builder::section_end`].
+    fn flush_end(
+        &mut self,
+        (index, piece): (usize, &TracedPiece),
+        k: usize,
+        v: VertexId,
+        meets: &Meets,
+    ) -> Result<Option<SectionEnd>, BlendError> {
+        // A plain cap is one face in the plane of the cross section at the vertex: only two are worth a look.
+        let edge = self.world.edge(piece.edge);
+        let u = if k == 0 { edge.t0() } else { edge.t1() };
+        let Some(tangent) = edge.curve().derivative(u).normalized() else {
+            return Ok(None);
+        };
+        let across = |f: &FaceRef<'_>| match f.surface() {
+            Surface::Plane(plane) => plane
+                .frame()
+                .z()
+                .is_parallel_within(tangent, piece.width, LINEAR_RESOLUTION),
+            _ => false,
+        };
+        if self.world.vertex(v).faces().filter(across).count() < 2 {
+            return Ok(None);
+        }
+        match self.end_at_cross_section((index, piece), k, v, meets, true) {
+            Ok(section) => Ok(section.filter(|s| matches!(s.grows, [Some(a), Some(b)] if a != b))),
+            Err(BlendError::NoCap(_)) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// [`Builder::section_end`], and with `flush` the same for an end where both contact curves leave their supports
+    /// instead of one that stays ([`Builder::flush_end`]).
+    fn end_at_cross_section(
+        &mut self,
+        (index, piece): (usize, &TracedPiece),
+        k: usize,
+        v: VertexId,
+        meets: &Meets,
+        flush: bool,
+    ) -> Result<Option<SectionEnd>, BlendError> {
         if self.beyond.contains(&(index, 0)) || self.beyond.contains(&(index, 1)) {
             // Beyond a mitre: the part goes.
             return Ok(None);
@@ -4090,7 +4156,7 @@ impl<'w> Builder<'w> {
             }
             stays[side] = true;
         }
-        if !stays.contains(&true) {
+        if stays.contains(&true) == flush {
             return Ok(None);
         }
         let mut on = [CornerOn::Nothing; 2];
@@ -4146,8 +4212,12 @@ impl<'w> Builder<'w> {
         };
         // A face beyond an edge the end face meets that lies in its plane, with its normal out of the material on the
         // same side, grows over the end face instead.
-        let grows = along.iter().flatten().find_map(|&x| {
-            let beyond = self.world.edge(x).faces().find(|f| !piece.supports.contains(&f.id()))?;
+        let flush = along.map(|x| {
+            let beyond = self
+                .world
+                .edge(x?)
+                .faces()
+                .find(|f| !piece.supports.contains(&f.id()))?;
             let Surface::Plane(plane) = beyond.surface() else {
                 return None;
             };
@@ -4162,12 +4232,11 @@ impl<'w> Builder<'w> {
             let same_normal = out.is_same_direction_within(normal, piece.width, tol);
             (on_plane && same_normal).then(|| (beyond.id(), *plane, beyond.facing()))
         });
-        let (plane, facing, grows) = match grows {
-            Some((face, plane, facing)) => (plane, facing, Some(face)),
+        let (plane, facing) = match flush.iter().flatten().next() {
+            Some(&(_, plane, facing)) => (plane, facing),
             None => (
                 Plane::new(Frame::new(centre, normal, p[0] - centre).ok_or(BlendError::NoCap(v))?),
                 Facing::Outward,
-                None,
             ),
         };
         Ok(Some(SectionEnd {
@@ -4176,7 +4245,7 @@ impl<'w> Builder<'w> {
             along,
             plane,
             facing,
-            grows,
+            grows: flush.map(|f| f.map(|(face, _, _)| face)),
         }))
     }
 
