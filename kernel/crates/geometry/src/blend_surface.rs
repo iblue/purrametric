@@ -444,6 +444,8 @@ struct Solution {
     ball_rate: Vec3,
     radius: f64,
     radius_rate: f64,
+    /// The second derivative of the radius by u.
+    radius_accel: f64,
     contacts: [Vec3; 2],
     contact_rates: [Vec3; 2],
 }
@@ -459,11 +461,30 @@ struct SupportPoint {
     nv: Vec3,
 }
 
+/// The second derivatives of a support at (u, v), of the point and of the unit normal, for the second order of the
+/// system ([`BlendSurface::accelerations`]).
+struct SupportBend {
+    suu: Vec3,
+    suv: Vec3,
+    svv: Vec3,
+    nuu: Vec3,
+    nuv: Vec3,
+    nvv: Vec3,
+}
+
 impl SupportPoint {
     /// The support at (u, v): n = N / |N| with N = S_u × S_v oriented like the normal of the surface, and its
     /// derivatives (N_u − n (n · N_u)) / |N| by Weingarten's rule; empty where N vanishes (a pole).
+    ///
+    /// # Cost
+    /// The derivatives of the surface up to the second order.
     fn at(surface: &Surface, u: f64, v: f64) -> Option<SupportPoint> {
-        let d = surface.derivatives(u, v, 2);
+        SupportPoint::of(surface, u, v, &surface.derivatives(u, v, 2)).map(|(p, _, _)| p)
+    }
+
+    /// The support at (u, v) from its derivatives `d` (at least of the second order), with the sign that orients
+    /// N = S_u × S_v like the normal of the surface and |N|.
+    fn of(surface: &Surface, u: f64, v: f64, d: &SurfaceDerivatives) -> Option<(SupportPoint, f64, f64)> {
         let (su, sv) = (d.at(1, 0), d.at(0, 1));
         let big = su.cross(sv);
         let length = big.length();
@@ -487,14 +508,59 @@ impl SupportPoint {
         };
         let nu = derive(d.at(2, 0).cross(sv) + su.cross(d.at(1, 1)));
         let nv = derive(d.at(1, 1).cross(sv) + su.cross(d.at(0, 2)));
-        Some(SupportPoint {
+        let point = SupportPoint {
             point: d.at(0, 0),
             normal: n,
             su,
             sv,
             nu,
             nv,
-        })
+        };
+        Some((point, sign, length))
+    }
+
+    /// The support at (u, v) with its second derivatives: of the point from the surface, of the normal by
+    /// differentiating Weingarten's rule once more, n_ij = (P·N_ij − n_i (n·N_j) − n_j (n·N_i) − n (n_i·N_j)) / |N|
+    /// with P = I − n·nᵀ and N_ij the second derivatives of S_u × S_v (third derivatives of the surface); empty at a
+    /// pole.
+    ///
+    /// # Cost
+    /// The derivatives of the surface up to the third order.
+    fn bent(surface: &Surface, u: f64, v: f64) -> Option<(SupportPoint, SupportBend)> {
+        let d = surface.derivatives(u, v, 3);
+        let (p, sign, length) = SupportPoint::of(surface, u, v, &d)?;
+        let (su, sv, suu, suv, svv) = (p.su, p.sv, d.at(2, 0), d.at(1, 1), d.at(0, 2));
+        let n = p.normal;
+        let big_u = (suu.cross(sv) + su.cross(suv)) * sign;
+        let big_v = (suv.cross(sv) + su.cross(svv)) * sign;
+        let big_uu = (d.at(3, 0).cross(sv) + suu.cross(suv) * 2.0 + su.cross(d.at(2, 1))) * sign;
+        let big_uv = (d.at(2, 1).cross(sv) + suu.cross(svv) + su.cross(d.at(1, 2))) * sign;
+        let big_vv = (d.at(1, 2).cross(sv) + suv.cross(svv) * 2.0 + su.cross(d.at(0, 3))) * sign;
+        let second = |big_ij: Vec3, (ni, big_i): (Vec3, Vec3), (nj, big_j): (Vec3, Vec3)| {
+            (big_ij - n * n.dot(big_ij) - ni * n.dot(big_j) - nj * n.dot(big_i) - n * ni.dot(big_j)) * (1.0 / length)
+        };
+        let (along_u, along_v) = ((p.nu, big_u), (p.nv, big_v));
+        let bend = SupportBend {
+            suu,
+            suv,
+            svv,
+            nuu: second(big_uu, along_u, along_u),
+            nuv: second(big_uv, along_u, along_v),
+            nvv: second(big_vv, along_v, along_v),
+        };
+        Some((p, bend))
+    }
+}
+
+impl SupportBend {
+    /// The second derivative of the centre σr·n + S along a path through the parameters of the support with the
+    /// rate `w`, without the part of the second derivative of the parameters: S″[w, w] + s₀·n″[w, w] + 2s₁·n′[w] +
+    /// s₂·n, with s the signed radius σ·r and its first two derivatives along the path.
+    fn along(&self, p: &SupportPoint, w: Vec2, s: [f64; 3]) -> Vec3 {
+        let (wu, wv) = (w.x, w.y);
+        let point = self.suu * (wu * wu) + self.suv * (2.0 * wu * wv) + self.svv * (wv * wv);
+        let normal = self.nuu * (wu * wu) + self.nuv * (2.0 * wu * wv) + self.nvv * (wv * wv);
+        point + normal * s[0] + (p.nu * wu + p.nv * wv) * (2.0 * s[1]) + p.normal * s[2]
     }
 }
 
@@ -631,11 +697,13 @@ impl BlendSurface {
         c.sign()
     }
 
-    /// The radius at u and its derivative by u: the course at the fraction of the arc length of the edge from t0.
-    fn radius(&self, u: f64) -> Result<(f64, f64), SolveError> {
+    /// The radius at u and its first two derivatives by u: the course at the fraction f = s(u) / L of the arc length
+    /// of the edge from t0, r′ = law′(f) · |E′| / L and r″ = law′(f) · (T · E″) / L, the change of the speed of the
+    /// edge; every course is piecewise linear in f ([`Law`]), so law″ = 0 within a piece.
+    fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
         let BlendSection::Circular(law) = self.section.as_ref();
         if let Law::Constant(r) = law {
-            return Ok((*r, 0.0));
+            return Ok([*r, 0.0, 0.0]);
         }
         if compare_exact(
             self.length,
@@ -643,7 +711,7 @@ impl BlendSurface {
             "the stored length, exactly zero where the course is constant and the arc length is skipped",
         ) == Ordering::Equal
         {
-            return Ok((law.at(0.0), 0.0));
+            return Ok([law.at(0.0), 0.0, 0.0]);
         }
         let s = match compare_exact(
             u,
@@ -654,8 +722,11 @@ impl BlendSurface {
             Ordering::Less => -self.edge.length(u, self.t0)?,
         };
         let f = s / self.length;
-        let speed = self.edge.derivative(u).length();
-        Ok((law.at(f), law.derivative(f) * speed / self.length))
+        let d = self.edge.derivatives(u, 2);
+        let speed = d.at(1).length();
+        let speed_rate = d.at(1).dot(d.at(2)) / speed;
+        let slope = law.derivative(f);
+        Ok([law.at(f), slope * speed / self.length, slope * speed_rate / self.length])
     }
 
     /// The system of the cross section at u for the unknowns x: values and Jacobian, and with them the centre of the
@@ -664,10 +735,10 @@ impl BlendSurface {
         clippy::type_complexity,
         reason = "the values, the Jacobian and the partial derivative of one evaluation of the system"
     )]
-    fn system(&self, u: f64, x: &[f64; 4], r: (f64, f64)) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
+    fn system(&self, u: f64, x: &[f64; 4], r: [f64; 3]) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
         let a = SupportPoint::at(self.support_surface(0), x[0], x[1])?;
         let b = SupportPoint::at(self.support_surface(1), x[2], x[3])?;
-        let (sa, sb) = (self.sigma(0) * r.0, self.sigma(1) * r.0);
+        let (sa, sb) = (self.sigma(0) * r[0], self.sigma(1) * r[0]);
         let ca = a.point + a.normal * sa;
         let cb = b.point + b.normal * sb;
         let ed = self.edge.derivatives(u, 2);
@@ -683,8 +754,8 @@ impl BlendSurface {
             *row = [au.component(k), av.component(k), -bu.component(k), -bv.component(k)];
         }
         jacobian[3] = [au.dot(t), av.dot(t), 0.0, 0.0];
-        let ball_by_u = a.normal * (self.sigma(0) * r.1);
-        let du = ball_by_u - b.normal * (self.sigma(1) * r.1);
+        let ball_by_u = a.normal * (self.sigma(0) * r[1]);
+        let du = ball_by_u - b.normal * (self.sigma(1) * r[1]);
         let partial = [
             du.x,
             du.y,
@@ -761,16 +832,17 @@ impl BlendSurface {
         let rate = solve_small(jacobian, partial.map(|p| -p)).ok_or(SolveError::Singular)?;
         let a = SupportPoint::at(self.support_surface(0), x[0], x[1]).ok_or(SolveError::Singular)?;
         let b = SupportPoint::at(self.support_surface(1), x[2], x[3]).ok_or(SolveError::Singular)?;
-        let sa = self.sigma(0) * r.0;
-        let ball_rate = (a.su + a.nu * sa) * rate[0] + (a.sv + a.nv * sa) * rate[1] + a.normal * (self.sigma(0) * r.1);
+        let sa = self.sigma(0) * r[0];
+        let ball_rate = (a.su + a.nu * sa) * rate[0] + (a.sv + a.nv * sa) * rate[1] + a.normal * (self.sigma(0) * r[1]);
         Ok(Solution {
             u,
             x,
             rate,
             ball,
             ball_rate,
-            radius: r.0,
-            radius_rate: r.1,
+            radius: r[0],
+            radius_rate: r[1],
+            radius_accel: r[2],
             contacts: [a.point, b.point],
             contact_rates: [a.su * rate[0] + a.sv * rate[1], b.su * rate[2] + b.sv * rate[3]],
         })
@@ -816,7 +888,7 @@ impl BlendSurface {
         let (lower, upper) = self.bounds(&x);
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
             let scale = 1.0 / (1u64 << k) as f64;
-            let rk = (r.0 * scale, r.1 * scale);
+            let rk = r.map(|v| v * scale);
             let start = std::array::from_fn(|i| {
                 clamp_exact(
                     x[i],
@@ -882,6 +954,97 @@ impl BlendSurface {
             values.push(arc_line("ball", p.centre, p.x, p.y, v0, v1));
         }
         values
+    }
+
+    /// The second derivatives by u along the solution `s`: of its unknowns x″ and of the centre of the ball B″, from
+    /// the second derivative of the system, F_x · x″ = −(F_xx[x′, x′] + 2 F_xu · x′ + F_uu), with the Jacobian F_x of
+    /// [`Self::system`]. For the centre from support A, C_A = S_A + σ_A·r·n_A, its second derivative along the path is
+    /// K_A · x_A″ + Q_A with K_A the columns S_u + σr·n_u, S_v + σr·n_v of the Jacobian and Q_A = S″[w, w] +
+    /// σr·n″[w, w] + 2σr′·n′[w] + σr″·n ([`SupportBend::along`], w = x_A′); the equations C_A = C_B take the
+    /// difference. The plane of the cross section, f = (C_A − E)·T, has f″ = (C_A″ − E″)·T + 2(C_A′ − E′)·T′ + (C_A −
+    /// E)·T″, with T′ and T″ of the unit tangent from the edge up to its third derivative. B″ = C_A″.
+    ///
+    /// Addition: what the derivatives of the frame of the cross section need, which tilts with B′ / |B′|
+    /// ([`Self::section_rate`]).
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] at a pole of a support or where the Jacobian is singular.
+    ///
+    /// # Cost
+    /// The derivatives of both supports up to the third order, the edge up to the third, one solve of four unknowns.
+    fn accelerations(&self, s: &Solution) -> Result<([f64; 4], Vec3), SolveError> {
+        let r = [s.radius, s.radius_rate, s.radius_accel];
+        let (_, jacobian, _, _) = self.system(s.u, &s.x, r).ok_or(SolveError::Singular)?;
+        let bend = |side: usize| -> Result<(SupportPoint, Vec3), SolveError> {
+            let (point, bend) = SupportPoint::bent(self.support_surface(side), s.x[2 * side], s.x[2 * side + 1])
+                .ok_or(SolveError::Singular)?;
+            let w = Vec2::new(s.rate[2 * side], s.rate[2 * side + 1]);
+            let sigma = self.sigma(side);
+            let q = bend.along(&point, w, r.map(|v| v * sigma));
+            Ok((point, q))
+        };
+        let ((a, qa), (_, qb)) = (bend(0)?, bend(1)?);
+        let ed = self.edge.derivatives(s.u, 3);
+        let (e0, e1, e2, e3) = (ed.at(0), ed.at(1), ed.at(2), ed.at(3));
+        let speed = e1.length();
+        let t = e1 * (1.0 / speed);
+        let speed_rate = t.dot(e2);
+        let t_rate = (e2 - t * speed_rate) * (1.0 / speed);
+        let speed_accel = (e2.dot(e2) + e1.dot(e3) - speed_rate * speed_rate) / speed;
+        let t_accel = (e3 - t * speed_accel - t_rate * (2.0 * speed_rate)) * (1.0 / speed);
+        let d = qa - qb;
+        let plane = qa.dot(t) - e2.dot(t) + (s.ball_rate - e1).dot(t_rate) * 2.0 + (s.ball - e0).dot(t_accel);
+        let accel = solve_small(jacobian, [-d.x, -d.y, -d.z, -plane]).ok_or(SolveError::Singular)?;
+        let sa = self.sigma(0) * r[0];
+        let ball_accel = (a.su + a.nu * sa) * accel[0] + (a.sv + a.nv * sa) * accel[1] + qa;
+        Ok((accel, ball_accel))
+    }
+
+    /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the radius
+    /// vectors X and Y and the parameters of the contact points, in closed form from the solution and its second
+    /// order ([`Self::accelerations`]). With a = B′ / |B′|, σ = |B′|: a′ = (B″ − a (a·B″)) / σ; the offset c = −r·r′ /
+    /// σ has c′ = −(r′² + r·r″) / σ + r·r′·(a·B″) / σ²; M = B + a·c, ρ = √(r² − c²) with ρ′ = (r·r′ − c·c′) / ρ; the
+    /// shoulder direction e = w / |w| with w = (E − M) − a (a·(E − M)) has e′ = (w′ − e (e·w′)) / |w|; X = ρ·e,
+    /// Y = ρ·(e × a). The parameters move by the rates of the solution, dx/du.
+    ///
+    /// # Preconditions
+    /// The solution has a cross section ([`Self::cross_section`]).
+    ///
+    /// # Errors
+    /// As for [`Self::accelerations`].
+    ///
+    /// # Cost
+    /// That of [`Self::accelerations`] and a first derivative of the edge.
+    fn section_rate(&self, s: &Solution) -> Result<SectionPoint, SolveError> {
+        let (_, ball_accel) = self.accelerations(s)?;
+        let (r, r1, r2) = (s.radius, s.radius_rate, s.radius_accel);
+        let speed = s.ball_rate.length();
+        let a = s.ball_rate * (1.0 / speed);
+        let speed_rate = a.dot(ball_accel);
+        let a_rate = (ball_accel - a * speed_rate) * (1.0 / speed);
+        let c = -r * r1 / speed;
+        let c_rate = -(r1 * r1 + r * r2) / speed + r * r1 * speed_rate / (speed * speed);
+        let centre = s.ball + a * c;
+        let centre_rate = s.ball_rate + a_rate * c + a * c_rate;
+        let rho = sqrt(r * r - c * c);
+        let rho_rate = (r * r1 - c * c_rate) / rho;
+        let ed = self.edge.derivatives(s.u, 1);
+        let (to_edge, to_edge_rate) = (ed.at(0) - centre, ed.at(1) - centre_rate);
+        let along = a.dot(to_edge);
+        let w = to_edge - a * along;
+        let w_rate = to_edge_rate - a_rate * along - a * (a_rate.dot(to_edge) + a.dot(to_edge_rate));
+        let length = w.length();
+        let e = w * (1.0 / length);
+        let e_rate = (w_rate - e * e.dot(w_rate)) * (1.0 / length);
+        let across = e.cross(a);
+        let across_rate = e_rate.cross(a) + e.cross(a_rate);
+        Ok(SectionPoint {
+            centre: centre_rate,
+            x: e * rho_rate + e_rate * rho,
+            y: across * rho_rate + across_rate * rho,
+            left: Vec2::new(s.rate[0], s.rate[1]),
+            right: Vec2::new(s.rate[2], s.rate[3]),
+        })
     }
 
     /// The cross section of a solution: the characteristic circle of the balls. With a the direction of the motion of
@@ -2814,6 +2977,7 @@ mod tests {
             ball_rate: Vec3::ZERO,
             radius: 1.0,
             radius_rate: 0.0,
+            radius_accel: 0.0,
             contacts: [Vec3::ZERO; 2],
             contact_rates: [Vec3::ZERO; 2],
         };
@@ -3767,6 +3931,116 @@ mod tests {
         assert_eq!(circle.frame().x(), Vec3::X);
         for v in [0.0, 0.5, 2.0, -1.0] {
             assert!(circle.eval(v).dist(near.at(v)) <= 3e-7, "at {v}");
+        }
+    }
+
+    /// The exact solution at u, solved from the fitted contact points as [`BlendSurface::section_at`] solves it.
+    fn solution_at(b: &BlendSurface, u: f64) -> Solution {
+        let f = b.fitted(u, 0)[0];
+        b.solve(u, [f.left.x, f.left.y, f.right.x, f.right.y])
+            .expect("a cross section")
+    }
+
+    /// The step of the central differences against which the derivatives in closed form are checked: small enough that
+    /// the error of the difference, h² times the third derivative, lies far below the tolerance of the check, large
+    /// enough that the rounding of Newton's target (10⁻⁸ mm) over 2h stays below it.
+    const DIFFERENCE_STEP: f64 = 1e-4;
+
+    /// How far a derivative in closed form may lie from the central difference, relative to its size and 1: the error
+    /// of the difference, h² · f‴ / 6, and the rounding of the solutions over 2h.
+    const DIFFERENCE_MATCH: f64 = 1e-5;
+
+    #[test]
+    fn the_second_derivatives_of_a_support_are_the_differences_of_its_first() {
+        // A torus and a cylinder, where the normal turns in both directions or in one.
+        let torus = Surface::Torus(Torus::new(
+            Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 0.6, 0.8), Vec3::X).expect("a frame"),
+            7.0,
+            2.5,
+        ));
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let h = DIFFERENCE_STEP;
+        for (surface, (u, v)) in [(&torus, (0.7, -1.2)), (&torus, (2.9, 0.4)), (&cylinder, (1.1, 3.0))] {
+            let (p, bend) = SupportPoint::bent(surface, u, v).expect("no pole");
+            let at = |u: f64, v: f64| SupportPoint::at(surface, u, v).expect("no pole");
+            let (pu0, pu1, pv0, pv1) = (at(u - h, v), at(u + h, v), at(u, v - h), at(u, v + h));
+            let near = |a: Vec3, b: Vec3| (a - b).length() <= DIFFERENCE_MATCH * (1.0 + b.length());
+            let d = |a: Vec3, b: Vec3| (b - a) * (1.0 / (2.0 * h));
+            assert!(near(bend.nuu, d(pu0.nu, pu1.nu)), "n_uu at ({u}, {v})");
+            assert!(near(bend.nuv, d(pv0.nu, pv1.nu)), "n_uv at ({u}, {v})");
+            assert!(near(bend.nuv, d(pu0.nv, pu1.nv)), "n_vu at ({u}, {v})");
+            assert!(near(bend.nvv, d(pv0.nv, pv1.nv)), "n_vv at ({u}, {v})");
+            assert!(near(bend.suu, d(pu0.su, pu1.su)) && near(bend.svv, d(pv0.sv, pv1.sv)));
+            assert!(near(bend.suv, d(pu0.sv, pu1.sv)));
+            assert!(near(p.nu, d(pu0.normal, pu1.normal)) && near(p.nv, d(pv0.normal, pv1.normal)));
+        }
+    }
+
+    /// Blends whose cross sections move in every way: the box edge, the rim of a cylinder (the frame turns), the
+    /// growing radius (the circle tilts and shrinks), the rim of a hole in a round (the edge an intersection curve,
+    /// both supports curved), with places inside their ranges.
+    fn moving_blends() -> Vec<(BlendSurface, Vec<f64>)> {
+        let (round, hole, edge) = round_and_hole();
+        let hole_rim = BlendSurface::new(
+            BlendSupport::Surface(round.clone(), NormalSide::Negative),
+            BlendSupport::Surface(hole.clone(), NormalSide::Positive),
+            circular(Law::Constant(1.0)),
+            edge.clone(),
+            0.0,
+            44.0,
+            BlendStart::Edge(seeds(&round, &hole, &edge, 0.0)),
+        )
+        .expect("a cross section everywhere");
+        vec![
+            (box_round(), vec![1.0, 6.3]),
+            (rim_round(), vec![0.3, 1.7]),
+            (growing(), vec![0.5, 4.0, 9.2]),
+            (hole_rim, vec![3.0, 20.0, 41.0]),
+        ]
+    }
+
+    #[test]
+    fn the_derivatives_of_a_cross_section_are_the_differences_of_its_neighbours() {
+        let h = DIFFERENCE_STEP;
+        for (b, us) in moving_blends() {
+            for u in us {
+                let s = solution_at(&b, u);
+                let (lo, hi) = (
+                    b.march(&s, u - h, 0).expect("near"),
+                    b.march(&s, u + h, 0).expect("near"),
+                );
+                let d = 1.0 / (2.0 * h);
+                // The second order of the system: x″ and B″ against the differences of x′ and B′.
+                let (accel, ball_accel) = b.accelerations(&s).expect("regular");
+                for i in 0..4 {
+                    let want = (hi.rate[i] - lo.rate[i]) * d;
+                    assert!(
+                        (accel[i] - want).abs() <= DIFFERENCE_MATCH * (1.0 + want.abs()),
+                        "x″[{i}] at {u}: {} against {want}",
+                        accel[i]
+                    );
+                }
+                let want = (hi.ball_rate - lo.ball_rate) * d;
+                assert!(
+                    (ball_accel - want).length() <= DIFFERENCE_MATCH * (1.0 + want.length()),
+                    "B″ at {u}: {ball_accel:?} against {want:?}"
+                );
+                // The motion of the point of the fit: M′, X′, Y′ and the rates of the contact points.
+                let rate = b.section_rate(&s).expect("regular");
+                let (p0, p1) = (
+                    b.fit_point(&lo).expect("a section"),
+                    b.fit_point(&hi).expect("a section"),
+                );
+                let want = (p1 - p0) * d;
+                let off = rate - want;
+                assert!(
+                    off.dot(off) <= DIFFERENCE_MATCH * DIFFERENCE_MATCH * (1.0 + want.dot(want)),
+                    "the rate of the section at {u}: {rate:?} against {want:?}"
+                );
+            }
         }
     }
 }
