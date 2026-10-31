@@ -813,8 +813,38 @@ impl Surface {
         on_supports: bool,
         start: BlendStart,
     ) -> Result<Blended, BlendSurfaceError> {
+        Surface::blend_opening(left, right, section, edge, (t0, t1), on_supports, start, None)
+    }
+
+    /// [`Surface::blend`] of an edge that opens towards `opening` at t0: the direction from the edge between its two
+    /// faces, which of two balls that touch both supports equally near the edge lie on that side. Where the supports
+    /// are tangent along the edge (a blade of material between a plane and a cylinder), the surfaces go on beyond the
+    /// edge, and the ball beside the faces lies as near as the one between them; only the faces tell them apart.
+    ///
+    /// # Preconditions
+    /// As for [`Surface::blend`].
+    ///
+    /// # Errors
+    /// As for [`Surface::blend`].
+    ///
+    /// # Cost
+    /// As for [`Surface::blend`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters of a blend surface, as the geometry names them, and the start of its Newton"
+    )]
+    pub fn blend_opening(
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        (t0, t1): (f64, f64),
+        on_supports: bool,
+        start: BlendStart,
+        opening: Option<Vec3>,
+    ) -> Result<Blended, BlendSurfaceError> {
         let declined = if on_supports {
-            match Surface::fold(left, right, section, edge, t0, t1) {
+            match Surface::fold(left, right, section, edge, t0, t1, opening) {
                 Ok(folded) => return folded,
                 Err(why) => why,
             }
@@ -844,6 +874,7 @@ impl Surface {
         edge: &Curve,
         t0: f64,
         t1: f64,
+        opening: Option<Vec3>,
     ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
         let symmetry = Symmetry::of(edge).ok_or(NotFolded::EdgeWithoutSymmetry)?;
         let (BlendSupport::Surface(left_surface, left_side), BlendSupport::Surface(right_surface, right_side)) =
@@ -889,12 +920,22 @@ impl Surface {
             _ => Vec::new(),
         };
         let e2 = plane.coordinates(e_point);
+        // A candidate on the side the edge opens to comes first; a length along that direction within the linear
+        // resolution lies on no side.
+        let beside = |p: Vec2| {
+            opening.is_some_and(
+                |d| match classify((plane.point(p) - e_point).dot(d), LINEAR_RESOLUTION) {
+                    Comparison::Greater => false,
+                    Comparison::Less | Comparison::Within => true,
+                },
+            )
+        };
         let nearest = met.iter().copied().min_by(|p, q| {
-            compare_exact(
+            beside(*p).cmp(&beside(*q)).then(compare_exact(
                 (*p - e2).length(),
                 (*q - e2).length(),
                 "distances of the candidates for the centre, the nearer of which is it; on a tie the first stays",
-            )
+            ))
         });
         Trace::step(Module::Geometry, "fold.section", || {
             (
@@ -2237,6 +2278,36 @@ mod tests {
             c.ball.dist(Vec3::new(0.5, R, -R)) < 1e-9,
             "the ball between the front and the top"
         );
+    }
+
+    #[test]
+    fn a_ball_between_tangent_supports_lies_on_the_side_the_edge_opens_to() {
+        let rod = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            2.6,
+        ));
+        let wall = plane(Vec3::new(2.6, 0.0, 0.0), Vec3::X);
+        let edge = Curve::Line(Line::new(Vec3::new(2.6, 0.0, 0.0), Vec3::Z));
+        let (rim, side) = (
+            support(&rod, NormalSide::Positive),
+            support(&wall, NormalSide::Negative),
+        );
+        let cases = [(&rim, &side, -Vec3::Y, -1.0), (&side, &rim, Vec3::Y, 1.0)];
+        for (left, right, opening, sign) in cases {
+            let b = Surface::blend_opening(
+                left,
+                right,
+                &section(0.3),
+                &edge,
+                (0.0, 1.0),
+                true,
+                SEEDS,
+                Some(opening),
+            )
+            .expect("builds");
+            let height = sqrt(2.9 * 2.9 - 2.3 * 2.3);
+            assert!(b.centre_at(0.0).dist(Vec3::new(2.3, sign * height, 0.0)) < 1e-12);
+        }
     }
 
     #[test]

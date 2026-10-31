@@ -258,15 +258,15 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
             centre_side(lane.face().facing(), chain.convex),
         )
     };
-    let blended = Surface::blend(
+    let blended = Surface::blend_opening(
         &support(left),
         &support(right),
         &chain.section,
         e.curve(),
-        e.t0(),
-        e.t1(),
+        (e.t0(), e.t1()),
         true,
         BlendStart::Edge([left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())]),
+        Some(left.inward(e.t0()) + right.inward(e.t0())),
     )
     .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
     if let Some(t) = blended.band_folds(e.t0(), e.t1()) {

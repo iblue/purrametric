@@ -1222,7 +1222,11 @@ fn a_path_leaving_a_ring_at_a_shallow_angle_crosses_nothing_where_the_copies_of_
     let mantle = world.body(body).faces().next().expect("faces");
     for u in [1.1, 2.2, 3.1] {
         for v in [1.125e-5, 2.0 - 1.125e-5] {
-            assert_eq!(mantle.classify(Vec2::new(u + TAU, v)), Containment::Inside, "at ({u}, {v})");
+            assert_eq!(
+                mantle.classify(Vec2::new(u + TAU, v)),
+                Containment::Inside,
+                "at ({u}, {v})"
+            );
         }
     }
 }

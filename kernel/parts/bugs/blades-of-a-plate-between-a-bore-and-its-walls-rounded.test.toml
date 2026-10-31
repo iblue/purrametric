@@ -1,0 +1,27 @@
+description = "Library part 00281470: a plate with a half round bore of radius 2.6 and walls tangent to the bore, whose two blades of material without angle are rounded with r = 0.3. The plane and the cylinder go on beyond the blade, and the ball on the far side lies as near as the one in the blade: the tie took the far one, and the blend aborted with the sides of its contact points swapped."
+
+# Checked: Extrude 2 is the profile 5.2 by 7 less half the circle of radius 2.6, 25.781, less the two tips of 0.235718
+# each up to the ball about (±2.3, −1.7664) by a quadrature, times the length 38.35: 970.63777. Extrude 1 stays as it
+# is.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 4133.1576197320655
+area = 2509.6937976566423
+centroid = [-0.000000000000002693548301458234, 1.0190151906844132, 19.175]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 970.6377679755864
+area = 891.3256245676806
+centroid = [-0.000000000000000008153947985841846, -4.5492716650895515, 19.175]
