@@ -173,16 +173,6 @@ impl<P: VectorSpace> Pieces<P> {
         &self.breaks
     }
 
-    /// The number of pieces.
-    pub fn len(&self) -> usize {
-        self.pieces.len()
-    }
-
-    /// Never: a curve of pieces has at least one.
-    pub fn is_empty(&self) -> bool {
-        self.pieces.is_empty()
-    }
-
     /// The piece that holds t: on a node the one before it, beyond the range the first or the last.
     ///
     /// # Cost
@@ -257,7 +247,7 @@ impl<P: VectorSpace> Pieces<P> {
     /// The Bézier points of piece i over s ∈ [0, 1].
     ///
     /// # Preconditions
-    /// i is below [`Pieces::len`].
+    /// i is below the number of pieces.
     pub fn bezier(&self, i: usize) -> Coefficients<P> {
         bezier_form(&self.pieces[i])
     }
@@ -265,7 +255,7 @@ impl<P: VectorSpace> Pieces<P> {
     /// Piece i in Bernstein form over its interval of t, [breaks[i], breaks[i + 1]].
     ///
     /// # Preconditions
-    /// i is below [`Pieces::len`].
+    /// i is below the number of pieces.
     pub fn segment(&self, i: usize) -> Segment<P> {
         Segment::polynomial(self.breaks[i], self.breaks[i + 1], &self.bezier(i))
     }
@@ -542,6 +532,11 @@ mod tests {
 
     use super::*;
 
+    /// x to the power k, multiplied out.
+    fn power(x: f64, k: usize) -> f64 {
+        (0..k).fold(1.0, |p, _| p * x)
+    }
+
     /// A helix of radius 5 and pitch 3 and its derivatives up to the third.
     fn helix(t: f64) -> [Vec3; 4] {
         let (c, s) = (cos(t), sin(t));
@@ -572,7 +567,7 @@ mod tests {
             }
         }
         // A quintic is reproduced exactly: its own Hermite data give it back.
-        let q = |t: f64| [t.powi(5) - t, 5.0 * t.powi(4) - 1.0, 20.0 * t.powi(3)];
+        let q = |t: f64| [power(t, 5) - t, 5.0 * power(t, 4) - 1.0, 20.0 * power(t, 3)];
         let v = |x: f64| Vec2::new(x, 2.0 * x);
         let quintic = Pieces::from_bezier(vec![-1.0, 2.0], &[hermite_points(3.0, q(-1.0).map(v), q(2.0).map(v))]);
         for t in [-0.7, 0.0, 0.3, 1.9] {
@@ -604,7 +599,6 @@ mod tests {
         assert_eq!(p.pieces_over(1.0, 3.0), 1..=2);
         assert_eq!(p.pieces_over(1.0, 1.0), 0..=0);
         assert_eq!(p.range(), (0.0, 4.0));
-        assert_eq!((p.len(), p.is_empty()), (4, false));
     }
 
     #[test]
@@ -682,7 +676,7 @@ mod tests {
                 let l = p.breaks[i + 1] - t;
                 let after = polynomial(next, 0.0, 3);
                 for k in 1..=3 {
-                    let scale = 1.0 / l.powi(k as i32);
+                    let scale = 1.0 / power(l, k);
                     assert!(
                         (after[k] * scale).dist(before[k]) < 1e-8 * (1.0 + before[k].length()),
                         "derivative {k} at {t}"
@@ -694,7 +688,7 @@ mod tests {
         let (t0, t1) = (p.breaks()[0], p.breaks()[1]);
         let fourth = |s: f64| {
             let c = &p.pieces[0];
-            (c[4] * 24.0 + c[5] * (120.0 * s)) * (1.0 / (t1 - t0).powi(4))
+            (c[4] * 24.0 + c[5] * (120.0 * s)) * (1.0 / power(t1 - t0, 4))
         };
         assert!(fourth(0.0).length() < 1e-9);
     }
@@ -743,10 +737,12 @@ mod tests {
             let (p, _) = interpolated(n, TAU, SplineEnds::Periodic(winding));
             let (start, end) = (p.derivatives_at(0.0, 3), p.derivatives_at(TAU, 3));
             assert!((end[0] - start[0]).dist(winding) < 1e-12, "{n} nodes");
-            for k in 1..=3 {
-                let first = polynomial(&p.pieces[0], 0.0, 3)[k] * (1.0 / (p.breaks[1] - p.breaks[0]).powi(k as i32));
+            let l = p.breaks[1] - p.breaks[0];
+            let first = polynomial(&p.pieces[0], 0.0, 3);
+            for (k, at_end) in end.iter().enumerate().skip(1) {
+                let first = first[k] * (1.0 / power(l, k));
                 assert!(
-                    first.dist(end[k]) < 1e-8 * (1.0 + end[k].length()),
+                    first.dist(*at_end) < 1e-8 * (1.0 + at_end.length()),
                     "{n} nodes, derivative {k}"
                 );
             }

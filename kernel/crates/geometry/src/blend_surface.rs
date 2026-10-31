@@ -16,12 +16,14 @@
 //! function theorem (dx/du = −F_x⁻¹ · F_u), which also gives the motion of the centre M′ that tilts the plane of the
 //! circle for a variable radius.
 //!
-//! **Fit.** Evaluation runs on a fit of the curves M, X, Y over u, cubic, on a common knot vector, with the parameters
-//! of the contact points on both supports as start values of later exact sections. The fit is built in chunks: the
-//! first over [t0, t1] (one period for a closed edge), then outwards in both directions chunks of doubling length, the
-//! first a fraction of [t0, t1] ([`BLEND_FIRST_CHUNK_DIVISOR`]), each joined C2 to the one before it
-//! ([`Nurbs::fit_joined`]), so that every chunk depends only on the definition and its predecessor: the same place has
-//! the same bits however far somebody evaluated before. In v the circle is exact.
+//! **Fit.** Evaluation runs on a fit of the curves M, X, Y over u, quintic pieces on common nodes ([`Pieces`]),
+//! with the parameters of the contact points on both supports as start values of later exact sections: the spline C3
+//! through the exact cross sections at its nodes and their derivatives by u in closed form, refined where the middle of
+//! a span deviates (see [`BlendSurface::fit_over`]). The fit is built in chunks: the first over [t0, t1] (one period
+//! for a closed edge), then outwards in both directions chunks of doubling length, the first a fraction of [t0, t1]
+//! ([`BLEND_FIRST_CHUNK_DIVISOR`]), each joined C2 to the one before it, so that every chunk depends only on the
+//! definition and its predecessor: the same place has the same bits however far somebody evaluated before. In v the
+//! circle is exact.
 //!
 //! Deviation: the cross sections `Chamfer` and `Conic`, the support by a curve (a cliff edge) and the closed form at a
 //! runout (where the supports become tangent and the system is singular) join with the operations that need them.
@@ -42,9 +44,9 @@ use pm_numerics::{
     compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, largest_exact,
     same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
-use pm_trace::{Module, Trace, TraceValue};
+use pm_trace::{Counter, Module, Trace, TraceValue};
 
-use crate::bernstein::{Patch, Segment};
+use crate::bernstein::Patch;
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
@@ -52,14 +54,15 @@ use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
-use crate::fit::{FitPoint, Join};
+use crate::fit::{FitPoint, Place, halved};
 use crate::frame::Frame;
 use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
-use crate::periodic::{ANGLE_SPAN, angle_spans, periods_from, periods_up_to, representative_from};
+use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
+use crate::pieces::{Join, PIECE_DEGREE, Pieces, SplineEnds};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
@@ -116,7 +119,8 @@ pub const BLEND_MARCH_HALVINGS: usize = 10;
 /// Decision: the sum. Rejected: [`crate::FIT_ACCURACY`] for the carried contact points alone, which turned the
 /// round of a crossing edge of two tori with r = 1, whose core carries them within 1.1 and 1.4 · 10⁻⁶ mm, to the
 /// exact contact points, 1,761 exact cross sections per side; over the part tests 91 % of the fits carry them within
-/// it and 94.5 % within twice it. Depends on [`crate::FIT_ACCURACY`] and the linear resolution.
+/// it and 94.5 % within twice it (both measured with the earlier fit by least squares, which did not check the
+/// contact points; the quintic fit checks them at the middle of its spans, see [`BlendSurface::fit_over`]). Depends on [`crate::FIT_ACCURACY`] and the linear resolution.
 pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * crate::FIT_ACCURACY;
 
 /// The cross section of a blend at u: the circle and the contact points on it.
@@ -337,17 +341,20 @@ impl FitPoint for SectionPoint {
 
 /// A chunk of the fit of a blend surface over [lo, hi] of u.
 ///
-/// Invariant: `spline` is defined over [lo, hi] (periodic over it for a closed edge) and deviates from the exact cross
-/// sections by `error` ≤ [`crate::FIT_ACCURACY`], measured as |ΔM| + √(|ΔX|² + |ΔY|²), a bound over all v; the contact
-/// points it carries ([`BlendSurface::carried_contact`]) lie off the exact ones by `contact_error`, per side, at the
-/// places of its exact cross sections. Established by [`BlendSurface::chunk`].
+/// Invariant: `spline` is defined over [lo, hi] (for a closed edge one period, which repeats moved by `winding`, zero
+/// otherwise) and deviates from the exact cross sections by `error` ≤ [`crate::FIT_ACCURACY`], measured as |ΔM| +
+/// √(|ΔX|² + |ΔY|²), a bound over all v, at the middle of every span; the contact points it carries
+/// ([`BlendSurface::carried_contact`]) lie off the exact ones by at most [`crate::FIT_ACCURACY`] there, and by
+/// `contact_error`, per side, at the places of all its exact cross sections. Established by [`BlendSurface::chunk`].
 #[derive(Debug)]
 pub struct SectionFit {
     /// 0 for the chunk over [t0, t1], k for the k-th chunk beyond it in its direction.
     index: usize,
     lo: f64,
     hi: f64,
-    spline: Nurbs<SectionPoint>,
+    spline: Pieces<SectionPoint>,
+    /// The winding of the parameters on periodic supports per period of a closed edge; zero otherwise.
+    winding: SectionPoint,
     error: f64,
     /// Per side (left, right) the largest distance of the contact point the fit carries from the exact one.
     contact_error: [f64; 2],
@@ -356,9 +363,10 @@ pub struct SectionFit {
 }
 
 /// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
-/// gives: the spline, its largest deviation and that of the contact points it carries, per side.
+/// gives: the spline with its winding, its largest deviation and that of the contact points it carries, per side.
 struct Fitted {
-    spline: Nurbs<SectionPoint>,
+    spline: Pieces<SectionPoint>,
+    winding: SectionPoint,
     error: f64,
     contact_error: [f64; 2],
 }
@@ -577,8 +585,8 @@ impl BlendSurface {
     /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section.
     ///
     /// # Cost
-    /// The fit over [t0, t1]: a few Newton solves of the system of four unknowns per sample, 2 ·
-    /// [`crate::FIT_SAMPLES_PER_SPAN`] samples per span; for a course that is not constant the arc length of the edge.
+    /// The fit over [t0, t1] ([`BlendSurface::fit_over`]): a few Newton solves of the system of four unknowns per node
+    /// and per check, one of each per span; for a course that is not constant the arc length of the edge.
     pub fn new(
         left: BlendSupport,
         right: BlendSupport,
@@ -930,7 +938,7 @@ impl BlendSurface {
 
     /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
     /// fitted arc between them at stations along the range.
-    fn drawn_fit(&self, spline: &Nurbs<SectionPoint>) -> Vec<Arc<dyn TraceValue>> {
+    fn drawn_fit(&self, spline: &Pieces<SectionPoint>) -> Vec<Arc<dyn TraceValue>> {
         let along = || stations(self.t0, self.t1, DRAWN_CHORDS).map(|u| spline.eval(u));
         let carried = |p: &SectionPoint, side: usize| {
             let place = if side == 0 { p.left } else { p.right };
@@ -1136,7 +1144,7 @@ impl BlendSurface {
 
     /// The deviation of a fitted point from an exact one, a bound over all v: |ΔM| + √(|ΔX|² + |ΔY|²), because
     /// |cos v · a + sin v · b| ≤ √(|a|² + |b|²).
-    fn deviation(_u: f64, f: SectionPoint, e: SectionPoint) -> f64 {
+    fn deviation(f: SectionPoint, e: SectionPoint) -> f64 {
         let (dx, dy) = (f.x - e.x, f.y - e.y);
         (f.centre - e.centre).length() + sqrt(dx.dot(dx) + dy.dot(dy))
     }
@@ -1217,20 +1225,55 @@ impl BlendSurface {
         (marched, None)
     }
 
-    /// A fit over [lo, hi] through exact cross sections, joined at the end of `marched[0]` to `join` if given; the
-    /// start breaks are the spans of the edge. Every exact cross section is marched from the nearest one known, in
-    /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
-    /// known from the start, so that no march goes further than to the nearest break.
+    /// A fit over [lo, hi] through exact cross sections, joined at the end of `marched[0]` to `join` if given: the
+    /// quintic spline C3 through the fitted points of the exact cross sections at its nodes and their derivatives by u
+    /// ([`Pieces::interpolating`], [`Self::section_rate`]), with the nodes first at the spans of the edge. Each span is
+    /// checked at its middle against the exact cross section there: by the deviation of the circle
+    /// ([`Self::deviation`]) and by that of the contact points the fit carries ([`Self::contact_deviation`]), both at
+    /// most [`crate::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline is
+    /// solved again. The places are dyadic fractions of the spans of the edge ([`Place`]), so that an exact cross
+    /// section of one round serves every later one. Every exact cross section is marched from the nearest one known, in
+    /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are known
+    /// from the start, so that no march goes further than to the nearest break.
+    ///
+    /// The error of the quintic interpolation of a span between two nodes is f⁽⁶⁾ / 720 · ((u − a)(u − b))³ inside,
+    /// largest at the middle, so one check per span bounds it; the underestimation of a maximum measured at a place is
+    /// carried by the margin of [`crate::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk before it,
+    /// the joined end takes the value and the first two derivatives of the chunk before, so that both join C2; a free
+    /// end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its parameters
+    /// on periodic supports wound by the march once around.
     ///
     /// With the fit, the largest distance of the contact points it carries from the exact ones
-    /// ([`Self::contact_error`]), measured at the places of its exact cross sections, which are at hand only here.
+    /// ([`Self::contact_error`]), measured at the places of all its exact cross sections, which are at hand only here.
+    ///
+    /// Decision: interpolation with exact derivatives instead of least squares. The least squares took 8 exact cross
+    /// sections per span and measured at 8 more, at least 16 Newton solves of four unknowns per span; the interpolation
+    /// takes one per node and one per check, and its quintic spans are about twice as long for the same accuracy. The
+    /// derivatives by u come in closed form from the implicit function theorem, the second order of the system for the
+    /// motion of the frame ([`Self::accelerations`]), not from differences, whose step decides the accuracy. Rejected:
+    /// Hermite pieces from the value and the first two derivatives at every node, which needs the second derivatives
+    /// of X and Y and so the third of the centre of the ball; the cubic spline through the points alone, which needs
+    /// about 1.7 times the exact cross sections.
+    ///
+    /// Deviation: the radius of a linear course has a kink at each inner sample, where r′ jumps and with it the offset
+    /// c = −r·r′ / |M′| of the circle: the cross section itself jumps there, which no fit holds, and a range with such
+    /// a sample does not converge and ends before it (the same as for the least squares before). Within a piece of the
+    /// course r″ follows from the speed of the edge alone ([`Self::radius`]), and the samples at the ends of [t0, t1]
+    /// are ends of the chunks.
     ///
     /// # Preconditions
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
     /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
     ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if more than [`crate::FIT_MAX_SPANS`] spans would be needed or the halving brings
+    /// two nodes within the parameter resolution; the error of an exact cross section or of its derivatives where they
+    /// fail; [`SolveError::Singular`] where the system of the spline has no solution.
+    ///
     /// # Cost
-    /// The fit; then per exact cross section an evaluation of the spline and of both supports.
+    /// Per node an exact cross section with its second order (a third derivative of both supports), per span and round
+    /// one more at its middle; per round the tridiagonal system of the spline over 13 coordinates, O(n). Then per exact
+    /// cross section an evaluation of the spline and of both supports.
     fn fit_over(
         &self,
         lo: f64,
@@ -1239,55 +1282,115 @@ impl BlendSurface {
         join: Option<(Join<SectionPoint>, bool)>,
         closed: bool,
     ) -> Result<Fitted, SolveError> {
+        Trace::count(Counter::Fits, 1);
         let known: RefCell<BTreeMap<i64, Solution>> = RefCell::new(BTreeMap::new());
         for s in marched {
             known.borrow_mut().insert(total_order_key(s.u), *s);
         }
-        let exact = |u: f64| -> Result<SectionPoint, SolveError> {
+        let exact = |u: f64| -> Result<Solution, SolveError> {
             let cached = known.borrow().get(&total_order_key(u)).copied();
-            let solution = match cached {
-                Some(s) => s,
+            match cached {
+                Some(s) => Ok(s),
                 None => {
                     let nearest = nearest_solution(&known.borrow(), u);
                     let s = self.march(&nearest, u, 0)?;
                     known.borrow_mut().insert(total_order_key(u), s);
-                    s
+                    Ok(s)
                 }
-            };
-            self.fit_point(&solution)
+            }
         };
+        let mut nodes: BTreeMap<i64, [SectionPoint; 2]> = BTreeMap::new();
         let breaks = self.edge.spans(lo, hi);
-        if closed {
-            // The march once around gives the winding of the parameters on periodic supports.
-            let first = exact(lo)?;
-            let end = self.fit_point(&marched[marched.len() - 1])?;
-            let winding = SectionPoint {
-                centre: Vec3::ZERO,
-                x: Vec3::ZERO,
-                y: Vec3::ZERO,
-                left: end.left - first.left,
-                right: end.right - first.right,
-            };
-            let (spline, error) = Nurbs::fit_closed(breaks, winding, exact, BlendSurface::deviation)?;
-            let contact_error = self.contact_error(&spline, &known.borrow());
-            return Ok(Fitted {
-                spline,
-                error,
-                contact_error,
-            });
-        }
         let (start_join, end_join) = match join {
             Some((j, true)) => (Some(j), None),
             Some((j, false)) => (None, Some(j)),
             None => (None, None),
         };
-        let (spline, error) = Nurbs::fit_joined(breaks, start_join, end_join, exact, BlendSurface::deviation)?;
-        let contact_error = self.contact_error(&spline, &known.borrow());
-        Ok(Fitted {
-            spline,
-            error,
-            contact_error,
-        })
+        let winding = if closed {
+            // The march once around gives the winding of the parameters on periodic supports.
+            let first = self.fit_point(&exact(lo)?)?;
+            let end = self.fit_point(&marched[marched.len() - 1])?;
+            SectionPoint {
+                left: end.left - first.left,
+                right: end.right - first.right,
+                ..SectionPoint::ZERO
+            }
+        } else {
+            SectionPoint::ZERO
+        };
+        let ends = if closed {
+            SplineEnds::Periodic(winding)
+        } else {
+            SplineEnds::Open([start_join.map(|j| j[2]), end_join.map(|j| j[2])])
+        };
+        let mut places: Vec<Place> = (0..breaks.len()).map(Place::start).collect();
+        loop {
+            let n = places.len() - 1;
+            if n > crate::FIT_MAX_SPANS {
+                return Err(SolveError::NotConverged);
+            }
+            let ts: Vec<f64> = places.iter().map(|p| p.t(&breaks)).collect();
+            if ts.windows(2).any(|w| same_parameter(w[0], w[1])) {
+                return Err(SolveError::NotConverged);
+            }
+            let count = if closed { n } else { n + 1 };
+            let (mut values, mut rates) = (Vec::with_capacity(count), Vec::with_capacity(count));
+            for (i, &u) in ts.iter().enumerate().take(count) {
+                let joined = match (i, start_join, end_join) {
+                    (0, Some(j), _) => Some(j),
+                    (i, _, Some(j)) if i == n => Some(j),
+                    _ => None,
+                };
+                let [value, rate] = match joined {
+                    Some([value, rate, _]) => [value, rate],
+                    None => match nodes.get(&total_order_key(u)) {
+                        Some(&node) => node,
+                        None => {
+                            let s = exact(u)?;
+                            let node = [self.fit_point(&s)?, self.section_rate(&s)?];
+                            nodes.insert(total_order_key(u), node);
+                            node
+                        }
+                    },
+                };
+                values.push(value);
+                rates.push(rate);
+            }
+            let (spline, _) = Pieces::interpolating(&ts, &values, &rates, ends)?;
+            let (mut error, mut bad) = (0.0_f64, Vec::with_capacity(n));
+            for w in places.windows(2) {
+                let u = w[0].middle(w[1]).t(&breaks);
+                let s = exact(u)?;
+                let fitted = spline.eval(u);
+                let deviation = BlendSurface::deviation(fitted, self.fit_point(&s)?);
+                let [left, right] = self.contact_deviation(&fitted, &s);
+                error = larger_exact(
+                    error,
+                    deviation,
+                    "deviations of one fit, the largest of which is its error; a tie changes nothing",
+                );
+                // A deviation at the accuracy meets it: the accuracy is the decision, and the refinement has no third
+                // answer.
+                let meets = |e: f64| {
+                    compare_exact(
+                        e,
+                        crate::FIT_ACCURACY,
+                        "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
+                    ) != Ordering::Greater
+                };
+                bad.push(!(meets(deviation) && meets(left) && meets(right)));
+            }
+            if bad.iter().all(|&b| !b) {
+                let contact_error = self.contact_error(&spline, &known.borrow());
+                return Ok(Fitted {
+                    spline,
+                    winding,
+                    error,
+                    contact_error,
+                });
+            }
+            places = halved(&places, |i| bad[i]);
+        }
     }
 
     /// The contact point with the support `side` (0 left, 1 right) that the fitted point `p` carries, in the space of
@@ -1308,25 +1411,36 @@ impl BlendSurface {
         (ContactPoint { position, uv, v }, circle.at(v))
     }
 
-    /// Per side the largest distance of the contact point that `spline` carries ([`Self::carried_contact`]) from the
-    /// exact one, on the support and on the blend, over the exact cross sections `known`.
+    /// Per side the largest distance of the contact point that the fitted point `p` carries ([`Self::carried_contact`])
+    /// from the exact one of the solution `s`, on the support and on the blend.
+    ///
+    /// # Cost
+    /// Per side an evaluation of the support and an arc tangent.
+    fn contact_deviation(&self, p: &SectionPoint, s: &Solution) -> [f64; 2] {
+        std::array::from_fn(|side| {
+            let (carried, on_circle) = self.carried_contact(p, side);
+            let exact = s.contacts[side];
+            larger_exact(
+                carried.position.dist(exact),
+                on_circle.dist(exact),
+                "distances, the largest of which bounds all; a tie changes nothing",
+            )
+        })
+    }
+
+    /// Per side the largest distance of the contact point that `spline` carries ([`Self::contact_deviation`]) from the
+    /// exact one, over the exact cross sections `known`.
     ///
     /// # Cost
     /// Per solution an evaluation of the spline, and per side one of the support.
-    fn contact_error(&self, spline: &Nurbs<SectionPoint>, known: &BTreeMap<i64, Solution>) -> [f64; 2] {
+    fn contact_error(&self, spline: &Pieces<SectionPoint>, known: &BTreeMap<i64, Solution>) -> [f64; 2] {
         let mut worst = [0.0f64; 2];
         for s in known.values() {
-            let p = spline.eval(s.u);
-            for (side, w) in worst.iter_mut().enumerate() {
-                let (carried, on_circle) = self.carried_contact(&p, side);
-                let exact = s.contacts[side];
+            let deviation = self.contact_deviation(&spline.eval(s.u), s);
+            for (w, d) in worst.iter_mut().zip(deviation) {
                 *w = larger_exact(
-                    larger_exact(
-                        *w,
-                        carried.position.dist(exact),
-                        "distances, the largest of which bounds all; a tie changes nothing",
-                    ),
-                    on_circle.dist(exact),
+                    *w,
+                    d,
                     "distances, the largest of which bounds all; a tie changes nothing",
                 );
             }
@@ -1384,6 +1498,7 @@ impl BlendSurface {
                     lo: self.t0,
                     hi: self.t1,
                     spline: fitted.spline,
+                    winding: fitted.winding,
                     error: fitted.error,
                     contact_error: fitted.contact_error,
                     limit: None,
@@ -1532,6 +1647,7 @@ impl BlendSurface {
                 lo: a,
                 hi: b,
                 spline: fitted.spline,
+                winding: fitted.winding,
                 error: fitted.error,
                 contact_error: fitted.contact_error,
                 limit,
@@ -1599,6 +1715,7 @@ impl BlendSurface {
                     lo,
                     hi,
                     spline: fitted.spline,
+                    winding: fitted.winding,
                     error: fitted.error,
                     contact_error: fitted.contact_error,
                     limit: Some(DomainLimit::Singular),
@@ -1808,16 +1925,17 @@ impl BlendSurface {
     /// stay continuous in the parameter planes of the supports beyond one period.
     fn fitted(&self, u: f64, order: usize) -> [SectionPoint; 4] {
         let (chunk, reduced) = self.chunk_at(u);
-        let u = if self.is_closed() {
-            u
-        } else {
-            clamp_exact(
-                reduced,
-                chunk.lo,
-                chunk.hi,
-                "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
-            )
-        };
+        if self.is_closed() {
+            let mut d = chunk.spline.derivatives_at(reduced, order);
+            d[0] = d[0] + chunk.winding * periods_between(reduced, u, self.t1 - self.t0);
+            return d;
+        }
+        let u = clamp_exact(
+            reduced,
+            chunk.lo,
+            chunk.hi,
+            "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
+        );
         chunk.spline.derivatives_at(u, order)
     }
 
@@ -1936,17 +2054,14 @@ impl BlendSurface {
     ///
     /// Deviation: the specification fits the curve on the blend through the v of [`Self::contact`], exact contact
     /// points. The fit of the cross sections already carries them, with the same knots: the exact solutions of the
-    /// contact curves were 17 % of the round of a crossing edge of two tori (1,761 per side). Measured at the places of
-    /// the exact cross sections of every fit of the part tests, the carried contact points of a side lie within
-    /// [`crate::FIT_ACCURACY`] of the exact ones in 91 % of the fits, within [`CARRIED_CONTACT_ACCURACY`] in 94.5 %,
-    /// beyond the linear resolution in 4 % (up to 2.5 · 10⁻³ mm, where the parameters of the supports change fast
-    /// towards a singular end), which the fit of the cross sections does not measure: it refines until M, X and Y meet
-    /// the accuracy. So the carried points are the special case where measured accurate, the exact points the general
-    /// one. Rejected: refining the fit of the cross sections until the carried contact points meet the accuracy too,
-    /// which would add spans to the surface for its contact curves; the projection of the spline of the cross sections
-    /// on its coordinates `left` or `right` without a fit, which would have to join the splines of several chunks into
-    /// one and cut it at u0 and u1, where the fit through the carried points does that in one round without an exact
-    /// solution.
+    /// contact curves were 17 % of the round of a crossing edge of two tori (1,761 per side). The fit of the cross
+    /// sections checks the contact points it carries at the middle of each span against [`crate::FIT_ACCURACY`] as it
+    /// checks the circles ([`Self::fit_over`]), but between its checks they may lie a little beyond, which
+    /// `contact_error` measures at all its exact cross sections. So the carried points are the special case where
+    /// measured accurate, the exact points the general one. Rejected: the projection of the spline of the cross
+    /// sections on its coordinates `left` or `right` without a fit, which would have to join the splines of several
+    /// chunks into one and cut it at u0 and u1, where the fit through the carried points does that in one round without
+    /// an exact solution.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
@@ -2108,7 +2223,7 @@ impl BlendSurface {
         let period = self.t1 - self.t0;
         let ((blend_curve, e1), (support_curve, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
             let breaks = self.knots(u0, u0 + period);
-            let winding = self.chunk_at(u0).0.spline.winding();
+            let winding = self.chunk_at(u0).0.winding;
             let on_support_winding = match side {
                 SupportSide::Left => winding.left,
                 SupportSide::Right => winding.right,
@@ -2171,7 +2286,7 @@ impl BlendSurface {
     }
 
     /// The patches in Bernstein form of the surface over `region`: per span of the fit in u and quarter of the
-    /// circle in v, a rational patch of degree (3, 2) whose control net bounds it (see the module of the geometry: a
+    /// circle in v, a rational patch of degree (5, 2) whose control net bounds it (see the module of the geometry: a
     /// circular arc of angle θ ≤ π/2 is the rational quadratic with the weights 1, cos(θ/2), 1). A region without width
     /// in u (a cross curve) has the patches of its cross section, of no width in u. Visited in order, u outer.
     ///
@@ -2200,8 +2315,9 @@ impl BlendSurface {
         }
     }
 
-    /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier segment of the chunk
-    /// that holds it, cut to it; empty where the span lies outside the chunk at its middle.
+    /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier points of the piece of
+    /// the chunk that holds it, cut to it ([`Pieces::segment_over`]); empty where the span lies outside the chunk at its
+    /// middle.
     fn span_hull(&self, a: f64, b: f64) -> Option<Vec<SectionPoint>> {
         if compare_exact(
             b,
@@ -2217,10 +2333,7 @@ impl BlendSurface {
         let (ra, rb) = Range::new(a - shift, b - shift)
             .meet_exact(Range::new(chunk.lo, chunk.hi))?
             .ends();
-        let spline = &chunk.spline;
-        let span = spline.knots().span((ra + rb) / 2.0);
-        let segment = Segment::extracted(spline.knots(), span, |i| spline.point(i), |_| 1.0, false).subdivided(ra, rb);
-        Some(segment.hull().collect())
+        Some(chunk.spline.segment_over(ra, rb).hull().collect())
     }
 
     /// The patch over [a, b] × [va, vb] from the control points `hull` of the span [a, b] ([`BlendSurface::span_hull`]),
@@ -2229,7 +2342,7 @@ impl BlendSurface {
         let half = (vb - va) / 2.0;
         let mid = va + half;
         let w_mid = cos(half);
-        let mut patch = Patch::new(3, 2, Box2::new(Vec2::new(a, va), Vec2::new(b, vb)), true);
+        let mut patch = Patch::new(PIECE_DEGREE, 2, Box2::new(Vec2::new(a, va), Vec2::new(b, vb)), true);
         for (i, p) in hull.iter().enumerate() {
             let centre = self.placement.apply_point(p.centre);
             let (x, y) = (self.placement.apply_vector(p.x), self.placement.apply_vector(p.y));
@@ -3361,14 +3474,14 @@ mod tests {
         // Within [t0, t1] the window of a search reaches no chunk beyond the edge.
         let (inside, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(5.0, 0.3))));
         assert_eq!((fits, inside.limits), (0, [None; 4]));
-        // At t1 it reaches half the span of the core, 5, ahead: the chunks 1 and 2, which reach 3/4 of the range of
-        // 10 beyond it, where the blend goes on: the window has no end.
+        // At t1 it reaches half the span of the core ahead, 2.5 (the one quintic piece of the core is two spans): chunk
+        // 1, which reaches a quarter of the range of 10 beyond it, where the blend goes on: the window has no end.
         let (at_end, fits) = fits_of(|| blend.domain_around(blend.search_window(Vec2::new(10.0, 0.3))));
-        assert_eq!((fits, at_end.limits), (2, [None; 4]));
+        assert_eq!((fits, at_end.limits), (1, [None; 4]));
         // The whole domain fits every chunk up to where the centre (u, 2, 8) leaves the model space at u = ±5 · 10⁵,
-        // in both directions, the two ahead built: chunk 18 reaches (2¹⁸ − 1) · 2.5 beyond the edge, past it.
+        // in both directions, the one ahead built: chunk 18 reaches (2¹⁸ − 1) · 2.5 beyond the edge, past it.
         let (whole, fits) = fits_of(|| b.domain(Box2::unbounded()));
-        assert_eq!(fits, 2 * 18 - 2);
+        assert_eq!(fits, 2 * 18 - 1);
         assert_eq!(whole.limit(SurfaceSide::UMax), Some(DomainLimit::ModelExtent));
         assert_eq!(whole.limit(SurfaceSide::UMin), Some(DomainLimit::ModelExtent));
         // The end is the last cross section in the model space, found by bisection within chunk 18.
@@ -3386,7 +3499,8 @@ mod tests {
     fn tracing_across_the_end_of_the_edge_fits_the_chunks_the_curve_reaches() {
         // The end plane x = 10 of the edge cuts the round in its cross section there, a circle of radius 2 about
         // (10, 2, 8) all around v. Traced once around, the curve reaches the chunks within the windows of its searches,
-        // half the span of the core beyond the edge: the first two, which reach 3/4 of the range, and no other.
+        // half the span of the core beyond the edge (a quarter of the range, the one piece of the core being two
+        // spans): the first, which reaches a quarter of the range, and no other.
         let blend = Surface::Blend(Arc::new(box_round()));
         let end = plane(Vec3::new(10.0, 0.0, 0.0), Vec3::X);
         let (points, fits) = fits_of(|| {
@@ -3414,7 +3528,7 @@ mod tests {
                 "on the circle, {p:?}"
             );
         }
-        assert_eq!(fits, 2, "the chunks within half a span beyond the end of the edge only");
+        assert_eq!(fits, 1, "the chunk within half a span beyond the end of the edge only");
     }
 
     /// Whether the plane of the cross section at u is tilted against the plane perpendicular to the edge.
@@ -3670,9 +3784,9 @@ mod tests {
         }
     }
 
-    /// How far the value and the first two derivatives of two chunks may differ at their common boundary: the join
-    /// fixes the first three control points of the outer chunk from them in closed form, which rounds a few ulps of
-    /// the largest coordinate, divided by the square of the first knot interval for the second derivative.
+    /// How far the value and the first two derivatives of two chunks may differ at their common boundary: the outer
+    /// chunk takes them at its first node, and its piece there evaluates them back from its power form, which rounds a
+    /// few ulps of the largest coordinate, divided by the square of the first span for the second derivative.
     const JOIN_ROUNDING: f64 = 1e-9;
 
     #[test]
@@ -3823,7 +3937,7 @@ mod tests {
     #[test]
     fn the_derivative_bounds_hold_the_fit_and_are_exact_on_the_circle() {
         let b = growing();
-        // In u the patches of the cubic fit; in v the closed form of the circle, which the sampled |S_v| reaches
+        // In u the patches of the quintic fit; in v the closed form of the circle, which the sampled |S_v| reaches
         // where the circle is widest. Placed by a motion, the bounds stay.
         let region = Box2::new(Vec2::new(1.0, -1.0), Vec2::new(9.0, 2.5));
         let bounds = check_surface_derivative_bounds(&b, region, Vec2::new(3.0, 1.0 + 1e-6));
@@ -4015,12 +4129,11 @@ mod tests {
                 let d = 1.0 / (2.0 * h);
                 // The second order of the system: x″ and B″ against the differences of x′ and B′.
                 let (accel, ball_accel) = b.accelerations(&s).expect("regular");
-                for i in 0..4 {
+                for (i, a) in accel.iter().enumerate() {
                     let want = (hi.rate[i] - lo.rate[i]) * d;
                     assert!(
-                        (accel[i] - want).abs() <= DIFFERENCE_MATCH * (1.0 + want.abs()),
-                        "x″[{i}] at {u}: {} against {want}",
-                        accel[i]
+                        (a - want).abs() <= DIFFERENCE_MATCH * (1.0 + want.abs()),
+                        "x″[{i}] at {u}: {a} against {want}"
                     );
                 }
                 let want = (hi.ball_rate - lo.ball_rate) * d;
@@ -4041,6 +4154,32 @@ mod tests {
                     "the rate of the section at {u}: {rate:?} against {want:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_fit_is_the_exact_surface_and_carries_the_exact_contact_points() {
+        // At many places of every span, between the nodes as well: the fit against the exact cross sections, the
+        // circles by their bound over v and the contact points it carries, all within the accuracy of the fit and the
+        // underestimation of a maximum measured at the middle of each span.
+        for (b, _) in moving_blends() {
+            let (t0, t1) = b.range();
+            let knots = b.knots(t0, t1);
+            let mut worst = (0.0_f64, 0.0_f64);
+            for w in knots.windows(2) {
+                for k in 0..=8 {
+                    let u = w[0] + (w[1] - w[0]) * f64::from(k) / 8.0;
+                    let s = solution_at(&b, u);
+                    let fitted = b.fitted(u, 0)[0];
+                    let deviation = BlendSurface::deviation(fitted, b.fit_point(&s).expect("a section"));
+                    let [left, right] = b.contact_deviation(&fitted, &s);
+                    worst = (worst.0.max(deviation), worst.1.max(left.max(right)));
+                }
+            }
+            assert!(
+                worst.0 <= FIT_MATCH && worst.1 <= FIT_MATCH,
+                "{worst:?} over [{t0}, {t1}]"
+            );
         }
     }
 }
