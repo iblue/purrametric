@@ -1885,7 +1885,7 @@ impl<'s> Search<'s> {
                 if !self.meets(&c) {
                     return None;
                 }
-                if self.tangent(&c).is_none_or(|t| self.in_touch_zone(&c, t)) {
+                if self.may_be_singular(&c) {
                     let radius = self.verified_ball(&c, half);
                     if compare_exact(radius, 0.0, "a radius, zero exactly where the ball is not verified")
                         == Ordering::Greater
@@ -2318,7 +2318,7 @@ impl<'s> Search<'s> {
         for s in starts {
             // Within the tolerance of a branch and its deviation, the sum of the tolerances of both.
             let known = hints.known.iter().any(|k| {
-                classify(project(&k.curve, s.position, k.t0, k.t1).1, self.tol + k.deviation) == Comparison::Within
+                classify(project(&k.curve, s.position, k.t0, k.t1).1, self.tol + k.tolerance()) == Comparison::Within
             }) || touches.iter().any(|r| on_raw(r, s.position, self.tol));
             if !known && kept.iter().all(|k| !k.position.coincides(s.position, self.tol)) {
                 kept.push(s);
@@ -2402,6 +2402,17 @@ impl<'s> Search<'s> {
                 "the band of a seed against half the space of the region, a bound of the search: the bound is the \
                  decision",
             ) != Ordering::Less
+    }
+
+    /// True if a singular point can lie at `p`: the normals of both surfaces are parallel within the angular resolution,
+    /// or `p` lies in a zone of touch along the direction of their intersection ([`Search::in_touch_zone`]). Elsewhere
+    /// the surfaces cross cleanly.
+    ///
+    /// Decision: the zone, not the normals parallel by the rule for directions alone (sin θ · D ≤ 2 · tol, with D the
+    /// diagonal of the space of the region). The critical point of an isolated touch is known to its solver: at the
+    /// touch of a torus and a plane sin θ · D was above that bound, and the only point of their intersection fell away.
+    fn may_be_singular(&self, p: &GuidePoint) -> bool {
+        self.tangent(p).is_none_or(|tangent| self.in_touch_zone(p, tangent))
     }
 
     /// sin θ of the normals of both surfaces at `p`: how far they are from touching.
@@ -3023,6 +3034,13 @@ impl<'s> Search<'s> {
             if !self.meets(&p) {
                 return Err(IntersectionError::NotConverged(p.position));
             }
+            // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second order
+            // there says, and a candidate without a branch ending there falls away. Where a branch ends the candidate is
+            // the node it stopped at, in the zone of what stopped it, which the critical point near it need not reach.
+            if c.ends.is_empty() && !self.may_be_singular(&p) {
+                self.step_classify(&p, "none", "the normals are not parallel: the surfaces cross here");
+                continue;
+            }
             let (l1, l2) = self.separation(&p);
             let (w1, w2) = self.widths(l1, l2);
             // Half the space of the region lies in the zone of the touch along an eigenvector of Q: the surfaces stay
@@ -3211,7 +3229,7 @@ impl<'s> Search<'s> {
             .known
             .iter()
             .filter(|k| k.contact == Contact::Tangential)
-            .any(|k| near(project(&k.curve, p, k.t0, k.t1).1, k.deviation))
+            .any(|k| near(project(&k.curve, p, k.t0, k.t1).1, k.tolerance()))
             || touches.iter().any(|r| {
                 let (t0, t1) = match r.curve.period() {
                     Some(period) => (r.t0, r.t0 + period),
@@ -4815,6 +4833,31 @@ mod tests {
             );
             assert_eq!(search.exit(&a, &b), Ok(None), "at {offset}");
         }
+    }
+
+    #[test]
+    fn a_singular_point_may_lie_where_surfaces_touch_and_not_where_they_cross() {
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
+        let point = |plane: &Surface, position: Vec3| {
+            let region = region(plane, &sphere);
+            GuidePoint {
+                position,
+                uv_a: surface_distance::project(plane, position, region.uv_a).0,
+                uv_b: surface_distance::project(&sphere, position, region.uv_b).0,
+            }
+        };
+        let across = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        let search = Search::new(&across, &sphere, &region(&across, &sphere), &[], TOL).expect("a search");
+        assert!(
+            !search.may_be_singular(&point(&across, Vec3::new(10.0, 0.0, 0.0))),
+            "they cross"
+        );
+        let touching = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 10.0), Vec3::Z)));
+        let search = Search::new(&touching, &sphere, &region(&touching, &sphere), &[], TOL).expect("a search");
+        assert!(
+            search.may_be_singular(&point(&touching, Vec3::new(0.0, 0.0, 10.0))),
+            "they touch"
+        );
     }
 
     #[test]
