@@ -59,7 +59,7 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
     }
 
     fn lane_count(self, r#loop: usize) -> usize {
-        self.world().r#loop(self.data().loops()[r#loop]).data().lanes().len()
+        self.loop_at(r#loop).data().lanes().len()
     }
 
     fn lane_edge(self, lane: LanePos) -> EdgeRef<'w> {
@@ -79,7 +79,7 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
     }
 
     fn loop_uv_box(self, r#loop: usize) -> Box2 {
-        self.world().r#loop(self.data().loops()[r#loop]).uv_box()
+        self.loop_at(r#loop).uv_box()
     }
 
     fn uv_box(self) -> Box2 {

@@ -310,6 +310,18 @@ impl<'w> FaceRef<'w> {
         self.data().blend.as_ref()
     }
 
+    /// The loop at `index` in the order of the stored loops, the one [`LanePos::loop`] counts in; [`FaceRef::loops`]
+    /// gives them without that order. The order holds as long as the face is not changed.
+    ///
+    /// # Preconditions
+    /// The face has a loop at `index`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn loop_at(self, index: usize) -> LoopRef<'w> {
+        LoopRef::new(self.world, self.data().loops()[index])
+    }
+
     /// The lane at the place `lane`: `loops[lane.loop].lanes[lane.index]` in the order of the stored loops.
     ///
     /// # Preconditions
@@ -318,8 +330,7 @@ impl<'w> FaceRef<'w> {
     /// # Cost
     /// O(1).
     pub fn lane_at(self, lane: LanePos) -> LaneRef<'w> {
-        let r#loop = self.data().loops()[lane.r#loop];
-        LaneRef::new(self.world, self.world.loops.get(r#loop).lanes()[lane.index])
+        LaneRef::new(self.world, self.loop_at(lane.r#loop).data().lanes()[lane.index])
     }
 
     /// The largest tolerance of the edges of the face, at least the linear resolution: how far the boundary of the

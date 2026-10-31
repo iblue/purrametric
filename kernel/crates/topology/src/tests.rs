@@ -1564,6 +1564,31 @@ fn join_rim_and_hole(world: &mut World, top: FaceId, ring: EdgeId, bridge: EdgeI
 }
 
 #[test]
+fn a_face_finds_a_loop_by_its_index_in_the_order_of_its_loops() {
+    let mut world = World::new();
+    let (_, top, _, _) = rim_and_hole(&mut world);
+    let face = world.face(top);
+    assert_eq!(face.loops().count(), 2);
+    for index in 0..2 {
+        assert_eq!(face.loop_at(index).id(), face.loops().nth(index).expect("a loop").id());
+    }
+    let first = face.loop_at(0).lanes().count();
+    assert_ne!(
+        first,
+        face.loop_at(1).lanes().count(),
+        "the rim and the hole are not alike"
+    );
+}
+
+#[test]
+#[should_panic(expected = "index out of bounds")]
+fn a_loop_beyond_the_loops_of_a_face_is_a_bug() {
+    let mut world = World::new();
+    let (_, top, _, _) = rim_and_hole(&mut world);
+    world.face(top).loop_at(2);
+}
+
+#[test]
 fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
     let mut world = World::new();
     let (body, top, ring, bridge) = rim_and_hole(&mut world);
