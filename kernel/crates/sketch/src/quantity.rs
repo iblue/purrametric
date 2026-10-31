@@ -311,20 +311,15 @@ pub(crate) fn opening(angle: f64) -> f64 {
     representative_from(angle, 0.0, TAU)
 }
 
-/// The turn of an arc from `start` through `mid` to `end`: (mid − start) × (end − mid), positive if it runs
-/// counterclockwise, 0 if the three points lie on a line.
-pub(crate) fn arc_turn(start: Vec2, mid: Vec2, end: Vec2) -> f64 {
-    (mid - start).cross(end - mid)
-}
-
-/// Whether an arc from `start` through `mid` to `end` runs counterclockwise: its [`arc_turn`] is positive.
+/// Whether an arc from `start` through `mid` to `end` runs counterclockwise: the triangle of the three points
+/// ([`Vec2::double_area`]) has a positive area.
 ///
 /// The sense as a branch of the equations and of a measured dimension, taken from the positions as they stand, not a
 /// decision about the arc as a curve: an arc whose points lie on a line within the linear resolution has no curve
 /// (`placed_curve`), and for it both senses lie equally near; the convention is clockwise.
 pub(crate) fn arc_counterclockwise(start: Vec2, mid: Vec2, end: Vec2) -> bool {
     compare_exact(
-        arc_turn(start, mid, end),
+        Vec2::double_area(start, mid, end),
         0.0,
         "the sense of an arc as a branch, from its positions as they stand: on a straight arc both senses lie \
          equally near, and clockwise is the convention",
@@ -336,13 +331,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_turn_of_an_arc_tells_its_sense() {
+    fn the_positions_of_an_arc_tell_its_sense() {
         let (s, e) = (Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
-        assert!(arc_turn(s, Vec2::new(0.0, 1.0), e) > 0.0);
         assert!(arc_counterclockwise(s, Vec2::new(0.0, 1.0), e));
-        assert!(arc_turn(s, Vec2::new(0.0, -1.0), e) < 0.0);
         assert!(!arc_counterclockwise(s, Vec2::new(0.0, -1.0), e));
-        assert_eq!(arc_turn(s, Vec2::ZERO, e), 0.0);
     }
 
     /// Central difference quotient of `f` by the coordinates of `v`.

@@ -107,6 +107,17 @@ impl Vec2 {
         Vec2::new(-self.y, self.x)
     }
 
+    /// Twice the signed area of the triangle `a`, `b`, `c`: (b − a) × (c − a), positive if it runs counterclockwise, 0
+    /// (up to rounding) for three points on a line. Measured from a corner, so it does not lose digits far from the
+    /// origin as [`Vec2::signed_area`] does. The sign is as rounded; [`crate::orient`] gives it exactly.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn double_area(a: Vec2, b: Vec2, c: Vec2) -> f64 {
+        (b - a).cross(c - a)
+    }
+
     /// The centre of the circle through `a`, `b` and `c`; empty for three points on a line, which no circle passes
     /// through.
     ///
@@ -735,6 +746,26 @@ mod tests {
         assert_eq!(t, Vec2::new(2.0, 0.0));
         assert_eq!(Vec2::circles_meet(c1, 1.0, c2, 2.0), None);
         assert_eq!(Vec2::circles_meet(c1, 1.0, c1, 2.0), None);
+    }
+
+    #[test]
+    fn the_double_area_of_a_triangle_tells_its_sense() {
+        let (s, e) = (Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
+        assert!(Vec2::double_area(s, Vec2::new(0.0, 1.0), e) > 0.0);
+        assert!(Vec2::double_area(s, Vec2::new(0.0, -1.0), e) < 0.0);
+        assert_eq!(Vec2::double_area(s, Vec2::ZERO, e), 0.0);
+    }
+
+    #[test]
+    fn the_double_area_is_that_of_the_polygon_of_three_corners() {
+        let (a, b, c) = (Vec2::new(1.0, 2.0), Vec2::new(4.0, 3.0), Vec2::new(2.0, 7.0));
+        assert_eq!(Vec2::double_area(a, b, c), Vec2::signed_area([a, b, c]) * 2.0);
+        assert_eq!(Vec2::double_area(a, c, b), -Vec2::double_area(a, b, c));
+        let shift = Vec2::new(-8.0, 16.0);
+        assert_eq!(
+            Vec2::double_area(a + shift, b + shift, c + shift),
+            Vec2::double_area(a, b, c)
+        );
     }
 
     #[test]

@@ -261,7 +261,7 @@ impl Quadrature {
             "integration over a finite triangle"
         );
         assert!(target > 0.0, "the target of an integration is positive, got {target}");
-        let double_area = (b - a).cross(c - a);
+        let double_area = Vec2::double_area(a, b, c);
         if double_area == 0.0 {
             return Ok(T::ZERO);
         }
@@ -308,7 +308,7 @@ impl Quadrature {
             xs.is_sorted() && ys.is_sorted(),
             "the lines of the cells of an integration ascend"
         );
-        let double_area = (b - a).cross(c - a);
+        let double_area = Vec2::double_area(a, b, c);
         if double_area == 0.0 {
             return Quadrature::integrate_triangle(f, a, b, c, target);
         }
@@ -317,7 +317,7 @@ impl Quadrature {
             for part in cut_at(strip, ys, |p| p.y) {
                 for k in 1..part.len() - 1 {
                     let (p, q, r) = (part[0], part[k], part[k + 1]);
-                    let share = target * ((q - p).cross(r - p) / double_area).abs();
+                    let share = target * (Vec2::double_area(p, q, r) / double_area).abs();
                     if share > 0.0 {
                         sum = sum.plus(Quadrature::integrate_triangle(&mut f, p, q, r, share)?);
                     }
@@ -563,7 +563,7 @@ mod tests {
         let cells = Quadrature::integrate_triangle_in_cells(f, a, b, c, &xs, &ys, 1e-12).expect("converges");
         assert!((cells - whole).abs() <= 2e-12);
         let area = Quadrature::integrate_triangle_in_cells(|_, _| 1.0, a, b, c, &xs, &ys, 1e-12).expect("converges");
-        assert!((area - 0.5 * (b - a).cross(c - a)).abs() <= 1e-14);
+        assert!((area - 0.5 * Vec2::double_area(a, b, c)).abs() <= 1e-14);
     }
 
     #[test]

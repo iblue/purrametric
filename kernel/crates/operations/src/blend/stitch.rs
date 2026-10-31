@@ -48,7 +48,8 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, co
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, consecutive_stops, larger_exact, part_bound, second_order_reach,
+    classify, compare_exact, compare_with_tolerance, consecutive_stops, larger_exact, orient, part_bound,
+    second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -2593,11 +2594,7 @@ fn winds_around(world: &World, lanes: &[PlannedLane], probe: Vec2) -> bool {
     };
     for (k, &a) in polygon.iter().enumerate() {
         let b = polygon[(k + 1) % polygon.len()];
-        let side = compare_exact(
-            (b - a).cross(probe - a),
-            0.0,
-            "the side of a point against a chord of a polygon, whose winding number is exact",
-        );
+        let side = orient(a, b, probe);
         if below(a.y) && !below(b.y) && side == Ordering::Greater {
             winding += 1;
         } else if !below(a.y) && below(b.y) && side == Ordering::Less {

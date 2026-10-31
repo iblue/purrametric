@@ -1833,16 +1833,12 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoi
     );
     // Twice the signed area of the triangle: |c − a| times the distance of `through` from the chord. Within the linear
     // resolution of the chord the three points lie on a line and give no arc.
-    let counterclockwise = match classify((b - a).cross(c - b), LINEAR_RESOLUTION * (c - a).length()) {
+    let counterclockwise = match classify(Vec2::double_area(a, b, c), LINEAR_RESOLUTION * (c - a).length()) {
         Comparison::Less => false,
         Comparison::Within => return None,
         Comparison::Greater => true,
     };
-    // The circumcentre: equidistant from a, b and c.
-    let (ab, ac) = (b - a, c - a);
-    let d = 2.0 * ab.cross(ac);
-    let (lb, lc) = (ab.dot(ab), ac.dot(ac));
-    let center = a + Vec2::new(ac.y * lb - ab.y * lc, ab.x * lc - ac.x * lb) * (1.0 / d);
+    let center = Vec2::circumcentre(a, b, c)?;
     let radius = (a - center).length();
     let angle = |p: Vec2| atan2(p.y - center.y, p.x - center.x);
     let (from, to) = (angle(a), angle(c));

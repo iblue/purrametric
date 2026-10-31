@@ -928,7 +928,7 @@ mod tests {
         t.triangles()
             .map(|k| {
                 let [a, b, c] = t.corners(k).map(|v| t.point(v));
-                (b - a).cross(c - a) / 2.0
+                Vec2::double_area(a, b, c) / 2.0
             })
             .sum()
     }

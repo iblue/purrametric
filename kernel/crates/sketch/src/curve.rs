@@ -23,7 +23,6 @@ use crate::area_sense;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
-use crate::quantity::arc_turn;
 use crate::sketch::Sketch;
 
 /// An entity as a curve of the geometry, in the coordinates of the sketch (z = 0), running in the direction of the
@@ -203,9 +202,9 @@ pub(crate) fn beyond_resolution(length: f64) -> bool {
 /// if clockwise, `Within` if the three points lie on a straight line within the sketch resolution, where the arc has
 /// no curve.
 ///
-/// The sign of [`arc_turn`], the signed area of the parallelogram on two sides of the triangle of the points, by the
-/// rule for areas in the plane of the sketch ([`area_sense`]) over the longest side: its height over that side, the
-/// smallest height of the triangle, against the sketch resolution. A middle that close to the line through the ends
+/// The sign of [`Vec2::double_area`], the signed area of the parallelogram on two sides of the triangle of the points,
+/// by the rule for areas in the plane of the sketch ([`area_sense`]) over the longest side: its height over that side,
+/// the smallest height of the triangle, against the sketch resolution. A middle that close to the line through the ends
 /// (or ends that close to each other) does not tell the sense.
 ///
 /// # Cost
@@ -220,7 +219,7 @@ pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
         (end - start).length(),
         "the longest side of a triangle as the lever of its smallest height: at a tie either is as long",
     );
-    area_sense(arc_turn(start, mid, end), longest)
+    area_sense(Vec2::double_area(start, mid, end), longest)
 }
 
 impl Sketch {
