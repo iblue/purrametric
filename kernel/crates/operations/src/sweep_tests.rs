@@ -5,7 +5,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Curve, Frame, Line, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
@@ -291,6 +291,44 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
     let (volume, faces) = swept(&path);
     assert_volume(volume, 2.0 + 3.0 * FRAC_PI_2 + 2.0);
     assert_eq!(faces, 4 * 3 + 2);
+}
+
+#[test]
+fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the_path() {
+    let path = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+        ],
+        closed: false,
+    };
+    let (start, up) = (Vec3::ZERO, Vec3::Z);
+    // At the start nothing moves, half way up the line only a translation.
+    assert_eq!(path.place_at(0, 0.0).expect("a line").apply_point(start), start);
+    let on_line = path.place_at(0, 1.0).expect("a line");
+    assert!(on_line.apply_point(start).dist(Vec3::new(0.0, 0.0, 1.0)) < 1e-12);
+    // In the arc the turn up to the point, also for a segment run against its curve.
+    let on_arc = path.place_at(1, FRAC_PI_2 / 2.0).expect("a circle");
+    let segment = &path.segments[1];
+    let point = segment.curve.eval(FRAC_PI_2 / 2.0);
+    assert!(on_arc.apply_point(start).dist(point) < 1e-12);
+    assert!(
+        on_arc
+            .apply_vector(up)
+            .dist(segment.curve.derivative(FRAC_PI_2 / 2.0) * (1.0 / 3.0))
+            < 1e-12
+    );
+    let against = PathSegment {
+        direction: Direction::Against,
+        ..segment.clone()
+    };
+    let back = SweepPath {
+        segments: vec![against],
+        closed: false,
+    };
+    let from = segment.curve.eval(FRAC_PI_2);
+    let halfway = back.place_at(0, FRAC_PI_2 / 2.0).expect("a circle");
+    assert!(halfway.apply_point(from).dist(point) < 1e-12);
 }
 
 #[test]

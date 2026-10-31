@@ -4,11 +4,12 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{CurveEval, Plane};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact};
 use pm_operations::{PathSegment, SweepPath};
-use pm_sketch::{EntityId, SketchPath};
+use pm_sketch::{EntityId, SketchPath, SketchProfile};
 use pm_topology::Direction;
 
 use crate::error::{FeatureError, ParameterError};
@@ -105,10 +106,15 @@ impl SweepFeature {
     /// 4. **Start:** the path starts in the plane of the profile, where the profile begins its way. An open path at
     ///    the end nearer to the plane, a closed path at the point between two entities nearest to it; it must lie in
     ///    the plane within the linear resolution, the accuracy to which sketches are solved. A closed path of one
-    ///    circle has no such point and starts anywhere: a full turn is the same from every point.
+    ///    circle has no such point and starts anywhere: a full turn is the same from every point. A path that runs
+    ///    through the plane between its ends is swept whole, on both sides of the profile: the profile is carried back
+    ///    along the path to its start ([`SweepPath::place_at`]), from the crossing nearest to the profile if there
+    ///    are several. Rejected: two sweeps from the plane, one per direction, united, which would give a seam and
+    ///    a boolean of two bodies that share the cap for what is one product of the profile and the path.
     /// 5. **Profiles:** neighbouring regions joined into one profile.
-    /// 6. **Tools, per profile:** the loops carried from the sketch into space, a planar sheet from them, the sheet
-    ///    swept along the path ([`swept_tool`]). The faces are named `Side(entity, entity of the path)`,
+    /// 6. **Tools, per profile:** the loops carried from the sketch into space (and back along the path, see step 4),
+    ///    a planar sheet from them, the sheet swept along the path ([`swept_tool`]). The faces are named
+    ///    `Side(entity, entity of the path)`,
     ///    `Start(regions)` and `End(regions)` (no caps for a closed path).
     /// 7. **Result** by the operation ([`ToolOperation::apply`]).
     ///
@@ -130,27 +136,13 @@ impl SweepFeature {
         let entry = ctx.input().sketch_at(sketch);
         let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
-        let (path, place) = self.resolve_path(ctx, frame.origin(), frame.z())?;
+        let (path, place) = self.resolve_path(ctx, &frame)?;
         let names: Vec<Name> = path.segments.iter().map(|s| s.entity.clone()).collect();
-        let sweep_path = SweepPath {
-            segments: path
-                .segments
-                .iter()
-                .map(|s| PathSegment {
-                    curve: s.curve.transformed(&place),
-                    t0: s.t0,
-                    t1: s.t1,
-                    direction: if s.reversed {
-                        Direction::Against
-                    } else {
-                        Direction::Along
-                    },
-                })
-                .collect(),
-            closed: path.closed,
-        };
-        let to_world = frame.to_world();
-        let plane = Plane::new(frame);
+        let sweep_path = swept_path(&path, &place);
+        let back = start_of_profile(&sweep_path, &frame, &profiles)
+            .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
+        let to_world = frame.to_world().then(&back);
+        let plane = Plane::new(frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
         let tools = profiles
             .iter()
@@ -159,18 +151,13 @@ impl SweepFeature {
         self.operation.apply(ctx, &targets, &tools)
     }
 
-    /// The path in the coordinates of its sketch, begun in the plane of the profile through `origin` with the normal
-    /// `normal` (see step 4 of [`SweepFeature::regenerate`]), and the transform from those coordinates into space.
+    /// The path in the coordinates of its sketch, begun in the plane of the profile `frame` if it has an end there (see
+    /// step 4 of [`SweepFeature::regenerate`]), and the transform from those coordinates into space.
     ///
     /// # Errors
     /// [`FeatureError::Reference`]; [`ParameterError::PathFromDifferentSketches`]; [`FeatureError::Sketch`] for
-    /// entities that form no chain; [`ParameterError::PathOffProfile`].
-    fn resolve_path(
-        &self,
-        ctx: &mut Regeneration<'_>,
-        origin: Vec3,
-        normal: Vec3,
-    ) -> Result<(SketchPath, Transform), FeatureError> {
+    /// entities that form no chain.
+    fn resolve_path(&self, ctx: &mut Regeneration<'_>, frame: &Frame) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.regions.len();
         let (sketches, _) = resolve_in_sketches(ctx, first..first + self.path.len(), EntityKind::SketchEntity)?;
         let [sketch] = sketches[..] else {
@@ -193,7 +180,7 @@ impl SweepFeature {
         if path.corners.is_empty() {
             return Ok((path, to_world));
         }
-        let distance = |corner: Vec3| (to_world.apply_point(corner) - origin).dot(normal).abs();
+        let distance = |corner: Vec3| (to_world.apply_point(corner) - frame.origin()).dot(frame.z()).abs();
         let candidates: Vec<usize> = if path.closed {
             (0..path.corners.len()).collect()
         } else {
@@ -218,14 +205,10 @@ impl SweepFeature {
             })
             .expect("a path with corners has a start");
         // A distance is not negative: Less does not occur, and within the linear resolution the path starts on the
-        // plane of the profile.
+        // plane of the profile. A path with no end there stays as it is.
         match classify(nearest.1, LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => {
-                return Err(FeatureError::Parameter(ParameterError::PathOffProfile {
-                    distance: nearest.1,
-                }));
-            }
+            Comparison::Greater => return Ok((path, to_world)),
         }
         let path = match (path.closed, nearest.0) {
             (true, corner) => path.starting_at(corner),
@@ -234,4 +217,83 @@ impl SweepFeature {
         };
         Ok((path, to_world))
     }
+}
+
+/// The path `path` in space, by the transform `place` from the coordinates of its sketch.
+fn swept_path(path: &SketchPath, place: &Transform) -> SweepPath {
+    SweepPath {
+        segments: path
+            .segments
+            .iter()
+            .map(|s| PathSegment {
+                curve: s.curve.transformed(place),
+                t0: s.t0,
+                t1: s.t1,
+                direction: if s.reversed {
+                    Direction::Against
+                } else {
+                    Direction::Along
+                },
+            })
+            .collect(),
+        closed: path.closed,
+    }
+}
+
+/// The rigid motion that carries the profiles `profiles` in the plane `frame` to the start of `path`, so that sweeping
+/// them along the path takes them through the plane: the identity if the path starts in the plane, otherwise the way
+/// back from the crossing of the path with the plane nearest to the profiles (see step 4 of
+/// [`SweepFeature::regenerate`]).
+///
+/// # Errors
+/// The distance of the start of the path from the plane if the path does not reach the plane.
+///
+/// # Cost
+/// O(segments of the path + segments of the profiles).
+fn start_of_profile(path: &SweepPath, frame: &Frame, profiles: &[SketchProfile]) -> Result<Transform, f64> {
+    let first = &path.segments[0];
+    let start = first.curve.eval(match first.direction {
+        Direction::Along => first.t0,
+        Direction::Against => first.t1,
+    });
+    let height = (start - frame.origin()).dot(frame.z()).abs();
+    // A distance is not negative: within the linear resolution the path starts on the plane of the profile.
+    match classify(height, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => return Ok(Transform::IDENTITY),
+        Comparison::Greater => {}
+    }
+    let centre = profiles
+        .iter()
+        .flat_map(|p| &p.loops)
+        .flat_map(|l| &l.segments)
+        .fold(Box3::empty(), |bounds, s| {
+            bounds.union(&s.curve.bounding_box(s.t0, s.t1))
+        })
+        .center();
+    let centre = frame.to_world().apply_point(centre);
+    let mut nearest: Option<(usize, f64, f64)> = None;
+    for (k, s) in path.segments.iter().enumerate() {
+        let crossings = s
+            .curve
+            .plane_crossings(s.t0, s.t1, frame, LINEAR_RESOLUTION)
+            .expect("the segments of a path are lines and arcs, whose crossings are closed forms");
+        for t in crossings {
+            let distance = s.curve.eval(t).dist(centre);
+            let nearer = nearest.is_none_or(|(.., best)| {
+                compare_exact(
+                    distance,
+                    best,
+                    "the nearest of the crossings of the path: a tie keeps the first, and either lies as near",
+                ) == Ordering::Less
+            });
+            if nearer {
+                nearest = Some((k, t, distance));
+            }
+        }
+    }
+    let (segment, t, _) = nearest.ok_or(height)?;
+    let place = path
+        .place_at(segment, t)
+        .expect("the segments of a path of sketch entities are lines and arcs");
+    Ok(place.inverse())
 }

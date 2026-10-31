@@ -427,6 +427,36 @@ fn a_square_sweeps_along_a_line_and_a_bend_with_side_faces_per_segment() {
 }
 
 #[test]
+fn a_path_through_the_plane_of_the_profile_is_swept_on_both_sides_of_it() {
+    // The special case of a path that starts in the plane, moved along the plane normal: the same solid, moved.
+    let measured = |offset: f64| {
+        let (mut part, _) = swept(&path(Vec3::new(0.0, offset, 0.0), true), &[5, 6]);
+        part.regenerate(0).expect("the sweep regenerates");
+        let state = part.current();
+        let body = state.world().body(state.bodies()[0]);
+        let volume = body.mass_properties(1e-9).expect("converges").volume;
+        (
+            volume,
+            body.bounding_box(&pm_numerics::Transform::IDENTITY),
+            body.faces().count(),
+        )
+    };
+    let (volume, bounds, faces) = measured(0.0);
+    let (through, moved, faces_through) = measured(-4.0);
+    assert!((through - volume).abs() < 1e-7, "{through} against {volume}");
+    assert_eq!(faces_through, faces);
+    let shift = Vec3::new(0.0, -4.0, 0.0);
+    assert!(
+        moved.min.dist(bounds.min + shift) < 1e-9,
+        "{moved:?} against {bounds:?}"
+    );
+    assert!(
+        moved.max.dist(bounds.max + shift) < 1e-9,
+        "{moved:?} against {bounds:?}"
+    );
+}
+
+#[test]
 fn failures_of_the_sweep() {
     let (mut part, _) = swept(&path(Vec3::new(0.0, 5.0, 0.0), false), &[5]);
     let (_, error) = failure(&mut part, 0);

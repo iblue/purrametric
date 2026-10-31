@@ -1,0 +1,114 @@
+{
+  "test": "bugs/half-disc-swept-along-an-arc-through-its-plane",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "e26403272981740d",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 2232111.6710999575,
+      "area": 157440.66195931833,
+      "centroid": [
+        5.249408199280928,
+        0.0,
+        19.870345726129244
+      ],
+      "min": [
+        -58.1032964051823,
+        -250.0,
+        -2.333599979920109e-10
+      ],
+      "max": [
+        68.60211280416303,
+        250.0,
+        47.786722740959284
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    },
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 1411048.7310477695,
+      "area": 116590.76851207516,
+      "centroid": [
+        -27.26706831731887,
+        -113.09145926332326,
+        17.64492230224581
+      ],
+      "min": [
+        -258.0344807347882,
+        -338.74826241422585,
+        -5.993293444861436e-9
+      ],
+      "max": [
+        243.52427929645214,
+        36.565955273294634,
+        41.5614654136405
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 4 / Arc 1)",
+        "Sweep 1 · Side(Sketch 2 / Line 1, Sketch 4 / Arc 1)",
+        "Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 199,
+        "Projections": 6,
+        "SurfaceEvaluations": 164
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 273,
+        "Projections": 6,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 228
+      }
+    }
+  ]
+}

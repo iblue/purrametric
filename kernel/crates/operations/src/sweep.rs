@@ -119,6 +119,43 @@ pub struct SweepPath {
     pub closed: bool,
 }
 
+impl SweepPath {
+    /// The rigid motion that carries what lies at the start of the path to the point at the parameter `t` of the
+    /// segment `segment`, along the path: whoever has a profile there and wants it swept along the whole path moves
+    /// it back to the start by the inverse.
+    ///
+    /// # Preconditions
+    /// `segment` is below the number of segments, `t` lies in its range.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment up to `segment` that is neither a line nor a circle.
+    ///
+    /// # Cost
+    /// O(segments), no allocation.
+    pub fn place_at(&self, segment: usize, t: f64) -> Result<Transform, SweepError> {
+        let motion = |k: usize, s: &PathSegment| {
+            let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
+            Motion::of(s).ok_or(SweepError::UnsupportedPath(index))
+        };
+        let mut place = Transform::IDENTITY;
+        for (k, s) in self.segments[..segment].iter().enumerate() {
+            place = place.then(&motion(k, s)?.transform());
+        }
+        let last = &self.segments[segment];
+        let (t0, t1) = match last.direction {
+            Direction::Along => (last.t0, t),
+            Direction::Against => (t, last.t1),
+        };
+        let part = PathSegment {
+            curve: last.curve.clone(),
+            t0,
+            t1,
+            direction: last.direction,
+        };
+        Ok(place.then(&motion(segment, &part)?.transform()))
+    }
+}
+
 /// One segment of the path as the motion of the profile.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Motion {
@@ -129,6 +166,25 @@ enum Motion {
 }
 
 impl Motion {
+    /// The motion of the segment `s`, none for a curve that is neither a line nor a circle.
+    fn of(s: &PathSegment) -> Option<Motion> {
+        match &s.curve {
+            Curve::Line(_) => {
+                let (from, to) = s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1));
+                Some(Motion::Translation(to - from))
+            }
+            Curve::Circle(circle) => {
+                let z = circle.frame().z();
+                let direction = match s.direction {
+                    Direction::Along => z,
+                    Direction::Against => -z,
+                };
+                Some(Motion::Turn(Line::new(circle.frame().origin(), direction), s.t1 - s.t0))
+            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+        }
+    }
+
     /// The rigid motion that maps the profile at the start of the segment onto the profile at its end.
     fn transform(&self) -> Transform {
         match *self {
@@ -350,24 +406,7 @@ fn motions(path: &SweepPath) -> Result<Vec<Motion>, SweepError> {
     let mut motions = Vec::with_capacity(path.segments.len());
     for (k, s) in path.segments.iter().enumerate() {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
-        let motion = match &s.curve {
-            Curve::Line(_) => {
-                let (from, to) = s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1));
-                Motion::Translation(to - from)
-            }
-            Curve::Circle(circle) => {
-                let z = circle.frame().z();
-                let direction = match s.direction {
-                    Direction::Along => z,
-                    Direction::Against => -z,
-                };
-                Motion::Turn(Line::new(circle.frame().origin(), direction), s.t1 - s.t0)
-            }
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
-                return Err(SweepError::UnsupportedPath(index));
-            }
-        };
-        motions.push(motion);
+        motions.push(Motion::of(s).ok_or(SweepError::UnsupportedPath(index))?);
     }
     let n = path.segments.len();
     let joints = if path.closed { n } else { n - 1 };
