@@ -10,8 +10,7 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact,
-    larger_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -253,21 +252,7 @@ fn fold_in(face: FaceRef<'_>, surface: &Surface, cell: Box2, corners: [Vec2; 4])
 /// The minimum size and the deviation of the lanes of an edge.
 fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     let edge = world.edge(e);
-    let ends = edge.vertices().map(|v| v.tolerance());
-    let largest = ends.fold(
-        larger_exact(
-            edge.tolerance(),
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        ),
-        |largest, tol| {
-            larger_exact(
-                largest,
-                tol,
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            )
-        },
-    );
+    let largest = edge.largest_tolerance();
     let length = edge.length();
     let too_short = compare_exact(
         length,

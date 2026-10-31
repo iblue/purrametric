@@ -6,8 +6,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval};
 use std::cmp::Ordering;
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_exact, compare_parameters, larger_exact};
-use pm_topology::LanePos;
+use pm_numerics::{Comparison, compare_exact, compare_parameters, larger_exact};
 
 use crate::classify::classify;
 use crate::source::FaceSource;
@@ -40,7 +39,7 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
     );
     let mut joined: Vec<Crossing> = Vec::new();
     for hit in hits(source, curve, t0, t1, tol)? {
-        let joint = tol + joint_tolerance(source, hit.span.lane);
+        let joint = tol + source.lane_edge(hit.span.lane).largest_vertex_tolerance();
         // A hit that begins before the last place ends, or at its end within the parameter resolution (the same
         // point of the curve), belongs to it; else it belongs to it if its start lies within the joint tolerance.
         let joins = |last: &Crossing| match compare_parameters(hit.t0, last.t1) {
@@ -142,22 +141,6 @@ fn transition(before: bool, after: bool) -> Transition {
         (true, false) => Transition::Leaving,
         _ => Transition::Touching,
     }
-}
-
-/// The tolerance with which hits on two lanes count as one place at a vertex: the largest tolerance of the vertices of
-/// the edge of `lane`, at least the linear resolution.
-fn joint_tolerance<'w, S: FaceSource<'w>>(source: S, lane: LanePos) -> f64 {
-    source
-        .lane_edge(lane)
-        .vertices()
-        .map(|v| v.tolerance())
-        .fold(LINEAR_RESOLUTION, |largest, tol| {
-            larger_exact(
-                largest,
-                tol,
-                "stored tolerances, of which the largest bounds all; a tie changes nothing",
-            )
-        })
 }
 
 /// The hits of the curve over [t0, t1] on every lane whose edge, grown by the sum of the tolerances, meets the box of

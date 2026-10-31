@@ -15,7 +15,7 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact, larger_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact, larger_tolerance,
     same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
@@ -38,11 +38,7 @@ use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, Fa
 /// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
 /// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
 pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
-    larger_exact(
-        a.largest_edge_tolerance(),
-        b.largest_edge_tolerance(),
-        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-    ) + LINEAR_RESOLUTION
+    larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance()) + LINEAR_RESOLUTION
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
@@ -359,11 +355,7 @@ pub(crate) fn shares_surface_with(
     if a.surface() == b.surface() {
         return Ok(same_facing);
     }
-    let tol = larger_exact(
-        ea.tolerance,
-        eb.tolerance,
-        "stored tolerances, of which the largest bounds all; a tie changes nothing",
-    ) + LINEAR_RESOLUTION;
+    let tol = larger_tolerance(ea.tolerance, eb.tolerance) + LINEAR_RESOLUTION;
     let space = ea.space.union(&eb.space).expanded(tol);
     let range = |f: FaceRef<'_>, uv: Box2| f.surface().principal_region(uv.expanded(space.diagonal()));
     let ranges = || [range(a, ea.uv), range(b, eb.uv)];
