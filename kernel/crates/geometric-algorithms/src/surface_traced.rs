@@ -152,8 +152,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, larger_exact, same_parameter,
-    second_order_reach, sin_cos, smaller_exact, sqrt, touch_zone,
+    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, larger_exact, largest_exact,
+    same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -348,7 +348,7 @@ impl Strip {
         let foot = self.curve.eval(t);
         // The foot is a measured parameter: within the parameter resolution of a sample it lies at it, and the radii
         // on both sides of the sample bound it, the smaller of them the strip.
-        let radius = self
+        let radii = self
             .samples
             .windows(2)
             .filter(|w| Range::new(w[0].0, w[1].0).holds(t) == Placement::Within)
@@ -365,14 +365,12 @@ impl Strip {
                         ) != Ordering::Greater
                     })
                     .map(|&(_, r)| r),
-            )
-            .fold(f64::INFINITY, |m, r| {
-                smaller_exact(
-                    m,
-                    r,
-                    "radii of a strip, the smallest of which bounds it; a tie changes nothing",
-                )
-            });
+            );
+        let radius = smallest_exact(
+            radii,
+            f64::INFINITY,
+            "radii of a strip, the smallest of which bounds it; a tie changes nothing",
+        );
         within_bound(distance + half, radius)
     }
 }
@@ -3242,13 +3240,11 @@ impl<'s> Search<'s> {
     /// The largest length s₀ of the half directions of a crossing at `p`, see [`Search::crossing_directions`]; the
     /// tolerance where there are none.
     fn zone_radius(&self, p: &GuidePoint) -> f64 {
-        self.crossing_directions(p).iter().fold(self.tol, |m, &(_, length)| {
-            larger_exact(
-                m,
-                length,
-                "lengths of the halves, the largest of which is the radius; a tie changes nothing",
-            )
-        })
+        largest_exact(
+            self.crossing_directions(p).iter().map(|&(_, length)| length),
+            self.tol,
+            "lengths of the halves, the largest of which is the radius; a tie changes nothing",
+        )
     }
 
     /// The four half directions of a crossing at `p`: the lines x in the common tangent plane with Q(x, x) = 0 for

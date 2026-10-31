@@ -59,7 +59,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, classify,
-    compare_exact, is_finite_range, larger_exact, same_parameter, sqrt,
+    compare_exact, is_finite_range, larger_exact, largest_exact, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
@@ -503,13 +503,11 @@ impl<'g> Job<'g> {
             .into_iter()
             .filter_map(|t| representative_in(t, self.t0, self.t1, self.curve.period()))
             .collect();
-        let highest = inside.iter().map(|&t| height.at(t).abs()).fold(0.0, |a, b| {
-            larger_exact(
-                a,
-                b,
-                "heights at the candidates, of which the largest bounds all; a tie changes nothing",
-            )
-        });
+        let highest = largest_exact(
+            inside.iter().map(|&t| height.at(t).abs()),
+            0.0,
+            "heights at the candidates, of which the largest bounds all; a tie changes nothing",
+        );
         let lowest = inside
             .iter()
             .map(|&t| (t, height.at(t).abs()))
@@ -846,13 +844,11 @@ impl<'g> Job<'g> {
             Surface::Cone(c) => {
                 let apex = c.apex();
                 let reach = self.curve.bounding_box(self.t0, self.t1);
-                let far = reach.corners().iter().map(|p| p.dist(apex)).fold(0.0, |a, b| {
-                    larger_exact(
-                        a,
-                        b,
-                        "distances of the corners from the apex, the largest of which bounds the reach",
-                    )
-                });
+                let far = largest_exact(
+                    reach.corners().iter().map(|p| p.dist(apex)),
+                    0.0,
+                    "distances of the corners from the apex, the largest of which bounds the reach",
+                );
                 (c.apex_v(), c.apex_v() + far + self.tol)
             }
             Surface::Plane(_)
@@ -917,19 +913,14 @@ impl<'g> Job<'g> {
         }
         let closed = self.curve.period().is_some_and(|p| same_parameter(t1 - t0, p));
         let (pcurve, _) = self.curve.pcurve_on(self.surface, t0, t1, closed)?;
-        let off_fit = samples(self.curve, t0, t1)
-            .into_iter()
-            .map(|t| {
+        let off_fit = largest_exact(
+            samples(self.curve, t0, t1).into_iter().map(|t| {
                 let uv = pcurve.eval(t);
                 self.curve.eval(t).dist(self.surface.eval(uv.x, uv.y))
-            })
-            .fold(deviation, |a, b| {
-                larger_exact(
-                    a,
-                    b,
-                    "distances from the fit and of the curve, the largest of which is the deviation",
-                )
-            });
+            }),
+            deviation,
+            "distances from the fit and of the curve, the largest of which is the deviation",
+        );
         Ok(section(t0, t1, pcurve, off_fit))
     }
 
@@ -1160,13 +1151,11 @@ impl<'g> Job<'g> {
             return Ok(None);
         }
         let largest = if probes.iter().all(within) {
-            probes.iter().map(|p| p.signed.abs()).fold(0.0, |a, b| {
-                larger_exact(
-                    a,
-                    b,
-                    "distances at the start values, the largest of which is the deviation",
-                )
-            })
+            largest_exact(
+                probes.iter().map(|p| p.signed.abs()),
+                0.0,
+                "distances at the start values, the largest of which is the deviation",
+            )
         } else if !self.probes_whole_surface() {
             match distance_along(
                 self.curve,

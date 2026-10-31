@@ -35,7 +35,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface, covers_period};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Meeting, Range, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, larger_exact,
+    compare_exact, compare_with_tolerance, largest_exact,
 };
 
 use crate::create::{lies_in_plane, on_plane};
@@ -144,13 +144,13 @@ fn extent(axis: &Axis, region: &SearchRegion) -> (f64, f64, f64) {
     let (lo, hi) = Range::hull(corners.map(|c| axis.height(c)))
         .expect("a box has corners")
         .ends();
-    let far = corners.iter().fold(0.0_f64, |far, &c| {
-        larger_exact(
-            far,
-            (c - axis.origin).perpendicular_to(axis.z).length(),
-            "distances of the corners from the axis, the largest of which bounds them; a tie changes nothing",
-        )
-    });
+    let far = largest_exact(
+        corners
+            .iter()
+            .map(|&c| (c - axis.origin).perpendicular_to(axis.z).length()),
+        0.0,
+        "distances of the corners from the axis, the largest of which bounds them; a tie changes nothing",
+    );
     (lo, hi, far)
 }
 
