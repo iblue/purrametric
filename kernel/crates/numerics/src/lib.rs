@@ -85,7 +85,7 @@ pub use math::{
 pub use matrix3::Mat3;
 pub use parts::{part_at, part_bound, part_bounds};
 pub use quadrature::{Integrand, QUADRATURE_MAX_INTERVALS, Quadrature};
-pub use range::{Placement, Range};
+pub use range::{Placement, Range, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use sets::DisjointSets;
 pub use solve::{

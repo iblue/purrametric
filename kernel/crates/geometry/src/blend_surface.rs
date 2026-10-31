@@ -1636,7 +1636,7 @@ impl BlendSurface {
             // The band folds where it does not move forward; there is no third answer, and at zero it stands still,
             // which folds as well: the bound is the decision.
             compare_exact(
-                forward.lo,
+                forward.lo(),
                 0.0,
                 "the least forward motion of the band against zero, where it stops moving forward",
             ) != Ordering::Greater

@@ -10,9 +10,9 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, compare_exact, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Range, Vec2, compare_exact, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{Range, box2, conic_derivative_extent, conic_range, scaled};
+use crate::analytic_box::{box2, conic_derivative_extent, conic_range};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
@@ -112,7 +112,7 @@ impl PCurveEval for Sinusoid2 {
 
     /// Exact: u from the ends, v from the ends and the extremes of the wave in the range.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
-        let u = Range::point(self.origin.x).plus(scaled(t0, t1, self.rate));
+        let u = Range::point(self.origin.x).plus(Range::spanning(t0, t1).scaled(self.rate));
         box2([u, conic_range(self.origin.y, self.cos, self.sin, t0, t1)])
     }
 

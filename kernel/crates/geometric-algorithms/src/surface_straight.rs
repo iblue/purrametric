@@ -14,7 +14,9 @@ use std::f64::consts::TAU;
 use pm_geometry::{
     Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval, covers_period,
 };
-use pm_numerics::{Box2, Comparison, Transform, Vec2, Vec3, classify, compare_parameters, larger_exact, smaller_exact};
+use pm_numerics::{
+    Box2, Comparison, Range, Transform, Vec2, Vec3, classify, compare_parameters, larger_exact, smaller_exact,
+};
 
 use crate::create::{lies_in_plane, on_plane};
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
@@ -133,25 +135,7 @@ fn section(
             // the lines through the region are those of the region projected along d onto the section, not those of
             // the slice of the region in the plane of the section. A face of the plane across d (a strip running
             // obliquely to d) can miss that slice while lines along d cross it elsewhere.
-            let across = |points: &mut dyn Iterator<Item = Vec3>| {
-                points.fold(None, |range: Option<(f64, f64)>, x| {
-                    let s = (x - q).dot(w);
-                    Some(range.map_or((s, s), |(lo, hi)| {
-                        (
-                            smaller_exact(
-                                lo,
-                                s,
-                                "places of points on the section, the outermost of which bound them",
-                            ),
-                            larger_exact(
-                                hi,
-                                s,
-                                "places of points on the section, the outermost of which bound them",
-                            ),
-                        )
-                    }))
-                })
-            };
+            let across = |points: &mut dyn Iterator<Item = Vec3>| Range::hull(points.map(|x| (x - q).dot(w)));
             let in_space = across(&mut region.space.corners().into_iter());
             let in_uv = if uv.is_finite() {
                 let corners = [
@@ -162,9 +146,9 @@ fn section(
                 ];
                 across(&mut corners.into_iter().map(|c| surface.eval(c.x, c.y)))
             } else {
-                Some((f64::NEG_INFINITY, f64::INFINITY))
+                Some(Range::ALL)
             };
-            let Some((s0, s1)) = clip(in_space, in_uv) else {
+            let Some((s0, s1)) = clip(in_space, in_uv).map(Range::ends) else {
                 return Ok(None);
             };
             Ok(Some(Section {
@@ -227,8 +211,8 @@ fn moved_profile(e: &ExtrusionSurface, origin: Vec3, region: &SearchRegion, tol:
 
 /// The meet of two optional ranges of the parameter of a line; empty where they do not overlap by more than the
 /// parameter resolution (a sliver, where the line only grazes the region, is no range).
-fn clip(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> Option<(f64, f64)> {
-    let ((a0, a1), (b0, b1)) = (a?, b?);
+fn clip(a: Option<Range>, b: Option<Range>) -> Option<Range> {
+    let ((a0, a1), (b0, b1)) = (a?.ends(), b?.ends());
     let (lo, hi) = (
         larger_exact(
             a0,
@@ -242,7 +226,7 @@ fn clip(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> Option<(f64, f64)> {
         ),
     );
     match compare_parameters(lo, hi) {
-        Comparison::Less => Some((lo, hi)),
+        Comparison::Less => Some(Range::new(lo, hi)),
         Comparison::Within | Comparison::Greater => None,
     }
 }
@@ -280,7 +264,7 @@ pub(crate) fn line_range(x: Vec3, d: Vec3, pa: &PCurve, pb: &PCurve, region: &Se
         }
     };
     let range = clip(region.space.clip_line(x, d), in_plane(pa, region.uv_a));
-    clip(range, in_plane(pb, region.uv_b))
+    clip(range, in_plane(pb, region.uv_b)).map(Range::ends)
 }
 
 /// Two straight surfaces along the direction d: their sections at the plane through the middle of the search space

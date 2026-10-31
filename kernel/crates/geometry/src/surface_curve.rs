@@ -13,7 +13,7 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     BitHash, Box3, Comparison, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters, is_finite_range,
-    is_sliver, part_at, part_bound, same_parameter, total_order_key,
+    is_sliver, part_at, part_bound, product_of_bounds, same_parameter, total_order_key,
 };
 
 use crate::curve::Curve;
@@ -443,7 +443,7 @@ impl CurveEval for SurfaceCurve {
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         let surface = self.surface.derivative_bounds(self.pcurve.bounding_box(t0, t1))?;
         let pcurve = self.pcurve.derivative_bound(t0, t1)?;
-        Some(weighed(surface.x, pcurve.x) + weighed(surface.y, pcurve.y))
+        Some(product_of_bounds(surface.x, pcurve.x) + product_of_bounds(surface.y, pcurve.y))
     }
 
     /// The part of [t0, t1] in which the curve is defined: where the curve in the parameter plane is defined and lies
@@ -631,24 +631,6 @@ impl CurveEval for SurfaceCurve {
             self.surface.transformed(t),
             self.pcurve.clone(),
         )))
-    }
-}
-
-/// The bound `surface` of a partial derivative of the surface weighed by the bound `pcurve` of the rate of its
-/// parameter: their product, 0 if either is 0 (a direction the curve does not move in adds nothing, also against an
-/// infinite bound, where the product would be NaN).
-fn weighed(surface: f64, pcurve: f64) -> f64 {
-    let still = |bound: f64| {
-        compare_exact(
-            bound,
-            0.0,
-            "a bound as computed: only one of 0 is no motion, which adds nothing",
-        ) == Ordering::Equal
-    };
-    if still(surface) || still(pcurve) {
-        0.0
-    } else {
-        surface * pcurve
     }
 }
 

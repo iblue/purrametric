@@ -9,92 +9,9 @@ use std::f64::consts::{PI, TAU};
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Box3, Vec2, Vec3, atan2, compare_exact, larger_exact, sin_cos, smaller_exact};
+use pm_numerics::{Box2, Box3, Range, Vec2, Vec3, atan2, compare_exact, sin_cos};
 
 use crate::periodic::{contains_angle, covers_period};
-
-/// A closed interval [lo, hi] of one coordinate.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Range {
-    pub(crate) lo: f64,
-    pub(crate) hi: f64,
-}
-
-impl Range {
-    /// The interval containing exactly `value`.
-    pub(crate) fn point(value: f64) -> Range {
-        Range { lo: value, hi: value }
-    }
-
-    /// The interval of every number.
-    pub(crate) const ALL: Range = Range {
-        lo: f64::NEG_INFINITY,
-        hi: f64::INFINITY,
-    };
-
-    /// The smallest interval containing both.
-    pub(crate) fn union(self, other: Range) -> Range {
-        Range {
-            lo: smaller_exact(
-                self.lo,
-                other.lo,
-                "lower bounds of two ranges, the lower of which bounds the union; a tie changes nothing",
-            ),
-            hi: larger_exact(
-                self.hi,
-                other.hi,
-                "upper bounds of two ranges, the higher of which bounds the union; a tie changes nothing",
-            ),
-        }
-    }
-
-    /// The largest absolute value of the numbers in the interval: max(|lo|, |hi|), e.g. the bound of a factor whose
-    /// values range over it.
-    ///
-    /// # Cost
-    /// O(1).
-    pub(crate) fn largest_magnitude(self) -> f64 {
-        larger_exact(
-            self.lo.abs(),
-            self.hi.abs(),
-            "magnitudes of the ends of one range, the larger of which bounds it; a tie changes nothing",
-        )
-    }
-
-    /// The Minkowski sum, {a + b}.
-    pub(crate) fn plus(self, other: Range) -> Range {
-        Range {
-            lo: self.lo + other.lo,
-            hi: self.hi + other.hi,
-        }
-    }
-}
-
-/// The values of `factor · s` for s in [a, b]. A zero factor gives exactly 0, also for an unbounded range (where the
-/// product would be NaN).
-pub(crate) fn scaled(a: f64, b: f64, factor: f64) -> Range {
-    if compare_exact(
-        factor,
-        0.0,
-        "a factor as given: exactly 0 contributes nothing, any other is a product, also of an unbounded range",
-    ) == Ordering::Equal
-    {
-        return Range::point(0.0);
-    }
-    let (x, y) = (a * factor, b * factor);
-    Range {
-        lo: smaller_exact(
-            x,
-            y,
-            "ends of a scaled range in either order, ordered; a tie changes nothing",
-        ),
-        hi: larger_exact(
-            x,
-            y,
-            "ends of a scaled range in either order, ordered; a tie changes nothing",
-        ),
-    }
-}
 
 /// The values of c + p·cos t + q·sin t for t in [t0, t1], exact up to rounding: the ends and, where the range contains
 /// them, the extremes c ± √(p² + q²) at t = atan2(q, p) and t + π; the range contains the rounded values of both. A
@@ -117,10 +34,7 @@ pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
         return Range::point(c);
     }
     if covers_period(t0, t1, TAU) {
-        return Range {
-            lo: c - amplitude,
-            hi: c + amplitude,
-        };
+        return Range::new(c - amplitude, c + amplitude);
     }
     let value = |t: f64| {
         let (s, co) = sin_cos(t);
@@ -131,18 +45,10 @@ pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
     // The extremes widen the range of the ends, never narrow it: near an extreme the rounded value at an end may lie
     // an ulp beyond the rounded extreme, and the range must contain both.
     if contains_angle(t0, t1, top) {
-        range.hi = larger_exact(
-            range.hi,
-            c + amplitude,
-            "the value at an end and the extreme, the larger of which bounds the range; a tie changes nothing",
-        );
+        range = range.union(Range::point(c + amplitude));
     }
     if contains_angle(t0, t1, top + PI) {
-        range.lo = smaller_exact(
-            range.lo,
-            c - amplitude,
-            "the value at an end and the extreme, the smaller of which bounds the range; a tie changes nothing",
-        );
+        range = range.union(Range::point(c - amplitude));
     }
     range
 }
@@ -168,24 +74,18 @@ pub(crate) fn conic_derivative_extent<const N: usize>(
 }
 
 /// The box of the coordinate ranges of space.
-///
-/// # Preconditions
-/// Every range is non-empty.
 pub(crate) fn box3(ranges: [Range; 3]) -> Box3 {
     Box3::new(
-        Vec3::new(ranges[0].lo, ranges[1].lo, ranges[2].lo),
-        Vec3::new(ranges[0].hi, ranges[1].hi, ranges[2].hi),
+        Vec3::new(ranges[0].lo(), ranges[1].lo(), ranges[2].lo()),
+        Vec3::new(ranges[0].hi(), ranges[1].hi(), ranges[2].hi()),
     )
 }
 
 /// The box of the coordinate ranges of the plane.
-///
-/// # Preconditions
-/// Every range is non-empty.
 pub(crate) fn box2(ranges: [Range; 2]) -> Box2 {
     Box2::new(
-        Vec2::new(ranges[0].lo, ranges[1].lo),
-        Vec2::new(ranges[0].hi, ranges[1].hi),
+        Vec2::new(ranges[0].lo(), ranges[1].lo()),
+        Vec2::new(ranges[0].hi(), ranges[1].hi()),
     )
 }
 
@@ -214,12 +114,12 @@ pub(crate) fn segment<const N: usize>(
     b: f64,
 ) -> [Range; N] {
     let (origin, direction) = (origin.into(), direction.into());
-    std::array::from_fn(|k| Range::point(origin[k]).plus(scaled(a, b, direction[k])))
+    std::array::from_fn(|k| Range::point(origin[k]).plus(Range::spanning(a, b).scaled(direction[k])))
 }
 
 /// The coordinate ranges of the segment `direction · s` for s in [a, b] (without an origin), also unbounded.
 pub(crate) fn sweep3(direction: Vec3, a: f64, b: f64) -> [Range; 3] {
-    std::array::from_fn(|k| scaled(a, b, direction.component(k)))
+    std::array::from_fn(|k| Range::spanning(a, b).scaled(direction.component(k)))
 }
 
 /// The componentwise Minkowski sum of two sets of coordinate ranges.
@@ -239,28 +139,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scaled_ignores_a_zero_factor_on_an_unbounded_range() {
-        assert_eq!(scaled(f64::NEG_INFINITY, f64::INFINITY, 0.0), Range::point(0.0));
-        assert_eq!(scaled(1.0, 2.0, -3.0), Range { lo: -6.0, hi: -3.0 });
-        assert_eq!(
-            scaled(0.0, f64::INFINITY, 2.0),
-            Range {
-                lo: 0.0,
-                hi: f64::INFINITY
-            }
-        );
-    }
-
-    #[test]
     fn conic_range_finds_the_extremes_inside_the_range() {
         let full = conic_range(1.0, 2.0, 0.0, 0.0, TAU);
-        assert_eq!(full, Range { lo: -1.0, hi: 3.0 });
+        assert_eq!(full, Range::new(-1.0, 3.0));
         let quarter = conic_range(0.0, 1.0, 0.0, 0.0, FRAC_PI_2);
-        assert!((quarter.lo - 0.0).abs() < 1e-15 && quarter.hi == 1.0);
+        assert!((quarter.lo() - 0.0).abs() < 1e-15 && quarter.hi() == 1.0);
         let around = conic_range(0.0, 0.0, 1.0, 1.0, 2.0);
-        assert_eq!(around.hi, 1.0);
+        assert_eq!(around.hi(), 1.0);
         let unbounded = conic_range(0.0, 1.0, 1.0, f64::NEG_INFINITY, f64::INFINITY);
-        assert!((unbounded.hi - std::f64::consts::SQRT_2).abs() < 1e-15);
+        assert!((unbounded.hi() - std::f64::consts::SQRT_2).abs() < 1e-15);
     }
 
     #[test]
@@ -271,12 +158,12 @@ mod tests {
             let t = t0 + (t1 - t0) * i as f64 / 100.0;
             let (s, co) = sin_cos(t);
             let value = c + p * co + q * s;
-            assert!(range.lo <= value + 1e-15 && value <= range.hi + 1e-15);
+            assert!(range.lo() <= value + 1e-15 && value <= range.hi() + 1e-15);
         }
     }
 
     /// A short arc around an extreme: its ends, rounded, may lie beyond the extreme c ± √(p² + q²), rounded the other
-    /// way. The range still contains them, so it is never inverted.
+    /// way. The range still contains them, so `Range::new` never sees it inverted.
     #[test]
     fn conic_range_around_an_extreme_contains_its_rounded_ends() {
         /// The half width of the arcs around the extremes: so short that the ends round to the extreme itself.
@@ -291,11 +178,10 @@ mod tests {
             let top = atan2(q, p);
             for t in [top, top + PI] {
                 let range = conic_range(c, p, q, t - HALF_WIDTH, t + HALF_WIDTH);
-                assert!(range.lo <= range.hi, "{range:?}");
                 for end in [t - HALF_WIDTH, t + HALF_WIDTH] {
                     let (s, co) = sin_cos(end);
                     let value = c + p * co + q * s;
-                    assert!(range.lo <= value && value <= range.hi, "{value} outside {range:?}");
+                    assert!(range.lo() <= value && value <= range.hi(), "{value} outside {range:?}");
                     beyond += usize::from(value > c + Vec2::new(p, q).length());
                 }
             }
@@ -325,20 +211,11 @@ mod tests {
     #[test]
     fn segment_takes_its_dimension_from_the_vectors() {
         let planar = segment(Vec2::new(1.0, 2.0), Vec2::new(-2.0, 0.5), 1.0, 3.0);
-        assert_eq!(planar, [Range { lo: -5.0, hi: -1.0 }, Range { lo: 2.5, hi: 3.5 }]);
+        assert_eq!(planar, [Range::new(-5.0, -1.0), Range::new(2.5, 3.5)]);
         let spatial = segment(Vec3::new(1.0, 2.0, 0.0), Vec3::new(-2.0, 0.5, 0.0), 1.0, 3.0);
         assert_eq!(spatial[..2], planar[..]);
         let unbounded = segment(Vec2::ZERO, Vec2::new(0.0, 1.0), f64::NEG_INFINITY, 0.0);
-        assert_eq!(
-            unbounded,
-            [
-                Range::point(0.0),
-                Range {
-                    lo: f64::NEG_INFINITY,
-                    hi: 0.0
-                }
-            ]
-        );
+        assert_eq!(unbounded, [Range::point(0.0), Range::new(f64::NEG_INFINITY, 0.0)]);
     }
 
     #[test]

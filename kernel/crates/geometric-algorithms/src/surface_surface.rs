@@ -31,8 +31,7 @@ use pm_geometry::{
     Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters, larger_exact,
-    smaller_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Vec3, classify, compare_exact, compare_parameters, larger_exact,
 };
 
 use crate::curve_distance::{is_longer_than, project};
@@ -592,20 +591,7 @@ fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f
             ends.push(t);
         }
     }
-    let (s, e) = ends.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), &t| {
-        (
-            smaller_exact(
-                s,
-                t,
-                "parameters of ends, the outermost of which bound the range; a tie changes nothing",
-            ),
-            larger_exact(
-                e,
-                t,
-                "parameters of ends, the outermost of which bound the range; a tie changes nothing",
-            ),
-        )
-    });
+    let (s, e) = Range::hull(ends.iter().copied())?.ends();
     // Ends within the parameter resolution of each other are one place: the two only meet there.
     let apart = ends.len() >= 2 && compare_parameters(s, e) == Comparison::Less;
     (apart && on_known(raw.curve.eval((s + e) / 2.0))).then_some((s, e))

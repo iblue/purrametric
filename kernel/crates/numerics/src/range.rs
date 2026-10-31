@@ -1,8 +1,12 @@
-//! Ranges of parameters and where a parameter lies against one: before it, within it (its ends included, with the
-//! parameter resolution), or beyond it. The one place of that rule for every range of a curve, an edge or a span.
+//! Closed ranges of numbers: of the parameters of a curve, an edge or a span, and of a coordinate in the box of an
+//! analytic type. The one place of the ends of such a range, their order and the arithmetic on them (an infinite end
+//! included), and of the rule where a parameter lies against a range: before it, within it (its ends included, with the
+//! parameter resolution), or beyond it.
+
+use std::cmp::Ordering;
 
 use crate::accuracy::compare_parameters;
-use crate::compare::{Comparison, compare_exact};
+use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 
 /// Where a parameter lies against a [`Range`].
 ///
@@ -18,57 +22,191 @@ pub enum Placement {
     Beyond,
 }
 
-/// A closed range [t0, t1] of parameters, e.g. that of an edge on its curve.
+/// The product of two bounds of which either may be infinite: 0 where a factor is exactly 0, otherwise `a · b`. A bound
+/// of 0 adds nothing, also against an infinite one, where the bare product would be NaN.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
+///
+/// # Cost
+/// O(1), two comparisons.
+#[inline]
+pub fn product_of_bounds(a: f64, b: f64) -> f64 {
+    let zero = |bound: f64| {
+        compare_exact(
+            bound,
+            0.0,
+            "a bound as given: only exactly 0 adds nothing, any other is a product, also with an infinite one",
+        ) == Ordering::Equal
+    };
+    if zero(a) || zero(b) { 0.0 } else { a * b }
+}
+
+/// A closed range [lo, hi] of numbers, e.g. of the parameters of an edge on its curve or of one coordinate of a box.
 ///
 /// # Invariants
-/// t0 ≤ t1, neither is NaN (an end may be infinite, the open end of an unbounded range); established by
-/// [`Range::new`].
+/// lo ≤ hi, neither is NaN (an end may be infinite, the open end of an unbounded range); established by [`Range::new`]
+/// and kept by every other way to a range, so a range is never empty.
 ///
 /// # Cost
 /// 16 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Range {
-    t0: f64,
-    t1: f64,
+    lo: f64,
+    hi: f64,
 }
 
 impl Range {
-    /// The range [t0, t1].
+    /// The range of every number.
+    pub const ALL: Range = Range {
+        lo: f64::NEG_INFINITY,
+        hi: f64::INFINITY,
+    };
+
+    /// The range [lo, hi].
     ///
     /// # Preconditions
-    /// `t0` and `t1` are not NaN; t0 ≤ t1.
+    /// `lo` and `hi` are not NaN; lo ≤ hi.
     ///
     /// # Cost
     /// O(1).
     #[inline]
-    pub fn new(t0: f64, t1: f64) -> Range {
-        assert!(
-            compare_exact(
-                t0,
-                t1,
-                "the order of the ends is the invariant of the range, checked as given"
-            ) != std::cmp::Ordering::Greater,
-            "a range runs from its start to its end, got [{t0}, {t1}]"
-        );
-        Range { t0, t1 }
+    pub fn new(lo: f64, hi: f64) -> Range {
+        if compare_exact(
+            lo,
+            hi,
+            "the order of the ends is the invariant of the range, checked as given",
+        ) == Ordering::Greater
+        {
+            backwards(lo, hi);
+        }
+        Range { lo, hi }
+    }
+
+    /// The range containing exactly `value`.
+    ///
+    /// # Preconditions
+    /// `value` is not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn point(value: f64) -> Range {
+        Range::new(value, value)
+    }
+
+    /// The range between `a` and `b`, given in either order.
+    ///
+    /// # Preconditions
+    /// `a` and `b` are not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn spanning(a: f64, b: f64) -> Range {
+        match compare_exact(a, b, "ends of a range in either order, ordered; a tie changes nothing") {
+            Ordering::Less | Ordering::Equal => Range { lo: a, hi: b },
+            Ordering::Greater => Range { lo: b, hi: a },
+        }
+    }
+
+    /// The smallest range containing `values`, nothing without a value.
+    ///
+    /// # Preconditions
+    /// No value is NaN.
+    ///
+    /// # Cost
+    /// O(n), two comparisons per value.
+    #[inline]
+    pub fn hull(values: impl IntoIterator<Item = f64>) -> Option<Range> {
+        values
+            .into_iter()
+            .map(Range::point)
+            .reduce(|hull, point| hull.union(point))
     }
 
     /// The start of the range.
     #[inline]
-    pub fn t0(self) -> f64 {
-        self.t0
+    pub fn lo(self) -> f64 {
+        self.lo
     }
 
     /// The end of the range.
     #[inline]
-    pub fn t1(self) -> f64 {
-        self.t1
+    pub fn hi(self) -> f64 {
+        self.hi
     }
 
-    /// Where the parameter `t` lies against the range: `Before` where it lies before t0 by more than the parameter
-    /// resolution ([`compare_parameters`] is `Less`), `Beyond` where it lies beyond t1 alike, `Within` otherwise (the
+    /// The ends (lo, hi), for what takes them apart.
+    #[inline]
+    pub fn ends(self) -> (f64, f64) {
+        (self.lo, self.hi)
+    }
+
+    /// The smallest range containing both.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn union(self, other: Range) -> Range {
+        Range {
+            lo: smaller_exact(
+                self.lo,
+                other.lo,
+                "lower bounds of two ranges, the lower of which bounds the union; a tie changes nothing",
+            ),
+            hi: larger_exact(
+                self.hi,
+                other.hi,
+                "upper bounds of two ranges, the higher of which bounds the union; a tie changes nothing",
+            ),
+        }
+    }
+
+    /// The Minkowski sum, {a + b}.
+    ///
+    /// # Preconditions
+    /// No infinite ends of opposite sign meet: ∞ + (−∞) has no value.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn plus(self, other: Range) -> Range {
+        Range::new(self.lo + other.lo, self.hi + other.hi)
+    }
+
+    /// The values of `factor · s` for s in the range. A zero factor gives exactly 0, also on an unbounded range, and a
+    /// zero end stays 0 against an infinite factor ([`product_of_bounds`]).
+    ///
+    /// # Preconditions
+    /// `factor` is not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn scaled(self, factor: f64) -> Range {
+        Range::spanning(product_of_bounds(self.lo, factor), product_of_bounds(self.hi, factor))
+    }
+
+    /// The largest absolute value of the numbers in the range: max(|lo|, |hi|), e.g. the bound of a factor whose values
+    /// range over it.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn largest_magnitude(self) -> f64 {
+        larger_exact(
+            self.lo.abs(),
+            self.hi.abs(),
+            "magnitudes of the ends of one range, the larger of which bounds it; a tie changes nothing",
+        )
+    }
+
+    /// Where the parameter `t` lies against the range: `Before` where it lies before lo by more than the parameter
+    /// resolution ([`compare_parameters`] is `Less`), `Beyond` where it lies beyond hi alike, `Within` otherwise (the
     /// interior and both ends within their resolution). On a range shorter than the resolution a parameter may be
-    /// within one end and outside the other; it is `Within`.
+    /// within one end and outside the other; it is `Within`. The resolution makes this a question about parameters, not
+    /// about a range of coordinates.
     ///
     /// # Preconditions
     /// `t` is not NaN.
@@ -77,12 +215,22 @@ impl Range {
     /// O(1), two comparisons of parameters.
     #[inline]
     pub fn holds(self, t: f64) -> Placement {
-        match (compare_parameters(t, self.t0), compare_parameters(t, self.t1)) {
+        match (compare_parameters(t, self.lo), compare_parameters(t, self.hi)) {
             (Comparison::Less, _) => Placement::Before,
             (_, Comparison::Greater) => Placement::Beyond,
             (Comparison::Within | Comparison::Greater, Comparison::Less | Comparison::Within) => Placement::Within,
         }
     }
+}
+
+/// Aborts on a range [lo, hi] with lo > hi. Out of line, in a cold function, like the violated preconditions of the
+/// comparisons: [`Range::new`] is inlined into every caller, and an `assert!` with its message in place would keep the
+/// ends on the stack on the path of the check.
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn backwards(lo: f64, hi: f64) -> ! {
+    panic!("a range runs from its start to its end, got [{lo}, {hi}]")
 }
 
 #[cfg(test)]
@@ -126,9 +274,9 @@ mod tests {
             0.25 + 1e-11,
             2.0,
         ] {
-            let expected = if compare_parameters(t, range.t0()) == Comparison::Less {
+            let expected = if compare_parameters(t, range.lo()) == Comparison::Less {
                 Placement::Before
-            } else if compare_parameters(t, range.t1()) == Comparison::Greater {
+            } else if compare_parameters(t, range.hi()) == Comparison::Greater {
                 Placement::Beyond
             } else {
                 Placement::Within
@@ -139,9 +287,8 @@ mod tests {
 
     #[test]
     fn an_unbounded_range_holds_every_finite_parameter() {
-        let line = Range::new(f64::NEG_INFINITY, f64::INFINITY);
         for t in [-1e300, 0.0, 1e300, f64::INFINITY] {
-            assert_eq!(line.holds(t), Placement::Within, "{t}");
+            assert_eq!(Range::ALL.holds(t), Placement::Within, "{t}");
         }
         assert_eq!(Range::new(0.0, f64::INFINITY).holds(-1.0), Placement::Before);
     }
@@ -150,5 +297,96 @@ mod tests {
     #[should_panic(expected = "a range runs from its start to its end, got [1, 0]")]
     fn a_range_backwards_is_a_bug() {
         let _ = Range::new(1.0, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly comparable quantities are numbers")]
+    fn a_range_with_a_nan_end_is_a_bug() {
+        let _ = Range::new(f64::NAN, 0.0);
+    }
+
+    #[test]
+    fn the_product_of_bounds_is_0_where_a_factor_is() {
+        let inf = f64::INFINITY;
+        assert_eq!(product_of_bounds(2.0, -3.0), -6.0);
+        assert_eq!(product_of_bounds(inf, 2.0), inf);
+        assert_eq!(product_of_bounds(-inf, 2.0), -inf);
+        for bound in [-inf, -1.5, 0.0, -0.0, 3.0, inf] {
+            assert_eq!(product_of_bounds(bound, 0.0), 0.0, "{bound}");
+            assert_eq!(product_of_bounds(0.0, bound), 0.0, "{bound}");
+        }
+    }
+
+    #[test]
+    fn a_range_spans_its_ends_in_either_order() {
+        assert_eq!(Range::spanning(1.0, 2.0), Range::new(1.0, 2.0));
+        assert_eq!(Range::spanning(2.0, 1.0), Range::new(1.0, 2.0));
+        assert_eq!(Range::spanning(3.0, 3.0), Range::point(3.0));
+        assert_eq!(
+            Range::spanning(f64::INFINITY, f64::NEG_INFINITY),
+            Range::ALL,
+            "open ends in either order"
+        );
+    }
+
+    #[test]
+    fn the_hull_is_the_smallest_range_around_the_values() {
+        assert_eq!(Range::hull([]), None);
+        assert_eq!(Range::hull([2.0]), Some(Range::point(2.0)));
+        assert_eq!(Range::hull([2.0, -1.0, 0.5]), Some(Range::new(-1.0, 2.0)));
+        assert_eq!(Range::hull([0.5, f64::INFINITY]), Some(Range::new(0.5, f64::INFINITY)));
+        // The general case: the union of the points, one at a time.
+        let values = [0.3, -0.7, 0.3, 1.25];
+        let union = values[1..]
+            .iter()
+            .fold(Range::point(values[0]), |r, &v| r.union(Range::point(v)));
+        assert_eq!(Range::hull(values), Some(union));
+    }
+
+    #[test]
+    fn the_union_contains_both_ranges() {
+        assert_eq!(Range::new(0.0, 1.0).union(Range::new(3.0, 4.0)), Range::new(0.0, 4.0));
+        assert_eq!(Range::new(0.0, 4.0).union(Range::new(1.0, 2.0)), Range::new(0.0, 4.0));
+        assert_eq!(Range::new(0.0, 1.0).union(Range::ALL), Range::ALL);
+    }
+
+    #[test]
+    fn the_minkowski_sum_adds_the_ends_also_infinite_ones() {
+        let inf = f64::INFINITY;
+        assert_eq!(Range::new(0.0, 1.0).plus(Range::new(3.0, 5.0)), Range::new(3.0, 6.0));
+        assert_eq!(Range::new(-inf, 0.0).plus(Range::new(0.0, inf)), Range::ALL);
+        assert_eq!(Range::point(2.0).plus(Range::new(0.0, inf)), Range::new(2.0, inf));
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly comparable quantities are numbers")]
+    fn the_minkowski_sum_of_opposite_infinities_is_a_bug() {
+        let _ = Range::point(f64::INFINITY).plus(Range::point(f64::NEG_INFINITY));
+    }
+
+    #[test]
+    fn scaled_ignores_a_zero_factor_on_an_unbounded_range() {
+        assert_eq!(Range::ALL.scaled(0.0), Range::point(0.0));
+        assert_eq!(Range::new(1.0, 2.0).scaled(-3.0), Range::new(-6.0, -3.0));
+        assert_eq!(
+            Range::new(0.0, f64::INFINITY).scaled(2.0),
+            Range::new(0.0, f64::INFINITY)
+        );
+        assert_eq!(
+            Range::new(0.0, f64::INFINITY).scaled(-2.0),
+            Range::new(f64::NEG_INFINITY, 0.0)
+        );
+        assert_eq!(
+            Range::new(0.0, 1.0).scaled(f64::INFINITY),
+            Range::new(0.0, f64::INFINITY),
+            "a zero end against an infinite factor"
+        );
+    }
+
+    #[test]
+    fn the_largest_magnitude_is_that_of_the_outer_end() {
+        assert_eq!(Range::new(-3.0, 1.0).largest_magnitude(), 3.0);
+        assert_eq!(Range::new(1.0, 2.0).largest_magnitude(), 2.0);
+        assert_eq!(Range::new(-1.0, f64::INFINITY).largest_magnitude(), f64::INFINITY);
     }
 }

@@ -7,6 +7,7 @@
 use std::cmp::Ordering;
 
 use crate::accuracy::MODEL_SPACING;
+use crate::range::Range;
 use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
 
@@ -142,7 +143,7 @@ impl Box2 {
     ///
     /// # Cost
     /// O(1), no allocation.
-    pub fn clip_line(&self, origin: Vec2, direction: Vec2) -> Option<(f64, f64)> {
+    pub fn clip_line(&self, origin: Vec2, direction: Vec2) -> Option<Range> {
         clip_slabs((0..2).map(|axis| {
             (
                 origin.component(axis),
@@ -312,7 +313,7 @@ impl Box3 {
     /// O(1), no allocation.
     pub fn intersects_segment(&self, a: Vec3, b: Vec3) -> bool {
         self.clip_line(a, b - a)
-            .is_some_and(|(t0, t1)| t0.max(0.0) <= t1.min(1.0))
+            .is_some_and(|line| line.lo().max(0.0) <= line.hi().min(1.0))
     }
 
     /// The range of t in which the line `origin` + t · `direction` lies in the box (its boundary included), by the
@@ -321,7 +322,7 @@ impl Box3 {
     ///
     /// # Cost
     /// O(1), no allocation.
-    pub fn clip_line(&self, origin: Vec3, direction: Vec3) -> Option<(f64, f64)> {
+    pub fn clip_line(&self, origin: Vec3, direction: Vec3) -> Option<Range> {
         clip_slabs((0..3).map(|axis| {
             (
                 origin.component(axis),
@@ -417,35 +418,24 @@ impl Box3 {
         (self.min + self.max) * 0.5
     }
 
-    /// The range [lo, hi] of d · p over the points p of the box: per axis the smaller and the larger of the products
-    /// of the bounds with the component of d, summed. An axis along which d has no component adds nothing, also where
-    /// the box is unbounded.
+    /// The range [lo, hi] of d · p over the points p of the box: per axis the range of the box scaled by the component
+    /// of d, summed. An axis along which d has no component adds nothing, also where the box is unbounded.
     ///
     /// # Preconditions
     /// The box is not empty.
     pub fn extent_along(&self, d: Vec3) -> (f64, f64) {
         assert!(!self.is_empty(), "the empty box has no extent");
-        let (mut lo, mut hi) = (0.0, 0.0);
-        for (min, max, c) in [
-            (self.min.x, self.max.x, d.x),
-            (self.min.y, self.max.y, d.y),
-            (self.min.z, self.max.z, d.z),
-        ] {
-            if c == 0.0 {
-                continue;
-            }
-            let (a, b) = (min * c, max * c);
-            lo += a.min(b);
-            hi += a.max(b);
-        }
-        (lo, hi)
+        (0..3)
+            .map(|k| Range::new(self.min.component(k), self.max.component(k)).scaled(d.component(k)))
+            .fold(Range::point(0.0), Range::plus)
+            .ends()
     }
 }
 
 /// The slab test of a line against a box, per axis (origin, direction, lo, hi): the range of the parameter in which
 /// the line lies between lo and hi on every axis, empty if there is none. An axis along which the line does not move
 /// keeps the whole range if the origin lies between its bounds, otherwise nothing.
-fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<(f64, f64)> {
+fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<Range> {
     let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
     for (o, dir, lo, hi) in axes {
         if dir == 0.0 {
@@ -464,7 +454,7 @@ fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<(f64, 
             return None;
         }
     }
-    Some((t0, t1))
+    Some(Range::new(t0, t1))
 }
 
 #[cfg(test)]
@@ -701,25 +691,25 @@ mod tests {
     #[test]
     fn a_line_is_clipped_to_the_slabs_of_a_box() {
         let b = Box3::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
-        assert_eq!(b.clip_line(Vec3::new(-1.0, 0.5, 0.5), Vec3::X), Some((1.0, 3.0)));
-        assert_eq!(b.clip_line(Vec3::new(-1.0, 0.5, 0.5), -Vec3::X), Some((-3.0, -1.0)));
-        assert_eq!(b.clip_line(Vec3::new(-1.0, 2.0, 0.5), Vec3::X), None);
         assert_eq!(
-            b.clip_line(Vec3::new(1.0, 0.5, 0.5), Vec3::ZERO),
-            Some((f64::NEG_INFINITY, f64::INFINITY))
+            b.clip_line(Vec3::new(-1.0, 0.5, 0.5), Vec3::X),
+            Some(Range::new(1.0, 3.0))
         );
+        assert_eq!(
+            b.clip_line(Vec3::new(-1.0, 0.5, 0.5), -Vec3::X),
+            Some(Range::new(-3.0, -1.0))
+        );
+        assert_eq!(b.clip_line(Vec3::new(-1.0, 2.0, 0.5), Vec3::X), None);
+        assert_eq!(b.clip_line(Vec3::new(1.0, 0.5, 0.5), Vec3::ZERO), Some(Range::ALL));
         let wide = Box3::new(
             Vec3::new(f64::NEG_INFINITY, 0.0, 0.0),
             Vec3::new(f64::INFINITY, 1.0, 1.0),
         );
-        assert_eq!(
-            wide.clip_line(Vec3::new(0.0, 0.5, 0.5), Vec3::X),
-            Some((f64::NEG_INFINITY, f64::INFINITY))
-        );
+        assert_eq!(wide.clip_line(Vec3::new(0.0, 0.5, 0.5), Vec3::X), Some(Range::ALL));
         let square = unit2();
         assert_eq!(
             square.clip_line(Vec2::new(0.5, -1.0), Vec2::new(0.0, 2.0)),
-            Some((0.5, 1.0))
+            Some(Range::new(0.5, 1.0))
         );
         assert_eq!(square.clip_line(Vec2::new(2.0, -1.0), Vec2::new(0.0, 2.0)), None);
     }

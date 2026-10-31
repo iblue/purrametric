@@ -10,7 +10,7 @@
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
-use pm_numerics::{Box2, Comparison, Vec2, Vec3, compare_exact, compare_parameters, larger_exact, smaller_exact};
+use pm_numerics::{Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_parameters};
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
@@ -292,20 +292,7 @@ pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (
         Vec2::new(rims.max.x, rims.min.y),
     ]
     .map(|s| blended.place_of(s, middle).y);
-    let (v0, v1) = across.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
-        (
-            smaller_exact(
-                lo,
-                v,
-                "places across of the corners of a box, the lowest of which bounds the band",
-            ),
-            larger_exact(
-                hi,
-                v,
-                "places across of the corners of a box, the highest of which bounds the band",
-            ),
-        )
-    });
+    let (v0, v1) = Range::hull(across).expect("a box has corners").ends();
     let margin = BAND_MARGIN * (v1 - v0);
     let (v0, v1) = (v0 - margin, v1 + margin);
     Box2::from_points([

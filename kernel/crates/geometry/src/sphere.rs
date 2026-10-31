@@ -5,11 +5,11 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Transform, Vec2, Vec3, asin, atan2, classify,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, asin, atan2, classify,
     compare_exact, compare_with_tolerance, cos_sin_derivative, sin_cos,
 };
 
-use crate::analytic_box::{Range, box3, conic_box, conic_range, union3};
+use crate::analytic_box::{box3, conic_box, conic_range, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -126,7 +126,7 @@ impl Sphere {
     fn reaches(&self, local: Vec3, region: Box2) -> bool {
         let rho = local.radial_distance();
         let v = atan2(local.z, rho);
-        match pm_numerics::Range::new(region.min.y, region.max.y).holds(v) {
+        match Range::new(region.min.y, region.max.y).holds(v) {
             Placement::Before | Placement::Beyond => return false,
             Placement::Within => {}
         }

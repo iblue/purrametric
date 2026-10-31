@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact};
+use pm_numerics::{BitHash, Box2, Box3, Range, Transform, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::curve::Curve;
@@ -116,10 +116,7 @@ impl SurfaceEval for ExtrusionSurface {
     /// segment from v0·d to v1·d, exact for the box of the profile.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let profile = self.profile.bounding_box(region.min.x, region.max.x);
-        let ranges = std::array::from_fn(|k| crate::analytic_box::Range {
-            lo: profile.min.component(k),
-            hi: profile.max.component(k),
-        });
+        let ranges = std::array::from_fn(|k| Range::new(profile.min.component(k), profile.max.component(k)));
         box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
     }
 

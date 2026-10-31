@@ -1090,7 +1090,7 @@ impl Blended {
         let (v_left, v_right) = self.contact_places();
         let reach = conic_range(major, minor, 0.0, v_left + self.beta, v_right + self.beta);
         // Within the linear resolution of the axis the band touches it in a pole, no fold.
-        match classify(reach.lo, LINEAR_RESOLUTION) {
+        match classify(reach.lo(), LINEAR_RESOLUTION) {
             Comparison::Less => Some(u0),
             Comparison::Within | Comparison::Greater => None,
         }

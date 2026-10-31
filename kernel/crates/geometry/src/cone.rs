@@ -5,9 +5,9 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact, larger_exact, sin_cos};
+use pm_numerics::{BitHash, Box2, Box3, Range, Transform, Vec2, Vec3, compare_exact, larger_exact, sin_cos};
 
-use crate::analytic_box::{Range, box3, conic_box, union3};
+use crate::analytic_box::{box3, conic_box, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;

@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use pm_cache::Cache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, bernstein_product, binomial,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, bernstein_product, binomial,
     compare_exact, compare_parameters, larger_exact, same_parameter, smaller_exact,
 };
 
@@ -518,18 +518,7 @@ impl NurbsSurface {
             Kind::Transition(e) => {
                 let x = axis.end(e);
                 let y = x + e.sign() * axis.ell(e);
-                (
-                    smaller_exact(
-                        x,
-                        y,
-                        "ends of a transition in either order, ordered; a tie changes nothing",
-                    ),
-                    larger_exact(
-                        x,
-                        y,
-                        "ends of a transition in either order, ordered; a tie changes nothing",
-                    ),
-                )
+                Range::spanning(x, y).ends()
             }
             _ => piece.part(),
         };
@@ -571,18 +560,7 @@ impl NurbsSurface {
             Kind::Transition(e) => {
                 let x = axis.end(e);
                 let y = x + e.sign() * axis.ell(e);
-                (
-                    smaller_exact(
-                        x,
-                        y,
-                        "ends of a transition in either order, ordered; a tie changes nothing",
-                    ),
-                    larger_exact(
-                        x,
-                        y,
-                        "ends of a transition in either order, ordered; a tie changes nothing",
-                    ),
-                )
+                Range::spanning(x, y).ends()
             }
             _ => piece.part(),
         };

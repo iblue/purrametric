@@ -59,7 +59,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, acos,
-    classify, compare_exact, is_finite_range, larger_exact, same_parameter, smaller_exact, sqrt,
+    classify, compare_exact, is_finite_range, larger_exact, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
@@ -791,23 +791,9 @@ impl<'g> Job<'g> {
                 .expect("a surface of revolution is analytic");
             (uv, self.surface.eval(uv.x, uv.y).dist(p))
         };
-        let (nearest, farthest) = samples(self.curve, self.t0, self.t1)
-            .into_iter()
-            .map(|t| foot(t).1)
-            .fold((f64::INFINITY, 0.0_f64), |(lo, hi), d| {
-                (
-                    smaller_exact(
-                        lo,
-                        d,
-                        "distances at the start values, the smallest of which is the nearest",
-                    ),
-                    larger_exact(
-                        hi,
-                        d,
-                        "distances at the start values, the largest of which is the farthest",
-                    ),
-                )
-            });
+        let (nearest, farthest) = Range::hull(samples(self.curve, self.t0, self.t1).into_iter().map(|t| foot(t).1))
+            .expect("the samples of a curve include its ends")
+            .ends();
         // The nearest and the farthest distance against the tolerance: all beyond it nothing, all within it a
         // section, within it in part the general way.
         match classify(nearest, self.tol) {

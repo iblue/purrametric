@@ -6,8 +6,8 @@ use std::f64::consts::TAU;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, acos, atan2, clamp_exact, classify,
-    compare_exact, cos_sin_derivative, larger_exact, sin_cos, smaller_exact,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, acos, atan2, clamp_exact,
+    classify, compare_exact, cos_sin_derivative, larger_exact, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
@@ -181,8 +181,8 @@ impl SurfaceEval for Torus {
                 "a radius beyond the domain is that of the axis; a tie changes nothing",
             )
         };
-        let arcs = union3(arc(on_axis(cos.lo)), arc(on_axis(cos.hi)));
-        box3(plus3(arcs, sweep3(f.z(), height.lo, height.hi)))
+        let arcs = union3(arc(on_axis(cos.lo())), arc(on_axis(cos.hi())));
+        box3(plus3(arcs, sweep3(f.z(), height.lo(), height.hi())))
     }
 
     /// The normal at the middle of `region`, half angle (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|, as for the sphere.
@@ -326,23 +326,12 @@ impl AnalyticSurface for Torus {
             return NormalCone::all();
         }
         let middle = atan2((low + high) / 2.0, (across.0 + across.1) / 2.0);
-        let (lo, hi) = [(across.0, low), (across.0, high), (across.1, low), (across.1, high)]
-            .iter()
-            .map(|&(a, h)| unroll(atan2(h, a), middle, TAU) - middle)
-            .fold((0.0, 0.0), |(lo, hi): (f64, f64), x| {
-                (
-                    smaller_exact(
-                        lo,
-                        x,
-                        "angles of the corners, the outermost of which bound them; a tie changes nothing",
-                    ),
-                    larger_exact(
-                        hi,
-                        x,
-                        "angles of the corners, the outermost of which bound them; a tie changes nothing",
-                    ),
-                )
-            });
+        let corners = [(across.0, low), (across.0, high), (across.1, low), (across.1, high)];
+        let angles = corners.map(|(a, h)| unroll(atan2(h, a), middle, TAU) - middle);
+        let (lo, hi) = Range::hull(angles)
+            .expect("a box has corners")
+            .union(Range::point(0.0))
+            .ends();
         self.normal_cone(Box2::new(
             Vec2::new(spread.azimuth - half, middle + lo),
             Vec2::new(spread.azimuth + half, middle + hi),
