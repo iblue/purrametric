@@ -205,10 +205,20 @@ fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
 #[test]
 fn a_side_of_a_patch_that_is_one_point_is_a_pole_of_the_surface() {
     let s = Surface::Nurbs(Arc::new(cap()));
-    assert_eq!(s.pole_axis(Vec2::new(0.5, 0.0), LINEAR_RESOLUTION), Some(ParameterAxis::U));
-    assert_eq!(s.pole_axis(Vec2::new(0.1, 0.0), LINEAR_RESOLUTION), Some(ParameterAxis::U));
+    assert_eq!(
+        s.pole_axis(Vec2::new(0.5, 0.0), LINEAR_RESOLUTION),
+        Some(ParameterAxis::U)
+    );
+    assert_eq!(
+        s.pole_axis(Vec2::new(0.1, 0.0), LINEAR_RESOLUTION),
+        Some(ParameterAxis::U)
+    );
     assert_eq!(s.pole_axis(Vec2::new(0.5, 0.5), LINEAR_RESOLUTION), None);
-    assert_eq!(s.pole_axis(Vec2::new(0.5, 1.0), LINEAR_RESOLUTION), None, "the other end is a line");
+    assert_eq!(
+        s.pole_axis(Vec2::new(0.5, 1.0), LINEAR_RESOLUTION),
+        None,
+        "the other end is a line"
+    );
 }
 
 #[test]
@@ -216,9 +226,15 @@ fn a_range_is_cut_at_a_pole_and_nowhere_else() {
     let s = Surface::Nurbs(Arc::new(cap()));
     let b = Box2::new(Vec2::new(-1.0, -1e-12), Vec2::new(2.0, 2.0));
     let held = s.held_at_poles(b);
-    assert_eq!(held.min, Vec2::new(-1.0, 0.0), "the pole at v = 0 ends it, the side at u = 0 not");
+    assert_eq!(
+        held.min,
+        Vec2::new(-1.0, 0.0),
+        "the pole at v = 0 ends it, the side at u = 0 not"
+    );
     assert_eq!(held.max, b.max);
-    let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    let plane = Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+    ));
     assert_eq!(plane.held_at_poles(b), b);
 }
 

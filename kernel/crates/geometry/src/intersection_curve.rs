@@ -972,6 +972,7 @@ impl SurfacePair {
                     .map(|q| (q, None)),
             };
             if let Some((q, Some((DomainLimit::Pole, side, axis)))) = next
+                && matches!(self.surface(side), Surface::Nurbs(_))
                 && self.node(q, node.t).is_none()
             {
                 // The corrector reaches the pole, where the parameters of a NURBS surface have no rates: the last node

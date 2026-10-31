@@ -351,7 +351,8 @@ impl Surface {
         let (pu, pv) = self.periods();
         let p = self.eval(uv.x, uv.y);
         if let Surface::Nurbs(n) = self {
-            let at_pole = |side: SurfaceSide, at: Vec2| n.poles()[side.index()] && self.eval(at.x, at.y).coincides(p, tol);
+            let at_pole =
+                |side: SurfaceSide, at: Vec2| n.poles()[side.index()] && self.eval(at.x, at.y).coincides(p, tol);
             let range = n.knot_range();
             if at_pole(SurfaceSide::UMin, Vec2::new(range.min.x, uv.y))
                 || at_pole(SurfaceSide::UMax, Vec2::new(range.max.x, uv.y))
@@ -389,10 +390,18 @@ impl Surface {
         };
         let (range, poles) = (n.knot_range(), n.poles());
         let low = |at: f64, side: SurfaceSide, end: f64, why: &'static str| {
-            if poles[side.index()] { larger_exact(at, end, why) } else { at }
+            if poles[side.index()] {
+                larger_exact(at, end, why)
+            } else {
+                at
+            }
         };
         let high = |at: f64, side: SurfaceSide, end: f64, why: &'static str| {
-            if poles[side.index()] { smaller_exact(at, end, why) } else { at }
+            if poles[side.index()] {
+                smaller_exact(at, end, why)
+            } else {
+                at
+            }
         };
         let why = "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing";
         Box2::new(

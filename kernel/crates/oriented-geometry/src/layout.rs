@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2, classify, compare_exact,
+    same_parameter,
 };
 use pm_topology::{FaceRef, LaneRef, LoopRef};
 
@@ -129,7 +130,8 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
 /// NURBS patch that is one point runs along v, and without it the area of the wedge came out negative.
 fn along_pole(lane: LaneRef<'_>, next: LaneRef<'_>) -> f64 {
     let (from, to) = (lane.end_uv(), next.start_uv());
-    if lane.face().surface().is_pole(from, LINEAR_RESOLUTION) {
+    let apart = !(same_parameter(from.x, to.x) && same_parameter(from.y, to.y));
+    if apart && lane.face().surface().is_pole(from, LINEAR_RESOLUTION) {
         (from.x + to.x) / 2.0 * (to.y - from.y)
     } else {
         0.0

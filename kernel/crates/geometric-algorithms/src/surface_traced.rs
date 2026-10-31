@@ -153,7 +153,8 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
-    largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
+    largest_exact, parameter_step, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt,
+    touch_zone,
 };
 
 mod implicit;
@@ -1731,10 +1732,11 @@ impl<'s> Search<'s> {
     /// its strip more.
     fn strips(&self, hints: &Hints) -> Vec<Strip> {
         let half = self.region.space.diagonal() / 2.0;
+        let around = around(self.b, self.region.uv_b, half);
         hints
             .known
             .iter()
-            .filter(|k| k.contact == Contact::Tangential)
+            .filter(|k| self.touches_along(k))
             .filter_map(|k| {
                 let reach = |t: f64| {
                     let p = GuidePoint {
@@ -1742,7 +1744,7 @@ impl<'s> Search<'s> {
                         uv_a: k.pcurve_a.eval(t),
                         uv_b: k.pcurve_b.eval(t),
                     };
-                    (t, self.verified_reach(&p, k.curve.derivative(t), half))
+                    (t, self.verified_reach(&p, k.curve.derivative(t), half, around))
                 };
                 let mut samples: Vec<(f64, f64)> = samples(&k.curve, k.t0, k.t1).into_iter().map(reach).collect();
                 let mut i = 0;
@@ -1774,16 +1776,36 @@ impl<'s> Search<'s> {
             .collect()
     }
 
+    /// True if the surfaces touch along the known branch `k`: it says so, or at its ends and its middle a singular point
+    /// may lie ([`Search::may_be_singular`]). The contact of a known branch says only how its normals lie at its middle
+    /// against the angular resolution, and the contact curve of a fitted blend on its support lies a fit off it there.
+    ///
+    /// # Cost
+    /// Three evaluations of the curves in the parameter planes and of the second order of both surfaces.
+    fn touches_along(&self, k: &crate::IntersectionBranch) -> bool {
+        k.contact == Contact::Tangential
+            || [k.t0, (k.t0 + k.t1) / 2.0, k.t1].into_iter().all(|t| {
+                self.may_be_singular(&GuidePoint {
+                    position: k.curve.eval(t),
+                    uv_a: k.pcurve_a.eval(t),
+                    uv_b: k.pcurve_b.eval(t),
+                })
+            })
+    }
+
     /// How far, up to `limit`, from the point `p` of a curve along which the surfaces touch (with the tangent
     /// `tangent`) the distance of a from b follows its second order across the curve, ½ · |λ₂| · s² (λ₂ of
     /// [`Search::separation`]), within the factor [`STRIP_MODEL_FACTOR`]: on a across the curve to both sides from
     /// s = w₂ (of [`Search::reaches`]) on, [`MODEL_GROWTH`] times as far each time, the largest s that holds on both
     /// sides; a side holds as far as `limit` or as far as it stays in the parameter range of a. Zero where the surfaces
-    /// do not separate across the curve, or not as their second order says already at w₂.
+    /// do not separate across the curve, or not as their second order says already at w₂. The distance is measured on b
+    /// over `around`, wider than its range in the region: where a touch runs along the rims of both ranges, from opposite
+    /// sides (the end of a cylinder and the torus revolved from it), the feet over the range itself stop at the rim, and
+    /// the distance grows with the first order, though the surfaces part with the second.
     ///
     /// # Cost
     /// One projection onto b per sample, at most 2 · log₂(`limit` / w₂).
-    fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64) -> f64 {
+    fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64, around: Box2) -> f64 {
         let (l1, l2) = self.separation(p);
         let w2 = self.widths(l1, l2).1;
         if compare_exact(
@@ -1818,7 +1840,7 @@ impl<'s> Search<'s> {
                     break limit;
                 }
                 let q = self.a.eval(uv.x, uv.y);
-                let distance = surface_distance::project(self.b, q, self.region.uv_b).1;
+                let distance = surface_distance::project(self.b, q, around).1;
                 let offset = q.dist(p.position);
                 let model = 0.5 * l2.abs() * offset * offset;
                 // The factor of the model is its margin: a distance at it follows.
@@ -1896,6 +1918,16 @@ impl<'s> Search<'s> {
                         };
                         return Some((c, KnownTouch::Ball(ball)));
                     }
+                    let radius = self.verified_pole_ball(&c, half);
+                    if compare_exact(radius, 0.0, "a radius, zero exactly where the ball is not verified")
+                        == Ordering::Greater
+                    {
+                        let ball = Ball {
+                            centre: c.position,
+                            radius,
+                        };
+                        return Some((c, KnownTouch::Ball(ball)));
+                    }
                 }
                 if !hints.touching.contains(&i) {
                     return None;
@@ -1904,6 +1936,93 @@ impl<'s> Search<'s> {
                     .map(|capsule| (c, KnownTouch::Capsule(capsule)))
             })
             .collect()
+    }
+
+    /// How far, up to `limit`, from the point `c` at a pole of one of the surfaces the other surface keeps to one side of
+    /// it: on circles about the pole from the minimum size on, [`MODEL_GROWTH`] times as far each time, in
+    /// [`BALL_DIRECTIONS`] directions of the parameter that the pole contracts, the largest radius at which no two points
+    /// lie beyond the tolerance on different sides. Zero where `c` lies at no pole, or the first circle fails already.
+    ///
+    /// Decision: the sides, not a second order. At a pole a surface may have none: the pinch of a horn torus is a needle
+    /// along its axis, whose radius goes with the square of the distance from the tip, so that the curvature across it
+    /// has no bound. A strip about a touch running into the tip narrows with the needle and leaves it to the subdivision,
+    /// and the pieces beside the touch never separate from the other surface: a cylinder touching the torus along a
+    /// meridian through the pinch took beyond [`SUBDIVISION_MAX_PAIRS`] pieces. A branch through the ball would change
+    /// the side at a circle. Rejected: a strip of a width of its own near the tip, which has no measure to check.
+    ///
+    /// # Cost
+    /// A projection onto the other surface per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / minimum size).
+    fn verified_pole_ball(&self, c: &GuidePoint, limit: f64) -> f64 {
+        for (side, own, other) in [(Side::A, self.a, self.b), (Side::B, self.b, self.a)] {
+            let uv = c.uv(side);
+            let Some(axis) = own.pole_axis(uv, self.tol) else {
+                continue;
+            };
+            let (free, along) = (axis.index(), axis.other().index());
+            let range = self.uv(side);
+            let (lo, hi) = (range.min.component(along), range.max.component(along));
+            let at = uv.component(along);
+            let into = if compare_exact(
+                at - lo,
+                hi - at,
+                "the ways to the ends of a range, the longer of which leads in",
+            ) == Ordering::Less
+            {
+                1.0
+            } else {
+                -1.0
+            };
+            let d = own.derivatives(uv.x, uv.y, 1);
+            let speed = if along == 0 { d.at(1, 0) } else { d.at(0, 1) }.length();
+            let Some(step) = parameter_step(1.0, speed) else {
+                continue;
+            };
+            let around = around(other, self.uv(side.other()), limit);
+            let (from, to) = (range.min.component(free), range.max.component(free));
+            let mut seen: Option<bool> = None;
+            let mut verified = 0.0;
+            let mut circle = MIN_FEATURE_FACTOR * self.tol;
+            loop {
+                let s = smaller_exact(
+                    circle,
+                    limit,
+                    "a radius bounded by the limit of the check, a bound of the sampling",
+                );
+                let place = at + into * s * step;
+                if !range.contains(uv.with_component(along, place)) {
+                    return verified;
+                }
+                for k in 0..BALL_DIRECTIONS {
+                    let turn = from + (to - from) * (k as f64 + 0.5) / BALL_DIRECTIONS as f64;
+                    let q = uv.with_component(along, place).with_component(free, turn);
+                    let x = own.eval(q.x, q.y);
+                    let (foot, distance) = surface_distance::project(other, x, around);
+                    // A distance against the tolerance: within it the point lies on the touch, on no side.
+                    if classify(distance, self.tol) == Comparison::Within {
+                        continue;
+                    }
+                    let above = compare_exact(
+                        (x - other.eval(foot.x, foot.y)).dot(other.normal(foot.x, foot.y)),
+                        0.0,
+                        "the offset of a point beyond the tolerance from its foot along the normal there, far from zero",
+                    ) == Ordering::Greater;
+                    if *seen.get_or_insert(above) != above {
+                        return verified;
+                    }
+                }
+                verified = s;
+                if compare_exact(
+                    s,
+                    limit,
+                    "a radius bounded by the limit, which it equals once it reaches it",
+                ) != Ordering::Less
+                {
+                    return verified;
+                }
+                circle *= MODEL_GROWTH;
+            }
+        }
+        0.0
     }
 
     /// How far, up to `limit`, from the point `p` at which both surfaces touch the gradient of their distance follows
@@ -2810,15 +2929,18 @@ impl<'s> Search<'s> {
     /// # Cost
     /// An evaluation of a surface per side of a range that is a pole.
     fn at_pole(&self, p: &GuidePoint) -> bool {
-        [(Side::A, self.a), (Side::B, self.b)].into_iter().enumerate().any(|(i, (side, surface))| {
-            let (range, at) = (self.uv(side), p.uv(side));
-            let bounds = [range.min.x, range.max.x, range.min.y, range.max.y];
-            bounds.into_iter().enumerate().any(|(index, bound)| {
-                let pole = at.with_component(index / 2, bound);
-                self.limits[i][index] == Some(DomainLimit::Pole)
-                    && surface.eval(pole.x, pole.y).coincides(p.position, self.tol)
+        [(Side::A, self.a), (Side::B, self.b)]
+            .into_iter()
+            .enumerate()
+            .any(|(i, (side, surface))| {
+                let (range, at) = (self.uv(side), p.uv(side));
+                let bounds = [range.min.x, range.max.x, range.min.y, range.max.y];
+                bounds.into_iter().enumerate().any(|(index, bound)| {
+                    let pole = at.with_component(index / 2, bound);
+                    self.limits[i][index] == Some(DomainLimit::Pole)
+                        && surface.eval(pole.x, pole.y).coincides(p.position, self.tol)
+                })
             })
-        })
     }
 
     /// The pole at `at` of the surface of `side` as the point where the branch runs through it within the step from
@@ -3061,7 +3183,8 @@ impl<'s> Search<'s> {
             // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second order
             // there says, and a candidate without a branch ending there falls away. Where a branch ends the candidate is
             // the node it stopped at, in the zone of what stopped it, which the critical point near it need not reach.
-            if c.ends.is_empty() && !self.may_be_singular(&p) {
+            // A pole stays: the branches through it meet there in the parameter plane, whatever the normals do.
+            if c.ends.is_empty() && !self.may_be_singular(&p) && !self.at_pole(&p) {
                 self.step_classify(&p, "none", "the normals are not parallel: the surfaces cross here");
                 continue;
             }
@@ -3262,7 +3385,7 @@ impl<'s> Search<'s> {
         hints
             .known
             .iter()
-            .filter(|k| k.contact == Contact::Tangential)
+            .filter(|k| self.touches_along(k))
             .any(|k| near(project(&k.curve, p, k.t0, k.t1).1, k.tolerance()))
             || touches.iter().any(|r| {
                 let (t0, t1) = match r.curve.period() {
@@ -4231,6 +4354,17 @@ impl Known {
                 })
             }
         }
+    }
+}
+
+/// The range on `surface` over which the distance from it is measured about the range `uv` of a search, `reach` around
+/// it, to tell how the surface goes on beyond a rim: cut to the domain. A blend surface keeps its range, whose domain
+/// costs its fits.
+fn around(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
+    if matches!(surface, Surface::Blend(_)) {
+        uv
+    } else {
+        surface.principal_region(uv.expanded(reach))
     }
 }
 
