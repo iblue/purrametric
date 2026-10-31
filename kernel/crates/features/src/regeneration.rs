@@ -242,7 +242,7 @@ impl<'a> Regeneration<'a> {
         self.operation(OperationKind::MergeFaces, |world| {
             let mut edges: Vec<EdgeId> = faces
                 .iter()
-                .flat_map(|&f| world.face(f).lanes().map(|l| l.edge().id()))
+                .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
                 .collect();
             edges.sort_unstable();
             edges.dedup();

@@ -637,8 +637,7 @@ fn a_curve_that_begins_on_a_lane_within_its_tolerance_crosses_it_from_its_start(
     let top = box_face(&world, body, 1);
     let front = world
         .face(top)
-        .lanes()
-        .map(|l| l.edge())
+        .edges()
         .find(|e| e.curve().eval(e.t0()).y == 0.0 && e.curve().eval(e.t1()).y == 0.0)
         .expect("the edge y = 0 of the top")
         .id();
@@ -745,8 +744,8 @@ fn a_plane_cutting_a_cylinder_less_deeply_than_an_edge_question_touches_it_as_th
         .expect("the mantle comes first");
     let top_ring = world
         .face(mantle)
-        .lanes()
-        .map(|l| l.edge().id())
+        .edges()
+        .map(|e| e.id())
         .find(|&e| world.edge(e).curve().eval(0.0).z == 2.0)
         .expect("the top ring");
     let ring = world

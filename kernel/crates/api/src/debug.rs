@@ -412,8 +412,7 @@ pub fn inspection_fields(world: &World, object: TraceObject) -> Option<Vec<Debug
             fields.add("tolerance", format!("{} (own: {:?})", vertex.tolerance(), vertex.tol()));
             let edges: Vec<String> = vertex.edges().map(|e| format!("{:?}", e.id())).collect();
             fields.add("edges", edges.join(", "));
-            let faces: BTreeSet<FaceId> = vertex.edges().flat_map(|e| e.lanes().map(|l| l.face().id())).collect();
-            let faces: Vec<String> = faces.iter().map(|f| format!("{f:?}")).collect();
+            let faces: Vec<String> = vertex.faces().map(|f| format!("{:?}", f.id())).collect();
             fields.add("faces", faces.join(", "));
         }
         TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,

@@ -48,12 +48,8 @@ impl Carrier {
     fn faces(self, world: &World) -> Vec<FaceId> {
         let mut faces: Vec<FaceId> = match self {
             Carrier::OnFace(f, _) => vec![f],
-            Carrier::OnEdge(e, _) => world.edge(e).lanes().map(|l| l.face().id()).collect(),
-            Carrier::OnVertex(v) => world
-                .vertex(v)
-                .edges()
-                .flat_map(|e| e.lanes().map(|l| l.face().id()))
-                .collect(),
+            Carrier::OnEdge(e, _) => world.edge(e).faces().map(|f| f.id()).collect(),
+            Carrier::OnVertex(v) => return world.vertex(v).faces().map(|f| f.id()).collect(),
         };
         faces.sort_unstable();
         faces.dedup();
@@ -448,7 +444,7 @@ impl Table {
     /// O(sections · log pairs).
     fn index_sections(&mut self, world: &World) {
         let mut by_pair: BTreeMap<(FaceId, FaceId), Vec<usize>> = BTreeMap::new();
-        let faces = |e: EdgeId| world.edge(e).lanes().map(|l| l.face().id());
+        let faces = |e: EdgeId| world.edge(e).faces().map(|f| f.id());
         for (i, s) in self.sections.iter().enumerate() {
             let mut add = |x: FaceId, y: FaceId| {
                 let list = by_pair.entry((x.min(y), x.max(y))).or_default();

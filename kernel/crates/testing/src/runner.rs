@@ -505,7 +505,7 @@ fn side_by_side_on_one_surface(body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
     let mut pairs: Vec<[FaceId; 2]> = body
         .edges()
         .filter_map(|e| {
-            let mut faces = e.lanes().map(|l| l.face());
+            let mut faces = e.faces();
             let (a, b) = (faces.next()?, faces.next()?);
             (a.id() != b.id() && matches!(a.shares_surface(b), Ok(true))).then(|| {
                 let (a, b) = (a.id().min(b.id()), a.id().max(b.id()));

@@ -1601,7 +1601,7 @@ mod tests {
         assert_eq!(pieces, vec![face], "slits split nothing");
         assert_eq!(world.face(face).loops().count(), 1);
         for e in &edges {
-            let faces: Vec<FaceId> = world.edge(e.edge).lanes().map(|l| l.face().id()).collect();
+            let faces: Vec<FaceId> = world.edge(e.edge).faces().map(|f| f.id()).collect();
             assert_eq!(faces, vec![face, face], "both sides of every edge in the face");
         }
         assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
@@ -1669,8 +1669,7 @@ mod tests {
         for p in [point(1.0, 0.0), point(0.0, 0.5)] {
             let edge = world
                 .face(face)
-                .lanes()
-                .map(|l| l.edge())
+                .edges()
                 .find(|e| e.curve().project(p, e.t0(), e.t1()).1 < LINEAR_RESOLUTION)
                 .expect("a side through the point")
                 .id();
@@ -1685,7 +1684,7 @@ mod tests {
         let pieces = world.imprint_face(face, &chains);
         assert_eq!(pieces.len(), 2, "the corner and the rest of the cap");
         for chain in &chains {
-            let mut faces: Vec<FaceId> = world.edge(chain.edge).lanes().map(|l| l.face().id()).collect();
+            let mut faces: Vec<FaceId> = world.edge(chain.edge).faces().map(|f| f.id()).collect();
             faces.sort_unstable();
             assert_eq!(
                 faces,

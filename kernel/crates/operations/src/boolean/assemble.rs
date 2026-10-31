@@ -354,7 +354,7 @@ fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [Edg
             .collect()
     };
     if !pcurves.is_empty() {
-        moved.extend(world.edge(b).lanes().map(|lane| lane.face().id()));
+        moved.extend(world.edge(b).faces().map(|f| f.id()));
     }
     let tol = larger_exact(
         world.edge(a).tolerance(),

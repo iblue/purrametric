@@ -101,7 +101,7 @@ impl<'w> BodyRef<'w> {
     /// As [`BodyRef::faces`], plus O(lanes · log edges) and a set of the edges.
     pub fn edges(self) -> impl Iterator<Item = EdgeRef<'w>> + 'w {
         let world = self.world;
-        let ids: BTreeSet<EdgeId> = self.faces().flat_map(|f| f.lanes().map(|l| l.edge().id())).collect();
+        let ids: BTreeSet<EdgeId> = self.faces().flat_map(|f| f.edges().map(|e| e.id())).collect();
         ids.into_iter().map(move |e| world.edge(e))
     }
 
@@ -288,6 +288,15 @@ impl<'w> FaceRef<'w> {
     /// The lanes of all loops, loop by loop in the direction of travel.
     pub fn lanes(self) -> impl Iterator<Item = LaneRef<'w>> + 'w {
         self.loops().flat_map(LoopRef::lanes)
+    }
+
+    /// The edges of the lanes, lane by lane: one per lane, so a seam comes twice (unlike [`BodyRef::edges`], which
+    /// names every edge once).
+    ///
+    /// # Cost
+    /// O(lanes), no allocation.
+    pub fn edges(self) -> impl Iterator<Item = EdgeRef<'w>> + 'w {
+        self.lanes().map(LaneRef::edge)
     }
 
     /// The surface.
@@ -702,6 +711,15 @@ impl<'w> EdgeRef<'w> {
         self.data().lanes().map(move |l| LaneRef::new(world, l))
     }
 
+    /// The faces of the lanes, lane by lane: zero to two, in the order of [`EdgeRef::lanes`]. A seam or a slit lies
+    /// twice in one face and names it twice, so the faces of two edges compare as lists, not as sets.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn faces(self) -> impl Iterator<Item = FaceRef<'w>> + 'w {
+        self.lanes().map(LaneRef::face)
+    }
+
     /// The lane of the edge in the loops of `face`, the first of the two of a seam; none if the edge does not bound
     /// the face.
     pub fn lane_in(self, face: FaceId) -> Option<LaneRef<'w>> {
@@ -854,6 +872,16 @@ impl<'w> VertexRef<'w> {
     pub fn edges(self) -> impl Iterator<Item = EdgeRef<'w>> + 'w {
         let world = self.world;
         self.data().edges.iter().map(move |e| EdgeRef::new(world, e))
+    }
+
+    /// The faces that border an edge of the vertex, each once, in the order of their IDs.
+    ///
+    /// # Cost
+    /// O(edges · log faces) and a set of the faces.
+    pub fn faces(self) -> impl Iterator<Item = FaceRef<'w>> + 'w {
+        let world = self.world;
+        let ids: BTreeSet<FaceId> = self.edges().flat_map(|e| e.faces().map(|f| f.id())).collect();
+        ids.into_iter().map(move |f| world.face(f))
     }
 
     /// The point.

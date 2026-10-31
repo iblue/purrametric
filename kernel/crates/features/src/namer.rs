@@ -187,7 +187,7 @@ impl Namer {
                 .collect(),
             Located::Edge(e) => {
                 let edge = world.edge(e);
-                let own: Vec<FaceId> = edge.lanes().map(|l| l.face().id()).collect();
+                let own: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
                 let mut names = Vec::new();
                 for vertex in edge.vertices() {
                     for other in vertex.edges() {

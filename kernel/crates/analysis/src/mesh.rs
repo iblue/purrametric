@@ -206,16 +206,14 @@ impl Tessellation {
         for change in new.edges().diff(old.edges()) {
             match change {
                 ArenaChange::Added(e) | ArenaChange::Changed(e) => {
-                    touched.extend(new.edge(e).lanes().map(|l| l.face().id()));
+                    touched.extend(new.edge(e).faces().map(|f| f.id()));
                 }
                 ArenaChange::Removed(e) => removed_edges.push(e),
             }
         }
         for change in new.vertices().diff(old.vertices()) {
             if let ArenaChange::Added(v) | ArenaChange::Changed(v) = change {
-                for e in new.vertex(v).edges() {
-                    touched.extend(e.lanes().map(|l| l.face().id()));
-                }
+                touched.extend(new.vertex(v).faces().map(|f| f.id()));
             }
         }
         Trace::span(Span::Tessellation, Module::Analysis, || {

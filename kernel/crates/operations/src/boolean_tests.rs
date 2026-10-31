@@ -961,7 +961,7 @@ fn the_end_of_an_equal_cylinder_touching_a_column_leaves_no_slit() {
     );
     let body = world.body(result.bodies[0]);
     for e in body.edges() {
-        let faces: Vec<_> = e.lanes().map(|l| l.face().id()).collect();
+        let faces: Vec<_> = e.faces().map(|f| f.id()).collect();
         assert!(
             faces.len() == 2 && faces[0] != faces[1],
             "{:?} lies between two faces",

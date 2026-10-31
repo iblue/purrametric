@@ -351,7 +351,7 @@ mod tests {
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
         let edge = world.body(body).edges().next().expect("a block has edges");
         let e = edge.id();
-        let on: Vec<FaceId> = edge.lanes().map(|l| l.face().id()).collect();
+        let on: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
         let off: Vec<FaceId> = world
             .body(body)
             .faces()

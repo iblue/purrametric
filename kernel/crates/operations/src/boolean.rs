@@ -403,7 +403,7 @@ pub(crate) fn face_names(world: &World, faces: impl IntoIterator<Item = FaceId>)
 
 /// The names of the faces at `edge`, e.g. the objects of a bug about an edge, which may have no name yet.
 pub(crate) fn names_at(world: &World, edge: EdgeId) -> Vec<Name> {
-    face_names(world, world.edge(edge).lanes().map(|l| l.face().id()))
+    face_names(world, world.edge(edge).faces().map(|f| f.id()))
 }
 
 #[cfg(test)]

@@ -284,8 +284,6 @@ impl Boundaries {
 
     /// The faces of the set at `edge`.
     fn faces_at<'a>(&'a self, edge: EdgeRef<'a>) -> impl Iterator<Item = FaceId> + 'a {
-        edge.lanes()
-            .map(|l| l.face().id())
-            .filter(|f| self.requests.contains_key(f))
+        edge.faces().map(|f| f.id()).filter(|f| self.requests.contains_key(f))
     }
 }

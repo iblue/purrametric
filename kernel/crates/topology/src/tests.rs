@@ -341,7 +341,7 @@ fn the_edges_and_vertices_of_faces_come_once_in_the_order_of_their_loops() {
     assert_eq!((edges.len(), vertices.len()), (12, 8));
     let first = world.face(faces[0]);
     let (own_edges, own_vertices) = world.edges_and_vertices(&faces[..1]);
-    let lane_edges: Vec<EdgeId> = first.lanes().map(|l| l.edge().id()).collect();
+    let lane_edges: Vec<EdgeId> = first.edges().map(|e| e.id()).collect();
     assert_eq!(own_edges, lane_edges);
     assert_eq!(own_vertices.len(), 4);
     assert_eq!(edges[..4], own_edges[..]);
@@ -504,6 +504,31 @@ fn a_face_finds_a_lane_by_its_place_and_its_largest_edge_tolerance() {
     let (face, edge) = (face.id(), face.lanes().nth(2).expect("a lane").edge().id());
     world.edge_mut(edge).set_tol(3.0 * LINEAR_RESOLUTION);
     assert_eq!(world.face(face).largest_edge_tolerance(), 3.0 * LINEAR_RESOLUTION);
+}
+
+#[test]
+fn the_faces_of_an_edge_are_those_of_its_lanes_and_those_of_a_vertex_each_once() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let body = world.body(body);
+    for edge in body.edges() {
+        let of_lanes: Vec<FaceId> = edge.lanes().map(|l| l.face().id()).collect();
+        assert_eq!(edge.faces().map(|f| f.id()).collect::<Vec<_>>(), of_lanes);
+        assert_eq!(of_lanes.len(), 2, "an edge of a cube bounds two faces");
+    }
+    for vertex in body.vertices() {
+        let faces: Vec<FaceId> = vertex.faces().map(|f| f.id()).collect();
+        assert_eq!(faces.len(), 3, "three faces meet at the corner of a cube");
+        assert!(faces.windows(2).all(|w| w[0] < w[1]), "ascending, each once: {faces:?}");
+        for face in &faces {
+            assert!(vertex.edges().any(|e| e.lane_in(*face).is_some()));
+        }
+    }
+    for face in body.faces() {
+        let of_lanes: Vec<EdgeId> = face.lanes().map(|l| l.edge().id()).collect();
+        assert_eq!(face.edges().map(|e| e.id()).collect::<Vec<_>>(), of_lanes);
+        assert_eq!(of_lanes.len(), 4, "a lane per side of a face of a cube");
+    }
 }
 
 #[test]
@@ -1316,7 +1341,7 @@ fn rerouting_puts_the_path_in_the_place_of_the_run() {
             pcurve: pcurve(),
         }];
         world.reroute_loop(top, from, to, path);
-        let after: Vec<EdgeId> = world.face(top).lanes().map(|l| l.edge().id()).collect();
+        let after: Vec<EdgeId> = world.face(top).edges().map(|e| e.id()).collect();
         let expected = if k == 1 {
             vec![edges[0], chord, edges[3]]
         } else {
@@ -1351,7 +1376,7 @@ fn rerouting_a_whole_loop_replaces_it_by_a_closed_chain() {
         1,
         "the rim keeps the lane of the mantle"
     );
-    let lanes: Vec<EdgeId> = world.face(cap).lanes().map(|l| l.edge().id()).collect();
+    let lanes: Vec<EdgeId> = world.face(cap).edges().map(|e| e.id()).collect();
     assert_eq!(lanes, vec![smaller]);
     // A path that does not begin where the run does is a bug.
     let top = face_at_height_of_cube(&mut world);
@@ -1600,7 +1625,7 @@ fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
         7,
         "four sides, the hole and the slit twice"
     );
-    let sides: Vec<FaceId> = world.edge(bridge).lanes().map(|l| l.face().id()).collect();
+    let sides: Vec<FaceId> = world.edge(bridge).faces().map(|f| f.id()).collect();
     assert_eq!(sides, vec![top, top]);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     let shell = world.body(body).outer_shell().expect("a shell");
@@ -1663,8 +1688,13 @@ fn a_chain_ending_inside_the_face_becomes_a_slit_in_its_loop() {
         lanes, sides,
         "the loop from the lane at the start round, then the slit out and back"
     );
-    let faces: Vec<FaceId> = world.edge(slit).lanes().map(|l| l.face().id()).collect();
+    let faces: Vec<FaceId> = world.edge(slit).faces().map(|f| f.id()).collect();
     assert_eq!(faces, vec![top, top]);
+    assert_eq!(
+        world.face(top).edges().filter(|e| e.id() == slit).count(),
+        2,
+        "a slit is the edge of two lanes of its face"
+    );
     assert_valid(&world, body, 0);
 }
 
@@ -2176,7 +2206,7 @@ fn lanes_paired_across_two_cubes_touching_along_an_edge_join_them_and_paired_bac
     assert_eq!(world.regroup_shells(a).len(), 1, "joined across the line");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     assert_eq!((world.vertex(sa).fans(), world.vertex(ta).fans()), (1, 1));
-    let faces_of = |world: &World, e: EdgeId| -> Vec<FaceId> { world.edge(e).lanes().map(|l| l.face().id()).collect() };
+    let faces_of = |world: &World, e: EdgeId| -> Vec<FaceId> { world.edge(e).faces().map(|f| f.id()).collect() };
     let a_faces: Vec<FaceId> = faces_of(&world, ea);
     let eb = cross(&mut world, ea, eb);
     assert_eq!(faces_of(&world, ea)[0], a_faces[0]);
@@ -2558,7 +2588,7 @@ fn two_joined_cubes_merge_into_a_box_of_six_faces() {
         .collect();
     let mut ends = Vec::new();
     for e in seam {
-        let faces: Vec<FaceId> = world.edge(e).lanes().map(|l| l.face().id()).collect();
+        let faces: Vec<FaceId> = world.edge(e).faces().map(|f| f.id()).collect();
         ends.extend(world.merge_faces(faces[0].min(faces[1]), faces[0].max(faces[1]), Vec::new()));
     }
     assert_valid(&world, a, 0);
@@ -2650,7 +2680,7 @@ fn preconditions_of_merging_faces_and_edges_are_bugs() {
         .collect();
     let mut ends = Vec::new();
     for e in seam {
-        let faces: Vec<FaceId> = joined.edge(e).lanes().map(|l| l.face().id()).collect();
+        let faces: Vec<FaceId> = joined.edge(e).faces().map(|f| f.id()).collect();
         ends.extend(joined.merge_faces(faces[0].min(faces[1]), faces[0].max(faces[1]), Vec::new()));
     }
     let v = ends[0];

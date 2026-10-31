@@ -244,7 +244,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut face_vertices: BTreeMap<FaceId, BTreeSet<VertexId>> = BTreeMap::new();
     for &f in &body_faces {
         let face = world.face(f);
-        face_edges.insert(f, face.lanes().map(|l| l.edge().id()).collect());
+        face_edges.insert(f, face.edges().map(|e| e.id()).collect());
         face_vertices.insert(
             f,
             face.lanes().filter_map(|l| l.start_vertex().map(|v| v.id())).collect(),
@@ -751,7 +751,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         // The curves of the lanes of the edge on both faces, continued over the range of the continuation.
         let x = world.edge(e);
         let lane_on = |f: FaceId| -> Result<Option<PCurve>, BlendError> {
-            let Some(l) = x.lanes().find(|l| l.face().id() == f) else {
+            let Some(l) = x.lane_in(f) else {
                 return Ok(None);
             };
             c.continued_lane(&sheet.corners, l.face().surface(), l.pcurve())
@@ -761,7 +761,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         let Some(on_support) = lane_on(support)? else {
             continue;
         };
-        let Some(beyond) = x.lanes().map(|l| l.face().id()).find(|&f| f != support) else {
+        let Some(beyond) = x.faces().map(|f| f.id()).find(|&f| f != support) else {
             continue;
         };
         let on_beyond = lane_on(beyond)?.expect("the face of a lane of the edge");
@@ -864,7 +864,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
     let strip_edges: BTreeSet<EdgeId> = strips
         .iter()
-        .flat_map(|&f| world.face(f).lanes().map(|l| l.edge().id()).collect::<Vec<_>>())
+        .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
         .collect();
     let tables = RerouteTables {
         strips: &strips,
@@ -1182,7 +1182,7 @@ fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Re
         let near = contact.curve.bounding_box(piece.range.0, piece.range.1).expanded(reach);
         for lane in world.face(support).lanes() {
             let edge = lane.edge();
-            if !edge.is_smooth() || !edge.lanes().any(|l| l.face().id() == f) {
+            if !edge.is_smooth() || edge.lane_in(f).is_none() {
                 continue;
             }
             let (_, spans) = edge.curve().span_boxes(edge.t0(), edge.t1());
@@ -1228,12 +1228,7 @@ fn joined_supports(world: &World, traced: &Traced, i: usize) -> BTreeSet<FaceId>
             // The edges of the body at the vertex; the curves of the sheet there have no lanes yet.
             let vertex = world.vertex(v);
             if vertex.edges().all(|e| e.is_smooth() || e.lanes().next().is_none()) {
-                out.extend(
-                    vertex
-                        .edges()
-                        .flat_map(|e| e.lanes().map(|l| l.face().id()).collect::<Vec<_>>())
-                        .filter(|f| !own.contains(f)),
-                );
+                out.extend(vertex.faces().map(|f| f.id()).filter(|f| !own.contains(f)));
             }
         }
     }
@@ -2023,13 +2018,7 @@ fn strips(
             .collect();
         let mut stack: Vec<FaceId> = members
             .iter()
-            .flat_map(|&p| {
-                world
-                    .edge(traced.pieces[p].edge)
-                    .lanes()
-                    .map(|l| l.face().id())
-                    .collect::<Vec<_>>()
-            })
+            .flat_map(|&p| world.edge(traced.pieces[p].edge).faces().map(|f| f.id()))
             .collect();
         let mut seen: BTreeSet<FaceId> = BTreeSet::new();
         while let Some(f) = stack.pop() {
@@ -2335,8 +2324,8 @@ fn reroute(
             if world.edge(l.edge).lanes().count() > 1 {
                 let beside: Vec<FaceId> = world
                     .edge(l.edge)
-                    .lanes()
-                    .map(|x| x.face().id())
+                    .faces()
+                    .map(|f| f.id())
                     .filter(|f| strips.binary_search(f).is_ok())
                     .collect();
                 for f in beside {
@@ -2404,7 +2393,7 @@ fn spread_lost(
         .collect();
     loop {
         if let Some(f) = stack.pop() {
-            edges.extend(world.face(f).lanes().map(|l| l.edge().id()));
+            edges.extend(world.face(f).edges().map(|e| e.id()));
         }
         let Some(e) = edges.pop() else {
             if stack.is_empty() {

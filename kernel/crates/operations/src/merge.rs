@@ -83,7 +83,7 @@ fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
         if world.edges().try_get(e).is_none() {
             continue;
         }
-        let faces: Vec<FaceId> = world.edge(e).lanes().map(|l| l.face().id()).collect();
+        let faces: Vec<FaceId> = world.edge(e).faces().map(|f| f.id()).collect();
         if let [a, b] = faces[..]
             && a != b
         {
@@ -209,7 +209,7 @@ fn merge_edges_at(world: &mut World, vertex: VertexId) {
         _ => return,
     };
     let faces = |e: EdgeId| {
-        let mut f: Vec<FaceId> = world.edge(e).lanes().map(|l| l.face().id()).collect();
+        let mut f: Vec<FaceId> = world.edge(e).faces().map(|f| f.id()).collect();
         f.sort_unstable();
         f
     };
@@ -239,7 +239,7 @@ fn merge_edges_at(world: &mut World, vertex: VertexId) {
     let mut pcurves = Vec::with_capacity(2);
     for lane in k.lanes() {
         let face = lane.face();
-        let along = o.lanes().find(|l| l.face().id() == face.id()).map(|l| l.pcurve());
+        let along = o.lane_in(face.id()).map(|l| l.pcurve());
         if shared && let Some(by) = along.and_then(|a| moved_by_periods(lane.pcurve(), a, at, face.surface())) {
             moved |= by != Vec2::ZERO;
             pcurves.push(lane.pcurve().clone());

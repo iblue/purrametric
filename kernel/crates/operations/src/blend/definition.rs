@@ -249,7 +249,7 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
 
 /// The faces of an edge with two lanes.
 fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
-    edge.lanes().map(|l| l.face().id()).collect()
+    edge.faces().map(|f| f.id()).collect()
 }
 
 /// Whether `f` continues the blend along `e` at their common vertex `v`: `f` is an edge with two lanes in different

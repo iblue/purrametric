@@ -2260,7 +2260,7 @@ fn caps_beyond_end(world: &World, piece: &TracedPiece, crossing: &Crossing, beyo
     let Some(v) = vertex else {
         return false;
     };
-    !piece.supports.contains(&beyond) && v.edges().any(|x| x.lanes().any(|l| l.face().id() == beyond))
+    !piece.supports.contains(&beyond) && v.edges().any(|x| x.lane_in(beyond).is_some())
 }
 
 /// How far beyond a vertex of its support a contact curve is followed to find the face its continuation enters
@@ -2326,14 +2326,12 @@ fn through_vertex(
         Transition::Entering => t - step,
         Transition::Leaving | Transition::Touching => t + step,
     });
-    let mut faces: Vec<FaceId> = world
+    let faces: Vec<FaceId> = world
         .vertex(v)
-        .edges()
-        .flat_map(|e| e.lanes().map(|l| l.face().id()).collect::<Vec<_>>())
+        .faces()
+        .map(|f| f.id())
         .filter(|&f| f != support)
         .collect();
-    faces.sort_unstable();
-    faces.dedup();
     let entered = faces.into_iter().find_map(|f| {
         let other = world.face(f);
         let (uv, _) = other.surface().project(probe, other.uv_box());
@@ -3923,12 +3921,7 @@ impl<'w> Builder<'w> {
         // A face beyond an edge the end face meets that lies in its plane, with its normal out of the material on the
         // same side, grows over the end face instead.
         let grows = along.iter().flatten().find_map(|&x| {
-            let beyond = self
-                .world
-                .edge(x)
-                .lanes()
-                .map(|l| l.face())
-                .find(|f| !piece.supports.contains(&f.id()))?;
+            let beyond = self.world.edge(x).faces().find(|f| !piece.supports.contains(&f.id()))?;
             let Surface::Plane(plane) = beyond.surface() else {
                 return None;
             };
@@ -4862,7 +4855,7 @@ fn support_change(
     }
     let on_edge = world.face(a).lanes().find_map(|lane| {
         let e = lane.edge();
-        let between = e.lanes().any(|o| o.face().id() == b);
+        let between = e.lane_in(b).is_some();
         let smooth = e.is_smooth() || e.convexity((e.t0() + e.t1()) / 2.0) == Convexity::Smooth;
         if !between || !smooth {
             return None;
@@ -5305,7 +5298,7 @@ mod tests {
             .edges()
             .find(|e| at(e.start()) && at(e.end()))
             .expect("the prism has the edge at the kink");
-        let faces: Vec<FaceId> = edge.lanes().map(|lane| lane.face().id()).collect();
+        let faces: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
         let [a, b] = faces[..] else {
             panic!("the edge at the kink has two sides, got {faces:?}");
         };
@@ -5599,8 +5592,8 @@ mod tests {
         };
         let at_v: Vec<FaceId> = world
             .vertex(front)
-            .edges()
-            .flat_map(|x| x.lanes().map(|l| l.face().id()).collect::<Vec<_>>())
+            .faces()
+            .map(|f| f.id())
             .filter(|f| !blend.faces.contains(f))
             .collect();
         let face_of_front = at_v[0];
