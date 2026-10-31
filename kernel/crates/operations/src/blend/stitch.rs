@@ -565,6 +565,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     MAX_LOCAL_TOL,
                     "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
                 ) == Ordering::Greater;
+                // A branch beside the face runs on the continuation of its surface and bounds nothing of it: what it
+                // costs in accuracy, where the blend and that continuation meet at a small angle near a smooth edge
+                // of the face, asks nothing of the model.
+                if beyond && face.classify(branch.pcurve_b.eval(m)) == Containment::Outside {
+                    continue;
+                }
                 if beyond {
                     return Err(failed(
                         piece.edge,
