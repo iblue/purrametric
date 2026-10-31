@@ -41,7 +41,7 @@ use pm_geometric_algorithms::{
     IntersectionPoint, Orientation,
 };
 use pm_geometry::{Curve, PCurve};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
 
@@ -176,6 +176,17 @@ pub struct EdgeFaceSection {
     pub along: Option<LanePos>,
 }
 
+impl EdgeFaceSection {
+    /// The tolerance of the section: its stored deviation, at least the linear resolution, as for the sections of the
+    /// geometric algorithms.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        floored_tolerance(self.deviation)
+    }
+}
+
 /// The intersection of an edge with a face.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeFaceIntersection {
@@ -209,6 +220,17 @@ pub struct FacePiece {
     /// Addition: whoever passed the known branches already has them (in the boolean they are sections of edges that
     /// are or become edges), and must not turn them into edges a second time.
     pub known: Option<usize>,
+}
+
+impl FacePiece {
+    /// The tolerance of the piece: its stored deviation, at least the linear resolution, as for the branches of the
+    /// geometric algorithms.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        floored_tolerance(self.deviation)
+    }
 }
 
 /// The pieces of the intersection curves of two faces that lie in both, with their end points.

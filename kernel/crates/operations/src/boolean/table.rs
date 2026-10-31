@@ -15,7 +15,7 @@ use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientati
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
-    compare_parameters, floored_tolerance, larger_tolerance, largest_tolerance, same_parameter,
+    compare_parameters, larger_tolerance, largest_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -358,7 +358,7 @@ impl Table {
                                     pcurve: s.pcurve.clone(),
                                 },
                                 ends,
-                                deviation: floored_tolerance(s.deviation),
+                                deviation: s.tolerance(),
                             });
                         }
                     }
@@ -616,7 +616,7 @@ impl Table {
                 t1: piece.t1,
                 ends,
                 contact: piece.contact,
-                deviation: floored_tolerance(piece.deviation),
+                deviation: piece.tolerance(),
                 imprinted: piece.contact == Contact::Transversal,
             });
         }
