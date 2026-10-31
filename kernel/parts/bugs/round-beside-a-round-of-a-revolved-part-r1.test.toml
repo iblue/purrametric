@@ -1,0 +1,15 @@
+description = "Bug report 2026-10-30-220134, Fillet 4 with r = 1: the blend of an edge meets the torus of the revolved side in a crossing beside the end of the first round, and one half of that crossing has no point of both surfaces at the length of the zone, where the search failed with IntersectionFailed for r from 0.99 to 1.05."
+
+# Checked: the sweep over r is smooth across the place that failed: the area falls 178,739, 178,731, 178,726, 178,724,
+# 178,723, 178,717 from r = 0.9 over 0.95, 0.99, 1, 1.01 to 1.05, the volume with it.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 19
+edges = 47
+vertices = 30
+genus = 1
+volume = 2725648.745524742
+area = 178724.44044578448
+centroid = [47.96656404996626, 66.90049318204905, -11.571041138315941]

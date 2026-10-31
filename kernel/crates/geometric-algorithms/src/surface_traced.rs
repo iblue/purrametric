@@ -3428,7 +3428,12 @@ impl<'s> Search<'s> {
             if at.claimed(&leaving)[k] {
                 continue;
             }
-            let seed = self.seed_beside(&p, (d, length))?;
+            // A half on which the corrector finds no point of both surfaces at s₀ is no branch: the directions of a
+            // crossing are those of its second order alone, and beside a blend that ends near a touch of its support
+            // the surfaces part before s₀ (r = 1 of a round beside a round of 11 on a revolved part).
+            let Ok(seed) = self.seed_beside(&p, (d, length)) else {
+                continue;
+            };
             if !self.within_ranges(&seed)
                 || crossings
                     .iter()
