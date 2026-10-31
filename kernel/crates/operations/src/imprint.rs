@@ -244,20 +244,10 @@ pub(crate) fn split_edges(world: &mut World, splits: &[EdgeSplit]) -> Vec<EdgePi
         }
         places.sort_by(by_parameter);
         if ring {
+            // The first of the representatives from t0 is the start of the opened ring: the others, sorted, follow it
+            // within one period.
             let first = places.remove(0);
             world.split_edge(edge, first.t, first.vertex);
-            let period = t1 - t0;
-            for p in &mut places {
-                let before = compare_exact(
-                    p.t,
-                    first.t,
-                    "representatives from one start, sorted: their order is that of the sort",
-                ) == Ordering::Less;
-                if before {
-                    p.t += period;
-                }
-            }
-            places.sort_by(by_parameter);
         }
         let mut pieces = Vec::with_capacity(places.len() + 1);
         for p in places.iter().rev() {
