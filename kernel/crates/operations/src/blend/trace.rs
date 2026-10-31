@@ -1430,7 +1430,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 // end until its blend has no cross section). Rejected: `CannotExtend` there, which names the blend
                 // surface where the cause is the next edge. Where the chain ends there because the edge that
                 // continues it failed its own check in phase A ([`Chain::refused`]), that failure names the reason.
-                if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets)? {
+                if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
                     traced[i] = ring;
                     ends[i] = [PieceEnd::Around; 2];
                     (builder.corners.corners, builder.curves, builder.free_mitres) = before.clone();
@@ -3588,8 +3588,8 @@ impl<'w> Builder<'w> {
     /// fallback for this case too, which breaks the volume as a function of the radius; a self-joint of the piece at
     /// a cross curve in the gap, which would leave a seam across the face that is no edge of the geometry.
     ///
-    /// # Errors
-    /// [`BlendError::IntersectionFailed`] if the crossings fail.
+    /// The question is asked after the search for a cap has failed, so a curve over the period that cannot be fitted or
+    /// crossed answers it with none, and the failure of that search stands.
     ///
     /// # Cost
     /// The two contact curves over the period with their crossings, and [`RIM_PROBES`] classifications per lane of the
@@ -3599,7 +3599,7 @@ impl<'w> Builder<'w> {
         (index, piece): (usize, &TracedPiece),
         ends: [PieceEnd; 2],
         meets: &Meets,
-    ) -> Result<Option<TracedPiece>, BlendError> {
+    ) -> Option<TracedPiece> {
         let e = self.world.edge(piece.edge);
         let open = matches!(ends, [PieceEnd::Open(_), PieceEnd::Open(_)]);
         let (Some(period), Some(Symmetry::Rotation(_)), true, [_]) = (
@@ -3608,22 +3608,17 @@ impl<'w> Builder<'w> {
             open,
             &self.chains[piece.chain].edges[..],
         ) else {
-            return Ok(None);
+            return None;
         };
         if meets.contains_key(&(index, 0)) || meets.contains_key(&(index, 1)) {
-            return Ok(None);
+            return None;
         }
         if piece.blended.pole(SupportSide::Left).is_some() || piece.blended.pole(SupportSide::Right).is_some() {
-            return Ok(None);
+            return None;
         }
         let half = rest_of_period(e.t0(), e.t1(), period) / 2.0;
         let range = (e.t0() - half, e.t1() + half);
-        let contact = |side: SupportSide| {
-            piece
-                .blended
-                .contact(side, range.0, range.1)
-                .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection))
-        };
+        let contact = |side: SupportSide| piece.blended.contact(side, range.0, range.1).ok();
         let ring = TracedPiece {
             edge: piece.edge,
             chain: piece.chain,
@@ -3642,13 +3637,7 @@ impl<'w> Builder<'w> {
             let curve = ring.contact(side);
             let crossings = face
                 .crossings(&curve.curve, &curve.on_support, range.0, range.1, curve.tolerance())
-                .map_err(|why| {
-                    BlendError::IntersectionFailed(
-                        BlendCell::Blend(piece.edge),
-                        super::SewPartner::Face(ring.supports[side]),
-                        why,
-                    )
-                })?;
+                .ok()?;
             if !crossings.is_empty() {
                 leaves += 1;
             } else if face.classify(curve.on_support.eval((range.0 + range.1) / 2.0)) == Containment::Inside {
@@ -3656,7 +3645,7 @@ impl<'w> Builder<'w> {
             }
         }
         let (Some(stays), 1) = (stays, leaves) else {
-            return Ok(None);
+            return None;
         };
         let support = ring.supports[stays];
         let blended = e
@@ -3670,7 +3659,7 @@ impl<'w> Builder<'w> {
                 let x = l.edge();
                 part_bounds(x.t0(), x.t1(), RIM_PROBES).all(|t| self.in_strip(&ring, support, x.curve().eval(t)))
             });
-        Ok(in_strip.then_some(ring))
+        in_strip.then_some(ring)
     }
 
     /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support, `Off` beyond it (an
