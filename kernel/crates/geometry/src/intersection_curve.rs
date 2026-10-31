@@ -2730,7 +2730,8 @@ impl CurveEval for IntersectionCurve {
             return CurveDomain::unlimited(t0, t1);
         }
         // The seed lies at exactly 0, where both directions meet; the reach of a direction is `until` or a node short
-        // of it, so each end of the domain lies within the request on its side.
+        // of it, so each end of the domain lies within the request on its side. A request beyond the reach of the
+        // branch leaves the two past each other: nothing of it lies on the branch.
         let (hi, end) = match compare_exact(
             t1,
             0.0,
@@ -2748,8 +2749,7 @@ impl CurveEval for IntersectionCurve {
             Ordering::Equal | Ordering::Greater => (t0, None),
         };
         CurveDomain {
-            t0: lo,
-            t1: hi,
+            range: Range::checked(lo, hi),
             start,
             end,
         }
@@ -3075,7 +3075,10 @@ mod tests {
             (0.0, Some(DomainLimit::Singular))
         );
         let d = ended.domain(-1.0, 1.0);
-        assert_eq!((d.t0, d.t1, d.end), (-1.0, 0.0, Some(DomainLimit::Singular)));
+        assert_eq!(
+            (d.range, d.end),
+            (Some(Range::new(-1.0, 0.0)), Some(DomainLimit::Singular))
+        );
         assert!(ended.eval(0.0).dist(Vec3::new(2.0, 0.0, 0.0)) < 1e-9);
     }
 
@@ -3101,7 +3104,17 @@ mod tests {
     fn end_of_the_reach(curve: &IntersectionCurve) -> f64 {
         let d = curve.domain(-1.0, 2.0);
         assert_eq!(d.end, Some(DomainLimit::Singular), "the line ends at the apex: {d:?}");
-        d.t1
+        d.range.expect("the seed lies in the request").hi()
+    }
+
+    #[test]
+    fn a_request_beyond_the_reach_holds_nothing_of_the_branch() {
+        let curve = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&curve);
+        let d = curve.domain(t1 + 1.0, t1 + 2.0);
+        assert_eq!((d.range, d.start, d.end), (None, None, Some(DomainLimit::Singular)));
+        // A request that starts at the end of the reach keeps that point.
+        assert_eq!(curve.domain(t1, t1 + 1.0).range, Some(Range::point(t1)));
     }
 
     #[test]

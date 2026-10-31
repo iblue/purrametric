@@ -250,7 +250,7 @@ struct Pair<'c> {
 /// to the end of the model space; the probe needs only the part it steps over.
 ///
 /// # Preconditions
-/// `reach` is finite and positive.
+/// `reach` is finite and positive; t lies in the domain of the curve.
 ///
 /// # Cost
 /// O(1) on a closed or a wound curve; otherwise one domain of the curve over the window.
@@ -286,9 +286,10 @@ fn local_range(curve: &Curve, t: f64, reach: f64) -> ProbeRange {
         }
         None => {
             let d = curve.domain(t - reach, t + reach);
+            let (lo, hi) = d.range.expect("the request holds t, which lies in the domain").ends();
             ProbeRange {
-                lo: d.t0,
-                hi: d.t1,
+                lo,
+                hi,
                 lo_open: d.start.is_some(),
                 hi_open: d.end.is_some(),
             }

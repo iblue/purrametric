@@ -1104,11 +1104,14 @@ impl Blended {
             let q = b.placement().inverse().apply_point(p);
             let edge = b.edge();
             let (t0, t1) = b.range();
-            let reach = edge.domain(t0 - (t1 - t0), t1 + (t1 - t0));
+            let reach = edge
+                .domain(t0 - (t1 - t0), t1 + (t1 - t0))
+                .range
+                .expect("the range of a blend surface lies in the domain of its edge");
             let start = clamp_exact(
                 near_u,
-                reach.t0,
-                reach.t1,
+                reach.lo(),
+                reach.hi(),
                 "the start of Newton into the range it searches, whose ends are the bounds of the search",
             );
             let speed = edge.derivative(start).length();
@@ -1125,8 +1128,8 @@ impl Blended {
                     ([off.dot(d.at(1))], [[off.dot(d.at(2)) - d.at(1).dot(d.at(1))]])
                 },
                 [start],
-                [reach.t0],
-                [reach.t1],
+                [reach.lo()],
+                [reach.hi()],
                 CORRECTOR_TARGET * speed,
             )?;
             // A foot, not the farthest point: the distance has a minimum there, its second derivative by the parameter

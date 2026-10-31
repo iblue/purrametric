@@ -15,7 +15,7 @@ use pm_geometric_algorithms::{BranchEnds, DistanceCheck, Hints, IntersectionErro
 use pm_geometry::{Curve, CurveEval, PCurve, Surface, SurfaceEval, representative_from};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, compare_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec3, compare_exact,
     compare_parameters, larger_exact, largest_exact, same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
@@ -506,7 +506,7 @@ fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), Import
 fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
     match curve {
         Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {
-            Some(curve.principal_range(f64::NEG_INFINITY, f64::INFINITY))
+            curve.principal_range(f64::NEG_INFINITY, f64::INFINITY).map(Range::ends)
         }
         Curve::Nurbs(n) => Some(n.knots().range()),
         Curve::Intersection(_) | Curve::Surface(_) => None,

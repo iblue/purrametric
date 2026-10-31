@@ -1203,25 +1203,27 @@ impl BlendSurface {
         let mut limit = (k == BLEND_MAX_CHUNKS).then_some(DomainLimit::ModelExtent);
         let (lo, hi) = if ahead { (inner, outer) } else { (outer, inner) };
         let domain = self.edge.domain(lo, hi);
+        // Nothing of the range on the edge: the edge ended before it.
+        let reach = domain.range?;
         // The domain is the range cut to the reach of the edge, so its ends are those of the range where the edge
         // does not end before them.
         if ahead
             && compare_exact(
-                domain.t1,
+                reach.hi(),
                 hi,
                 "an end of the domain, the end of the range itself where the edge does not end before it",
             ) == Ordering::Less
         {
-            outer = domain.t1;
+            outer = reach.hi();
             limit = domain.end.or(limit);
         } else if !ahead
             && compare_exact(
-                domain.t0,
+                reach.lo(),
                 lo,
                 "an end of the domain, the end of the range itself where the edge does not end before it",
             ) == Ordering::Greater
         {
-            outer = domain.t0;
+            outer = reach.lo();
             limit = domain.start.or(limit);
         }
         if let Some(period) = self.edge.period() {
@@ -3559,8 +3561,9 @@ mod tests {
         .expect("a cross section everywhere");
         let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
         assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Pole));
-        assert_eq!(d.range.max.x, ends.t1);
-        assert!(b.chunk_range(true, 4).0 < ends.t1 && ends.t1 < b.chunk_range(true, 4).1);
+        let end = ends.range.expect("the seed lies on the edge").hi();
+        assert_eq!(d.range.max.x, end);
+        assert!(b.chunk_range(true, 4).0 < end && end < b.chunk_range(true, 4).1);
     }
 
     #[test]

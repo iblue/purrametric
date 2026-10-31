@@ -5,10 +5,9 @@
 //! profile). The extrusion computes from its profile: derivatives by the chain rule, boxes and cones from those of the
 //! profile, conservative where the profile's are; nothing is sampled.
 
-use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Range, Transform, Vec2, Vec3, compare_exact};
+use pm_numerics::{BitHash, Box2, Box3, Range, Transform, Vec2, Vec3};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::curve::Curve;
@@ -103,16 +102,9 @@ impl SurfaceEval for ExtrusionSurface {
         let mut limits = [None; 4];
         limits[SurfaceSide::UMin.index()] = curve.start;
         limits[SurfaceSide::UMax.index()] = curve.end;
-        let range = if compare_exact(
-            curve.t0,
-            curve.t1,
-            "the ends of a range as cut: past each other it is empty, at a tie a line",
-        ) != Ordering::Greater
-        {
-            Box2::new(Vec2::new(curve.t0, within.min.y), Vec2::new(curve.t1, within.max.y))
-        } else {
-            Box2::empty()
-        };
+        let range = curve.range.map_or_else(Box2::empty, |u| {
+            Box2::new(Vec2::new(u.lo(), within.min.y), Vec2::new(u.hi(), within.max.y))
+        });
         Domain { range, limits }
     }
 
@@ -192,11 +184,13 @@ impl BitHash for ExtrusionSurface {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
+    use std::sync::Arc;
 
     use super::*;
+    use crate::domain::DomainLimit;
     use crate::frame::Frame;
     use crate::test_support::*;
-    use crate::{Ellipse, Line};
+    use crate::{Ellipse, KnotVector, Line, NurbsCurve};
 
     fn extrusion() -> ExtrusionSurface {
         let frame = Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel");
@@ -231,6 +225,18 @@ mod tests {
         let within = Box2::new(Vec2::new(-1.0, f64::NEG_INFINITY), Vec2::new(1.0, f64::INFINITY));
         assert_eq!(line.domain(within), Domain::unlimited(within));
         assert_eq!(line.normal(0.3, 2.0), -Vec3::Y);
+    }
+
+    #[test]
+    fn a_request_beyond_the_end_of_the_profile_is_empty_with_its_limit() {
+        // A cubic that brakes hard at its end folds in its extension.
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("one span");
+        let points = vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0, Vec3::X * 2.1];
+        let profile = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular in its range");
+        let e = ExtrusionSurface::new(Curve::Nurbs(Arc::new(profile)), Vec3::Z);
+        let d = e.domain(Box2::new(Vec2::new(5.0, 0.0), Vec2::new(6.0, 1.0)));
+        assert!(d.range.is_empty());
+        assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Folds));
     }
 
     #[test]

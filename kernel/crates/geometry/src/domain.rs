@@ -254,31 +254,41 @@ impl Surface {
     }
 }
 
-/// The part of a requested range [t0, t1] in which a curve is defined and regular.
+/// The part of a requested range [t0, t1] in which a curve is defined and regular: the counterpart of [`Domain`].
 ///
-/// Invariant: [`t0`, `t1`] lies in the request; a reason is set exactly where the range ends because the curve ends.
+/// Invariant: `range` lies in the request (it is empty if the request lies wholly outside); a reason is set exactly
+/// where the curve ends at or before that end of the request, also with an empty `range`, as with an empty [`Domain`].
 /// Established by the `domain` of each curve.
 ///
+/// Deviation: a range that may be empty instead of the two ends t0 and t1. A request wholly beyond the end of a curve
+/// has no part, and two ends for it lay past each other in a value that called them a range: a caller read them as one
+/// and aborted far from the cause. [`Range`] holds their order, so no caller can break it, and each caller must say
+/// what nothing of the request means for it. Rejected: `Option<CurveDomain>` from `domain`, which loses the reason an
+/// extrusion reports as the limit of its surface; a sentinel like the empty [`Box2`], which leaves the ends readable
+/// without the question whether they are a range; private fields, which would guard nothing more: that the range lies
+/// in the request only the `domain` that knows the request can say.
+///
 /// # Cost
-/// 24 bytes, `Copy`.
+/// 32 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurveDomain {
-    /// Start of the range.
-    pub t0: f64,
-    /// End of the range.
-    pub t1: f64,
-    /// Why the range ends at `t0`; empty: the request ends there.
+    /// The range in which the curve is defined and regular, within the request; ends may be ±∞. Empty if nothing of
+    /// the request lies there.
+    pub range: Option<Range>,
+    /// Why the range ends at its start; empty: the request ends there.
     pub start: Option<DomainLimit>,
-    /// Why the range ends at `t1`; empty: the request ends there.
+    /// Why the range ends at its end; empty: the request ends there.
     pub end: Option<DomainLimit>,
 }
 
 impl CurveDomain {
     /// The whole request, without limits: a curve defined everywhere.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, neither is NaN.
     pub fn unlimited(t0: f64, t1: f64) -> CurveDomain {
         CurveDomain {
-            t0,
-            t1,
+            range: Some(Range::new(t0, t1)),
             start: None,
             end: None,
         }
@@ -444,6 +454,20 @@ mod tests {
                 assert_eq!(d.limits, [None; 4], "{s} over {within:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_curve_defined_everywhere_has_the_whole_request() {
+        let d = CurveDomain::unlimited(-1.0, f64::INFINITY);
+        assert_eq!(d.range, Some(Range::new(-1.0, f64::INFINITY)));
+        assert_eq!((d.start, d.end), (None, None));
+        assert_eq!(CurveDomain::unlimited(2.0, 2.0).range, Some(Range::point(2.0)));
+    }
+
+    #[test]
+    #[should_panic(expected = "a range runs from its start to its end")]
+    fn a_request_with_its_ends_past_each_other_is_a_bug() {
+        CurveDomain::unlimited(1.0, 0.0);
     }
 
     #[test]

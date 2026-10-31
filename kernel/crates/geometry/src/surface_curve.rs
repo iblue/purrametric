@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box3, Comparison, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters, is_finite_range,
-    is_sliver, part_at, part_bound, product_of_bounds, same_parameter, total_order_key,
+    BitHash, Box3, Comparison, Range, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters,
+    is_finite_range, is_sliver, part_at, part_bound, product_of_bounds, same_parameter, total_order_key,
 };
 
 use crate::curve::Curve;
@@ -451,7 +451,8 @@ impl CurveEval for SurfaceCurve {
     /// in the domain of the surface. The curve is defined over one interval over which its surface is (the curve on a
     /// blend surface ends with the chunks of its fit, the curve on a sphere at its pole); an end of that interval inside
     /// the request is where the curve in the parameter plane leaves the domain of the surface, found by bisection to
-    /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across.
+    /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across. A request
+    /// wholly beyond that interval has an empty range, with that limit at both ends.
     ///
     /// Decision: the surface is asked only over the box of the curve in the parameter plane over the request, never
     /// over an unbounded region. The domain of a blend surface over a region is the fit of its chunks up to there; an
@@ -470,13 +471,15 @@ impl CurveEval for SurfaceCurve {
     /// plane per step.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         let d = self.pcurve.domain(t0, t1);
+        let Some(range) = d.range else {
+            return d;
+        };
+        let (from, to) = range.ends();
         assert!(
-            is_finite_range(d.t0, d.t1),
-            "the domain of a curve on a surface is asked over a finite range, got [{}, {}]",
-            d.t0,
-            d.t1
+            is_finite_range(from, to),
+            "the domain of a curve on a surface is asked over a finite range, got [{from}, {to}]",
         );
-        let on = self.surface.domain(self.pcurve.bounding_box(d.t0, d.t1));
+        let on = self.surface.domain(self.pcurve.bounding_box(from, to));
         if on.limits.iter().all(Option::is_none) {
             return d;
         }
@@ -504,16 +507,15 @@ impl CurveEval for SurfaceCurve {
                     }
             })
         };
-        let middle = (d.t0 + d.t1) / 2.0;
+        let middle = (from + to) / 2.0;
         let anchor = std::iter::once(middle)
-            .chain(self.pcurve.spans(d.t0, d.t1))
+            .chain(self.pcurve.spans(from, to))
             .find(|&t| beyond(t).is_none());
         let Some(anchor) = anchor else {
             let side =
                 beyond(middle).expect("a place where the curve is not defined lies beyond a side of the surface");
             return CurveDomain {
-                t0: middle,
-                t1: middle,
+                range: None,
                 start: on.limit(side),
                 end: on.limit(side),
             };
@@ -531,17 +533,21 @@ impl CurveEval for SurfaceCurve {
             let side = beyond(outside).expect("the bisection keeps a place beyond a side of the surface");
             (inside, on.limit(side))
         };
-        let (t0, start) = if beyond(d.t0).is_some() {
-            edge(d.t0, anchor)
+        let (t0, start) = if beyond(from).is_some() {
+            edge(from, anchor)
         } else {
-            (d.t0, d.start)
+            (from, d.start)
         };
-        let (t1, end) = if beyond(d.t1).is_some() {
-            edge(d.t1, anchor)
+        let (t1, end) = if beyond(to).is_some() {
+            edge(to, anchor)
         } else {
-            (d.t1, d.end)
+            (to, d.end)
         };
-        CurveDomain { t0, t1, start, end }
+        CurveDomain {
+            range: Some(Range::new(t0, t1)),
+            start,
+            end,
+        }
     }
 
     /// The union of the boxes of the spans, each that of the surface over a part of the curve in the parameter plane:
@@ -656,7 +662,7 @@ mod tests {
     use crate::test_support::{
         check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform, motion,
     };
-    use crate::{Circle2, Cylinder, Frame, Frame2, Line2, Plane, Sphere};
+    use crate::{Circle2, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere};
 
     fn helix() -> SurfaceCurve {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
@@ -950,18 +956,20 @@ mod tests {
     fn a_curve_on_a_surface_ends_where_its_surface_ends() {
         let down = down_a_cone(1.0);
         let d = down.domain(0.0, 10.0);
-        assert_eq!((d.t0, d.start), (0.0, None));
-        assert!(same_parameter(d.t1, 5.0), "the apex at t = 5, got {}", d.t1);
-        assert!(d.t1 <= 5.0, "the end lies where the surface is, got {}", d.t1);
+        let (t0, t1) = d.range.expect("the curve starts in the request").ends();
+        assert_eq!((t0, d.start), (0.0, None));
+        assert!(same_parameter(t1, 5.0), "the apex at t = 5, got {t1}");
+        assert!(t1 <= 5.0, "the end lies where the surface is, got {t1}");
         assert_eq!(d.end, Some(crate::DomainLimit::Pole));
         // The other way round, the start ends at the apex.
         let up = down_a_cone(-1.0);
         let d = up.domain(-10.0, 0.0);
-        assert!(same_parameter(d.t0, -5.0) && d.t0 >= -5.0, "{}", d.t0);
-        assert_eq!((d.start, d.t1, d.end), (Some(crate::DomainLimit::Pole), 0.0, None));
+        let (t0, t1) = d.range.expect("the curve ends in the request").ends();
+        assert!(same_parameter(t0, -5.0) && t0 >= -5.0, "{t0}");
+        assert_eq!((d.start, t1, d.end), (Some(crate::DomainLimit::Pole), 0.0, None));
         // Wholly beyond the apex: nothing of the request, with the limit of the surface at both ends.
         let d = down.domain(6.0, 10.0);
-        assert_eq!(d.t0, d.t1);
+        assert_eq!(d.range, None);
         assert_eq!(
             (d.start, d.end),
             (Some(crate::DomainLimit::Pole), Some(crate::DomainLimit::Pole))
@@ -975,6 +983,32 @@ mod tests {
         assert_eq!(down.domain(0.0, 4.0), down.pcurve().domain(0.0, 4.0));
         let h = helix();
         assert_eq!(h.domain(-50.0, 70.0), h.pcurve().domain(-50.0, 70.0));
+    }
+
+    /// A cubic on a plane that brakes hard at both ends and folds beyond them, over the knots [0, 1].
+    fn folding_at_both_ends() -> SurfaceCurve {
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("one span");
+        let points = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.1, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.1, 0.0),
+        ];
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        SurfaceCurve::new(
+            Surface::Plane(Plane::new(frame)),
+            PCurve::Nurbs2(Arc::new(
+                NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular in its range"),
+            )),
+        )
+    }
+
+    #[test]
+    fn a_request_beyond_the_curve_in_the_parameter_plane_holds_nothing() {
+        let curve = folding_at_both_ends();
+        let d = curve.domain(5.0, 6.0);
+        assert_eq!(d, curve.pcurve().domain(5.0, 6.0));
+        assert_eq!((d.range, d.end), (None, Some(crate::DomainLimit::Folds)));
     }
 
     #[test]

@@ -86,10 +86,13 @@ pub enum DebugTarget<'a> {
 pub fn debug_target_envelope(target: DebugTarget<'_>) -> Vec<u8> {
     match target {
         DebugTarget::Vector(v) => debug_envelope(&[&TracedVector::new(v)]),
-        DebugTarget::Curve(c) => {
-            let (t0, t1) = c.principal_range(-DEBUG_EXTENT, DEBUG_EXTENT);
-            debug_envelope(&[&TracedCurve::new(c.clone(), t0, t1)])
-        }
+        DebugTarget::Curve(c) => match c.principal_range(-DEBUG_EXTENT, DEBUG_EXTENT) {
+            Some(range) => {
+                let (t0, t1) = range.ends();
+                debug_envelope(&[&TracedCurve::new(c.clone(), t0, t1)])
+            }
+            None => beyond_the_extent(),
+        },
         DebugTarget::Surface(s) => {
             let window = Box2::new(
                 Vec2::new(-DEBUG_EXTENT, -DEBUG_EXTENT),
@@ -106,19 +109,27 @@ pub fn debug_target_envelope(target: DebugTarget<'_>) -> Vec<u8> {
         DebugTarget::Face(f) => debug_envelope(&[&TracedWorld::faces(f.world().clone(), vec![f.id()])]),
         DebugTarget::Edge(e) => debug_envelope(&[&TracedCurve::new(e.curve().clone(), e.t0(), e.t1())]),
         DebugTarget::Vertex(v) => debug_envelope(&[&TracedPoints::new(vec![v.point()])]),
-        DebugTarget::PCurve(c) => {
-            let (t0, t1) = c.principal_range(-DEBUG_EXTENT, DEBUG_EXTENT);
-            let drawn = TracedPCurve::new(parameter_plane(), c.clone(), t0, t1);
-            debug_envelope(&[&Labelled::new(
-                "in its parameter plane, u along x and v along y".to_string(),
-                vec![Box::new(drawn)],
-            )])
-        }
+        DebugTarget::PCurve(c) => match c.principal_range(-DEBUG_EXTENT, DEBUG_EXTENT) {
+            Some(range) => {
+                let (t0, t1) = range.ends();
+                let drawn = TracedPCurve::new(parameter_plane(), c.clone(), t0, t1);
+                debug_envelope(&[&Labelled::new(
+                    "in its parameter plane, u along x and v along y".to_string(),
+                    vec![Box::new(drawn)],
+                )])
+            }
+            None => beyond_the_extent(),
+        },
         DebugTarget::Object(world, object) => match object_value(world, object) {
             Some(value) => debug_envelope(&[&value]),
             None => debug_failure_envelope(&format!("{} is no object of this world", object_text(object))),
         },
     }
+}
+
+/// The envelope for a curve of which nothing lies over the parameters that are drawn.
+fn beyond_the_extent() -> Vec<u8> {
+    debug_failure_envelope(&format!("the curve has no part over [-{DEBUG_EXTENT}, {DEBUG_EXTENT}]"))
 }
 
 /// The plane a curve of the parameter plane is drawn in without its surface: z = 0, with u along x and v along y, so
@@ -543,10 +554,11 @@ fn object_kind(kind: TopologyKind) -> DebugObjectKind {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::sync::Arc;
 
     use pm_analysis::TracedWorld;
     use pm_geometric_algorithms::TracedCurve;
-    use pm_geometry::{Circle, Cylinder, Frame, Line, Plane, Sphere};
+    use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, NurbsCurve, NurbsCurve2, Plane, Sphere};
     use pm_naming::{Name, Token};
     use pm_operations::{OperationsWorld, ProfileLoop, ProfileSegment};
     use pm_topology::Direction;
@@ -673,6 +685,46 @@ mod tests {
         assert_eq!(
             drawn(DebugTarget::Curve(&circle)).description,
             format!("circle r=1 over [0, {TAU}]")
+        );
+    }
+
+    #[test]
+    fn a_curve_wholly_beyond_the_extent_is_not_drawn() {
+        // A cubic far from the extent that brakes hard at both ends and folds before it reaches the extent.
+        let (start, end) = (1000.0, 1001.0);
+        let knots = KnotVector::new(3, vec![start, start, start, start, end, end, end, end], false).expect("one span");
+        let points = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.1, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.1, 0.0, 0.0),
+        ];
+        let curve = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular in its range");
+        let curve = Curve::Nurbs(Arc::new(curve));
+        let view = header(&debug_target_envelope(DebugTarget::Curve(&curve)));
+        assert_eq!(
+            view.values[0].description,
+            "not drawn: the curve has no part over [-100, 100]"
+        );
+        assert!(view.values[0].shapes.is_empty());
+    }
+
+    #[test]
+    fn a_curve_of_the_parameter_plane_wholly_beyond_the_extent_is_not_drawn() {
+        let (start, end) = (1000.0, 1001.0);
+        let knots = KnotVector::new(3, vec![start, start, start, start, end, end, end, end], false).expect("one span");
+        let points = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.1, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.1, 0.0),
+        ];
+        let curve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular in its range");
+        let curve = PCurve::Nurbs2(Arc::new(curve));
+        let view = header(&debug_target_envelope(DebugTarget::PCurve(&curve)));
+        assert_eq!(
+            view.values[0].description,
+            "not drawn: the curve has no part over [-100, 100]"
         );
     }
 

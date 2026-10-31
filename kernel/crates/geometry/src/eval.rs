@@ -7,8 +7,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform,
-    Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds, smaller_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, Range, SolveError,
+    Transform, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds, smaller_exact,
 };
 
 use crate::chart::Chart;
@@ -407,7 +407,11 @@ pub trait CurveEval {
     /// O(1) for the analytic types; for the others one pass over the pieces of the range, as for the bounding box.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64>;
 
-    /// The part of [t0, t1] in which the curve is defined and regular, with the reason at each end where it ends.
+    /// The part of [t0, t1] in which the curve is defined and regular, with the reason at each end where it ends;
+    /// empty, with that reason, where nothing of the request lies there. The request need not lie in the domain.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, neither is NaN.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;
 
     /// A box that surely contains the curve over [t0, t1]: conservative and deterministic.
@@ -526,14 +530,14 @@ pub trait CurveEval {
     fn transformed(&self, t: &Transform) -> Curve;
 
     /// The range in which the whole curve appears once: one period [0, P] of a closed curve, otherwise the domain
-    /// within [t0, t1] (unbounded for the whole curve).
+    /// within [t0, t1] (unbounded for the whole curve), empty where nothing of [t0, t1] lies in it.
     ///
     /// # Preconditions
     /// t0 ≤ t1.
     ///
     /// # Cost
     /// At most one call of `domain`.
-    fn principal_range(&self, t0: f64, t1: f64) -> (f64, f64) {
+    fn principal_range(&self, t0: f64, t1: f64) -> Option<Range> {
         principal_range(self.period(), || self.domain(t0, t1))
     }
 }
@@ -605,26 +609,23 @@ pub trait PCurveEval {
     fn shifted(&self, d: Vec2) -> PCurve;
 
     /// The range in which the whole curve appears once: one period [0, P] of a closed curve, otherwise the domain
-    /// within [t0, t1] (unbounded for the whole curve).
+    /// within [t0, t1] (unbounded for the whole curve), empty where nothing of [t0, t1] lies in it.
     ///
     /// # Preconditions
     /// t0 ≤ t1.
     ///
     /// # Cost
     /// At most one call of `domain`.
-    fn principal_range(&self, t0: f64, t1: f64) -> (f64, f64) {
+    fn principal_range(&self, t0: f64, t1: f64) -> Option<Range> {
         principal_range(self.period(), || self.domain(t0, t1))
     }
 }
 
 /// [`CurveEval::principal_range`] and [`PCurveEval::principal_range`] from the period and the domain of the curve.
-fn principal_range(period: Option<f64>, domain: impl FnOnce() -> CurveDomain) -> (f64, f64) {
+fn principal_range(period: Option<f64>, domain: impl FnOnce() -> CurveDomain) -> Option<Range> {
     match period {
-        Some(p) => (0.0, p),
-        None => {
-            let d = domain();
-            (d.t0, d.t1)
-        }
+        Some(p) => Some(Range::new(0.0, p)),
+        None => domain().range,
     }
 }
 
@@ -836,18 +837,21 @@ mod tests {
     #[test]
     fn the_principal_range_of_a_closed_curve_is_one_period() {
         let circle = Circle::new(frame(), 2.0);
-        assert_eq!(circle.principal_range(f64::NEG_INFINITY, f64::INFINITY), (0.0, TAU));
+        assert_eq!(
+            circle.principal_range(f64::NEG_INFINITY, f64::INFINITY),
+            Some(Range::new(0.0, TAU))
+        );
         let circle2 = Circle2::new(Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), 1.0);
-        assert_eq!(circle2.principal_range(-1.0, 1.0), (0.0, TAU));
+        assert_eq!(circle2.principal_range(-1.0, 1.0), Some(Range::new(0.0, TAU)));
     }
 
     #[test]
     fn the_principal_range_of_an_open_curve_is_its_domain() {
         let line = Line::new(Vec3::ZERO, Vec3::X);
-        assert_eq!(line.principal_range(-3.0, 4.0), (-3.0, 4.0));
+        assert_eq!(line.principal_range(-3.0, 4.0), Some(Range::new(-3.0, 4.0)));
         let line2 = Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0));
         let d = line2.domain(f64::NEG_INFINITY, f64::INFINITY);
-        assert_eq!(line2.principal_range(f64::NEG_INFINITY, f64::INFINITY), (d.t0, d.t1));
+        assert_eq!(line2.principal_range(f64::NEG_INFINITY, f64::INFINITY), d.range);
     }
 
     #[test]

@@ -2633,13 +2633,16 @@ impl<'s> Search<'s> {
             let c = chunk(k);
             c.nodes()[c.nodes().len() - 1].t
         };
-        let reach = Curve::Intersection(Arc::clone(curve)).domain(
+        let domain = Curve::Intersection(Arc::clone(curve)).domain(
             smaller_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
             larger_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
         );
+        let reach = domain
+            .range
+            .expect("the request holds the seed, which lies on the branch");
         let (t, limit) = match direction {
-            Direction::Ahead => (reach.t1, reach.end),
-            Direction::Behind => (reach.t0, reach.start),
+            Direction::Ahead => (reach.hi(), domain.end),
+            Direction::Behind => (reach.lo(), domain.start),
         };
         limit?;
         (0..=k).map(chunk).find_map(|c| {
@@ -3900,8 +3903,15 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     }
     zones[end] = Some(TouchZone { end: Some(p), ..zone });
     let zoned = Arc::new(curve.with_touch_zones(zones));
-    let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
-    let (t0, t1) = if end == 0 { (d.t0, r.t1) } else { (r.t0, d.t1) };
+    let reach = zoned
+        .domain(f64::NEG_INFINITY, f64::INFINITY)
+        .range
+        .expect("the whole line holds the seed, which lies on the branch");
+    let (t0, t1) = if end == 0 {
+        (reach.lo(), r.t1)
+    } else {
+        (r.t0, reach.hi())
+    };
     let ends = r.ends;
     *r = raw(&zoned, t0, t1, false, r.limits);
     r.ends = ends;

@@ -779,7 +779,10 @@ pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol:
         is_finite_range(t0, t1),
         "the largest distance needs a finite range, got [{t0}, {t1}]"
     );
-    let (s0, s1) = b.principal_range(f64::NEG_INFINITY, f64::INFINITY);
+    let (s0, s1) = b
+        .principal_range(f64::NEG_INFINITY, f64::INFINITY)
+        .expect("the whole line holds the curve")
+        .ends();
     max_distance_between(a, &Onto::new(b, s0, s1), t0, t1, tol)
 }
 

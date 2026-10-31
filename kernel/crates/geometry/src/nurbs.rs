@@ -515,7 +515,11 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// The part of [t0, t1] in which the curve is defined and regular: periodic everything; open the range of the
-    /// knots and the extension as far as it is regular, ending with [`DomainLimit::Folds`] beyond.
+    /// knots and the extension as far as it is regular, ending with [`DomainLimit::Folds`] beyond. A request wholly
+    /// beyond a fold has an empty range and that limit.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, neither is NaN.
     pub fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         if self.knots.is_periodic() {
             return CurveDomain::unlimited(t0, t1);
@@ -535,10 +539,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
                 Comparison::Within | Comparison::Greater => true,
                 Comparison::Less => false,
             };
-        let (t0, t1) = Range::new(t0, t1).inner_ends(Range::new(from, to));
         CurveDomain {
-            t0,
-            t1,
+            range: Range::new(t0, t1).meet_exact(Range::new(from, to)),
             start: folds_before.then_some(DomainLimit::Folds),
             end: folds_after.then_some(DomainLimit::Folds),
         }
@@ -911,17 +913,40 @@ mod tests {
         let c = NurbsCurve::new(k, points, Vec::new()).expect("regular in its range");
         let d = c.domain(0.0, 10.0);
         assert_eq!(d.end, Some(DomainLimit::Folds));
+        let fold = d.range.expect("the curve lies in the request").hi();
         // |D|² = 0.09 = φ′ · 1.62 at φ′ = 1/18, so s = 1 − √(1 − 1/9).
         let s = 1.0 - sqrt(1.0 - 1.0 / 9.0);
-        assert!((d.t1 - 1.0 - s).abs() < 1e-14, "within the transition, got {}", d.t1);
-        let tangent = c.curve_derivatives(d.t1 - 1e-9, 1).at(1);
+        assert!((fold - 1.0 - s).abs() < 1e-14, "within the transition, got {fold}");
+        let tangent = c.curve_derivatives(fold - 1e-9, 1).at(1);
         assert!(tangent.length() > 0.0);
         // A request that ends a rounding before the fold reaches it; one that ends farther before does not.
-        let fold = d.t1;
         let near = c.domain(0.0, fold - 0.5 * parameter_resolution_at(fold));
         assert_eq!(near.end, Some(DomainLimit::Folds));
-        assert_eq!(near.t1, fold - 0.5 * parameter_resolution_at(fold));
+        assert_eq!(
+            near.range.map(Range::hi),
+            Some(fold - 0.5 * parameter_resolution_at(fold))
+        );
         assert_eq!(c.domain(0.0, fold - 1e-6).end, None);
+    }
+
+    #[test]
+    fn a_request_beyond_the_fold_holds_nothing_of_the_curve() {
+        let k = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("one span"));
+        let points = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.1, 0.0, 0.0),
+        ];
+        let c = NurbsCurve::new(k, points, Vec::new()).expect("regular in its range");
+        // Past the fold at the end: nothing, with the reason; a request that starts at the fold keeps a point of it.
+        let d = c.domain(5.0, 6.0);
+        assert_eq!((d.range, d.start, d.end), (None, None, Some(DomainLimit::Folds)));
+        let fold = c.domain(0.0, 10.0).range.expect("the curve").hi();
+        assert_eq!(c.domain(fold, 6.0).range, Some(Range::point(fold)));
+        assert_eq!(CurveEval::principal_range(&c, 5.0, 6.0), None);
+        // Before an end that does not fold the curve goes on without limit.
+        assert_eq!(c.domain(-6.0, -5.0).range, Some(Range::new(-6.0, -5.0)));
     }
 
     #[test]

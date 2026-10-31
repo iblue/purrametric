@@ -115,6 +115,26 @@ impl Range {
         Range { lo, hi }
     }
 
+    /// The range [lo, hi], or nothing where the ends lie past each other (lo > hi): for two ends that may turn out to be
+    /// no range, e.g. what is left of a request between two cuts. A tie is a range of one point.
+    ///
+    /// # Preconditions
+    /// `lo` and `hi` are not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn checked(lo: f64, hi: f64) -> Option<Range> {
+        match compare_exact(
+            lo,
+            hi,
+            "two ends as taken: past each other they hold nothing, and a tie is a point",
+        ) {
+            Ordering::Less | Ordering::Equal => Some(Range { lo, hi }),
+            Ordering::Greater => None,
+        }
+    }
+
     /// The range containing exactly `value`.
     ///
     /// # Preconditions
@@ -257,14 +277,7 @@ impl Range {
     #[inline]
     pub fn meet_exact(self, other: Range) -> Option<Range> {
         let (lo, hi) = self.inner_ends(other);
-        match compare_exact(
-            lo,
-            hi,
-            "the inner ends of two ranges as taken: past each other they have nothing in common, a touch is a point",
-        ) {
-            Ordering::Less | Ordering::Equal => Some(Range { lo, hi }),
-            Ordering::Greater => None,
-        }
+        Range::checked(lo, hi)
     }
 
     /// How two ranges of measured parameters meet, by [`compare_parameters`] of their inner ends: `Overlap` over them,
@@ -517,6 +530,15 @@ mod tests {
             Range::new(0.0, f64::INFINITY),
             "a zero end against an infinite factor"
         );
+    }
+
+    #[test]
+    fn ends_past_each_other_are_no_range() {
+        assert_eq!(Range::checked(1.0, 2.0), Some(Range::new(1.0, 2.0)));
+        assert_eq!(Range::checked(1.0, 1.0), Some(Range::point(1.0)), "a tie is a point");
+        assert_eq!(Range::checked(2.0, 1.0), None);
+        assert_eq!(Range::checked(f64::INFINITY, f64::NEG_INFINITY), None);
+        assert_eq!(Range::checked(f64::NEG_INFINITY, f64::INFINITY), Some(Range::ALL));
     }
 
     #[test]

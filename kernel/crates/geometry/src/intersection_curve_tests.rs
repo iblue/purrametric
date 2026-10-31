@@ -127,11 +127,20 @@ fn an_open_branch_around_a_loop_ends_at_its_seed() {
     );
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     assert_eq!((d.start, d.end), (Some(DomainLimit::Loop), Some(DomainLimit::Loop)));
-    assert!(d.t1 > 0.0 && d.t0 < 0.0);
+    assert!(d.range.expect("a branch").hi() > 0.0 && d.range.expect("a branch").lo() < 0.0);
     // Both directions run once around the same loop.
-    assert!((d.t1 + d.t0).abs() < 1e-3 * d.t1, "{} against {}", d.t1, -d.t0);
+    assert!(
+        (d.range.expect("a branch").hi() + d.range.expect("a branch").lo()).abs()
+            < 1e-3 * d.range.expect("a branch").hi(),
+        "{} against {}",
+        d.range.expect("a branch").hi(),
+        -d.range.expect("a branch").lo()
+    );
     for i in 0..=40 {
-        assert_on_both(&curve, through(d.t0, d.t1, i, 40));
+        assert_on_both(
+            &curve,
+            through(d.range.expect("a branch").lo(), d.range.expect("a branch").hi(), i, 40),
+        );
     }
 }
 
@@ -196,19 +205,29 @@ fn a_branch_through_the_pole_of_a_sphere_ends_there() {
     // From the equator to each pole is a quarter of the great circle.
     let quarter = 3.0 * FRAC_PI_2;
     assert!(
-        (d.t1 - d.t0 - 2.0 * quarter).abs() < ARC_DEVIATION * quarter,
+        (d.range.expect("a branch").hi() - d.range.expect("a branch").lo() - 2.0 * quarter).abs()
+            < ARC_DEVIATION * quarter,
         "{} against {}",
-        d.t1 - d.t0,
+        d.range.expect("a branch").hi() - d.range.expect("a branch").lo(),
         2.0 * quarter
     );
     assert!(
-        (curve.eval(d.t1).dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-6)
-            != (curve.eval(d.t0).dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-6)
+        (curve
+            .eval(d.range.expect("a branch").hi())
+            .dist(Vec3::new(0.0, 0.0, 3.0))
+            < 1e-6)
+            != (curve
+                .eval(d.range.expect("a branch").lo())
+                .dist(Vec3::new(0.0, 0.0, 3.0))
+                < 1e-6)
     );
     // At the poles u of the sphere, which does not determine the point there, is that of the meridian: the limit
     // along the branch, not any value the corrector found.
-    let step = (d.t1 - d.t0) / 1000.0;
-    for (end, inner) in [(d.t0, d.t0 + step), (d.t1, d.t1 - step)] {
+    let step = (d.range.expect("a branch").hi() - d.range.expect("a branch").lo()) / 1000.0;
+    for (end, inner) in [
+        (d.range.expect("a branch").lo(), d.range.expect("a branch").lo() + step),
+        (d.range.expect("a branch").hi(), d.range.expect("a branch").hi() - step),
+    ] {
         let (at, near) = (curve.uv(Side::B, end), curve.uv(Side::B, inner));
         assert!(
             (at.x - near.x).abs() < 1e-6,
@@ -264,7 +283,13 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
     // The surfaces cut across here, so the foot of the guide lies on the intersection within the fit as well: the
     // special case (the foot) against the general one (the corrector).
     let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
-    for t in [d.t0, d.t0 + 0.1, d.t0 + 0.4, d.t1 - 0.2, d.t1] {
+    for t in [
+        d.range.expect("a branch").lo(),
+        d.range.expect("a branch").lo() + 0.1,
+        d.range.expect("a branch").lo() + 0.4,
+        d.range.expect("a branch").hi() - 0.2,
+        d.range.expect("a branch").hi(),
+    ] {
         assert!(zoned.eval(t).dist(open.eval(t)) < 1e-6, "at {t}");
         let exact = zoned.exact(t).expect("the foot converges");
         assert!(
@@ -320,7 +345,7 @@ fn a_guide_ends_at_the_fixed_end_of_its_zone_also_where_it_passes_it() {
             (Some(DomainLimit::Singular), Some(DomainLimit::Singular)),
             "{gap}"
         );
-        for t in [d.t0, d.t1] {
+        for t in [d.range.expect("a branch").lo(), d.range.expect("a branch").hi()] {
             assert!(
                 curve.eval(t).dist(crossing) <= LINEAR_RESOLUTION,
                 "{gap}: {:?}",
@@ -329,18 +354,21 @@ fn a_guide_ends_at_the_fixed_end_of_its_zone_also_where_it_passes_it() {
         }
         // Away from the crossing the lobe is that of the exact crossing within the gap over the angle of the surfaces.
         assert!(
-            ((d.t1 - d.t0) - (de.t1 - de.t0)).abs() < 1e-2,
+            ((d.range.expect("a branch").hi() - d.range.expect("a branch").lo())
+                - (de.range.expect("a branch").hi() - de.range.expect("a branch").lo()))
+            .abs()
+                < 1e-2,
             "{gap}: {} against {}",
-            d.t1 - d.t0,
-            de.t1 - de.t0
+            d.range.expect("a branch").hi() - d.range.expect("a branch").lo(),
+            de.range.expect("a branch").hi() - de.range.expect("a branch").lo()
         );
         assert!(curve.eval(0.0).dist(exact.eval(0.0)) < 1e-4, "{gap}");
         // Into the end along the tangent of its last node: the pieces stay on both surfaces within the tolerance of
         // the zone.
         assert!(
-            curve.deviation(d.t0, d.t1) <= 1e-5,
+            curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi()) <= 1e-5,
             "{gap}: {}",
-            curve.deviation(d.t0, d.t1)
+            curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi())
         );
     }
 }
@@ -371,10 +399,14 @@ fn a_step_of_tracing_does_not_jump_into_the_zone_of_a_fixed_end() {
             "{direction:?}: the zone begins {border} from the end"
         );
     }
-    for t in [d.t0, d.t1] {
+    for t in [d.range.expect("a branch").lo(), d.range.expect("a branch").hi()] {
         assert!(curve.eval(t).dist(crossing) <= LINEAR_RESOLUTION);
     }
-    assert!(curve.deviation(d.t0, d.t1) <= 1e-5, "{}", curve.deviation(d.t0, d.t1));
+    assert!(
+        curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi()) <= 1e-5,
+        "{}",
+        curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi())
+    );
 }
 
 #[test]
