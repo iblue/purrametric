@@ -1,9 +1,13 @@
 //! Zeros of a function isolated by a Lipschitz constant: a cell around a point p whose every point lies within the
-//! distance h of p holds no zero of f if |f(p)| > L · h, for L a Lipschitz constant of f over the cell. In one variable
-//! the cells are intervals, halved where they cannot be excluded; in more variables the caller subdivides and asks
-//! [`Lipschitz::excludes`], the same rule.
+//! distance h of p holds no zero of f if |f(p)| > L · h + ε, for L a Lipschitz constant of f over the cell and ε the
+//! accuracy to which the caller knows f (a zero is a value within ε). In one variable the cells are intervals, halved
+//! where they cannot be excluded; in more variables the caller subdivides and asks [`Lipschitz::excludes`], the same
+//! rule.
 //!
-//! Proof of the rule: |f(x) − f(p)| ≤ L · |x − p| ≤ L · h for every x of the cell, so |f(x)| ≥ |f(p)| − L · h > 0.
+//! Proof of the rule: |f(x) − f(p)| ≤ L · |x − p| ≤ L · h for every x of the cell, so |f(x)| ≥ |f(p)| − L · h > ε.
+//! Without ε a zero on the rim of a cell, where |f(p)| = L · h exactly, is kept in exact arithmetic only: in floating
+//! point the rounding of f(p) and of L · h decides, and a zero at a middle of the halving (a crossing at a quarter of
+//! a period, say) is lost on both sides.
 //!
 //! Unlike sampling, the isolation proves where no zero lies and refines only where one may lie; it finds a double zero
 //! (a touch, no change of sign) as an interval it cannot exclude, where sampling sees two values of the same sign and
@@ -71,28 +75,39 @@ impl Isolated {
 pub enum Lipschitz {}
 
 impl Lipschitz {
-    /// True if a cell holds surely no zero of f: |f(p)| > L · h, where `value` is f(p) at a point p of the cell,
-    /// `constant` L a Lipschitz constant of f over the cell and `reach` h the largest distance from p to a point of
-    /// the cell (half the width of an interval about its middle, half the diagonal of a rectangle about its centre).
-    /// Strict: a value of exactly L · h may belong to a zero on the rim of the cell.
+    /// True if a cell holds surely no zero of f, a zero being a value within `accuracy`: |f(p)| > L · h + ε, where
+    /// `value` is f(p) at a point p of the cell, `constant` L a Lipschitz constant of f over the cell, `reach` h the
+    /// largest distance from p to a point of the cell (half the width of an interval about its middle, half the
+    /// diagonal of a rectangle about its centre) and `accuracy` ε the accuracy to which the caller knows f: the target
+    /// of its refinement of a zero, the tolerance of a distance. Strict: a value of exactly L · h + ε may belong to a
+    /// zero on the rim of the cell.
+    ///
+    /// Decision: the accuracy is an argument, not a rounding margin of this function. Only the caller knows how
+    /// accurately it evaluates f (a coordinate of a curve to the parameter resolution, a projected distance to its
+    /// target); without it a zero on the rim of a cell, |f(p)| = L · h in exact arithmetic, is lost by rounding
+    /// wherever f runs at its Lipschitz bound (a line, a sinusoid at its steepest). Rejected: a relative margin of a
+    /// few units in the last place, which misses the cancellation in f = c − level near a zero.
     ///
     /// # Preconditions
-    /// L is a Lipschitz constant of f over the cell (not checked: a violation is a bug of the caller); h ≥ 0.
+    /// L is a Lipschitz constant of f over the cell (not checked: a violation is a bug of the caller); h ≥ 0; ε ≥ 0.
     ///
     /// # Cost
     /// O(1).
-    pub fn excludes(value: f64, constant: f64, reach: f64) -> bool {
-        value.abs() > constant * reach
+    pub fn excludes(value: f64, constant: f64, reach: f64, accuracy: f64) -> bool {
+        value.abs() > constant * reach + accuracy
     }
 
     /// Every place in [a, b] where f may vanish, ascending: the interval is halved recursively, and a part [c, d]
-    /// falls away where [`Lipschitz::excludes`] holds for f at its middle with the reach (d − c) / 2; a part that does
+    /// falls away where [`Lipschitz::excludes`] holds for f at its middle with the reach (d − c) / 2 and `target` as
+    /// the accuracy (a zero is a value below the target, so no part that may hold one falls away); a part that does
     /// not fall away is halved while it is wider than `width`. The leaves (parts not wider than `width` that are not
-    /// excluded) that share an end form a run. Each change of sign within a run, between neighbouring values at the
-    /// ends and the middles of its leaves, gives an [`Isolated::Root`], refined by [`Roots::find_in`] to |f| <
-    /// `target`; a run without a change of sign gives one [`Isolated::Touch`]. A value of exactly 0 counts as
-    /// positive, so that a root on the boundary of two leaves is found once. Deterministic: the parts are visited in a
-    /// fixed order.
+    /// excluded) that share an end form a run. Within a run the values of f at the ends and the middles of its leaves
+    /// are sampled in the order of t; a value within the target (|f| ≤ `target`, a zero to the caller) has no side,
+    /// and each passage from a sample below −`target` to one above it or the reverse is a crossing, which gives an
+    /// [`Isolated::Root`] refined by [`Roots::find_in`] between those two samples to |f| < `target`; a run without a
+    /// crossing gives one [`Isolated::Touch`]. So a root at a sample is found once, and the noise of f about zero
+    /// within the target (a sinusoid at its extremum on the level of the extremum) is a touch, not a crossing per
+    /// flip of its sign. Deterministic: the parts are visited in a fixed order.
     ///
     /// Decision: a run is judged as a whole, not each leaf. Where L exceeds the slope s of f at a simple root, the
     /// leaves beside the leaf of the root cannot be excluded either (|f| stays below L · h over about L / s leaves);
@@ -158,7 +173,7 @@ impl Lipschitz {
                 part.f0.is_finite() && part.f1.is_finite() && fm.is_finite(),
                 "the function of an isolation is finite, got f({tm}) = {fm} in {part:?}"
             );
-            if Lipschitz::excludes(fm, constant, half) {
+            if Lipschitz::excludes(fm, constant, half, target) {
                 continue;
             }
             let left = Enclosure {
@@ -178,30 +193,27 @@ impl Lipschitz {
                 stack.push(left);
                 continue;
             }
-            match &mut run {
+            let r = match &mut run {
                 Some(r) if r.enclosure.t1 == part.t0 => {
                     r.enclosure.t1 = part.t1;
                     r.enclosure.f1 = part.f1;
+                    r
                 }
                 _ => {
                     if let Some(r) = run.take() {
                         r.close(&mut found);
                     }
-                    run = Some(Run {
+                    let mut r = Run {
                         enclosure: part,
                         crossed: false,
-                    });
+                        decided: None,
+                    };
+                    r.sample(&mut f, part.t0, part.f0, target, &mut found)?;
+                    run.insert(r)
                 }
-            }
-            for piece in [left, right] {
-                if changes_sign(&piece) {
-                    let t = Roots::find_in(&mut f, piece.t0, piece.t1, target)?;
-                    found.push(Isolated::Root { t, enclosure: piece });
-                    if let Some(r) = &mut run {
-                        r.crossed = true;
-                    }
-                }
-            }
+            };
+            r.sample(&mut f, tm, fm, target, &mut found)?;
+            r.sample(&mut f, part.t1, part.f1, target, &mut found)?;
         }
         if let Some(r) = run {
             r.close(&mut found);
@@ -210,11 +222,12 @@ impl Lipschitz {
     }
 
     /// The intervals of [a, b] where f may be at most zero, ascending and disjoint, each a union of parts of a halving
-    /// of [a, b]: a part [c, d] falls away where f at its middle exceeds L · (d − c) / 2 (f > 0 throughout, the rule of
-    /// [`Lipschitz::excludes`] on one side); a part that does not fall away is kept whole where f at its middle lies
-    /// below −L · (d − c) / 2 (f < 0 throughout) or where it is not wider than `width`, and halved otherwise. Kept parts
-    /// that share an end are joined. Every point of [a, b] with f ≤ 0 lies in an interval of the cover; a point outside
-    /// every interval has f > 0. Deterministic: the parts are visited in a fixed order.
+    /// of [a, b]: a part [c, d] falls away where f at its middle exceeds L · (d − c) / 2 + ε, with ε the `accuracy` to
+    /// which the caller knows f (f > ε throughout, the rule of [`Lipschitz::excludes`] on one side); a part that does
+    /// not fall away is kept whole where f at its middle lies below −L · (d − c) / 2 − ε (f < −ε throughout) or where
+    /// it is not wider than `width`, and halved otherwise. Kept parts that share an end are joined. Every point of
+    /// [a, b] with f ≤ ε lies in an interval of the cover; a point outside every interval has f > ε. Deterministic:
+    /// the parts are visited in a fixed order.
     ///
     /// Decision: one side, and no refinement of the zeros, for a caller that searches the stretches where f ≤ 0 by
     /// other means and wants only the proof of where f > 0 (e.g. where a curve may come within a tolerance of another,
@@ -230,19 +243,27 @@ impl Lipschitz {
     /// # Preconditions
     /// a < b, both finite; f is finite on [a, b]; `constant` L ≥ 0 is a Lipschitz constant of f on [a, b] (not
     /// checked: a violation is a bug of the caller, and points with f ≤ 0 may be lost); `width` is wider than the
-    /// parameter resolution at a and b, so that every middle lies strictly inside its part.
+    /// parameter resolution at a and b, so that every middle lies strictly inside its part; `accuracy` ≥ 0.
     ///
     /// # Cost
     /// One evaluation per part visited, at its middle; none at a and b. A part at depth j is visited only if its
     /// parent was not excluded, so a function far above zero costs one evaluation, and k places where f comes near or
     /// below zero cost O(k · log₂((b − a) / `width`)) evaluations, with a factor that grows with the overestimate of
     /// L. One allocation each for the stack and the result.
-    pub fn cover(mut f: impl FnMut(f64) -> f64, a: f64, b: f64, constant: f64, width: f64) -> Vec<(f64, f64)> {
+    pub fn cover(
+        mut f: impl FnMut(f64) -> f64,
+        a: f64,
+        b: f64,
+        constant: f64,
+        width: f64,
+        accuracy: f64,
+    ) -> Vec<(f64, f64)> {
         assert!(
             a < b && a.is_finite() && b.is_finite(),
             "a cover is sought in a finite interval a < b, got [{a}, {b}]"
         );
         assert!(constant >= 0.0, "a Lipschitz constant is not negative, got {constant}");
+        assert!(accuracy >= 0.0, "an accuracy is not negative, got {accuracy}");
         assert!(
             width > parameter_resolution_at(a.abs().max(b.abs())),
             "the width of the leaves of a cover lies above the parameter resolution, got {width} on [{a}, {b}]"
@@ -259,7 +280,7 @@ impl Lipschitz {
                 "the function of a cover is finite, got f({middle}) = {value} in [{lo}, {hi}]"
             );
             // Excluded, f keeps the sign of its value over the whole part: above zero it falls away, below it is kept.
-            let excluded = Lipschitz::excludes(value, constant, half);
+            let excluded = Lipschitz::excludes(value, constant, half, accuracy);
             if excluded && value > 0.0 {
                 continue;
             }
@@ -277,26 +298,61 @@ impl Lipschitz {
     }
 }
 
-/// Leaves of [`Lipschitz::isolate`] that share their ends, and whether f changes sign within them.
+/// Leaves of [`Lipschitz::isolate`] that share their ends, whether f crosses zero within them, and the last sample of
+/// f outside the band of the target, with its parameter.
 ///
-/// Invariant: `enclosure` spans the leaves, with the values at its ends. Established by [`Lipschitz::isolate`].
+/// Invariant: `enclosure` spans the leaves, with the values at its ends; `decided` is the last sample with
+/// |f| > target, in the order of t. Established by [`Lipschitz::isolate`].
 struct Run {
     enclosure: Enclosure,
     crossed: bool,
+    decided: Option<(f64, f64)>,
 }
 
 impl Run {
+    /// Takes the sample `value` = f(t), the samples coming in the order of t: a value within the target has no side;
+    /// one outside it on the other side of zero than the last such sample is a crossing between the two, refined by
+    /// [`Roots::find_in`] to |f| < `target` and pushed to `found`.
+    ///
+    /// # Errors
+    /// Those of [`Roots::find_in`].
+    fn sample(
+        &mut self,
+        f: &mut impl FnMut(f64) -> (f64, f64),
+        t: f64,
+        value: f64,
+        target: f64,
+        found: &mut Vec<Isolated>,
+    ) -> Result<(), SolveError> {
+        // Within the target the value is a zero to the caller and takes no side.
+        if value.abs() <= target {
+            return Ok(());
+        }
+        if let Some((t0, f0)) = self.decided
+            && (f0 < 0.0) != (value < 0.0)
+        {
+            let root = Roots::find_in(&mut *f, t0, t, target)?;
+            found.push(Isolated::Root {
+                t: root,
+                enclosure: Enclosure {
+                    t0,
+                    t1: t,
+                    f0,
+                    f1: value,
+                },
+            });
+            self.crossed = true;
+        }
+        self.decided = Some((t, value));
+        Ok(())
+    }
+
     /// Ends the run: its roots are found already; without one it is a touch.
     fn close(self, found: &mut Vec<Isolated>) {
         if !self.crossed {
             found.push(Isolated::Touch(self.enclosure));
         }
     }
-}
-
-/// True if f changes sign over the enclosure, a value of 0 counting as positive.
-fn changes_sign(e: &Enclosure) -> bool {
-    (e.f0 < 0.0) != (e.f1 < 0.0)
 }
 
 #[cfg(test)]
@@ -306,6 +362,56 @@ mod tests {
 
     use super::*;
     use crate::math::{cos, sin, sqrt};
+
+    #[test]
+    fn a_zero_at_a_middle_of_the_halving_is_found_where_f_runs_at_its_lipschitz_bound() {
+        // f = x − 1/2 on [0, 1] with L = 1 exactly: the zero is the first middle, and every cell beside it has
+        // |f(middle)| = L · h up to rounding. With an accuracy the cells are kept and the root found; without one it
+        // may be lost on both sides, which this test does not assert (rounding decides).
+        let f = |x: f64| (x - 0.5, 1.0);
+        let found = Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-3, 1e-12).expect("converges");
+        let roots: Vec<f64> = found
+            .iter()
+            .filter_map(|p| match p {
+                Isolated::Root { t, .. } => Some(*t),
+                Isolated::Touch(_) => None,
+            })
+            .collect();
+        assert_eq!(roots.len(), 1, "{found:?}");
+        assert!((roots[0] - 0.5).abs() < 1e-12, "{found:?}");
+        // The same with a quarter of a period of a sinusoid at its steepest: sin x on [0, 2π] against the level 0 at
+        // π, the middle of the halving, with L = 1.
+        let found = Lipschitz::isolate(|x| (sin(x), cos(x)), 0.0, 2.0 * PI, 1.0, 1e-3, 1e-12).expect("converges");
+        let roots: Vec<f64> = found
+            .iter()
+            .filter_map(|p| match p {
+                Isolated::Root { t, .. } => Some(*t),
+                Isolated::Touch(_) => None,
+            })
+            .collect();
+        assert_eq!(roots.len(), 1, "{found:?}");
+        assert!((roots[0] - PI).abs() < 1e-12, "{found:?}");
+    }
+
+    #[test]
+    fn noise_within_the_target_is_a_touch_and_a_crossing_through_it_one_root() {
+        // |f| ≤ 1e-14 everywhere, flipping its sign a thousand times: a zero to a target of 1e-12, one touch.
+        let noise = |x: f64| (1e-14 * sin(1000.0 * x), 1e-11 * cos(1000.0 * x));
+        let found = Lipschitz::isolate(noise, 0.0, 1.0, 1e-11, 1e-3, 1e-12).expect("converges");
+        assert!(found.len() == 1 && matches!(found[0], Isolated::Touch(_)), "{found:?}");
+        // A line through the noise crosses once.
+        let crossing = |x: f64| (x - 0.5 + 1e-14 * sin(1000.0 * x), 1.0 + 1e-11 * cos(1000.0 * x));
+        let found = Lipschitz::isolate(crossing, 0.0, 1.0, 1.0 + 1e-11, 1e-3, 1e-12).expect("converges");
+        let roots: Vec<f64> = found
+            .iter()
+            .filter_map(|p| match p {
+                Isolated::Root { t, .. } => Some(*t),
+                Isolated::Touch(_) => None,
+            })
+            .collect();
+        assert_eq!(roots.len(), 1, "{found:?}");
+        assert!((roots[0] - 0.5).abs() < 1e-9, "{found:?}");
+    }
 
     /// The polynomial with the power coefficients `c` (c[i] belongs to xⁱ) and its derivative at x, by Horner.
     fn horner(c: &[f64], x: f64) -> (f64, f64) {
@@ -380,17 +486,17 @@ mod tests {
 
     #[test]
     fn excludes_a_cell_whose_value_exceeds_the_constant_times_the_reach() {
-        assert!(Lipschitz::excludes(2.1, 1.0, 2.0));
-        assert!(Lipschitz::excludes(-2.1, 1.0, 2.0));
+        assert!(Lipschitz::excludes(2.1, 1.0, 2.0, 0.0));
+        assert!(Lipschitz::excludes(-2.1, 1.0, 2.0, 0.0));
         // On the boundary a zero may lie on the rim of the cell.
-        assert!(!Lipschitz::excludes(2.0, 1.0, 2.0));
-        assert!(!Lipschitz::excludes(0.0, 0.0, 1.0));
+        assert!(!Lipschitz::excludes(2.0, 1.0, 2.0, 0.0));
+        assert!(!Lipschitz::excludes(0.0, 0.0, 1.0, 0.0));
         // f(x, y) = x² + y² − 1 over the unit square about (3, 3): |∇f| = 2 · |(x, y)| ≤ 2 · |(3.5, 3.5)| on it, the
         // reach √2 / 2, so L · h = 7 < f(3, 3) = 17.
         let reach = sqrt(2.0) / 2.0;
-        assert!(Lipschitz::excludes(17.0, 2.0 * sqrt(24.5), reach));
+        assert!(Lipschitz::excludes(17.0, 2.0 * sqrt(24.5), reach, 0.0));
         // About (0.5, 0.5) the circle runs through the square: f = −0.5 there, L · h = 2 · √2 · √2 / 2 = 2.
-        assert!(!Lipschitz::excludes(-0.5, 2.0 * sqrt(2.0), reach));
+        assert!(!Lipschitz::excludes(-0.5, 2.0 * sqrt(2.0), reach, 0.0));
     }
 
     #[test]
@@ -549,7 +655,7 @@ mod tests {
     fn a_cover_holds_every_point_at_most_zero_and_leaves_out_only_points_above() {
         // (x − 0.1)(x − 0.3)(x − 0.7)(x + 2): at most zero on [0.1, 0.3] and [0.7, 1].
         let c = with_roots(&[0.1, 0.3, 0.7, -2.0]);
-        let cover = Lipschitz::cover(|x| horner(&c, x).0, 0.0, 1.0, lipschitz_of(&c, 1.0), 1e-3);
+        let cover = Lipschitz::cover(|x| horner(&c, x).0, 0.0, 1.0, lipschitz_of(&c, 1.0), 1e-3, 0.0);
         for w in cover.windows(2) {
             assert!(w[0].1 < w[1].0, "ascending and disjoint: {cover:?}");
         }
@@ -583,7 +689,7 @@ mod tests {
             touches_of(&isolated).is_empty() && roots_of(&isolated).len() < 3,
             "the isolation leaves a zero out: {isolated:?}"
         );
-        let cover = Lipschitz::cover(|x| horner(&c, x).0, -0.25, 1.75, lipschitz_of(&c, 2.0), width);
+        let cover = Lipschitz::cover(|x| horner(&c, x).0, -0.25, 1.75, lipschitz_of(&c, 2.0), width, 0.0);
         for x in [-0.1, 0.55, 0.6, 0.65] {
             assert!(covered(&cover, x), "{x} in {cover:?}");
         }
@@ -596,10 +702,10 @@ mod tests {
             count.set(count.get() + 1);
             sin(x) - 2.0
         };
-        assert_eq!(Lipschitz::cover(f, 0.0, 1.0, 1.0, 1e-6), vec![(0.0, 1.0)]);
+        assert_eq!(Lipschitz::cover(f, 0.0, 1.0, 1.0, 1e-6, 0.0), vec![(0.0, 1.0)]);
         assert_eq!(count.get(), 1, "the middle only");
         // Slightly below zero, a part is halved down to the width, but no further, and the leaves are joined.
-        let near = Lipschitz::cover(|_| -1e-9, 0.0, 1.0, 1.0, 0.25);
+        let near = Lipschitz::cover(|_| -1e-9, 0.0, 1.0, 1.0, 0.25, 0.0);
         assert_eq!(near, vec![(0.0, 1.0)]);
     }
 
@@ -610,7 +716,7 @@ mod tests {
             count.set(count.get() + 1);
             2.0 + sin(x)
         };
-        assert!(Lipschitz::cover(f, 0.0, 1.0, 1.0, 1e-6).is_empty());
+        assert!(Lipschitz::cover(f, 0.0, 1.0, 1.0, 1e-6, 0.0).is_empty());
         assert_eq!(count.get(), 1);
     }
 

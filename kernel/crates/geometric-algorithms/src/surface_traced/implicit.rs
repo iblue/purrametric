@@ -29,8 +29,8 @@ impl Search<'_> {
     /// - it falls away where its box, grown by the tolerance, misses the space of the region, or where the box lies
     ///   farther than the tolerance from the implicit surface over its range: D(centre) > h + tol, with D the distance
     ///   from that part of the surface (its projection in closed form) and h half the diagonal of the box
-    ///   ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), since every point within the tolerance of the box lies
-    ///   within h + tol of its centre; or where d stays beyond the tolerance by its first order along the gradients
+    ///   ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`] and the tolerance as the accuracy), since every point
+    ///   within the tolerance of the box lies within h + tol of its centre; or where d stays beyond the tolerance by its first order along the gradients
     ///   over the box ([`Search::beyond_tolerance`]). These replace the overlap of the boxes of the general way and
     ///   its parting along tangents and normals ([`Search::parted`]).
     /// - It falls away where its box lies in one of the zones `zones` (see [`KnownTouch`]): every point at which P
@@ -89,7 +89,7 @@ impl Search<'_> {
             let centre = space.center();
             let from_range = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).1;
             if !space.expanded(self.tol).intersects(&self.region.space)
-                || Lipschitz::excludes(from_range, DISTANCE_LIPSCHITZ, half + self.tol)
+                || Lipschitz::excludes(from_range, DISTANCE_LIPSCHITZ, half, self.tol)
             {
                 continue;
             }
@@ -527,8 +527,9 @@ fn joined(
 /// `e`; `f` returns value and slope, `bend` the slope of the slope or an approximation of it): where the slope changes
 /// sign over e and the extremum m of f there (refined as a root of the slope) lies beyond zero (of the other sign than
 /// f at the start of e), the two roots beside it, which the isolation joined into one place because they lie within
-/// half a leaf; and an end of e where f vanishes within [`PROJECTION_TARGET`] (a root on the end, which the
-/// isolation counts as a touch where f is 0 there and of one sign beside it). Otherwise none.
+/// half a leaf (an end of e within the target on the side of m is that root itself); and an end of e where f vanishes
+/// within [`PROJECTION_TARGET`] (a root on the end, which the isolation counts as a touch where f lies within its
+/// target there and on one side beside it). Otherwise none.
 ///
 /// Decision: no start point where f only comes near zero, unlike the general way of a curve against a surface, which
 /// reports a touch within the tolerance as a point. A branch that touches a rim of a leaf without crossing it lies on
@@ -560,10 +561,21 @@ fn touch_crossings(
             |v: f64| compare_exact(v, 0.0, "a value whose sign brackets a root for the solver") == Ordering::Less;
         if compare_exact(vm, 0.0, "a value whose zero brackets nothing") != Ordering::Equal && side(vm) != side(v0) {
             let mut roots = Vec::with_capacity(2);
-            for (lo, hi) in [(e.t0, m), (m, e.t1)] {
-                if compare_exact(lo, hi, "the ends of an enclosure and its extremum inside, ordered") == Ordering::Less
+            for (lo, vlo, hi, vhi) in [(e.t0, v0, m, vm), (m, vm, e.t1, v1)] {
+                if compare_exact(lo, hi, "the ends of an enclosure and its extremum inside, ordered") != Ordering::Less
                 {
+                    continue;
+                }
+                if bracket(vlo, vhi) {
                     roots.push(Roots::find_in(&f, lo, hi, PROJECTION_TARGET)?);
+                } else {
+                    // The isolation samples f with the target as the band of its zeros, so an end of a touch may lie
+                    // within the target with either sign (f comes back to zero at the end of the run without a
+                    // passage through the band): that end is the root, as below.
+                    let (t, v) = if side(vlo) == side(vm) { (hi, vhi) } else { (lo, vlo) };
+                    if classify(v, PROJECTION_TARGET) == Comparison::Within {
+                        roots.push(t);
+                    }
                 }
             }
             return Ok(roots);

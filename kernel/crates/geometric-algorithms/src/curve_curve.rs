@@ -1016,8 +1016,9 @@ impl<T: Copy> Known<T> {
 /// something that lies in `near` may come within the tolerance `tol`, ascending and disjoint, from f(t) = d − tol,
 /// `excess`: per span the parts whose boxes may come within the tolerance of `near` ([`near_parts`]), and on each the
 /// cover of f ([`Lipschitz::cover`]) with the bound of the speed of the curve over the span as its Lipschitz constant
-/// (a distance from a fixed set is 1-Lipschitz in space, so it changes by at most |C′| per unit of t). A part where f
-/// at its middle exceeds that constant times the reach has d > tol throughout and falls away; the rest are the windows,
+/// (a distance from a fixed set is 1-Lipschitz in space, so it changes by at most |C′| per unit of t) and the target
+/// of the projection as the accuracy of d. A part where f at its middle exceeds that constant times the reach by more
+/// than the accuracy has d > tol throughout and falls away; the rest are the windows,
 /// joined where they meet at the bound of two spans. A part over which the curve has no finite bound of its speed, or
 /// whose leaves would not be wider than the parameter resolution, is a window as a whole: the sampled scan there.
 ///
@@ -1059,7 +1060,7 @@ fn windows(
         for (a, b) in near_parts(curve, (lo, hi), whole, (near, tol)) {
             match constant {
                 Some(constant) if width > 2.0 * resolution => {
-                    for c in Lipschitz::cover(&mut excess, a, b, constant, width) {
+                    for c in Lipschitz::cover(&mut excess, a, b, constant, width, PROJECTION_TARGET) {
                         join(&mut windows, c);
                     }
                 }
