@@ -1,0 +1,15 @@
+description = "Library part 00698406: a tab on a plate, rounded at one end and then at the other with half its length: the contact curve of the second round on the top lies along the smooth edge of the first, which the walk over changes of support took for a change and failed with Unsupported.Support."
+
+# Checked: the library compares this part with the shape the other kernel exported, volume and area within its
+# tolerance (Correct).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 62
+vertices = 40
+genus = 4
+volume = 28566.95324974456
+area = 20289.232893883876
+centroid = [1.394027898710963, -1.6226545894060482, 12.306010328393384]

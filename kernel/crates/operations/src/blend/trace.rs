@@ -3316,7 +3316,14 @@ impl<'w> Builder<'w> {
                 smooth_beyond(self.world, support, contact, crossing, piece.width, lane_t)
                     .is_some_and(|(beyond, _)| caps_beyond_end(self.world, piece, crossing, beyond))
             };
-            if crossed.is_smooth() && !caps() {
+            let along = compare_exact(
+                crossing.t1,
+                crossing.t0,
+                "the ends of the place of a crossing, equal by construction for a hit in a point",
+            ) == Ordering::Greater;
+            // A contact curve along an edge stops at it and changes no support: the strip fills its support up to the
+            // edge (a tab rounded from both ends with half its length, the second round along the first).
+            if !along && crossed.is_smooth() && !caps() {
                 return Err(BlendError::Unsupported(BlendUnsupported::Support(
                     piece.edge,
                     crossed.id(),
@@ -3329,13 +3336,7 @@ impl<'w> Builder<'w> {
                 (Comparison::Greater, Comparison::Less) => false,
             };
             let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id())) || beyond_edge;
-            let along = compare_exact(
-                crossing.t1,
-                crossing.t0,
-                "the ends of the place of a crossing, equal by construction for a hit in a point",
-            ) == Ordering::Greater;
-            // A contact curve along the edge stops at it: the strip fills its support up to the edge, and no ball
-            // reaches beyond it, whatever the convexity of the edge.
+            // No ball reaches beyond such an edge either, whatever its convexity.
             if !along {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
             }
