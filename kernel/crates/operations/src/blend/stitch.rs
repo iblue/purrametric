@@ -899,7 +899,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let beyond_contacts: Vec<bool> = cuts
         .iter()
-        .map(|c| beyond_its_contacts(traced, c, edge_ranges[c.piece]))
+        .map(|c| beyond_its_contacts(traced, c, &edge_ranges))
         .collect();
 
     // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
@@ -912,9 +912,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for r in regions {
         let on_piece: Vec<&SewCut> = cuts
             .iter()
-            .zip(&beyond_faces)
-            .filter(|&(c, &beyond)| !beyond && (c.piece == r.piece || c.other == SewOther::Piece(r.piece)))
-            .map(|(c, _)| c)
+            .enumerate()
+            .filter(|&(k, c)| {
+                let between_pieces = matches!(c.other, SewOther::Piece(_));
+                !beyond_faces[k]
+                    && !(between_pieces && beyond_contacts[k])
+                    && (c.piece == r.piece || c.other == SewOther::Piece(r.piece))
+            })
+            .map(|(_, c)| c)
             .collect();
         all_regions.extend(split_region(world, traced, r, &on_piece));
     }
@@ -2241,20 +2246,24 @@ fn strips(
     out.into_iter().collect()
 }
 
-/// Whether `cut` lies, at its middle, beyond the end of the edge of its piece (over `edge_range` before the splits)
-/// where neither contact curve of the piece lies on a support or on an edge. No ball of the blend touches anything
-/// there, and nothing of the piece there stays. Two pieces on one surface, the rounds of the ends of two arms on one
-/// line, each reach beyond the other: of their two cuts with a wall of one arm, which lie on each other, only that of
-/// the blend of this arm bounds it.
+/// Whether `cut` lies, at its middle, beyond the end of the edge of its piece or of the other piece of the cut (their
+/// ranges before the splits in `edge_ranges`) where neither contact curve of that piece lies on a support or on an edge.
+/// No ball of the blend touches anything there, and nothing of the piece there stays. Two pieces on one surface, the
+/// rounds of the ends of two arms on one line, each reach beyond the other: of their two cuts with a wall of one arm,
+/// which lie on each other, only that of the blend of this arm bounds it. And the extension of a blend beyond its mitre
+/// cuts a third blend that it never meets: that cut splits nothing.
 ///
 /// # Cost
 /// One lookup of the place on the blend and a walk over the rim of the piece.
-fn beyond_its_contacts(traced: &Traced, cut: &SewCut, edge_range: (f64, f64)) -> bool {
-    let piece = &traced.pieces[cut.piece];
-    let (a, b) = piece.range;
-    let uv = cut.on_piece.eval((cut.t0 + cut.t1) / 2.0);
-    let u = piece.blended.place_of(uv, (a + b) / 2.0).x;
-    beyond_contacts_at(traced, cut.piece, u, edge_range)
+fn beyond_its_contacts(traced: &Traced, cut: &SewCut, edge_ranges: &[(f64, f64)]) -> bool {
+    let middle = (cut.t0 + cut.t1) / 2.0;
+    let dead = |i: usize, uv: Vec2| {
+        let piece = &traced.pieces[i];
+        let (a, b) = piece.range;
+        beyond_contacts_at(traced, i, piece.blended.place_of(uv, (a + b) / 2.0).x, edge_ranges[i])
+    };
+    dead(cut.piece, cut.on_piece.eval(middle))
+        || matches!(cut.other, SewOther::Piece(j) if dead(j, cut.on_other.eval(middle)))
 }
 
 /// Whether the cross section at `u` of the piece `i` lies beyond the end of its edge (over `edge_range` before the

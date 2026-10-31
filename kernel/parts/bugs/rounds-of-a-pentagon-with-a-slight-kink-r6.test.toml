@@ -1,0 +1,15 @@
+description = "The prism of bugs/rounds-of-a-pentagon-with-a-slight-kink-r3 with r = 6. The blend of one edge of the kink reaches on beyond its mitre over the top, where its contact curve is free, and cuts a third blend there: a cut that bounds nothing but split that blend at its contact corner, and the round failed with NotManifold from r = 4.5 on. A cut in the extension of a blend beyond its contact curves splits nothing."
+
+# Checked: on the smooth curve of the sweep, 1,898.9, 1,844.1, 1,786.0, 1,661.7 at r = 5, 5.5, 6, 7, whose differences
+# grow evenly with the spandrels.
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 12
+edges = 27
+vertices = 17
+genus = 0
+volume = 1785.9691080068392
+area = 895.2025193005023
+centroid = [2.700538225220419, 9.429490322370466, 4.198181246434762]
