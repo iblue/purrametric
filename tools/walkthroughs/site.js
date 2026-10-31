@@ -1020,7 +1020,11 @@ class Walk {
   fillStops() {
     this.stops.replaceChildren();
     this.data.runs.forEach((r, i) => {
-      const b = element("button", `stop ${this.classOf(r)}`);
+      // A stop that does not give what its catalog expects is marked besides its outcome.
+      const b = element(
+        "button",
+        `stop ${this.classOf(r)}${r.ok ? "" : " is-mismatch"}`,
+      );
       b.type = "button";
       b.id = `${this.root.id}-stop-${i}`;
       b.append(

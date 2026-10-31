@@ -193,7 +193,7 @@ Die Doku wird lokal gebaut und bleibt lokal. Sie liegt in `kernel/target/walkthr
 
 Gebaut wird mit `npm run docs` in `app/`. Das braucht `rust-analyzer` und läuft nicht bei `cargo build` oder `npm run dev` mit:
 
-1. Die Kataloge laufen: Stopps auf `Full`, Zeiten auf `Steps`, Prüfung gegen Erwartung und Snapshot.
+1. Die Kataloge laufen: Stopps auf `Full`, Zeiten auf `Steps`, Prüfung gegen Erwartung und Snapshot. Ein Stopp, der nicht liefert, was der Katalog sagt (oder dessen Schritte nicht freigegeben sind), hält den Bau nicht an: Seine Seite zeigt ihn mit ✗ und der Erwartung, und der Bau meldet es am Ende. Der Bau hält nur an, wenn die Aufzeichnung selbst abbricht.
 2. `rust-analyzer lsif` liefert alle Referenzen.
 3. Der Generator schreibt eine Seite pro Funktion, eine pro Quelldatei und den Index.
 4. Vite bündelt three.js in ein klassisches Skript, weil ein Browser von der Platte keine Module lädt.
@@ -218,7 +218,7 @@ Eine Stufe, deren Eingaben sich nicht geändert haben, läuft nicht noch einmal.
 | ein Stopp im Katalog | Zeit dieses Stopps dazu |
 | Code | etwa 3 Minuten, wie ein Bau von Grund auf |
 
-Ein Stopp wird nur übernommen, wenn er zuletzt bestanden hat. Ein Fehler bleibt also ein Fehler, und der Bau hält bei jedem Lauf wieder an ihm an. `cargo test --workspace` kennt den Schlüssel nicht und rechnet immer alle Stopps; das Gate hängt also nicht an diesem Cache.
+Ein Stopp wird nur übernommen, wenn er zuletzt bestanden hat. Ein Fehler bleibt also ein Fehler und läuft bei jedem Bau wieder, bis er besteht. `cargo test --workspace` kennt den Schlüssel nicht und rechnet immer alle Stopps; das Gate hängt also nicht an diesem Cache.
 
 Ein Stopp, der mit `Internal.*` endet, nennt in `detail` eine Zeile des Codes. Nach einer reinen Änderung an Kommentaren kann sie verrutscht sein, bis sich der Code ändert. Wer sie braucht oder von Grund auf bauen will, löscht `kernel/target/walkthroughs-work`.
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Builds the documentation of the kernel into kernel/target/walkthroughs: the catalogs run, rust-analyzer resolves
-every reference, and the pages are written from the recording, the source and the doc comments. Stops if a catalog
-differs from the kernel or a link has no target. The pages open from the Debug tab of the app or from the disk.
+every reference, and the pages are written from the recording, the source and the doc comments. A stop that does not
+give what its catalog says is a verdict the pages show at the stop, and the build reports it at its end; the build stops
+only if the recording itself breaks down or a link has no target. The pages open from the Debug tab of the app or
+from the disk.
 
 A stage whose inputs have not changed is not repeated, and that is decided by their content, not by their dates:
 
@@ -89,6 +91,21 @@ def once(name, key, work, *outputs):
     stamp.write_text(key)
 
 
+def record():
+    """Runs the catalogs and returns whether every stop passed. The recording ends with status 1 if a stop gives
+    something else than its catalog says, two runs of a stop differ, a step changed and is not approved, or an error is
+    uncovered: verdicts, which the pages show at the stop (✗ with what was expected), so the build goes on. Any other
+    status means the recording itself broke down, and the build stops."""
+    result = subprocess.run(
+        [str(BINARY), str(KERNEL), str(WORK / 'recording')],
+        cwd=ROOT,
+        env={**os.environ, 'WALKTHROUGH_CODE': code_key()},
+    )
+    if result.returncode not in (0, 1):
+        sys.exit(f'the recording broke down with status {result.returncode}')
+    return result.returncode == 0
+
+
 def semantic_index():
     """Lets rust-analyzer resolve every reference of the kernel."""
     with open(WORK / 'index.lsif', 'w') as index:
@@ -102,7 +119,7 @@ def main():
     (OUT / 'src').mkdir(exist_ok=True)
     build = lambda: run('cargo', 'build', '--release', '-p', 'pm-testing', '--bin', 'walkthrough', cwd=KERNEL)
     once('binary', code_key(), build, BINARY, DEP_INFO)
-    run(BINARY, KERNEL, WORK / 'recording', env={**os.environ, 'WALKTHROUGH_CODE': code_key()})
+    passed = record()
     source = source_key()
     once('lsif', source, semantic_index, WORK / 'index.lsif')
     indexer = digest(contents([TOOLS / 'kernel_index.py', TOOLS / 'rust_source.py']))
@@ -114,6 +131,8 @@ def main():
     shutil.copy(TOOLS / 'site.css', OUT)
     run('npx', 'vite', 'build', '--config', TOOLS / 'three.config.mjs', cwd=APP, env={**os.environ, 'PM_DOCS_OUT': OUT})
     script('check.py', OUT)
+    if not passed:
+        print('NOT EVERY STOP PASSED: the pages show each such stop with ✗ and what its catalog expects (see above)')
 
 
 main()
