@@ -89,6 +89,12 @@ impl PCurveEval for Ellipse2 {
         Some(Vec2::new(u, v))
     }
 
+    /// c″ = −(c − centre): the sum of the semi-axes bounds every coordinate.
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        let bound = self.major + self.minor;
+        Some(Vec2::new(bound, bound))
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)

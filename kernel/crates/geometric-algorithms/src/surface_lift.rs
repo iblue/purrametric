@@ -468,6 +468,9 @@ fn within(
             levels
         }
     };
+    let curvature = pcurve
+        .second_derivative_bound()
+        .map_or(f64::INFINITY, |b| b.component(axis));
     let mut crossings: Vec<f64> = Vec::new();
     let mut touches: Vec<(f64, f64)> = Vec::new();
     for level in levels {
@@ -482,7 +485,7 @@ fn within(
             let d = pcurve.derivatives(t, 1);
             (d.at(0).component(axis) - level, d.at(1).component(axis))
         };
-        for place in Lipschitz::isolate(f, t0, t1, bound, width, resolution)? {
+        for place in Lipschitz::isolate_curved(f, t0, t1, (bound, curvature), width, resolution)? {
             match place {
                 Isolated::Root { t, .. } => crossings.push(t),
                 Isolated::Touch(place) => touches.push((place.t0, place.t1)),

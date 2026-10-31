@@ -106,6 +106,11 @@ impl PCurveEval for Sinusoid2 {
         Some(Vec2::new(self.rate.abs(), v))
     }
 
+    /// u is linear; v″ = −(a·cos t + b·sin t), of the amplitude of the wave.
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        Some(Vec2::new(0.0, Vec2::new(self.cos, self.sin).length()))
+    }
+
     /// Defined everywhere.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)

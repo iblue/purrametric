@@ -262,10 +262,37 @@ impl Lipschitz {
     /// assert!(matches!(places[..], [Isolated::Touch(_)]));
     /// ```
     pub fn isolate(
-        mut f: impl FnMut(f64) -> (f64, f64),
+        f: impl FnMut(f64) -> (f64, f64),
         a: f64,
         b: f64,
         constant: f64,
+        width: f64,
+        target: f64,
+    ) -> Result<Vec<Isolated>, SolveError> {
+        Lipschitz::isolate_curved(f, a, b, (constant, f64::INFINITY), width, target)
+    }
+
+    /// [`Lipschitz::isolate`] with a bound of |f″| as well, `curvature` in (L, M): a part of half width h falls away by
+    /// the smaller of L and |f′(m)| + M · h at its middle m, the bound of |f′| on the part by the mean value theorem.
+    /// Near a double zero the first test visits a stretch that shrinks like the square root of the width of a part, and
+    /// leaves as narrow as the resolution of a level stand in a row there (a sinusoid that touches a level has a stretch
+    /// of 10⁶ leaves within the resolution of 10⁻¹³); the second excludes a part at a distance of a few widths from the
+    /// zero, and a part on which f stays within `target` by the same bound is a leaf whatever its width, so that a
+    /// touch costs a few parts per level like a root.
+    ///
+    /// # Preconditions
+    /// As for [`Lipschitz::isolate`]; f returns the derivative as well; M ≥ 0 bounds |f″| on [a, b], or is infinite.
+    ///
+    /// # Errors
+    /// As for [`Lipschitz::isolate`].
+    ///
+    /// # Cost
+    /// As for [`Lipschitz::isolate`], without the stretch about a double zero.
+    pub fn isolate_curved(
+        mut f: impl FnMut(f64) -> (f64, f64),
+        a: f64,
+        b: f64,
+        (constant, curvature): (f64, f64),
         width: f64,
         target: f64,
     ) -> Result<Vec<Isolated>, SolveError> {
@@ -297,17 +324,20 @@ impl Lipschitz {
         while let Some(part) = stack.pop() {
             let half = (part.t1 - part.t0) / 2.0;
             let tm = part.t0 + half;
-            let fm = f(tm).0;
+            let (fm, dm) = f(tm);
             assert!(
                 part.f0.is_finite() && part.f1.is_finite() && fm.is_finite(),
                 "the function of an isolation is finite, got f({tm}) = {fm} in {part:?}"
             );
-            let excluded = Lipschitz::excludes(fm, constant, half, target);
+            let local = constant.min(dm.abs() + curvature * half);
+            let excluded = Lipschitz::excludes(fm, local, half, target);
+            // Within the target over the whole part, f has no side anywhere in it: halving it tells nothing.
+            let halved = part.t1 - part.t0 > width && fm.abs() + local * half > target;
             if recording {
                 let depth = crate::log2((b - a) / (part.t1 - part.t0)).round() as u32;
                 let outcome = if excluded {
                     PartOutcome::Excluded
-                } else if part.t1 - part.t0 > width {
+                } else if halved {
                     PartOutcome::Halved
                 } else {
                     PartOutcome::Leaf
@@ -333,7 +363,7 @@ impl Lipschitz {
                 f0: fm,
                 f1: part.f1,
             };
-            if part.t1 - part.t0 > width {
+            if halved {
                 stack.push(right);
                 stack.push(left);
                 continue;
@@ -628,6 +658,35 @@ mod tests {
             }
         }
         roots
+    }
+
+    /// The double zero of 1 − cos t at 0 through the second test, with the parts it visits.
+    fn parts_about_a_touch(curvature: f64) -> (usize, Vec<Isolated>) {
+        let mut visits = 0;
+        let f = |t: f64| {
+            visits += 1;
+            (1.0 - cos(t), sin(t))
+        };
+        let found = Lipschitz::isolate_curved(f, -1.0, 2.0, (1.0, curvature), 1e-9, 1e-13).expect("converges");
+        (visits, found)
+    }
+
+    #[test]
+    fn a_bound_of_the_second_derivative_makes_a_touch_cheap_and_finds_the_same() {
+        let (plain, touch) = parts_about_a_touch(f64::INFINITY);
+        let (curved, same) = parts_about_a_touch(1.0);
+        // The stretch within the target about the touch is a few leaves, not as many as fit in a row.
+        assert!(matches!(touch[..], [Isolated::Touch(_)]));
+        assert!(matches!(same[..], [Isolated::Touch(_)]));
+        assert!(plain > 50 * curved, "{plain} against {curved} parts");
+    }
+
+    #[test]
+    fn a_bound_of_the_second_derivative_finds_the_same_roots() {
+        let f = |t: f64| (sin(t), cos(t));
+        let plain = Lipschitz::isolate(f, 0.5, 7.0, 1.0, 1e-3, 1e-12).expect("converges");
+        let curved = Lipschitz::isolate_curved(f, 0.5, 7.0, (1.0, 1.0), 1e-3, 1e-12).expect("converges");
+        assert_eq!(roots_of(&plain), roots_of(&curved));
     }
 
     #[test]

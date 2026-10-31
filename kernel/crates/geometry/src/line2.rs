@@ -81,6 +81,10 @@ impl PCurveEval for Line2 {
         Some(Vec2::new(self.direction.x.abs(), self.direction.y.abs()))
     }
 
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        Some(Vec2::ZERO)
+    }
+
     /// Unbounded.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)

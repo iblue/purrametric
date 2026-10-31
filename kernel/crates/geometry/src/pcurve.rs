@@ -78,6 +78,10 @@ impl PCurveEval for PCurve {
         each!(self, c => c.derivative_bound(t0, t1))
     }
 
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        each!(self, c => c.second_derivative_bound())
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         each!(self, c => c.domain(t0, t1))
     }

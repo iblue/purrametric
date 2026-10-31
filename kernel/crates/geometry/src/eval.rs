@@ -598,6 +598,16 @@ pub trait PCurveEval {
     /// O(1) for the analytic types; for the others one pass over the pieces of the range per coordinate.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2>;
 
+    /// A bound per coordinate of the second derivative |c″| over the whole curve: for an isolation of the places where
+    /// a coordinate reaches a level ([`pm_numerics::Lipschitz::isolate_curved`]), which costs little at a touch with
+    /// it. Empty where the type has no bound in closed form.
+    ///
+    /// # Cost
+    /// O(1).
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        None
+    }
+
     /// The part of [t0, t1] in which the curve is defined.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;
 
