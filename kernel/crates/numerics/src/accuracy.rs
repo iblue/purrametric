@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance, larger_exact};
-use crate::math::sqrt;
+use crate::math::{asin, sqrt};
 
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
 ///
@@ -218,6 +218,22 @@ pub fn total_order_key(x: f64) -> i64 {
     bits ^ ((((bits >> 63) as u64) >> 1) as i64)
 }
 
+/// The half angle under which a ball of the radius `radius` appears from a point at the distance `distance` from its
+/// centre: asin(radius / distance). Empty where the ball reaches the point within the linear resolution: the directions
+/// to its points then take every angle, and no angle is the answer that holds either way.
+///
+/// # Preconditions
+/// `radius` ≥ 0, `distance` ≥ 0.
+///
+/// # Cost
+/// O(1).
+pub fn ball_half_angle(radius: f64, distance: f64) -> Option<f64> {
+    match compare_with_tolerance(radius, distance, LINEAR_RESOLUTION) {
+        Comparison::Less => Some(asin(radius / distance)),
+        Comparison::Within | Comparison::Greater => None,
+    }
+}
+
 /// True if two curves that leave a common point at the angle `angle` to each other, with curvatures (in the plane
 /// they lie in, signed alike) that differ by `curvature_difference`, leave along the same tangent within the tolerance
 /// `tol`. Two directions are equal in the tolerance model if they part by at most the tolerance over the length that
@@ -285,6 +301,15 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ball_appears_under_the_arcsine_until_it_reaches_the_point() {
+        assert_eq!(ball_half_angle(1.0, 2.0), Some(asin(0.5)));
+        assert_eq!(ball_half_angle(0.0, 2.0), Some(0.0));
+        assert_eq!(ball_half_angle(2.0, 2.0), None);
+        assert_eq!(ball_half_angle(2.0, 2.0 + LINEAR_RESOLUTION / 2.0), None);
+        assert_eq!(ball_half_angle(3.0, 2.0), None);
+    }
 
     #[test]
     fn the_larger_tolerance_bounds_both_on_either_side() {

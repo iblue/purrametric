@@ -5,8 +5,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, asin, atan2, classify,
-    compare_exact, compare_with_tolerance, cos_sin_derivative, sin_cos,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2,
+    ball_half_angle, classify, compare_exact, cos_sin_derivative, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, union3};
@@ -318,12 +318,11 @@ impl AnalyticSurface for Sphere {
         );
         let towards = bounds.center() - self.frame.origin();
         let (distance, half) = (towards.length(), bounds.diagonal() / 2.0);
-        // A ball within the linear resolution of the centre may reach it: no statement, which holds either way.
-        match compare_with_tolerance(half, distance, LINEAR_RESOLUTION) {
-            Comparison::Within | Comparison::Greater => return NormalCone::all(),
-            Comparison::Less => {}
+        // A ball that reaches the centre leaves no statement, which holds either way.
+        match ball_half_angle(half, distance) {
+            Some(angle) => NormalCone::rounded(towards * (self.frame.sigma() / distance), angle),
+            None => NormalCone::all(),
         }
-        NormalCone::rounded(towards * (self.frame.sigma() / distance), asin(half / distance))
     }
 }
 
