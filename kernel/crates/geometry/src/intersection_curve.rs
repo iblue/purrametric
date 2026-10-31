@@ -2002,6 +2002,16 @@ impl TracedBranch {
     /// # Preconditions
     /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
     fn locate(&self, t: f64) -> (&PieceChunk, f64, f64) {
+        let (_, chunk, local, turns) = self.locate_along(t);
+        (chunk, local, turns)
+    }
+
+    /// [`TracedBranch::locate`] with the direction of the chunk, for what the chunk of pieces is built from: the chunk
+    /// of the guide with its index in that direction.
+    ///
+    /// # Preconditions
+    /// As for [`TracedBranch::locate`].
+    fn locate_along(&self, t: f64) -> (Direction, &PieceChunk, f64, f64) {
         let (direction, local, turns) = if self.closed {
             let (local, turns) = self.first_turn(t);
             (Direction::Ahead, local, turns)
@@ -2018,14 +2028,14 @@ impl TracedBranch {
                         let (a, b) = end.spline.pieces.range();
                         let at = if direction == Direction::Ahead { b } else { a };
                         if same_parameter(local, at) {
-                            return (end, at, turns);
+                            return (direction, end, at, turns);
                         }
                     }
                     None if compare_exact(local, 0.0, "the seed at exactly 0, which is located itself")
                         != Ordering::Equal
                         && same_parameter(local, 0.0) =>
                     {
-                        return self.locate(0.0);
+                        return self.locate_along(0.0);
                     }
                     None => {}
                 }
@@ -2044,7 +2054,7 @@ impl TracedBranch {
                     "a parameter against the range of a chunk, whose ends are nodes",
                 ) != Ordering::Greater
             {
-                return (chunk, local, turns);
+                return (direction, chunk, local, turns);
             }
             last = Some(chunk);
         }
@@ -2420,29 +2430,18 @@ impl IntersectionCurve {
     /// perpendicular to the tangent of the guide. For checks.
     ///
     /// # Preconditions
-    /// t lies in the domain of the curve.
+    /// t lies in the domain of the curve, or beyond its end by at most the parameter resolution.
     ///
     /// # Errors
     /// [`SolveError`] if the corrector does not converge.
     pub fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
         let branch = &self.branch;
-        let (direction, local, turns) = if branch.closed {
-            let (local, turns) = branch.first_turn(t);
-            (Direction::Ahead, local, turns)
-        } else {
-            (branch.direction_of(t), t, 0.0)
-        };
-        for k in 0.. {
-            let chunk = branch
-                .chunk(direction, k)
-                .unwrap_or_else(|| panic!("t = {t} lies beyond the reach of the intersection curve"));
-            let end = chunk.nodes[chunk.nodes.len() - 1].t;
-            if direction.reaches(end, local) {
-                let point = branch.exact_on(&chunk.nodes, local)?;
-                return Ok(self.winded(point, turns).placed(&self.placement, self.swapped));
-            }
-        }
-        unreachable!("the loop over the chunks returns")
+        let (direction, piece, local, turns) = branch.locate_along(t);
+        let chunk = branch
+            .chunk(direction, piece.index)
+            .expect("a chunk of pieces is built from the chunk of the guide with its index");
+        let point = branch.exact_on(&chunk.nodes, local)?;
+        Ok(self.winded(point, turns).placed(&self.placement, self.swapped))
     }
 
     /// A point of the branch moved by the winding of `turns` periods on a closed branch.
