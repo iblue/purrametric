@@ -582,10 +582,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'evidence.Around': 'Umgeben von',
 
   'error.unknownCode': 'Der Kernel hat einen Fehler gemeldet, für den es hier keinen Text gibt ({code}).',
+  'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
+  'warning.Sweep.SelfIntersecting':
+    'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'error.Parameter.RegionsFromDifferentSketches':
     'Die Bereiche liegen in mehr als einer Skizze ({objects}). Bereiche einer Skizze wählen.',
   'error.Parameter.EndOnWrongSide':
     'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
+  'error.Parameter.EndInSketchPlane':
+    'Der Eckpunkt {o0} liegt in der Ebene der Skizze: Es gibt keine Länge zum Extrudieren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.DistanceNegative': 'Der Abstand darf nicht negativ sein (er ist {n0} mm).',
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',

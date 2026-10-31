@@ -2,7 +2,7 @@ description = "A box of 20 × 10 × 10, then a circle on Top extruded downwards 
 
 [fails]
 feature = "Extrude 2"
-error = "Parameter.EndOnWrongSide"
+error = "Parameter.EndInSketchPlane"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

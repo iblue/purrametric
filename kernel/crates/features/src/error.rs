@@ -56,12 +56,18 @@ pub enum FeatureError {
 pub enum ParameterError {
     /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
     RegionsFromDifferentSketches(Vec<Name>),
-    /// Extrude with an end up to a vertex: the vertex does not lie on the side the extrusion goes to, or in the plane.
+    /// Extrude with an end up to a vertex: the vertex lies behind the sketch, not on the side the extrusion goes to.
     EndOnWrongSide {
         /// The vertex.
         vertex: Name,
         /// Its distance from the plane of the sketch, with sign, in the direction of the side.
         distance: f64,
+    },
+    /// Extrude with an end up to a vertex: the vertex lies in the plane of the sketch, on neither side, so there is no
+    /// length to extrude.
+    EndInSketchPlane {
+        /// The vertex.
+        vertex: Name,
     },
     /// Extrude: a blind or symmetric length not above 0.
     LengthNotPositive {

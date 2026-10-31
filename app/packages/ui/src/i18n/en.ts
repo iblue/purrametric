@@ -562,10 +562,14 @@ export const en = {
   'evidence.Around': 'Around',
 
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
+  'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
+  'warning.Sweep.SelfIntersecting':
+    'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
   'error.Parameter.RegionsFromDifferentSketches':
     'The regions lie in more than one sketch ({objects}). Choose regions of one sketch.',
   'error.Parameter.EndOnWrongSide':
     'The vertex {o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
+  'error.Parameter.EndInSketchPlane': 'The vertex {o0} lies in the plane of the sketch: there is no length to extrude.',
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.DistanceNegative': 'The distance must not be negative (it is {n0} mm).',
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',

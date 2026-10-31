@@ -117,6 +117,9 @@ impl Coded for ParameterError {
             ParameterError::RegionsFromDifferentSketches(sketches) => {
                 data.segment("RegionsFromDifferentSketches").objects(sketches);
             }
+            ParameterError::EndInSketchPlane { vertex } => {
+                data.segment("EndInSketchPlane").objects([vertex]);
+            }
             ParameterError::EndOnWrongSide { vertex, distance } => {
                 data.segment("EndOnWrongSide").objects([vertex]).number(*distance);
             }
