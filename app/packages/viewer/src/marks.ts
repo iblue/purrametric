@@ -2,9 +2,15 @@
 // in the middle), the arrowheads (filled for the origin and dimensions, stroked for debug arrows, of one geometry), and
 // the triad of the world's axes in the corner of the view. The viewer draws the origin of the world and the triad with
 // them, the UI the origin of an open sketch.
-import type { ArrowHeadShape, ScreenPoint } from './api';
+import type { ArrowHeadShape, ScreenPoint, Vec3 } from './api';
 import { screenDelta, screenDistance, screenLength } from './math/screen';
-import { ARROW_HEAD_LENGTH, FILLED_ARROW_HEAD, ORIGIN_DOT_RADIUS, ORIGIN_LINE_WIDTH } from './render/palette';
+import {
+  ARROW_HEAD_LENGTH,
+  FILLED_ARROW_HEAD,
+  ORIGIN_AXIS_PIXELS,
+  ORIGIN_DOT_RADIUS,
+  ORIGIN_LINE_WIDTH,
+} from './render/palette';
 
 /** What drawing a filled path needs of a 2D context. */
 export type PathContext = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'closePath' | 'fill'>;
@@ -129,4 +135,34 @@ export function paintOriginMark(
   context.arc(origin.x, origin.y, ORIGIN_DOT_RADIUS, 0, 2 * Math.PI);
   context.fill();
   context.restore();
+}
+
+/**
+ * Draws the mark of an origin in `color`: the unit `axes` ([`ORIGIN_AXIS_PIXELS`] pixels of the world long, so
+ * `pixel` is the size of a CSS pixel in the units of `project`), each with an arrowhead, and a dot on the origin
+ * (see [`paintOriginMark`]). `project` takes the origin and the tips of the axes, in the coordinates the axes are given
+ * in. Returns the origin on the screen and the ends of the axes as drawn (see [`originAxisEnd`]), or none, drawing
+ * nothing, if the origin is behind the camera.
+ *
+ * # Preconditions
+ * None.
+ */
+export function paintOriginAxes(
+  context: CanvasRenderingContext2D,
+  pixel: number,
+  project: (point: Vec3) => ScreenPoint | null,
+  axes: readonly Vec3[],
+  color: string,
+): { readonly origin: ScreenPoint; readonly ends: readonly ScreenPoint[] } | null {
+  const origin = project([0, 0, 0]);
+  if (origin === null) {
+    return null;
+  }
+  const length = ORIGIN_AXIS_PIXELS * pixel;
+  const ends = axes
+    .map((axis) => project([axis[0] * length, axis[1] * length, axis[2] * length]))
+    .map((end) => (end === null ? null : originAxisEnd(origin, end)))
+    .filter((end): end is ScreenPoint => end !== null);
+  paintOriginMark(context, origin, ends, color);
+  return { origin, ends };
 }

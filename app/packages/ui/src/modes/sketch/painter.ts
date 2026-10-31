@@ -3,14 +3,7 @@
 // screen, so the painter records the projected sketch as the screen index that hit tests and snapping use.
 import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import {
-  emphasisCssColor,
-  ORIGIN_AXIS_PIXELS,
-  ORIGIN_COLOR,
-  originAxisEnd,
-  paintOriginMark,
-  strokeScreenPath,
-} from '@purrametric/viewer/api';
+import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath } from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
@@ -242,21 +235,19 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
 
 type Project = (position: SketchPosition) => ScreenPoint | null;
 
+/** The axes of a sketch's origin: its x and y axes. */
+const SKETCH_AXES: readonly SketchPosition[] = [
+  [1, 0, 0],
+  [0, 1, 0],
+];
+
 /**
  * Draws the sketch's origin in `color`: its x and y axes from (0, 0), as the viewer draws the origin of the world, and
  * returns its mark on the screen.
  */
 function drawOrigin(overlay: OverlayContext, project: Project, name: NameId, color: string): ScreenOrigin | null {
-  const origin = project([0, 0, 0]);
-  if (!origin) {
-    return null;
-  }
-  const length = ORIGIN_AXIS_PIXELS * overlay.pixel;
-  const ends = [project([length, 0, 0]), project([0, length, 0])]
-    .map((end) => (end === null ? null : originAxisEnd(origin, end)))
-    .filter((end): end is ScreenPoint => end !== null);
-  paintOriginMark(overlay.context, origin, ends, color);
-  return { name, screen: origin, ends };
+  const mark = paintOriginAxes(overlay.context, overlay.pixel, (point) => project(point), SKETCH_AXES, color);
+  return mark && { name, screen: mark.origin, ends: mark.ends };
 }
 
 function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchView>, project: Project): void {

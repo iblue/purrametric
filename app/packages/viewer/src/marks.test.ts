@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ScreenPoint } from './api';
+import type { ScreenPoint, Vec3 } from './api';
 import {
   arrowHeadBase,
   fillArrowHead,
   originAxisEnd,
+  paintOriginAxes,
   type PathContext,
   strokeScreenPath,
   type StrokeContext,
 } from './marks';
-import { ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, emphasisCssColor, FILLED_ARROW_HEAD } from './render/palette';
+import {
+  ARROW_HEAD_HALF_WIDTH,
+  ARROW_HEAD_LENGTH,
+  emphasisCssColor,
+  FILLED_ARROW_HEAD,
+  ORIGIN_AXIS_PIXELS,
+} from './render/palette';
 
 /** A context that records the corners of the paths it fills. */
 function recorder(): { context: PathContext; fills: ScreenPoint[][] } {
@@ -109,6 +116,65 @@ describe('originAxisEnd', () => {
     const origin = { x: 100, y: 100 };
     expect(originAxisEnd(origin, { x: 126, y: 100 })).toEqual({ x: 126, y: 100 });
     expect(originAxisEnd(origin, { x: 100, y: 100 + ARROW_HEAD_LENGTH / 2 })).toBeNull();
+  });
+});
+
+/** A 2D context that records the starts of the lines it strokes; every other method does nothing. */
+function lineStarts(): { readonly context: CanvasRenderingContext2D; readonly lines: ScreenPoint[][] } {
+  const lines: ScreenPoint[][] = [];
+  const target = {
+    moveTo: (x: number, y: number) => lines.push([{ x, y }]),
+    lineTo: (x: number, y: number) => lines.at(-1)?.push({ x, y }),
+  };
+  const context = new Proxy(target, {
+    get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
+    set: () => true,
+  });
+  // The proxy answers every other method of the interface with a function that does nothing.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return { context: context as unknown as CanvasRenderingContext2D, lines };
+}
+
+/** A view looking along z with the origin at (100, 100) on the screen, one unit per pixel, y up. */
+const topView = (point: Vec3): ScreenPoint | null => ({ x: 100 + point[0], y: 100 - point[1] });
+
+describe('paintOriginAxes', () => {
+  const axes: readonly Vec3[] = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+
+  it('draws a line from the origin to the end of every axis seen, and returns them with the origin', () => {
+    const { context, lines } = lineStarts();
+    const mark = paintOriginAxes(context, 1, topView, axes.slice(0, 2), '#000');
+    const origin = { x: 100, y: 100 };
+    const ends = [
+      { x: 100 + ORIGIN_AXIS_PIXELS, y: 100 },
+      { x: 100, y: 100 - ORIGIN_AXIS_PIXELS },
+    ];
+    expect(mark).toEqual({ origin, ends });
+    expect(lines.filter((line) => line.length === 2)).toEqual(ends.map((end) => [origin, end]));
+  });
+
+  it('scales the axes with the size of a pixel', () => {
+    const { context } = lineStarts();
+    expect(paintOriginAxes(context, 2, topView, [[1, 0, 0]], '#000')?.ends).toEqual([
+      { x: 100 + 2 * ORIGIN_AXIS_PIXELS, y: 100 },
+    ]);
+  });
+
+  it('leaves out an axis seen end-on and one behind the camera', () => {
+    const { context } = lineStarts();
+    const behind = (point: Vec3) => (point[1] === 0 ? topView(point) : null);
+    expect(paintOriginAxes(context, 1, topView, axes, '#000')?.ends).toHaveLength(2);
+    expect(paintOriginAxes(context, 1, behind, axes, '#000')?.ends).toHaveLength(1);
+  });
+
+  it('draws nothing where the origin is behind the camera', () => {
+    const { context, lines } = lineStarts();
+    expect(paintOriginAxes(context, 1, () => null, axes, '#000')).toBeNull();
+    expect(lines).toEqual([]);
   });
 });
 

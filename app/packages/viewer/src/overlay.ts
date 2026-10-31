@@ -10,12 +10,11 @@ import { paintDebugMarkers } from './debug-overlay';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
-import { originAxisEnd, paintOriginMark } from './marks';
+import { paintOriginAxes } from './marks';
 import { X_AXIS, Y_AXIS, Z_AXIS } from './math/vec3';
 import {
   AXIS_COLORS,
   cssColor,
-  ORIGIN_AXIS_PIXELS,
   ORIGIN_COLOR,
   SKETCH_STROKE,
   TRIAD_AXIS_PIXELS,
@@ -114,15 +113,7 @@ export function paintTriad(
 
 /** Draws the origin of the world: its three axes with arrows, [`ORIGIN_AXIS_PIXELS`] long across the view. */
 function paintWorldOrigin(overlay: OverlayContext): void {
-  const origin = overlay.project([0, 0, 0]);
-  if (origin === null) {
-    return;
-  }
-  const length = ORIGIN_AXIS_PIXELS * overlay.pixel;
-  const ends = WORLD_AXES.map((axis) => overlay.project([axis[0] * length, axis[1] * length, axis[2] * length]))
-    .map((end) => (end === null ? null : originAxisEnd(origin, end)))
-    .filter((end): end is ScreenPoint => end !== null);
-  paintOriginMark(overlay.context, origin, ends, ORIGIN_COLOR);
+  paintOriginAxes(overlay.context, overlay.pixel, (point) => overlay.project(point), WORLD_AXES, ORIGIN_COLOR);
 }
 
 /**
