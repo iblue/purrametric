@@ -55,15 +55,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 55,
-        "CurveEvaluations": 6856,
+        "Classifications": 63,
+        "CurveEvaluations": 6880,
         "CurveSurfaceIntersections": 131,
         "LeafCopies": 9,
         "NewtonSolves": 11,
         "Projections": 2546,
         "QuadratureIntervals": 12,
         "RootSteps": 70,
-        "SurfaceEvaluations": 1619,
+        "SurfaceEvaluations": 1627,
         "SurfaceIntersections": 19
       }
     }
