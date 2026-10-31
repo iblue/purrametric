@@ -39,10 +39,10 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, Range, SolveError,
-    SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, largest_exact,
-    same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
+    Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact,
+    largest_exact, same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
@@ -2049,13 +2049,13 @@ impl BlendSurface {
             let rate = self.fitted(u, 1)[1];
             let forward =
                 Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)).range(c.contacts[0].v, c.contacts[1].v);
-            // The band folds where it does not move forward; there is no third answer, and at zero it stands still,
-            // which folds as well: the bound is the decision.
-            compare_exact(
-                forward.lo(),
-                0.0,
-                "the least forward motion of the band against zero, where it stops moving forward",
-            ) != Ordering::Greater
+            // The band folds where it does not move forward. u runs along the spine as a length, so the motion per u
+            // is a ratio of lengths, the sine of an angle: below the angular resolution the band stands still, which
+            // folds as well.
+            match classify(forward.lo(), ANGULAR_RESOLUTION) {
+                Comparison::Greater => false,
+                Comparison::Less | Comparison::Within => true,
+            }
         })
     }
 

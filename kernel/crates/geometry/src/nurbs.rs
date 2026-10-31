@@ -26,9 +26,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError, Transform, Vec2, Vec3,
-    binomial, compare_exact, compare_parameters, larger_exact, largest_exact, parameter_resolution_at, same_parameter,
-    smaller_exact, sqrt,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError,
+    Transform, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, larger_exact, largest_exact,
+    parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -104,13 +104,14 @@ impl<P: InnerProductSpace> Extension<P> {
         let length = EXTENSION_TRANSITION_SPANS * width;
         let (dd, ed) = (outward.dot(outward), bend.dot(outward));
         let decrease = smaller_exact(ed, 0.0, "a dot product and 0, the smaller of which bounds the decrease");
-        // The bound of the speed is the decision of the formula: at 0 the derivative vanishes from s = ℓ on, and the
-        // reach below is ℓ there, continuous with every negative bound.
-        let regular = compare_exact(
-            dd + length / 2.0 * decrease,
-            0.0,
-            "a bound of the speed as the formula gives it: positive is regular for every s, else the reach follows",
-        ) == Ordering::Greater;
+        // The bound is the speed at s = ℓ along D times |D|: relative to |D|² the sine of an angle in length ratios. At
+        // 0 the derivative vanishes from s = ℓ on, and the reach below is ℓ there, continuous with every negative
+        // bound; within the angular resolution the speed has vanished as well, and the reach stays ℓ instead of jumping
+        // to no end at all for the rounding of a bound just above 0.
+        let regular = match classify(dd + length / 2.0 * decrease, ANGULAR_RESOLUTION * dd) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
         let reach = if regular {
             f64::INFINITY
         } else {
