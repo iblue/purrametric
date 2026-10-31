@@ -2480,6 +2480,11 @@ impl<'s> Search<'s> {
         seed: GuidePoint,
         preset: [Option<TouchZone>; 2],
     ) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
+        // A seed where the surfaces do not cut across: they touch along a curve no closed form gives, e.g. a torus and
+        // a cylinder tangent along a circle, where another branch meets it.
+        if self.pair.node(seed, 0.0).is_none() {
+            return Err(IntersectionError::Tangential(seed.position));
+        }
         let traced = IntersectionCurve::new(self.pair.clone(), seed, false);
         let open = Arc::new(if preset == [None, None] {
             traced
