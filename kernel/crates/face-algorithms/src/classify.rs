@@ -31,12 +31,23 @@ pub(crate) fn classify<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Containmen
 /// [`classify`], with the lanes near the point and the paths found through `index` (built over `source`) instead of
 /// testing the box of every lane.
 pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Containment {
+    attempt_in(source, uv, index).unwrap_or_else(|| {
+        inconsistent(
+            source,
+            format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
+        )
+    })
+}
+
+/// [`classify_in`], empty where every path to `uv` is degenerate: on a face whose loops an operation is rebuilding, as
+/// the sewing of a blend asks, that is no defect of a finished face.
+pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Option<Containment> {
     Trace::count(Counter::Classifications, 1);
     if source.loop_count() == 0 {
-        return Containment::Inside;
+        return Some(Containment::Inside);
     }
     if let Some(boundary) = boundary_in_space(source, uv, index) {
-        return boundary;
+        return Some(boundary);
     }
     // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
     // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
@@ -60,16 +71,10 @@ pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opt
             }
         })
     };
-    let decided = match index {
+    match index {
         Some(ix) => ix.nearest_first(uv).find_map(from),
         None => source.lanes().find_map(from),
-    };
-    decided.unwrap_or_else(|| {
-        inconsistent(
-            source,
-            format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
-        )
-    })
+    }
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately

@@ -300,6 +300,13 @@ pub trait FaceAlgorithmsFaceRef {
     /// As [`FaceAlgorithmsFaceRef::classify`].
     fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment;
 
+    /// [`FaceAlgorithmsFaceRef::classify`], empty where every path to `uv` is degenerate instead of a bug: for a caller
+    /// that asks of a face whose loops it is rebuilding.
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsFaceRef::classify`].
+    fn try_classify(self, uv: Vec2) -> Option<Containment>;
+
     /// A point (u, v) surely in the interior of the face, deterministic: the middle of the longest piece inside of a
     /// line of constant v through the face, at the middle of the range of v or else at the v of the middle of each
     /// lane, or else at the middles between consecutive ones of these levels and the ends of the range of v; without
@@ -590,6 +597,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment {
         classify::classify(Against::new(self, loops), uv)
+    }
+
+    fn try_classify(self, uv: Vec2) -> Option<Containment> {
+        classify::attempt_in(self, uv, None)
     }
 
     fn inner_point(self) -> Vec2 {

@@ -2838,7 +2838,9 @@ fn broken_into(
                 r.loops.iter().flatten().any(|l| l.edge == edge)
                     || r.loops.first().is_some_and(|outer| holds(world, surface, outer, probe))
             });
-        (in_a_region && world.face(f).classify(cut.on_other.eval(middle)) == Containment::Inside).then_some(f)
+        // The face may be rerouted already, with loops that leave no path to the place.
+        let inside = world.face(f).try_classify(cut.on_other.eval(middle)) == Some(Containment::Inside);
+        (in_a_region && inside).then_some(f)
     })
 }
 
