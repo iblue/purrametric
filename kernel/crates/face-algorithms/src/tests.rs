@@ -1201,6 +1201,33 @@ fn the_inner_point_lies_between_levels_that_all_run_along_lanes() {
 }
 
 #[test]
+fn the_inner_point_of_a_face_narrow_along_u_lies_across_it() {
+    // 6.4 long and about twice the tolerance of its edges wide: a line of constant v runs along a long side within the
+    // tolerance in the parameter plane wherever it lies, a line of constant u crosses both.
+    let mut world = World::new();
+    let outer = [(0.0, 0.0), (6.4, 0.0), (6.4, 1.8e-5), (0.0, 2.4e-5)];
+    let face = polygon_sheet(&mut world, &[&outer]);
+    let inner = world.face(face).inner_point();
+    assert_eq!(world.face(face).classify(inner), Containment::Inside);
+    assert!((inner.x - 3.2).abs() < 1e-9, "the middle of its length: {inner:?}");
+    assert!((inner.y - 1.05e-5).abs() < 1e-9, "the middle of its width: {inner:?}");
+}
+
+#[test]
+fn a_path_leaving_a_ring_at_a_shallow_angle_crosses_nothing_where_the_copies_of_the_ring_join() {
+    // A point 1.1 · 10⁻⁵ below the rim of a mantle, beyond the tolerance of its edge: a path to it from the middle of
+    // the ring passes the place a period on where one copy of the ring ends and the next begins, within the tolerance.
+    let mut world = World::new();
+    let body = cylinder_at(&mut world, 0.0, 2.5);
+    let mantle = world.body(body).faces().next().expect("faces");
+    for u in [1.1, 2.2, 3.1] {
+        for v in [1.125e-5, 2.0 - 1.125e-5] {
+            assert_eq!(mantle.classify(Vec2::new(u + TAU, v)), Containment::Inside, "at ({u}, {v})");
+        }
+    }
+}
+
+#[test]
 fn faces_side_by_side_on_one_plane_share_their_surface_if_they_face_the_same_way() {
     let mut world = World::new();
     let a = unit(&mut world);
