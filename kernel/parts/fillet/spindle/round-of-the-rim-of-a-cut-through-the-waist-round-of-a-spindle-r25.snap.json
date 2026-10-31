@@ -184,11 +184,11 @@
     {
       "feature": "Fillet 12",
       "counters": {
-        "CurveEvaluations": 8523,
+        "CurveEvaluations": 1401,
         "Fits": 1,
-        "NewtonSolves": 1665,
-        "NewtonSteps": 1799,
-        "SurfaceEvaluations": 16682
+        "NewtonSolves": 177,
+        "NewtonSteps": 237,
+        "SurfaceEvaluations": 2202
       }
     }
   ]

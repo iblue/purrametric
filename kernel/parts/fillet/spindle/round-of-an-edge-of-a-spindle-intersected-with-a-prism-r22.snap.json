@@ -130,11 +130,11 @@
     {
       "feature": "Fillet 22",
       "counters": {
-        "CurveEvaluations": 6606,
+        "CurveEvaluations": 667,
         "Fits": 1,
-        "NewtonSolves": 1278,
-        "NewtonSteps": 1406,
-        "SurfaceEvaluations": 12966
+        "NewtonSolves": 74,
+        "NewtonSteps": 150,
+        "SurfaceEvaluations": 1046
       }
     }
   ]

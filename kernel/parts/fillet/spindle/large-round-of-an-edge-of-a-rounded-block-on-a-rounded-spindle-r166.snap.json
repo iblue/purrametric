@@ -6,7 +6,7 @@
     "name": "Fillet 20",
     "error": "Operation.Blend.CannotExtend"
   },
-  "hash": "53d94e4a956312a3",
+  "hash": "26179995a0fd64ca",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -16,12 +16,12 @@
       "edges": 56,
       "vertices": 36,
       "genus": 0,
-      "volume": 5704954.528793417,
-      "area": 223947.5111117492,
+      "volume": 5704954.528922065,
+      "area": 223947.5111231405,
       "centroid": [
-        1.1117018593107128e-10,
-        -64.12867598135865,
-        56.33112560764782
+        8.988399895210292e-10,
+        -64.12867598071425,
+        56.331125608115585
       ],
       "min": [
         -78.12709814413807,
@@ -149,34 +149,34 @@
       "feature": "Fillet 19",
       "counters": {
         "Classifications": 105,
-        "CurveEvaluations": 177640,
+        "CurveEvaluations": 143703,
         "CurveSurfaceIntersections": 252,
         "Fits": 82,
         "LeafCopies": 22,
         "MarchingSteps": 3689,
-        "NewtonSolves": 24606,
-        "NewtonSteps": 29109,
+        "NewtonSolves": 17398,
+        "NewtonSteps": 21730,
         "NotConverged": 53,
-        "Projections": 16310,
-        "QuadratureIntervals": 2449,
-        "RootSteps": 8463,
+        "Projections": 16377,
+        "QuadratureIntervals": 2470,
+        "RootSteps": 8606,
         "SubdivisionPairs": 895,
-        "SurfaceEvaluations": 432209,
+        "SurfaceEvaluations": 364906,
         "SurfaceIntersections": 45
       }
     },
     {
       "feature": "Fillet 20",
       "counters": {
-        "Classifications": 38,
-        "CurveEvaluations": 185889,
+        "Classifications": 35,
+        "CurveEvaluations": 43416,
         "Fits": 33,
-        "NewtonSolves": 29988,
-        "NewtonSteps": 32045,
+        "NewtonSolves": 2361,
+        "NewtonSteps": 3808,
         "NotConverged": 209,
-        "Projections": 2553,
-        "RootSteps": 916,
-        "SurfaceEvaluations": 435798
+        "Projections": 1808,
+        "RootSteps": 847,
+        "SurfaceEvaluations": 122243
       }
     }
   ]
