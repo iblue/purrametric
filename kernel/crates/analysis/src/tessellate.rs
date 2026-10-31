@@ -42,7 +42,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError, Walk};
 use pm_geometry::{
-    Chart, CurveEval, PCurveEval, ParameterScales, Surface, SurfaceEval, periods_between, periods_from,
+    Chart, CurveEval, PCurveEval, ParameterAxis, ParameterScales, Surface, SurfaceEval, periods_between, periods_from,
     representative_from, unroll,
 };
 use pm_numerics::{
@@ -193,25 +193,6 @@ trait Meshed {
     fn normal(&self, uv: Vec2) -> Vec3;
     /// The surface.
     fn surface(&self) -> &Surface;
-}
-
-/// Where (u, v) lies on a pole of `surface` within the linear resolution ([`Surface::is_pole`]): the direction whose
-/// parameter line contracts there (0 for u, 1 for v), the coordinate that says nothing about the point; empty off a
-/// pole.
-///
-/// # Cost
-/// One test of the pole and, on a pole, one evaluation of the first derivatives.
-fn pole_axis(surface: &Surface, uv: Vec2) -> Option<usize> {
-    surface.is_pole(uv, LINEAR_RESOLUTION).then(|| {
-        let d = surface.derivatives(uv.x, uv.y, 1);
-        let u_contracts = compare_exact(
-            d.at(1, 0).length(),
-            d.at(0, 1).length(),
-            "the lengths of the derivatives at a pole, of which the one along the contracting line vanishes: far \
-             apart",
-        ) != Ordering::Greater;
-        if u_contracts { 0 } else { 1 }
-    })
 }
 
 impl Meshed for FaceRef<'_> {
@@ -1677,8 +1658,8 @@ struct Refinement<'a, S: Meshed> {
     normals: &'a mut Vec<Vec3>,
     /// Per vertex: a corner of a polygon or a point on one of its sides.
     rim: Vec<bool>,
-    /// Per vertex on a pole: the coordinate that says nothing there ([`pole_axis`]).
-    poles: Vec<Option<usize>>,
+    /// Per vertex on a pole: the coordinate that says nothing there ([`Surface::pole_axis`]).
+    poles: Vec<Option<ParameterAxis>>,
     twins: BTreeMap<(u32, u32), (u32, u32)>,
     queue: BinaryHeap<Queued>,
     /// The buffer of the search for an encroached side ([`Triangulation::encroached`]).
@@ -1699,7 +1680,7 @@ impl<S: Meshed> Refinement<'_, S> {
         self.points.push(self.face.point(uv));
         self.normals.push(self.face.normal(uv));
         self.rim.push(on_rim);
-        self.poles.push(pole_axis(self.face.surface(), uv));
+        self.poles.push(self.face.surface().pole_axis(uv, LINEAR_RESOLUTION));
         self.queue_changed();
     }
 
@@ -1802,9 +1783,10 @@ impl<S: Meshed> Refinement<'_, S> {
         let mut uv = c.map(|k| self.uvs[k]);
         let mut normal = c.map(|k| self.normals[k]);
         for k in 0..3 {
-            let Some(d) = self.poles[c[k]] else {
+            let Some(axis) = self.poles[c[k]] else {
                 continue;
             };
+            let d = axis.index();
             let others: Vec<f64> = (0..3)
                 .filter(|&j| self.poles[c[j]].is_none())
                 .map(|j| uv[j].component(d))
@@ -1930,7 +1912,10 @@ fn refine<S: Meshed>(
         });
     }
     let rim = vec![true; uvs.len()];
-    let poles = uvs.iter().map(|&uv| pole_axis(face.surface(), uv)).collect();
+    let poles = uvs
+        .iter()
+        .map(|&uv| face.surface().pole_axis(uv, LINEAR_RESOLUTION))
+        .collect();
     let mut r = Refinement {
         face,
         chart,

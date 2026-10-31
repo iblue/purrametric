@@ -231,19 +231,33 @@ impl Surface {
         matches!(self, Surface::Blend(_))
     }
 
-    /// True if `uv` lies on a pole within `tol`: a parameter line through it in a periodic direction contracts to a
-    /// point, so that the point half a period further along it lies within `tol` of it (the apex of a cone, the poles
-    /// of a sphere and of a spindle torus). There every value of that coordinate is the same point, and a curve may
-    /// pass from one to another.
+    /// True if `uv` lies on a pole within `tol` ([`Surface::pole_axis`]). There every value of the coordinate along the
+    /// contracting line is the same point, and a curve may pass from one to another.
+    ///
+    /// # Cost
+    /// As [`Surface::pole_axis`].
+    pub fn is_pole(&self, uv: Vec2, tol: f64) -> bool {
+        self.pole_axis(uv, tol).is_some()
+    }
+
+    /// Where `uv` lies on a pole within `tol`: the direction whose parameter line contracts there, the coordinate that
+    /// says nothing about the point; empty off a pole. A parameter line through `uv` in a periodic direction contracts
+    /// to a point if the point half a period further along it lies within `tol` of it (the apex of a cone, the poles of
+    /// a sphere and of a spindle torus); u is asked before v.
     ///
     /// # Cost
     /// One evaluation per periodic direction, and one of `uv`.
-    pub fn is_pole(&self, uv: Vec2, tol: f64) -> bool {
+    pub fn pole_axis(&self, uv: Vec2, tol: f64) -> Option<ParameterAxis> {
         let (pu, pv) = self.periods();
         let p = self.eval(uv.x, uv.y);
         let contracts = |half: Vec2| self.eval(uv.x + half.x, uv.y + half.y).coincides(p, tol);
-        pu.is_some_and(|pu| contracts(Vec2::new(pu / 2.0, 0.0)))
-            || pv.is_some_and(|pv| contracts(Vec2::new(0.0, pv / 2.0)))
+        if pu.is_some_and(|pu| contracts(Vec2::new(pu / 2.0, 0.0))) {
+            Some(ParameterAxis::U)
+        } else if pv.is_some_and(|pv| contracts(Vec2::new(0.0, pv / 2.0))) {
+            Some(ParameterAxis::V)
+        } else {
+            None
+        }
     }
 
     /// (u, v) of the foot of `p` in closed form on an analytic surface ([`AnalyticSurface::uv_of`]): periodic
@@ -557,6 +571,31 @@ mod tests {
             !Surface::Plane(Plane::new(frame)).is_pole(Vec2::ZERO, tol),
             "a plane has no period"
         );
+    }
+
+    #[test]
+    fn the_line_that_contracts_at_a_pole_runs_in_u_on_the_analytic_surfaces() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let tol = 1e-9;
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        let north = Vec2::new(0.3, std::f64::consts::FRAC_PI_2);
+        assert_eq!(sphere.pole_axis(north, tol), Some(ParameterAxis::U));
+        assert_eq!(sphere.pole_axis(Vec2::new(0.3, 1.5), tol), None, "beside the pole");
+        let cone = Cone::new(frame, 1.0, 0.5);
+        let apex = Vec2::new(1.0, cone.apex_v());
+        let cone = Surface::Cone(cone);
+        assert_eq!(cone.pole_axis(apex, tol), Some(ParameterAxis::U));
+        assert_eq!(cone.pole_axis(Vec2::new(1.0, 0.0), tol), None);
+
+        let torus = Torus::new(frame, 1.0, 2.0);
+        let spindle = Surface::Torus(torus);
+        let on_the_axis = torus.spindle_end();
+        assert_eq!(
+            spindle.pole_axis(Vec2::new(0.7, on_the_axis), tol),
+            Some(ParameterAxis::U)
+        );
+        assert_eq!(spindle.pole_axis(Vec2::new(0.7, 0.0), tol), None);
+        assert_eq!(Surface::Plane(Plane::new(frame)).pole_axis(Vec2::ZERO, tol), None);
     }
 
     #[test]
