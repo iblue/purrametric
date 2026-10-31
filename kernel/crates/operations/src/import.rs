@@ -240,35 +240,24 @@ pub(crate) fn import_solids(
             bodies.push(body);
         }
         for (i, &e) in edges.iter().enumerate() {
-            let deviation = world.edge(e).deviation();
-            check_tolerance(deviation, ImportCell::Edge(i))?;
-            if compare_exact(
-                deviation,
-                LINEAR_RESOLUTION,
-                "a measured deviation against the resolution an empty tolerance means: one at the resolution means the same as none",
-            ) == Ordering::Greater
-            {
-                world.edge_mut(e).set_tol(deviation);
-            }
+            let tol = checked_tolerance(world.edge(e).deviation(), ImportCell::Edge(i))?;
+            world.edge_mut(e).set_tol(tol);
         }
         for (i, &v) in vertices.iter().enumerate() {
-            let deviation = world.vertex(v).deviation();
-            check_tolerance(deviation, ImportCell::Vertex(i))?;
-            if compare_exact(
-                deviation,
-                LINEAR_RESOLUTION,
-                "a measured deviation against the resolution an empty tolerance means: one at the resolution means the same as none",
-            ) == Ordering::Greater
-            {
-                world.vertex_mut(v).set_tol(deviation);
-            }
+            let tol = checked_tolerance(world.vertex(v).deviation(), ImportCell::Vertex(i))?;
+            world.vertex_mut(v).set_tol(tol);
         }
         Ok(bodies)
     })
 }
 
-/// Fails if a measured deviation exceeds the largest local tolerance, which an edge or a vertex may then not get.
-fn check_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> {
+/// The local tolerance an edge or a vertex gets for a measured deviation: the deviation itself, which the setter stores
+/// empty where it does not exceed the linear resolution.
+///
+/// # Errors
+/// [`ImportError::OutOfTolerance`] if the deviation exceeds the largest local tolerance, which an edge or a vertex may
+/// then not get.
+fn checked_tolerance(deviation: f64, cell: ImportCell) -> Result<f64, ImportError> {
     if compare_exact(
         deviation,
         MAX_LOCAL_TOL,
@@ -277,7 +266,7 @@ fn check_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> 
     {
         return Err(ImportError::OutOfTolerance { cell, deviation });
     }
-    Ok(())
+    Ok(deviation)
 }
 
 /// The geometry of edge `i`, through which the faces `lanes` run (their index and surface): as the file gives it
