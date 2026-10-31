@@ -5,21 +5,17 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{CurveEval, Plane};
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact};
-use pm_operations::prelude::*;
 use pm_operations::{PathSegment, SweepPath};
-use pm_sketch::{EntityId, SketchPath, SketchProfile};
+use pm_sketch::{EntityId, SketchPath};
 use pm_topology::Direction;
 
-use crate::error::{FeatureError, OperationKind, ParameterError};
+use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{
-    Tool, ToolOperation, cell_name, first_face, resolve_in_sketches, resolve_regions, sheet, sketch_names,
-    sweep_failure,
-};
+use crate::tool::{ToolMotion, ToolOperation, resolve_in_sketches, resolve_regions, sketch_names, swept_tool};
 
 /// Regions of a planar sketch swept along a path of lines and arcs.
 ///
@@ -112,10 +108,8 @@ impl SweepFeature {
     ///    circle has no such point and starts anywhere: a full turn is the same from every point.
     /// 5. **Profiles:** neighbouring regions joined into one profile.
     /// 6. **Tools, per profile:** the loops carried from the sketch into space, a planar sheet from them, the sheet
-    ///    swept along the path into a new body named `Body()` of this feature, the sheet removed. The faces are named
-    ///    `Side(entity, entity of the path)`, `Start(regions)` and `End(regions)` (no caps for a closed path); edges
-    ///    and vertices stay implicit. Sides on one surface are merged into one face with both names
-    ///    ([`Regeneration::merge_swept`]).
+    ///    swept along the path ([`swept_tool`]). The faces are named `Side(entity, entity of the path)`,
+    ///    `Start(regions)` and `End(regions)` (no caps for a closed path).
     /// 7. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
@@ -155,11 +149,13 @@ impl SweepFeature {
                 .collect(),
             closed: path.closed,
         };
+        let to_world = frame.to_world();
         let plane = Plane::new(frame);
-        let mut tools = Vec::with_capacity(profiles.len());
-        for profile in &profiles {
-            tools.push(tool(ctx, profile, &frame.to_world(), plane, &sweep_path, &names)?);
-        }
+        let motion = ToolMotion::Path(&sweep_path, &names);
+        let tools = profiles
+            .iter()
+            .map(|profile| swept_tool(ctx, profile, &to_world, plane, motion))
+            .collect::<Result<Vec<_>, _>>()?;
         self.operation.apply(ctx, &targets, &tools)
     }
 
@@ -238,38 +234,4 @@ impl SweepFeature {
         };
         Ok((path, to_world))
     }
-}
-
-/// The tool of one profile: the sheet placed by `place` on `plane`, swept along `path` (whose segments are the
-/// entities `names`) into a new body, which is returned with the name of its first face (after the merge of the sides
-/// on one surface, [`Regeneration::merge_swept`]) as its marker; the sheet is removed afterwards.
-///
-/// # Errors
-/// [`FeatureError::Operation`] with the error of the sweep.
-fn tool(
-    ctx: &mut Regeneration<'_>,
-    profile: &SketchProfile,
-    place: &Transform,
-    plane: Plane,
-    path: &SweepPath,
-    names: &[Name],
-) -> Result<Tool, FeatureError> {
-    let sheet = sheet(ctx, profile, place, plane);
-    let feature = ctx.feature().clone();
-    let regions = profile.regions.clone();
-    let body = ctx.created(Token::Body, Vec::new());
-    let swept = ctx.operation(OperationKind::Sweep, |world| {
-        world.sweep(sheet, path, body, |world, cell| {
-            cell_name(&feature, &regions, Some(names), world, cell)
-        })
-    });
-    let solid = swept.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(names)))?;
-    ctx.merge_swept(solid);
-    let marker = first_face(ctx.state().world(), solid);
-    ctx.state_mut().world_mut().remove_body(sheet);
-    Ok(Tool {
-        body: solid,
-        marker,
-        regions: profile.regions.clone(),
-    })
 }

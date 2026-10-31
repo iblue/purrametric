@@ -1,17 +1,17 @@
 //! What the features that sweep regions of a sketch into tool bodies share (Extrude, Revolve, Sweep): resolving the
-//! regions and the scope, carrying a profile into space as a planar sheet, naming the cells of the sweep, translating
-//! its failures, and what happens to the tools by the result kind.
+//! regions and the scope, building the tool of a profile (carrying it into space as a planar sheet, sweeping that,
+//! naming the cells of the sweep, translating its failures), and what happens to the tools by the result kind.
 //!
 //! **One feature with a result kind instead of a cut of its own.** The kind of the feature is part of the name of
 //! every face it creates (`Extrude 3 · Side(…)`). Were a cut a feature of its own, every reference to its faces would
 //! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
 //! become Cut 1. The same holds for a revolved cut.
 
-use pm_geometry::{CurveEval, Frame, Plane};
+use pm_geometry::{CurveEval, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Box3, Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
+use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 use pm_sketch::{SketchLoop, SketchProfile};
 use pm_topology::{BodyId, BodyKind, Direction, World};
 
@@ -127,16 +127,93 @@ pub(crate) struct Tool {
     pub(crate) regions: Vec<Name>,
 }
 
-/// The name of the first face of `body`, the marker of a tool that has no cap by which to tell it (see
-/// [`Tool::marker`]).
-pub(crate) fn first_face(world: &World, body: BodyId) -> Name {
-    world
-        .body(body)
-        .faces()
-        .next()
-        .expect("a tool has faces")
-        .name()
-        .clone()
+/// The motion that sweeps the sheet of a profile into its tool.
+///
+/// Decision: an enum and not a closure around the operation, because the operations are generic over the callback
+/// that names the cells, and a closure cannot be; a `&mut dyn FnMut` would be a dynamic call per cell for nothing. The
+/// enum also gives the kind of the operation and the names of the path.
+#[derive(Clone, Copy)]
+pub(crate) enum ToolMotion<'a> {
+    /// Extruded by the vector.
+    Extrude(Vec3),
+    /// Revolved about the axis by the angle in (0, 2π].
+    Revolve(&'a Line, f64),
+    /// Swept along the path, whose segments are the entities of these names.
+    Path(&'a SweepPath, &'a [Name]),
+}
+
+impl<'a> ToolMotion<'a> {
+    /// The operation of the motion.
+    fn kind(self) -> OperationKind {
+        match self {
+            ToolMotion::Extrude(_) => OperationKind::Extrude,
+            ToolMotion::Revolve(..) => OperationKind::Revolve,
+            ToolMotion::Path(..) => OperationKind::Sweep,
+        }
+    }
+
+    /// The names of the entities of the path by segment, for a motion along a path.
+    fn path_names(self) -> Option<&'a [Name]> {
+        match self {
+            ToolMotion::Path(_, names) => Some(names),
+            ToolMotion::Extrude(_) | ToolMotion::Revolve(..) => None,
+        }
+    }
+}
+
+/// The tool of one profile: the sheet of `profile` placed by `place` on `plane` ([`sheet`]), swept by `motion` into a
+/// new body named `Body()` of the feature, the sides on one surface merged into one face with both names
+/// ([`Regeneration::merge_swept`]), the sheet removed. The faces are named by [`cell_name`], the regions those of the
+/// profile, whatever the operation of the feature; edges and vertices stay implicit and are named after their faces
+/// at the end of the feature. The marker of the tool comes from [`marker`].
+///
+/// # Errors
+/// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]).
+///
+/// # Cost
+/// Per segment of the profile a transformed curve, a vertex, an edge and a lane of the sheet, and the sweep: O(segments
+/// × segments of the path) objects.
+pub(crate) fn swept_tool(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    place: &Transform,
+    plane: Plane,
+    motion: ToolMotion<'_>,
+) -> Result<Tool, FeatureError> {
+    let sheet = sheet(ctx, profile, place, plane);
+    let feature = ctx.feature().clone();
+    let body = ctx.created(Token::Body, Vec::new());
+    let (kind, names) = (motion.kind(), motion.path_names());
+    let name = |world: &World, cell| cell_name(&feature, &profile.regions, names, world, cell);
+    let swept = ctx.operation(kind, |world| match motion {
+        ToolMotion::Extrude(vector) => world.extrude(sheet, vector, body, name),
+        ToolMotion::Revolve(axis, angle) => world.revolve(sheet, axis, angle, body, name),
+        ToolMotion::Path(path, _) => world.sweep(sheet, path, body, name),
+    });
+    let solid = swept.map_err(|e| sweep_failure(ctx.state().world(), kind, e, names))?;
+    ctx.merge_swept(solid);
+    let marker = marker(ctx, solid, &profile.regions);
+    ctx.state_mut().world_mut().remove_body(sheet);
+    Ok(Tool {
+        body: solid,
+        marker,
+        regions: profile.regions.clone(),
+    })
+}
+
+/// The marker of the tool `solid` of the regions `regions` (see [`Tool::marker`]): the name `Start(regions)` of its cap
+/// at the start, or the name of its first face if it has no caps, as after a full turn or along a closed path.
+///
+/// # Cost
+/// A run over the faces of the body, O(faces of the world) at worst.
+fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) -> Name {
+    let start = ctx.created(Token::Start, regions.to_vec());
+    let body = ctx.state().world().body(solid);
+    if body.faces().any(|f| *f.name() == start) {
+        start
+    } else {
+        body.faces().next().expect("a tool has faces").name().clone()
+    }
 }
 
 /// The index of the sketch of the regions referenced at `indices` and the names of the regions hit.
@@ -244,7 +321,7 @@ fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
 
 /// The planar sheet of `profile` placed in space by `place` (from the coordinates of the sketch), on `plane`, named
 /// `Start(regions)` and `Body()` of the feature: an intermediate result the feature removes after sweeping it.
-pub(crate) fn sheet(ctx: &mut Regeneration<'_>, profile: &SketchProfile, place: &Transform, plane: Plane) -> BodyId {
+fn sheet(ctx: &mut Regeneration<'_>, profile: &SketchProfile, place: &Transform, plane: Plane) -> BodyId {
     let loops = profile_loops(&profile.loops, place);
     let cap = ctx.created(Token::Start, profile.regions.clone());
     let body = ctx.created(Token::Body, Vec::new());
@@ -257,13 +334,7 @@ pub(crate) fn sheet(ctx: &mut Regeneration<'_>, profile: &SketchProfile, place: 
 /// The name of a cell of the sweep of a profile with the regions `regions`: a side face after the entity of its edge
 /// (the edges of the sheet carry the names of their entities) and, along a path of entities, the entity of its
 /// segment (`path`, by segment); the caps after the regions; edges and vertices stay implicit.
-pub(crate) fn cell_name(
-    feature: &Name,
-    regions: &[Name],
-    path: Option<&[Name]>,
-    world: &World,
-    cell: SweepCell,
-) -> Option<Name> {
+fn cell_name(feature: &Name, regions: &[Name], path: Option<&[Name]>, world: &World, cell: SweepCell) -> Option<Name> {
     let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
     match cell {
         SweepCell::Side(edge, segment) => {
@@ -286,12 +357,7 @@ pub(crate) fn cell_name(
 /// The failure of a feature from a failed sweep `operation` of the sheet `sheet`: the objects the error names, as
 /// names (an edge of the sheet by the name of its entity, a segment of the path by `path`, the joint between two
 /// segments by both).
-pub(crate) fn sweep_failure(
-    world: &World,
-    operation: OperationKind,
-    error: SweepError,
-    path: Option<&[Name]>,
-) -> FeatureError {
+fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, path: Option<&[Name]>) -> FeatureError {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
     let objects: Vec<Name> = match error {
         SweepError::TooShort(_) | SweepError::CrossesAxis(_) => Vec::new(),

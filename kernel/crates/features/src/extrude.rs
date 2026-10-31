@@ -5,17 +5,15 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{Frame, Plane};
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Comparison, Transform, Vec3, classify, compare_exact};
-use pm_operations::prelude::*;
-use pm_sketch::SketchProfile;
 
-use crate::error::{FeatureError, OperationKind, ParameterError};
+use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{Tool, ToolOperation, cell_name, profile_center, resolve_regions, sheet, sweep_failure};
+use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
 
 /// Where one side of an extrusion ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -173,11 +171,8 @@ impl ExtrudeFeature {
     ///    length; L of an end up to a vertex is the distance of the point of the vertex from the plane of the sketch,
     ///    measured in the direction its side points to.
     /// 6. **Tools, per profile:** the loops carried from the sketch into space and moved by a · n, a planar sheet from
-    ///    them on the moved plane of the sketch, the sheet extruded by (b − a) · n into a new body named `Body()` of
-    ///    this feature, the sheet removed. The faces are named `Side(entity)`, `Start(regions)` and `End(regions)`,
-    ///    the regions those of the profile, whatever the operation; edges and vertices stay implicit and are named
-    ///    after their faces at the end of the feature. Sides on one surface (two lines in a row, two arcs of one
-    ///    circle) are merged into one face with both names ([`Regeneration::merge_swept`]).
+    ///    them on the moved plane of the sketch, the sheet extruded by (b − a) · n ([`swept_tool`]). The faces are
+    ///    named `Side(entity)`, `Start(regions)` and `End(regions)`.
     /// 7. **Result** by the operation:
     ///    - `NewBody`: every tool is a body of its own.
     ///    - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools.
@@ -216,10 +211,14 @@ impl ExtrudeFeature {
         let frame = *entry.sketch.frame();
         let normal = self.direction(&frame);
         let (a, b) = self.lengths(ctx, &frame, normal)?;
-        let mut tools = Vec::with_capacity(profiles.len());
-        for profile in &profiles {
-            tools.push(tool(ctx, &frame, profile, normal * a, normal * (b - a))?);
-        }
+        let shift = Transform::from_translation(normal * a);
+        let place = frame.to_world().then(&shift);
+        let plane = Plane::new(frame.transformed(&shift));
+        let motion = ToolMotion::Extrude(normal * (b - a));
+        let tools = profiles
+            .iter()
+            .map(|profile| swept_tool(ctx, profile, &place, plane, motion))
+            .collect::<Result<Vec<_>, _>>()?;
         self.operation.apply(ctx, &targets, &tools)
     }
 
@@ -334,38 +333,4 @@ fn side_length(
             }
         }
     }
-}
-
-/// The tool of one profile: the sheet at `start` (the offset of the start from the sketch), extruded by `vector` into
-/// a new body, which is returned with its cap at the start as its marker; the sheet is removed afterwards, the sides
-/// on one surface are merged ([`Regeneration::merge_swept`]).
-///
-/// # Errors
-/// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`].
-fn tool(
-    ctx: &mut Regeneration<'_>,
-    frame: &Frame,
-    profile: &SketchProfile,
-    start: Vec3,
-    vector: Vec3,
-) -> Result<Tool, FeatureError> {
-    let shift = Transform::from_translation(start);
-    let plane = Plane::new(frame.transformed(&shift));
-    let sheet = sheet(ctx, profile, &frame.to_world().then(&shift), plane);
-    let feature = ctx.feature().clone();
-    let regions = profile.regions.clone();
-    let body = ctx.created(Token::Body, Vec::new());
-    let extruded = ctx.operation(OperationKind::Extrude, |world| {
-        world.extrude(sheet, vector, body, |world, cell| {
-            cell_name(&feature, &regions, None, world, cell)
-        })
-    });
-    let solid = extruded.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Extrude, e, None))?;
-    ctx.merge_swept(solid);
-    ctx.state_mut().world_mut().remove_body(sheet);
-    Ok(Tool {
-        body: solid,
-        marker: ctx.created(Token::Start, profile.regions.clone()),
-        regions: profile.regions.clone(),
-    })
 }

@@ -296,22 +296,108 @@ fn path(start: Vec3, bend: bool) -> Vec<SketchEdit> {
     edits
 }
 
-/// A part with the square [−1, 1]² on Front (through the origin, normal −y) and a path on Top, swept along the
-/// entities its edits `entities` created.
-fn swept(path_edits: &[SketchEdit], entities: &[usize]) -> (Part, Vec<Vec<Name>>) {
-    let mut part = Part::new(Arc::new(Collect::default()));
-    sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
-    let profile = region(&part, 0);
-    let names = sketch_on(&mut part, BasePlane::Top, path_edits);
-    let entities = entities.iter().map(|&i| reference(&part, &names[i][0])).collect();
+/// The square [−1, 1]² on Front (through the origin, normal −y) and a path on Top in `part`, swept with `operation`
+/// along the entities its edits `entities` created; the reference to the region of the square and the names of the
+/// edits of the path.
+fn sweep_square(
+    part: &mut Part,
+    path_edits: &[SketchEdit],
+    entities: &[usize],
+    operation: ToolOperation,
+) -> (Reference, Vec<Vec<Name>>) {
+    sketch_on(part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let profile = region(part, 0);
+    let names = sketch_on(part, BasePlane::Top, path_edits);
+    let entities = entities.iter().map(|&i| reference(part, &names[i][0])).collect();
     let feature = SweepFeature::new(
         part.new_feature_name(Token::Sweep),
-        vec![profile],
+        vec![profile.clone()],
         entities,
-        ToolOperation::NewBody,
+        operation,
     );
     part.insert(Feature::Sweep(feature));
+    (profile, names)
+}
+
+/// A part with the square swept along a path as a new body ([`sweep_square`]).
+fn swept(path_edits: &[SketchEdit], entities: &[usize]) -> (Part, Vec<Vec<Name>>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (_, names) = sweep_square(&mut part, path_edits, entities, ToolOperation::NewBody);
     (part, names)
+}
+
+/// A part with the ring [100, 110] × [0, 10] turned about the y axis of Top, far from every other tool of these tests;
+/// the reference to its body.
+fn distant_ring() -> (Part, Reference) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let names = sketch_on(&mut part, BasePlane::Top, &rectangle_and_axis(100.0, 0.0, 10.0, 10.0));
+    let feature = RevolveFeature::new(
+        part.new_feature_name(Token::Revolve),
+        vec![region(&part, 0)],
+        reference(&part, &names[17][0]),
+        RevolveExtent::OneSide(TAU),
+        false,
+        ToolOperation::NewBody,
+    );
+    let at = part.insert(Feature::Revolve(feature));
+    part.regenerate(at).expect("the ring regenerates");
+    let body = Name::created(Name::numbered(None, Token::Revolve, 1), Token::Body, vec![]);
+    let ring = reference(&part, &body);
+    (part, ring)
+}
+
+/// Fails unless the last feature of `part` regenerates to [`ParameterError::NoContact`] with exactly the region
+/// `expected`, which the marker of the tool that stayed apart finds.
+fn assert_no_contact(part: &mut Part, expected: &Reference) {
+    let last = part.features().len() - 1;
+    match failure(part, last).1 {
+        FeatureError::Parameter(ParameterError::NoContact(regions)) => {
+            assert_eq!(regions, vec![expected.name().clone()]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_revolved_tool_that_stays_apart_is_found_with_and_without_caps() {
+    for angle in [FRAC_PI_2, TAU] {
+        let (mut part, ring) = distant_ring();
+        let names = sketch_on(&mut part, BasePlane::Top, &rectangle_and_axis(5.0, 0.0, 10.0, 10.0));
+        let profile = region(&part, 0);
+        let feature = RevolveFeature::new(
+            part.new_feature_name(Token::Revolve),
+            vec![profile.clone()],
+            reference(&part, &names[17][0]),
+            RevolveExtent::OneSide(angle),
+            false,
+            ToolOperation::Add(vec![ring]),
+        );
+        part.insert(Feature::Revolve(feature));
+        assert_no_contact(&mut part, &profile);
+    }
+}
+
+#[test]
+fn a_swept_tool_that_stays_apart_is_found_with_and_without_caps() {
+    // An open path has caps. A closed path, the circle of radius 10 about (10, 0) through the profile, has none.
+    let around = vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(10.0, 0.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: created(0),
+                radius: 10.0,
+            }),
+            construction: false,
+        },
+    ];
+    for (edits, entities) in [(path(Vec3::ZERO, true), vec![5, 6]), (around, vec![1])] {
+        let (mut part, ring) = distant_ring();
+        let operation = ToolOperation::Add(vec![ring]);
+        let (profile, _) = sweep_square(&mut part, &edits, &entities, operation);
+        assert_no_contact(&mut part, &profile);
+    }
 }
 
 #[test]

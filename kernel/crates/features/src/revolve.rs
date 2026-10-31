@@ -7,19 +7,17 @@ use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, Plane};
-use pm_naming::{EntityKind, Reference, Token};
+use pm_naming::{EntityKind, Reference};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, compare_exact, compare_with_tolerance,
 };
-use pm_operations::prelude::*;
-use pm_sketch::SketchProfile;
 
-use crate::error::{FeatureError, OperationKind, ParameterError};
+use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{Tool, ToolOperation, cell_name, first_face, profile_center, resolve_regions, sheet, sweep_failure};
+use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
 
 /// How far a revolution turns, in rad.
 #[derive(Clone, Debug, PartialEq)]
@@ -153,10 +151,8 @@ impl RevolveFeature {
     ///    the feature fails.
     /// 5. **Profiles:** neighbouring regions joined into one profile.
     /// 6. **Tools, per profile:** the loops carried from the sketch into space and turned by a about the axis, a
-    ///    planar sheet from them, the sheet revolved by w into a new body named `Body()` of this feature, the sheet
-    ///    removed. The faces are named `Side(entity)`, `Start(regions)` and `End(regions)`; an entity on the axis
-    ///    gives no face; edges and vertices stay implicit. Sides on one surface are merged into one face with both
-    ///    names ([`Regeneration::merge_swept`]).
+    ///    planar sheet from them, the sheet revolved by w ([`swept_tool`]). The faces are named `Side(entity)`,
+    ///    `Start(regions)` and `End(regions)`; an entity on the axis gives no face.
     /// 7. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
@@ -183,10 +179,11 @@ impl RevolveFeature {
         let turn = Transform::from_rotation_about(axis.origin(), axis.direction(), start);
         let place = frame.to_world().then(&turn);
         let plane = Plane::new(frame.transformed(&turn));
-        let mut tools = Vec::with_capacity(profiles.len());
-        for profile in &profiles {
-            tools.push(tool(ctx, profile, &place, plane, &axis, angle)?);
-        }
+        let motion = ToolMotion::Revolve(&axis, angle);
+        let tools = profiles
+            .iter()
+            .map(|profile| swept_tool(ctx, profile, &place, plane, motion))
+            .collect::<Result<Vec<_>, _>>()?;
         self.operation.apply(ctx, &targets, &tools)
     }
 
@@ -291,38 +288,4 @@ impl RevolveFeature {
             })),
         }
     }
-}
-
-/// The tool of one profile: the sheet placed by `place` on `plane`, revolved about `axis` by `angle` into a new
-/// body, which is returned with the name of its first face (after the merge of the sides on one surface,
-/// [`Regeneration::merge_swept`]) as its marker; the sheet is removed afterwards.
-///
-/// # Errors
-/// [`FeatureError::Operation`] with the error of the revolution.
-fn tool(
-    ctx: &mut Regeneration<'_>,
-    profile: &SketchProfile,
-    place: &Transform,
-    plane: Plane,
-    axis: &Line,
-    angle: f64,
-) -> Result<Tool, FeatureError> {
-    let sheet = sheet(ctx, profile, place, plane);
-    let feature = ctx.feature().clone();
-    let regions = profile.regions.clone();
-    let body = ctx.created(Token::Body, Vec::new());
-    let revolved = ctx.operation(OperationKind::Revolve, |world| {
-        world.revolve(sheet, axis, angle, body, |world, cell| {
-            cell_name(&feature, &regions, None, world, cell)
-        })
-    });
-    let solid = revolved.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Revolve, e, None))?;
-    ctx.merge_swept(solid);
-    let marker = first_face(ctx.state().world(), solid);
-    ctx.state_mut().world_mut().remove_body(sheet);
-    Ok(Tool {
-        body: solid,
-        marker,
-        regions: profile.regions.clone(),
-    })
 }
