@@ -1,0 +1,15 @@
+description = "The lid of fillet/lid-of-a-block, 20 by 10 by 5, rounded with r = 6: wider than half the lid, so that the four rounds take the whole lid and all four walls and meet in a roof of four hips and a ridge, with the bottom face cut back to the four cuts."
+
+# Checked: as for r = 5, ∫(20 − 2d)(10 − 2d)dz = 621.4623. A chord of a piece that passed the triple point twice left
+# regions that crossed: a chord passes a vertex once.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 621.4622587235606
+area = 519.9495991075738
+centroid = [10.0, 5.0, 1.8581802751501602]

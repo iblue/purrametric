@@ -1,0 +1,73 @@
+{
+  "test": "bugs/lid-of-a-block-as-a-hip-roof-r9-9",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "537ed16a7a3fd167",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 248.69769786187229,
+      "area": 320.3605431017677,
+      "centroid": [
+        9.999999999999998,
+        5.0,
+        1.2497234058759132
+      ],
+      "min": [
+        1.2976747329573732,
+        1.297674732957372,
+        -4.440892098500626e-16
+      ],
+      "max": [
+        18.702325267042625,
+        8.702325267042628,
+        3.702325268519168
+      ],
+      "faceNames": [
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 83,
+        "CurveEvaluations": 7455,
+        "CurveSurfaceIntersections": 186,
+        "LeafCopies": 10,
+        "NewtonSolves": 100,
+        "NewtonSteps": 84,
+        "Projections": 2043,
+        "QuadratureIntervals": 4,
+        "RootSteps": 357,
+        "SurfaceEvaluations": 4252,
+        "SurfaceIntersections": 22
+      }
+    }
+  ]
+}

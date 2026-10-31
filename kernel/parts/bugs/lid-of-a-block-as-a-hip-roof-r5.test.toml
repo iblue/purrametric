@@ -1,0 +1,16 @@
+description = "The lid of fillet/lid-of-a-block, 20 by 10 by 5, rounded with r = 5: wider than half the lid, so that the four rounds take the whole lid and all four walls and meet in a roof of four hips and a ridge, with the bottom face cut back to the four cuts."
+
+# Checked: each section at height z is the rectangle inset by d = r − √(r² − (z − 5 + r)²) on all sides, ∫(20 − 2d)(10
+# − 2d)dz = 726.0324 by a quadrature of 400,000 steps. The two contact curves on the lid lie on each other, a full
+# round in width with hips at its ends, and the short rounds end on it.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 8
+vertices = 6
+genus = 0
+volume = 726.0324150320572
+area = 557.0796326794898
+centroid = [10.0, 5.0, 2.0086339165296665]

@@ -3188,7 +3188,7 @@ impl<'w> Builder<'w> {
                 .iter()
                 .any(|c| crosses_within(c, (a, b)) && outward(if k == 0 { c.t1 } else { c.t0 }));
             let beyond = contact.curve.eval((m.t + next) / 2.0);
-            (!leaves || !self.in_strip(&others[m.partner], support, beyond)).then_some(m)
+            (!leaves || !in_strip(self.world, &others[m.partner], support, beyond)).then_some(m)
         };
         let mitres = [mitre(0), mitre(1)];
         // Per extended end that is no mitre, where the continuation of an edge of the support at the vertex ends the
@@ -3568,35 +3568,6 @@ impl<'w> Builder<'w> {
         *segment = on_edge;
     }
 
-    /// Whether the point `p` of the face `support` lies inside the strip of `piece` on it: the cross section of its
-    /// blend through `p` lies inside its range, and `p` lies nearer to the blended edge there than the contact point
-    /// on that face. False where `support` is no support of the piece or the cross section cannot be found.
-    ///
-    /// # Cost
-    /// The cross section through `p` and one point of the edge and of the contact curve.
-    fn in_strip(&self, piece: &TracedPiece, support: FaceId, p: Vec3) -> bool {
-        let Some(side) = piece.supports.iter().position(|&f| f == support) else {
-            return false;
-        };
-        let Some(contact) = &piece.contacts[side] else {
-            return false;
-        };
-        let (a, b) = piece.range;
-        let Ok(u) = piece.blended.section_through(p, (a + b) / 2.0) else {
-            return false;
-        };
-        if !piece.is_ring() && !inside(a, b, u) {
-            return false;
-        }
-        let e = self.world.edge(piece.edge).curve().eval(u);
-        let tol = contact.tolerance();
-        match compare_with_tolerance(p.dist(e), contact.curve.eval(u).dist(e), tol) {
-            Comparison::Less => true,
-            // On the contact curve within its tolerance: on the rim of the strip, not inside it.
-            Comparison::Within | Comparison::Greater => false,
-        }
-    }
-
     /// The edge of the support `side` of a piece that its strip crosses at u: the first crossing of the boundary of
     /// the support by the straight line in its parameter plane from the blended edge to the contact curve, or none
     /// if the line stays inside. The contact point is unrolled to the point of the edge on a periodic support
@@ -3638,7 +3609,7 @@ impl<'w> Builder<'w> {
     /// of one edge, both of whose ends are open, on a curve with a period, and that no contact curve of another blend
     /// meets. None unless exactly one contact curve, closed over that period, stays inside its support, the other one
     /// meets the boundary of its support, and the rest of the rim of that support, beyond the blended edge, lies in
-    /// the strip of the ring ([`Builder::in_strip`]).
+    /// the strip of the ring ([`in_strip`]).
     ///
     /// Why: the round of the arc of a circular segment wider than a half (a D-shaped end face of a sweep, bug report
     /// 2026-10-29-011137, the arc of radius 60.17 over 257° and a chord 37.5 from the centre, r = 23). Up to r = 22.68
@@ -3725,7 +3696,7 @@ impl<'w> Builder<'w> {
             .filter(|l| l.edge().id() != piece.edge)
             .all(|l| {
                 let x = l.edge();
-                part_bounds(x.t0(), x.t1(), RIM_PROBES).all(|t| self.in_strip(&ring, support, x.curve().eval(t)))
+                part_bounds(x.t0(), x.t1(), RIM_PROBES).all(|t| in_strip(self.world, &ring, support, x.curve().eval(t)))
             });
         in_strip.then_some(ring)
     }
@@ -4814,6 +4785,16 @@ impl<'w> Builder<'w> {
         if let (SheetCurveKind::Contact(face, _), PCurve::Line2(line)) = (&kind, &contact.on_blend)
             && let Some((curve, alpha, beta)) = self.shared_contact(*face, contact, (t0, t1), ends)
         {
+            // The two curves lie on each other within the sum of their tolerances, and the one kept bounds this blend
+            // only within its distance from this one: the rounds of a face of twice their radius plus a hair.
+            let shared = &self.curves[curve];
+            let at: [f64; ON_EDGE_INTERVALS + 1] =
+                std::array::from_fn(|k| part_bound(shared.t0, shared.t1, ON_EDGE_INTERVALS, k));
+            let off = at
+                .iter()
+                .map(|&s| shared.curve.eval(s).dist(contact.curve.eval(alpha * s + beta)))
+                .fold(0.0, larger_tolerance);
+            self.curves[curve].tol = larger_tolerance(self.curves[curve].tol, off + contact.tolerance());
             return SheetUse {
                 curve,
                 direction: if is_along(alpha) {
@@ -4969,6 +4950,35 @@ fn on_ring_edge(
         .curve
         .parameter_map(a, b, edge.curve(), edge.t0(), edge.t1(), tol)?;
     Some((edge.id(), alpha, beta))
+}
+
+/// Whether the point `p` of the face `support` lies inside the strip of `piece` on it: the cross section of its
+/// blend through `p` lies inside its range, and `p` lies nearer to the blended edge there than the contact point
+/// on that face. False where `support` is no support of the piece or the cross section cannot be found.
+///
+/// # Cost
+/// The cross section through `p` and one point of the edge and of the contact curve.
+pub(super) fn in_strip(world: &World, piece: &TracedPiece, support: FaceId, p: Vec3) -> bool {
+    let Some(side) = piece.supports.iter().position(|&f| f == support) else {
+        return false;
+    };
+    let Some(contact) = &piece.contacts[side] else {
+        return false;
+    };
+    let (a, b) = piece.range;
+    let Ok(u) = piece.blended.section_through(p, (a + b) / 2.0) else {
+        return false;
+    };
+    if !piece.is_ring() && !inside(a, b, u) {
+        return false;
+    }
+    let e = world.edge(piece.edge).curve().eval(u);
+    let tol = contact.tolerance();
+    match compare_with_tolerance(p.dist(e), contact.curve.eval(u).dist(e), tol) {
+        Comparison::Less => true,
+        // On the contact curve within its tolerance: on the rim of the strip, not inside it.
+        Comparison::Within | Comparison::Greater => false,
+    }
 }
 
 /// Whether a crossing is one in a point: every lane it meets it meets in a point (in a vertex, at the ends of two

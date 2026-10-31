@@ -56,7 +56,7 @@ use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec,
 use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
-use super::trace::{PieceEnd, PiecePlace, Traced, TracedPiece, mitre_ends};
+use super::trace::{PieceEnd, PiecePlace, Traced, TracedPiece, in_strip, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
 use crate::imprint::{
@@ -836,9 +836,18 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut support_pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     for &face in &sheet.supports {
         let pieces = match imprints.get(&face) {
-            // Beside a shared contact curve the support would have to be split by the others and lost whole.
-            Some(_) if whole.contains(&face) => {
-                return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
+            // Beside a shared contact curve the support would have to be split by the others and lost whole. Where those
+            // lie in the strip of another blend, nothing of them bounds it (a lid as wide as twice the radius, whose
+            // short rounds end on the full round of the long ones).
+            Some(list) if whole.contains(&face) => {
+                let inside_a_strip = |i: &ImprintEdge| {
+                    let p = world.edge(i.edge).middle();
+                    traced.pieces.iter().any(|piece| in_strip(world, piece, face, p))
+                };
+                if !list.iter().all(inside_a_strip) {
+                    return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
+                }
+                vec![face]
             }
             // Contact curves that end apart from each other on the support bound nothing there: a chain of rounds whose
             // curves give up over the short stretches between them, as a radius larger than a concave corner does.
@@ -1865,6 +1874,8 @@ fn triple_points(
     points: &mut Vec<SewPoint>,
     places: &mut Vec<CutPlace>,
 ) -> Result<(), BlendError> {
+    // Per triple point the three pieces, its point in the table and the deviation of the cut that found it.
+    let mut found: Vec<([usize; 3], usize, f64)> = Vec::new();
     for (k, cut) in sheet_cuts.iter().enumerate() {
         let SewOther::Piece(j) = cut.other else {
             continue;
@@ -1908,6 +1919,30 @@ fn triple_points(
                     cut: first + k,
                     t: p.t,
                     point: points.len() - 1,
+                });
+                found.push(([cut.piece, j, m], points.len() - 1, cut.deviation));
+            }
+        }
+    }
+    // Each of the three cuts of a triple point meets the third piece there, but one may only graze it: a ridge just
+    // under the lid, whose hips cross it, touches the round of the end at the contact curve of that round, a hair
+    // beside the place, and its two hits fall together on the rim (a lid of width 10 at r = 5.01). What the other two
+    // cuts found holds for it: it passes the place.
+    for &(pieces, point, tol) in &found {
+        let position = points[point].position;
+        for (k, cut) in sheet_cuts.iter().enumerate() {
+            let SewOther::Piece(j) = cut.other else {
+                continue;
+            };
+            if !pieces.contains(&cut.piece) || !pieces.contains(&j) {
+                continue;
+            }
+            let (t, distance) = cut.curve.project(position, cut.t0, cut.t1);
+            if classify(distance, tol + cut.deviation) == Comparison::Within {
+                places.push(CutPlace {
+                    cut: first + k,
+                    t,
+                    point,
                 });
             }
         }
@@ -3095,7 +3130,12 @@ fn find_chord(
                 }
                 for forward in [true, false] {
                     let lane = if forward { cut.clone() } else { cut.reversed() };
-                    if lane.start(world) == Some(end) {
+                    // A chord passes a vertex once: one that came back to it (four cuts meet where three blends do)
+                    // would be no cut of the region in two.
+                    let again = lane
+                        .end(world)
+                        .is_some_and(|v| lanes.iter().any(|l| l.start(world) == Some(v)));
+                    if lane.start(world) == Some(end) && !again {
                         let mut next = path.clone();
                         next.push((k, forward));
                         stack.push(next);

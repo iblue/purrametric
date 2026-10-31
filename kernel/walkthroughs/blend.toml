@@ -173,11 +173,11 @@ stops = [[3.0, "Operation.Blend.Unclosed"]]
 
 [[case]]
 id = "not-manifold"
-title = "Rounds too wide for the lid"
+title = "Rounds that meet a hair beside a corner of the roof"
 group = "error"
-why = "The strips of the four rounds use up the lid: after the choice of the pieces edges would have one or three lanes."
+why = "A hair above half the width of the lid the hips of the four rounds end at the corners of their contact curves, 10⁻⁴ beside the ridge, below the minimum size: the ridge stays whole, and after the choice of the pieces edges would have one or three lanes."
 part = "fillet/lid-of-a-block"
-stops = [[4.0, "Built"], [6.0, "Operation.Blend.NotManifold"]]
+stops = [[4.0, "Built"], [5.00005, "Operation.Blend.NotManifold"]]
 
 [[case]]
 id = "intersection-failed"
