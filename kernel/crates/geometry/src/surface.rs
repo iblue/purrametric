@@ -229,6 +229,15 @@ impl Surface {
     /// `accuracy` times the larger of |S_u| and |S_v| at the start, so `accuracy` is a distance along the surface. A
     /// foot of the nearest kind, not surely the nearest point: a projection seeks it from several starts.
     ///
+    /// # Parameters
+    /// - `p`: the point in space.
+    /// - `start`: the (u, v) Newton starts at; a start far off finds another foot or none.
+    /// - `region`: the parameter range the foot stays in. A foot beyond it comes back on its rim.
+    /// - `accuracy`: the distance along the surface that counts as there, in model units.
+    ///
+    /// # Returns
+    /// The (u, v) of the foot.
+    ///
     /// # Preconditions
     /// `region` is not empty; `accuracy` > 0.
     ///
@@ -238,6 +247,21 @@ impl Surface {
     ///
     /// # Cost
     /// A few evaluations of the second derivatives, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// let region = Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0));
+    ///
+    /// let uv = plane
+    ///     .foot(Vec3::new(3.0, 4.0, 7.0), Vec2::ZERO, region, LINEAR_RESOLUTION)
+    ///     .expect("a plane has a regular Hessian");
+    /// assert!((uv.x - 3.0).abs() < 1e-9 && (uv.y - 4.0).abs() < 1e-9);
+    /// ```
     pub fn foot(&self, p: Vec3, start: Vec2, region: Box2, accuracy: f64) -> Result<Vec2, SolveError> {
         assert!(
             compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,

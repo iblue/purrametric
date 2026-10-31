@@ -69,6 +69,7 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::IntersectionError;
+use pm_geometry::CurveEval;
 use pm_geometry::{BlendSection, DomainLimit};
 use pm_naming::Name;
 use pm_numerics::Vec3;
@@ -337,8 +338,95 @@ pub enum BlendError {
     Unsupported(BlendUnsupported),
 }
 
+/// The step of a failed blend: the world as it stands, and the objects and places the error names.
+fn step_failed(world: &World, e: &BlendError) {
+    use pm_geometric_algorithms::TracedCurve;
+    use pm_numerics::TracedPoints;
+    use pm_trace::{Tagged, TraceValue};
+    Trace::step(Module::Operations, "blend.failed", || {
+        let (mut edges, mut vertices, mut faces, mut points) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        match e {
+            BlendError::LaminarEdge(x)
+            | BlendError::SlitEdge(x)
+            | BlendError::SmoothEdge(x)
+            | BlendError::TooSmall(x)
+            | BlendError::Consumed(x)
+            | BlendError::ConsumesBody(x)
+            | BlendError::SplitsBody(x) => edges.push(*x),
+            BlendError::TooBig(x, t) => {
+                edges.push(*x);
+                if world.edges().try_get(*x).is_some() {
+                    points.push(world.edge(*x).curve().eval(*t));
+                }
+            }
+            BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => vertices.push(*v),
+            BlendError::Overflow(a, b) => edges.extend([*a, *b]),
+            BlendError::CannotExtend(what, _) => match what {
+                ExtendTarget::Edge(x) => edges.push(*x),
+                ExtendTarget::Face(f) => faces.push(*f),
+            },
+            BlendError::ToleranceExceeded(p, _) => points.push(*p),
+            BlendError::BelowMinimumSize(a, b) => vertices.extend([*a, *b]),
+            BlendError::Unclosed(f) => faces.push(*f),
+            BlendError::NotManifold(at) => points.extend(at.iter().copied()),
+            BlendError::IntersectionFailed(_, _, why) => points.push(why.near()),
+            BlendError::Unsupported(u) => match u {
+                BlendUnsupported::RunOut(x) | BlendUnsupported::Surface(x) | BlendUnsupported::Ring(x) => {
+                    edges.push(*x)
+                }
+                BlendUnsupported::Overflow(a, b) | BlendUnsupported::Support(a, b) => edges.extend([*a, *b]),
+                BlendUnsupported::Vertex(v) => vertices.push(*v),
+                BlendUnsupported::Strip(f) => faces.push(*f),
+            },
+        }
+        let mut values: Vec<Arc<dyn TraceValue>> =
+            vec![Tagged::value("world", pm_analysis::TracedWorld::new(world.clone()))];
+        for x in edges {
+            if let Some(edge) = world.edges().try_get(x) {
+                values.push(Tagged::value(
+                    "failed.edge",
+                    TracedCurve::new(edge.curve().clone(), edge.t0(), edge.t1()),
+                ));
+            }
+        }
+        for v in vertices {
+            if world.vertices().try_get(v).is_some() {
+                points.push(world.vertex(v).point());
+            }
+        }
+        if !points.is_empty() {
+            values.push(Tagged::value("failed.point", TracedPoints::new(points)));
+        }
+        let live: Vec<FaceId> = faces
+            .into_iter()
+            .filter(|&f| world.faces().try_get(f).is_some())
+            .collect();
+        if !live.is_empty() {
+            values.push(Tagged::value(
+                "failed.face",
+                pm_analysis::TracedWorld::faces(world.clone(), live),
+            ));
+        }
+        (format!("{e:?}"), values)
+    });
+}
+
 /// See [`crate::OperationsWorld::blend`].
 pub(crate) fn blend(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    options: BlendOptions,
+    name: impl FnMut(&World, BlendCell) -> Option<Name>,
+) -> Result<BlendResult, BlendError> {
+    let result = blend_rounds(world, body, specs, options, name);
+    if let Err(e) = &result {
+        step_failed(world, e);
+    }
+    result
+}
+
+fn blend_rounds(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
@@ -355,6 +443,29 @@ pub(crate) fn blend(
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
         }
+        Trace::step(Module::Operations, "blend.A", || {
+            let mut values = vec![pm_trace::Tagged::value(
+                "world",
+                pm_analysis::TracedWorld::new(world.clone()),
+            )];
+            let mut lines = Vec::new();
+            for chain in &chains {
+                lines.push(format!(
+                    "chain of {} edges, {}, cross section {:?}",
+                    chain.edges.len(),
+                    if chain.convex { "convex" } else { "concave" },
+                    chain.section.constant_size()
+                ));
+                for &e in &chain.edges {
+                    let edge = world.edge(e);
+                    values.push(pm_trace::Tagged::value(
+                        "blended-edge",
+                        pm_geometric_algorithms::TracedCurve::new(edge.curve().clone(), edge.t0(), edge.t1()),
+                    ));
+                }
+            }
+            (lines.join("; "), values)
+        });
         let mut rounds = definition::rounds(world, chains, options.order);
         let traced = match phase_b(world, &rounds[0], &options)? {
             trace::Tracing::Traced(traced) => *traced,
@@ -393,7 +504,11 @@ pub(crate) fn blend(
 /// Phase B of a round.
 fn phase_b(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
     Trace::span(Span::BlendGeometry, Module::Operations, || {
-        trace::trace(world, chains, options)
+        let tracing = trace::trace(world, chains, options);
+        if let Ok(Tracing::Traced(traced)) = &tracing {
+            trace::step_sheet(traced);
+        }
+        tracing
     })
 }
 
@@ -705,5 +820,14 @@ fn check(world: &World, body: BodyId) {
                 format!("the result of a blend violates the topology: {errors:?}"),
             );
         }
+        Trace::step(Module::Operations, "blend.D", || {
+            (
+                format!("check_topology: {} errors", errors.len()),
+                vec![pm_trace::Tagged::value(
+                    "world",
+                    pm_analysis::TracedWorld::new(world.clone()),
+                )],
+            )
+        });
     });
 }

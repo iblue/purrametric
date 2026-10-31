@@ -87,6 +87,25 @@ impl TraceValue for TracedVector {
     }
 }
 
+/// Separate segments, in space or in the coordinates of a plot.
+/// Separate segments in space, each a pair of ends.
+pub struct TracedSegments(pub Vec<[Vec3; 2]>);
+
+impl TraceValue for TracedSegments {
+    fn describe(&self) -> String {
+        format!("{} segments", self.0.len())
+    }
+
+    fn render(&self, canvas: &mut TraceCanvas) {
+        let mut xyz = Vec::with_capacity(self.0.len() * 6);
+        for s in &self.0 {
+            xyz.extend(<[f64; 3]>::from(s[0]));
+            xyz.extend(<[f64; 3]>::from(s[1]));
+        }
+        canvas.segments(&xyz);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pm_trace::TraceShape;

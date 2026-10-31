@@ -28,6 +28,16 @@ impl Roots {
     /// not shrink by half, is replaced by halving. Done when |f(x)| < `target` or when the bracket is within the
     /// parameter resolution; it thereby converges for every continuous `f`.
     ///
+    /// # Parameters
+    /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps, so a rough one
+    ///   costs steps, not correctness.
+    /// - `a`: the lower end of the bracket.
+    /// - `b`: the upper end of the bracket, with a sign of f opposite to that at `a`.
+    /// - `target`: the size of |f| that counts as zero, in the unit of f.
+    ///
+    /// # Returns
+    /// The root, with |f(root)| < `target` or inside a bracket no wider than the parameter resolution.
+    ///
     /// # Preconditions
     /// a < b, both finite; f(a) and f(b) are not NaN and have different signs, or one of them is 0; `target` ≥ 0.
     ///
@@ -37,7 +47,51 @@ impl Roots {
     ///
     /// # Cost
     /// One evaluation of `f` per step, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Roots;
+    ///
+    /// // t² − 2 changes sign on [0, 2]: the root is √2.
+    /// let f = |t: f64| (t * t - 2.0, 2.0 * t);
+    /// let root = Roots::find_in(f, 0.0, 2.0, 1e-12).expect("f is finite");
+    /// assert!((root - 1.414_213_562_373).abs() < 1e-9);
+    /// ```
     pub fn find_in(mut f: impl FnMut(f64) -> (f64, f64), a: f64, b: f64, target: f64) -> Result<f64, SolveError> {
+        if !Trace::in_detail() {
+            return Self::find_in_quietly(f, a, b, target);
+        }
+        let mut log: Vec<(f64, f64)> = Vec::new();
+        let result = Self::find_in_quietly(
+            |t| {
+                let v = f(t);
+                log.push((t, v.0));
+                v
+            },
+            a,
+            b,
+            target,
+        );
+        Trace::step(pm_trace::Module::Numerics, "num.find-in", || {
+            let steps: Vec<String> = log
+                .iter()
+                .enumerate()
+                .map(|(k, (t, v))| format!("{k}: t = {t:.8}, f = {v:.3e}"))
+                .collect();
+            let points = log.iter().map(|&(t, v)| crate::Vec3::new(t, v, 0.0)).collect();
+            (
+                steps.join("\n"),
+                vec![pm_trace::Tagged::value(
+                    "plot.iterate",
+                    crate::TracedPoints::new(points),
+                )],
+            )
+        });
+        result
+    }
+
+    /// [`Roots::find_in`] without a step.
+    fn find_in_quietly(mut f: impl FnMut(f64) -> (f64, f64), a: f64, b: f64, target: f64) -> Result<f64, SolveError> {
         assert!(
             a < b && a.is_finite() && b.is_finite(),
             "a root is sought in a finite interval a < b, got [{a}, {b}]"

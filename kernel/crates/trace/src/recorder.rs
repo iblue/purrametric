@@ -38,6 +38,11 @@ pub fn monotonic_clock() -> u64 {
     u64::try_from(origin.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// Whether this build records steps. The kernel as WebAssembly does not: walkthroughs run on the native kernel, and the
+/// branch that is never taken takes the texts and closures of the steps out of the module, which ships to every user
+/// (0.5% larger than without steps instead of 3.4%).
+const RECORDS_STEPS: bool = !cfg!(target_arch = "wasm32");
+
 thread_local! {
     /// The level of the recording on this thread, `Off` without one. Mirrors [`RECORDING`] for the fast check.
     static LEVEL: Cell<TraceLevel> = const { Cell::new(TraceLevel::Off) };
@@ -45,6 +50,8 @@ thread_local! {
     static RECORDING: RefCell<Option<Recording>> = const { RefCell::new(None) };
     /// The number of this thread in logs, 0 until assigned.
     static THREAD_NUMBER: Cell<u32> = const { Cell::new(0) };
+    /// True inside [`Trace::detail`]: the solvers record their iterations.
+    static DETAIL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The next number for a thread that records a slot. Starts after 0, the number of the thread of a feature. Only for
@@ -96,8 +103,16 @@ impl Recording {
         }
     }
 
+    /// The time of the recording: since its start.
+    fn now(&self) -> u64 {
+        (self.clock)().saturating_sub(self.origin)
+    }
+
     fn push(&mut self, module: Module, item: TraceItem) {
-        let time = (self.clock)().saturating_sub(self.origin);
+        self.push_at(self.now(), module, item);
+    }
+
+    fn push_at(&mut self, time: u64, module: Module, item: TraceItem) {
         self.entries.push(TraceEntry {
             time,
             thread: self.thread,
@@ -257,6 +272,105 @@ impl Trace {
         }
         let event = build();
         with_recording(|r| r.push(module, TraceItem::Event(event)));
+    }
+
+    /// Records a step of an algorithm: from [`TraceLevel::Steps`] its key, the line that recorded it and the time, and
+    /// at `Full` also its text and values, the result of `build`.
+    ///
+    /// # Parameters
+    /// - `module`: the module the step belongs to.
+    /// - `step`: the key of the step, e.g. `"blend.B1"`.
+    /// - `build`: makes the text and the values; called only at `Full`.
+    ///
+    /// # Cost
+    /// Below `Steps` one comparison. At `Steps` one reading of the clock and one entry. At `Full` also what `build`
+    /// costs.
+    #[track_caller]
+    pub fn step(
+        module: Module,
+        step: &'static str,
+        build: impl FnOnce() -> (String, Vec<std::sync::Arc<dyn crate::event::TraceValue>>),
+    ) {
+        if !Self::records_steps() {
+            return;
+        }
+        let event = Self::step_event(step, std::panic::Location::caller(), build);
+        with_recording(|r| r.push(module, TraceItem::Event(event)));
+    }
+
+    /// As [`Trace::step`], for a step that is recorded after its work, with the time the work ended: the levels of a
+    /// subdivision, which is only known to have been a level when the next one starts.
+    ///
+    /// # Parameters
+    /// - `time`: when the work of the step ended, from [`Trace::now`]; `None` records the current time.
+    /// - `module`: the module the step belongs to.
+    /// - `step`: the key of the step.
+    /// - `build`: makes the text and the values; called only at `Full`.
+    ///
+    /// # Cost
+    /// As [`Trace::step`], without a reading of the clock where `time` is given.
+    #[track_caller]
+    pub fn step_at(
+        time: Option<u64>,
+        module: Module,
+        step: &'static str,
+        build: impl FnOnce() -> (String, Vec<std::sync::Arc<dyn crate::event::TraceValue>>),
+    ) {
+        if !Self::records_steps() {
+            return;
+        }
+        let event = Self::step_event(step, std::panic::Location::caller(), build);
+        with_recording(|r| {
+            let at = time.unwrap_or_else(|| r.now());
+            r.push_at(at, module, TraceItem::Event(event));
+        });
+    }
+
+    /// The event of a step: its text and values only at `Full`.
+    fn step_event(
+        step: &'static str,
+        caller: &'static std::panic::Location<'static>,
+        build: impl FnOnce() -> (String, Vec<std::sync::Arc<dyn crate::event::TraceValue>>),
+    ) -> TraceEvent {
+        let (text, values) = if LEVEL.get() == TraceLevel::Full {
+            build()
+        } else {
+            (String::new(), Vec::new())
+        };
+        let mut event = TraceEvent::new(text, Vec::new(), values);
+        event.step = step;
+        event.location = (caller.file(), caller.line());
+        event
+    }
+
+    /// The time of the running recording since its start, `None` without one. Only to pass to [`Trace::step_at`].
+    pub fn now() -> Option<u64> {
+        let mut now = None;
+        with_recording(|r| now = Some(r.now()));
+        now
+    }
+
+    /// True where steps are recorded. Only to decide whether to keep what a later step needs.
+    pub fn records_steps() -> bool {
+        RECORDS_STEPS && LEVEL.get() >= TraceLevel::Steps
+    }
+
+    /// Runs `body` with the solvers below recording their iterations, from [`TraceLevel::Steps`]: they run far too
+    /// often to record everywhere, so the step that explains a solver asks for it around the one call it shows.
+    ///
+    /// # Cost
+    /// Two writes of a thread local.
+    pub fn detail<T>(body: impl FnOnce() -> T) -> T {
+        let before = DETAIL.get();
+        DETAIL.set(Self::records_steps());
+        let result = body();
+        DETAIL.set(before);
+        result
+    }
+
+    /// True inside [`Trace::detail`] from [`TraceLevel::Steps`]. Only to decide whether to record.
+    pub fn in_detail() -> bool {
+        DETAIL.get()
     }
 
     /// The level of the running recording, `Off` without one (e.g. in a unit test).
@@ -449,6 +563,82 @@ mod tests {
         });
         assert_eq!(value, 42);
         assert!(record.is_none());
+    }
+
+    /// The keys of the steps of a recording with their texts.
+    fn steps(record: &TraceRecord) -> Vec<(&'static str, String)> {
+        record
+            .entries
+            .iter()
+            .filter_map(|e| match &e.item {
+                TraceItem::Event(event) if !event.step.is_empty() => Some((event.step, event.text.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A step that names its text.
+    fn step() {
+        Trace::step(Module::Numerics, "num.test", || ("text".to_string(), Vec::new()));
+    }
+
+    #[test]
+    fn a_step_is_recorded_from_the_level_of_steps_and_built_only_at_full() {
+        let (_, spans) = record(TraceLevel::Spans, || {
+            Trace::step(Module::Numerics, "num.test", || panic!("build must not run at Spans"));
+        });
+        assert_eq!(steps(&spans.expect("recorded")), vec![]);
+        let (_, keys) = record(TraceLevel::Steps, || {
+            Trace::step(Module::Numerics, "num.test", || panic!("build must not run at Steps"));
+        });
+        assert_eq!(steps(&keys.expect("recorded")), vec![("num.test", String::new())]);
+        let (_, full) = record(TraceLevel::Full, step);
+        assert_eq!(steps(&full.expect("recorded")), vec![("num.test", "text".to_string())]);
+    }
+
+    #[test]
+    fn a_step_knows_the_line_that_recorded_it() {
+        let (_, full) = record(TraceLevel::Full, step);
+        let full = full.expect("recorded");
+        let located = full.entries.iter().find_map(|e| match &e.item {
+            TraceItem::Event(event) => Some(event.location),
+            _ => None,
+        });
+        assert!(located.expect("a step").0.ends_with("recorder.rs"));
+    }
+
+    #[test]
+    fn a_step_at_a_time_keeps_it() {
+        let (_, record) = record(TraceLevel::Steps, || {
+            let time = Trace::now();
+            assert!(time.is_some());
+            step();
+            Trace::step_at(time, Module::Numerics, "num.earlier", || (String::new(), Vec::new()));
+        });
+        let record = record.expect("recorded");
+        assert!(record.entries[1].time <= record.entries[0].time);
+    }
+
+    #[test]
+    fn without_a_recording_there_is_no_time_and_no_step() {
+        assert_eq!(Trace::now(), None);
+        assert!(!Trace::records_steps());
+    }
+
+    #[test]
+    fn detail_holds_inside_its_body_from_the_level_of_steps() {
+        let inside = |level| {
+            record(level, || {
+                assert!(!Trace::in_detail());
+                let held = Trace::detail(Trace::in_detail);
+                assert!(!Trace::in_detail());
+                held
+            })
+            .0
+        };
+        assert!(!inside(TraceLevel::Spans));
+        assert!(inside(TraceLevel::Steps));
+        assert!(inside(TraceLevel::Full));
     }
 
     #[test]

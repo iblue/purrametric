@@ -41,7 +41,7 @@ mod span;
 
 pub use counter::{COUNTER_COUNT, Counter, CounterSet};
 pub use event::{
-    ARROW_LEN, DrawnShape, FRAME_LEN, ObjectName, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue,
+    ARROW_LEN, DrawnShape, FRAME_LEN, ObjectName, Tagged, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue,
 };
 pub use module::{Module, TopologyKind};
 pub use record::{

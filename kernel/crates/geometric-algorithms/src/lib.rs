@@ -60,7 +60,7 @@ pub use result::{
     IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection,
 };
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
-pub use traced::{TracedCurve, TracedPCurve};
+pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface};
@@ -314,6 +314,17 @@ pub trait GeometricAlgorithmsCurve {
     /// parameter plane fitted ([`GeometricAlgorithmsCurve::pcurve_on`]), with the deviation of the fit in its
     /// deviation; a section of the general way is the whole range.
     ///
+    /// # Parameters
+    /// - `surface`: the surface to intersect with.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of the range of the curve.
+    /// - `uv`: the parameter range of the surface; points whose foot lies outside it are dropped.
+    /// - `tol`: the distance within which the curve counts as on the surface, in model units.
+    ///
+    /// # Returns
+    /// The points where the curve pierces or touches the surface, ascending by t, and the sections where it lies on
+    /// the surface, ascending by their start.
+    ///
     /// # Preconditions
     /// t0 ≤ t1, finite; `uv` is not empty, and bounded in u for an extrusion whose profile is not periodic; `tol` > 0.
     ///
@@ -327,6 +338,27 @@ pub trait GeometricAlgorithmsCurve {
     /// O(1) for the closed forms (a curve × curve intersection for the cross sections); otherwise
     /// O(spans · [`DISTANCE_SAMPLES`]) projections onto the surface and a root search per point, and the fit of a
     /// section.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Cylinder, Frame, Line, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // The x axis through a cylinder of radius 5 about the z axis: it pierces at x = ±5.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 5.0));
+    /// let line = Curve::Line(Line::new(Vec3::new(-10.0, 0.0, 0.0), Vec3::X));
+    /// let uv = Box2::new(Vec2::new(0.0, -10.0), Vec2::new(TAU, 10.0));
+    ///
+    /// let hits = line
+    ///     .intersect_surface(&cylinder, 0.0, 20.0, uv, LINEAR_RESOLUTION)
+    ///     .expect("a closed form applies");
+    /// assert_eq!(hits.points.len(), 2);
+    /// assert!(hits.sections.is_empty());
+    /// ```
     fn intersect_surface(
         &self,
         surface: &Surface,
@@ -342,11 +374,39 @@ pub trait GeometricAlgorithmsCurve {
     /// quarters of each piece. Not a proof (a wiggle narrower than a quarter of a piece stays undetected), but on the
     /// analytic types exact enough, because a span has at most one extremum of each kind; and deterministic.
     ///
+    /// # Parameters
+    /// - `t0`: the start of the range, always in the result.
+    /// - `t1`: the end of the range, always in the result.
+    /// - `chord`: the largest deviation of a chord from the curve, in model units.
+    /// - `angle`: the largest angle between the tangents at the ends of a chord, in radians; `None` leaves it free, so
+    ///   a straight piece stays one chord.
+    ///
+    /// # Returns
+    /// The parameters of the polyline, ascending, with `t0` first and `t1` last.
+    ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given.
     ///
     /// # Cost
     /// O(points) evaluations, five per piece; one allocation for the result and one for the stack.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 10.0));
+    ///
+    /// let coarse = circle.sample(0.0, TAU, 0.1, None);
+    /// let fine = circle.sample(0.0, TAU, 0.001, None);
+    /// assert_eq!(coarse[0], 0.0);
+    /// assert_eq!(*coarse.last().expect("two ends at least"), TAU);
+    /// assert!(fine.len() > coarse.len());
+    /// ```
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 
     /// The points of the curve at the parameters of [`GeometricAlgorithmsCurve::sample`]: the polyline that draws it.
@@ -431,6 +491,17 @@ pub trait GeometricAlgorithmsSurface {
     /// plane perpendicular to the direction of a cylinder or an extrusion; every other pair or position is traced, its
     /// branches intersection curves.
     ///
+    /// # Parameters
+    /// - `other`: the second surface, b; the receiver is a.
+    /// - `region`: where to search: a range of parameters on each surface and a box in space. It is required because
+    ///   the intersection of two unbounded surfaces can be unbounded.
+    /// - `hints`: what the caller knows: points every branch is split at, branches to take over, and points where the
+    ///   surfaces touch. [`Hints::default`] for none.
+    /// - `tol`: the distance within which the surfaces count as meeting, in model units.
+    ///
+    /// # Returns
+    /// The branches, the isolated points and the regions where the surfaces lie on each other.
+    ///
     /// # Preconditions
     /// The parameter ranges of `region` are not empty, its space is finite and not empty, and its range of u is
     /// finite on an extrusion whose profile is not periodic; traced, the parameter ranges are finite where the
@@ -444,6 +515,31 @@ pub trait GeometricAlgorithmsSurface {
     /// # Cost
     /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting; traced, that of
     /// the subdivision and of tracing (see [`SUBDIVISION_MAX_PAIRS`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{Hints, SearchRegion};
+    /// use pm_geometry::{Frame, Plane, Surface, Torus};
+    /// use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // A plane 3 above the middle of a torus cuts it in two circles around the axis.
+    /// let at = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Surface::Plane(Plane::new(at(3.0)));
+    /// let torus = Surface::Torus(Torus::new(at(0.0), 20.0, 6.0));
+    /// let region = SearchRegion {
+    ///     uv_a: Box2::new(Vec2::new(-30.0, -30.0), Vec2::new(30.0, 30.0)),
+    ///     uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, TAU)),
+    ///     space: Box3::new(Vec3::new(-30.0, -30.0, -30.0), Vec3::new(30.0, 30.0, 30.0)),
+    /// };
+    ///
+    /// let result = plane
+    ///     .intersect(&torus, &region, &Hints::default(), LINEAR_RESOLUTION)
+    ///     .expect("a transversal cut");
+    /// assert_eq!(result.branches.len(), 2);
+    /// ```
     fn intersect(
         &self,
         other: &Surface,

@@ -16,6 +16,7 @@
 //! The same rule on one side covers where f may be at most zero ([`Lipschitz::cover`]): a cell holds no point with
 //! f ≤ 0 if f(p) > L · h, and every point of it has f < 0 if f(p) < −L · h.
 
+use crate::Vec3;
 use crate::accuracy::parameter_resolution_at;
 use crate::roots::Roots;
 use crate::solve::SolveError;
@@ -71,6 +72,96 @@ impl Isolated {
     }
 }
 
+/// The steps of a walkthrough of an isolation: per depth of the halving the parts as (middle, f at the middle, reach),
+/// by what became of them, then the places found.
+/// What became of a part of an isolation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PartOutcome {
+    /// It cannot hold a zero.
+    Excluded,
+    /// It is wider than the width and was halved.
+    Halved,
+    /// It is not wider than the width and may hold a zero.
+    Leaf,
+}
+
+/// A part of an isolation as a step shows it.
+struct JudgedPart {
+    /// How often the interval was halved to reach it.
+    depth: u32,
+    outcome: PartOutcome,
+    /// Its middle, the value of f there, and its reach.
+    middle: Vec3,
+}
+
+/// The steps of an isolation: one per depth of the halving, and the places they lead to.
+fn step_isolation(log: &[JudgedPart], constant: f64, width: f64, target: f64, found: &[Isolated]) {
+    use pm_trace::{Module, Tagged, Trace};
+    let Some(last) = log.iter().map(|e| e.depth).max() else {
+        return;
+    };
+    for depth in 0..=last {
+        Trace::step(Module::Numerics, "num.isolate", || {
+            let of = |outcome: PartOutcome| -> Vec<Vec3> {
+                log.iter()
+                    .filter(|e| e.depth == depth && e.outcome == outcome)
+                    .map(|e| e.middle)
+                    .collect()
+            };
+            let (out, halved, leaves) = (
+                of(PartOutcome::Excluded),
+                of(PartOutcome::Halved),
+                of(PartOutcome::Leaf),
+            );
+            let reach = log.iter().find(|e| e.depth == depth).map_or(0.0, |e| e.middle.z);
+            (
+                format!(
+                    "depth {depth}: {} parts of reach h = {reach:.5}, L·h + ε = {:.5}: {} excluded, {} halved, {} leaves \
+                     (width {width:.2e})",
+                    out.len() + halved.len() + leaves.len(),
+                    constant * reach + target,
+                    out.len(),
+                    halved.len(),
+                    leaves.len()
+                ),
+                vec![
+                    Tagged::value("plot.excluded", crate::TracedPoints::new(out)),
+                    Tagged::value("plot.halved", crate::TracedPoints::new(halved)),
+                    Tagged::value("plot.leaf", crate::TracedPoints::new(leaves)),
+                ],
+            )
+        });
+    }
+    Trace::step(Module::Numerics, "num.places", || {
+        let mut enclosures = Vec::new();
+        let mut roots = Vec::new();
+        let mut kinds = Vec::new();
+        for place in found {
+            let e = place.enclosure();
+            enclosures.push([Vec3::new(e.t0, e.f0, 0.0), Vec3::new(e.t1, e.f1, 0.0)]);
+            match place {
+                Isolated::Root { t, .. } => {
+                    roots.push(Vec3::new(*t, 0.0, 0.0));
+                    kinds.push(format!("Root t = {t:.6} in [{:.6}, {:.6}]", e.t0, e.t1));
+                }
+                Isolated::Touch(_) => kinds.push(format!("Touch in [{:.6}, {:.6}]", e.t0, e.t1)),
+            }
+        }
+        let text = if kinds.is_empty() {
+            "no place: every part excluded".to_string()
+        } else {
+            kinds.join("; ")
+        };
+        (
+            text,
+            vec![
+                Tagged::value("plot.run", crate::TracedSegments(enclosures)),
+                Tagged::value("plot.root", crate::TracedPoints::new(roots)),
+            ],
+        )
+    });
+}
+
 /// Isolation of zeros by a Lipschitz constant.
 pub enum Lipschitz {}
 
@@ -116,6 +207,19 @@ impl Lipschitz {
     /// run, and a root there says more than a touch. Rejected: a leaf without a change of sign as a touch of its own,
     /// which reported every simple root with a touch on either side.
     ///
+    /// # Parameters
+    /// - `f`: the function; returns f(t) and f'(t) at t.
+    /// - `a`: the lower end of the interval.
+    /// - `b`: the upper end of the interval.
+    /// - `constant`: L, a bound of |f'| on [a, b]. A larger L costs evaluations, a smaller one can lose zeros.
+    /// - `width`: the width below which a part is no longer halved; it decides how close two places can lie and still
+    ///   be told apart.
+    /// - `target`: the size of |f| that counts as zero, in the unit of f; also how accurately `f` is evaluated.
+    ///
+    /// # Returns
+    /// The places in ascending order: [`Isolated::Root`] where f changes sign, [`Isolated::Touch`] where it may vanish
+    /// without changing sign.
+    ///
     /// # Preconditions
     /// a < b, both finite; f is finite on [a, b] and returns its value and its derivative (the derivative only serves
     /// the refinement of roots); `constant` L ≥ 0 is a Lipschitz constant of f on [a, b] (not checked: a violation is
@@ -134,6 +238,25 @@ impl Lipschitz {
     /// shrinks like the square root of w_j. So k places that cannot be excluded cost O(k · log₂((b − a) / `width`))
     /// evaluations, with a factor that grows with the overestimate L / s; a function that stays far from zero is
     /// excluded after a few levels.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Isolated, Lipschitz};
+    ///
+    /// // t² − 2 on [0, 2]: |f'| = |2t| ≤ 4, so L = 4 is a Lipschitz constant, and √2 is the one place.
+    /// let f = |t: f64| (t * t - 2.0, 2.0 * t);
+    /// let places = Lipschitz::isolate(f, 0.0, 2.0, 4.0, 1e-3, 1e-9).expect("f is finite");
+    /// assert_eq!(places.len(), 1);
+    /// let Isolated::Root { t, .. } = places[0] else {
+    ///     panic!("f changes sign at √2");
+    /// };
+    /// assert!((t - 1.414_213_562).abs() < 1e-6);
+    ///
+    /// // (t − 1)² touches zero at 1 without changing sign: a touch, not a root.
+    /// let g = |t: f64| ((t - 1.0) * (t - 1.0), 2.0 * (t - 1.0));
+    /// let places = Lipschitz::isolate(g, 0.0, 2.0, 2.0, 1e-3, 1e-9).expect("g is finite");
+    /// assert!(matches!(places[..], [Isolated::Touch(_)]));
+    /// ```
     pub fn isolate(
         mut f: impl FnMut(f64) -> (f64, f64),
         a: f64,
@@ -163,6 +286,8 @@ impl Lipschitz {
         };
         let mut found: Vec<Isolated> = Vec::new();
         let mut run: Option<Run> = None;
+        let recording = pm_trace::Trace::in_detail();
+        let mut log: Vec<JudgedPart> = Vec::new();
         // The parts still to judge, the leftmost on top, so that leaves are reached in ascending order.
         let mut stack = vec![whole];
         while let Some(part) = stack.pop() {
@@ -173,7 +298,23 @@ impl Lipschitz {
                 part.f0.is_finite() && part.f1.is_finite() && fm.is_finite(),
                 "the function of an isolation is finite, got f({tm}) = {fm} in {part:?}"
             );
-            if Lipschitz::excludes(fm, constant, half, target) {
+            let excluded = Lipschitz::excludes(fm, constant, half, target);
+            if recording {
+                let depth = crate::log2((b - a) / (part.t1 - part.t0)).round() as u32;
+                let outcome = if excluded {
+                    PartOutcome::Excluded
+                } else if part.t1 - part.t0 > width {
+                    PartOutcome::Halved
+                } else {
+                    PartOutcome::Leaf
+                };
+                log.push(JudgedPart {
+                    depth,
+                    outcome,
+                    middle: Vec3::new(tm, fm, half),
+                });
+            }
+            if excluded {
                 continue;
             }
             let left = Enclosure {
@@ -218,6 +359,7 @@ impl Lipschitz {
         if let Some(r) = run {
             r.close(&mut found);
         }
+        step_isolation(&log, constant, width, target, &found);
         Ok(found)
     }
 

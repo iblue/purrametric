@@ -61,6 +61,10 @@ pub const GN_MAX_SHRINKS: usize = 30;
 /// such a ratio test: every kept full slide at least halves the remaining way to the closest solution.
 pub const GN_SLIDE_RATIO: f64 = 0.5;
 
+/// The residual a step shows for an exact zero, which has no logarithm: below the smallest normal numbers an iteration
+/// reaches, so that it stands for "nothing left" on the axis of the plot.
+const RESIDUAL_FLOOR: f64 = 1e-300;
+
 /// Most steps of Newton. Near the solution Newton doubles the number of correct digits per step, so from a start
 /// with one correct digit about 6 steps reach the full precision of `f64`. The limit is five times that, to allow for
 /// shortened and shrunk steps from poor starts; beyond it the start was outside the basin of convergence.
@@ -96,6 +100,16 @@ impl Newton {
     /// [`GN_MAX_SHRINKS`] + 1 evaluations of `f` at the same iterate, with the same error: the projection of a point
     /// onto a span of a curve whose foot lies in the span beside it did so thousands of times in a round.
     ///
+    /// # Parameters
+    /// - `f`: the system; returns the values and the Jacobian at an iterate, with `jacobian[i][j]` = ∂fᵢ/∂xⱼ.
+    /// - `start`: the first iterate. Newton converges only from near a solution, so the caller picks it.
+    /// - `lower`: the lower bounds of the box, per unknown, e.g. a parameter range. May be −∞.
+    /// - `upper`: the upper bounds of the box, per unknown. May be +∞.
+    /// - `target`: the size of the largest |fᵢ| that counts as zero, in the unit of the values.
+    ///
+    /// # Returns
+    /// An iterate inside the box with every |fᵢ| below `target`.
+    ///
     /// # Preconditions
     /// 1 ≤ N ≤ [`SMALL_SYSTEM`]; `lower` ≤ `start` ≤ `upper` componentwise; `target` > 0.
     ///
@@ -106,7 +120,66 @@ impl Newton {
     /// # Cost
     /// One evaluation of `f` per step and per shrinking, O(N³) per step, no allocation; none beyond the iterate where
     /// every unknown is held.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Newton;
+    ///
+    /// // Where the line x = y meets the circle x² + y² = 4 in the first quadrant: x = y = √2.
+    /// let f = |x: &[f64; 2]| {
+    ///     let values = [x[0] * x[0] + x[1] * x[1] - 4.0, x[0] - x[1]];
+    ///     let jacobian = [[2.0 * x[0], 2.0 * x[1]], [1.0, -1.0]];
+    ///     (values, jacobian)
+    /// };
+    /// let x = Newton::solve(f, [1.0, 1.5], [0.0, 0.0], [4.0, 4.0], 1e-12).expect("the Jacobian is regular here");
+    /// assert!((x[0] - 1.414_213_562).abs() < 1e-8 && (x[1] - 1.414_213_562).abs() < 1e-8);
+    /// ```
     pub fn solve<const N: usize>(
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        start: [f64; N],
+        lower: [f64; N],
+        upper: [f64; N],
+        target: f64,
+    ) -> Result<[f64; N], SolveError> {
+        if !Trace::in_detail() {
+            return Self::solve_quietly(f, start, lower, upper, target);
+        }
+        let mut log: Vec<f64> = Vec::new();
+        let result = Self::solve_quietly(
+            |x| {
+                let r = f(x);
+                log.push(max_abs(&r.0));
+                r
+            },
+            start,
+            lower,
+            upper,
+            target,
+        );
+        Trace::step(pm_trace::Module::Numerics, "num.newton", || {
+            let steps: Vec<String> = log
+                .iter()
+                .enumerate()
+                .map(|(k, r)| format!("{k}: |r| = {r:.3e}"))
+                .collect();
+            let points = log
+                .iter()
+                .enumerate()
+                .map(|(k, r)| crate::Vec3::new(k as f64, crate::log10(r.max(RESIDUAL_FLOOR)), 0.0))
+                .collect();
+            (
+                format!("{} unknowns, target {target:.2e}\n{}", N, steps.join("\n")),
+                vec![pm_trace::Tagged::value(
+                    "plot.residual",
+                    crate::TracedPoints::new(points),
+                )],
+            )
+        });
+        result
+    }
+
+    /// [`Newton::solve`] without a step.
+    fn solve_quietly<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         start: [f64; N],
         lower: [f64; N],

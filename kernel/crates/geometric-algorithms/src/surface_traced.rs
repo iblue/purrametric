@@ -810,6 +810,471 @@ struct Search<'s> {
     tol: f64,
 }
 
+/// What became of a piece of a subdivision, for the step of its level.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PieceOutcome {
+    /// It lies away from the other surface.
+    Away,
+    /// It was halved.
+    Split,
+    /// It is a leaf: every branch over it crosses its rim.
+    Leaf,
+    /// It is below the minimum size without being a leaf.
+    Suspicious,
+}
+
+/// How a rim line was searched for zeros, for its step.
+#[derive(Clone, Copy)]
+enum RimWay {
+    /// A closed form answers along the whole line.
+    ClosedForm,
+    /// Isolation by the Lipschitz constant `constant` down to parts of `width`.
+    Lipschitz { constant: f64, width: f64 },
+}
+
+/// The samples of a curve in a picture of a step: smooth at the width of a panel, whatever the curve.
+const PICTURE_SAMPLES: usize = 240;
+
+/// The samples of the ellipse of a zone of touch: every 5°, a smooth outline at the size it is drawn.
+const ELLIPSE_SAMPLES: usize = 72;
+
+/// How far a segment of a curve in the parameter plane may jump before a picture breaks it, in units of the parameter:
+/// a step between neighbouring samples stays far below it, and a seam of a periodic parameter far above.
+const PICTURE_SEAM_JUMP: f64 = 1.0;
+
+/// The length of the tangent of a seed in a picture, as a share of the diagonal of the region: long enough to see.
+const SEED_TANGENT_SHARE: f64 = 0.04;
+
+/// The length of the tangents of a guide in a picture, as a share of the diagonal: shorter, as there are many.
+const GUIDE_TANGENT_SHARE: f64 = 0.012;
+
+/// The largest half axis of the ellipse of a zone in a picture, as a share of the half diagonal of the region: a zone
+/// wider than that says nothing more and would hide the rest.
+const ZONE_SHARE: f64 = 0.2;
+
+/// The steps of a walkthrough of the search.
+#[cfg_attr(
+    dylint_lib = "float_comparison",
+    allow(
+        float_comparison,
+        reason = "what a step draws and writes: only a picture depends on these values, nothing the kernel decides"
+    )
+)]
+impl Search<'_> {
+    /// The side whose parameter plane a walkthrough shows: the subdivided one.
+    fn shown(&self) -> Side {
+        match self.way {
+            Way::Implicit(side) => side.other(),
+            Way::General => Side::A,
+        }
+    }
+
+    fn step_region(&self) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.region", || {
+            let side = self.shown();
+            let way = match self.way {
+                Way::Implicit(Side::A) => "implicit, a enters by its signed distance",
+                Way::Implicit(Side::B) => "implicit, b enters by its signed distance",
+                Way::General => "general, both sides are subdivided into pairs",
+            };
+            (
+                format!(
+                    "a = {}, b = {}, way: {way}, range of the subdivided side {:?}",
+                    self.a,
+                    self.b,
+                    self.uv(side)
+                ),
+                vec![
+                    Tagged::value("uv.range", crate::traced::TracedUvBoxes(vec![self.uv(side)])),
+                    Tagged::value("uv.field", self.side_field()),
+                ],
+            )
+        });
+    }
+
+    /// The sides of the other surface over the parameter plane a walkthrough shows.
+    fn side_field(&self) -> crate::traced::TracedSideField {
+        use crate::traced::{SideMeasure, TracedSideField};
+        let side = self.shown();
+        TracedSideField {
+            surface: self.pair.surface(side).clone(),
+            range: self.uv(side),
+            against: match self.way {
+                Way::Implicit(implicit) => SideMeasure::Distance(self.pair.surface(implicit).clone()),
+                Way::General => SideMeasure::Foot {
+                    other: self.pair.surface(side.other()).clone(),
+                    range: self.uv(side.other()),
+                },
+            },
+        }
+    }
+
+    fn trace_subdivision(&self, side: Side, log: &[(u32, PieceOutcome, Box2)], level_ends: &[Option<u64>]) {
+        use pm_trace::{Module, Tagged, Trace, TraceValue};
+        use std::sync::Arc;
+        let last = log.last().map_or(0, |e| e.0);
+        for level in 0..=last {
+            let end = level_ends.get(level as usize).copied().flatten();
+            Trace::step_at(end, Module::GeometricAlgorithms, "ssi.subdivide", || {
+                let of = |outcome: PieceOutcome| -> Vec<Box2> {
+                    log.iter()
+                        .filter(|e| e.0 == level && e.1 == outcome)
+                        .map(|e| e.2)
+                        .collect()
+                };
+                let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
+                let mut counts = Vec::new();
+                for (outcome, name, uv) in [
+                    (PieceOutcome::Away, "away", "uv.away"),
+                    (PieceOutcome::Split, "split", "uv.split"),
+                    (PieceOutcome::Leaf, "leaf", "uv.leaf"),
+                    (PieceOutcome::Suspicious, "suspicious", "uv.suspicious"),
+                ] {
+                    let pieces = of(outcome);
+                    counts.push(format!("{} {name}", pieces.len()));
+                    if pieces.is_empty() {
+                        continue;
+                    }
+                    values.push(Tagged::value(uv, crate::traced::TracedUvBoxes(pieces.clone())));
+                    if outcome != PieceOutcome::Away {
+                        values.push(Tagged::value(
+                            name,
+                            crate::traced::TracedPieces {
+                                surface: self.pair.surface(side).clone(),
+                                pieces,
+                            },
+                        ));
+                    }
+                }
+                (format!("level {level}: {}", counts.join(", ")), values)
+            });
+        }
+    }
+
+    fn trace_rims(&self, side: Side, rims: &[Rim], starts: &[GuidePoint]) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.roots", || {
+            let lines: Vec<[Vec2; 2]> = rims
+                .iter()
+                .map(|r| {
+                    let at = |t: f64| {
+                        Vec2::ZERO
+                            .with_component(r.line.axis.index(), t)
+                            .with_component(r.line.axis.other().index(), r.line.at)
+                    };
+                    [at(r.t0), at(r.t1)]
+                })
+                .collect();
+            let uv = |p: &GuidePoint| if side == Side::A { p.uv_a } else { p.uv_b };
+            (
+                format!(
+                    "{} rims of leaves, {} zeros of the distance along them",
+                    rims.len(),
+                    starts.len()
+                ),
+                vec![
+                    Tagged::value("uv.rim", crate::traced::TracedUvSegments(lines)),
+                    Tagged::value(
+                        "uv.root",
+                        crate::traced::TracedUvPoints(starts.iter().map(uv).collect()),
+                    ),
+                    Tagged::value(
+                        "root",
+                        pm_numerics::TracedPoints::new(starts.iter().map(|s| s.position).collect()),
+                    ),
+                ],
+            )
+        });
+    }
+
+    /// The curve of a branch in the parameter plane of the side shown, cut at the seams of a periodic parameter.
+    fn uv_segments(&self, r: &Raw) -> Vec<[Vec2; 2]> {
+        let side = self.shown();
+        let pcurve = if side == Side::A { &r.pcurve_a } else { &r.pcurve_b };
+        let (pu, pv) = self.pair.surface(side).periods();
+        let range = self.uv(side);
+        let wrap = |x: f64, lo: f64, p: Option<f64>| p.map_or(x, |p| lo + (x - lo).rem_euclid(p));
+        let at = |i: usize| {
+            let p = pcurve.eval(r.t0 + (r.t1 - r.t0) * i as f64 / PICTURE_SAMPLES as f64);
+            Vec2::new(wrap(p.x, range.min.x, pu), wrap(p.y, range.min.y, pv))
+        };
+        (0..PICTURE_SAMPLES)
+            .map(|i| [at(i), at(i + 1)])
+            .filter(|[p, q]| (*p - *q).length() < PICTURE_SEAM_JUMP)
+            .collect()
+    }
+
+    fn step_branch(&self, number: usize, start: &GuidePoint, seed: &GuidePoint, r: &Raw) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.branch", || {
+            let side = self.shown();
+            let uv = |p: &GuidePoint| if side == Side::A { p.uv_a } else { p.uv_b };
+            (
+                format!(
+                    "branch {number}: {} over [{:.4}, {:.4}], closed: {}, seed {} from its start",
+                    r.curve,
+                    r.t0,
+                    r.t1,
+                    r.closed,
+                    (seed.position - start.position).length()
+                ),
+                vec![
+                    Tagged::value("start", pm_numerics::TracedPoints::new(vec![start.position])),
+                    Tagged::value("seed", pm_numerics::TracedPoints::new(vec![seed.position])),
+                    Tagged::value("branch", crate::traced::TracedCurve::new(r.curve.clone(), r.t0, r.t1)),
+                    Tagged::value("uv.seed", crate::traced::TracedUvPoints(vec![uv(seed)])),
+                    Tagged::value("uv.branch", crate::traced::TracedUvSegments(self.uv_segments(r))),
+                ],
+            )
+        });
+    }
+
+    /// One merged interval of a rim line: which way finds its zeros, with f along it.
+    fn step_rim(
+        &self,
+        curve: &Curve,
+        line: RimLine,
+        (lo, hi): (f64, f64),
+        f: &impl Fn(f64) -> (f64, f64),
+        way: RimWay,
+        roots: Option<&[f64]>,
+    ) {
+        use pm_numerics::{TracedPoints, TracedPolyline};
+        use pm_trace::{Module, Tagged, Trace, TraceValue};
+        Trace::step(Module::GeometricAlgorithms, "ssi.rim", || {
+            let at = |t: f64| {
+                Vec2::ZERO
+                    .with_component(line.axis.index(), t)
+                    .with_component(line.axis.other().index(), line.at)
+            };
+            let plot: Vec<Vec3> = (0..=PICTURE_SAMPLES)
+                .map(|i| {
+                    let t = lo + (hi - lo) * i as f64 / PICTURE_SAMPLES as f64;
+                    Vec3::new(t, f(t).0, 0.0)
+                })
+                .collect();
+            let mut values: Vec<std::sync::Arc<dyn TraceValue>> = vec![
+                Tagged::value("plot.f", TracedPolyline::new(plot)),
+                Tagged::value("rim", crate::traced::TracedCurve::new(curve.clone(), lo, hi)),
+                Tagged::value("uv.active", crate::traced::TracedUvSegments(vec![[at(lo), at(hi)]])),
+            ];
+            let parameter = if line.axis.index() == 0 { "u" } else { "v" };
+            let across = if line.axis.index() == 0 { "v" } else { "u" };
+            let by = match way {
+                RimWay::ClosedForm => "closed form".to_string(),
+                RimWay::Lipschitz { constant, width } => {
+                    format!("Lipschitz, L = {constant:.4} (bound of |C′|), leaf width {width:.2e}")
+                }
+            };
+            let mut text = format!(
+                "{curve} along {parameter} over [{lo:.4}, {hi:.4}] at {across} = {:.4}, f = d ∘ C by {by}",
+                line.at
+            );
+            if let Some(roots) = roots {
+                let at_t: Vec<String> = roots.iter().map(|t| format!("{t:.6}")).collect();
+                text.push_str(&format!(", zeros at t = [{}]", at_t.join(", ")));
+                values.push(Tagged::value(
+                    "plot.root",
+                    TracedPoints::new(roots.iter().map(|&t| Vec3::new(t, 0.0, 0.0)).collect()),
+                ));
+            }
+            (text, values)
+        });
+    }
+
+    fn step_clean(&self, before: usize, after: &[GuidePoint]) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.clean", || {
+            (
+                format!(
+                    "{before} start points, {} after merging those within the tolerance",
+                    after.len()
+                ),
+                vec![Tagged::value(
+                    "root",
+                    pm_numerics::TracedPoints::new(after.iter().map(|s| s.position).collect()),
+                )],
+            )
+        });
+    }
+
+    /// A start point and what the corrector made of it.
+    fn step_seed(&self, start: &GuidePoint, seed: Option<&GuidePoint>) {
+        use pm_trace::{Module, Tagged, Trace, TraceValue};
+        Trace::step(Module::GeometricAlgorithms, "ssi.seed", || {
+            let side = self.shown();
+            let uv = |p: &GuidePoint| if side == Side::A { p.uv_a } else { p.uv_b };
+            let mut values: Vec<std::sync::Arc<dyn TraceValue>> = vec![Tagged::value(
+                "start",
+                pm_numerics::TracedPoints::new(vec![start.position]),
+            )];
+            let text = match seed {
+                Some(s) => {
+                    values.push(Tagged::value("seed", pm_numerics::TracedPoints::new(vec![s.position])));
+                    values.push(Tagged::value("uv.seed", crate::traced::TracedUvPoints(vec![uv(s)])));
+                    if let Some(t) = self.tangent(s) {
+                        let reach = self.region.space.diagonal() * SEED_TANGENT_SHARE;
+                        values.push(Tagged::value(
+                            "tangent",
+                            pm_numerics::TracedSegments(vec![[s.position, s.position + t * reach]]),
+                        ));
+                    }
+                    format!(
+                        "pulled onto both surfaces along n_a × n_b, moved {:.3e}, sin θ = {:.4}",
+                        s.position.dist(start.position),
+                        self.sine(s)
+                    )
+                }
+                None => format!(
+                    "no seed: sin θ = {:.4}, the surfaces do not cut across here or the point lies in a zone of touch",
+                    self.sine(start)
+                ),
+            };
+            (text, values)
+        });
+    }
+
+    /// The guide of a branch in one direction: its nodes up to where the walk ended.
+    fn step_guide(&self, curve: &Arc<IntersectionCurve>, direction: Direction, stop: &Stop) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.guide", || {
+            let side = self.shown();
+            let end = match stop {
+                Stop::Boundary(t, _) | Stop::Singular(t, _) => Some(t.abs()),
+                Stop::Loop => None,
+            };
+            let mut nodes: Vec<GuideNode> = Vec::new();
+            for k in 0.. {
+                let Some(chunk) = curve.guide_chunk(direction, k) else {
+                    break;
+                };
+                nodes.extend(chunk.nodes().iter().copied());
+                let past = end.is_some_and(|e| chunk.nodes().last().is_some_and(|n| n.t.abs() >= e));
+                if past || chunk.closes() || chunk.limit().is_some() {
+                    break;
+                }
+            }
+            nodes.retain(|n| end.is_none_or(|e| n.t.abs() <= e));
+            let (pu, pv) = self.pair.surface(side).periods();
+            let range = self.uv(side);
+            let wrap = |x: f64, lo: f64, p: Option<f64>| p.map_or(x, |p| lo + (x - lo).rem_euclid(p));
+            let uv: Vec<Vec2> = nodes
+                .iter()
+                .map(|n| {
+                    let q = if side == Side::A { n.uv_a } else { n.uv_b };
+                    Vec2::new(wrap(q.x, range.min.x, pu), wrap(q.y, range.min.y, pv))
+                })
+                .collect();
+            let steps: Vec<f64> = nodes.windows(2).map(|w| w[0].position.dist(w[1].position)).collect();
+            let (mut smallest, mut largest) = (f64::INFINITY, 0.0f64);
+            for &s in &steps {
+                smallest = smallest.min(s);
+                largest = largest.max(s);
+            }
+            let reach = self.region.space.diagonal() * GUIDE_TANGENT_SHARE;
+            let tangents: Vec<[Vec3; 2]> = nodes
+                .iter()
+                .map(|n| [n.position, n.position + n.tangent * reach])
+                .collect();
+            (
+                format!(
+                    "{}: {} nodes, step width {smallest:.3} .. {largest:.3}, ended by {stop:?}",
+                    match direction {
+                        Direction::Ahead => "ahead",
+                        Direction::Behind => "behind",
+                    },
+                    nodes.len()
+                ),
+                vec![
+                    Tagged::value(
+                        "guide.node",
+                        pm_numerics::TracedPoints::new(nodes.iter().map(|n| n.position).collect()),
+                    ),
+                    Tagged::value("tangent", pm_numerics::TracedSegments(tangents)),
+                    Tagged::value("uv.guide", crate::traced::TracedUvPoints(uv)),
+                ],
+            )
+        });
+    }
+
+    /// What a candidate for a singular point turned out to be, by the second order of the distance of both surfaces.
+    fn step_classify(&self, p: &GuidePoint, verdict: &'static str, reason: &'static str) {
+        use pm_trace::{Module, Tagged, Trace, TraceValue};
+        Trace::step(Module::GeometricAlgorithms, "ssi.classify", || {
+            let (l1, l2) = self.separation(p);
+            let (w1, w2) = self.reaches(p);
+            let half = self.region.space.diagonal() / 2.0;
+            let mut values: Vec<std::sync::Arc<dyn TraceValue>> = vec![Tagged::value(
+                "singular",
+                pm_numerics::TracedPoints::new(vec![p.position]),
+            )];
+            if let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) {
+                let eigen = SymmetricEigen2::new(q11, q12, q22);
+                let smaller = eigen.smaller();
+                let (x, y) = (q12, smaller - q11);
+                let n = pm_numerics::sqrt(x * x + y * y);
+                let (a, b) = if n > 0.0 { (x / n, y / n) } else { (1.0, 0.0) };
+                let (mut v1, mut v2) = (e1 * a + e2 * b, e2 * a - e1 * b);
+                if (smaller.abs() - l1.abs()).abs() > (smaller.abs() - l2.abs()).abs() {
+                    (v1, v2) = (v2, v1);
+                }
+                let (r1, r2) = (w1.min(half * ZONE_SHARE), w2.min(half * ZONE_SHARE));
+                let ellipse: Vec<Vec3> = (0..=ELLIPSE_SAMPLES)
+                    .map(|i| {
+                        let phi = std::f64::consts::TAU * i as f64 / ELLIPSE_SAMPLES as f64;
+                        p.position + v1 * (r1 * pm_numerics::cos(phi)) + v2 * (r2 * pm_numerics::sin(phi))
+                    })
+                    .collect();
+                values.push(Tagged::value("zone", pm_numerics::TracedPolyline::new(ellipse)));
+                let crossing: Vec<[Vec3; 2]> = self
+                    .crossing_directions(p)
+                    .iter()
+                    .map(|&(d, s)| [p.position, p.position + d * s.max(half * 0.06)])
+                    .collect();
+                if !crossing.is_empty() {
+                    values.push(Tagged::value("half-direction", pm_numerics::TracedSegments(crossing)));
+                }
+            }
+            (
+                format!(
+                    "λ₁ = {l1:.5}, λ₂ = {l2:.5}, λ₁·λ₂ {} 0, w₁ = {w1:.4}, w₂ = {w2:.4}, gap {:.2e}: {verdict}, {reason}",
+                    if l1 * l2 < 0.0 { "<" } else { ">" },
+                    self.gap(p)
+                ),
+                values,
+            )
+        });
+    }
+
+    fn step_skipped(&self, why: &'static str, start: &GuidePoint) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.skip", || {
+            (
+                format!("start at {:?} {why}", <[f64; 3]>::from(start.position)),
+                vec![Tagged::value(
+                    "skipped",
+                    pm_numerics::TracedPoints::new(vec![start.position]),
+                )],
+            )
+        });
+    }
+
+    fn step_singular(&self, candidates: usize, points: &[IntersectionPoint]) {
+        use pm_trace::{Module, Tagged, Trace};
+        Trace::step(Module::GeometricAlgorithms, "ssi.singular", || {
+            let kinds: Vec<String> = points.iter().map(|p| format!("{:?}", p.kind)).collect();
+            (
+                format!("{candidates} candidates, classified as [{}]", kinds.join(", ")),
+                vec![Tagged::value(
+                    "singular",
+                    pm_numerics::TracedPoints::new(points.iter().map(|p| p.position).collect()),
+                )],
+            )
+        });
+    }
+}
+
 impl<'s> Search<'s> {
     /// The search over `region` cut to the domains, with the points of the hints `through`; empty if a range is
     /// empty there, or if the space of the region is below the minimum size (its diagonal at most
@@ -888,6 +1353,7 @@ impl<'s> Search<'s> {
     /// # Errors
     /// As for [`traced`].
     fn traced(&self, hints: &Hints) -> Result<Geometry, IntersectionError> {
+        self.step_region();
         let about_points = self.point_zones(hints);
         let zones: Vec<KnownTouch> = self
             .strips(hints)
@@ -917,7 +1383,9 @@ impl<'s> Search<'s> {
     ) -> Result<Geometry, IntersectionError> {
         // The points of the hints first: of two starts within the tolerance the earlier one is kept, and a point of
         // the hints is the exact event where a rim of a face crosses the other surface.
+        let before = self.through.len() + starts.len();
         let starts = self.cleaned(self.through.iter().copied().chain(starts).collect(), &touches, hints);
+        self.step_clean(before, &starts);
         let mut branches: Vec<Raw> = Vec::new();
         self.touch_branches(&touches, &mut branches)?;
         let mut known: Vec<Known> = branches.iter().map(|r| Known::of(r, self.tol)).collect();
@@ -925,6 +1393,7 @@ impl<'s> Search<'s> {
             let on_known =
                 |p: Vec3, branches: &[Raw]| branches.iter().zip(&known).any(|(r, k)| k.holds(r, p, self.tol));
             if on_known(start.position, &branches) {
+                self.step_skipped("lies on a branch already traced", &start);
                 continue;
             }
             // In a capsule the surfaces meet only in the touch about its point: a start there is one with it.
@@ -932,7 +1401,12 @@ impl<'s> Search<'s> {
                 .iter()
                 .filter_map(KnownTouch::capsule)
                 .any(|c| c.contains(start.position));
-            let seed = if in_capsule { None } else { self.seed(&start) };
+            let seed = if in_capsule {
+                None
+            } else {
+                pm_trace::Trace::detail(|| self.seed(&start))
+            };
+            self.step_seed(&start, seed.as_ref());
             let Some(seed) = seed else {
                 candidates.push(Candidate {
                     point: start,
@@ -951,6 +1425,7 @@ impl<'s> Search<'s> {
                 continue;
             }
             let (raw, singular) = self.branch(seed)?;
+            self.step_branch(branches.len(), &start, &seed, &raw);
             if !raw.closed
                 && singular.is_empty()
                 && !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol)
@@ -982,7 +1457,9 @@ impl<'s> Search<'s> {
             known.push(Known::of(&raw, self.tol));
             branches.push(raw);
         }
+        let count = candidates.len();
         let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones)?;
+        self.step_singular(count, &points);
         Ok(Geometry {
             branches,
             regions: Vec::new(),
@@ -1101,9 +1578,25 @@ impl<'s> Search<'s> {
         let mut rims: Vec<Rim> = Vec::new();
         let mut candidates = Vec::new();
         let mut next = 0;
+        let recording = pm_trace::Trace::records_steps();
+        let mut log: Vec<(u32, PieceOutcome, Box2)> = Vec::new();
+        let mut level_ends: Vec<Option<u64>> = Vec::new();
+        let (mut level, mut level_end) = (0u32, 1usize);
         while next < pairs.len() {
+            if next == level_end {
+                if recording {
+                    level_ends.push(pm_trace::Trace::now());
+                }
+                level += 1;
+                level_end = pairs.len();
+            }
             let p = pairs[next];
             next += 1;
+            let mut note = |outcome: PieceOutcome| {
+                if recording {
+                    log.push((level, outcome, p.a));
+                }
+            };
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
             let known = |i: usize| p.bounds[i].map(|(space, _)| space);
             let box_a = known(0).unwrap_or_else(|| self.a.bounding_box(p.a));
@@ -1113,9 +1606,11 @@ impl<'s> Search<'s> {
                 || !wide_a.intersects(&self.region.space)
                 || !wide_b.intersects(&self.region.space)
             {
+                note(PieceOutcome::Away);
                 continue;
             }
             if zones.iter().any(|z| z.holds(&box_a) && z.holds(&box_b)) {
+                note(PieceOutcome::Away);
                 continue;
             }
             let cone = |i: usize, surface: &Surface, piece: Box2| {
@@ -1123,13 +1618,16 @@ impl<'s> Search<'s> {
             };
             let (cone_a, cone_b) = (cone(0, self.a, p.a), cone(1, self.b, p.b));
             if cone_a.is_separated(&cone_b) {
+                note(PieceOutcome::Leaf);
                 rims.extend(rims_of(&p));
                 continue;
             }
             if self.parted(&p) {
+                note(PieceOutcome::Away);
                 continue;
             }
             if below_minimum_size(box_a.diagonal(), min_size) && below_minimum_size(box_b.diagonal(), min_size) {
+                note(PieceOutcome::Suspicious);
                 candidates.extend(self.suspicious(GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
                     uv_a: p.a.center(),
@@ -1140,6 +1638,7 @@ impl<'s> Search<'s> {
             if pairs.len() + 2 > SUBDIVISION_MAX_PAIRS {
                 return Err(IntersectionError::NotConverged(box_a.center()));
             }
+            note(PieceOutcome::Split);
             let larger_a = compare_exact(
                 box_a.diagonal(),
                 box_b.diagonal(),
@@ -1157,12 +1656,18 @@ impl<'s> Search<'s> {
             pairs.push(first);
             pairs.push(second);
         }
+        if recording {
+            level_ends.push(pm_trace::Trace::now());
+        }
+        self.trace_subdivision(Side::A, &log, &level_ends);
         rims.sort_by_key(|x| x.line.key());
         let mut starts = Vec::new();
         for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
             let against = self.uv(group[0].line.side.other());
             self.line_starts(group[0].line, group, against, &mut starts, touches)?;
         }
+        let shown: Vec<Rim> = rims.iter().copied().filter(|r| r.line.side == Side::A).collect();
+        self.trace_rims(Side::A, &shown, &starts);
         Ok((starts, candidates))
     }
 
@@ -1736,6 +2241,22 @@ impl<'s> Search<'s> {
             x => x?,
         };
         let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, at);
+        pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.rim-general", || {
+            (
+                format!(
+                    "{curve} intersected with {other} as a curve against a surface: {} points, {} sections",
+                    x.points.len(),
+                    x.sections.len()
+                ),
+                vec![
+                    pm_trace::Tagged::value("rim", crate::traced::TracedCurve::new(curve.clone(), t0, t1)),
+                    pm_trace::Tagged::value(
+                        "root",
+                        pm_numerics::TracedPoints::new(x.points.iter().map(|p| p.position).collect()),
+                    ),
+                ],
+            )
+        });
         let mut push = |t: f64, position: Vec3, uv: Vec2| {
             // A measured parameter: within the parameter resolution of the end of a rim it lies on that rim.
             if rims
@@ -1976,8 +2497,14 @@ impl<'s> Search<'s> {
         } else {
             traced.with_touch_zones(preset)
         });
-        let ends = match self.walk(&open, Direction::Ahead)?.end() {
-            Some(ahead) => self.walk(&open, Direction::Behind)?.end().map(|behind| (behind, ahead)),
+        let ahead_stop = self.walk(&open, Direction::Ahead)?;
+        self.step_guide(&open, Direction::Ahead, &ahead_stop);
+        let ends = match ahead_stop.end() {
+            Some(ahead) => {
+                let behind_stop = self.walk(&open, Direction::Behind)?;
+                self.step_guide(&open, Direction::Behind, &behind_stop);
+                behind_stop.end().map(|behind| (behind, ahead))
+            }
             None => None,
         };
         let Some(((t0, start_limit, start_singular), (t1, end_limit, end_singular))) = ends else {
@@ -2506,6 +3033,11 @@ impl<'s> Search<'s> {
             let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
             let (flat1, flat2) = (flat(l1), flat(l2));
             if flat1 && flat2 {
+                self.step_classify(
+                    &p,
+                    "Coincident",
+                    "both eigenvalues flat across the region: the surfaces lie on each other",
+                );
                 return Err(IntersectionError::Coincident(p.position));
             }
             // A singular point in the zone of a touch belongs to it, whatever its second order says: beside the curve
@@ -2520,9 +3052,19 @@ impl<'s> Search<'s> {
                 on_touch = self.on_touch(p.position, w2, touches, hints);
             }
             if flat1 && !on_touch {
+                self.step_classify(
+                    &p,
+                    "Tangential",
+                    "one eigenvalue flat across the region, and no known curve explains the touch",
+                );
                 return Err(IntersectionError::Tangential(p.position));
             }
             if on_touch {
+                self.step_classify(
+                    &p,
+                    "on a touch",
+                    "a known curve of touch passes the zone: no point of its own",
+                );
                 // On a curve along which the surfaces touch: no isolated point. Branches that end here change from
                 // crossing to touching.
                 if !c.ends.is_empty() {
@@ -2572,6 +3114,7 @@ impl<'s> Search<'s> {
                     c.point = hint;
                 }
                 let p = c.point;
+                self.step_classify(&p, "Junction", "Q indefinite: two branches cross, four half directions");
                 let resolved = self.crossing(&c, radius, &crossings, branches, points.len())?;
                 crossings.push((p.position, radius, points.len()));
                 points.push(IntersectionPoint {
@@ -2622,8 +3165,10 @@ impl<'s> Search<'s> {
             }
             let p = c.point;
             if !c.ends.is_empty() {
+                self.step_classify(&p, "NotConverged", "Q definite, but a branch ends here");
                 return Err(IntersectionError::NotConverged(p.position));
             }
+            self.step_classify(&p, "Touching", "Q definite: an isolated touch");
             dropped.extend((0..branches.len()).filter(|&i| {
                 let r = &branches[i];
                 r.closed

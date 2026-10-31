@@ -326,6 +326,23 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         })
         .collect();
 
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C1", || {
+        (
+            format!(
+                "{} corners became vertices, {} edges of the body split at them, {} curves became edges",
+                sheet.corners.len(),
+                splits.len(),
+                sheet.curves.len()
+            ),
+            vec![
+                pm_trace::Tagged::value(
+                    "corner",
+                    pm_numerics::TracedPoints::new(sheet.corners.iter().map(|c| c.position).collect()),
+                ),
+                pm_trace::Tagged::value("world", pm_analysis::TracedWorld::new(world.clone())),
+            ],
+        )
+    });
     // C2: cuts.
     // The points Beyond: the ends of the continuations of edges, on the faces of those edges.
     let mut beyond: BTreeMap<FaceId, BTreeSet<usize>> = BTreeMap::new();
@@ -574,6 +591,29 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let places = cut_pieces(world, traced, &events, &mut points, &mut cuts)?;
 
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C2", || {
+        let mut values: Vec<std::sync::Arc<dyn pm_trace::TraceValue>> = cuts
+            .iter()
+            .map(|c| {
+                pm_trace::Tagged::value(
+                    "cut",
+                    pm_geometric_algorithms::TracedCurve::new(c.curve.clone(), c.t0, c.t1),
+                )
+            })
+            .collect();
+        values.push(pm_trace::Tagged::value(
+            "event",
+            pm_numerics::TracedPoints::new(points.iter().map(|p| p.position).collect()),
+        ));
+        let partners: Vec<String> = cuts
+            .iter()
+            .map(|c| format!("piece {} x {:?}", c.piece, c.other))
+            .collect();
+        (
+            format!("{} cuts: {}; {} points", cuts.len(), partners.join(", "), points.len()),
+            values,
+        )
+    });
     // C3: groups of all points with the vertices of the body near them.
     let mut members: Vec<GroupMember> = points
         .iter()
@@ -630,6 +670,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for (i, p) in points.iter_mut().enumerate() {
         p.vertex = Some(group_vertex[groups.group_of[i]]);
     }
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C3", || {
+        (
+            format!("{} points in {} groups", members.len(), groups.groups.len()),
+            vec![pm_trace::Tagged::value(
+                "group",
+                pm_numerics::TracedPoints::new(groups.groups.iter().map(|g| g.position).collect()),
+            )],
+        )
+    });
     let mut cuts = split_cuts(cuts, &places, &groups);
 
     // C4: edges split at the groups on them, supports imprinted, strips.
@@ -778,6 +827,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .flat_map(|(&s, pieces)| pieces.iter().map(move |&f| (f, s)))
         .collect();
     let strips = strips(world, traced, &support_pieces, &origin, &contact_edges, &split_pieces);
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C4", || {
+        (
+            format!("{} strips: {strips:?}", strips.len()),
+            vec![
+                pm_trace::Tagged::value("world", pm_analysis::TracedWorld::new(world.clone())),
+                pm_trace::Tagged::value("strip", pm_analysis::TracedWorld::faces(world.clone(), strips.to_vec())),
+            ],
+        )
+    });
 
     // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
     for cut in cuts.iter_mut() {
@@ -854,6 +912,26 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         return Err(BlendError::ConsumesBody(first.edge));
     }
 
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C5", || {
+        let lost_now: Vec<FaceId> = lost
+            .iter()
+            .copied()
+            .filter(|&f| world.faces().try_get(f).is_some())
+            .collect();
+        let rerouted_now: Vec<FaceId> = rerouted
+            .iter()
+            .copied()
+            .filter(|&f| world.faces().try_get(f).is_some())
+            .collect();
+        (
+            format!("rerouted {rerouted:?}, lost {lost:?}"),
+            vec![
+                pm_trace::Tagged::value("world", pm_analysis::TracedWorld::new(world.clone())),
+                pm_trace::Tagged::value("lost", pm_analysis::TracedWorld::faces(world.clone(), lost_now)),
+                pm_trace::Tagged::value("rerouted", pm_analysis::TracedWorld::faces(world.clone(), rerouted_now)),
+            ],
+        )
+    });
     // C6, step 2: the regions chosen, with the topology read anew after C5. The rims that border nothing: the free
     // curves, the pieces of contact curves beyond their supports that no face grew over in C5, and every edge of a
     // region that C5 removed.
@@ -874,6 +952,21 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
 
     let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;
     check_lost(world, traced, &lost, &strips);
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C6", || {
+        let mut values: Vec<std::sync::Arc<dyn pm_trace::TraceValue>> = Vec::new();
+        for (k, r) in all_regions.iter().enumerate() {
+            for l in r.loops.iter().flatten() {
+                if let Some(e) = world.edges().try_get(l.edge) {
+                    values.push(pm_trace::Tagged::value(
+                        if chosen[k] { "region.kept" } else { "region.dropped" },
+                        pm_geometric_algorithms::TracedCurve::new(e.curve().clone(), e.t0(), e.t1()),
+                    ));
+                }
+            }
+        }
+        let kept = chosen.iter().filter(|&&c| c).count();
+        (format!("{} regions, {kept} kept", all_regions.len()), values)
+    });
 
     // C7: assembly.
     for &f in &lost {
@@ -979,6 +1072,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         return Err(BlendError::SplitsBody(first.edge));
     }
     faces.sort_by_key(|&(piece, f)| (piece, f));
+    pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C7", || {
+        (
+            format!("{} new faces", faces.len()),
+            vec![pm_trace::Tagged::value(
+                "world",
+                pm_analysis::TracedWorld::new(world.clone()),
+            )],
+        )
+    });
     Ok(Sewn {
         faces: faces.into_iter().map(|(_, f)| f).collect(),
         splits: split_pieces,

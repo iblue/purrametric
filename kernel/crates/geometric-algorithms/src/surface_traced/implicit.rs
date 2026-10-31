@@ -11,7 +11,10 @@ use pm_numerics::{
     compare_exact, larger_exact, parameter_resolution_at,
 };
 
-use super::{Candidate, KnownTouch, Rim, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size, halves, rims_on, swapped};
+use super::{
+    Candidate, KnownTouch, PieceOutcome, Rim, RimWay, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size, halves,
+    rims_on, swapped,
+};
 use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
 use crate::{Contact, IntersectionError, PROJECTION_TARGET, surface_distance};
@@ -80,10 +83,26 @@ impl Search<'_> {
         let mut near: Vec<(Box2, Box3)> = Vec::new();
         let mut candidates = Vec::new();
         let mut next = 0;
+        let recording = pm_trace::Trace::records_steps();
+        let mut log: Vec<(u32, PieceOutcome, Box2)> = Vec::new();
+        let mut level_ends: Vec<Option<u64>> = Vec::new();
+        let (mut level, mut level_end) = (0u32, 1usize);
         while next < pieces.len() {
+            if next == level_end {
+                if recording {
+                    level_ends.push(pm_trace::Trace::now());
+                }
+                level += 1;
+                level_end = pieces.len();
+            }
             let piece = pieces[next];
             next += 1;
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
+            let mut note = |outcome: PieceOutcome| {
+                if recording {
+                    log.push((level, outcome, piece));
+                }
+            };
             let space = surface.bounding_box(piece);
             let half = space.diagonal() / 2.0;
             let centre = space.center();
@@ -91,22 +110,27 @@ impl Search<'_> {
             if !space.expanded(self.tol).intersects(&self.region.space)
                 || Lipschitz::excludes(from_range, DISTANCE_LIPSCHITZ, half, self.tol)
             {
+                note(PieceOutcome::Away);
                 continue;
             }
             let at_centre = distance.signed_distance(centre).0;
             let gradients = distance.gradient_cone(&space);
             if self.beyond_tolerance(surface, piece, &space, at_centre, &gradients) {
+                note(PieceOutcome::Away);
                 continue;
             }
             if zones.iter().any(|z| z.holds(&space)) {
+                note(PieceOutcome::Away);
                 continue;
             }
             if surface.normal_cone(piece).is_separated(&gradients) {
+                note(PieceOutcome::Leaf);
                 rims.extend(rims_on(side, piece, self.uv(implicit)));
                 near.push((piece, space));
                 continue;
             }
             if below_minimum_size(space.diagonal(), min_size) {
+                note(PieceOutcome::Suspicious);
                 let foot = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).0;
                 let start = GuidePoint {
                     position: centre,
@@ -120,10 +144,15 @@ impl Search<'_> {
             if pieces.len() + 2 > SUBDIVISION_MAX_PAIRS {
                 return Err(IntersectionError::NotConverged(space.center()));
             }
+            note(PieceOutcome::Split);
             let (x, y) = halves(surface, piece);
             pieces.push(x);
             pieces.push(y);
         }
+        if recording {
+            level_ends.push(pm_trace::Trace::now());
+        }
+        self.trace_subdivision(side, &log, &level_ends);
         rims.sort_by(|x, y| {
             x.line.key().cmp(&y.line.key()).then(compare_exact(
                 x.t0,
@@ -136,6 +165,7 @@ impl Search<'_> {
             self.isolated_starts(distance, group, &mut starts, touches)?;
         }
         self.range_starts(implicit, &near, &mut starts, touches)?;
+        self.trace_rims(side, &rims, &starts);
         Ok((starts, candidates))
     }
 
@@ -231,7 +261,9 @@ impl Search<'_> {
         let mut general: Vec<Rim> = Vec::new();
         for (lo, hi) in merged(rims) {
             if let Some(roots) = closed_roots(&curve, implicit, (lo, hi), &f, &bend, self.tol) {
-                for t in roots? {
+                let roots = roots?;
+                self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&roots));
+                for t in roots {
                     self.push_start(&curve, rims[0], t, starts);
                 }
                 continue;
@@ -267,7 +299,14 @@ impl Search<'_> {
                 continue;
             }
             let failed = |_| IntersectionError::NotConverged(curve.eval(lo));
-            for t in isolated_roots(&f, &bend, (lo, hi), constant, width, self.tol).map_err(failed)? {
+            self.step_rim(&curve, line, (lo, hi), &f, RimWay::Lipschitz { constant, width }, None);
+            let roots = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, (lo, hi), constant, width, self.tol))
+                .map_err(failed)?;
+            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.rim-done", || {
+                let at: Vec<String> = roots.iter().map(|t| format!("{t:.6}")).collect();
+                (format!("zeros at t = [{}]", at.join(", ")), Vec::new())
+            });
+            for t in roots {
                 self.push_start(&curve, rims[0], t, starts);
             }
         }
@@ -403,10 +442,44 @@ fn isolated_roots(
     for place in Lipschitz::isolate(f, lo, hi, constant, width, PROJECTION_TARGET)? {
         match place {
             Isolated::Root { t, .. } => points.push(t),
-            Isolated::Touch(e) => points.extend(touch_crossings(f, bend, &e)?),
+            Isolated::Touch(e) => {
+                let crossings = touch_crossings(f, bend, &e)?;
+                pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.touch", || {
+                    (
+                        format!(
+                            "touch over [{:.6}, {:.6}], f {:.3e} .. {:.3e}: {} crossings",
+                            e.t0,
+                            e.t1,
+                            e.f0,
+                            e.f1,
+                            crossings.len()
+                        ),
+                        vec![pm_trace::Tagged::value(
+                            "plot.root",
+                            pm_numerics::TracedPoints::new(
+                                crossings.iter().map(|&t| pm_numerics::Vec3::new(t, 0.0, 0.0)).collect(),
+                            ),
+                        )],
+                    )
+                });
+                points.extend(crossings);
+            }
         }
     }
-    joined(&points, f, bend, tol)
+    let result = joined(&points, f, bend, tol)?;
+    if result.len() != points.len() {
+        pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.joined", || {
+            (
+                format!(
+                    "{} zeros joined into {}: f stays within the tolerance between them",
+                    points.len(),
+                    result.len()
+                ),
+                Vec::new(),
+            )
+        });
+    }
+    Ok(result)
 }
 
 /// The zeros of f = d ∘ C over [lo, hi] as [`isolated_roots`] gives them, from the closed form of the line `curve`

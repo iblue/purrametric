@@ -55,6 +55,160 @@ use super::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, is_on_a_support,
 };
 
+/// Rolling balls drawn along an edge.
+const BALLS: usize = 5;
+
+/// The roles of the curves of a sheet in a walkthrough.
+fn curve_role(kind: &SheetCurveKind) -> &'static str {
+    match kind {
+        SheetCurveKind::Contact(..) => "sheet.contact",
+        SheetCurveKind::Cross => "sheet.cross",
+        SheetCurveKind::OnEdge(_) => "sheet.on-edge",
+        SheetCurveKind::Extension(_) => "sheet.extension",
+        SheetCurveKind::Free => "sheet.free",
+        SheetCurveKind::Off(..) => "sheet.off",
+        SheetCurveKind::Section | SheetCurveKind::EndOn(..) => "sheet.end",
+    }
+}
+
+/// The step that shows a sheet: its curves by what they are, and its corners.
+pub(super) fn step_sheet(traced: &Traced) {
+    use pm_trace::{Module, Tagged, Trace, TraceValue};
+    Trace::step(Module::Operations, "blend.B6", || {
+        let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
+        for p in &traced.pieces {
+            values.push(Tagged::value(
+                "piece",
+                pm_analysis::TracedSurface::new(p.blended.surface.clone(), p.band()),
+            ));
+        }
+        for c in &traced.sheet.curves {
+            values.push(Tagged::value(
+                curve_role(&c.kind),
+                pm_geometric_algorithms::TracedCurve::new(c.curve.clone(), c.t0, c.t1),
+            ));
+        }
+        values.push(Tagged::value(
+            "corner",
+            pm_numerics::TracedPoints::new(traced.sheet.corners.iter().map(|c| c.position).collect()),
+        ));
+        (
+            format!(
+                "{} pieces, {} curves, {} corners, supports {:?}",
+                traced.sheet.pieces.len(),
+                traced.sheet.curves.len(),
+                traced.sheet.corners.len(),
+                traced.sheet.supports
+            ),
+            values,
+        )
+    });
+}
+
+/// The step that shows the blend of one edge before anything is extended: the band over the edge, its contact curves
+/// and the ball at some places along the edge.
+fn step_blend_surface(world: &World, edge: EdgeId, piece: &TracedPiece) {
+    use pm_trace::{Module, Tagged, Trace, TraceValue};
+    Trace::step(Module::Operations, "blend.B1", || {
+        let e = world.edge(edge);
+        let (t0, t1) = (e.t0(), e.t1());
+        let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
+        if let [Some(a), Some(b)] = &piece.contacts {
+            let band = super::sheet::band_region(&piece.blended, [&a.on_blend, &b.on_blend], (t0, t1));
+            values.push(Tagged::value(
+                "blend-surface",
+                pm_analysis::TracedSurface::new(piece.blended.surface.clone(), band),
+            ));
+            for c in [a, b] {
+                values.push(Tagged::value(
+                    "contact",
+                    pm_geometric_algorithms::TracedCurve::new(c.curve.clone(), t0, t1),
+                ));
+            }
+        }
+        let (v0, v1) = piece.blended.contact_places();
+        let mut centres = Vec::new();
+        for i in 0..BALLS {
+            let u = t0 + (t1 - t0) * (i as f64 + 0.5) / BALLS as f64;
+            values.push(Tagged::value(
+                "ball",
+                pm_geometric_algorithms::TracedCurve::new(piece.blended.cross_curve(u), v0, v1),
+            ));
+            centres.push(piece.blended.centre_at(u));
+        }
+        values.push(Tagged::value("centre", pm_numerics::TracedPoints::new(centres)));
+        (
+            format!(
+                "{}: normal_reversed {}, radius {}, width {:.4}",
+                piece.blended.surface, piece.blended.normal_reversed, piece.radius, piece.width
+            ),
+            values,
+        )
+    });
+}
+
+/// The step that shows the contact curves of the pieces over their ranges with their crossings with the boundaries of
+/// their supports.
+fn step_contacts(traced: &[TracedPiece], crossings: &BTreeMap<(usize, usize), Vec<Crossing>>) {
+    use pm_trace::{Module, Tagged, Trace, TraceValue};
+    Trace::step(Module::Operations, "blend.B2", || {
+        let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
+        let mut points = Vec::new();
+        let mut lines = Vec::new();
+        for (i, p) in traced.iter().enumerate() {
+            for side in 0..2 {
+                let Some(c) = &p.contacts[side] else { continue };
+                values.push(Tagged::value(
+                    "contact",
+                    pm_geometric_algorithms::TracedCurve::new(c.curve.clone(), p.range.0, p.range.1),
+                ));
+                if let Some(list) = crossings.get(&(i, side)) {
+                    for x in list {
+                        points.push(c.curve.eval(x.t0));
+                        points.push(c.curve.eval(x.t1));
+                    }
+                    let kinds: Vec<String> = list.iter().map(|x| format!("{:?}", x.kind)).collect();
+                    lines.push(format!(
+                        "piece {i} side {side} on {:?}: [{}]",
+                        p.supports[side],
+                        kinds.join(", ")
+                    ));
+                }
+            }
+        }
+        values.push(Tagged::value("crossing", pm_numerics::TracedPoints::new(points)));
+        (lines.join("; "), values)
+    });
+}
+
+/// The step that shows how far the pieces reach beyond the ends of their chains.
+fn step_extended(world: &World, traced: &[TracedPiece]) {
+    use pm_trace::{Module, Tagged, Trace, TraceValue};
+    Trace::step(Module::Operations, "blend.B4", || {
+        let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
+        let mut lines = Vec::new();
+        for p in traced {
+            let e = world.edge(p.edge);
+            lines.push(format!(
+                "edge over [{:.3}, {:.3}], piece over [{:.3}, {:.3}]",
+                e.t0(),
+                e.t1(),
+                p.range.0,
+                p.range.1
+            ));
+            values.push(Tagged::value(
+                "extended",
+                pm_analysis::TracedSurface::new(p.blended.surface.clone(), p.band()),
+            ));
+            values.push(Tagged::value(
+                "blended-edge",
+                pm_geometric_algorithms::TracedCurve::new(e.curve().clone(), e.t0(), e.t1()),
+            ));
+        }
+        (lines.join("; "), values)
+    });
+}
+
 /// The blend of an edge between the faces of its lanes: its surface with its contact and cross curves, and which face
 /// is the left and the right support.
 pub(super) struct EdgeBlended {
@@ -1218,7 +1372,9 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         }
         let at_corner = [0, 1].map(|k| corner_at.get(&(i, k)).copied());
         traced.push(builder.piece(edge, c, &blends[i], ends[i], widths[i], [need, reach], at_corner)?);
+        step_blend_surface(world, edge, &traced[traced.len() - 1]);
     }
+    step_extended(world, &traced);
     change_supports(
         world,
         chains,
@@ -1233,6 +1389,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     }
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let meets = builder.meets(&traced, &ends, &crossed);
+    step_contacts(&traced, &builder.crossings);
     builder.beyond = beyond_mitres(&traced, &ends, &meets);
     // B4, the fallback after the search for a cap: an end no face caps ends at its cross section at the vertex,
     // closed by an end face ([`SectionEnd`]), where the loops find no cap ([`Builder::uncapped`]); the loops are then

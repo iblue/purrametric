@@ -66,11 +66,61 @@ pub(crate) fn intersect(
     );
     pm_trace::Trace::count(pm_trace::Counter::SurfaceIntersections, 1);
     let geometry = match closed_form(a, b, region, hints, tol) {
-        Ok(geometry) => geometry,
-        Err(Unclosed::Traced) => traced(a, b, region, hints, tol)?,
-        Err(Unclosed::Failed(e)) => return Err(e),
+        Ok(geometry) => {
+            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.closed-form", || {
+                (
+                    format!("{a} x {b}: a closed form applies, {} branches", geometry.branches.len()),
+                    Vec::new(),
+                )
+            });
+            geometry
+        }
+        Err(Unclosed::Traced) => {
+            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.no-closed-form", || {
+                (
+                    format!("{a} x {b}: no closed form applies to this position"),
+                    Vec::new(),
+                )
+            });
+            traced(a, b, region, hints, tol).inspect_err(step_failed)?
+        }
+        Err(Unclosed::Failed(e)) => {
+            step_failed(&e);
+            return Err(e);
+        }
     };
-    Ok(assemble(a, b, region, hints, tol, geometry))
+    let result = assemble(a, b, region, hints, tol, geometry);
+    pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.assemble", || {
+        use pm_trace::{Tagged, TraceValue};
+        let mut values: Vec<std::sync::Arc<dyn TraceValue>> = result
+            .branches
+            .iter()
+            .map(|b| Tagged::value("result", crate::traced::TracedCurve::new(b.curve.clone(), b.t0, b.t1)))
+            .collect();
+        values.push(Tagged::value(
+            "result.point",
+            pm_numerics::TracedPoints::new(result.points.iter().map(|p| p.position).collect()),
+        ));
+        let kinds: Vec<String> = result.points.iter().map(|p| format!("{:?}", p.kind)).collect();
+        (
+            format!("{} branches, points [{}]", result.branches.len(), kinds.join(", ")),
+            values,
+        )
+    });
+    Ok(result)
+}
+
+/// The step of a failed intersection, at the place it names.
+fn step_failed(e: &IntersectionError) {
+    pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.failed", || {
+        (
+            format!("{e:?}"),
+            vec![pm_trace::Tagged::value(
+                "failed.point",
+                pm_numerics::TracedPoints::new(vec![e.near()]),
+            )],
+        )
+    });
 }
 
 /// See [`crate::GeometricAlgorithmsSurface::lies_on`]: the closed form of two planes, or of a common axis, of which

@@ -27,6 +27,10 @@ pub struct TraceEvent {
     pub objects: Vec<TraceObject>,
     /// What is drawn.
     pub values: Vec<Arc<dyn TraceValue>>,
+    /// The key of the step of an algorithm this event records, empty for a plain event.
+    pub step: &'static str,
+    /// The source file and line that recorded the event, from `#[track_caller]`.
+    pub location: (&'static str, u32),
 }
 
 impl TraceEvent {
@@ -35,7 +39,39 @@ impl TraceEvent {
     /// # Cost
     /// O(1), moves its arguments.
     pub fn new(text: String, objects: Vec<TraceObject>, values: Vec<Arc<dyn TraceValue>>) -> TraceEvent {
-        TraceEvent { text, objects, values }
+        TraceEvent {
+            text,
+            objects,
+            values,
+            step: "",
+            location: ("", 0),
+        }
+    }
+}
+
+/// A value with a role: `describe` gives `"{role}: {inner}"`, and a visualizer colours and places it by the role.
+pub struct Tagged {
+    role: &'static str,
+    inner: Arc<dyn TraceValue>,
+}
+
+impl Tagged {
+    /// The value with its role.
+    pub fn value(role: &'static str, inner: impl TraceValue + 'static) -> Arc<dyn TraceValue> {
+        Arc::new(Tagged {
+            role,
+            inner: Arc::new(inner),
+        })
+    }
+}
+
+impl TraceValue for Tagged {
+    fn describe(&self) -> String {
+        format!("{}: {}", self.role, self.inner.describe())
+    }
+
+    fn render(&self, canvas: &mut TraceCanvas) {
+        self.inner.render(canvas);
     }
 }
 

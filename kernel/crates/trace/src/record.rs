@@ -16,6 +16,10 @@ pub enum TraceLevel {
     /// Begin and end of every span with their times, and the counters. Costs one reading of the clock per begin and
     /// end and one addition per count; cheap enough for release builds.
     Spans,
+    /// In addition the key and the time of every step of an algorithm, without its text and values. Costs one reading
+    /// of the clock and one entry per step, so that the time between two steps is that of the work between them and
+    /// not that of copying a world for its picture. For measuring a walkthrough.
+    Steps,
     /// In addition events with geometry and text. Costs what the events cost; for debugging.
     Full,
 }

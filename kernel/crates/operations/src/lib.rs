@@ -435,6 +435,18 @@ pub trait OperationsWorld {
     /// the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
     /// from their faces. The body keeps its ID and name and changes completely or not at all.
     ///
+    /// # Parameters
+    /// - `body`: the solid to round. It keeps its ID and its name.
+    /// - `chains`: what to round: per chain its edges, the cross section along it, and whether edges that cannot be
+    ///   blended are passed over. All chains are blended together, so that they meet in one corner.
+    /// - `options`: how chains grow and end: propagation along tangential edges, the corner, which convexity goes
+    ///   first, and what may happen where a round overflows an edge. [`BlendOptions::default`] for the usual case.
+    /// - `name`: called with the world before the operation and what a new face arises from; returns the name of the
+    ///   face. It decides how later features find the face again.
+    ///
+    /// # Returns
+    /// The new faces in a fixed order ([`BlendResult::faces`]).
+    ///
     /// # Preconditions
     /// `body` is a valid body of this world and every edge of `chains` belongs to it; `name` names every new face,
     /// otherwise [`pm_errors::BugKind::Unnamed`], raised before anything is changed.
@@ -447,6 +459,85 @@ pub trait OperationsWorld {
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
     /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece of
     /// the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Curve, Frame, Law, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// # fn named(token: Token, n: u32) -> Name {
+    /// #     Name::numbered(None, token, n)
+    /// # }
+    /// # let corners = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0), Vec3::new(0.0, 10.0, 0.0)];
+    /// # let segments = (0..4).map(|i| {
+    /// #     let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #     ProfileSegment {
+    /// #         curve: Curve::Line(Line::new(a, (b - a) * 0.1)),
+    /// #         t0: 0.0,
+    /// #         t1: 10.0,
+    /// #         direction: Direction::Along,
+    /// #         name: named(Token::Line, i as u32 + 1),
+    /// #     }
+    /// # }).collect();
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// // A cube of edge 10 from a square and an extrusion, its setup hidden here.
+    /// # let sheet = world
+    /// #     .planar_sheet(Plane::new(frame), &square, named(Token::Region, 1), named(Token::Body, 1))
+    /// #     .expect("a valid profile");
+    /// # let extrude = named(Token::Extrude, 1);
+    /// # let body = world
+    /// #     .extrude(sheet, Vec3::Z * 10.0, named(Token::Body, 1), |w, cell| {
+    /// #         let created = |role, sources| Some(Name::created(extrude.clone(), role, sources));
+    /// #         match cell {
+    /// #             SweepCell::Side(e, _) => created(Token::Side, vec![w.edge(e).name().cloned().expect("named")]),
+    /// #             SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, vec![]),
+    /// #             SweepCell::Cap(_, SweepEnd::End) => created(Token::End, vec![]),
+    /// #             SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+    /// #         }
+    /// #     })
+    /// #     .expect("a solid");
+    /// # world.remove_body(sheet);
+    /// # let edges: Vec<_> = world.edges().iter().map(|(e, _)| e).collect();
+    /// # for e in edges {
+    /// #     let faces: Vec<Name> = world.edge(e).lanes().map(|l| l.face().name().clone()).collect();
+    /// #     world.edge_mut(e).set_name(Name::edge(faces));
+    /// # }
+    ///
+    /// // One edge of the top face, rounded with radius 2.
+    /// let edge = world
+    ///     .body(body)
+    ///     .edges()
+    ///     .find(|e| e.start().is_some_and(|v| v.point().z == 10.0) && e.end().is_some_and(|v| v.point().z == 10.0))
+    ///     .map(|e| e.id())
+    ///     .expect("a cube has top edges");
+    /// let chain = BlendChainSpec {
+    ///     edges: vec![edge],
+    ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     skip_unblendable: false,
+    /// };
+    ///
+    /// let feature = Name::numbered(None, Token::Fillet, 1);
+    /// let result = world
+    ///     .blend(body, &[chain], BlendOptions::default(), |world, cell| {
+    ///         let sources = match cell {
+    ///             BlendCell::Blend(e) => world.edge(e).name().cloned().into_iter().collect(),
+    ///             BlendCell::Corner(_) | BlendCell::End(..) => Vec::new(),
+    ///         };
+    ///         Some(Name::created(feature.clone(), Token::Blend, sources))
+    ///     })
+    ///     .expect("a radius of 2 fits a cube of 10");
+    ///
+    /// assert_eq!(result.faces.len(), 1);
+    /// assert_eq!(world.body(body).faces().count(), 7);
+    /// ```
     fn blend(
         &mut self,
         body: BodyId,
