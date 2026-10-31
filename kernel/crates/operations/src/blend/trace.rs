@@ -1399,12 +1399,12 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     // built again from the state before them.
     let mut sections: BTreeMap<(usize, usize), SectionEnd> = BTreeMap::new();
     for i in 0..traced.len() {
-        for k in 0..2 {
-            let PieceEnd::Open(v) = ends[i][k] else {
+        for (k, end) in ends[i].iter_mut().enumerate() {
+            let PieceEnd::Open(v) = *end else {
                 continue;
             };
             if let Some(section) = builder.flush_end((i, &traced[i]), k, v, &meets)? {
-                end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+                end_at_section(world, &mut traced[i], end, k);
                 sections.insert((i, k), section);
             }
         }
