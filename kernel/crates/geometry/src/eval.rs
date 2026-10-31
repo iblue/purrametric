@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform,
-    Vec2, Vec3, classify, compare_exact, larger_exact, part_bounds,
+    Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds, smaller_exact,
 };
 
 use crate::chart::Chart;
@@ -358,6 +358,28 @@ pub trait CurveEval {
         self.derivatives(t, 1).at(1)
     }
 
+    /// The change of the parameter at `t` that covers the length `length`, from the speed there
+    /// ([`pm_numerics::parameter_step`]); `length` itself where the curve stands still, because the change is a step
+    /// to evaluate and must stay finite; for a closed curve at most half a period, so that a range about `t` does not
+    /// wind.
+    ///
+    /// # Preconditions
+    /// `length` ≥ 0.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivative.
+    fn parameter_reach(&self, t: f64, length: f64) -> f64 {
+        let change = parameter_step(length, self.derivative(t).length()).unwrap_or(length);
+        match self.period() {
+            Some(p) => smaller_exact(
+                change,
+                p / 2.0,
+                "a change of the parameter and the half period that bounds it; a tie changes nothing",
+            ),
+            None => change,
+        }
+    }
+
     /// The period of a closed curve, otherwise empty.
     fn period(&self) -> Option<f64>;
 
@@ -671,17 +693,47 @@ pub trait AnalyticSurface {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::sync::Arc;
 
     use pm_numerics::ANGULAR_RESOLUTION;
 
     use super::*;
     use crate::{
-        Circle, Circle2, Cone, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, Plane, Sphere, Surface, Torus,
-        unroll,
+        Circle, Circle2, Cone, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, Plane, Sphere, Surface,
+        SurfaceCurve, Torus, unroll,
     };
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_reach_along_a_curve_is_the_length_over_the_speed() {
+        assert_eq!(
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).parameter_reach(1.0, 3.0),
+            3.0
+        );
+        assert_eq!(Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 1.0), 0.5);
+        assert_eq!(Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_reach_along_a_closed_curve_is_at_most_half_a_period() {
+        assert_eq!(
+            Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 100.0),
+            TAU / 2.0
+        );
+    }
+
+    #[test]
+    fn the_reach_along_a_curve_that_stands_still_is_the_length_itself() {
+        // The line around the apex of a cone: a curve in the parameter plane whose point does not move.
+        let cone = Surface::Cone(Cone::new(frame(), 0.0, FRAC_PI_2 / 3.0));
+        let around = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(cone, around)));
+        assert_eq!(curve.derivative(0.3).length(), 0.0);
+        assert_eq!(curve.parameter_reach(0.3, 0.25), 0.25);
+        assert_eq!(curve.parameter_reach(0.3, 0.0), 0.0);
     }
 
     #[test]

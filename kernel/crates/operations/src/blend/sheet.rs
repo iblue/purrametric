@@ -7,11 +7,9 @@
 //! the concept of the documentation. Rejected: the types in `trace`, which would make the sewing depend on the
 //! internals of the tracing.
 
-use std::cmp::Ordering;
-
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
-use pm_geometry::{Blended, Curve, CurveEval, NormalSide, PCurve, PCurveEval, Surface};
+use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{Box2, Comparison, Vec2, Vec3, compare_exact, compare_parameters, larger_exact, smaller_exact};
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
@@ -233,29 +231,6 @@ pub(super) fn centre_side(facing: Facing, convex: bool) -> NormalSide {
 /// True if t lies inside (t0, t1), beyond the parameter resolution from both ends.
 pub(super) fn inside(t0: f64, t1: f64, t: f64) -> bool {
     compare_parameters(t, t0) == Comparison::Greater && compare_parameters(t, t1) == Comparison::Less
-}
-
-/// The change of the parameter of `curve` at t that covers the length `length`, from the speed there; for a closed
-/// curve at most half a period, so that a range about t does not wind.
-pub(super) fn param_reach(curve: &Curve, t: f64, length: f64) -> f64 {
-    let speed = curve.derivative(t).length();
-    // A speed of exactly zero gives no change from the speed; any other gives the change that covers the length.
-    let d = match compare_exact(
-        speed,
-        0.0,
-        "a length, not negative: only zero leaves the change undefined",
-    ) {
-        Ordering::Greater => length / speed,
-        Ordering::Less | Ordering::Equal => length,
-    };
-    match curve.period() {
-        Some(p) => smaller_exact(
-            d,
-            p / 2.0,
-            "a change of the parameter and the half period that bounds it; a tie changes nothing",
-        ),
-        None => d,
-    }
 }
 
 /// How far the range of a blend reaches beyond the end of its chain at a mitre: halfway between the meeting `first`

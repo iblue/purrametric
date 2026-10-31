@@ -41,7 +41,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
+    compare_exact, compare_parameters, compare_with_tolerance, larger_exact, parameter_step, same_parameter,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
@@ -49,7 +50,7 @@ use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing
 use super::definition::Chain;
 use super::sheet::{
     CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses, band_region,
-    centre_side, inside, mitre_limit, param_reach, reversed,
+    centre_side, inside, mitre_limit, reversed,
 };
 use super::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, is_on_a_support,
@@ -2319,13 +2320,8 @@ fn through_vertex(
         .filter(|l| l.edge().vertices().any(|x| x.id() == v))
         .collect();
     let t = crossing.t0;
-    let speed = contact.curve.derivative(t).length();
-    let moves = compare_exact(
-        speed,
-        0.0,
-        "a speed, not negative, against zero only to guard the division: zero only where the curve stands still",
-    ) == Ordering::Greater;
-    let step = if moves { VERTEX_PROBE_SHARE * width / speed } else { 0.0 };
+    // Where the curve stands still the probe stays at the point.
+    let step = parameter_step(VERTEX_PROBE_SHARE * width, contact.curve.derivative(t).length()).unwrap_or(0.0);
     let probe = contact.curve.eval(match crossing.kind {
         Transition::Entering => t - step,
         Transition::Leaving | Transition::Touching => t + step,
@@ -2530,7 +2526,7 @@ impl<'w> Builder<'w> {
                 let (t, sign) = if k == 0 { (t0, -1.0) } else { (t1, 1.0) };
                 let mut reach = contact_reach(&blend.blended, e.curve(), t, sign, reach[k]);
                 if let Some(period) = e.curve().period() {
-                    let apart = param_reach(e.curve(), t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
+                    let apart = e.curve().parameter_reach(t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
                     let share = (rest_of_period(t0, t1, period) - apart) / open as f64;
                     // Within the parameter resolution of its share the end reaches its farthest cap: the range ends
                     // at the share.
@@ -3697,7 +3693,7 @@ impl<'w> Builder<'w> {
             .get(&(piece.edge, k))
             .copied()
             .unwrap_or(BLEND_EXTENSION_LIMIT * piece.width);
-        let reach = param_reach(e.curve(), s_v, length);
+        let reach = e.curve().parameter_reach(s_v, length);
         let (s0, s1) = if at_start {
             (s_v - reach, s_v)
         } else {
@@ -4995,7 +4991,7 @@ fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, tol: f64) -> Option<f64> {
 /// # Cost
 /// Two contact points per side.
 fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f64) -> f64 {
-    let first = param_reach(curve, t, length);
+    let first = curve.parameter_reach(t, length);
     let shortest = [SupportSide::Left, SupportSide::Right]
         .into_iter()
         .filter_map(|side| {

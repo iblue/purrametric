@@ -8,7 +8,9 @@
 //! Every threshold in the kernel is derived from these constants or from a local tolerance, never written as an
 //! absolute number, so that it is clear what it depends on.
 
-use crate::compare::{Comparison, classify, compare_with_tolerance};
+use std::cmp::Ordering;
+
+use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance};
 use crate::math::sqrt;
 
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
@@ -88,6 +90,32 @@ pub const MIN_FEATURE_FACTOR: f64 = 10.0;
 #[inline]
 pub fn parameter_resolution_at(magnitude: f64) -> f64 {
     PARAMETER_RESOLUTION * (1.0 + magnitude.abs())
+}
+
+/// The change of a parameter that covers `length` where the point moves at `speed`, the length of the derivative
+/// there: `length` / `speed`, 0 for a length of 0 at every speed. Empty for a length above 0 at a standstill (speed 0),
+/// where no change of the parameter covers it; what that means is up to the caller: at a pole of a surface every
+/// change stays within the length, on a curve that stands still a step must stay finite all the same. The one place
+/// of this rule.
+///
+/// # Preconditions
+/// `length` ≥ 0 and `speed` ≥ 0.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn parameter_step(length: f64, speed: f64) -> Option<f64> {
+    let length_side = compare_exact(length, 0.0, "a length, whose sign is a precondition checked as given");
+    let speed_side = compare_exact(speed, 0.0, "a speed, whose sign is a precondition checked as given");
+    assert!(
+        length_side != Ordering::Less && speed_side != Ordering::Less,
+        "a step covers a length at a speed, neither negative, got {length} at {speed}"
+    );
+    match (length_side, speed_side) {
+        (Ordering::Equal, _) => Some(0.0),
+        (_, Ordering::Greater) => Some(length / speed),
+        (_, Ordering::Less | Ordering::Equal) => None,
+    }
 }
 
 /// Compares the parameters `a` and `b` with the parameter resolution at the larger of them:
@@ -213,6 +241,35 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_is_the_length_over_the_speed() {
+        assert_eq!(parameter_step(3.0, 2.0), Some(1.5));
+        assert_eq!(parameter_step(3.0, f64::INFINITY), Some(0.0));
+    }
+
+    #[test]
+    fn no_length_is_no_step_at_every_speed() {
+        assert_eq!(parameter_step(0.0, 2.0), Some(0.0));
+        assert_eq!(parameter_step(0.0, 0.0), Some(0.0));
+    }
+
+    #[test]
+    fn no_step_covers_a_length_at_a_standstill() {
+        assert_eq!(parameter_step(3.0, 0.0), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "neither negative")]
+    fn a_negative_length_is_a_bug() {
+        parameter_step(-1.0, 2.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "neither negative")]
+    fn a_negative_speed_is_a_bug() {
+        parameter_step(1.0, -2.0);
+    }
 
     #[test]
     fn the_order_of_the_keys_is_the_total_order_of_the_numbers() {

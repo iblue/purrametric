@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Newton, SolveError, Transform, Vec2, Vec3, clamp_exact, compare_exact, larger_exact,
+    parameter_step, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -140,6 +141,40 @@ impl SurfaceEval for Surface {
 }
 
 impl Surface {
+    /// The change of u and of v that covers `reach` in space around `points`: `reach` over the smallest length of a
+    /// unit step at the points ([`parameter_step`]), unbounded in a direction with a step of length zero (a pole),
+    /// where every change stays within the reach; 0 for a reach of 0, also at a pole. Conservative only at the points:
+    /// the length of a step may be smaller elsewhere.
+    ///
+    /// # Preconditions
+    /// At least one point; `reach` ≥ 0.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivatives per point.
+    pub fn parameter_reach(&self, points: impl IntoIterator<Item = Vec2>, reach: f64) -> Vec2 {
+        let mut points = points.into_iter().peekable();
+        assert!(
+            points.peek().is_some(),
+            "a reach in the parameters is measured at a point at least"
+        );
+        let slowest = |least: f64, speed: f64| {
+            smaller_exact(
+                least,
+                speed,
+                "speeds of the surface at the points, of which the slowest bounds the change; a tie changes nothing",
+            )
+        };
+        let least = points.fold(Vec2::new(f64::INFINITY, f64::INFINITY), |least, p| {
+            let d = self.derivatives(p.x, p.y, 1);
+            Vec2::new(
+                slowest(least.x, d.at(1, 0).length()),
+                slowest(least.y, d.at(0, 1).length()),
+            )
+        });
+        let change = |speed: f64| parameter_step(reach, speed).unwrap_or(f64::INFINITY);
+        Vec2::new(change(least.x), change(least.y))
+    }
+
     /// The curve in the parameter plane of the surface through the parameters `exact(t)` of points on it over the range
     /// of `breaks`: a cubic B-spline refined until it lies within [`crate::FIT_ACCURACY`] of the exact points, measured
     /// in space on the surface ([`Nurbs::fit`]); with `winding` periodic over that range, moving by the winding per
@@ -410,6 +445,56 @@ impl BitHash for Surface {
 mod tests {
     use super::*;
     use crate::frame::Frame;
+
+    fn axes() -> Frame {
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    /// The cone with its apex at v = 0: the step in u has the length 0 there, exactly.
+    fn pointed_cone() -> Surface {
+        Surface::Cone(Cone::new(axes(), 0.0, std::f64::consts::FRAC_PI_6))
+    }
+
+    #[test]
+    fn the_reach_in_the_parameters_is_the_reach_over_the_slowest_step() {
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
+        let got = cylinder.parameter_reach([Vec2::ZERO, Vec2::new(1.0, 3.0)], 0.5);
+        assert_eq!(got, Vec2::new(0.25, 0.5));
+        // On a torus the outer side is the faster one, the inner one bounds.
+        let torus = Surface::Torus(Torus::new(axes(), 5.0, 1.0));
+        let points = [Vec2::ZERO, Vec2::new(0.0, std::f64::consts::PI)];
+        let got = torus.parameter_reach(points, 0.5);
+        assert!((got.x - 0.125).abs() < 1e-14 && (got.y - 0.5).abs() < 1e-14, "{got:?}");
+    }
+
+    #[test]
+    fn the_reach_in_the_parameters_is_unbounded_at_a_pole() {
+        let cone = pointed_cone();
+        let got = cone.parameter_reach([Vec2::new(0.3, 0.0), Vec2::new(0.3, 2.0)], 0.5);
+        assert_eq!(got.x, f64::INFINITY);
+        assert!((got.y - 0.5).abs() < 1e-14, "{got:?}");
+    }
+
+    #[test]
+    fn no_reach_in_space_is_no_reach_in_the_parameters_also_at_a_pole() {
+        let got = pointed_cone().parameter_reach([Vec2::new(0.3, 0.0)], 0.0);
+        assert_eq!(got, Vec2::ZERO);
+    }
+
+    #[test]
+    fn near_a_pole_the_reach_in_the_parameters_grows_towards_the_one_at_the_pole() {
+        // The special case against the general one: above the apex the step in u shrinks with the height.
+        let cone = pointed_cone();
+        let near = cone.parameter_reach([Vec2::new(0.3, 1e-9)], 0.5);
+        let nearer = cone.parameter_reach([Vec2::new(0.3, 1e-12)], 0.5);
+        assert!(nearer.x > near.x && near.x > 1e8, "{near:?} {nearer:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "at a point at least")]
+    fn a_reach_in_the_parameters_at_no_point_is_a_bug() {
+        pointed_cone().parameter_reach([], 0.5);
+    }
 
     #[test]
     fn a_curve_fitted_into_the_parameter_plane_lies_on_its_exact_points_in_space() {

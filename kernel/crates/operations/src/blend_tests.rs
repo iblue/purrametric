@@ -11,8 +11,8 @@ use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos, sin,
-    sin_cos, sqrt, tan,
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos,
+    larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, World};
@@ -2068,6 +2068,68 @@ fn rounded_frustum_volume(angle: f64) -> f64 {
     let removed = 2.0 * PI * (a0 * c0.x + a1 * c1.x);
     let frustum = PI * 10.0 / 3.0 * (100.0 + 60.0 + 36.0);
     (frustum - removed) * angle / (2.0 * PI)
+}
+
+/// A quarter of a cone of radius and height `size` about the y axis, its apex at (0, `size`, 0): the triangle in the
+/// plane z = 0 revolved by a quarter turn; with the edge along the axis from the base to the apex. The mantle has its
+/// pole at the corners of its range, which does not span a period.
+fn cone_sector(world: &mut World, size: f64) -> (BodyId, EdgeId) {
+    let corners = [Vec3::ZERO, Vec3::new(size, 0.0, 0.0), Vec3::new(0.0, size, 0.0)];
+    let loops = [ProfileLoop {
+        segments: (0..3)
+            .map(|i| segment(corners[i], corners[(i + 1) % 3], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    }];
+    let profile = sheet(world, &loops);
+    let body = world
+        .revolve(
+            profile,
+            &Line::new(Vec3::ZERO, Vec3::Y),
+            PI / 2.0,
+            Name::numbered(None, Token::Body, 2),
+            |w, cell| {
+                let feature = Name::numbered(None, Token::Revolve, 1);
+                match cell {
+                    SweepCell::Side(e, _) => Some(Name::created(
+                        feature,
+                        Token::Side,
+                        w.edge(e).name().into_iter().cloned().collect(),
+                    )),
+                    SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature, Token::Start, vec![])),
+                    SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature, Token::End, vec![])),
+                    _ => None,
+                }
+            },
+        )
+        .expect("a solid of revolution");
+    world.remove_body(profile);
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::ZERO, corners[2]);
+    (body, edge)
+}
+
+#[test]
+fn a_round_of_the_axis_of_a_cone_sector_ends_on_the_mantle_at_its_apex() {
+    // The ball rolls along the axis between the two planes of the sector and leaves them at the mantle around the
+    // apex, a face whose range has the pole of the cone at its corners. At the height h below the apex the round takes
+    // away the part of the sector of radius h nearer to the axis than the cylinder of radius r about (r, r), which at
+    // the angle θ from one plane lies at ρ(θ) = r·(c − √(c² − 1)) with c = cos θ + sin θ. Over the heights h in
+    // [0, size] that gives 1/2·∫ min(ρ, h)² dh = ρ²·size/2 − ρ³/3.
+    let (size, r) = (10.0, 1.0);
+    let mut world = World::new();
+    let (body, edge) = cone_sector(&mut world, size);
+    let result = fillet(&mut world, body, &[(vec![edge], r)]).expect("the round ends on the mantle");
+    assert_eq!(result.faces.len(), 1);
+    // θ = π/2·(3s² − 2s³) over s in [0, 1] takes away the square root at both ends.
+    let at = |s: f64| {
+        let theta = PI / 2.0 * s * s * (3.0 - 2.0 * s);
+        let c = cos(theta) + sin(theta);
+        let rho = r * (c - sqrt(larger_exact(c * c - 1.0, 0.0, "a test")));
+        (rho * rho * size / 2.0 - rho * rho * rho / 3.0) * 3.0 * PI * s * (1.0 - s)
+    };
+    let removed = Quadrature::integrate(at, 0.0, 1.0, 1e-10).expect("smooth");
+    assert_valid_with_volume(&mut world, body, PI * size * size * size / 12.0 - removed);
 }
 
 #[test]

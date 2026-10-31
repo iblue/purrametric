@@ -18,7 +18,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, larger_exact, part_bound, sin_cos, smaller_exact,
+    compare_with_tolerance, larger_exact, part_bound, sin_cos,
 };
 
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
@@ -712,24 +712,8 @@ pub(crate) fn uv_box_on(
         "a reach is not negative, got {reach}"
     );
     let table = unrolled(curve, surface, t0, t1)?;
-    let mut slowest = Vec2::new(f64::INFINITY, f64::INFINITY);
-    for &(_, uv) in &table {
-        let d = surface.derivatives(uv.x, uv.y, 1);
-        slowest = Vec2::new(
-            smaller_exact(
-                slowest.x,
-                d.at(1, 0).length(),
-                "speeds of the surface at the samples, of which the slowest bounds the growth; a tie changes nothing",
-            ),
-            smaller_exact(
-                slowest.y,
-                d.at(0, 1).length(),
-                "speeds of the surface at the samples, of which the slowest bounds the growth; a tie changes nothing",
-            ),
-        );
-    }
+    let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
     let uv = Box2::from_points(table.into_iter().map(|(_, uv)| uv));
-    let grow = Vec2::new(reach / slowest.x, reach / slowest.y);
     Ok(Box2::new(uv.min - grow, uv.max + grow))
 }
 
@@ -1234,6 +1218,28 @@ mod tests {
             "{uv:?} against {fitted:?}"
         );
         assert!(fitted.expanded(1e-6).contains(uv.min) && fitted.expanded(1e-6).contains(uv.max));
+    }
+
+    #[test]
+    fn the_box_of_a_curve_from_a_pole_grows_without_bound_around_it_and_not_at_all_without_a_reach() {
+        let half_angle = FRAC_PI_2 / 3.0;
+        let (sin, cos) = sin_cos(half_angle);
+        let cone = Surface::Cone(Cone::new(frame(), 0.0, half_angle));
+        let f = frame();
+        let generator = Curve::Line(Line::new(f.origin(), f.x() * sin + f.z() * cos));
+        let plain = generator
+            .uv_box_on(&cone, 0.0, 2.0, 0.0)
+            .expect("a line along the cone");
+        assert!(plain.is_finite(), "{plain:?}");
+        assert!(
+            plain.min.y.abs() < 1e-12 && (plain.max.y - 2.0).abs() < 1e-12,
+            "{plain:?}"
+        );
+        let near = generator
+            .uv_box_on(&cone, 0.0, 2.0, 0.5)
+            .expect("a line along the cone");
+        assert!(near.min.x.is_infinite() && near.max.x.is_infinite(), "{near:?}");
+        assert!((near.max.y - 2.5).abs() < 1e-12, "{near:?}");
     }
 
     #[test]

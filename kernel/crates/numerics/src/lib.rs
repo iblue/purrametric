@@ -60,7 +60,8 @@ mod vector;
 pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
     PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, compare_parameters, is_sliver,
-    is_tangent_within, parameter_resolution_at, same_parameter, second_order_reach, total_order_key, touch_zone,
+    is_tangent_within, parameter_resolution_at, parameter_step, same_parameter, second_order_reach, total_order_key,
+    touch_zone,
 };
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
