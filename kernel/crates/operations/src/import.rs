@@ -970,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_beside_its_faces_through_a_pole_without_a_period_fails_as_a_fit() {
+    fn an_edge_beside_its_faces_from_a_pole_without_a_period_takes_the_intersection_of_the_faces() {
         use std::sync::Arc;
 
         use pm_geometry::{KnotVector, NurbsCurve};
@@ -983,9 +983,11 @@ mod tests {
         let middle = end * 0.5 + out * (4.0 * MAX_LOCAL_TOL);
         let bent = NurbsCurve::new(Arc::new(knots), vec![Vec3::ZERO, middle, end], Vec::new());
         spec.edges[0].curve = Curve::Nurbs(Arc::new(bent.expect("regular")));
-        // Its inverse leaves the pole beside the patch, on the continuation of a side, with no limit a fit can follow.
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
-        assert!(matches!(error, ImportError::Fit { face: 0, .. }), "{error:?}");
+        // Its inverse leaves the pole beside the patch, with no limit a fit can follow; the intersection of its two
+        // faces runs from the pole, and the edge within the approximation of a file takes that curve.
+        let mut world = World::new();
+        let ids = world.import_solids(&spec, named).expect("imported");
+        assert!(world.deep_check(Some(ids[0])).is_empty());
     }
 
     #[test]
