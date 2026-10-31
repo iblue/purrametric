@@ -61,21 +61,12 @@ export function resolveRef(ref: Ref, created: Revived<SketchView>['created']): R
   return name === undefined ? null : named(name);
 }
 
-/** How the preview of a batch on the open sketch ended. */
-export type SketchPreviewResult =
-  /** The store shows the sketch with the batch applied. */
-  | { readonly kind: 'shown' }
-  /** The kernel refused the batch; the sketch shows what it showed before. */
-  | { readonly kind: 'refused'; readonly error: Revived<RequestError> }
-  /** A newer preview, or the end of the preview, took its place. */
-  | { readonly kind: 'superseded' }
-  /** No kernel answered; the store has told the user. */
-  | { readonly kind: 'failed' };
-
 /** How a request on the open sketch ended. */
 export type SketchOpResult =
   | { readonly kind: 'ok'; readonly sketch: Revived<SketchView> }
-  /** The kernel refused it, or no kernel answered; the store has told the user. */
+  /** The kernel refused it; the sketch shows what it showed before. The store has told the user unless it was asked not to. */
+  | { readonly kind: 'refused'; readonly error: Revived<RequestError> }
+  /** No kernel answered, or the reply was not a sketch; the store has told the user. */
   | { readonly kind: 'failed' }
   /** A newer request with the same replace tag took its place. */
   | { readonly kind: 'superseded' };

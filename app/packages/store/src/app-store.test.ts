@@ -369,7 +369,7 @@ describe('createApp', () => {
     await openNewSketch(app);
     kernel.failSketchOps = true;
     const result = await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
-    expect(result.kind).toBe('failed');
+    expect(result.kind).toBe('refused');
     expect(app.store.getState().notices.map((notice) => notice.message.kind)).toEqual(['requestFailed']);
   });
 
@@ -551,7 +551,7 @@ describe('createApp', () => {
     await openNewSketch(app);
     const points = app.store.getState().sketch?.points.length ?? 0;
     const ops = [{ type: 'addPoint' as const, position: [1, 2, 0] as const }];
-    expect(await app.actions.previewSketch(ops)).toEqual({ kind: 'shown' });
+    expect((await app.actions.previewSketch(ops)).kind).toBe('ok');
     expect(app.store.getState().sketch?.points).toHaveLength(points + 1);
     expect((await app.actions.endSketchPreview()).kind).toBe('ok');
     expect(app.store.getState().sketch?.points).toHaveLength(points);
@@ -569,7 +569,7 @@ describe('createApp', () => {
     const preview = (x: number) => app.actions.previewSketch([{ type: 'addPoint', position: [x, 0, 0] }]);
     const results = await Promise.all([preview(1), preview(2), preview(3)]);
     expect(results.filter((result) => result.kind === 'superseded').length).toBeGreaterThan(0);
-    expect(results.at(-1)).toEqual({ kind: 'shown' });
+    expect(results.at(-1)?.kind).toBe('ok');
     expect(transport.requestsOf('previewSketch').length).toBeLessThan(3);
   });
 

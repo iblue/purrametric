@@ -43,7 +43,7 @@ import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
-import type { Op, SketchOpResult, SketchPosition, SketchPreviewResult } from './sketch-batch';
+import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf } from './views';
 
@@ -204,7 +204,7 @@ export interface AppActions {
    * another preview, an edit, a drag, an undo or a redo; only the newest waiting preview is sent. A refusal is not
    * told to the user: it is the answer to show where the batch is chosen.
    */
-  previewSketch(ops: readonly Op[]): Promise<SketchPreviewResult>;
+  previewSketch(ops: readonly Op[]): Promise<SketchOpResult>;
   /** Shows the open sketch as its history has it again, after a preview. */
   endSketchPreview(): Promise<SketchOpResult>;
   /**
@@ -544,6 +544,9 @@ export function createApp(dependencies: AppDependencies): App {
     if (outcome.kind === 'superseded') {
       return { kind: 'superseded' };
     }
+    if (outcome.kind === 'failed') {
+      return { kind: 'refused', error: outcome.error };
+    }
     if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
       return { kind: 'failed' };
     }
@@ -551,14 +554,18 @@ export function createApp(dependencies: AppDependencies): App {
     return { kind: 'ok', sketch: outcome.body.sketch };
   };
 
-  /** Closes the open sketch with `finishSketch` or `cancelSketch`. */
+  /** Returns to the model: no sketch, no page, nothing selected or hovered. */
+  const toModel = () => {
+    store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
+  };
+
+  /**
+   * Closes the open sketch with `finishSketch` or `cancelSketch`. The kernel answers both with `sketchClosed` or
+   * refuses them, so a reply that is not a failure closes the sketch.
+   */
   const closeSketch = async (body: Revived<RequestBody>) => {
-    const before = store.getState().part;
-    const outcome = await send(body);
-    if (outcome.kind === 'ok' && outcome.body.type === 'sketchClosed') {
-      applyPartBody(body.type, outcome.body);
-      reportNewFailures(before, store.getState().part);
-      store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
+    if (await sendPartChange(body)) {
+      toModel();
     }
   };
 
@@ -581,26 +588,27 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({ mode: { kind: 'editFeature', draft } });
   };
 
+  /** Ends the preview of `draft` in the kernel if it has one. Leaves the draft as it is. */
+  const endPreview = async (draft: FeatureDraft) => {
+    if (draft.preview.status !== 'none') {
+      await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
+    }
+  };
+
   /** Requests the preview of the current draft, or ends the preview. */
   const preview = async (draft: FeatureDraft, wanted: boolean) => {
     const number = ++draftNumber;
     if (!wanted || draft.awaiting.length > 0) {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
-        await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
       }
+      await endPreview(draft);
       return;
     }
     setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
     previewedCoarse = dragging && pixel !== null;
     const quality = dragging && pixel !== null ? dragQuality(pixel) : shown;
-    const outcome = await client.request(
-      { type: 'preview', edit: draftEdit(draft), quality },
-      { replace: PREVIEW_TAG },
-    );
-    if (outcome.kind === 'ok') {
-      applyViewsOf(outcome.body);
-    }
+    const outcome = await send({ type: 'preview', edit: draftEdit(draft), quality }, { replace: PREVIEW_TAG }, false);
     const current = currentDraft();
     if (number !== draftNumber || !current) {
       return;
@@ -610,8 +618,6 @@ export function createApp(dependencies: AppDependencies): App {
       setDraft({ ...current, preview: { status: 'shown', feature: previewedFeature(current, part), parameters } });
     } else if (outcome.kind === 'failed') {
       setDraft({ ...current, preview: { status: 'refused', error: outcome.error } });
-    } else if (outcome.kind === 'unavailable') {
-      notify('error', { kind: 'unavailable' });
     }
   };
 
@@ -677,7 +683,7 @@ export function createApp(dependencies: AppDependencies): App {
       const quality = viewQuality();
       if (await sendPartChange({ type: 'newPart', quality })) {
         shown = quality;
-        store.setState({ selection: [], hover: null, mode: MODEL_MODE });
+        toModel();
       }
     },
 
@@ -701,7 +707,7 @@ export function createApp(dependencies: AppDependencies): App {
       const quality = viewQuality();
       if (await sendPartChange({ type: 'openPart', content, quality })) {
         shown = quality;
-        store.setState({ selection: [], hover: null, mode: MODEL_MODE });
+        toModel();
         notify('info', { kind: 'opened' });
       }
     },
@@ -799,15 +805,13 @@ export function createApp(dependencies: AppDependencies): App {
         return false;
       }
       draftNumber++;
-      if (draft.preview.status !== 'none') {
-        await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
-      }
+      await endPreview(draft);
       const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
       if (!applied) {
         setDraft({ ...draft, preview: { status: 'none' } });
         return false;
       }
-      store.setState({ mode: MODEL_MODE, selection: [], hover: null });
+      toModel();
       const { part } = store.getState();
       const created = draft.target === null && part !== null ? insertedFeature(part) : null;
       if (draft.spec.type === 'sketch' && created !== null) {
@@ -822,10 +826,8 @@ export function createApp(dependencies: AppDependencies): App {
         return;
       }
       draftNumber++;
-      store.setState({ mode: MODEL_MODE, selection: [], hover: null });
-      if (draft.preview.status !== 'none') {
-        await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
-      }
+      toModel();
+      await endPreview(draft);
     },
 
     openSketch,
@@ -834,24 +836,8 @@ export function createApp(dependencies: AppDependencies): App {
       return sketchRequest({ type: 'editSketch', ops });
     },
 
-    async previewSketch(ops) {
-      const outcome = await send({ type: 'previewSketch', ops }, { replace: SKETCH_PREVIEW_TAG }, false);
-      switch (outcome.kind) {
-        case 'ok':
-          if (outcome.body.type !== 'sketch') {
-            return { kind: 'failed' };
-          }
-          setSketch(outcome.body.sketch);
-          return { kind: 'shown' };
-        case 'failed':
-          return { kind: 'refused', error: outcome.error };
-        case 'superseded':
-          return { kind: 'superseded' };
-        case 'cancelled':
-        case 'lost':
-        case 'unavailable':
-          return { kind: 'failed' };
-      }
+    previewSketch(ops) {
+      return sketchRequest({ type: 'previewSketch', ops }, { replace: SKETCH_PREVIEW_TAG }, false);
     },
 
     endSketchPreview() {

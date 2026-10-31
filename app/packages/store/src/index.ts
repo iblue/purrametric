@@ -110,7 +110,6 @@ export {
   resolveRef,
   SketchBatch,
   type SketchOpResult,
-  type SketchPreviewResult,
   type SketchPosition,
 } from './sketch-batch';
 export { bodyOfFace, isTopologyOf, sketchOfRegion, type ViewObject, viewObjects } from './views';
