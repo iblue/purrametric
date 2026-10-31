@@ -307,11 +307,17 @@ impl Lexer<'_> {
     }
 
     /// An integer, or a real if it has a decimal point (the standard requires one; an exponent alone does not make
-    /// a real).
+    /// a real). A real beyond the range of `f64` (`1.E999`, which the parser reads as infinity) is a syntax error:
+    /// the reader computes with the numbers of the file, and a distance from an infinite coordinate is NaN, which
+    /// no comparison of the kernel accepts.
     fn number(&mut self) -> Result<Token, SyntaxError> {
         let text = self.take_while(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'E' | b'e'));
         if text.contains('.') {
-            text.parse().map(Token::Real).map_err(|_| self.error("a real number"))
+            text.parse::<f64>()
+                .ok()
+                .filter(|r| r.is_finite())
+                .map(Token::Real)
+                .ok_or_else(|| self.error("a real number within the range of f64"))
         } else {
             text.parse().map(Token::Integer).map_err(|_| self.error("an integer"))
         }
@@ -494,5 +500,14 @@ END-ISO-10303-21;
         );
         let unclosed = b"DATA;\n#1=A('open);\nENDSEC;";
         assert!(Part21::parse(unclosed).is_err());
+    }
+
+    #[test]
+    fn a_real_beyond_the_range_of_f64_is_a_syntax_error() {
+        let overflowing = b"DATA;\n#1=CARTESIAN_POINT('',(1.E999,0.,0.));\nENDSEC;";
+        let error = Part21::parse(overflowing).expect_err("fails");
+        assert_eq!(error.expected, "a real number within the range of f64");
+        let large = b"DATA;\n#1=CARTESIAN_POINT('',(1.E300,-1.E-300,0.));\nENDSEC;";
+        assert!(Part21::parse(large).is_ok(), "finite reals of any size are read");
     }
 }
