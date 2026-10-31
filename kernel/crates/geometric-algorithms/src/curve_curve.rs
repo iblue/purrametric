@@ -43,8 +43,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Line, Wave, WaveZeros, periods_from, periods_up_to, representative_from,
-    representative_in,
+    Circle, Curve, CurveEval, Line, Wave, WaveZeros, clamp_periodic, periods_from, periods_up_to, representative_in,
 };
 use pm_numerics::{
     Box3, Comparison, Lipschitz, MODEL_EXTENT, Meeting, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact,
@@ -243,34 +242,6 @@ struct Pair<'c> {
     plane: Option<Vec3>,
 }
 
-/// The representative of `t` in [lo, hi], or the end nearer in the parameter if none lies in the range (for a
-/// periodic curve measured to the nearest representatives on both sides).
-fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
-    if let Some(inside) = representative_in(t, lo, hi, curve.period()) {
-        return inside;
-    }
-    match curve.period() {
-        Some(p) => {
-            let above = representative_from(t, lo, p);
-            match compare_exact(
-                above - hi,
-                lo - (above - p),
-                "the distances in the parameter to the ends from outside the range, the nearer of which is taken; on \
-                 a tie the end",
-            ) {
-                Ordering::Less | Ordering::Equal => hi,
-                Ordering::Greater => lo,
-            }
-        }
-        None => clamp_exact(
-            t,
-            lo,
-            hi,
-            "a parameter outside the range, which only an end represents in it",
-        ),
-    }
-}
-
 /// The range within `reach` of t that the probe of the contact may follow: on a closed or a wound curve less than half
 /// a repeat to each side, otherwise the domain of the curve over [t − reach, t + reach]; the ends where it stops: an
 /// end at half a repeat or at an end of the domain is excluded, an end at the reach is not.
@@ -367,7 +338,7 @@ impl Pair<'_> {
         let (tc, sc) = match inside {
             (Some(tc), Some(sc)) => (tc, sc),
             _ => {
-                let tc = into_range(self.a, t, self.t0, self.t1);
+                let tc = clamp_periodic(t, self.t0, self.t1, self.a.period());
                 let (sc, _) = project(self.b, self.a.eval(tc), self.s0, self.s1);
                 let (tc, _) = project(self.a, self.b.eval(sc), self.t0, self.t1);
                 (tc, sc)
