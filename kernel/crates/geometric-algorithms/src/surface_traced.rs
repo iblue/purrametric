@@ -2805,6 +2805,22 @@ impl<'s> Search<'s> {
         Ok(Some((q, side, index)))
     }
 
+    /// True if `p` lies within the tolerance of a pole that ends the range of one of the surfaces.
+    ///
+    /// # Cost
+    /// An evaluation of a surface per side of a range that is a pole.
+    fn at_pole(&self, p: &GuidePoint) -> bool {
+        [(Side::A, self.a), (Side::B, self.b)].into_iter().enumerate().any(|(i, (side, surface))| {
+            let (range, at) = (self.uv(side), p.uv(side));
+            let bounds = [range.min.x, range.max.x, range.min.y, range.max.y];
+            bounds.into_iter().enumerate().any(|(index, bound)| {
+                let pole = at.with_component(index / 2, bound);
+                self.limits[i][index] == Some(DomainLimit::Pole)
+                    && surface.eval(pole.x, pole.y).coincides(p.position, self.tol)
+            })
+        })
+    }
+
     /// The pole at `at` of the surface of `side` as the point where the branch runs through it within the step from
     /// `from` to `to`, with its fraction of the step: if it lies on the other surface within the tolerance and no
     /// farther from either node than they lie apart (plus the tolerance); empty otherwise. `at` is any (u, v) of the
@@ -3055,6 +3071,16 @@ impl<'s> Search<'s> {
             // within the tolerance of each other by their second order across the region that way (w ≥ D).
             let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
             let (flat1, flat2) = (flat(l1), flat(l2));
+            // At a pole a surface has no second order to tell: the parameter along the pole does not move the point, and
+            // the eigenvalues there are flat whatever the other surface does. A surface through the pole ends the
+            // branches that run into it there; a surface lying on the first shows elsewhere.
+            if flat1 && flat2 && self.at_pole(&p) {
+                self.step_classify(&p, "at a pole", "no second order: the branches end at the pole");
+                for &(b, end) in &c.ends {
+                    branches[b].limits[end] = Some(DomainLimit::Pole);
+                }
+                continue;
+            }
             if flat1 && flat2 {
                 self.step_classify(
                     &p,
@@ -4212,7 +4238,9 @@ impl Known {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use pm_geometry::{Cylinder, Frame, Plane, Sphere, Torus};
+    use std::sync::Arc;
+
+    use pm_geometry::{Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Torus};
     use pm_numerics::Box3;
     use pm_numerics::{acos, asin, atan2, sin_cos};
 
@@ -4846,6 +4874,33 @@ mod tests {
             );
             assert_eq!(search.exit(&a, &b), Ok(None), "at {offset}");
         }
+    }
+
+    /// The wedge of a bilinear patch from the pole at the origin to the line from `a` to `b`, u along the wedge.
+    fn wedge(a: Vec3, b: Vec3) -> Surface {
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec3::ZERO, Vec3::ZERO, a, b];
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    #[test]
+    fn a_surface_through_the_pole_of_a_patch_cuts_it_up_to_the_pole() {
+        let patch = wedge(Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.2));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Y)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)),
+            uv_b: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            space: Box3::new(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0)),
+        };
+        let x = patch
+            .intersect(&plane, &region, &Hints::default(), TOL)
+            .expect("no failure at the pole");
+        assert_eq!(x.branches.len(), 1, "{x:?}");
+        let b = &x.branches[0];
+        let ends = [b.curve.eval(b.t0), b.curve.eval(b.t1)];
+        assert!(ends.iter().any(|p| p.length() <= TOL), "from the pole: {ends:?}");
     }
 
     #[test]

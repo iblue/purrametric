@@ -971,6 +971,20 @@ impl SurfacePair {
                     })
                     .map(|q| (q, None)),
             };
+            if let Some((q, Some((DomainLimit::Pole, side, axis)))) = next
+                && self.node(q, node.t).is_none()
+            {
+                // The corrector reaches the pole, where the parameters of a NURBS surface have no rates: the last node
+                // of the branch is the pole with the tangent and the curvature of the node before it.
+                let n = GuideNode {
+                    t: node.t + sign * q.position.dist(node.position),
+                    position: q.position,
+                    uv_a: q.uv_a,
+                    uv_b: q.uv_b,
+                    ..*node
+                };
+                return Step::Bound(n.at_pole(node, side, axis), DomainLimit::Pole);
+            }
             if let Some((q, limit)) = next
                 && let Some(n) = self.node(q, node.t)
                 && compare_exact(
