@@ -196,3 +196,11 @@ export class ScriptedDebugBridge implements DapChannel {
 export function base64(bytes: ArrayBuffer): string {
   return btoa(String.fromCharCode(...new Uint8Array(bytes)));
 }
+
+/**
+ * Lets everything queued without the test run: the answers of a scripted kernel and of the bridge arrive in
+ * microtasks, and the queue of microtasks, also those queued meanwhile, runs empty before the next task.
+ */
+export async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}

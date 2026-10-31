@@ -2,12 +2,12 @@ import {
   composeView,
   EMPTY_VIEW,
   EMPTY_VIEWS,
-  type FaceMesh,
   type FeatureView,
   type NameNode,
   type PartView,
   type Revived,
 } from '@purrametric/protocol';
+import { mesh } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
 import { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
@@ -64,28 +64,6 @@ const NODES: NameNode[] = [
 ];
 
 const TABLE = addNames(EMPTY_NAMES, NODES);
-
-/** A face mesh without triangles, with the given edges and vertices; hover never looks at the points. */
-function mesh(face: number, body: number, edges: readonly number[], vertices: readonly number[]): Revived<FaceMesh> {
-  const empty = new Float32Array(0);
-  return {
-    face,
-    body,
-    planar: true,
-    positions: empty,
-    normals: empty,
-    sideNormals: empty,
-    triangles: new Uint32Array(0),
-    edges: edges.map((edge) => ({
-      edge,
-      curve: 'line',
-      indices: new Uint32Array(0),
-      tangents: empty,
-      curvatures: empty,
-    })),
-    vertices: vertices.map((vertex) => ({ vertex, index: 0 })),
-  };
-}
 
 /** Two bodies touching along an edge, and the sketch the first was extruded from. */
 const VIEW = composeView(EMPTY_VIEW, {

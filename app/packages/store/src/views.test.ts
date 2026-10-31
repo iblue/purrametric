@@ -1,13 +1,6 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import {
-  composeView,
-  EMPTY_VIEW,
-  EMPTY_VIEWS,
-  type FaceMesh,
-  type ModelView,
-  type Revived,
-  type SketchView,
-} from '@purrametric/protocol';
+import { composeView, EMPTY_VIEW, EMPTY_VIEWS, type Revived, type SketchView } from '@purrametric/protocol';
+import { change, mesh } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
@@ -15,26 +8,6 @@ import { type AppState, createApp } from './app-store';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchStatus } from './selectors';
 import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects } from './views';
-
-/** A face mesh without triangles; the composition never looks into meshes. */
-function mesh(face: number, body: number): Revived<FaceMesh> {
-  const empty = new Float32Array(0);
-  return {
-    face,
-    body,
-    planar: true,
-    positions: empty,
-    normals: empty,
-    sideNormals: empty,
-    triangles: new Uint32Array(0),
-    edges: [],
-    vertices: [],
-  };
-}
-
-function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
-  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], ...partial };
-}
 
 describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {

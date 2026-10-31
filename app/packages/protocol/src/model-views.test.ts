@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Revived } from './envelope';
-import type { FaceMesh, ModelView } from './generated';
+import type { FaceMesh } from './generated';
 import { composeView, EMPTY_VIEW, sendsMeshOf, viewChanges } from './model-views';
+import { change } from './testing';
 
 /** A face mesh of one triangle with one edge. */
 function mesh(face: number, body: number): Revived<FaceMesh> {
@@ -38,10 +39,6 @@ function buffersOf(m: Revived<FaceMesh> | undefined): readonly (ArrayBufferLike 
     m?.edges[0]?.tangents.buffer,
     m?.edges[0]?.curvatures.buffer,
   ];
-}
-
-function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
-  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], ...partial };
 }
 
 describe('composeView', () => {

@@ -4,6 +4,7 @@ import {
   type DebugHandler,
   Refusal,
   ScriptedDebugBridge as FakeBridge,
+  settle,
 } from '@purrametric/kernel-client/testing';
 import { encodeEnvelope } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
@@ -15,14 +16,6 @@ function lines(breakpoints: unknown): number[] {
   return Array.isArray(breakpoints)
     ? breakpoints.map((b: unknown) => (isRecord(b) && typeof b['line'] === 'number' ? b['line'] : 0))
     : [];
-}
-
-/**
- * Lets every queued answer arrive: the bridge answers in microtasks, and the queue of microtasks, also those queued
- * meanwhile, runs empty before the next task.
- */
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 const SOURCE = '/kernel/crates/api/src/session.rs';

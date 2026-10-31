@@ -1,4 +1,4 @@
-import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
+import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
   type FaceMesh,
@@ -245,11 +245,6 @@ async function started(kernel = new FakeKernel(), autosave: string | null = null
   });
   await app.actions.start();
   return { app, transport, kernel };
-}
-
-/** Lets the store's queued requests run. */
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /** An extrusion of region 5 by a length. */

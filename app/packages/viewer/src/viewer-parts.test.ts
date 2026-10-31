@@ -23,6 +23,7 @@ import {
   TRIAD_MARGIN,
 } from './render/palette';
 import { assembleDebugGeometry } from './scene/debug-geometry';
+import { silentContext } from './testing/context';
 import { debugPoints, debugValue } from './testing/fixtures';
 import { drawingBufferSize, fitDrawingBuffer } from './viewer';
 
@@ -166,15 +167,9 @@ describe('paintDebugMarkers', () => {
         dots.push({ x, y });
       },
     };
-    const context = new Proxy(recorder, {
-      get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
-      set: () => true,
-    });
     const pose: CameraPose = { orientation: standardOrientation('top'), target: [0, 0, 0], height: 10 };
     const projection = new ScreenProjection(pose, { width: 100, height: 100 });
-    // The proxy answers every method of the interface with a function that does nothing.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    paintDebugMarkers(context as unknown as CanvasRenderingContext2D, projection, 0.1, debug);
+    paintDebugMarkers(silentContext(recorder), projection, 0.1, debug);
     expect(dots).toEqual([projection.point([0, 0, 0])]);
   });
 });

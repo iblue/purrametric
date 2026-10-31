@@ -24,7 +24,11 @@
       {
         "patterns": [
           {
-            "group": ["@purrametric/kernel-client/testing"],
+            "group": [
+              "@purrametric/kernel-client/testing",
+              "@purrametric/protocol/testing",
+              "@purrametric/viewer/testing"
+            ],
             "message": "Test doubles are for tests only."
           }
         ]
@@ -96,7 +100,7 @@
                 "message": "store may import only kernel-client and protocol."
               },
               {
-                "group": ["@purrametric/kernel-client/testing"],
+                "group": ["@purrametric/kernel-client/testing", "@purrametric/protocol/testing"],
                 "message": "Test doubles are for tests only."
               }
             ]
@@ -116,7 +120,8 @@
                   "@purrametric/*",
                   "!@purrametric/protocol",
                   "!@purrametric/kernel-client",
-                  "!@purrametric/kernel-client/testing"
+                  "!@purrametric/kernel-client/testing",
+                  "!@purrametric/protocol/testing"
                 ],
                 "message": "store may import only kernel-client and protocol."
               }
@@ -165,9 +170,10 @@
                   "!@purrametric/store",
                   "!@purrametric/viewer/api",
                   "!@purrametric/kernel-client",
-                  "!@purrametric/kernel-client/testing"
+                  "!@purrametric/kernel-client/testing",
+                  "!@purrametric/viewer/testing"
                 ],
-                "message": "ui tests import only store, protocol, the viewer's api and kernel-client's doubles."
+                "message": "ui tests import only store, protocol, the viewer's api and the doubles of kernel-client and the viewer."
               },
               {
                 "group": ["@purrametric/kernel-client"],

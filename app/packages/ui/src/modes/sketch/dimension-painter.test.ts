@@ -1,6 +1,7 @@
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
+import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -44,13 +45,7 @@ function recorder(): { readonly context: CanvasRenderingContext2D; readonly reco
     fillText: (text: string, x: number, y: number) => recording.texts.push([text, { x, y }]),
     measureText: (text: string) => ({ width: text.length }),
   };
-  const context = new Proxy(target, {
-    get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
-    set: () => true,
-  });
-  // The proxy answers every other method of the interface with a function that does nothing.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return { context: context as unknown as CanvasRenderingContext2D, recording };
+  return { context: silentContext(target), recording };
 }
 
 /** The view of the tests: the sketch's coordinates on the screen as they are, y down. */

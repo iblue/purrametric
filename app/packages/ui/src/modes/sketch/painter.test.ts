@@ -1,4 +1,5 @@
 import type { OverlayContext } from '@purrametric/viewer/api';
+import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
 import { paintSketch, type SketchLabels } from './painter';
@@ -6,18 +7,10 @@ import { TEST_SKETCH } from './sketch.fixture';
 import { NO_PREVIEW } from './tools';
 
 /** The context of the tests: every method does nothing, and a text has no width. */
-const SILENT_CONTEXT = new Proxy(
-  { measureText: () => ({ width: 0 }) },
-  {
-    get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
-    set: () => true,
-  },
-);
+const SILENT_CONTEXT = silentContext({ measureText: () => ({ width: 0 }) });
 
 const OVERLAY: OverlayContext = {
-  // The proxy answers every method of the interface with a function that does nothing.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  context: SILENT_CONTEXT as unknown as CanvasRenderingContext2D,
+  context: SILENT_CONTEXT,
   project: (point) => ({ x: point[0], y: point[1] }),
   pixel: 1,
 };

@@ -25,6 +25,7 @@ import type {
   ScreenPoint,
   Viewer,
 } from '@purrametric/viewer/api';
+import { silentContext } from '@purrametric/viewer/testing';
 import { render } from '@testing-library/react';
 
 import type { OpenedFile, UiEnvironment } from '../commands/command';
@@ -238,14 +239,7 @@ export function answer(request: Request): ScriptedAnswer {
 
 /** A 2D context that accepts every drawing call and measures text by its length. */
 function recordingContext(): CanvasRenderingContext2D {
-  const target = { measureText: (text: string) => ({ width: text.length }) };
-  const context = new Proxy(target, {
-    get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
-    set: () => true,
-  });
-  // The proxy answers every method of the interface with a function that does nothing.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return context as unknown as CanvasRenderingContext2D;
+  return silentContext({ measureText: (text: string) => ({ width: text.length }) });
 }
 
 /** A viewer double: it records the calls, picks what the test sets, and draws its overlays on request. */

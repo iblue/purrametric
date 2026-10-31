@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AutosaveStorage } from './autosave';
 import { AUTOSAVE_TAG, changedPart, type ClientEvent, KernelClient } from './kernel-client';
-import { type ScriptedAnswer, ScriptedTransport } from './testing';
+import { type ScriptedAnswer, ScriptedTransport, settle } from './testing';
 import type { Transport } from './transport';
 
 const EMPTY_PART: PartView = { features: [], rollback: 0, canUndo: false, canRedo: false };
@@ -59,11 +59,6 @@ function setup(
     quality,
   );
   return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
-}
-
-/** Lets the client's queue run until nothing more happens without the test. */
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 describe('KernelClient', () => {
