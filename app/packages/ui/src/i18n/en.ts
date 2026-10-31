@@ -470,7 +470,7 @@ export const en = {
   'log.request.endDrag': 'End drag',
   'log.request.undoSketch': 'Undo in sketch',
   'log.request.redoSketch': 'Redo in sketch',
-  'log.request.finishSketch': 'Finish sketch',
+  'log.request.finishSketch': 'Exit sketch',
   'log.request.cancelSketch': 'Cancel sketch',
   'log.purpose.user': 'User',
   'log.purpose.handshake': 'Handshake',
