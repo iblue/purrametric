@@ -9,6 +9,7 @@ use pm_trace::{Counter, Trace};
 
 use crate::boxes::Box2;
 use crate::linalg::max_abs;
+use crate::range::Range;
 use crate::solve::SolveError;
 use crate::vector::Vec2;
 
@@ -335,9 +336,9 @@ fn cut_at(polygon: Vec<Vec2>, lines: &[f64], coordinate: impl Fn(Vec2) -> f64) -
     let mut parts = Vec::new();
     let mut rest = polygon;
     for &k in lines {
-        let (lo, hi) = rest.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &p| {
-            (lo.min(coordinate(p)), hi.max(coordinate(p)))
-        });
+        let (lo, hi) = Range::hull(rest.iter().map(|&p| coordinate(p)))
+            .expect("every part keeps a corner of the polygon, or a crossing")
+            .ends();
         if k <= lo || k >= hi {
             continue;
         }
