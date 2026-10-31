@@ -389,29 +389,36 @@ impl Surface {
             return b;
         };
         let (range, poles) = (n.knot_range(), n.poles());
-        let low = |at: f64, side: SurfaceSide, end: f64, why: &'static str| {
+        let low = |at: f64, side: SurfaceSide, end: f64| {
             if poles[side.index()] {
-                larger_exact(at, end, why)
+                larger_exact(
+                    at,
+                    end,
+                    "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing",
+                )
             } else {
                 at
             }
         };
-        let high = |at: f64, side: SurfaceSide, end: f64, why: &'static str| {
+        let high = |at: f64, side: SurfaceSide, end: f64| {
             if poles[side.index()] {
-                smaller_exact(at, end, why)
+                smaller_exact(
+                    at,
+                    end,
+                    "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing",
+                )
             } else {
                 at
             }
         };
-        let why = "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing";
         Box2::new(
             Vec2::new(
-                low(b.min.x, SurfaceSide::UMin, range.min.x, why),
-                low(b.min.y, SurfaceSide::VMin, range.min.y, why),
+                low(b.min.x, SurfaceSide::UMin, range.min.x),
+                low(b.min.y, SurfaceSide::VMin, range.min.y),
             ),
             Vec2::new(
-                high(b.max.x, SurfaceSide::UMax, range.max.x, why),
-                high(b.max.y, SurfaceSide::VMax, range.max.y, why),
+                high(b.max.x, SurfaceSide::UMax, range.max.x),
+                high(b.max.y, SurfaceSide::VMax, range.max.y),
             ),
         )
     }
