@@ -92,7 +92,8 @@ pub trait SurfaceEval {
     /// so no side ends for a reason of the surface.
     fn domain(&self, within: Box2) -> Domain;
 
-    /// A box in space that surely contains the image of `region`: conservative and deterministic.
+    /// A box in space that surely contains the image of `region`: conservative and deterministic. On a [`Surface`]
+    /// the box of an empty region is empty; a type is only asked for one that is not.
     fn bounding_box(&self, region: Box2) -> Box3;
 
     /// A cone that surely contains every normal over `region`: conservative and deterministic.

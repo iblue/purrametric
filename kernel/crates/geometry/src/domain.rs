@@ -452,6 +452,7 @@ mod tests {
                 let d = s.domain(within);
                 assert!(d.range.is_empty(), "{s} over {within:?}: {d:?}");
                 assert_eq!(d.limits, [None; 4], "{s} over {within:?}");
+                assert!(s.bounding_box(within).is_empty(), "{s} over {within:?}");
             }
         }
     }

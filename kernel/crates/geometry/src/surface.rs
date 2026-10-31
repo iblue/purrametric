@@ -96,7 +96,11 @@ impl SurfaceEval for Surface {
         each!(self, s => s.domain(within))
     }
 
+    /// An empty region has an empty box, for every type at this one place: the box of a type needs ranges.
     fn bounding_box(&self, region: Box2) -> Box3 {
+        if region.is_empty() {
+            return Box3::empty();
+        }
         each!(self, s => s.bounding_box(region))
     }
 
