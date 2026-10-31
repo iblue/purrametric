@@ -43,7 +43,6 @@ use pm_numerics::{
     sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
 
-use crate::analytic_box::conic_range;
 use crate::bernstein::{Patch, Segment};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
 use crate::circle::Circle;
@@ -61,6 +60,7 @@ use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
+use crate::wave::Wave;
 
 /// The divisor of the length L of [t0, t1] for the first chunk of the fit of a blend surface beyond each end: chunk
 /// k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end.
@@ -1608,7 +1608,7 @@ impl BlendSurface {
     ///
     /// Along u the component is A + B · cos v + C · sin v with A = M′ · a, B = X′ · a, C = Y′ · a, the derivatives of
     /// the fit at the knot, over the arc of v between the exact contact points: its least value in closed form
-    /// ([`conic_range`]). A band that moves forward by a small margin is regular but badly conditioned: |S_u| is
+    /// ([`Wave::range`]). A band that moves forward by a small margin is regular but badly conditioned: |S_u| is
     /// small, and the parameters of a point on it move fast along u. A round of r = 18 over the rounds of a cut
     /// spindle folds at a knot where 1 − r · κ · cos θ = −0.022, and beside it, where the factor was about 0.05, the
     /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
@@ -1626,13 +1626,8 @@ impl BlendSurface {
                 return false;
             };
             let rate = self.fitted(u, 1)[1];
-            let forward = conic_range(
-                rate.centre.dot(a),
-                rate.x.dot(a),
-                rate.y.dot(a),
-                c.contacts[0].v,
-                c.contacts[1].v,
-            );
+            let forward =
+                Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)).range(c.contacts[0].v, c.contacts[1].v);
             // The band folds where it does not move forward; there is no third answer, and at zero it stands still,
             // which folds as well: the bound is the decision.
             compare_exact(

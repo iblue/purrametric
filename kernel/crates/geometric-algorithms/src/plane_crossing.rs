@@ -7,20 +7,17 @@
 //! of a curve against a surface finds it piercing or touching the plane.
 
 use std::cmp::Ordering;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
-use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface, representative_from};
-use pm_numerics::{
-    Box2, Comparison, Placement, Range, acos, atan2, clamp_exact, compare_exact, compare_with_tolerance, cos, sqrt,
-};
+use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface, Wave, WaveZeros, representative_from};
+use pm_numerics::{Box2, Placement, Range, clamp_exact, compare_exact};
 
 use crate::IntersectionError;
 use crate::curve_surface::intersect_surface;
 
 /// The height of a curve above the plane z = 0 of a frame as a function of its parameter: a line rises linearly, a
-/// conic o + a·cos t·x + b·sin t·y oscillates as h₀ + p·cos t + q·sin t = h₀ + R·cos(t − φ). The one place where the
-/// height of a curve is written in closed form, for the crossings with a plane and the intersection of a curve with a
-/// plane.
+/// conic o + a·cos t·x + b·sin t·y oscillates as the wave h₀ + p·cos t + q·sin t. The one place where the height of a
+/// curve is written in closed form, for the crossings with a plane and the intersection of a curve with a plane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Height {
     /// h(t) = `h0` + `rate` · t.
@@ -30,15 +27,8 @@ pub(crate) enum Height {
         /// The change per unit of t.
         rate: f64,
     },
-    /// h(t) = `h0` + `amplitude` · cos(t − `phase`).
-    Sinusoid {
-        /// The height of the centre.
-        h0: f64,
-        /// R ≥ 0.
-        amplitude: f64,
-        /// φ, where the curve is highest.
-        phase: f64,
-    },
+    /// h(t) is the wave about the height of the centre.
+    Conic(Wave),
 }
 
 impl Height {
@@ -48,11 +38,7 @@ impl Height {
         let normal = frame.z();
         let conic = |f: &Frame, a: f64, b: f64| {
             let (p, q) = (a * f.x().dot(normal), b * f.y().dot(normal));
-            Height::Sinusoid {
-                h0: frame.local(f.origin()).z,
-                amplitude: sqrt(p * p + q * q),
-                phase: atan2(q, p),
-            }
+            Height::Conic(Wave::new(frame.local(f.origin()).z, p, q))
         };
         Some(match curve {
             Curve::Line(line) => Height::Linear {
@@ -69,7 +55,7 @@ impl Height {
     pub(crate) fn at(&self, t: f64) -> f64 {
         match *self {
             Height::Linear { h0, rate } => h0 + rate * t,
-            Height::Sinusoid { h0, amplitude, phase } => h0 + amplitude * cos(t - phase),
+            Height::Conic(wave) => wave.at(t),
         }
     }
 }
@@ -120,33 +106,12 @@ pub(crate) fn plane_crossings(
     if is_parallel(curve, frame, size, tol) {
         return Ok(Vec::new());
     }
-    // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period. Its extremes h₀ ± R lie |h₀| − R from
-    // the plane on the side nearer to it: a distance, compared with the tolerance. Beyond it the curve does not reach
-    // the plane; within it the curve touches the plane at its extreme (φ where h₀ < 0, φ + π otherwise, where the
-    // ratio is ±1 and the spread 0), as the two crossings of a curve that reaches it by less than the tolerance are
-    // one touch; inside it, it crosses twice, at least √(2 · tol / R) apart in angle, far from the parameter
-    // resolution.
     let mut crossings = match height {
         Height::Linear { h0, rate } => vec![-h0 / rate],
-        Height::Sinusoid { h0, amplitude, phase } => match compare_with_tolerance(h0.abs(), amplitude, tol) {
-            Comparison::Greater => return Ok(Vec::new()),
-            Comparison::Within => {
-                let extreme = if compare_exact(h0, 0.0, "the side of the centre, which a tie leaves at either extreme")
-                    == Ordering::Less
-                {
-                    phase
-                } else {
-                    phase + PI
-                };
-                vec![representative_from(extreme, t0, TAU)]
-            }
-            Comparison::Less => {
-                let spread = acos(-h0 / amplitude);
-                vec![
-                    representative_from(phase - spread, t0, TAU),
-                    representative_from(phase + spread, t0, TAU),
-                ]
-            }
+        Height::Conic(wave) => match wave.zeros(tol) {
+            WaveZeros::None => return Ok(Vec::new()),
+            WaveZeros::Touch(t) => vec![representative_from(t, t0, TAU)],
+            WaveZeros::Two(a, b) => vec![representative_from(a, t0, TAU), representative_from(b, t0, TAU)],
         },
     };
     // Parameters from the closed form, compared with the range by the parameter resolution; one within it at an end

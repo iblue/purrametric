@@ -87,7 +87,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 9,
+        "CurveEvaluations": 4,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4
       }
@@ -97,7 +97,7 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 46,
-        "CurveEvaluations": 4979,
+        "CurveEvaluations": 4977,
         "CurveSurfaceIntersections": 7,
         "FaceIntersections": 6,
         "LeafCopies": 6,

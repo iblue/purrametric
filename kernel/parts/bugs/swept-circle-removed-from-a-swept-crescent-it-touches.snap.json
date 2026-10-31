@@ -51,7 +51,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 12,
+        "CurveEvaluations": 7,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
         "Projections": 3

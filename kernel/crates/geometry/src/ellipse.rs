@@ -8,7 +8,7 @@ use pm_numerics::{
     BitHash, Box3, SolveError, Transform, Vec3, atan2, compare_exact, cos_sin_derivative, larger_exact, sin_cos, sqrt,
 };
 
-use crate::analytic_box::{box3, conic_box, conic_range};
+use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
@@ -16,6 +16,7 @@ use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{angle_span_at, angle_spans, representative_up_to};
+use crate::wave::Wave;
 
 /// The tangent cone of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle. The angle ψ(t) =
 /// atan2(b·cos t, −a·sin t) of the tangent in the plane of the frame grows monotonically with t and by exactly π over
@@ -44,7 +45,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
 
 /// The largest speed |C′| of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle: with x ⊥ y
 /// unit vectors |C′|² = a²·sin² t + b²·cos² t = b² + (a² − b²)·sin² t, largest where |sin t| is, at an end of the range
-/// or at a quarter period inside it ([`conic_range`] of sin t). Exact up to rounding; a circle (a = b) gives its radius
+/// or at a quarter period inside it ([`Wave::range`] of sin t). Exact up to rounding; a circle (a = b) gives its radius
 /// for every range.
 ///
 /// # Preconditions
@@ -53,7 +54,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
 /// # Cost
 /// O(1): two evaluations of sine and cosine.
 pub(crate) fn conic_speed(a: f64, b: f64, t0: f64, t1: f64) -> f64 {
-    let s = conic_range(0.0, 0.0, 1.0, t0, t1).largest_magnitude();
+    let s = Wave::new(0.0, 0.0, 1.0).range(t0, t1).largest_magnitude();
     sqrt(b * b + (a * a - b * b) * (s * s))
 }
 

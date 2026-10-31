@@ -9,10 +9,9 @@
 //! image can be off.
 
 use std::cmp::Ordering;
-use std::f64::consts::PI;
 
-use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, contains_angle};
-use pm_numerics::{SymmetricEigen2, Vec2, Vec3, atan2, compare_exact, larger_exact, smaller_exact, sqrt};
+use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, Wave};
+use pm_numerics::{SymmetricEigen2, Vec2, Vec3, compare_exact, larger_exact, smaller_exact, sqrt};
 
 /// What a piece of a curve becomes in a plane, in the coordinates of the plane (the plane z = 0 of a frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,7 +60,7 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
         let u = frame.local_vector(f.x() * a).xy();
         let v = frame.local_vector(f.y() * b).xy();
         if f.z().is_perpendicular_within(frame.z(), size, tol) {
-            edge_on(curve, center, u, v, t0, t1, frame)
+            edge_on(center, u, v, t0, t1)
         } else {
             Flattened::Ellipse(ellipse_of(center, u, v))
         }
@@ -118,10 +117,10 @@ fn ellipse_of(center: Vec2, u: Vec2, v: Vec2) -> Ellipse2 {
     Ellipse2::new(Frame2::new(center, axis, axis.perpendicular() * turn), major, minor)
 }
 
-/// A conic seen edge-on: its image runs along one direction w, at s(t) = R·cos(t − φ) from the image of the centre.
-/// The segment reaches from the smallest to the largest s over [t0, t1], at ±R where the piece turns and at its ends
-/// otherwise, from the end nearer to the image of the start.
-fn edge_on(curve: &Curve, center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64, frame: &Frame) -> Flattened {
+/// A conic seen edge-on: its image runs along one direction w, at the wave s(t) = (u · w)·cos t + (v · w)·sin t from the
+/// image of the centre. The segment reaches from the smallest to the largest s over [t0, t1], from the end nearer to
+/// the image of the start.
+fn edge_on(center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64) -> Flattened {
     let longer = match compare_exact(
         u.length(),
         v.length(),
@@ -134,29 +133,9 @@ fn edge_on(curve: &Curve, center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64, fram
     let Some(w) = longer.normalized() else {
         return Flattened::Point(center);
     };
-    let along = |t: f64| (frame.local(curve.eval(t)).xy() - center).dot(w);
-    let (p, q) = (u.dot(w), v.dot(w));
-    let radius = sqrt(p * p + q * q);
-    let phase = atan2(q, p);
-    let (mut lo, mut hi) = (
-        smaller_exact(
-            along(t0),
-            along(t1),
-            "positions of the ends along the image, the lower of which bounds it",
-        ),
-        larger_exact(
-            along(t0),
-            along(t1),
-            "positions of the ends along the image, the higher of which bounds it",
-        ),
-    );
-    if contains_angle(t0, t1, phase) {
-        hi = radius;
-    }
-    if contains_angle(t0, t1, phase + PI) {
-        lo = -radius;
-    }
-    let start = along(t0);
+    let wave = Wave::new(0.0, u.dot(w), v.dot(w));
+    let (lo, hi) = wave.range(t0, t1).ends();
+    let start = wave.at(t0);
     // The end nearer to the image of the start comes first; where the start lies midway, either order is the same
     // segment, and the lower end comes first.
     let (first, second) = match compare_exact(
@@ -172,7 +151,7 @@ fn edge_on(curve: &Curve, center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64, fram
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     use pm_geometry::{Circle, Line, PCurveEval};
     use pm_numerics::LINEAR_RESOLUTION;
@@ -241,6 +220,22 @@ mod tests {
             near(a, Vec2::new(3.0, 0.0)) && near(b, Vec2::new(1.0, 0.0)),
             "{a:?} {b:?}"
         );
+    }
+
+    #[test]
+    fn a_short_piece_around_an_extreme_of_a_circle_seen_edge_on_is_the_range_of_its_wave() {
+        /// The half width of the piece: short, but with a size beyond the tolerance, under which it would be parallel.
+        const HALF_WIDTH: f64 = 1e-3;
+        let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let Flattened::Segment(a, b) = flatten(&circle, -HALF_WIDTH, HALF_WIDTH, &ground(), LINEAR_RESOLUTION)
+            .expect("a line or a conic has a closed image")
+        else {
+            panic!("a segment");
+        };
+        let range = Wave::new(0.0, 2.0, 0.0).range(-HALF_WIDTH, HALF_WIDTH);
+        assert_eq!(a.x.min(b.x), 1.0 + range.lo());
+        assert_eq!(a.x.max(b.x), 1.0 + range.hi());
     }
 
     #[test]

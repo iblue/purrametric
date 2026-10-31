@@ -12,12 +12,13 @@ use std::hash::Hasher;
 
 use pm_numerics::{BitHash, Box2, Range, Vec2, compare_exact, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{box2, conic_derivative_extent, conic_range};
+use crate::analytic_box::{box2, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
 use crate::pcurve::PCurve;
 use crate::periodic::{angle_span_at, angle_spans};
+use crate::wave::Wave;
 
 /// The sinusoid through `origin` at t = 0 shifted by its wave: u = o_u + w·t, v = o_v + a·cos t + b·sin t. It winds
 /// by (2π·w, 0) per period 2π, so it has no period of its own (see [`PCurveEval::repeat`]).
@@ -113,7 +114,7 @@ impl PCurveEval for Sinusoid2 {
     /// Exact: u from the ends, v from the ends and the extremes of the wave in the range.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
         let u = Range::point(self.origin.x).plus(Range::spanning(t0, t1).scaled(self.rate));
-        box2([u, conic_range(self.origin.y, self.cos, self.sin, t0, t1)])
+        box2([u, Wave::new(self.origin.y, self.cos, self.sin).range(t0, t1)])
     }
 
     /// Quarters of the period, as for a circle.

@@ -9,7 +9,7 @@ use pm_numerics::{
     compare_exact, compare_with_tolerance, cos_sin_derivative, sin_cos,
 };
 
-use crate::analytic_box::{box3, conic_box, conic_range, union3};
+use crate::analytic_box::{box3, conic_box, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -19,6 +19,7 @@ use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, contains_angle, unroll};
 use crate::surface::Surface;
+use crate::wave::Wave;
 
 /// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
 /// share: by the triangle inequality from the middle of the region, at most (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|
@@ -26,7 +27,7 @@ use crate::surface::Surface;
 /// inside of a torus cos v is negative and the latitude circles turn as fast as on the outside.
 pub(crate) fn latitude_cone(frame: &Frame, region: Box2) -> NormalCone {
     let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-    let cos = conic_range(0.0, 1.0, 0.0, v0, v1);
+    let cos = Wave::new(0.0, 1.0, 0.0).range(v0, v1);
     let half = (v1 - v0) / 2.0 + (u1 - u0) / 2.0 * cos.largest_magnitude();
     if compare_exact(
         half,
@@ -229,9 +230,9 @@ impl SurfaceEval for Sphere {
 
     /// The circle of latitude v (empty at the poles), the meridian at the angle u.
     /// (ρ·max |cos v| over [v0, v1], ρ): S_u = ρ·cos v·r′(u), largest at the end of the range nearer the equator or
-    /// on the equator ([`conic_range`] of cos v), and |S_v| = ρ. Exact.
+    /// on the equator ([`Wave::range`] of cos v), and |S_v| = ρ. Exact.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
-        let cosine = conic_range(0.0, 1.0, 0.0, region.min.y, region.max.y);
+        let cosine = Wave::new(0.0, 1.0, 0.0).range(region.min.y, region.max.y);
         Some(Vec2::new(self.radius * cosine.largest_magnitude(), self.radius))
     }
 

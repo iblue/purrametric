@@ -43,10 +43,11 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
+    Circle, Curve, CurveEval, Line, Wave, WaveZeros, periods_from, periods_up_to, representative_from,
+    representative_in,
 };
 use pm_numerics::{
-    Box3, Comparison, Lipschitz, MODEL_EXTENT, Meeting, Placement, Range, Roots, Vec2, Vec3, acos, atan2, clamp_exact,
+    Box3, Comparison, Lipschitz, MODEL_EXTENT, Meeting, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact,
     classify, compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at,
     same_parameter, smaller_exact, sqrt,
 };
@@ -837,32 +838,18 @@ impl Pair<'_> {
             }
             return self.finish(points, overlaps);
         }
-        // The height of the first circle over the plane of the second: γ + m·cos(t − θ).
+        // The height of the first circle over the plane of the second. Parallel planes have no amplitude and, with the
+        // lift beyond the tolerance, no zeros.
         let n2 = f2.z();
-        let gamma = (f1.origin() - f2.origin()).dot(n2);
-        let (alpha, beta) = (r1 * f1.x().dot(n2), r1 * f1.y().dot(n2));
-        let m = Vec2::new(alpha, beta).length();
-        if compare_exact(m, 0.0, "an amplitude as a divisor, undefined only at zero") == Ordering::Equal {
-            return self.finish(points, overlaps);
-        }
-        let theta = atan2(beta, alpha);
-        // The arc cosine needs |γ| ≤ m, compared exactly; beyond it the least height |γ| − m, a length, against the
-        // tolerance: within it the first circle touches the plane where it comes nearest.
-        let candidates = if compare_exact(
-            gamma.abs(),
-            m,
-            "the height against the amplitude, the arc cosine of their ratio defined up to one",
-        ) != Ordering::Greater
-        {
-            let psi = acos(-gamma / m);
-            vec![theta - psi, theta + psi]
-        } else if classify(gamma.abs() - m, self.tol) == Comparison::Within {
-            // |γ| > m > 0 here: the side of the plane is that of γ.
-            let above = compare_exact(gamma, 0.0, "a height beyond the amplitude, far from zero: its sign")
-                == Ordering::Greater;
-            vec![if above { theta + PI } else { theta }]
-        } else {
-            Vec::new()
+        let height = Wave::new(
+            (f1.origin() - f2.origin()).dot(n2),
+            r1 * f1.x().dot(n2),
+            r1 * f1.y().dot(n2),
+        );
+        let candidates = match height.zeros(self.tol) {
+            WaveZeros::None => Vec::new(),
+            WaveZeros::Touch(t) => vec![t],
+            WaveZeros::Two(a, b) => vec![a, b],
         };
         for t in candidates {
             let s = c2.frame().local(c1.eval(t)).azimuth();
@@ -2263,6 +2250,17 @@ mod tests {
         let touch = agree(&a, &lifted, (0.0, TAU), (-PI, PI));
         assert_eq!(touch.points.len(), 1, "{touch:?}");
         assert_eq!(touch.points[0].contact, Contact::Tangential);
+        // The plane of the second moved into the first by less than the tolerance: the first circle reaches through it
+        // only that far, and its two crossings are one touch, on both sides of the plane.
+        for depth in [0.5 * TOL, -0.5 * TOL] {
+            let dipped = Curve::Circle(Circle::new(
+                Frame::new(Vec3::new(0.0, 1.0 - depth, 1.0), Vec3::Y, Vec3::X).expect("not parallel"),
+                1.0,
+            ));
+            let touch = intersect(&a, &dipped, (0.0, TAU), (-PI, PI));
+            assert_eq!(touch.points.len(), 1, "{touch:?}");
+            assert_eq!(touch.points[0].contact, Contact::Tangential);
+        }
     }
 
     #[test]

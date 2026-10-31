@@ -55,11 +55,11 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, PCurveEval, ParameterAxis, Plane,
-    Surface, SurfaceEval, representative_from, representative_in,
+    Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, acos,
-    classify, compare_exact, is_finite_range, larger_exact, same_parameter, sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, classify,
+    compare_exact, is_finite_range, larger_exact, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
@@ -465,28 +465,14 @@ impl<'g> Job<'g> {
         } else {
             match height {
                 Height::Linear { h0, rate } => candidates.push((-h0 / rate, Contact::Transversal)),
-                Height::Sinusoid { h0, amplitude, phase } => {
-                    // The depth by which the conic reaches the plane, against the tolerance: within it a touch at the
-                    // extreme nearer to the plane, beyond it two piercings, below it nothing.
-                    match classify(amplitude - h0.abs(), self.tol) {
-                        Comparison::Within => {
-                            let below = compare_exact(
-                                h0,
-                                0.0,
-                                "the side of the centre, of which the nearer extreme is taken; a tie, a conic within \
-                                 the tolerance of its centre, touches at either",
-                            ) != Ordering::Greater;
-                            let nearest = if below { phase } else { phase + PI };
-                            candidates.push((nearest, Contact::Tangential));
-                        }
-                        Comparison::Greater => {
-                            let spread = acos(-h0 / amplitude);
-                            candidates.push((phase - spread, Contact::Transversal));
-                            candidates.push((phase + spread, Contact::Transversal));
-                        }
-                        Comparison::Less => {}
+                Height::Conic(wave) => match wave.zeros(self.tol) {
+                    WaveZeros::None => {}
+                    WaveZeros::Touch(t) => candidates.push((t, Contact::Tangential)),
+                    WaveZeros::Two(a, b) => {
+                        candidates.push((a, Contact::Transversal));
+                        candidates.push((b, Contact::Transversal));
                     }
-                }
+                },
             }
         }
         let points = candidates
@@ -500,19 +486,17 @@ impl<'g> Job<'g> {
     /// and for a sinusoid also at its extremes and roots inside the range.
     fn extreme_heights(&self, height: &Height) -> (f64, (f64, f64)) {
         let mut candidates = vec![self.t0, self.t1];
-        if let Height::Sinusoid { h0, amplitude, phase } = *height {
+        if let Height::Conic(wave) = *height {
+            let phase = wave.phase();
             candidates.push(phase);
             candidates.push(phase + PI);
-            // The roots are candidates where acos has them; one missed by a rounding at the extreme is the extreme,
-            // a candidate already.
-            let reaches = compare_exact(amplitude, 0.0, "an amplitude, divided by where it is not zero")
-                == Ordering::Greater
-                && compare_exact((h0 / amplitude).abs(), 1.0, "the domain of acos, which the root needs")
-                    != Ordering::Greater;
-            if reaches {
-                let spread = acos(-h0 / amplitude);
-                candidates.push(phase - spread);
-                candidates.push(phase + spread);
+            // A touch is an extreme, a candidate already.
+            match wave.zeros(self.tol) {
+                WaveZeros::Two(a, b) => {
+                    candidates.push(a);
+                    candidates.push(b);
+                }
+                WaveZeros::None | WaveZeros::Touch(_) => {}
             }
         }
         let inside: Vec<f64> = candidates

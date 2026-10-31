@@ -15,7 +15,6 @@ use pm_numerics::{
     classify, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
 };
 
-use crate::analytic_box::conic_range;
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
@@ -32,6 +31,7 @@ use crate::sphere::Sphere;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
+use crate::wave::Wave;
 
 /// A support point of a course: a value at a fraction of the arc length of the edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1088,7 +1088,7 @@ impl Blended {
             }
         };
         let (v_left, v_right) = self.contact_places();
-        let reach = conic_range(major, minor, 0.0, v_left + self.beta, v_right + self.beta);
+        let reach = Wave::new(major, minor, 0.0).range(v_left + self.beta, v_right + self.beta);
         // Within the linear resolution of the axis the band touches it in a pole, no fold.
         match classify(reach.lo(), LINEAR_RESOLUTION) {
             Comparison::Less => Some(u0),

@@ -10,7 +10,7 @@ use pm_numerics::{
     classify, compare_exact, cos_sin_derivative, larger_exact, sin_cos,
 };
 
-use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
+use crate::analytic_box::{box3, conic_box, plus3, sweep3, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -21,6 +21,7 @@ use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, unroll};
 use crate::sphere::latitude_cone;
 use crate::surface::Surface;
+use crate::wave::Wave;
 
 /// The torus about the axis through the origin of `frame` along z with the major radius R (`major`, from the axis to
 /// the centre of the tube) and the minor radius r (`minor`, of the tube). For R > r both directions are periodic; for
@@ -169,8 +170,8 @@ impl SurfaceEval for Torus {
     /// O(1).
     fn bounding_box(&self, region: Box2) -> Box3 {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let cos = conic_range(self.major, self.minor, 0.0, v0, v1);
-        let height = conic_range(0.0, 0.0, self.minor, v0, v1);
+        let cos = Wave::new(self.major, self.minor, 0.0).range(v0, v1);
+        let height = Wave::new(0.0, 0.0, self.minor).range(v0, v1);
         let f = &self.frame;
         let arc = |rho: f64| conic_box(f.origin(), f.x() * rho, f.y() * rho, u0, u1);
         // A radius below 0 lies beyond the domain of a spindle, where the arc has shrunk to the axis.
@@ -204,10 +205,10 @@ impl SurfaceEval for Torus {
     }
 
     /// The circle about the axis at v (empty where it shrinks to the axis), the circle of the tube at the angle u.
-    /// (max |R + r·cos v| over [v0, v1], r): S_u = (R + r·cos v)·r′(u), whose factor ranges as [`conic_range`] gives
+    /// (max |R + r·cos v| over [v0, v1], r): S_u = (R + r·cos v)·r′(u), whose factor ranges as [`Wave::range`] gives
     /// it (for a lemon or an apple R + r·cos v changes sign only beyond the domain), and |S_v| = r. Exact.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
-        let rho = conic_range(self.major, self.minor, 0.0, region.min.y, region.max.y);
+        let rho = Wave::new(self.major, self.minor, 0.0).range(region.min.y, region.max.y);
         Some(Vec2::new(rho.largest_magnitude(), self.minor))
     }
 
