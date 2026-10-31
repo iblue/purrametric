@@ -332,6 +332,22 @@ fn lobe_with_zone(gap: f64, length: f64) -> (IntersectionCurve, CurveDomain) {
 }
 
 #[test]
+fn a_zone_of_touch_holds_the_parameters_next_to_its_end_and_no_others() {
+    let length = 0.5;
+    let (curve, d) = lobe_with_zone(0.0, length);
+    let range = d.range.expect("a branch");
+    let (lo, hi) = (range.lo(), range.hi());
+    assert!(curve.in_touch_zone(lo + length / 4.0));
+    assert!(curve.in_touch_zone(hi - length / 4.0));
+    assert!(!curve.in_touch_zone((lo + hi) / 2.0));
+    // A curve without zones has none to hold anything.
+    let (cup, tool) = crossed();
+    let pair = SurfacePair::new(cup, tool, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    assert!(!IntersectionCurve::new(pair, start, false).in_touch_zone(0.0));
+}
+
+#[test]
 fn a_guide_ends_at_the_fixed_end_of_its_zone_also_where_it_passes_it() {
     // Where the surfaces miss each other at the crossing by a gap within the tolerance, the intersection near it is a
     // hyperbola, and tracing follows its arm past the crossing instead of running into it: the guide ends at the

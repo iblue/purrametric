@@ -42,8 +42,8 @@ use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError, Walk};
 use pm_geometry::{
-    Chart, CurveEval, PCurveEval, ParameterAxis, ParameterScales, Surface, SurfaceEval, periods_between, periods_from,
-    representative_from, unroll,
+    Chart, Curve, CurveEval, PCurveEval, ParameterAxis, ParameterScales, Surface, SurfaceEval, periods_between,
+    periods_from, representative_from, unroll,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
@@ -295,8 +295,33 @@ struct LanePoints<'w> {
 /// O(samples) evaluations, plus the projections of [`without_corner_samples`].
 pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64) -> Vec<f64> {
     let mut ts = edge.curve().sample(edge.t0(), edge.t1(), chord, Some(angle));
+    without_touch_samples(edge, &mut ts);
     without_corner_samples(edge, &mut ts);
     ts
+}
+
+/// Leaves out the inner samples of the edge in a zone of touch of its curve: there two surfaces lie on each other
+/// within their fits, so that the exact intersection turns around the end of the edge on an arm of a hyperbola (a
+/// few 10⁻³ mm wide, see [`pm_geometry::TouchZone`]) instead of running into it, and the samples of that arm can lie across the
+/// neighbouring edge at the vertex. The way of the curve across the zone says nothing about the boundary; its end
+/// does, and that is the vertex. Rejected: asking the distance from the neighbouring edge as
+/// [`without_corner_samples`] does, because the arm lies farther from it than the tolerances: the zone is a matter
+/// of the second order, the tolerances of the first. Decided per edge, so that every face of the edge keeps the same
+/// samples and the meshes meet at it. `ts` ascends along the curve.
+///
+/// # Cost
+/// O(samples) on a curve with a zone, which it finds on its guide once; nothing on the others.
+fn without_touch_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
+    let Curve::Intersection(curve) = edge.curve() else {
+        return;
+    };
+    let last = ts.len() - 1;
+    let mut index = 0;
+    ts.retain(|&t| {
+        let keep = index == 0 || index == last || !curve.in_touch_zone(t);
+        index += 1;
+        keep
+    });
 }
 
 /// Leaves out the inner samples of the edge next to a vertex that lie on another edge at that vertex, within the sum

@@ -2366,6 +2366,16 @@ impl IntersectionCurve {
         self.branch.zones
     }
 
+    /// True if t lies in a zone of touch at an end of the branch ([`TouchZone`]): there the surfaces do not fix the
+    /// way of the curve across it, only its point on them, so that its way is no measure of what lies beside it.
+    ///
+    /// # Cost
+    /// O(1) after the first call, which finds the ends of the zones on the guide. A branch without zones traces
+    /// nothing.
+    pub fn in_touch_zone(&self, t: f64) -> bool {
+        self.branch.zones.iter().any(Option::is_some) && self.branch.in_zone(t)
+    }
+
     /// The first surface, in the space of the curve.
     pub fn a(&self) -> &Surface {
         &self.a
