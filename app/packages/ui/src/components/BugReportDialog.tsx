@@ -46,7 +46,7 @@ export function BugReportDialog() {
     >
       <h2 id="bug-title" className="bug-title">
         <Icon name="bugReport" />
-        {t('bug.title')}
+        {t('command.bugReport')}
       </h2>
       {written ? (
         <p className="bug-written">{t('bug.written', { directory: state.directory })}</p>

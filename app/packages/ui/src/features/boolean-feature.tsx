@@ -24,7 +24,7 @@ export type BooleanKind = Operation['type'];
 const KIND_OPTIONS: readonly IconChoiceOption<BooleanKind>[] = [
   { value: 'unite', label: 'boolean.operation.unite', icon: 'operationAdd' },
   { value: 'subtract', label: 'boolean.operation.subtract', icon: 'operationRemove' },
-  { value: 'intersect', label: 'boolean.operation.intersect', icon: 'operationIntersect' },
+  { value: 'intersect', label: 'operation.intersect', icon: 'operationIntersect' },
 ];
 
 /** The lists of bodies an operation has: the bodies, or the targets and the tools. */
@@ -137,7 +137,7 @@ function BooleanPage({ spec, change }: FeaturePageProps<'boolean'>) {
 export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   kind: 'boolean',
   icon: 'boolean',
-  label: 'feature.boolean',
+  label: 'token.Boolean',
   fields: (spec) => (spec.operation.type === 'subtract' ? [TARGETS, TOOLS] : [BODIES]),
   previewable: complete,
   complete,
@@ -147,7 +147,7 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
     command({
       id: 'boolean',
       icon: 'boolean',
-      label: 'command.boolean',
+      label: 'token.Boolean',
       tip: 'tip.boolean',
       enabled: (context) => inModel(context) && hasBody(context.state),
       run: ({ app, ui, state }) => openPage(app, ui, BOOLEAN_FEATURE, newBoolean(state), null),

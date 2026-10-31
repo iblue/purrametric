@@ -45,14 +45,14 @@ export type ExtentKind = 'blind' | 'upToVertex' | 'symmetric' | 'twoSides';
 export type EndKind = 'blind' | 'upToVertex';
 
 const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
-  { value: 'blind', label: 'extrude.extent.blind' },
+  { value: 'blind', label: 'extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
-  { value: 'symmetric', label: 'extrude.extent.symmetric' },
-  { value: 'twoSides', label: 'extrude.extent.twoSides' },
+  { value: 'symmetric', label: 'extent.symmetric' },
+  { value: 'twoSides', label: 'extent.twoSides' },
 ];
 
 const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
-  { value: 'blind', label: 'extrude.extent.blind' },
+  { value: 'blind', label: 'extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
 ];
 
@@ -336,7 +336,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
       <RegionsSection {...props} field={REGIONS} />
       <Section title="extrude.extentSection" icon="extrude">
         <ChoiceField
-          label="extrude.extent"
+          label="extent.label"
           value={kind}
           options={EXTENT_OPTIONS}
           leading={kind !== 'symmetric' && !atLength ? direction : undefined}
@@ -375,7 +375,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
 export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   kind: 'extrude',
   icon: 'extrude',
-  label: 'feature.extrude',
+  label: 'token.Extrude',
   fields: () => [REGIONS, END_VERTEX, FIRST_VERTEX, SECOND_VERTEX, SCOPE],
   previewable: complete,
   complete,
@@ -385,7 +385,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
     command({
       id: 'extrude',
       icon: 'extrude',
-      label: 'command.extrude',
+      label: 'token.Extrude',
       tip: 'tip.extrude',
       shortcut: key('e'),
       enabled: inModel,

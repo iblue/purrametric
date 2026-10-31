@@ -75,7 +75,7 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
   return (
     <>
       <RegionsSection {...props} field={REGIONS} />
-      <Section title="sweep.pathSection" icon="sweep">
+      <Section title="sweep.path" icon="sweep">
         <SelectionBox field={PATH} spec={spec} change={change} />
       </Section>
       <OperationSection {...props} scope={SCOPE} />
@@ -87,7 +87,7 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
 export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   kind: 'sweep',
   icon: 'sweep',
-  label: 'feature.sweep',
+  label: 'token.Sweep',
   fields: () => [REGIONS, PATH, SCOPE],
   previewable: complete,
   complete,
@@ -97,7 +97,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
     command({
       id: 'sweep',
       icon: 'sweep',
-      label: 'command.sweep',
+      label: 'token.Sweep',
       tip: 'tip.sweep',
       enabled: inModel,
       run: ({ app, ui, state }) => openPage(app, ui, SWEEP_FEATURE, newSweep(state), null),

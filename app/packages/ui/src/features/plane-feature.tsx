@@ -35,11 +35,7 @@ function withDistance(spec: PlaneSpec, distance: number): PlaneSpec {
 }
 
 /** The field of the base: one base plane, planar face or construction plane. */
-const BASE = planeChoiceField<PlaneSpec>(
-  { id: 'base', label: 'plane.base', hint: 'plane.baseHint' },
-  (spec) => spec.definition.base,
-  withBase,
-);
+const BASE = planeChoiceField<PlaneSpec>({ id: 'base', label: 'plane.base' }, (spec) => spec.definition.base, withBase);
 
 /** The distance of a plane from its base, the one length the 3D view shows as a mark. */
 export const PLANE_MEASURES: FeatureMeasures<PlaneSpec> = {
@@ -94,7 +90,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
 export const PLANE_FEATURE: FeatureModule<'plane'> = {
   kind: 'plane',
   icon: 'plane',
-  label: 'feature.plane',
+  label: 'token.Plane',
   fields: () => [BASE],
   previewable: () => true,
   // The base falls back to the default plane and the page passes only valid distances: the parameters are complete.
@@ -105,7 +101,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
     command({
       id: 'plane',
       icon: 'plane',
-      label: 'command.plane',
+      label: 'token.Plane',
       tip: 'tip.plane',
       enabled: inModel,
       run: ({ app, ui, state, uiState }) =>

@@ -189,7 +189,7 @@ describe('Shell', () => {
   it('opens the page of a new extrusion, which waits for regions', async () => {
     renderShell();
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.extrude') }));
+    fireEvent.click(screen.getByRole('button', { name: t('token.Extrude') }));
     expect(await screen.findByText(t('toolBody.regionsHint'))).toBeDefined();
     const buttons = screen.getAllByRole('button', { name: t('common.ok') });
     expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
@@ -291,7 +291,7 @@ describe('Shell', () => {
   it('opens the page of a new revolution, which waits for its axis and takes its angle in degrees', async () => {
     const { app } = renderShell();
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.revolve') }));
+    fireEvent.click(screen.getByRole('button', { name: t('token.Revolve') }));
     expect(await screen.findByText(t('revolve.axisHint'))).toBeDefined();
     const angle = screen.getByRole('textbox', { name: (name) => name.startsWith(t('revolve.angle')) });
     expect(angle instanceof HTMLInputElement && angle.value).toBe('360');
@@ -306,7 +306,7 @@ describe('Shell', () => {
   it('opens the page of a new sweep, which waits for regions and the path', async () => {
     renderShell();
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.sweep') }));
+    fireEvent.click(screen.getByRole('button', { name: t('token.Sweep') }));
     expect(await screen.findByText(t('toolBody.regionsHint'))).toBeDefined();
     expect(screen.getByText(t('sweep.pathHint'))).toBeDefined();
     const buttons = screen.getAllByRole('button', { name: t('common.ok') });
@@ -684,7 +684,7 @@ describe('Viewport', () => {
     viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
     rightClick(overlayOf(container));
     expect(app.store.getState().selection).toEqual([13]);
-    fireEvent.click(menuItem('command.sketch'));
+    fireEvent.click(menuItem('token.Sketch'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'sketch',
@@ -699,8 +699,8 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
     rightClick(overlayOf(container));
-    expect(menuItem('command.sketch')).toBeDefined();
-    fireEvent.click(menuItem('command.plane'));
+    expect(menuItem('token.Sketch')).toBeDefined();
+    fireEvent.click(menuItem('token.Plane'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'plane',
@@ -723,11 +723,11 @@ describe('Viewport', () => {
     viewer.hit = { kind: 'plane', name: 17, point: [0, 0, 5] };
     rightClick(overlayOf(container));
     expect(app.store.getState().selection).toEqual([17]);
-    expect(menuItem('command.plane')).toBeDefined();
+    expect(menuItem('token.Plane')).toBeDefined();
     fireEvent.click(menuItem('command.lookAtPlane'));
     expect(viewer.calls).toContain('lookAt');
     rightClick(overlayOf(container));
-    fireEvent.click(menuItem('command.sketch'));
+    fireEvent.click(menuItem('token.Sketch'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'sketch',
@@ -743,8 +743,8 @@ describe('Viewport', () => {
     viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
     rightClick(overlayOf(container));
     expect(app.store.getState().selection).toEqual([16]);
-    expect(screen.queryByRole('menuitem', { name: t('command.sketch') })).toBeNull();
-    fireEvent.click(menuItem('command.fillet'));
+    expect(screen.queryByRole('menuitem', { name: t('token.Sketch') })).toBeNull();
+    fireEvent.click(menuItem('token.Fillet'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'fillet',
@@ -759,7 +759,7 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     viewer.hit = { kind: 'basePlane', plane: 'Right', point: [0, 0, 0] };
     rightClick(overlayOf(container));
-    fireEvent.click(menuItem('command.sketch'));
+    fireEvent.click(menuItem('token.Sketch'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'sketch',
@@ -779,7 +779,7 @@ describe('Viewport', () => {
     fireEvent.click(menuItem('command.lookAtPlane'));
     expect(viewer.calls).toContain('lookAt');
     fireEvent.contextMenu(await row(t('plane.Right')));
-    fireEvent.click(menuItem('command.sketch'));
+    fireEvent.click(menuItem('token.Sketch'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'sketch',
@@ -797,7 +797,7 @@ describe('Viewport', () => {
     fireEvent.click(menuItem('command.lookAtPlane'));
     expect(viewer.calls).toContain('lookAt');
     fireEvent.contextMenu(await row(feature('Plane', 1)));
-    fireEvent.click(menuItem('command.sketch'));
+    fireEvent.click(menuItem('token.Sketch'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'sketch',
@@ -812,7 +812,7 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     viewer.hit = { kind: 'face', name: 15, point: [0, 0, 0] };
     rightClick(overlayOf(container));
-    expect(screen.queryByRole('menuitem', { name: t('command.sketch') })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: t('token.Sketch') })).toBeNull();
     expect(menuItem('command.fit')).toBeDefined();
   });
 
@@ -1162,7 +1162,7 @@ describe('Shell with part tests', () => {
   it('approves a changed test, and every changed test from the command toolbar', async () => {
     const changed = { tests: [partTest('a/b', 'changed'), partTest('a/c', 'changed')] };
     const { asked } = withTests([changed, changed, changed]);
-    fireEvent.click(screen.getByRole('tab', { name: t('debug.tabTests') }));
+    fireEvent.click(screen.getByRole('tab', { name: t('command.partTests') }));
     fireEvent.click(await screen.findByText('b'));
     fireEvent.click(screen.getByRole('button', { name: t('tests.approve') }));
     await waitFor(() => expect(asked).toEqual(['approve a/b']));
@@ -1174,7 +1174,7 @@ describe('Shell with part tests', () => {
 
   it('keeps the open part as a new test from the form and shows it', async () => {
     const { asked } = withTests([{ tests: [] }, { tests: [partTest('extrude/blind/slot', 'changed')] }]);
-    fireEvent.click(screen.getByRole('tab', { name: t('debug.tabTests') }));
+    fireEvent.click(screen.getByRole('tab', { name: t('command.partTests') }));
     await screen.findByText(t('tests.summary', { count: 0, unchanged: 0, changed: 0, failed: 0 }));
     fireEvent.click(screen.getByRole('button', { name: t('command.saveAsTest') }));
     fireEvent.change(screen.getByLabelText(t('tests.draftName')), { target: { value: 'extrude/blind/slot' } });
@@ -1189,7 +1189,7 @@ describe('Shell with part tests', () => {
     const { debug } = scriptedDebugger();
     renderShell({ debugger: debug });
     fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
-    expect(screen.queryByRole('tab', { name: t('debug.tabTests') })).toBeNull();
+    expect(screen.queryByRole('tab', { name: t('command.partTests') })).toBeNull();
   });
 });
 
@@ -1339,7 +1339,7 @@ describe('Shell after a reload', () => {
     const memory = tabStorage();
     const first = renderShell({ viewer: new ViewerDouble(), memory });
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
-    const extent = await screen.findByRole('combobox', { name: t('extrude.extent') });
+    const extent = await screen.findByRole('combobox', { name: t('extent.label') });
     fireEvent.change(extent, { target: { value: 'upToVertex' } });
     expect(await screen.findByText(t('extrude.vertexHint'))).toBeDefined();
     const oks = screen.getAllByRole('button', { name: t('common.ok') });
@@ -1359,7 +1359,7 @@ describe('Shell after a reload', () => {
     cleanup();
     const second = renderShell({ viewer: new ViewerDouble(), memory });
     await waitFor(() => expect(second.app.store.getState().mode.kind).toBe('editFeature'));
-    const shown = await screen.findByRole('combobox', { name: t('extrude.extent') });
+    const shown = await screen.findByRole('combobox', { name: t('extent.label') });
     expect(shown instanceof HTMLSelectElement && shown.value).toBe('upToVertex');
     expect(second.transport.requestsOf('preview')).toEqual([]);
   });
@@ -1381,7 +1381,7 @@ describe('Shell with bug reports', () => {
         }),
     });
     fireEvent.click(await screen.findByRole('button', { name: t('command.bugReport') }));
-    const dialog = screen.getByRole('dialog', { name: t('bug.title') });
+    const dialog = screen.getByRole('dialog', { name: t('command.bugReport') });
     fireEvent.change(within(dialog).getByLabelText(t('bug.note')), { target: { value: 'the extrusion vanished' } });
     fireEvent.click(within(dialog).getByRole('button', { name: t('bug.send') }));
     expect(
@@ -1419,7 +1419,7 @@ describe('Shell with bug reports', () => {
     fireEvent.pointerDown(overlay, { button: 0, clientX: 5, clientY: 5 });
     expect(app.store.getState().selection).toEqual([]);
     expect(viewer.emphasis.find((set) => set.emphasis === 'selected')?.names).toEqual([13]);
-    const dialog = screen.getByRole('dialog', { name: t('bug.title') });
+    const dialog = screen.getByRole('dialog', { name: t('command.bugReport') });
     const note = within(dialog).getByPlaceholderText(t('bug.objectNotePlaceholder'));
     fireEvent.change(note, { target: { value: 'this face is missing' } });
     fireEvent.click(within(dialog).getByRole('button', { name: t('bug.send') }));

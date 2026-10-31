@@ -178,6 +178,6 @@ describe('the marks of the open page', () => {
 
   it('show their value with its unit', () => {
     expect(markText('de', alongX(12.5))).toBe(translate('de', 'parameterMark.length', { value: 12.5 }));
-    expect(markText('en', aboutZ(Math.PI))).toBe(translate('en', 'parameterMark.angle', { value: 180 }));
+    expect(markText('en', aboutZ(Math.PI))).toBe(translate('en', 'dimension.angle', { value: 180 }));
   });
 });

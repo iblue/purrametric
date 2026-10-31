@@ -34,9 +34,9 @@ export type ExtentKind = Extent['type'];
 export const DEFAULT_REVOLVE_ANGLE = 2 * Math.PI;
 
 const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
-  { value: 'oneSide', label: 'revolve.extent.oneSide' },
-  { value: 'symmetric', label: 'revolve.extent.symmetric' },
-  { value: 'twoSides', label: 'revolve.extent.twoSides' },
+  { value: 'oneSide', label: 'extent.blind' },
+  { value: 'symmetric', label: 'extent.symmetric' },
+  { value: 'twoSides', label: 'extent.twoSides' },
 ];
 
 /** The total angle an extent turns through, in radians. */
@@ -169,12 +169,12 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
   return (
     <>
       <RegionsSection {...props} field={REGIONS} />
-      <Section title="revolve.axisSection" icon="revolve">
+      <Section title="revolve.axis" icon="revolve">
         <SelectionBox field={AXIS} spec={spec} change={change} />
       </Section>
       <Section title="revolve.extentSection" icon="revolve">
         <ChoiceField
-          label="revolve.extent"
+          label="extent.label"
           value={extent.type}
           options={EXTENT_OPTIONS}
           change={(kind) => change({ ...spec, extent: withExtentKind(extent, kind) })}
@@ -223,7 +223,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
 export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   kind: 'revolve',
   icon: 'revolve',
-  label: 'feature.revolve',
+  label: 'token.Revolve',
   fields: () => [REGIONS, AXIS, SCOPE],
   previewable: complete,
   complete,
@@ -233,7 +233,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
     command({
       id: 'revolve',
       icon: 'revolve',
-      label: 'command.revolve',
+      label: 'token.Revolve',
       tip: 'tip.revolve',
       enabled: inModel,
       run: ({ app, ui, state }) => openPage(app, ui, REVOLVE_FEATURE, newRevolve(state), null),

@@ -87,12 +87,13 @@ export function startingChoice(state: AppState, on: PickedObject | null): Choice
  * None.
  */
 export function planeChoiceField<S>(
-  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint'>,
+  texts: Pick<SpecField<S>, 'id' | 'label'>,
   get: (spec: S) => Choice,
   set: (spec: S, choice: Choice) => S,
 ): SpecField<S> {
   return {
     ...texts,
+    hint: 'planeChoice.hint',
     kinds: ['basePlane', 'face', 'plane'],
     items(spec): readonly PickedItem[] {
       const choice = get(spec);

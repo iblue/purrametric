@@ -28,7 +28,7 @@ function DebugColumn() {
           {(
             [
               ['debugger', 'debug', 'debug.tabDebugger'],
-              ['tests', 'tests', 'debug.tabTests'],
+              ['tests', 'tests', 'command.partTests'],
             ] as const
           ).map(([id, icon, label]) => (
             <button

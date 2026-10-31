@@ -16,7 +16,7 @@ type SketchSpec = SpecOf<'sketch'>;
 
 /** The field of the placement: one base plane, face or construction plane. */
 const PLACEMENT = planeChoiceField<SketchSpec>(
-  { id: 'placement', label: 'sketch.placement', hint: 'sketch.placementHint' },
+  { id: 'placement', label: 'sketch.placement' },
   (spec) => spec.placement,
   (spec, placement) => ({ ...spec, placement }),
 );
@@ -57,7 +57,7 @@ export function openSketcher(app: App, ui: StoreApi<UiState>, feature: NameId): 
 export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   kind: 'sketch',
   icon: 'sketch',
-  label: 'feature.sketch',
+  label: 'token.Sketch',
   fields: () => [PLACEMENT],
   // A sketch's geometry comes from its content, which the page does not change; there is nothing to preview.
   previewable: () => false,
@@ -68,7 +68,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
     command({
       id: 'sketch',
       icon: 'sketch',
-      label: 'command.sketch',
+      label: 'token.Sketch',
       tip: 'tip.sketch',
       shortcut: key('s'),
       enabled: inModel,

@@ -23,7 +23,7 @@ const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
   { value: 'newBody', label: 'toolBody.operation.newBody', icon: 'operationNew' },
   { value: 'add', label: 'toolBody.operation.add', icon: 'operationAdd' },
   { value: 'remove', label: 'toolBody.operation.remove', icon: 'operationRemove' },
-  { value: 'intersect', label: 'toolBody.operation.intersect', icon: 'operationIntersect' },
+  { value: 'intersect', label: 'operation.intersect', icon: 'operationIntersect' },
 ];
 
 /** The scope of an operation, empty for a new body. */

@@ -11,7 +11,7 @@ export function XRayPanel() {
     <div className="debug-panel">
       <div className="debug-title">
         <Icon name="xray" />
-        <div className="debug-state">{t('xray.title')}</div>
+        <div className="debug-state">{t('command.xray')}</div>
       </div>
       <Inspector title="xray.fields" hint="xray.hint" />
     </div>

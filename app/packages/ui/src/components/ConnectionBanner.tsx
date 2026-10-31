@@ -21,7 +21,7 @@ export function ConnectionBanner() {
     case 'unreachable':
       return (
         <div className="connection error" role="alert">
-          <span>{t('connection.unreachable')}</span>
+          <span>{t('notice.unreachable')}</span>
           <button className="btn" onClick={() => void app.actions.start()}>
             {t('connection.retry')}
           </button>

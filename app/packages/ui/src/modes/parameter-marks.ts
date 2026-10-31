@@ -218,7 +218,7 @@ export function markAt(
 
 /** The text of a mark's value in its label: the value with its unit, in the language of the UI. */
 export function markText(locale: Locale, mark: ParameterMark): string {
-  const key = mark.unit === 'length' ? 'parameterMark.length' : 'parameterMark.angle';
+  const key = mark.unit === 'length' ? 'parameterMark.length' : 'dimension.angle';
   return translate(locale, key, { value: displayValue(mark.unit, mark.value) });
 }
 

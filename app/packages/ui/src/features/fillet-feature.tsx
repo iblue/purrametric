@@ -138,7 +138,7 @@ function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
 export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   kind: 'fillet',
   icon: 'fillet',
-  label: 'feature.fillet',
+  label: 'token.Fillet',
   fields: (spec) => spec.sets.map((_, index) => setField(index)),
   previewable: complete,
   complete,
@@ -148,7 +148,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
     command({
       id: 'fillet',
       icon: 'fillet',
-      label: 'command.fillet',
+      label: 'token.Fillet',
       tip: 'tip.fillet',
       enabled: (context) => inModel(context) && hasBody(context.state),
       run: ({ app, ui, state, uiState }) =>
