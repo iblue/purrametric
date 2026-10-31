@@ -14,14 +14,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { hideCommands } from './hiding';
-import {
-  canStandOn,
-  type Choice,
-  DEFAULT_PLANE_CHOICE,
-  pickedChoice,
-  planeChoiceField,
-  selectedChoice,
-} from './plane-choice';
+import { canStandOn, type Choice, planeChoiceField, startingChoice } from './plane-choice';
 
 type PlaneSpec = SpecOf<'plane'>;
 
@@ -64,8 +57,12 @@ export const PLANE_MEASURES: FeatureMeasures<PlaneSpec> = {
  * None.
  */
 export function newPlane(state: AppState, on: PickedObject | null = null): PlaneSpec {
-  const base = (on === null ? null : pickedChoice(on)) ?? selectedChoice(state) ?? DEFAULT_PLANE_CHOICE;
-  const definition = { type: 'offset', base, distance: DEFAULT_PLANE_DISTANCE, reverse: false } as const;
+  const definition = {
+    type: 'offset',
+    base: startingChoice(state, on),
+    distance: DEFAULT_PLANE_DISTANCE,
+    reverse: false,
+  } as const;
   return { type: 'plane', definition, flip: false };
 }
 

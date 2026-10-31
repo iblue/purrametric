@@ -23,9 +23,9 @@ import { nameListField, type PickedObject } from './feature-module';
 import { DEFAULT_FILLET_RADIUS, newFillet } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
-import { DEFAULT_PLANE_CHOICE } from './plane-choice';
+import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
-import { canSketchOn, newSketch } from './sketch-feature';
+import { newSketch } from './sketch-feature';
 import { isPathCurve, newSweep } from './sweep-feature';
 import { newOperation, operationComplete, operationOf, selectedRegions, withOperationKind } from './tool-body';
 
@@ -498,13 +498,13 @@ describe('newSketch', () => {
 
   it('can be placed on base planes, the faces the kernel reports as planar and the planes of the view', () => {
     const s = stateWithFaces([]);
-    expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right' })).toBe(true);
-    expect(canSketchOn(s, { kind: 'plane', name: PLANE })).toBe(true);
-    expect(canSketchOn(s, { kind: 'plane', name: 31 })).toBe(false);
-    expect(canSketchOn(s, { kind: 'face', name: 1 })).toBe(true);
-    expect(canSketchOn(s, { kind: 'face', name: 2 })).toBe(false);
-    expect(canSketchOn(s, { kind: 'face', name: 3 })).toBe(false);
-    expect(canSketchOn(s, { kind: 'edge', name: 7 })).toBe(false);
+    expect(canStandOn(s, { kind: 'basePlane', plane: 'Right' })).toBe(true);
+    expect(canStandOn(s, { kind: 'plane', name: PLANE })).toBe(true);
+    expect(canStandOn(s, { kind: 'plane', name: 31 })).toBe(false);
+    expect(canStandOn(s, { kind: 'face', name: 1 })).toBe(true);
+    expect(canStandOn(s, { kind: 'face', name: 2 })).toBe(false);
+    expect(canStandOn(s, { kind: 'face', name: 3 })).toBe(false);
+    expect(canStandOn(s, { kind: 'edge', name: 7 })).toBe(false);
   });
 });
 
@@ -692,5 +692,17 @@ describe('nameListField', () => {
 
   it('renames every name', () => {
     expect(field.renamed(spec, (name) => name + 10)).toEqual({ names: [14, 15], other: 'kept' });
+  });
+});
+
+describe('startingChoice', () => {
+  it('prefers the object it is given, then the one selected face or plane, then the default plane', () => {
+    expect(startingChoice(stateWithFaces([1]), { kind: 'basePlane', plane: 'Right' })).toEqual({
+      type: 'base',
+      plane: 'Right',
+    });
+    expect(startingChoice(stateWithFaces([1]), null)).toEqual({ type: 'on', reference: 1 });
+    expect(startingChoice(stateWithFaces([1]), { kind: 'edge', name: 7 })).toEqual({ type: 'on', reference: 1 });
+    expect(startingChoice(stateWithFaces([]), null)).toEqual(DEFAULT_PLANE_CHOICE);
   });
 });

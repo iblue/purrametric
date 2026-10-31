@@ -57,7 +57,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
  * # Cost
  * O(planes).
  */
-export function selectedChoice(state: AppState): Choice | null {
+function selectedChoice(state: AppState): Choice | null {
   const [name] = state.selection;
   if (state.selection.length !== 1 || name === undefined) {
     return null;
@@ -65,6 +65,18 @@ export function selectedChoice(state: AppState): Choice | null {
   const main = state.views.Main;
   const known = main.faces.has(name) || main.planes.some((plane) => plane.name === name);
   return known ? { type: 'on', reference: name } : null;
+}
+
+/**
+ * The choice a new feature that stands on a plane starts with: `on` if it is a base plane, a face or a construction
+ * plane (e.g. what a context menu was opened on), else the one selected face or construction plane, else the default
+ * plane.
+ *
+ * # Preconditions
+ * None.
+ */
+export function startingChoice(state: AppState, on: PickedObject | null): Choice {
+  return (on === null ? null : pickedChoice(on)) ?? selectedChoice(state) ?? DEFAULT_PLANE_CHOICE;
 }
 
 /**

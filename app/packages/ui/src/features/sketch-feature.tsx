@@ -2,15 +2,15 @@
 // looks at its plane, its commands (a new sketch, edit the sketch of a feature, hide or show it), and how it opens: an
 // existing sketch opens in the sketcher, which edits its content; its page edits only where it lies.
 import type { NameId } from '@purrametric/protocol';
-import { type App, type AppState, selectedFeature } from '@purrametric/store';
+import type { App, AppState } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { command, inModel, key } from '../commands/command';
 import type { UiState } from '../ui-store';
 import { CheckField, SelectionBox, Section } from './fields';
 import { type FeatureModule, type FeaturePageProps, openPage, type PickedObject, type SpecOf } from './feature-module';
-import { hideCommands } from './hiding';
-import { canStandOn, DEFAULT_PLANE_CHOICE, pickedChoice, planeChoiceField, selectedChoice } from './plane-choice';
+import { hideCommands, selectedOfKind } from './hiding';
+import { canStandOn, planeChoiceField, startingChoice } from './plane-choice';
 
 type SketchSpec = SpecOf<'sketch'>;
 
@@ -22,17 +22,6 @@ const PLACEMENT = planeChoiceField<SketchSpec>(
 );
 
 /**
- * Whether a sketch can be placed on an object of the main view: a base plane, a face the kernel reports as planar, or
- * a construction plane (see `canStandOn`).
- *
- * # Cost
- * That of `canStandOn`.
- */
-export function canSketchOn(state: AppState, on: PickedObject): boolean {
-  return canStandOn(state, on);
-}
-
-/**
  * The parameters of a new sketch: on `on` if it is a base plane, a face or a construction plane (e.g. what a context
  * menu was opened on), else on the one selected face or construction plane, else on the default plane. Whether a face
  * is planar is the kernel's decision; it reports `NotPlanarFace` otherwise.
@@ -41,8 +30,7 @@ export function canSketchOn(state: AppState, on: PickedObject): boolean {
  * None.
  */
 export function newSketch(state: AppState, on: PickedObject | null = null): SketchSpec {
-  const placement = (on === null ? null : pickedChoice(on)) ?? selectedChoice(state) ?? DEFAULT_PLANE_CHOICE;
-  return { type: 'sketch', placement, flip: false };
+  return { type: 'sketch', placement: startingChoice(state, on), flip: false };
 }
 
 function SketchPage({ spec, change }: FeaturePageProps<'sketch'>) {
@@ -63,12 +51,6 @@ function SketchPage({ spec, change }: FeaturePageProps<'sketch'>) {
 export function openSketcher(app: App, ui: StoreApi<UiState>, feature: NameId): void {
   ui.setState({ sketchTool: 'select' });
   void app.actions.openSketch(feature);
-}
-
-/** The selected feature if it is a sketch. */
-function selectedSketch(state: AppState) {
-  const feature = selectedFeature(state)?.feature;
-  return feature?.spec.type === 'sketch' ? feature : null;
 }
 
 /** The sketch feature in the registry. */
@@ -98,9 +80,9 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
       icon: 'sketch',
       label: 'command.editSketch',
       tip: 'tip.editSketch',
-      enabled: (context) => inModel(context) && selectedSketch(context.state) !== null,
+      enabled: (context) => inModel(context) && selectedOfKind(context.state, 'sketch') !== null,
       run({ app, ui, state }) {
-        const sketch = selectedSketch(state);
+        const sketch = selectedOfKind(state, 'sketch');
         if (sketch) {
           openSketcher(app, ui, sketch.name);
         }
@@ -116,7 +98,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
   placement: {
     command: 'sketch',
-    spec: (state, on) => (canSketchOn(state, on) ? newSketch(state, on) : null),
+    spec: (state, on) => (canStandOn(state, on) ? newSketch(state, on) : null),
   },
   open: openSketcher,
 };

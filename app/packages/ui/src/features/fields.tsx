@@ -7,7 +7,7 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import { displayValue, evaluateExpression, type ExpressionUnit, wireValue } from './expression';
-import type { PickedItem, SpecField } from './feature-module';
+import { itemName, type PickedItem, type SpecField } from './feature-module';
 import { stepped, WheelSteps } from './stepping';
 
 /** Properties of a section. */
@@ -309,7 +309,7 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
       >
         {items.length === 0 && <div className="pm-selhint">{t(field.hint)}</div>}
         {items.map((item) => {
-          const name = item.kind === 'name' ? item.name : null;
+          const name = itemName(item);
           return (
             <div
               key={item.kind === 'name' ? item.name : item.plane}

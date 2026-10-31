@@ -18,7 +18,7 @@ export interface HideTexts {
 }
 
 /** The selected feature if it is of the kind. */
-function selectedOfKind(state: AppState, kind: HideableKind) {
+export function selectedOfKind(state: AppState, kind: HideableKind) {
   const feature = selectedFeature(state)?.feature;
   return feature?.spec.type === kind ? feature : null;
 }
