@@ -25,11 +25,16 @@
 //! tolerance fall away. Every hint point is in the result: `Junction` where branches meet, `Touching` where none runs;
 //! a point of the closed form or of tracing within the tolerance of a hint point is that point, not a second one.
 
+use std::cmp::Ordering;
+
 use pm_geometry::{
     AnalyticSurface, Curve, CurveEval, DomainLimit, Line, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
     representative_from,
 };
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_parameters, larger_exact,
+    smaller_exact,
+};
 
 use crate::create::along;
 use crate::curve_distance::{is_longer_than, project};
@@ -51,7 +56,10 @@ pub(crate) fn intersect(
     hints: &Hints,
     tol: f64,
 ) -> Result<SurfaceIntersection, IntersectionError> {
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     assert!(
         !region.uv_a.is_empty() && !region.uv_b.is_empty() && region.space.is_finite() && !region.space.is_empty(),
         "a search region has parameter ranges and a finite range in space, got {region:?}"
@@ -75,7 +83,10 @@ pub(crate) fn lies_on(
     ranges: impl FnOnce() -> [Box2; 2],
     tol: f64,
 ) -> Result<Option<Orientation>, IntersectionError> {
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     if let (Surface::Plane(x), Surface::Plane(y)) = (a, b) {
         return Ok(match planes(x, y, &space, tol) {
             Planes::On(orientation) => Some(orientation),
@@ -213,7 +224,12 @@ fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, t
 pub(crate) fn orientation(a: &Surface, b: &Surface, x: Vec3, region: &SearchRegion) -> Orientation {
     let (ua, _) = surface_distance::project(a, x, region.uv_a);
     let (ub, _) = surface_distance::project(b, x, region.uv_b);
-    if a.normal(ua.x, ua.y).dot(b.normal(ub.x, ub.y)) > 0.0 {
+    if compare_exact(
+        a.normal(ua.x, ua.y).dot(b.normal(ub.x, ub.y)),
+        0.0,
+        "unit normals of surfaces that lie on each other: their dot product is near ±1, its sign far from the rounding",
+    ) == Ordering::Greater
+    {
         Orientation::Same
     } else {
         Orientation::Opposite
@@ -232,17 +248,24 @@ enum Planes {
 /// How the planes `a` and `b` lie over `space`, see [`Planes`].
 fn planes(a: &Plane, b: &Plane, space: &Box3, tol: f64) -> Planes {
     let (na, nb) = (a.frame().z(), b.frame().z());
-    if na.cross(nb).length() * space.diagonal() <= tol {
-        if (b.frame().origin() - a.frame().origin()).dot(na).abs() > tol {
-            return Planes::Apart;
-        }
-        return Planes::On(if na.dot(nb) > 0.0 {
-            Orientation::Same
-        } else {
-            Orientation::Opposite
-        });
+    if !na.is_parallel_within(nb, space.diagonal(), tol) {
+        return Planes::Crossing;
     }
-    Planes::Crossing
+    // The distance of the origin of b from a against the tolerance: within it the planes lie on each other.
+    match classify((b.frame().origin() - a.frame().origin()).dot(na), tol) {
+        Comparison::Less | Comparison::Greater => return Planes::Apart,
+        Comparison::Within => {}
+    }
+    Planes::On(
+        match compare_exact(
+            na.dot(nb),
+            0.0,
+            "parallel unit normals: their dot product is near ±1, its sign far from the rounding",
+        ) {
+            Ordering::Greater => Orientation::Same,
+            Ordering::Less | Ordering::Equal => Orientation::Opposite,
+        },
+    )
 }
 
 /// Two planes: a line along n_a × n_b through the point of both nearest to the middle of the search space, over the
@@ -313,27 +336,40 @@ fn assemble(
     let index: Vec<usize> = geometry
         .points
         .into_iter()
-        .map(
-            |p| match points[..hinted].iter().position(|h| h.position.dist(p.position) <= tol) {
+        .map(|p| {
+            match points[..hinted]
+                .iter()
+                .position(|h| h.position.coincides(p.position, tol))
+            {
                 Some(i) => i,
                 None => {
                     points.push(p);
                     points.len() - 1
                 }
-            },
-        )
+            }
+        })
         .collect();
     for raw in geometry.branches {
         let period = raw.curve.period().filter(|_| raw.closed);
         for (t0, t1, closed) in uncovered(&raw, &hints.known, period, tol) {
             // The reasons and the shared points at the ends hold only where the piece ends where the branch does.
-            let limits = [
-                raw.limits[0].filter(|_| t0 == raw.t0),
-                raw.limits[1].filter(|_| t1 == raw.t1),
-            ];
+            // `uncovered` keeps the ends of the branch exactly where nothing covers them.
+            let (at_start, at_end) = (
+                compare_exact(
+                    t0,
+                    raw.t0,
+                    "the start of a piece, that of the branch exactly where it starts there",
+                ) == Ordering::Equal,
+                compare_exact(
+                    t1,
+                    raw.t1,
+                    "the end of a piece, that of the branch exactly where it ends there",
+                ) == Ordering::Equal,
+            );
+            let limits = [raw.limits[0].filter(|_| at_start), raw.limits[1].filter(|_| at_end)];
             let ends = [
-                raw.ends[0].filter(|_| t0 == raw.t0).map(|i| index[i]),
-                raw.ends[1].filter(|_| t1 == raw.t1).map(|i| index[i]),
+                raw.ends[0].filter(|_| at_start).map(|i| index[i]),
+                raw.ends[1].filter(|_| at_end).map(|i| index[i]),
             ];
             let piece = Raw {
                 t0,
@@ -383,22 +419,36 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
             continue;
         };
         let feet = [k.t0, (k.t0 + k.t1) / 2.0, k.t1].map(on_raw);
-        if feet.iter().any(|&(_, distance)| distance > limit) {
+        // Distances against the tolerance and the deviation of the known branch, the sum of both: within it a point
+        // lies on the branch.
+        if feet
+            .iter()
+            .any(|&(_, distance)| classify(distance, limit) != Comparison::Within)
+        {
             continue;
         }
         if let BranchEnds::Closed = k.ends {
             return Vec::new();
         }
+        // The feet of the start, the middle and the end of a known branch, an edge longer than the tolerance: they lie
+        // far apart, and their order around the period is exact.
         let (s, m, e) = (feet[0].0, feet[1].0, feet[2].0);
-        let from = if representative_from(m, s, p) <= representative_from(e, s, p) {
-            s
-        } else {
-            e
+        let (from, to) = match compare_exact(
+            representative_from(m, s, p),
+            representative_from(e, s, p),
+            "the feet of the middle and the end of a known branch from its start, far apart around the period",
+        ) {
+            Ordering::Less | Ordering::Equal => (s, e),
+            Ordering::Greater => (e, s),
         };
-        let to = if from == s { e } else { s };
         let start = representative_from(from, raw.t0, p);
         let mut end = representative_from(to, start, p);
-        if end < representative_from(m, start, p) {
+        if compare_exact(
+            end,
+            representative_from(m, start, p),
+            "the feet of an end and the middle of a known branch, far apart around the period",
+        ) == Ordering::Less
+        {
             end += p;
         }
         covered.push((start, end));
@@ -406,7 +456,30 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
     if covered.is_empty() {
         return vec![(raw.t0, raw.t1, period.is_some())];
     }
-    covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+    covered.sort_by(|x, y| {
+        compare_exact(
+            x.0,
+            y.0,
+            "starts of covered ranges, sorted exactly; a tie keeps their order",
+        )
+    });
+    // Where a covered range starts after the reach so far, the gap is a piece. A gap of no length or a sliver is
+    // handed on too: only pieces longer than the tolerance are kept, and that decides.
+    let after = |x: f64, reach: f64| {
+        compare_exact(
+            x,
+            reach,
+            "a start or an end against the reach so far: a piece is kept only if longer than the tolerance, which \
+             decides",
+        ) == Ordering::Greater
+    };
+    let farther = |reach: f64, end: f64| {
+        larger_exact(
+            reach,
+            end,
+            "ends of covered ranges, the farthest of which is the reach; a tie changes nothing",
+        )
+    };
     let mut pieces = Vec::new();
     match period {
         Some(p) => {
@@ -415,24 +488,24 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
             let first = covered[0].0;
             let mut reach = first;
             for &(start, end) in &covered {
-                if start > reach {
+                if after(start, reach) {
                     pieces.push((reach, start, false));
                 }
-                reach = reach.max(end);
+                reach = farther(reach, end);
             }
-            if first + p > reach {
+            if after(first + p, reach) {
                 pieces.push((reach, first + p, false));
             }
         }
         None => {
             let mut at = raw.t0;
             for &(s, e) in &covered {
-                if s > at {
+                if after(s, at) {
                     pieces.push((at, s, false));
                 }
-                at = at.max(e);
+                at = farther(at, e);
             }
-            if raw.t1 > at {
+            if after(raw.t1, at) {
                 pieces.push((at, raw.t1, false));
             }
         }
@@ -448,12 +521,14 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
 /// # Cost
 /// Up to five projections.
 fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f64)> {
-    let on_known = |p: Vec3| project(&k.curve, p, k.t0, k.t1).1 <= limit;
+    // A distance against the limit: within it a point lies on the other branch.
+    let within = |distance: f64| classify(distance, limit) == Comparison::Within;
+    let on_known = |p: Vec3| within(project(&k.curve, p, k.t0, k.t1).1);
     let mut ends: Vec<f64> = Vec::with_capacity(4);
     if !matches!(k.ends, BranchEnds::Closed) {
         for t in [k.t0, k.t1] {
             let (foot, distance) = project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
-            if distance <= limit {
+            if within(distance) {
                 ends.push(foot);
             }
         }
@@ -463,10 +538,23 @@ fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f
             ends.push(t);
         }
     }
-    let (s, e) = ends
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), &t| (s.min(t), e.max(t)));
-    (ends.len() >= 2 && s < e && on_known(raw.curve.eval((s + e) / 2.0))).then_some((s, e))
+    let (s, e) = ends.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), &t| {
+        (
+            smaller_exact(
+                s,
+                t,
+                "parameters of ends, the outermost of which bound the range; a tie changes nothing",
+            ),
+            larger_exact(
+                e,
+                t,
+                "parameters of ends, the outermost of which bound the range; a tie changes nothing",
+            ),
+        )
+    });
+    // Ends within the parameter resolution of each other are one place: the two only meet there.
+    let apart = ends.len() >= 2 && compare_parameters(s, e) == Comparison::Less;
+    (apart && on_known(raw.curve.eval((s + e) / 2.0))).then_some((s, e))
 }
 
 /// Splits a piece of a branch at the hint points on it and adds its branches: a hint point within the tolerance of
@@ -482,13 +570,14 @@ fn split(
 ) {
     let curve = &piece.curve;
     let period = curve.period().filter(|_| piece.closed);
-    let near = |p: Vec3, t: f64| curve.eval(t).dist(p) <= tol;
+    let near = |p: Vec3, t: f64| curve.eval(t).coincides(p, tol);
     let mut start_hint = None;
     let mut end_hint = None;
     let mut inner: Vec<(f64, usize)> = Vec::new();
     for (i, &p) in through.iter().enumerate() {
         let (t, distance) = project(curve, p, piece.t0, piece.t1);
-        if distance > tol {
+        // A distance against the tolerance: within it the hint point lies on the piece.
+        if classify(distance, tol) != Comparison::Within {
             continue;
         }
         if period.is_none() && near(p, piece.t0) {
@@ -500,7 +589,13 @@ fn split(
             inner.push((t, i));
         }
     }
-    inner.sort_by(|x, y| x.0.total_cmp(&y.0));
+    inner.sort_by(|x, y| {
+        compare_exact(
+            x.0,
+            y.0,
+            "parameters of hint points, sorted exactly so that the pieces follow the curve; a tie keeps their order",
+        )
+    });
     let mut stops: Vec<(f64, usize)> = Vec::new();
     match period {
         Some(p) => {
@@ -525,7 +620,14 @@ fn split(
     }
     for w in stops.windows(2) {
         let ((t0, s), (t1, e)) = (w[0], w[1]);
-        if t1 <= t0 || !is_longer_than(curve, t0, t1, tol) {
+        // Stops in order: one at the parameter of the one before gives no piece, and only one longer than the
+        // tolerance is kept, which decides.
+        let forward = compare_exact(
+            t1,
+            t0,
+            "stops in order, of which only a piece longer than the tolerance is kept",
+        ) == Ordering::Greater;
+        if !forward || !is_longer_than(curve, t0, t1, tol) {
             continue;
         }
         for &i in &[s, e] {
@@ -539,9 +641,12 @@ fn split(
 
 /// A new point `Boundary` at t of the piece, with the reason of a surface where its range ends there; its index.
 fn boundary(piece: &Raw, t: f64, points: &mut Vec<IntersectionPoint>) -> usize {
-    let limit = if t == piece.t0 {
+    // The ends of the piece are given exactly; a point inside has no reason of a surface.
+    let at =
+        |end: f64| compare_exact(t, end, "a parameter given as an end of the piece is that end") == Ordering::Equal;
+    let limit = if at(piece.t0) {
         piece.limits[0]
-    } else if t == piece.t1 {
+    } else if at(piece.t1) {
         piece.limits[1]
     } else {
         None
