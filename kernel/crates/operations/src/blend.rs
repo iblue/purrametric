@@ -307,12 +307,13 @@ pub enum BlendError {
     /// remain (the top edge of the cube of edge 10 with r = 20): that is decided where the contact curves are traced.
     /// Rejected: `TooBig`, which names the place where no ball fits, while here the ball fits everywhere.
     ///
-    /// No test reaches it since the tracing fails a round whose contact curves touch their supports nowhere as
-    /// `TooBig` (that round of r = 330 among them). Where a contact curve lies on its support, the rest of the support
-    /// beyond it bounds material the round keeps, so a valid sewing never loses every face. It stays as the second
-    /// defence for a wrong decision of C5 that loses that rest with the faces it hangs on, so that an empty body never
-    /// passes for a result; the check that every lost face lies in a spandrel of the round names such a decision first
-    /// where it can.
+    /// The tracing fails a round whose contact curves touch their supports nowhere as `TooBig` (that round of r = 330
+    /// among them). Where a contact curve lies on its support, the rest of the support beyond it bounds material the
+    /// round keeps. What remains is a ball that touches every support in a pole: the rim of a lens rounded with its
+    /// inscribed ball, whose two faces lie whole in the strips and whose piece has no rim. It is also the second defence
+    /// for a wrong decision of C5 that loses the rest of a support with the faces it hangs on, so that an empty body
+    /// never passes for a result; the check that every lost face lies in a spandrel of the round names such a decision
+    /// first where it can.
     ConsumesBody(EdgeId),
     /// The round along the edge takes all the material that joins two parts of the body: the result falls apart into
     /// pieces that share no edge, more shells than the body had. A body is one connected piece, so the radius does not

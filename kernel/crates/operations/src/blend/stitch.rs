@@ -2419,6 +2419,11 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
             c.on_other.clone()
         },
     };
+    if region.loops.is_empty() {
+        // A ring piece whose contact points are poles on both sides has no rim, and no cut can reach it: nothing of it
+        // borders anything of the body.
+        return vec![region];
+    }
     let mut regions = vec![region];
     let mut rings = Vec::new();
     let mut open: Vec<PlannedLane> = Vec::new();

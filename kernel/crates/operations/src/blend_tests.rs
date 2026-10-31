@@ -368,6 +368,81 @@ fn the_rim_of_a_rod_rounded_with_its_radius_becomes_a_hemisphere() {
     assert_valid_with_volume(&mut world, body, PI * 25.0 * 5.0 + 2.0 / 3.0 * PI * 125.0);
 }
 
+/// A lens: the balls of radius 10 about (0, ±4, 0) in common (their outline on x ≥ 0 revolved about y). Returns the body
+/// and its rim, the circle of radius √84 in the plane y = 0.
+fn lens(world: &mut World) -> (BodyId, EdgeId) {
+    let (ball, offset) = (10.0, 4.0);
+    let half = sqrt(ball * ball - offset * offset);
+    let arc = |o: Vec3, t0: f64, t1: f64, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(o, Vec3::Z, Vec3::X).expect("not parallel"),
+            ball,
+        )),
+        t0,
+        t1,
+        direction: Direction::Along,
+        name: crate::tests::entity(n),
+    };
+    let (bottom, top) = (Vec3::new(0.0, offset - ball, 0.0), Vec3::new(0.0, ball - offset, 0.0));
+    let (lower, upper) = (Vec3::new(0.0, offset, 0.0), Vec3::new(0.0, -offset, 0.0));
+    let rim = Vec3::new(half, 0.0, 0.0);
+    let outline = [ProfileLoop {
+        segments: vec![
+            arc(lower, -PI / 2.0, atan2(-offset, half), 1),
+            arc(upper, atan2(offset, half), PI / 2.0, 2),
+            segment(top, bottom, 3),
+        ],
+        corners: vec![bottom, rim, top],
+    }];
+    let profile = sheet(world, &outline);
+    let body = world
+        .revolve(
+            profile,
+            &Line::new(Vec3::ZERO, Vec3::Y),
+            2.0 * PI,
+            Name::numbered(None, Token::Body, 2),
+            |w, cell| match cell {
+                SweepCell::Side(e, _) => Some(Name::created(
+                    Name::numbered(None, Token::Revolve, 1),
+                    Token::Side,
+                    w.edge(e).name().into_iter().cloned().collect(),
+                )),
+                _ => None,
+            },
+        )
+        .expect("the lens");
+    world.remove_body(profile);
+    name_all(world);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| e.is_ring())
+        .map(|e| e.id())
+        .expect("the rim");
+    (body, edge)
+}
+
+#[test]
+fn a_round_of_the_rim_of_a_lens_with_its_inscribed_ball_loses_both_faces_and_fails() {
+    // The largest ball in the lens has r = 6 about its centre and touches each face in a point on the axis, a pole on
+    // both sides: both faces lie whole in the strips, no face of the body is left, and the piece has no rim that could
+    // bound anything.
+    let mut world = World::new();
+    let (body, rim) = lens(&mut world);
+    let error = fillet(&mut world, body, &[(vec![rim], 6.0)]).expect_err("no face of the lens is left");
+    assert_eq!(error, BlendError::ConsumesBody(rim));
+}
+
+#[test]
+fn a_round_of_the_rim_of_a_lens_just_below_its_inscribed_ball_keeps_both_faces() {
+    // The general case of the test above: both faces keep a small cap about the axis.
+    let mut world = World::new();
+    let (body, rim) = lens(&mut world);
+    let result = fillet(&mut world, body, &[(vec![rim], 5.9)]).expect("the torus between the caps");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 3);
+}
+
 #[test]
 fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
     // A blind hole of radius 2 from the top of the cube down to z = 4, its bottom rim rounded with r = 2 (concave):
