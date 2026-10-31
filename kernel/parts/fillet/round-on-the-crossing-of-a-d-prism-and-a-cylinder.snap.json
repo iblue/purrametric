@@ -91,9 +91,9 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 2110,
+        "CurveEvaluations": 2111,
         "LeafCopies": 8,
-        "Projections": 26,
+        "Projections": 27,
         "QuadratureIntervals": 122,
         "SubdivisionPairs": 18,
         "SurfaceEvaluations": 2085,

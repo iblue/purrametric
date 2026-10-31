@@ -3520,20 +3520,7 @@ impl<'w> Builder<'w> {
                         SheetCurveKind::Contact(support, contact.on_support.clone())
                     }
                 };
-                self.curves.push(SheetCurve {
-                    curve: contact.curve.clone(),
-                    t0: a,
-                    t1: b,
-                    start: None,
-                    end: None,
-                    tol,
-                    kind,
-                });
-                SheetUse {
-                    curve: self.curves.len() - 1,
-                    direction: Direction::Along,
-                    pcurve: contact.on_blend.clone(),
-                }
+                self.contact_or_shared(contact, kind, (a, b), [None, None])
             } else {
                 let on_edge = on_ring_edge(face, piece, contact, &crossings)
                     .ok_or(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)))?;
@@ -4430,10 +4417,23 @@ impl<'w> Builder<'w> {
             let ends = if along { [s.start, s.end] } else { [s.end, s.start] };
             return Ok(self.edge_use(&piece.blended.surface, contact, on_edge, range, ends.map(Some)));
         }
-        if let (SheetCurveKind::Contact(face, _), PCurve::Line2(line)) = (&s.kind, &contact.on_blend)
-            && let Some((curve, alpha, beta)) = self.shared_contact(*face, contact, &s)
+        Ok(self.contact_or_shared(contact, s.kind, (s.t0, s.t1), [Some(s.start), Some(s.end)]))
+    }
+
+    /// The use of the contact curve `contact` over `range` between the corners `ends` (none for a closed curve),
+    /// forwards: the curve of another blend on the same face that it lies on ([`Builder::shared_contact`]), or a curve
+    /// of its own of the given `kind`, added here.
+    fn contact_or_shared(
+        &mut self,
+        contact: &ContactCurve,
+        kind: SheetCurveKind,
+        (t0, t1): (f64, f64),
+        ends: [Option<usize>; 2],
+    ) -> SheetUse {
+        if let (SheetCurveKind::Contact(face, _), PCurve::Line2(line)) = (&kind, &contact.on_blend)
+            && let Some((curve, alpha, beta)) = self.shared_contact(*face, contact, (t0, t1), ends)
         {
-            return Ok(SheetUse {
+            return SheetUse {
                 curve,
                 direction: if is_along(alpha) {
                     Direction::Along
@@ -4441,22 +4441,23 @@ impl<'w> Builder<'w> {
                     Direction::Against
                 },
                 pcurve: PCurve::Line2(line.reparametrized(alpha, beta)),
-            });
+            };
         }
+        let [start, end] = ends;
         self.curves.push(SheetCurve {
             curve: contact.curve.clone(),
-            t0: s.t0,
-            t1: s.t1,
-            start: Some(s.start),
-            end: Some(s.end),
+            t0,
+            t1,
+            start,
+            end,
             tol: contact.tolerance(),
-            kind: s.kind,
+            kind,
         });
-        Ok(SheetUse {
+        SheetUse {
             curve: self.curves.len() - 1,
             direction: Direction::Along,
             pcurve: contact.on_blend.clone(),
-        })
+        }
     }
 
     /// The use of the edge a contact curve lies on, forwards along the contact, adding the curve of the edge once: over
@@ -4517,24 +4518,27 @@ impl<'w> Builder<'w> {
         }
     }
 
-    /// The contact curve of another blend on `face` that the segment `s` of `contact` lies on between the same corners,
-    /// with the map (α, β) from its parameter to that of `contact`: two rounds whose radii add up to the width of the
-    /// face between them (a full round). Their contact curves are one curve of the sheet, which both pieces share; the
-    /// face lies whole in the strips of both and vanishes, and the blends meet tangentially along the curve. Only for
-    /// folded blends, whose contact curves are lines and circles with parameters related affinely.
-    fn shared_contact(&self, face: FaceId, contact: &ContactCurve, s: &Segment) -> Option<(usize, f64, f64)> {
-        let mut ends = [s.start, s.end];
+    /// The contact curve of another blend on `face` that `contact` over `range` lies on between the same corners (none
+    /// for two closed curves), with the map (α, β) from its parameter to that of `contact`: two rounds whose radii add
+    /// up to the width of the face between them (a full round). Their contact curves are one curve of the sheet, which
+    /// both pieces share; the face lies whole in the strips of both and vanishes, and the blends meet tangentially
+    /// along the curve. Only for folded blends, whose contact curves are lines and circles with parameters related
+    /// affinely.
+    fn shared_contact(
+        &self,
+        face: FaceId,
+        contact: &ContactCurve,
+        (t0, t1): (f64, f64),
+        mut ends: [Option<usize>; 2],
+    ) -> Option<(usize, f64, f64)> {
         ends.sort_unstable();
         self.curves.iter().enumerate().find_map(|(i, c)| {
-            let (Some(start), Some(end)) = (c.start, c.end) else {
-                return None;
-            };
-            let mut other = [start, end];
+            let mut other = [c.start, c.end];
             other.sort_unstable();
             match c.kind {
                 SheetCurveKind::Contact(f, _) if f == face && other == ends => contact
                     .curve
-                    .parameter_map(s.t0, s.t1, &c.curve, c.t0, c.t1, c.tol + contact.tolerance())
+                    .parameter_map(t0, t1, &c.curve, c.t0, c.t1, c.tol + contact.tolerance())
                     .map(|(alpha, beta)| (i, alpha, beta)),
                 _ => None,
             }
