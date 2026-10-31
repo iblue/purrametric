@@ -12,6 +12,7 @@ import {
   OFFSET_PAGE,
   placementOps,
 } from './dimensions';
+import { onPlane, sub } from './planar';
 import type { SketchLookup } from './sketch-model';
 import type { SketchHit } from './snap';
 import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } from './tools';
@@ -84,7 +85,7 @@ function moveLabel(constraint: NameId, label: SketchPosition, lookup: SketchLook
     return null;
   }
   const batch = new SketchBatch();
-  batch.add({ type: 'setLabel', constraint: named(constraint), label: [label[0] - anchor[0], label[1] - anchor[1]] });
+  batch.add({ type: 'setLabel', constraint: named(constraint), label: sub(onPlane(label), anchor) });
   return send(batch);
 }
 

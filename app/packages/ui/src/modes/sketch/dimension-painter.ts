@@ -14,6 +14,7 @@ import {
   inSector,
   inSketch,
   norm,
+  onPlane,
   type Planar,
   rotate,
   sampleArc,
@@ -112,7 +113,7 @@ export function paintDimension(
 /** Draws the lines and arrows of a dimension and returns where its label is, in the sketch's coordinates. */
 function layout(context: CanvasRenderingContext2D, project: Project, pixel: number, paint: DimensionPaint): Planar {
   const { geometry } = paint.dimension;
-  const given: Planar | null = paint.label && [paint.label[0], paint.label[1]];
+  const given: Planar | null = paint.label && onPlane(paint.label);
   const line = (from: Planar, to: Planar) => strokeLine(context, project, from, to);
   const arrow = (from: Planar, tip: Planar) => {
     const [f, t] = [project(inSketch(from)), project(inSketch(tip))];

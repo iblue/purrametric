@@ -92,3 +92,8 @@ export function inSector(w: Planar, from: Planar, sweep: number): boolean {
 export function inSketch(p: Planar): SketchPosition {
   return [p[0], p[1], 0];
 }
+
+/** A position of the sketch as a point of its plane, the inverse of `inSketch`. */
+export function onPlane(p: SketchPosition): Planar {
+  return [p[0], p[1]];
+}

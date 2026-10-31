@@ -6,6 +6,7 @@
 // creates; only the rubber bands between clicks are the tool's own.
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
 
+import { onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
 import type { OpGeometry, OpShape } from './sketch-model';
 import type { Snap } from './snap';
 import {
@@ -272,15 +273,15 @@ export interface ArcState {
   readonly start: Snap | null;
   /** The swept angle in radians, positive counterclockwise. */
   readonly sweep: number;
-  /** The pointer's angle around the centre at the last event. */
-  readonly last: number;
+  /** The direction from the centre to the pointer at the last event. */
+  readonly last: Planar;
 }
 
-const NO_ARC: ArcState = { center: null, start: null, sweep: 0, last: 0 };
+const NO_ARC: ArcState = { center: null, start: null, sweep: 0, last: X_DIRECTION };
 
-/** The angle of a position around a centre. */
-function angleAround(center: SketchPosition, position: SketchPosition): number {
-  return Math.atan2(position[1] - center[1], position[0] - center[0]);
+/** The direction from a centre to a position. */
+function directionFrom(center: Snap, position: SketchPosition): Planar {
+  return sub(onPlane(position), onPlane(center.position));
 }
 
 /** The arc's state after the pointer moved to a position: the sweep follows the pointer the short way round. */
@@ -288,14 +289,8 @@ function swept(state: ArcState, position: SketchPosition): ArcState {
   if (!state.center || !state.start) {
     return state;
   }
-  const angle = angleAround(state.center.position, position);
-  let delta = angle - state.last;
-  if (delta > Math.PI) {
-    delta -= 2 * Math.PI;
-  } else if (delta < -Math.PI) {
-    delta += 2 * Math.PI;
-  }
-  return { ...state, sweep: state.sweep + delta, last: angle };
+  const direction = directionFrom(state.center, position);
+  return { ...state, sweep: state.sweep + signedAngle(state.last, direction), last: direction };
 }
 
 /** The batch of an arc to `cursor`; none before the pointer moved around the centre or after a full turn. */
@@ -349,7 +344,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
       if (samePosition(state.center.position, snapped.position)) {
         return stay(state);
       }
-      return stay({ ...state, start: snapped, sweep: 0, last: angleAround(state.center.position, snapped.position) });
+      return stay({ ...state, start: snapped, sweep: 0, last: directionFrom(state.center, snapped.position) });
     }
     const batch = arcDraft(moved, snapped, context);
     return { state: moved, effects: batch ? [send(batch)] : [] };

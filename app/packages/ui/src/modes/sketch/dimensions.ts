@@ -8,7 +8,7 @@ import { named, type Op, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ExpressionUnit } from '../../features/expression';
-import { inSector, scale, sub } from './planar';
+import { inSector, onPlane, scale, sub } from './planar';
 import type { OpConstraint, ViewConstraint } from './sketch-model';
 
 /** A dimension of the sketch as the kernel sends it. */
@@ -156,7 +156,7 @@ export function chooseCandidate(candidates: readonly Candidate[], cursor: Sketch
   const supplement = candidates.find((c) => c.constraint.type === 'angle' && c.constraint.supplementary);
   const sector = angle?.dimension.geometry;
   if (angle !== undefined && supplement !== undefined && sector?.type === 'angular') {
-    const w = sub([cursor[0], cursor[1]], sector.vertex);
+    const w = sub(onPlane(cursor), sector.vertex);
     const opposite = scale(sector.from, -1);
     return inSector(w, sector.from, sector.sweep) || inSector(w, opposite, sector.sweep) ? angle : supplement;
   }
@@ -201,7 +201,7 @@ export function placementOps(candidate: Candidate, label: SketchPosition): reado
     {
       type: 'setLabel',
       constraint: { type: 'created', op: 0, index: 0 },
-      label: [label[0] - dimension.anchor[0], label[1] - dimension.anchor[1]],
+      label: sub(onPlane(label), dimension.anchor),
     },
   ];
 }

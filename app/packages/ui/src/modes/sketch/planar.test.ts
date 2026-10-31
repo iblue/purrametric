@@ -8,6 +8,7 @@ import {
   inSector,
   inSketch,
   norm,
+  onPlane,
   rotate,
   sampleArc,
   scale,
@@ -56,6 +57,13 @@ describe('inSector', () => {
     expect(inSector([1, -1], X_DIRECTION, quarter)).toBe(false);
     expect(inSector([1, -1], X_DIRECTION, -quarter)).toBe(true);
     expect(inSector([1, 1], X_DIRECTION, -quarter)).toBe(false);
+  });
+});
+
+describe('onPlane', () => {
+  it('drops z and undoes inSketch', () => {
+    expect(onPlane([3, 4, 0])).toEqual([3, 4]);
+    expect(inSketch(onPlane([3, 4, 0]))).toEqual([3, 4, 0]);
   });
 });
 
