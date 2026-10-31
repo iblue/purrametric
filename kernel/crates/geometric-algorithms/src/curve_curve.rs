@@ -52,7 +52,8 @@ use pm_numerics::{
 };
 
 use crate::curve_distance::{
-    Onto, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
+    Onto, Separation, SpanBoxes, bracket_sign, distance_samples, is_longer_than, max_distance_between, project,
+    separation,
 };
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DISTANCE_SAMPLES, DistanceCheck,
@@ -339,13 +340,12 @@ impl ProbeRange {
     /// domain, half a repeat, or the reach of the step itself, which the probe's parameter meets exactly), not
     /// measurements.
     fn holds(&self, x: f64) -> bool {
-        let reason = "a probe against the ends of its range, bounds of the probe";
-        let above = match compare_exact(x, self.lo, reason) {
+        let above = match compare_exact(x, self.lo, "a probe against the ends of its range, bounds of the probe") {
             Ordering::Greater => true,
             Ordering::Equal => !self.lo_open,
             Ordering::Less => false,
         };
-        let below = match compare_exact(x, self.hi, reason) {
+        let below = match compare_exact(x, self.hi, "a probe against the ends of its range, bounds of the probe") {
             Ordering::Less => true,
             Ordering::Equal => !self.hi_open,
             Ordering::Greater => false,
@@ -500,8 +500,10 @@ impl Pair<'_> {
         if reversed || !is_longer_than(self.a, ta, tb, self.tol) {
             return None;
         }
-        let reason = "the ends of the section on the second curve, in either order";
-        let (lo, hi) = (smaller_exact(sa, sb, reason), larger_exact(sa, sb, reason));
+        let (lo, hi) = (
+            smaller_exact(sa, sb, "the ends of the section on the second curve, in either order"),
+            larger_exact(sa, sb, "the ends of the section on the second curve, in either order"),
+        );
         // The checks of the largest distance need a range on the second curve; how long it is in space they decide.
         if compare_exact(lo, hi, "the ordered ends on the second curve, equal ones no range") != Ordering::Less {
             return None;
@@ -672,12 +674,29 @@ impl Pair<'_> {
             }
         } else {
             let (ya, yb) = ((self.s0 - c) / k, (self.s1 - c) / k);
-            let reason = "the range of the second line on the first, in either order";
-            (smaller_exact(ya, yb, reason), larger_exact(ya, yb, reason))
+            (
+                smaller_exact(ya, yb, "the range of the second line on the first, in either order"),
+                larger_exact(ya, yb, "the range of the second line on the first, in either order"),
+            )
         };
-        let reason = "the ends of three intervals, of which the intersection is taken";
-        let lo = larger_exact(larger_exact(near_lo, self.t0, reason), y_lo, reason);
-        let hi = smaller_exact(smaller_exact(near_hi, self.t1, reason), y_hi, reason);
+        let lo = larger_exact(
+            larger_exact(
+                near_lo,
+                self.t0,
+                "the range of the second line on the first, in either order",
+            ),
+            y_lo,
+            "the range of the second line on the first, in either order",
+        );
+        let hi = smaller_exact(
+            smaller_exact(
+                near_hi,
+                self.t1,
+                "the ends of three intervals, of which the intersection is taken",
+            ),
+            y_hi,
+            "the ends of three intervals, of which the intersection is taken",
+        );
         // Lengths along the first line, whose parameter is its arc length: a gap beyond the tolerance leaves nothing,
         // an interval within it is one point.
         if classify(lo - hi, self.tol) == Comparison::Greater {
@@ -877,15 +896,32 @@ impl Pair<'_> {
             Ordering::Less => -1.0,
         };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
-        let reason = "the range of the second circle in angles of the first, in either order";
-        let (jl, jh) = (smaller_exact(ja, jb, reason), larger_exact(ja, jb, reason));
+        let (jl, jh) = (
+            smaller_exact(
+                ja,
+                jb,
+                "the range of the second circle in angles of the first, in either order",
+            ),
+            larger_exact(
+                ja,
+                jb,
+                "the range of the second circle in angles of the first, in either order",
+            ),
+        );
         let first = periods_from(jh, self.t0, TAU);
         let last = periods_up_to(jl, self.t1, TAU);
         let mut k = first;
         while compare_exact(k, last, "counts of periods, whole numbers") != Ordering::Greater {
-            let reason = "the ends of two ranges, of which the intersection is taken";
-            let lo = larger_exact(self.t0, jl + TAU * k, reason);
-            let hi = smaller_exact(self.t1, jh + TAU * k, reason);
+            let lo = larger_exact(
+                self.t0,
+                jl + TAU * k,
+                "the ends of two ranges, of which the intersection is taken",
+            );
+            let hi = smaller_exact(
+                self.t1,
+                jh + TAU * k,
+                "the ends of two ranges, of which the intersection is taken",
+            );
             // Ranges that meet within the parameter resolution share a point: a piece of no length, a touch.
             let meets = match compare_parameters(hi, lo) {
                 Comparison::Greater | Comparison::Within => true,
@@ -988,13 +1024,41 @@ impl Pair<'_> {
         for (lo, hi) in mapped {
             let (ta, _) = onto_a.project(self.b.eval(lo));
             let (tb, _) = onto_a.project(self.b.eval(hi));
-            runs.push((ta.min(tb), ta.max(tb)));
+            runs.push((
+                smaller_exact(
+                    ta,
+                    tb,
+                    "the ends of a run carried onto the first curve, in either order",
+                ),
+                larger_exact(
+                    ta,
+                    tb,
+                    "the ends of a run carried onto the first curve, in either order",
+                ),
+            ));
         }
-        runs.sort_by(|x, y| x.0.total_cmp(&y.0));
+        runs.sort_by(|x, y| {
+            compare_exact(
+                x.0,
+                y.0,
+                "starts of runs, sorted exactly (a tolerance would not be transitive); a tie keeps their order",
+            )
+        });
         let mut joined: Vec<(f64, f64)> = Vec::with_capacity(runs.len());
         for run in runs {
+            // Runs that overlap or meet within the parameter resolution are one.
+            let meets = |last: &(f64, f64)| match compare_parameters(run.0, last.1) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
             match joined.last_mut() {
-                Some(last) if run.0 <= last.1 => last.1 = last.1.max(run.1),
+                Some(last) if meets(last) => {
+                    last.1 = larger_exact(
+                        last.1,
+                        run.1,
+                        "the ends of joined runs, the later of which ends the union; a tie changes nothing",
+                    );
+                }
                 _ => joined.push(run),
             }
         }
@@ -1003,13 +1067,29 @@ impl Pair<'_> {
             .filter(|&(lo, hi)| self.may_end_overlap(lo) && self.may_end_overlap(hi))
             .filter_map(|(lo, hi)| self.overlap(lo, hi))
             .collect();
-        candidates.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
+        candidates.sort_by(|x, y| {
+            compare_exact(
+                x.0,
+                y.0,
+                "parameters of candidates, sorted exactly (a tolerance would not be transitive) so that the first of \
+                 candidates within the tolerance of each other does not depend on the scans",
+            )
+            .then(compare_exact(
+                x.1,
+                y.1,
+                "parameters of candidates, sorted exactly (a tolerance would not be transitive) so that the first of \
+                 candidates within the tolerance of each other does not depend on the scans",
+            ))
+        });
         let mut points: Vec<CurvePoint> = Vec::new();
         for (t, s) in candidates {
             let position = self.a.eval(t);
-            if position.dist(self.b.eval(s)) > self.tol
-                || overlaps.iter().any(|o| o.t0 <= t && t <= o.t1)
-                || points.iter().any(|p| p.position.dist(position) <= self.tol)
+            // A point in a section, its ends included within the parameter resolution, is part of it.
+            if !position.coincides(self.b.eval(s), self.tol)
+                || overlaps
+                    .iter()
+                    .any(|o| Range::new(o.t0, o.t1).holds(t) == Placement::Within)
+                || points.iter().any(|p| p.position.coincides(position, self.tol))
             {
                 continue;
             }
@@ -1028,15 +1108,21 @@ impl Pair<'_> {
         let limit = self.tol + PROJECTION_TARGET;
         same_parameter(t, self.t0)
             || same_parameter(t, self.t1)
-            || p.dist(self.b.eval(self.s0)) <= limit
-            || p.dist(self.b.eval(self.s1)) <= limit
+            || p.coincides(self.b.eval(self.s0), limit)
+            || p.coincides(self.b.eval(self.s1), limit)
     }
 
     /// Joins points between which the curves stay within the tolerance into one tangential point in the middle of
     /// the chain: the curves cut each other less deeply than the tolerance there, the case the closed forms report
     /// as one touch where they come closest.
     fn join_shallow(&self, mut points: Vec<CurvePoint>) -> Vec<CurvePoint> {
-        points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        points.sort_by(|x, y| {
+            compare_exact(
+                x.t,
+                y.t,
+                "parameters of points, sorted exactly (a tolerance would not be transitive); a tie keeps their order",
+            )
+        });
         if points.len() < 2 {
             return points;
         }
@@ -1065,8 +1151,9 @@ impl Pair<'_> {
         }
         // On a closed curve over a whole period the last and the first point may be one touch across the seam; the
         // first stays.
+        // A range of a period within the parameter resolution is a whole period.
         if let Some(period) = self.a.period()
-            && self.t1 - self.t0 >= period
+            && compare_parameters(self.t1, self.t0 + period) != Comparison::Less
             && joined.len() > 1
         {
             let (first, last) = (joined[0].t, joined[joined.len() - 1].t);
@@ -1171,7 +1258,13 @@ fn scan(
 /// # Cost
 /// A binary search in the bounds of the spans.
 fn group_boxes<'s>(spans: &'s SpanBoxes<'_>, group: &[f64]) -> &'s [Box3] {
-    let first = spans.bounds().partition_point(|&b| b < group[0]);
+    let first = spans.bounds().partition_point(|&b| {
+        compare_exact(
+            b,
+            group[0],
+            "the bounds of the spans, of which the bounds of a group are copies",
+        ) == Ordering::Less
+    });
     &spans.boxes()[first..first + group.len() - 1]
 }
 
@@ -1181,8 +1274,15 @@ fn group_boxes<'s>(spans: &'s SpanBoxes<'_>, group: &[f64]) -> &'s [Box3] {
 /// # Cost
 /// O(1), no allocation.
 fn group_ends(groups: &[Vec<f64>], t0: f64, t1: f64) -> impl Iterator<Item = f64> {
-    let start = groups.first().is_some_and(|g| g[0] == t0);
-    let end = groups.last().is_some_and(|g| g[g.len() - 1] == t1);
+    let at = |bound: f64, end: f64| {
+        compare_exact(
+            bound,
+            end,
+            "a bound of the spans against an end of the range, which the first and the last bound are themselves",
+        ) == Ordering::Equal
+    };
+    let start = groups.first().is_some_and(|g| at(g[0], t0));
+    let end = groups.last().is_some_and(|g| at(g[g.len() - 1], t1));
     [(start, t0), (end, t1)]
         .into_iter()
         .filter(|&(near, _)| near)
@@ -1215,7 +1315,13 @@ impl<T: Copy> Known<T> {
 
     /// The same, ascending by the parameter, for the lookups.
     fn sorted(mut self) -> Known<T> {
-        self.at.sort_by(|x, y| x.0.total_cmp(&y.0));
+        self.at.sort_by(|x, y| {
+            compare_exact(
+                x.0,
+                y.0,
+                "parameters of the evaluations of a cover, sorted exactly for the lookup of exactly these",
+            )
+        });
         self
     }
 
@@ -1226,7 +1332,14 @@ impl<T: Copy> Known<T> {
     /// A binary search per sample.
     fn snapped(&self, mut samples: Vec<f64>) -> Vec<f64> {
         for t in &mut samples {
-            let i = self.at.partition_point(|k| k.0 < *t);
+            // The search finds the neighbours of the sample; whether one is near it decides the parameter resolution.
+            let i = self.at.partition_point(|k| {
+                compare_exact(
+                    k.0,
+                    *t,
+                    "parameters sorted exactly, searched for the neighbours of a sample",
+                ) == Ordering::Less
+            });
             let near = [i.checked_sub(1), Some(i)]
                 .into_iter()
                 .flatten()
@@ -1243,7 +1356,16 @@ impl<T: Copy> Known<T> {
     /// # Cost
     /// A binary search.
     fn get(&self, t: f64) -> Option<T> {
-        let i = self.at.binary_search_by(|k| k.0.total_cmp(&t)).ok()?;
+        let i = self
+            .at
+            .binary_search_by(|k| {
+                compare_exact(
+                    k.0,
+                    t,
+                    "parameters at which values are kept, looked up by exactly these",
+                )
+            })
+            .ok()?;
         Some(self.at[i].1)
     }
 }
@@ -1290,12 +1412,22 @@ fn windows(
     let mut windows: Vec<(f64, f64)> = Vec::new();
     for (w, whole) in spans.windows(2).zip(boxes) {
         let (lo, hi) = (w[0], w[1]);
-        let resolution = parameter_resolution_at(lo.abs().max(hi.abs()));
+        let resolution = parameter_resolution_at(larger_exact(
+            lo.abs(),
+            hi.abs(),
+            "the magnitudes of the ends of a span, the larger of which sets the resolution",
+        ));
         let width = (hi - lo) / (DISTANCE_SAMPLES / 2) as f64 + resolution;
         let constant = curve.derivative_bound(lo, hi).filter(|b| b.is_finite());
+        // Leaves no wider than the resolution leave the part to the sampled scan, which is right on either side.
+        let wide = compare_exact(
+            width,
+            2.0 * resolution,
+            "the width of the leaves against the resolution, the bound below which the cover gives way to the scan",
+        ) == Ordering::Greater;
         for (a, b) in near_parts(curve, (lo, hi), whole, (near, tol)) {
             match constant {
-                Some(constant) if width > 2.0 * resolution => {
+                Some(constant) if wide => {
                     for c in Lipschitz::cover(&mut excess, a, b, constant, width, PROJECTION_TARGET) {
                         join(&mut windows, c);
                     }
@@ -1400,8 +1532,21 @@ const _: () = assert!(DISTANCE_SAMPLES.is_power_of_two());
 /// Adds the window (lo, hi), which starts no earlier than the last of `windows` starts, joined with the last where
 /// they meet.
 fn join(windows: &mut Vec<(f64, f64)>, (lo, hi): (f64, f64)) {
+    // The windows are parts of the halving of the spans, which meet at the same bound.
     match windows.last_mut() {
-        Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+        Some(last)
+            if compare_exact(
+                lo,
+                last.1,
+                "the ends of windows, bounds of the halving of the spans that meet at the same value",
+            ) != Ordering::Greater =>
+        {
+            last.1 = larger_exact(
+                last.1,
+                hi,
+                "the ends of joined windows, the later of which ends the union; a tie changes nothing",
+            );
+        }
         _ => windows.push((lo, hi)),
     }
 }
@@ -1413,9 +1558,10 @@ fn join(windows: &mut Vec<(f64, f64)>, (lo, hi): (f64, f64)) {
 /// # Cost
 /// Two binary searches in `samples` and one allocation.
 fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
-    let first = samples.partition_point(|&t| t < lo && !same_parameter(t, lo));
+    // Within the parameter resolution of an end a start value takes its place, as its end.
+    let first = samples.partition_point(|&t| compare_parameters(t, lo) == Comparison::Less);
     let inside = &samples[first..];
-    let inside = &inside[..inside.partition_point(|&t| t < hi || same_parameter(t, hi))];
+    let inside = &inside[..inside.partition_point(|&t| compare_parameters(t, hi) != Comparison::Greater)];
     let mut values = Vec::with_capacity(inside.len() + 2);
     if inside.first().is_none_or(|&t| !same_parameter(t, lo)) {
         values.push((lo, false));
@@ -1462,10 +1608,13 @@ fn scan_values(
         (s.slope, s.curvature)
     };
     for i in 0..n {
-        if seps[i].slope == 0.0 {
+        if bracket_sign(seps[i].slope) == Ordering::Equal {
             candidate(at(i), seps[i].s);
         }
-        if i + 1 < n && seps[i].slope < 0.0 && seps[i + 1].slope > 0.0 {
+        if i + 1 < n
+            && bracket_sign(seps[i].slope) == Ordering::Less
+            && bracket_sign(seps[i + 1].slope) == Ordering::Greater
+        {
             let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
                 .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
             candidate(t, separation(t).s);
@@ -1478,14 +1627,16 @@ fn scan_values(
     let refine = |lo: f64, hi: f64| {
         Roots::find_in(reach, lo, hi, PROJECTION_TARGET).map_err(|_| IntersectionError::NotConverged(a.eval(lo)))
     };
+    // A distance, not negative, against the tolerance: within it the curves meet there.
+    let meets = |i: usize| classify(seps[i].distance, tol) == Comparison::Within;
     let mut i = 0;
     while i < n {
-        if seps[i].distance > tol {
+        if !meets(i) {
             i += 1;
             continue;
         }
         let mut j = i;
-        while j + 1 < n && seps[j + 1].distance <= tol {
+        while j + 1 < n && meets(j + 1) {
             j += 1;
         }
         if values[i..=j].iter().filter(|(_, sampled)| *sampled).count() >= 2 {
@@ -1563,10 +1714,10 @@ impl Reach {
         let mut boxes = Vec::new();
         let mut next = 0;
         for (w, b) in spans.bounds().windows(2).zip(spans.boxes()) {
-            while next < windows.len() && windows[next].1 < w[0] {
+            while next < windows.len() && before_span(windows[next].1, w[0]) {
                 next += 1;
             }
-            if next < windows.len() && windows[next].0 <= w[1] {
+            if next < windows.len() && !before_span(w[1], windows[next].0) {
                 boxes.push(*b);
             }
         }
@@ -1585,10 +1736,13 @@ impl Reach {
             Reach::Boxes(boxes) => {
                 let widened = part.expanded(tol);
                 let size = part.diagonal();
-                boxes
-                    .iter()
-                    .filter(|r| widened.intersects(r))
-                    .all(|r| size > BOX_REFINEMENT_RATIO * r.diagonal())
+                boxes.iter().filter(|r| widened.intersects(r)).all(|r| {
+                    compare_exact(
+                        size,
+                        BOX_REFINEMENT_RATIO * r.diagonal(),
+                        "the size of a box against a multiple of another, a bound of the refinement, right either way",
+                    ) == Ordering::Greater
+                })
             }
         }
     }
@@ -1605,6 +1759,21 @@ impl Reach {
     }
 }
 
+/// True if the end `end` of an interval lies before the start `start` of another, both parameters of the same curve
+/// from its spans and the halving of them (the windows of a scan, the bounds of the spans): an interval that ends where
+/// the other starts meets it. Compared exactly: the ends of the windows are bounds of that halving, the same values as
+/// the bounds of the spans where they meet them.
+///
+/// # Cost
+/// O(1).
+fn before_span(end: f64, start: f64) -> bool {
+    compare_exact(
+        end,
+        start,
+        "the ends of windows and spans from the halving of the same spans, which meet at the same value",
+    ) == Ordering::Less
+}
+
 /// The groups of the spans of `spans` in a row whose boxes, widened by `tol`, meet `near`, and that meet one of the
 /// intervals `within` (ascending) where given, each as the bounds of its spans.
 ///
@@ -1617,10 +1786,10 @@ fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64, within: Option<&[(
     let mut next = 0;
     for (w, b) in spans.bounds().windows(2).zip(spans.boxes()) {
         let inside = within.is_none_or(|within| {
-            while next < within.len() && within[next].1 < w[0] {
+            while next < within.len() && before_span(within[next].1, w[0]) {
                 next += 1;
             }
-            next < within.len() && within[next].0 <= w[1]
+            next < within.len() && !before_span(w[1], within[next].0)
         });
         if inside && near.meets(&b.expanded(tol)) {
             if group.is_empty() {
@@ -1668,7 +1837,14 @@ fn line_scan(
     let (curve, (s0, s1)) = (b.curve(), b.range());
     let (origin, direction) = (line.origin(), line.direction());
     let across = normal.cross(direction);
-    let foot = |s: f64| (curve.eval(s) - origin).dot(direction).clamp(t0, t1);
+    let foot = |s: f64| {
+        clamp_exact(
+            (curve.eval(s) - origin).dot(direction),
+            t0,
+            t1,
+            "the foot on the whole line clamped into its range, whose nearest point beyond it is the end",
+        )
+    };
     // g, g′ and g″ at s.
     let signed = |s: f64| {
         let d = curve.derivatives(s, 2);
@@ -1728,9 +1904,17 @@ fn line_values(
 ) -> Result<(), IntersectionError> {
     let failed = |s: f64| IntersectionError::NotConverged(b.eval(s));
     let gs: Vec<[f64; 3]> = values.iter().map(|&s| evaluate(s)).collect();
+    // Where g lies within the tolerance of the line (a signed distance), an extremum of it is a candidate.
+    let near = |g: f64| classify(g, tol) == Comparison::Within;
+    // The signs of g and g′ at the ends of a bracket of a root search, whose precondition they are; at a zero the value
+    // is a candidate itself.
+    let changes_sign = |x: f64, y: f64| {
+        let (x, y) = (bracket_sign(x), bracket_sign(y));
+        x != Ordering::Equal && y != Ordering::Equal && x != y
+    };
     for i in 0..values.len() {
         let [g, slope, _] = gs[i];
-        if g == 0.0 || (slope == 0.0 && g.abs() <= tol) {
+        if bracket_sign(g) == Ordering::Equal || (bracket_sign(slope) == Ordering::Equal && near(g)) {
             candidate(foot(values[i]), values[i]);
         }
         let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
@@ -1738,7 +1922,7 @@ fn line_values(
         };
         // The interval as monotone pieces: split at the extremum of g where g′ changes sign.
         let mut pieces = [(values[i], g), (values[i + 1], h), (values[i + 1], h)];
-        if (slope < 0.0) != (next_slope < 0.0) && slope != 0.0 && next_slope != 0.0 {
+        if changes_sign(slope, next_slope) {
             let m = Roots::find_in(
                 |x| {
                     let [_, d, dd] = signed(x);
@@ -1750,14 +1934,17 @@ fn line_values(
             )
             .map_err(|_| failed(values[i]))?;
             let at = signed(m)[0];
-            if at.abs() <= tol {
+            if near(at) {
                 candidate(foot(m), m);
             }
             pieces[1] = (m, at);
         }
         for w in pieces.windows(2) {
             let ((x, gx), (y, gy)) = (w[0], w[1]);
-            if x < y && (gx < 0.0) != (gy < 0.0) && gx != 0.0 && gy != 0.0 {
+            // The third piece is empty where there is no extremum: its ends are the same value.
+            let ascending =
+                compare_exact(x, y, "the ends of the pieces of an interval, ordered by the split") == Ordering::Less;
+            if ascending && changes_sign(gx, gy) {
                 let s = Roots::find_in(
                     |x| {
                         let [v, d, _] = signed(x);

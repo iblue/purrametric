@@ -227,8 +227,8 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
     if compare_exact(
         first,
         t1,
-        "the representative against the end of the range, which the foot must not pass: beyond it the nearer end is the \
-         foot",
+        "the representative against the end of the range, which the foot must not pass: beyond it the nearer end is \
+         the foot",
     ) != Ordering::Greater
     {
         return (first, point.dist(circle.eval(first)));
