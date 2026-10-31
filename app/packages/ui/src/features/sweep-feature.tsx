@@ -2,7 +2,7 @@
 // of the regions, and what happens to the bodies (a new body, added to, removed from or intersected with bodies of a
 // scope).
 import type { NameId } from '@purrametric/protocol';
-import { type AppState, viewObjects } from '@purrametric/store';
+import { type AppState, viewObjects, toggled } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
@@ -13,7 +13,6 @@ import {
   openPage,
   type SelectionField,
   type SpecOf,
-  toggled,
 } from './feature-module';
 import {
   newOperation,

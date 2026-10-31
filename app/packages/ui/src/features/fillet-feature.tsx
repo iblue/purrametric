@@ -1,7 +1,7 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, and whether edges that
 // continue a chosen edge tangentially are taken along.
 import type { FilletSet, Revived } from '@purrametric/protocol';
-import { type AppState, viewObjects } from '@purrametric/store';
+import { type AppState, viewObjects, toggled } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { useTranslate, useUiContext } from '../context';
@@ -16,7 +16,6 @@ import {
   type PickedObject,
   type SelectionField,
   type SpecOf,
-  toggled,
 } from './feature-module';
 
 type FilletSpec = SpecOf<'fillet'>;

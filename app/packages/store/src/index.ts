@@ -90,6 +90,7 @@ export {
   type NameTable,
   nameText,
   type NameVocabulary,
+  toggled,
 } from './names';
 export type { Notice, NoticeMessage } from './notices';
 export {

@@ -39,7 +39,7 @@ import {
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type Spec } from './mode';
-import { addNames, EMPTY_NAMES, type NameTable } from './names';
+import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
@@ -725,11 +725,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     toggleSelected(name) {
-      store.setState((state) => ({
-        selection: state.selection.includes(name)
-          ? state.selection.filter((selected) => selected !== name)
-          : [...state.selection, name],
-      }));
+      store.setState((state) => ({ selection: toggled(state.selection, name) }));
     },
 
     setHover(name) {

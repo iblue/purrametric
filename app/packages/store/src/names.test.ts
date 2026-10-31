@@ -1,7 +1,7 @@
 import type { LinkView, NameNode } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, nameLabel, nameText, type NameVocabulary } from './names';
+import { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, nameLabel, nameText, type NameVocabulary, toggled } from './names';
 
 /** Words in brackets, so that the test sees which come from the vocabulary. */
 const WORDS: NameVocabulary = {
@@ -168,5 +168,15 @@ describe('nameLabel', () => {
       chain.push({ id: 1000 + depth, body: { type: 'linked', base: 1000 + depth - 1, link: LINK } });
     }
     expect(nameLabel(addNames(EMPTY_NAMES, chain), 1000 + NAME_TEXT_DEPTH + 1, WORDS)).toBe('…');
+  });
+});
+
+describe('toggled', () => {
+  it('appends a name that is not in the list', () => {
+    expect(toggled([1, 2], 3)).toEqual([1, 2, 3]);
+  });
+
+  it('removes a name that is in the list and keeps the order of the rest', () => {
+    expect(toggled([1, 2, 3], 2)).toEqual([1, 3]);
   });
 });

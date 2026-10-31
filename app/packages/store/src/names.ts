@@ -5,6 +5,11 @@
 // the tokens.
 import type { NameBody, NameId, NameNode, Revived } from '@purrametric/protocol';
 
+/** A list of names with one toggled: removed if it is in it, else appended. */
+export function toggled(names: readonly NameId[], name: NameId): readonly NameId[] {
+  return names.includes(name) ? names.filter((other) => other !== name) : [...names, name];
+}
+
 /** The name nodes of the session, by their id. */
 export type NameTable = ReadonlyMap<NameId, Revived<NameBody>>;
 

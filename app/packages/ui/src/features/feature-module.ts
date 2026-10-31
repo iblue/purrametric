@@ -163,8 +163,3 @@ export function nameItems(names: readonly NameId[]): readonly PickedItem[] {
 export function itemName(item: PickedItem): NameId | null {
   return item.kind === 'name' ? item.name : null;
 }
-
-/** A list of names with one toggled: removed if it is in it, else appended. */
-export function toggled(names: readonly NameId[], name: NameId): readonly NameId[] {
-  return names.includes(name) ? names.filter((other) => other !== name) : [...names, name];
-}

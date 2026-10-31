@@ -2,11 +2,11 @@
 // the field of the regions, and the result kind with its scope (a new body, or added to, removed from or intersected
 // with bodies). The kernel shares the same result kind among the three.
 import type { NameId, Revived, ToolOperation } from '@purrametric/protocol';
-import { type AppState, bodyNames, bodyOfFace, sketchOfRegion } from '@purrametric/store';
+import { type AppState, bodyNames, bodyOfFace, sketchOfRegion, toggled } from '@purrametric/store';
 
 import { useUiContext } from '../context';
 import { type IconChoiceOption, IconChoiceField, Section, SelectionBox } from './fields';
-import { nameItems, type SpecField, toggled } from './feature-module';
+import { nameItems, type SpecField } from './feature-module';
 
 type Operation = Revived<ToolOperation>;
 
