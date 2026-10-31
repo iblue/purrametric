@@ -125,8 +125,8 @@ pub use nurbs::{EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGU
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use pcurve::PCurve;
 pub use periodic::{
-    clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_up_to, representative_from,
-    representative_in, representative_up_to, rest_of_period, unroll,
+    clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,
+    representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
 pub use plane::Plane;
 pub use sinusoid2::Sinusoid2;

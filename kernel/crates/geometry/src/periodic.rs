@@ -1,7 +1,7 @@
 //! Parameters in periodic directions: unrolling a value next to a reference, the representative of a value at either
-//! end of a range, clamping a value into a range across the period, testing whether a range covers a whole period or
-//! contains an angle, and the spans of an angle parameter. Every reduction of a periodic value in the kernel goes
-//! through these functions.
+//! end of a range, the periods at which two ranges meet, clamping a value into a range across the period, testing
+//! whether a range covers a whole period or contains an angle, and the spans of an angle parameter. Every reduction of
+//! a periodic value in the kernel goes through these functions.
 //!
 //! A periodic parameter is unbounded (see the crate documentation): u and u + P name the same point, and whoever
 //! creates parameters picks the representative next to the previous one instead of reducing into [0, P).
@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_numerics::{
-    Comparison, clamp_exact, compare_exact, compare_parameters, is_finite_range, is_sliver, larger_exact,
+    Comparison, Range, clamp_exact, compare_exact, compare_parameters, is_finite_range, is_sliver, larger_exact,
 };
 
 /// The representative of `value` modulo `period` that lies nearest to `near`: `value + k · period` with the integer
@@ -110,6 +110,35 @@ pub fn periods_up_to(value: f64, hi: f64, period: f64) -> f64 {
         "a period is positive, got {period}"
     );
     ((hi - value) / period).floor()
+}
+
+/// The multiples k of `period` at which `moved`, shifted by k periods, meets `target`, ascending; without a period 0
+/// if the two meet, otherwise none. The ranges are closed and taken exactly, so a touch counts as a meeting: they are
+/// typically bounds of enclosing boxes, and a candidate too many costs a test where one too few loses a hit.
+///
+/// Decision: two [`Range`]s, not pairs of numbers, which would also take the ends of an empty box. A range is never
+/// empty, so whoever holds a box that may be empty answers for it. Rejected: reading the ends +∞ and −∞ of such a box
+/// through the saturation of a cast to an integer, a meaning that no type states.
+///
+/// # Preconditions
+/// `period`, if given, is positive, and then both ranges are finite.
+///
+/// # Cost
+/// O(1).
+pub fn periods_meeting(moved: Range, target: Range, period: Option<f64>) -> std::ops::Range<i64> {
+    match period {
+        Some(p) => {
+            assert!(
+                is_finite_range(moved.lo(), moved.hi()) && is_finite_range(target.lo(), target.hi()),
+                "periods are counted between finite ranges, got {moved:?} and {target:?}"
+            );
+            let first = periods_from(moved.hi(), target.lo(), p) as i64;
+            let last = periods_up_to(moved.lo(), target.hi(), p) as i64;
+            first..last + 1
+        }
+        None if moved.meet_exact(target).is_some() => 0..1,
+        None => 0..0,
+    }
 }
 
 /// The representative of `value` in [lo, hi]: with a period the first one from `lo` on ([`representative_from`]),
@@ -429,6 +458,75 @@ mod tests {
         assert_eq!(periods_up_to(-0.5, TAU, TAU), 1.0);
         assert_eq!(periods_up_to(3.0 * TAU + 0.5, TAU, TAU), -3.0);
         assert_eq!(periods_up_to(TAU, TAU, TAU), 0.0);
+    }
+
+    #[test]
+    fn periods_meeting_counts_a_touch_at_either_end() {
+        let moved = Range::new(0.0, 1.0);
+        assert_eq!(periods_meeting(moved, Range::new(1.0, 2.0), Some(4.0)), 0..1);
+        assert_eq!(periods_meeting(moved, Range::new(-1.0, 0.0), Some(4.0)), 0..1);
+        assert_eq!(
+            periods_meeting(moved, Range::new(5.0, 6.0), Some(4.0)),
+            1..2,
+            "touching the next copy"
+        );
+    }
+
+    #[test]
+    fn a_range_between_two_copies_meets_none() {
+        assert!(periods_meeting(Range::new(0.0, 1.0), Range::new(1.5, 3.5), Some(4.0)).is_empty());
+    }
+
+    #[test]
+    fn a_range_of_several_periods_meets_several_copies() {
+        assert_eq!(
+            periods_meeting(Range::new(0.0, 1.0), Range::new(-3.5, 9.0), Some(4.0)),
+            -1..3
+        );
+    }
+
+    #[test]
+    fn a_point_meets_where_its_value_has_representatives() {
+        let (lo, hi) = (-2.5, 7.25);
+        for level in [-3.0, 0.0, 0.5, 1.25] {
+            let shifts = periods_meeting(Range::point(level), Range::new(lo, hi), Some(1.5));
+            let first = periods_from(level, lo, 1.5) as i64;
+            let last = periods_up_to(level, hi, 1.5) as i64;
+            assert_eq!(shifts, first..last + 1, "{level}");
+        }
+    }
+
+    #[test]
+    fn without_a_period_only_the_ranges_themselves_meet() {
+        let moved = Range::new(0.0, 1.0);
+        assert_eq!(periods_meeting(moved, Range::new(0.5, 3.0), None), 0..1);
+        assert_eq!(periods_meeting(moved, Range::new(1.0, 3.0), None), 0..1, "a touch");
+        assert!(periods_meeting(moved, Range::new(1.5, 3.0), None).is_empty());
+    }
+
+    #[test]
+    fn periods_meeting_agrees_with_trying_every_period() {
+        let period = 0.75;
+        let ranges = [(0.0, 0.0), (0.1, 0.4), (-1.3, 0.2), (2.0, 5.5), (-0.75, 0.75)];
+        for (a, b) in ranges {
+            for (c, d) in ranges {
+                let (moved, target) = (Range::new(a, b), Range::new(c, d));
+                let tried: Vec<i64> = (-20..20)
+                    .filter(|&k| {
+                        let turn = k as f64 * period;
+                        Range::new(a + turn, b + turn).meet_exact(target).is_some()
+                    })
+                    .collect();
+                let meeting: Vec<i64> = periods_meeting(moved, target, Some(period)).collect();
+                assert_eq!(meeting, tried, "{moved:?} {target:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "finite ranges")]
+    fn an_unbounded_range_has_no_count_of_periods() {
+        let _ = periods_meeting(Range::ALL, Range::new(0.0, 1.0), Some(TAU));
     }
 
     #[test]

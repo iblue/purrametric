@@ -9,11 +9,11 @@
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurvePoint};
-use pm_geometry::{Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_from, periods_up_to};
+use pm_geometry::{Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_meeting};
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Comparison, Vec2, atan2, classify as classify_value, compare_exact, compare_with_tolerance,
+    Box2, Comparison, Range, Vec2, atan2, classify as classify_value, compare_exact, compare_with_tolerance,
     is_tangent_within, larger_exact, parameter_resolution_at,
 };
 use pm_topology::LanePos;
@@ -290,7 +290,7 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
 ) -> Option<()> {
     let segment = PCurve::Line2(Line2::new(start, direction));
     let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
-    let (pu, pv) = source.surface().periods();
+    let periods = source.surface().periods();
     let mut lane_hits = |lane: LanePos, shift: Vec2| -> Option<()> {
         let edge = source.lane_edge(lane);
         let (t0, t1) = (edge.t0(), edge.t1());
@@ -322,28 +322,19 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
         }
         Some(())
     };
-    let shift_of = |ku: i64, kv: i64| Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
     match index {
         Some(ix) => {
-            let range = ix.range();
-            for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
-                for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
-                    let shift = shift_of(ku, kv);
-                    for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
-                        lane_hits(lane, shift)?;
-                    }
+            for shift in shifts(ix.range(), reach, periods) {
+                for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
+                    lane_hits(lane, shift)?;
                 }
             }
         }
         None => {
             for r#loop in 0..source.loop_count() {
-                let range = source.loop_uv_box(r#loop);
-                for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
-                    for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
-                        let shift = shift_of(ku, kv);
-                        for index in 0..source.lane_count(r#loop) {
-                            lane_hits(LanePos { r#loop, index }, shift)?;
-                        }
+                for shift in shifts(source.loop_uv_box(r#loop), reach, periods) {
+                    for index in 0..source.lane_count(r#loop) {
+                        lane_hits(LanePos { r#loop, index }, shift)?;
                     }
                 }
             }
@@ -389,28 +380,23 @@ pub(crate) fn first_crossing<'c>(
 ) -> Option<f64> {
     let segment = PCurve::Line2(Line2::new(start, direction));
     let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
-    let (pu, pv) = surface.periods();
     let mut first: Option<f64> = None;
     for (curve, t0, t1) in curves {
-        let range = curve.bounding_box(t0, t1);
-        for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
-            for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
-                let shift = Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
-                let shifted = curve.shifted(shift);
-                for p in segment_meets(&segment, reach, length, &shifted, t0, t1)? {
-                    if at_path_start(p.t) {
-                        continue;
-                    }
-                    let nearer = first.is_none_or(|f| {
-                        compare_exact(
-                            p.t,
-                            f,
-                            "arc lengths along one segment, the first of which wins; a tie is the same distance",
-                        ) == Ordering::Less
-                    });
-                    if nearer {
-                        first = Some(p.t);
-                    }
+        for shift in shifts(curve.bounding_box(t0, t1), reach, surface.periods()) {
+            let shifted = curve.shifted(shift);
+            for p in segment_meets(&segment, reach, length, &shifted, t0, t1)? {
+                if at_path_start(p.t) {
+                    continue;
+                }
+                let nearer = first.is_none_or(|f| {
+                    compare_exact(
+                        p.t,
+                        f,
+                        "arc lengths along one segment, the first of which wins; a tie is the same distance",
+                    ) == Ordering::Less
+                });
+                if nearer {
+                    first = Some(p.t);
                 }
             }
         }
@@ -418,25 +404,23 @@ pub(crate) fn first_crossing<'c>(
     first
 }
 
-/// The multiples k of the period at which the range [lo, hi] of a loop, shifted by k periods, can meet the range
-/// [from, to] of a segment; without a period 0 if the ranges meet, otherwise none.
-fn shifts(period: Option<f64>, (from, to): (f64, f64), (lo, hi): (f64, f64)) -> std::ops::Range<i64> {
-    match period {
-        Some(p) => {
-            let first = periods_from(hi, from, p) as i64;
-            let last = periods_up_to(lo, to, p) as i64;
-            first..last + 1
-        }
-        None => {
-            // Bounds of boxes, which enclose conservatively (the range of the segment is grown by the tolerance): a
-            // touch counts as a meeting, so they compare exactly.
-            let meet = compare_exact(lo, to, "bounds of enclosing boxes, of which a touch is a meeting")
-                != Ordering::Greater
-                && compare_exact(from, hi, "bounds of enclosing boxes, of which a touch is a meeting")
-                    != Ordering::Greater;
-            if meet { 0..1 } else { 0..0 }
-        }
-    }
+/// The shifts by multiples of the periods (u, v) at which the box `range` can reach the box `reach` of a segment, u
+/// by u and in each v by v; none for an empty box, that of a face without lanes. Without a period the coordinate of
+/// the shift is 0.
+fn shifts(range: Box2, reach: Box2, (pu, pv): (Option<f64>, Option<f64>)) -> impl Iterator<Item = Vec2> {
+    let axis = |b: Box2, k: usize| Range::new(b.min.component(k), b.max.component(k));
+    let (us, vs) = if range.is_empty() {
+        (0..0, 0..0)
+    } else {
+        (
+            periods_meeting(axis(range, 0), axis(reach, 0), pu),
+            periods_meeting(axis(range, 1), axis(reach, 1), pv),
+        )
+    };
+    us.flat_map(move |ku| {
+        vs.clone()
+            .map(move |kv| Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0)))
+    })
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::inner_point`].

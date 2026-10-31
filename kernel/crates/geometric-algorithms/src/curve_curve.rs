@@ -43,7 +43,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Line, Wave, WaveZeros, clamp_periodic, periods_from, periods_up_to, representative_in,
+    Circle, Curve, CurveEval, Line, Wave, WaveZeros, clamp_periodic, periods_meeting, representative_in,
 };
 use pm_numerics::{
     Box3, Comparison, Lipschitz, MODEL_EXTENT, Meeting, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact,
@@ -853,30 +853,27 @@ impl Pair<'_> {
             Ordering::Less => -1.0,
         };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
-        let (jl, jh) = Range::spanning(ja, jb).ends();
-        let first = periods_from(jh, self.t0, TAU);
-        let last = periods_up_to(jl, self.t1, TAU);
-        let mut k = first;
-        while compare_exact(k, last, "counts of periods, whole numbers") != Ordering::Greater {
+        let (own, other) = (Range::new(self.t0, self.t1), Range::spanning(ja, jb));
+        for k in periods_meeting(other, own, Some(TAU)) {
+            let turn = TAU * k as f64;
             // Ranges that meet within the parameter resolution share a point: a piece of no length, a touch.
-            let meeting = Range::new(self.t0, self.t1).meet(Range::new(jl + TAU * k, jh + TAU * k));
+            let meeting = own.meet(Range::new(other.lo() + turn, other.hi() + turn));
             if let Meeting::Overlap(piece) | Meeting::Touch(piece) = meeting {
                 let (lo, hi) = piece.ends();
                 // The length of the piece on the circle against the tolerance: within it, a point.
                 if classify(c1.radius() * (hi - lo), self.tol) != Comparison::Greater {
                     let middle = (lo + hi) / 2.0;
-                    let s = (middle - TAU * k - phi0) * sign;
+                    let s = (middle - turn - phi0) * sign;
                     if let Some(ts) = self.settle(middle, s) {
                         points.push(self.point(ts, Contact::Tangential));
                     }
                 } else {
-                    let s_of = |t: f64| (t - TAU * k - phi0) * sign;
+                    let s_of = |t: f64| (t - turn - phi0) * sign;
                     if let Some(o) = self.overlap_with(lo, hi, s_of(lo), s_of(hi)) {
                         overlaps.push(o);
                     }
                 }
             }
-            k += 1.0;
         }
     }
 

@@ -14,11 +14,11 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
     Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, covers_period,
-    periods_from, periods_up_to, representative_from, unroll,
+    periods_meeting, representative_from, unroll,
 };
 use pm_numerics::{
-    Isolated, LINEAR_RESOLUTION, Lipschitz, SolveError, Vec2, clamp_exact, compare_exact, is_sliver, larger_exact,
-    parameter_resolution_at, smaller_exact,
+    Isolated, LINEAR_RESOLUTION, Lipschitz, Range, SolveError, Vec2, clamp_exact, compare_exact, is_sliver,
+    larger_exact, parameter_resolution_at, smaller_exact,
 };
 
 use crate::IntersectionError;
@@ -454,12 +454,10 @@ fn within(
             // The copies of lo and hi that the box of the coordinate over the range reaches, from the first at or
             // above its minimum to the last at or below its maximum; a level outside the box has no zero.
             let range = pcurve.bounding_box(t0, t1);
-            let (min, max) = (range.min.component(axis), range.max.component(axis));
+            let reach = Range::new(range.min.component(axis), range.max.component(axis));
             let mut levels = Vec::new();
             for level in [lo, hi] {
-                let first = periods_from(level, min, p) as i64;
-                let last = periods_up_to(level, max, p) as i64;
-                levels.extend((first..=last).map(|k| level + k as f64 * p));
+                levels.extend(periods_meeting(Range::point(level), reach, Some(p)).map(|k| level + k as f64 * p));
             }
             levels
         }
