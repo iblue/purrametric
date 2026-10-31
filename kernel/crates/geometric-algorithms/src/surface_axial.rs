@@ -34,7 +34,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface, covers_period};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Meeting, Range, Vec2, Vec3, atan2, classify,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Meeting, Range, TARGET_DIVISOR, Vec2, Vec3, atan2, classify,
     compare_exact, compare_with_tolerance, largest_exact,
 };
 
@@ -180,11 +180,18 @@ fn along(axis: &Axis, d: Vec3) -> f64 {
     }
 }
 
-/// True if the axis of the sphere `sp` is the common axis `axis` by the angular resolution: the sine of the angle
-/// between them within it. About its own axis a circle is a line of constant v on the sphere; about another one its
-/// curve there is fitted.
+/// How far a curve taken for exact may lie off the circle it stands for: the target of the linear resolution, so that
+/// the lane stays well within the tolerance of its edge, as for every exact lift. Depends on [`LINEAR_RESOLUTION`] and
+/// [`TARGET_DIVISOR`].
+const EXACT_LIFT_DEVIATION: f64 = LINEAR_RESOLUTION / TARGET_DIVISOR;
+
+/// True if the axis of the sphere `sp` is the common axis `axis`: the sine of the angle between them times the radius,
+/// by which a circle tilted by it leaves a line of constant v, within [`EXACT_LIFT_DEVIATION`]. About its own axis a
+/// circle is a line of constant v on the sphere; about another one its curve there is fitted.
 fn about_own_axis(sp: &Sphere, axis: &Axis) -> bool {
-    classify(sp.frame().z().cross(axis.z).length(), ANGULAR_RESOLUTION) == Comparison::Within
+    sp.frame()
+        .z()
+        .is_parallel_within(axis.z, sp.radius(), EXACT_LIFT_DEVIATION)
 }
 
 /// The profile of `s` about `axis` within the search region (`uv` its parameter range on `s`); empty if it misses the
@@ -347,11 +354,15 @@ fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> Lift {
         unreachable!("the curve about an axis is a circle")
     };
     // A great circle in a plane through the axis of the sphere runs through both poles along two meridians: its centre
-    // and radius those of the sphere within the linear resolution, its unit normal perpendicular to the axis within
-    // the angular resolution. Otherwise its curve is fitted.
+    // and radius those of the sphere within the linear resolution, its unit normal perpendicular to the axis over the
+    // radius within the deviation of an exact lift. Otherwise its curve is fitted.
     let great = c.frame().origin().coincides(f.origin(), LINEAR_RESOLUTION)
         && compare_with_tolerance(c.radius(), sp.radius(), LINEAR_RESOLUTION) == Comparison::Within;
-    if great && classify(c.frame().z().dot(f.z()), ANGULAR_RESOLUTION) == Comparison::Within {
+    if great
+        && c.frame()
+            .z()
+            .is_perpendicular_within(f.z(), sp.radius(), EXACT_LIFT_DEVIATION)
+    {
         let north = f.origin() + f.z() * sp.radius();
         let local = c.frame().local(north);
         let t_north = local.azimuth();
