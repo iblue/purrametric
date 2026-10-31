@@ -694,7 +694,9 @@ def write_index(fns):
 
 (OUT / 'fn').mkdir(parents=True, exist_ok=True)
 (OUT / 'src').mkdir(parents=True, exist_ok=True)
+written = set()
 for f in chosen:
+    written.add(OUT / 'fn' / f"{f['slug']}.html")
     (OUT / 'fn' / f"{f['slug']}.html").write_text(fn_page(f))
 
 for file in sorted(FILES):
@@ -707,7 +709,14 @@ for file in sorted(FILES):
         f'<span class="crumbs">{file}</span></nav>'
         f'<pre class="src-page">{rows}</pre></main>'
     )
+    written.add(OUT / 'src' / flat(file))
     (OUT / 'src' / flat(file)).write_text(document(file.split('/')[-1], body))
+
+# A page of a function that is gone would stay with links into a source that has moved on. It goes only now, after the
+# new pages are there, so that the documentation stays readable while it is built.
+for page in [*(OUT / 'fn').iterdir(), *(OUT / 'src').iterdir()]:
+    if page not in written:
+        page.unlink()
 
 # ---- what the instruments need, with links
 for key, s in BUNDLE['snippets'].items():

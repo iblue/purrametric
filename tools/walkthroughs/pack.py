@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Packs the recorded cases: one gzipped, base64 blob per case, loaded when the case is opened.
+"""Packs the recorded cases: one gzipped, base64 blob per case, loaded when the case is opened. A case whose recording
+and packer are unchanged keeps its blob, which saves parsing and compressing it.
 
 pack.py <kernel directory> <directory of the recording> <output directory> <file of the bundle>
 """
 
-import base64, gzip, json, pathlib, re, sys, tomllib
+import base64, gzip, hashlib, json, pathlib, re, sys, tomllib
 
 KERNEL, DATA, OUT, BUNDLE = (pathlib.Path(x) for x in sys.argv[1:5])
+KEPT = BUNDLE.parent / 'packed'
 REPO = KERNEL / 'crates'
 STEPS = tomllib.loads((KERNEL / 'walkthroughs/steps.toml').read_text())['step']
 
@@ -300,6 +302,8 @@ SURFACE_BLEND = ('fold.', 'procedural.')
 
 
 def pack_case(kind, case):
+    """The blob of a case and, per step key, the case and stop that show it."""
+    homes = {}
     table = Table()
     runs = []
     for k, stop in enumerate(case['runs']):
@@ -355,23 +359,48 @@ def pack_case(kind, case):
 
         def visit(items):
             for s in items:
-                HOMES.setdefault(kind, {}).setdefault(s['key'], [case['id'], len(runs) - 1])
+                homes.setdefault(s['key'], [case['id'], len(runs) - 1])
                 visit(s['kids'])
 
         visit(steps)
     blob = json.dumps({'runs': runs, 'shapes': table.shapes}, separators=(',', ':')).encode()
-    return base64.b64encode(gzip.compress(blob, 9)).decode(), len(blob)
+    return base64.b64encode(gzip.compress(blob, 9)).decode(), homes
+
+
+def case_key(kind, case):
+    """What decides the blob of a case: this packer and the recording of its stops."""
+    h = hashlib.sha256(pathlib.Path(__file__).read_bytes())
+    for k in range(len(case['runs'])):
+        path = DATA / kind / f"{case['id']}-{k}.json"
+        h.update(path.read_bytes() if path.exists() else b'no recording')
+    return h.hexdigest()
+
+
+def kept_case(kind, case):
+    """Writes the blob of a case unless it is kept from an earlier build; gives its homes and its size."""
+    target = OUT / 'data' / f"{kind}-{case['id']}.js"
+    record = KEPT / f"{kind}-{case['id']}.json"
+    key = case_key(kind, case)
+    kept = json.loads(record.read_text()) if record.exists() else None
+    if kept and kept['key'] == key and target.exists():
+        return kept['homes'], target.stat().st_size
+    b64, homes = pack_case(kind, case)
+    target.write_text(f'PM_CASE("{kind}/{case["id"]}","{b64}");\n')
+    record.write_text(json.dumps({'key': key, 'homes': homes}))
+    return homes, len(b64)
 
 
 blocks, index, total = [], {}, 0
 for kind in ('blend', 'surface_intersect'):
     meta = json.loads((DATA / f'{kind}.index.json').read_text())
     cases = []
+    (OUT / 'data').mkdir(parents=True, exist_ok=True)
+    KEPT.mkdir(parents=True, exist_ok=True)
     for case in meta['cases']:
-        b64, raw = pack_case(kind, case)
-        total += len(b64)
-        (OUT / 'data').mkdir(parents=True, exist_ok=True)
-        (OUT / 'data' / f"{kind}-{case['id']}.js").write_text(f'PM_CASE("{kind}/{case["id"]}","{b64}");\n')
+        homes, size = kept_case(kind, case)
+        total += size
+        for key, home in homes.items():
+            HOMES.setdefault(kind, {}).setdefault(key, home)
         cases.append(
             {k: case[k] for k in ('id', 'title', 'group', 'why', 'part', 'model', 'test')}
             | {'stops': [{'param': r['param'], 'actual': r['actual']} for r in case['runs']]}

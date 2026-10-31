@@ -166,7 +166,7 @@ Geometrie, die der Kernel nicht ohnehin hat, gehört in einen eigenen `TraceValu
 
 Die Zeiten eines Schritts kommen aus einem eigenen Lauf auf der Stufe `TraceLevel::Steps`, die nur Schlüssel und Uhrzeit festhält. Ein Lauf auf `Full` wäre falsch, weil er auch die Kopien für die Bilder misst. Pro Stopp zählt der Median aus `TIMING_RUNS` Läufen, und die Reihenfolge der Schlüssel muss der des Laufs auf `Full` gleichen.
 
-Zeiten hängen von der Maschine ab. Deshalb stehen sie in der gebauten Doku, aber nie in einem Snapshot.
+Zeiten hängen von der Maschine ab. Deshalb stehen sie in der gebauten Doku, aber nie in einem Snapshot. Ein Stopp, der beim Bau nicht neu läuft (siehe [Bauen und lesen](#bauen-und-lesen)), behält die Zeiten seines letzten Laufs.
 
 ## Prüfen
 
@@ -191,7 +191,7 @@ Kataloge und Snapshots laufen in `cargo test --workspace` mit (`kernel/crates/te
 
 Die Doku wird lokal gebaut und bleibt lokal. Sie liegt in `kernel/target/walkthroughs` und wird nicht veröffentlicht. Geöffnet wird sie über `Docs` im Tab `Debug` der App oder direkt über `index.html` aus dem Dateisystem. Sie lädt nichts von außen, auch keine Bibliotheken und keine Schriften.
 
-Gebaut wird mit `npm run docs` in `app/`, in etwa drei Minuten. Das braucht `rust-analyzer` und läuft nicht bei `cargo build` oder `npm run dev` mit:
+Gebaut wird mit `npm run docs` in `app/`. Das braucht `rust-analyzer` und läuft nicht bei `cargo build` oder `npm run dev` mit:
 
 1. Die Kataloge laufen: Stopps auf `Full`, Zeiten auf `Steps`, Prüfung gegen Erwartung und Snapshot.
 2. `rust-analyzer lsif` liefert alle Referenzen.
@@ -200,6 +200,27 @@ Gebaut wird mit `npm run docs` in `app/`, in etwa drei Minuten. Das braucht `rus
 5. Eine Prüfung stellt sicher, dass kein interner Link ins Leere geht.
 
 Ohne Build antwortet der Entwicklungsserver unter `Docs` mit 404. Die Doku ist ein Build-Ergebnis, `cargo clean` löscht sie.
+
+Eine Stufe, deren Eingaben sich nicht geändert haben, läuft nicht noch einmal. Entschieden wird nach dem Inhalt der Eingaben, die Schlüssel liegen in `kernel/target/walkthroughs-work`:
+
+| Stufe | Läuft neu, wenn sich das ändert | Dauer |
+|---|---|---|
+| Binary | Code ohne Kommentare, den der Compiler für das Binary gelesen hat; Manifest, Lockfile, Toolchain; Parts | etwa 1 Minute nach einer Änderung tief im Kernel |
+| Stopp eines Falls | wie Binary, dazu seine eigenen Zeilen im Katalog (Part, Modell, Test, Parameter, Erwartung) und sein Snapshot | alle Stopps etwa 50 Sekunden |
+| Semantischer Index | der genaue Text des Quellcodes, denn er nennt Zeilen | etwa 75 Sekunden |
+| Paket eines Falls | seine Aufzeichnung, `pack.py` | alle Fälle etwa 15 Sekunden |
+| Seiten, Link-Prüfung | laufen immer | etwa 7 Sekunden |
+
+| Geändert | Dauer |
+|---|---|
+| nichts, oder nur `title` und `why` eines Falls | etwa 10 Sekunden |
+| ein Kommentar im Kernel | etwa 1,5 Minuten |
+| ein Stopp im Katalog | Zeit dieses Stopps dazu |
+| Code | etwa 3 Minuten, wie ein Bau von Grund auf |
+
+Ein Stopp wird nur übernommen, wenn er zuletzt bestanden hat. Ein Fehler bleibt also ein Fehler, und der Bau hält bei jedem Lauf wieder an ihm an. `cargo test --workspace` kennt den Schlüssel nicht und rechnet immer alle Stopps; das Gate hängt also nicht an diesem Cache.
+
+Ein Stopp, der mit `Internal.*` endet, nennt in `detail` eine Zeile des Codes. Nach einer reinen Änderung an Kommentaren kann sie verrutscht sein, bis sich der Code ändert. Wer sie braucht oder von Grund auf bauen will, löscht `kernel/target/walkthroughs-work`.
 
 ## Checkliste
 
@@ -221,3 +242,5 @@ Ohne Build antwortet der Entwicklungsserver unter `Docs` mit 404. Die Doku ist e
 - **Testfälle zeigen auf vorhandene Tests:** So gibt es nur ein Testsystem. Verworfen: eigene Szenarien nur für die Doku.
 - **Die Instrumentierung bleibt im Kernel:** Sie läuft im echten Code, nicht in einer Kopie. Mit Trace `Off` ist kein Mehraufwand messbar. Im WebAssembly-Kernel zeichnet `Trace::step` nichts auf, weil Texte und Closures die Datei sonst um 3,4 % statt um 0,5 % vergrößern; Walkthroughs laufen auf dem nativen Kernel. Verworfen: ein Cargo-Feature, das jedes Crate durchreichen müsste.
 - **Lokal statt veröffentlicht:** Die Doku gehört zum Stand des Codes im Arbeitsverzeichnis und enthält den Quelltext des Kernels.
+- **Wiederverwendung nach dem Inhalt ohne Kommentare:** Doku schreiben ist der häufigste Grund für einen Bau, und ein Kommentar ändert keinen Lauf. Die Aufzeichnung enthält deshalb keine Zeilen des Codes mehr. Verworfen: das Binary zu hashen, weil Kommentare über verschobene Zeilen auch das Binary ändern; Zeitstempel der Dateien, die jeder Checkout ändert; pro Fall zu ermitteln, welchen Code er durchläuft, weil eine vergessene Abhängigkeit still veraltete Seiten erzeugt.
+- **Der semantische Index wird bei jeder Textänderung neu gerechnet:** Seine Bereiche ließen sich über unveränderte Codezeilen auf den neuen Stand umrechnen, das spart bei einem Kommentar etwa eine Minute. Verworfen, solange der Bau nicht täglich daran hängt: Eine falsche Umrechnung erzeugt Aufrufer an falschen Stellen, und das prüft niemand.

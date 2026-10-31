@@ -7,9 +7,14 @@
 //! ```
 //!
 //! The catalogs are `walkthroughs/*.toml` below the kernel, the snapshots `walkthroughs/steps`. With `approve` it
-//! writes the snapshots that changed. It ends with status 1 if a stop gives something else than its catalog says, if two runs
-//! of a stop differ, if a step changed and is not approved, or if an error has neither a case nor an entry `uncovered`.
-//! The environment variable `ONLY` restricts it to one catalog.
+//! writes the snapshots that changed. It ends with status 1 if a stop gives something else than its catalog says, if
+//! two runs of a stop differ, if a step changed and is not approved, or if an error has neither a case nor an entry
+//! `uncovered`. The environment variable `ONLY` restricts it to one catalog.
+//!
+//! The environment variable `WALKTHROUGH_CODE` lets it reuse the output directory of an earlier run: its value is a
+//! key of everything that decides a stop besides its own lines in the catalog and its snapshot, that is the code of
+//! the kernel without comments and the parts. A stop that passed under the same key is not run again. Without the
+//! variable every stop runs, which is what the test of the catalogs relies on.
 #![cfg_attr(
     dylint_lib = "float_comparison",
     allow(
@@ -48,8 +53,9 @@ use pm_operations::{
 use pm_testing::{BugFiles, IntersectionTest};
 use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
 use pm_trace::{DrawnShape, RenderedValue, Span, Trace, TraceItem, TraceShape, TraceValue};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -225,10 +231,6 @@ fn drawn(value: &dyn TraceValue, q: Quality) -> Value {
     }
 }
 
-fn source(file: &str) -> &str {
-    file.split_once("crates/").map_or(file, |(_, rest)| rest)
-}
-
 /// The runs at [`TraceLevel::Steps`] per stop whose median is the time of a step: odd for a unique median, and three,
 /// as one slow run should not show while a stop stays quick enough to run often.
 const TIMING_RUNS: usize = 3;
@@ -294,8 +296,6 @@ fn entries(record: &TraceRecord, q: Quality, times: &[f64]) -> Value {
                     "ms": steps.next(),
                     "step": event.step,
                     "text": event.text,
-                    "file": source(event.location.0),
-                    "line": event.location.1,
                     "values": event.values.iter().map(|v| drawn(v.as_ref(), q)).collect::<Vec<_>>(),
                 }));
             }
@@ -1190,6 +1190,52 @@ fn run_intersection_test(test: &IntersectionTest) -> Stopped {
     }
 }
 
+/// A stop that passed: what the next run under the same key takes from it instead of running it.
+///
+/// Decision: a stop that ends in a bug is reused like any other, though its detail names a line of the code that a
+/// comment can move without changing the key. Telling it apart would not help: the binary is not rebuilt for a comment
+/// either, so it would report the old line again. Rejected: rebuilding for every comment, which costs more than the
+/// whole run of the catalogs saves.
+///
+/// Invariant: its output file was written by the run that wrote this record.
+#[derive(Deserialize, Serialize)]
+struct Settled {
+    key: String,
+    actual: String,
+    deterministic: Option<bool>,
+}
+
+impl Settled {
+    /// The record at `path` if it was written under `key`.
+    fn read(path: &Path, key: &str) -> Option<Settled> {
+        let settled: Settled = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+        (settled.key == key).then_some(settled)
+    }
+}
+
+/// The key of a stop: `code`, what the stop runs and must give, and its snapshot. The title and the explanation of its
+/// case stay out of it, they change no run.
+fn stop_key(code: &str, file: &str, case: &Case, p: f64, expect: Option<&str>, snapshot: &[u8]) -> String {
+    let (part, model, test) = (&case.part, &case.model, &case.test);
+    let bits = p.to_bits();
+    let mut hasher = Sha256::new();
+    hasher.update(format!(
+        "{code}\0{file}\0{part:?}\0{model:?}\0{test:?}\0{bits}\0{expect:?}\0"
+    ));
+    hasher.update(snapshot);
+    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether an outcome counts as an error the catalog reached.
+fn is_error(actual: &str) -> bool {
+    actual != "Built" && !actual.contains("branches")
+}
+
+/// The parameter of a stop as the pages read it: null for a case without stops.
+fn param_value(p: f64) -> Value {
+    if p.is_nan() { Value::Null } else { json!(p) }
+}
+
 fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
     let mut args = std::env::args().skip(1);
@@ -1205,6 +1251,7 @@ fn main() -> ExitCode {
     let mut coverage = BTreeMap::new();
     let (mut changed, mut uncovered_errors) = (0, 0);
     let only = std::env::var("ONLY").ok();
+    let code = std::env::var("WALKTHROUGH_CODE").ok();
     for (file, codes) in [
         ("blend", &BLEND_CODES[..]),
         ("surface_intersect", &INTERSECTION_CODES[..]),
@@ -1223,6 +1270,25 @@ fn main() -> ExitCode {
             }
             let mut runs = Vec::new();
             for (k, (p, expect)) in stops.iter().enumerate() {
+                let dir = out.join(file);
+                let output = dir.join(format!("{}-{k}.json", case.id));
+                let settled_path = dir.join(format!("{}-{k}.settled", case.id));
+                let path = snapshots.join(file).join(format!("{}-{k}.steps", case.id));
+                let key = code.as_ref().map(|code| {
+                    let snapshot = fs::read(&path).unwrap_or_default();
+                    stop_key(code, file, case, *p, expect.as_deref(), &snapshot)
+                });
+                if let Some(settled) = key.as_ref().and_then(|key| Settled::read(&settled_path, key))
+                    && output.is_file()
+                {
+                    println!("{file}/{} stop {p}: {} (unchanged)", case.id, settled.actual);
+                    report.push(json!({"case": case.id, "ok": true, "det": settled.deterministic}));
+                    if is_error(&settled.actual) {
+                        reached.entry(settled.actual.clone()).or_insert_with(|| case.id.clone());
+                    }
+                    runs.push(json!({"param": param_value(*p), "expect": expect, "actual": settled.actual}));
+                    continue;
+                }
                 let start = std::time::Instant::now();
                 let stopped = if let Some(model) = &case.model {
                     if file == "blend" {
@@ -1254,16 +1320,17 @@ fn main() -> ExitCode {
                     stopped.deterministic
                 );
                 report.push(json!({"case": case.id, "ok": ok, "det": stopped.deterministic}));
-                if stopped.actual != "Built" && !stopped.actual.contains("branches") {
+                if is_error(&stopped.actual) {
                     reached.entry(stopped.actual.clone()).or_insert_with(|| case.id.clone());
                 }
-                let path = snapshots.join(file).join(format!("{}-{k}.steps", case.id));
+                let mut matches_snapshot = false;
                 if approve {
                     fs::create_dir_all(path.parent().expect("a directory")).expect("the snapshots");
                     fs::write(&path, &stopped.print).expect("write");
                 } else {
                     let old = fs::read_to_string(&path).unwrap_or_default();
-                    if old != stopped.print {
+                    matches_snapshot = old == stopped.print;
+                    if !matches_snapshot {
                         let first = old.lines().zip(stopped.print.lines()).position(|(a, b)| a != b);
                         let line = first.unwrap_or(old.lines().count().min(stopped.print.lines().count()));
                         println!(
@@ -1276,17 +1343,24 @@ fn main() -> ExitCode {
                     }
                 }
                 let mut data = stopped.data;
-                data["param"] = json!(if p.is_nan() { Value::Null } else { json!(p) });
+                data["param"] = param_value(*p);
                 data["expect"] = json!(expect);
                 data["ok"] = json!(ok);
                 data["detail"] = json!(stopped.detail.chars().take(500).collect::<String>());
-                let dir = out.join(file);
                 fs::create_dir_all(&dir).expect("the output");
-                fs::write(
-                    dir.join(format!("{}-{k}.json", case.id)),
-                    serde_json::to_string(&data).expect("json"),
-                )
-                .expect("write");
+                fs::write(&output, serde_json::to_string(&data).expect("json")).expect("write");
+                if let Some(key) = key
+                    && ok
+                    && matches_snapshot
+                    && stopped.deterministic != Some(false)
+                {
+                    let settled = Settled {
+                        key,
+                        actual: stopped.actual,
+                        deterministic: stopped.deterministic,
+                    };
+                    fs::write(&settled_path, serde_json::to_string(&settled).expect("json")).expect("write");
+                }
                 runs.push(json!({"param": data["param"], "expect": expect, "actual": data["actual"]}));
             }
             cases.push(

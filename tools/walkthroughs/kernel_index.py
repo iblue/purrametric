@@ -6,6 +6,8 @@ kernel_index.py <kernel directory> <file of the semantic index> <output file>
 
 import json, pathlib, re, sys, collections
 
+from rust_source import comment_end, literal_end
+
 KEYWORD_FN = re.compile(r'\bfn\s+(\w+)\s*[<(]')
 TRAIT = re.compile(r'\btrait\s+(\w+)')
 MOD = re.compile(r'\bmod\s+(\w+)')
@@ -67,35 +69,13 @@ def scan(path, rel):
             line += 1
             header.append(c)
             i += 1
-        elif s.startswith('//', i):
-            j = s.find('\n', i)
-            i = n if j < 0 else j
-        elif s.startswith('/*', i):
-            j = s.find('*/', i)
-            line += s.count('\n', i, j)
-            i = j + 2
-        elif c == '"' or (
-            c == 'r' and re.match(r'r#*"', s[i : i + 8]) and (i == 0 or not s[i - 1].isalnum() and s[i - 1] != '_')
-        ):
-            if c == 'r':
-                hashes = re.match(r'r(#*)"', s[i : i + 8]).group(1)
-                j = s.find('"' + hashes, i + 2 + len(hashes)) + 1 + len(hashes)
-            else:
-                j = i + 1
-                while s[j] != '"':
-                    j += 2 if s[j] == '\\' else 1
-                j += 1
-            line += s.count('\n', i, j)
-            header.append('""')
-            i = j
-        elif c == "'":
-            m = re.match(r"'(\\.[^']*|[^\\'])'", s[i : i + 12])
-            if m:
-                header.append("' '")
-                i += m.end()
-            else:
-                header.append(c)
-                i += 1
+        elif (end := comment_end(s, i)) is not None:
+            line += s.count('\n', i, end)
+            i = end
+        elif (end := literal_end(s, i)) is not None:
+            line += s.count('\n', i, end)
+            header.append("' '" if c == "'" else '""')
+            i = end
         elif c in '([':
             paren += c == '('
             bracket += c == '['
@@ -158,8 +138,11 @@ def locate(fn, lines):
         t = lines[up].strip()
         if t.startswith('///'):
             doc.append(t[4:] if t.startswith('/// ') else t[3:])
-        elif t.startswith('#[') or t.startswith('#!') or t.endswith(')]') or t == ')]':
+        elif t.startswith('#[') or t.startswith('#!'):
             pass
+        elif t.endswith(')]'):
+            while not lines[up].strip().startswith('#['):
+                up -= 1
         else:
             break
         up -= 1
