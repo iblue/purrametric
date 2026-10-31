@@ -507,6 +507,40 @@ fn a_face_finds_a_lane_by_its_place_and_its_largest_edge_tolerance() {
 }
 
 #[test]
+fn the_largest_tolerance_of_an_edge_covers_the_edge_and_its_vertices() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("an edge");
+    let (edge, end) = (edge.id(), edge.end().expect("a vertex").id());
+    assert_eq!(world.edge(edge).largest_tolerance(), LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_vertex_tolerance(), LINEAR_RESOLUTION);
+    world.edge_mut(edge).set_tol(2.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_tolerance(), 2.0 * LINEAR_RESOLUTION);
+    assert_eq!(
+        world.edge(edge).largest_vertex_tolerance(),
+        LINEAR_RESOLUTION,
+        "the edge is no vertex"
+    );
+    world.vertex_mut(end).set_tol(3.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_tolerance(), 3.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_vertex_tolerance(), 3.0 * LINEAR_RESOLUTION);
+}
+
+#[test]
+fn the_largest_tolerance_of_a_ring_edge_is_that_of_the_edge_or_the_resolution() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let edge = world.body(body).edges().next().expect("a ring");
+    assert!(edge.is_ring());
+    let edge = edge.id();
+    assert_eq!(world.edge(edge).largest_vertex_tolerance(), LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_tolerance(), LINEAR_RESOLUTION);
+    world.edge_mut(edge).set_tol(2.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_vertex_tolerance(), LINEAR_RESOLUTION);
+    assert_eq!(world.edge(edge).largest_tolerance(), 2.0 * LINEAR_RESOLUTION);
+}
+
+#[test]
 fn the_faces_of_an_edge_are_those_of_its_lanes_and_those_of_a_vertex_each_once() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

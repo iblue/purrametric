@@ -16,7 +16,8 @@ use std::collections::BTreeSet;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, same_parameter,
+    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_tolerance, largest_tolerance,
+    same_parameter,
 };
 
 use crate::check::euler_terms;
@@ -350,15 +351,7 @@ impl<'w> FaceRef<'w> {
     /// # Cost
     /// O(lanes of the face).
     pub fn largest_edge_tolerance(self) -> f64 {
-        self.lanes()
-            .map(|l| l.edge().tolerance())
-            .fold(LINEAR_RESOLUTION, |largest, tol| {
-                larger_exact(
-                    largest,
-                    tol,
-                    "stored tolerances, of which the largest bounds all; a tie changes nothing",
-                )
-            })
+        largest_tolerance(self.lanes().map(|l| l.edge().tolerance()))
     }
 }
 
@@ -817,6 +810,24 @@ impl<'w> EdgeRef<'w> {
     /// The tolerance that applies: the local one, otherwise the linear resolution.
     pub fn tolerance(self) -> f64 {
         self.tol().unwrap_or(LINEAR_RESOLUTION)
+    }
+
+    /// The largest tolerance of the edge and its vertices, at least the linear resolution: how far the edge may lie from
+    /// its exact place, ends included, e.g. the tolerance of the minimum size of the edge.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn largest_tolerance(self) -> f64 {
+        larger_tolerance(self.tolerance(), self.largest_vertex_tolerance())
+    }
+
+    /// The largest tolerance of the vertices of the edge, at least the linear resolution, which a ring without vertices
+    /// answers with: the tolerance with which places on the edge count as one at a vertex.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn largest_vertex_tolerance(self) -> f64 {
+        largest_tolerance(self.vertices().map(|v| v.tolerance()))
     }
 
     /// True if the faces join tangentially along the edge.
