@@ -1,9 +1,41 @@
 blend.A | chain of 4 edges, convex, cross section Some(1.0)
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: 3.141592653589793, y: 2.189039898873018 }, Vec2 { x: -58.81574826388207, y: -82.69225031500027 }]), radius 1
+procedural.march | 5 cross sections through the spans of the edge, stopped None
+procedural.fit | 118 spans, deviation 9.984e-7, of the contact points 1.005e-6
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: 3.141592653589793, y: 0.0 }, Vec2 { x: -82.69225031001677, y: 58.8157482687825 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 1 spans, deviation 7.119e-9, of the contact points 2.368e-6
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: -96.68862248606148, y: -55.75476308665486 }, Vec2 { x: 3.141592653589793, y: 2.1890398988730175 }]), radius 1
+procedural.march | 3 cross sections through the spans of the edge, stopped None
+procedural.fit | 48 spans, deviation 2.106e-7, of the contact points 2.111e-7
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: 3.141592653589793, y: -46.475615333975355 }, Vec2 { x: -96.68862248606149, y: -55.75476308665486 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 1 spans, deviation 1.319e-8, of the contact points 6.712e-6
 blend.B1 | blend along circle r=101.47561532702824: normal_reversed false, radius 1, width 0.9988
 blend.B1 | blend along line: normal_reversed false, radius 1, width 0.9982
 blend.B1 | blend along circle r=55: normal_reversed false, radius 1, width 0.9986
 blend.B1 | blend along line: normal_reversed false, radius 1, width 0.9988
 blend.B4 | edge over [4.094, 8.807], piece over [4.094, 8.807]; edge over [0.000, 46.476], piece over [0.000, 46.476]; edge over [2.189, 3.760], piece over [2.189, 3.760]; edge over [55.000, 101.476], piece over [55.000, 101.476]
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(0.0012902383648252336, [Vec2 { x: 3.1371405289620538, y: -2.523349081485314 }, Vec2 { x: -81.8795786264608, y: 58.23614352089741 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 1 spans, deviation 1.929e-11, of the contact points 9.368e-9
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(2.1890757633261955, [Vec2 { x: -96.1113943934992, y: -54.9398653381908 }, Vec2 { x: 3.136839353378259, y: -46.4756153339754 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 1 spans, deviation 1.204e-12, of the contact points 1.682e-9
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(101.47397406963002, [Vec2 { x: 3.137564507157798, y: 2.189039898873018 }, Vec2 { x: -58.23815758204793, y: -81.87735256382774 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 1 spans, deviation 3.958e-13, of the contact points 6.267e-10
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(3.7598090774511927, [Vec2 { x: -108.81736920009087, y: 20.363269292085345 }, Vec2 { x: 3.1365338263726854, y: -46.475615327906716 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 1 spans, deviation 3.263e-13, of the contact points 9.805e-9
 blend.B2 | piece 0 side 0 on FaceId(4): []; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(3): []; piece 3 side 0 on FaceId(3): []; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(9): []; piece 4 side 1 on FaceId(2): []; piece 5 side 0 on FaceId(2): []; piece 5 side 1 on FaceId(10): []; piece 6 side 0 on FaceId(4): []; piece 6 side 1 on FaceId(2): []; piece 7 side 0 on FaceId(2): []; piece 7 side 1 on FaceId(9): []
 blend.B6 | 8 pieces, 24 curves, 16 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(9), FaceId(10)]
 blend.C1 | 16 corners became vertices, 4 edges of the body split at them, 24 curves became edges

@@ -1,4 +1,20 @@
 blend.A | chain of 1 edges, convex, cross section Some(15.0); chain of 1 edges, convex, cross section Some(15.0); chain of 1 edges, convex, cross section Some(15.0); chain of 1 edges, convex, cross section Some(15.0)
+fold.symmetry | Translation(Vec3 { x: 0.0, y: -1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 15
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 15.0, y: 15.0 })
+fold.surface | cylinder r=15
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: -0.7071067811865476 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: -0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.0, z: -1.0 }), both supports keep their shape: plane, plane; r = 15
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 15.0, y: 15.0 })
+fold.surface | cylinder r=15
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.7071067811865475, z: 0.0 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 15
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 15.0, y: 15.0 })
+fold.surface | cylinder r=15
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 49.0, y: -20.87189829118249, z: 8.347112665731444 }, x: Vec3 { x: 0.0, y: -0.5406041378709184, z: 0.8412771042390499 }, y: Vec3 { x: 0.0, y: -0.8412771042390499, z: -0.5406041378709184 }, z: Vec3 { x: 1.0000000000000002, y: 0.0, z: 0.0 }, mirrored: false }), both supports keep their shape: cylinder r=44.36872072329993, plane; r = 15
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 29.368720723299944, y: -15.0 })
+fold.surface | torus R=29.368720723299944 r=15
+fold.facing | normal Vec3 { x: 0.7071067811865478, y: -0.38226485182603354, z: 0.5948727452644139 }, away from the centre Vec3 { x: 0.7071067811865478, y: -0.3822648518260336, z: 0.5948727452644137 }: reversed false
 blend.B1 | cylinder r=15: normal_reversed false, radius 15, width 15.0000
 blend.B1 | cylinder r=15: normal_reversed false, radius 15, width 15.0000
 blend.B1 | cylinder r=15: normal_reversed false, radius 15, width 15.0000

@@ -12,10 +12,13 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_with_tolerance, floored_tolerance, largest_exact, smaller_exact, smallest_exact,
+    classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, largest_exact, sin, smaller_exact,
+    smallest_exact,
 };
+use pm_trace::{Module, Trace, TraceValue};
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
+use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, curve_line, line, points, stations};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::curve::Curve;
@@ -603,6 +606,25 @@ impl Section2 {
         }
     }
 
+    /// The support near `q` as points of the plane of the cross section: a line to `reach` on both sides of the foot
+    /// of `q`, a circle whole.
+    fn drawn(self, plane: &CrossPlane, q: Vec2, reach: f64) -> Vec<Vec3> {
+        match self {
+            Section2::Line { n, c } => {
+                let foot = q - n * (n.dot(q) - c);
+                let along = Vec2::new(-n.y, n.x) * reach;
+                vec![plane.point(foot - along), plane.point(foot + along)]
+            }
+            Section2::Circle { centre, radius, .. } => {
+                let around = |i: usize| {
+                    let turn = TAU * i as f64 / DRAWN_CHORDS as f64;
+                    plane.point(centre + Vec2::new(cos(turn), sin(turn)) * radius)
+                };
+                (0..=DRAWN_CHORDS).map(around).collect()
+            }
+        }
+    }
+
     /// The point of the support nearest to `q`; empty at the centre of a circle, where every point is.
     fn foot(self, q: Vec2) -> Option<Vec2> {
         match self {
@@ -611,6 +633,29 @@ impl Section2 {
         }
     }
 }
+
+/// Why a blend does not fold: it is then the procedural surface, which reports its own failure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NotFolded {
+    /// Only the caller knows whether the edge lies on the supports, and it does not say so.
+    EdgeNotOnSupports,
+    /// The edge is neither a line nor a circle.
+    EdgeWithoutSymmetry,
+    /// The size of the cross section changes along the edge.
+    CourseNotConstant,
+    /// A support changes its shape under the motion along the edge.
+    SupportChangesShape,
+    /// A support has no line or circle in the plane of the cross section.
+    SupportWithoutSection,
+    /// The edge has no direction at t0.
+    EdgeWithoutTangent,
+    /// A contact point lies on the far side of the axis, or on it where the surface is not the sphere.
+    ContactOffItsSide,
+}
+
+/// How far a support is drawn to each side of the edge in the plane of the cross section, in radii of the blend: far
+/// enough to pass the ball, near enough to stay at the size of the blend.
+const DRAWN_SUPPORT_REACH: f64 = 3.0;
 
 /// The plane of the cross section at t0: an origin and two axes, perpendicular to the edge (for a translation) or the
 /// half plane through the axis (for a rotation).
@@ -633,6 +678,43 @@ impl CrossPlane {
     fn direction(&self, d: Vec3) -> Vec2 {
         Vec2::new(d.dot(self.a), d.dot(self.b))
     }
+
+    /// What the step of the cross section draws: both supports, the same moved by the radius, the points where those
+    /// meet, the centre M, the ball about it and its contact points.
+    fn drawn(
+        &self,
+        supports: [Section2; 2],
+        offsets: [Option<Section2>; 2],
+        met: &[Vec2],
+        centre: Option<Vec2>,
+        radius: f64,
+        near: Vec2,
+    ) -> Vec<Arc<dyn TraceValue>> {
+        let reach = DRAWN_SUPPORT_REACH * radius;
+        let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
+        for support in supports {
+            values.push(line("section.support", support.drawn(self, near, reach)));
+        }
+        for offset in offsets.into_iter().flatten() {
+            values.push(line("section.offset", offset.drawn(self, near, reach)));
+        }
+        values.push(points(
+            "section.candidate",
+            met.iter().map(|q| self.point(*q)).collect(),
+        ));
+        if let Some(m) = centre {
+            let feet = supports
+                .iter()
+                .filter_map(|s| s.foot(m))
+                .map(|q| self.point(q))
+                .collect();
+            values.push(points("contact.point", feet));
+            values.push(points("centre", vec![self.point(m)]));
+            let (x, y) = (self.a * radius, self.b * radius);
+            values.push(arc_line("ball", self.point(m), x, y, 0.0, TAU));
+        }
+        values
+    }
 }
 
 impl Surface {
@@ -650,22 +732,73 @@ impl Surface {
     ///    foot of M on its support.
     /// 3. **Surface:** for a translation the cylinder about the path of M with radius r, for a rotation the torus
     ///    about the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where M lies on the
-    ///    axis within the linear resolution (then taken onto it). The frames are chosen so that u is the parameter of the edge and the contact and cross curves are lines
-    ///    of constant parameter: the cylinder with the frame (M − t0·d, −d, e) and the parameters (v, −u), the torus
-    ///    and the sphere with the frame (o + h(M)·z, z, x) and (u, v + β), β the angle of e in the half plane.
+    ///    axis within the linear resolution (then taken onto it). A rotation with a contact point on the far side of
+    ///    the axis does not fold, nor one with a contact point on the axis unless the surface is the sphere: such a
+    ///    blend is procedural. The frames are chosen so that u is the parameter of the edge and the contact and cross
+    ///    curves are lines of constant parameter: the cylinder with the frame (M − t0·d, −d, e) and the parameters
+    ///    (v, −u), the torus and the sphere with the frame (o + h(M)·z, z, x) and (u, v + β), β the angle of e in the
+    ///    half plane.
     /// 4. **Facing of the normal:** the normal of the surface at the shoulder point against e.
+    ///
+    /// # Parameters
+    /// - `left`: the support at negative place on the cross section, with the side of its normal the centre lies on.
+    /// - `right`: the support at positive place, likewise.
+    /// - `section`: the shape of the cross section and the course of its size along the edge, in model units.
+    /// - `edge`: the curve the ball rolls along; its parameter becomes u of the blend.
+    /// - `t0`: the start of the piece on `edge`; a folded blend takes its cross section here.
+    /// - `t1`: the end of the piece. Only the procedural surface uses it, a folded one reaches along the whole edge.
+    /// - `on_supports`: `edge` lies on both supports. Only the caller knows this from the topology; without it nothing
+    ///   folds.
+    /// - `start`: where the first cross section of a procedural surface is found. A folded blend ignores it.
+    ///
+    /// # Returns
+    /// The blend. Folded, `surface` is a cylinder, torus or sphere and `symmetry` is set; otherwise `surface` is a
+    /// [`BlendSurface`] and `symmetry` is empty. With `normal_reversed` the normal of `surface` points towards the
+    /// centre of the cross section instead of away from it.
     ///
     /// # Preconditions
     /// With `on_supports` the edge lies on both supports over its range; the left support lies at negative place on
-    /// the cross section (see [`SupportSide`]), otherwise a bug of the caller.
+    /// the cross section (see [`SupportSide`]), otherwise a bug of the caller. A blend that does not fold also has
+    /// t0 < t1 and a start at a cross section at t0 or t1.
     ///
     /// # Errors
-    /// [`BlendSurfaceError::NoSection`] where no ball of the radius touches both supports on their sides, or where its
-    /// centre lies beyond the axis of the edge (the edge is more tightly curved than the radius).
+    /// [`BlendSurfaceError::NoSection`] with the place that has no cross section. Folded this is always t0: no ball of
+    /// the radius touches both supports on their sides, or its centre lies beyond the axis of the edge (the edge is
+    /// more tightly curved than the radius). Otherwise it is the first t without a cross section.
     ///
     /// # Cost
-    /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; no
-    /// allocation besides the result. Otherwise that of [`BlendSurface::new`] and two contact curves.
+    /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; one
+    /// small allocation for the points of the meeting besides the result. Otherwise that of [`BlendSurface::new`] and
+    /// two contact curves.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |origin, normal| Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("a frame")));
+    /// let front = plane(Vec3::ZERO, -Vec3::Y);
+    /// let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    /// let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    ///
+    /// // A line between two planes keeps its shape along itself: the blend is a cylinder, and the ball of radius 2
+    /// // sits at distance 2 behind both planes.
+    /// let blended = Surface::blend(
+    ///     &BlendSupport::Surface(front, NormalSide::Negative),
+    ///     &BlendSupport::Surface(top, NormalSide::Negative),
+    ///     &Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     &edge,
+    ///     0.0,
+    ///     5.0,
+    ///     true,
+    ///     BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    /// )
+    /// .expect("a ball of radius 2 fits between two perpendicular planes");
+    /// assert!(matches!(blended.surface, Surface::Cylinder(_)));
+    /// assert!(blended.centre_at(3.0).dist(Vec3::new(3.0, 2.0, 8.0)) < 1e-12);
+    /// ```
     #[allow(
         clippy::too_many_arguments,
         reason = "the parameters of a blend surface, as the geometry names them, and the start of its Newton"
@@ -680,9 +813,17 @@ impl Surface {
         on_supports: bool,
         start: BlendStart,
     ) -> Result<Blended, BlendSurfaceError> {
-        if on_supports && let Some(folded) = Surface::fold(left, right, section, edge, t0) {
-            return folded;
-        }
+        let declined = if on_supports {
+            match Surface::fold(left, right, section, edge, t0, t1) {
+                Ok(folded) => return folded,
+                Err(why) => why,
+            }
+        } else {
+            NotFolded::EdgeNotOnSupports
+        };
+        Trace::step(Module::Geometry, "fold.declined", || {
+            (format!("{declined:?}"), vec![curve_line("blended-edge", edge, t0, t1)])
+        });
         let surface = BlendSurface::new(
             left.clone(),
             right.clone(),
@@ -695,25 +836,35 @@ impl Surface {
         Blended::new(surface)
     }
 
-    /// The folded blend, see [`Surface::blend`]; empty where it does not fold.
+    /// The folded blend, see [`Surface::blend`], or why it does not fold; `t1` only bounds what its steps draw.
     fn fold(
         left: &BlendSupport,
         right: &BlendSupport,
         section: &Arc<BlendSection>,
         edge: &Curve,
         t0: f64,
-    ) -> Option<Result<Blended, BlendSurfaceError>> {
-        let symmetry = Symmetry::of(edge)?;
+        t1: f64,
+    ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
+        let symmetry = Symmetry::of(edge).ok_or(NotFolded::EdgeWithoutSymmetry)?;
         let (BlendSupport::Surface(left_surface, left_side), BlendSupport::Surface(right_surface, right_side)) =
             (left, right);
-        let radius = section.constant_size()?;
+        let radius = section.constant_size().ok_or(NotFolded::CourseNotConstant)?;
         if !left_surface.invariant_under(&symmetry) || !right_surface.invariant_under(&symmetry) {
-            return None;
+            return Err(NotFolded::SupportChangesShape);
         }
+        Trace::step(Module::Geometry, "fold.symmetry", || {
+            (
+                format!("{symmetry:?}, both supports keep their shape: {left_surface}, {right_surface}; r = {radius}"),
+                vec![curve_line("blended-edge", edge, t0, t1)],
+            )
+        });
         let e_point = edge.eval(t0);
         let plane = match &symmetry {
             Symmetry::Translation(d) => {
-                let a = d.any_perpendicular().normalized()?;
+                let a = d
+                    .any_perpendicular()
+                    .normalized()
+                    .ok_or(NotFolded::EdgeWithoutTangent)?;
                 CrossPlane {
                     origin: e_point,
                     a,
@@ -726,23 +877,32 @@ impl Surface {
                 b: frame.z(),
             },
         };
-        let sl = cross_section(left_surface, &symmetry, &plane, e_point)?;
-        let sr = cross_section(right_surface, &symmetry, &plane, e_point)?;
-        let no_section = Some(Err(BlendSurfaceError::NoSection(t0)));
-        let (Some(ol), Some(or)) = (
+        let sl = cross_section(left_surface, &symmetry, &plane, e_point).ok_or(NotFolded::SupportWithoutSection)?;
+        let sr = cross_section(right_surface, &symmetry, &plane, e_point).ok_or(NotFolded::SupportWithoutSection)?;
+        let no_section = Ok(Err(BlendSurfaceError::NoSection(t0)));
+        let offsets = [
             sl.offset(left_side.sign() * radius),
             sr.offset(right_side.sign() * radius),
-        ) else {
-            return no_section;
+        ];
+        let met = match offsets {
+            [Some(ol), Some(or)] => ol.meet(or),
+            _ => Vec::new(),
         };
         let e2 = plane.coordinates(e_point);
-        let Some(m2) = ol.meet(or).into_iter().min_by(|p, q| {
+        let nearest = met.iter().copied().min_by(|p, q| {
             compare_exact(
                 (*p - e2).length(),
                 (*q - e2).length(),
                 "distances of the candidates for the centre, the nearer of which is it; on a tie the first stays",
             )
-        }) else {
+        });
+        Trace::step(Module::Geometry, "fold.section", || {
+            (
+                format!("{} candidates for the centre, the nearest {nearest:?}", met.len()),
+                plane.drawn([sl, sr], offsets, &met, nearest, radius, e2),
+            )
+        });
+        let Some(m2) = nearest else {
             return no_section;
         };
         let (Some(cl), Some(cr)) = (sl.foot(m2), sr.foot(m2)) else {
@@ -765,7 +925,7 @@ impl Surface {
         let Some(shoulder) = (e_point - centre).normalized() else {
             return no_section;
         };
-        let tangent = edge.derivative(t0).normalized()?;
+        let tangent = edge.derivative(t0).normalized().ok_or(NotFolded::EdgeWithoutTangent)?;
         let across = shoulder.cross(tangent);
         let place = |c: Vec3| {
             let d = c - centre;
@@ -806,7 +966,7 @@ impl Surface {
                     Comparison::Less => false,
                 };
                 if !off_axis(left_point) || !off_axis(right_point) {
-                    return None;
+                    return Err(NotFolded::ContactOffItsSide);
                 }
                 let s2 = plane.direction(shoulder);
                 let beta = atan2(s2.y, s2.x);
@@ -841,6 +1001,9 @@ impl Surface {
             radius,
             beta,
         };
+        Trace::step(Module::Geometry, "fold.surface", || {
+            (blended.surface.to_string(), blended.drawn_band(t0, t1))
+        });
         let s = blended.on_surface(t0, 0.0);
         blended.normal_reversed = compare_exact(
             blended.surface.normal(s.x, s.y).dot(shoulder),
@@ -848,7 +1011,21 @@ impl Surface {
             "the normal of the surface at the shoulder point is parallel to the shoulder direction: the product is ±1, \
              far from zero",
         ) == Ordering::Less;
-        Some(Ok(blended))
+        Trace::step(Module::Geometry, "fold.facing", || {
+            let point = centre + shoulder * radius;
+            let normal = blended.surface.normal(s.x, s.y);
+            (
+                format!(
+                    "normal {normal:?}, away from the centre {shoulder:?}: reversed {}",
+                    blended.normal_reversed
+                ),
+                vec![
+                    line("shoulder", vec![centre, point]),
+                    line("normal", vec![point, point + normal * radius]),
+                ],
+            )
+        });
+        Ok(Ok(blended))
     }
 
     /// Whether the surface keeps its shape under the motion of `symmetry`. A plane and a cylinder keep it under a
@@ -939,6 +1116,22 @@ fn contact_point(support: &Surface, position: Vec3, e: Vec3, v: f64) -> ContactP
 }
 
 impl Blended {
+    /// What a step draws of the blend over [t0, t1]: the path of the centre, the contact curves and the ball at
+    /// stations along it.
+    fn drawn_band(&self, t0: f64, t1: f64) -> Vec<Arc<dyn TraceValue>> {
+        let (v0, v1) = self.contact_places();
+        let along = || stations(t0, t1, DRAWN_CHORDS);
+        let mut values = vec![line("centre.path", along().map(|u| self.centre_at(u)).collect())];
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let contact = along().filter_map(|u| self.contact_at(side, u).ok()).collect();
+            values.push(line("contact", contact));
+        }
+        for u in stations(t0, t1, DRAWN_STATIONS) {
+            values.push(curve_line("ball", &self.cross_curve(u), v0, v1));
+        }
+        values
+    }
+
     /// The blend that does not fold, on `surface`: not reversed, without symmetry, its reference the cross section at
     /// the start of the edge.
     ///
@@ -1998,6 +2191,25 @@ mod tests {
             SEEDS,
         );
         assert_eq!(result, Err(BlendSurfaceError::NoSection(0.0)));
+    }
+
+    #[test]
+    fn a_blend_says_why_it_does_not_fold() {
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let (left, right) = (
+            support(&front, NormalSide::Negative),
+            support(&top, NormalSide::Negative),
+        );
+        let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let course = Arc::new(BlendSection::Circular(Law::linear(vec![
+            Sample { at: 0.0, value: 1.0 },
+            Sample { at: 1.0, value: 2.0 },
+        ])));
+        let not_folded =
+            |section: &Arc<BlendSection>, edge: &Curve| Surface::fold(&left, &right, section, edge, 0.0, 5.0).err();
+        assert_eq!(not_folded(&course, &line), Some(NotFolded::CourseNotConstant));
+        assert_eq!(not_folded(&section(R), &line), None);
     }
 
     #[test]

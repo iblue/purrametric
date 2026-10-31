@@ -1,4 +1,16 @@
 blend.A | chain of 1 edges, convex, cross section Some(1.0); chain of 1 edges, convex, cross section Some(1.0); chain of 1 edges, convex, cross section Some(1.0)
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.0, z: 1.0 }), both supports keep their shape: plane, plane; r = 1
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: -1.0 })
+fold.surface | cylinder r=1
+fold.facing | normal Vec3 { x: -0.7071067811865476, y: -0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: -0.7071067811865475, y: -0.7071067811865475, z: 0.0 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: -5.4503418765667024e-11, y: -3.481928125774903e-13 }]), radius 1
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 128 spans, deviation 5.090e-7, of the contact points 2.474e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 4.4769897001882373e-13, y: -5.426143647547212e-11 }, Vec2 { x: -60.0, y: -25.16825502692595 }]), radius 1
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 127 spans, deviation 5.121e-7, of the contact points 2.698e-7
 blend.B1 | cylinder r=1: normal_reversed false, radius 1, width 1.0000
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 1, width 0.9223
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 1, width 1.0988

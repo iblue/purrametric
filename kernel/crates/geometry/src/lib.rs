@@ -48,6 +48,7 @@ mod analytic_box;
 mod bernstein;
 mod blend;
 mod blend_surface;
+mod blend_trace;
 mod chart;
 mod circle;
 mod circle2;

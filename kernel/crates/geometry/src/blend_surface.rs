@@ -42,9 +42,11 @@ use pm_numerics::{
     compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, largest_exact,
     same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
+use pm_trace::{Module, Trace, TraceValue};
 
 use crate::bernstein::{Patch, Segment};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
+use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -793,6 +795,18 @@ impl BlendSurface {
     /// radius; at the edge by continuation in the radius: at radius 0 both contact points are edge(t0), at the seeds;
     /// the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the one before.
     fn first(&self) -> Result<Solution, SolveError> {
+        let mut grown = Vec::new();
+        let first = self.first_of(&mut grown)?;
+        Trace::step(Module::Geometry, "procedural.first", || {
+            let mut values = self.drawn_solution(&first);
+            values.push(points("centre.grown", grown));
+            (format!("start {:?}, radius {}", self.start, first.radius), values)
+        });
+        Ok(first)
+    }
+
+    /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
+    fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<Solution, SolveError> {
         let seeds = match self.start {
             BlendStart::Section(u, [a, b]) => return self.solve(u, [a.x, a.y, b.x, b.y]),
             BlendStart::Edge(seeds) => seeds,
@@ -821,8 +835,53 @@ impl BlendSurface {
                 upper,
                 CORRECTOR_TARGET,
             )?;
+            if Trace::records_steps()
+                && let Some((_, _, _, ball)) = self.system(self.t0, &x, rk)
+            {
+                grown.push(ball);
+            }
         }
         self.solve(self.t0, x)
+    }
+
+    /// What a step draws of one solution: the centre, the contact points and the cross section through them.
+    fn drawn_solution(&self, s: &Solution) -> Vec<Arc<dyn TraceValue>> {
+        let mut values = vec![
+            points("centre", vec![s.ball]),
+            points("contact.point", s.contacts.to_vec()),
+        ];
+        if let Ok(section) = self.cross_section(s) {
+            values.push(arc_line("ball", section.centre, section.x, section.y, 0.0, TAU));
+        }
+        values
+    }
+
+    /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
+    /// fitted arc between them at stations along the range.
+    fn drawn_fit(&self, spline: &Nurbs<SectionPoint>) -> Vec<Arc<dyn TraceValue>> {
+        let along = || stations(self.t0, self.t1, DRAWN_CHORDS).map(|u| spline.eval(u));
+        let carried = |p: &SectionPoint, side: usize| {
+            let place = if side == 0 { p.left } else { p.right };
+            self.support_surface(side).eval(place.x, place.y)
+        };
+        let mut values = vec![
+            line("centre.path", along().map(|p| p.centre).collect()),
+            line("contact", along().map(|p| carried(&p, 0)).collect()),
+            line("contact", along().map(|p| carried(&p, 1)).collect()),
+        ];
+        for p in stations(self.t0, self.t1, DRAWN_STATIONS).map(|u| spline.eval(u)) {
+            let circle = SectionCircle {
+                centre: p.centre,
+                x: p.x,
+                y: p.y,
+            };
+            let (v0, v1) = (
+                circle.nearest_place(carried(&p, 0)),
+                circle.nearest_place(carried(&p, 1)),
+            );
+            values.push(arc_line("ball", p.centre, p.x, p.y, v0, v1));
+        }
+        values
     }
 
     /// The cross section of a solution: the characteristic circle of the balls. With a the direction of the motion of
@@ -1121,21 +1180,52 @@ impl BlendSurface {
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
         let (marched, stop) = self.march_breaks(&self.edge.spans(self.t0, self.t1), first);
+        Trace::step(Module::Geometry, "procedural.march", || {
+            let stride = (marched.len() / DRAWN_STATIONS).max(1);
+            let mut values = vec![line("centre.path", marched.iter().map(|s| s.ball).collect())];
+            for s in marched.iter().step_by(stride) {
+                values.extend(self.drawn_solution(s));
+            }
+            (
+                format!(
+                    "{} cross sections through the spans of the edge, stopped {stop:?}",
+                    marched.len()
+                ),
+                values,
+            )
+        });
         if let Some((bad, _)) = stop {
             let good = marched[marched.len() - 1];
             return Err(self.last_section(good.u, bad, good).0.map_or(good.u, |(t, _)| t));
         }
         let closed = self.is_closed();
         match self.fit_over(self.t0, self.t1, &marched, None, closed) {
-            Ok(fitted) => Ok(SectionFit {
-                index: 0,
-                lo: self.t0,
-                hi: self.t1,
-                spline: fitted.spline,
-                error: fitted.error,
-                contact_error: fitted.contact_error,
-                limit: None,
-            }),
+            Ok(fitted) => {
+                Trace::step(Module::Geometry, "procedural.fit", || {
+                    (
+                        format!(
+                            "{} spans, deviation {:.3e}, of the contact points {:.3e}",
+                            fitted.spline.spans(self.t0, self.t1).len() - 1,
+                            fitted.error,
+                            largest_exact(
+                                fitted.contact_error,
+                                0.0,
+                                "two errors, the larger of which a report names"
+                            ),
+                        ),
+                        self.drawn_fit(&fitted.spline),
+                    )
+                });
+                Ok(SectionFit {
+                    index: 0,
+                    lo: self.t0,
+                    hi: self.t1,
+                    spline: fitted.spline,
+                    error: fitted.error,
+                    contact_error: fitted.contact_error,
+                    limit: None,
+                })
+            }
             Err(_) => {
                 let to = match compare_exact(at, self.t0, "the start as given, at t0 or t1 itself") {
                     Ordering::Equal => self.t1,

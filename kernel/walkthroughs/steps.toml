@@ -233,6 +233,83 @@ before = 1
 after = 7
 
 [[step]]
+key = "blend.surface"
+title = "Surface::blend"
+text = "The surface of one piece of the blend. Its steps sit in this recording as a subtree: a closed form where it folds, otherwise a surface traced and fitted."
+
+[[step]]
+key = "fold.symmetry"
+title = "Symmetry"
+text = "A line or a circle stays itself under a motion along it. If both supports do too, every cross section is the same one moved along the edge, so one cross section decides the whole surface and no tracing is needed."
+file = "geometry/src/blend.rs"
+anchor = 'Trace::step(Module::Geometry, "fold.symmetry", || {'
+before = 4
+after = 5
+
+[[step]]
+key = "fold.declined"
+title = "Does not fold"
+text = "The kernel states why this blend has no closed form, in the code of the reason. From here on it is the procedural surface: the same definition, solved cross section by cross section."
+file = "geometry/src/blend.rs"
+anchor = 'Trace::step(Module::Geometry, "fold.declined", || {'
+before = 7
+after = 2
+
+[[step]]
+key = "fold.section"
+title = "Cross section"
+text = "In the plane across the edge every support is a line or a circle. Each is moved by the radius towards the side of the centre; where the moved ones meet lies at distance r from both, and of two such points the one nearer to the edge is the centre M. The contact points are the feet of M on the supports."
+file = "geometry/src/blend.rs"
+anchor = 'Trace::step(Module::Geometry, "fold.section", || {'
+before = 10
+after = 5
+
+[[step]]
+key = "fold.surface"
+title = "Surface"
+text = "The cross section swept along the symmetry: a cylinder about the path of M for a translation, a torus about the axis for a rotation, a sphere where M lies on the axis. Its frame is chosen so that u is the parameter of the edge and the contact curves are lines of constant parameter."
+file = "geometry/src/blend.rs"
+anchor = 'Trace::step(Module::Geometry, "fold.surface", || {'
+before = 14
+after = 2
+
+[[step]]
+key = "fold.facing"
+title = "Facing of the normal"
+text = "The normal of a blend points away from the centre of the cross section. The analytic surface has a normal of its own; comparing the two at the shoulder point gives normal_reversed."
+file = "geometry/src/blend.rs"
+anchor = 'Trace::step(Module::Geometry, "fold.facing", || {'
+before = 6
+after = 3
+
+[[step]]
+key = "procedural.first"
+title = "First cross section"
+text = "Four unknowns, the parameters of both contact points, and four equations: the ball touches both supports. Newton needs a start near the answer. At radius 0 both contact points are the edge itself, so the radius grows from there in doubling steps, each solved from the one before (the small dots are the centres on the way)."
+file = "geometry/src/blend_surface.rs"
+anchor = 'Trace::step(Module::Geometry, "procedural.first", || {'
+before = 2
+after = 5
+
+[[step]]
+key = "procedural.march"
+title = "March along the edge"
+text = "From the first cross section to the next break of the edge: a predictor from the rate of the solution, then Newton; where that does not converge the step is halved. A march that stops means there is no cross section there, which is how an edge more tightly curved than the radius shows."
+file = "geometry/src/blend_surface.rs"
+anchor = 'Trace::step(Module::Geometry, "procedural.march", || {'
+before = 1
+after = 7
+
+[[step]]
+key = "procedural.fit"
+title = "Fit"
+text = "The surface is stored as a spline through exact cross sections, refined until it meets the accuracy of a fit. Everything that evaluates the surface afterwards sees this spline, so its deviation from the exact blend goes into the tolerance of the contact edges."
+file = "geometry/src/blend_surface.rs"
+anchor = 'Trace::step(Module::Geometry, "procedural.fit", || {'
+before = 2
+after = 11
+
+[[step]]
 key = "blend.B1"
 title = "B1 · Blend surface"
 text = "Per edge the blend surface: the ball of the radius rolls along the edge and touches both supports. Where the edge and its supports keep their shape, it folds to a cylinder, torus or sphere; otherwise it is the procedural surface. The drawn arcs are cross curves at five places of the edge."

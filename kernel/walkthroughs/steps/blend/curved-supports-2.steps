@@ -1,4 +1,8 @@
 blend.A | chain of 1 edges, concave, cross section Some(5.0)
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.5133451129726628, y: 2.967871569061967 }, Vec2 { x: 0.04431112415238818, y: 3.1296648997124854 }]), radius 5
+procedural.march | 49 cross sections through the spans of the edge, stopped None
+procedural.fit | 162 spans, deviation 9.764e-7, of the contact points 8.017e-7
 blend.B1 | blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677: normal_reversed false, radius 5, width 14.8652
 blend.B4 | edge over [0.000, 106.900], piece over [-2.491, 136.630]
 blend.B2 | piece 0 side 0 on FaceId(20): [Entering, Leaving]; piece 0 side 1 on FaceId(4): [Entering, Leaving]

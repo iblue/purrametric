@@ -30,7 +30,7 @@ Alles unten ist im Repository, mit zwei Ausnahmen:
 | Lint, der `# Parameters` und `# Examples` an jeder öffentlichen Funktion verlangt | geplant |
 | Konstante `Step` im Code, damit jeder Schritt in einem Fall feuern muss | geplant |
 
-`# Parameters`, `# Returns` und `# Examples` sind bisher an 8 Funktionen vollständig. Neuer Code hält sich daran, vorhandener wird Crate für Crate von unten nach oben nachgezogen.
+`# Parameters`, `# Returns` und `# Examples` sind bisher an 9 Funktionen vollständig. Neuer Code hält sich daran, vorhandener wird Crate für Crate von unten nach oben nachgezogen.
 
 ## Der Doc-Kommentar
 
@@ -156,6 +156,7 @@ Trace::step(Module::GeometricAlgorithms, "ssi.seed", || {
 - **Rollen:** `Tagged::new` gibt einem Wert seine Rolle und damit Farbe und Darstellung. `uv.*` zeichnet in die Parameterebene, `plot.*` in den Plot, alles andere in die 3D-Ansicht.
 - **Erklärtext:** Jeder Schlüssel hat einen Eintrag in `kernel/walkthroughs/steps.toml` mit Titel, Text und dem Code, der den Schritt tut. Fehlt die Zeile `anchor` im Code, hält der Bau an.
 - **Zeitpunkt:** Ein Schritt steht am Ende seiner Arbeit, dann ist sein Δ ihre Dauer. Wird er erst nachträglich aufgezeichnet, nimmt er mit `Trace::step_at` die Zeit, zu der die Arbeit endete. Ohne das stünden z. B. alle Ebenen einer Unterteilung auf demselben Zeitpunkt.
+- **Seite einer Funktion:** Läuft eine Funktion innerhalb einer Operation, zeigt `steps` in `pages.toml` auf ihrer Seite nur die Schritte, deren Schlüssel so beginnen, und die Kamera folgt dem, was der Schritt zeichnet. Schritte in tieferen Crates (z. B. `fold.*` in `pm-geometry`) zeichnen mit den Werten aus `pm-numerics`, weil die Tessellierung darüber liegt.
 - **Solver:** Sie laufen zu oft, um immer aufzuzeichnen. Wer einen Solver erklären will, legt `Trace::detail` um genau den einen Aufruf.
 - **Kein Mehraufwand ohne Aufzeichnung:** Was außerhalb einer Closure nur für die Doku gesammelt wird, steht hinter `Trace::records_steps()`.
 

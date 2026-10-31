@@ -1,4 +1,8 @@
 blend.A | chain of 1 edges, concave, cross section Some(0.5)
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 4.5, y: 3.0, z: 10.0 }, x: Vec3 { x: -0.9396926207859084, y: -0.34202014332566877, z: 0.0 }, y: Vec3 { x: 0.34202014332566877, y: -0.9396926207859084, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=1.4999999999999998, plane; r = 0.5
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 2.0, y: 0.5 })
+fold.surface | torus R=2 r=0.5
+fold.facing | normal Vec3 { x: 0.664463024388675, y: 0.2418447626479754, z: -0.7071067811865472 }, away from the centre Vec3 { x: 0.6644630243886748, y: 0.24184476264797558, z: -0.7071067811865472 }: reversed false
 blend.B1 | torus R=2 r=0.5: normal_reversed false, radius 0.5, width 0.5000
 blend.B4 | edge over [0.000, 2.443], piece over [-0.679, 3.123]
 blend.B2 | piece 0 side 0 on FaceId(43): [Entering, Leaving]; piece 0 side 1 on FaceId(16): [Touching]

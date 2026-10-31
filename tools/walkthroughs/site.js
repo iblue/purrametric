@@ -34,6 +34,14 @@ const ROLE = {
   contact: { c: "#0e9f8e", tube: 1.2 },
   ball: { c: "#d97706", tube: 0.7 },
   centre: { c: "#d97706", pt: 8 },
+  "centre.path": { c: "#d97706", tube: 1 },
+  "centre.grown": { c: "#7c3aed", pt: 7 },
+  "contact.point": { c: "#0e9f8e", pt: 9 },
+  "section.support": { c: "#1b5fc1", tube: 1.1 },
+  "section.offset": { c: "#7c3aed", tube: 0.7 },
+  "section.candidate": { c: "#8a96a3", pt: 7 },
+  shoulder: { c: "#d97706", tube: 0.8 },
+  normal: { c: "#e23b4e", tube: 1 },
   crossing: { c: "#e23b4e", pt: 11 },
   "sheet.contact": { c: "#0e9f8e", tube: 1.2 },
   "sheet.cross": { c: "#7c3aed", tube: 1 },
@@ -83,6 +91,11 @@ const SEE_THROUGH = new Set([
   "piece",
   "ball",
   "contact",
+  "contact.point",
+  "centre.path",
+  "section.support",
+  "section.offset",
+  "normal",
   "cut",
   "group",
   "event",
@@ -141,6 +154,14 @@ const LATEST = new Set([
   "uv.range",
 ]);
 const BLEND_KEEP = {
+  "fold.declined": ["world"],
+  "fold.symmetry": ["world"],
+  "fold.section": ["world", "blended-edge"],
+  "fold.surface": ["world", "blended-edge"],
+  "fold.facing": ["world", "blended-edge", "ball", "contact"],
+  "procedural.first": ["world", "blended-edge"],
+  "procedural.march": ["world", "blended-edge"],
+  "procedural.fit": ["world", "blended-edge"],
   "blend.B1": ["world", "blended-edge"],
   "blend.B2": ["world", "blend-surface"],
   "blend.B4": ["world"],
@@ -167,6 +188,27 @@ function element(tag, cls, text) {
 /** A case is a script of its own, so that the pages also work from the disk, where nothing can be fetched. */
 const CASES = new Map();
 window.PM_CASE = (id, b64) => CASES.set(id, b64);
+
+/**
+ * The recording of a case as far as a page of one function shows it: only the steps whose key starts with one of
+ * `prefixes`. The first step that stays takes over the world, as the steps that drew it are gone.
+ */
+function focused(data, prefixes) {
+  for (const run of data.runs) {
+    let world = null;
+    let shown = false;
+    const pick = (steps) =>
+      steps.flatMap((s) => {
+        world = s.values.find((v) => v.role === "world") ?? world;
+        if (!prefixes.some((p) => s.key.startsWith(p))) return pick(s.kids);
+        if (!shown && world) s.values.unshift(world);
+        shown = true;
+        return [s];
+      });
+    run.steps = pick(run.steps);
+  }
+  return data;
+}
 
 async function loadCase(kind, id) {
   const key = `${kind}/${id}`;
@@ -945,8 +987,11 @@ class Walk {
 
   async open(id, stop, key) {
     const c = this.cfg.index.cases.find((x) => x.id === id);
-    if (!this.cache.has(id))
-      this.cache.set(id, await loadCase(this.cfg.kind, id));
+    if (!this.cache.has(id)) {
+      const data = await loadCase(this.cfg.kind, id);
+      const steps = this.cfg.steps;
+      this.cache.set(id, steps ? focused(data, steps) : data);
+    }
     this.case = c;
     this.data = this.cache.get(id);
     this.current = null;
@@ -1057,7 +1102,7 @@ class Walk {
     const wanted = key ?? start;
     let step =
       this.order.find((s) => s.key === wanted) ||
-      this.order[this.order.length - 1];
+      this.order[this.cfg.steps ? 0 : this.order.length - 1];
     if (wanted === "ssi.subdivide" && step.parent) {
       const kids = step.parent.kids;
       step =
@@ -1190,6 +1235,11 @@ class Walk {
     if (this.zoomed) {
       this.zoomed = false;
       this.frame();
+    }
+    // A page of one function follows what the step draws: a cross section is small against the whole body.
+    if (this.cfg.steps) {
+      const own = step.values.filter((v) => v.role !== "world");
+      this.fitTo(own.flatMap((v) => v.shapes));
     }
     this.current = step;
     this.renderScene();
@@ -1456,18 +1506,23 @@ class Walk {
   toggleZone(zone) {
     this.zoomed = !this.zoomed;
     if (this.zoomed) {
-      const box = new THREE.Box3();
-      for (const i of zone.shapes) {
-        const xyz = this.data.shapes[i].xyz;
-        for (let k = 0; k < xyz.length; k += 3)
-          box.expandByPoint(new THREE.Vector3(xyz[k], xyz[k + 1], xyz[k + 2]));
-      }
-      this.view.fit(box, this.cfg.view[0], this.cfg.view[1]);
+      this.fitTo(zone.shapes);
     } else {
       this.frame();
     }
     this.renderScene();
     this.renderDetail();
+  }
+
+  /** Brings the given shapes to fill the view. */
+  fitTo(shapes) {
+    const box = new THREE.Box3();
+    for (const i of shapes) {
+      const xyz = this.data.shapes[i].xyz;
+      for (let k = 0; k < xyz.length; k += 3)
+        box.expandByPoint(new THREE.Vector3(xyz[k], xyz[k + 1], xyz[k + 2]));
+    }
+    if (!box.isEmpty()) this.view.fit(box, this.cfg.view[0], this.cfg.view[1]);
   }
 
   fillCounters() {
@@ -1712,16 +1767,19 @@ function boot() {
       .append(codeBlock(BUNDLE.snippets.sample));
   }
   if (!config.walk) return;
-  const { kind, only, start, startKey } = config.walk;
+  const { kind, only, steps, start, startKey } = config.walk;
   const walk = new Walk(document.getElementById("walk"), {
     ...KINDS[kind],
     kind,
     only,
+    steps,
     index: BUNDLE.index[kind],
     startStop: firstFailure,
     startKey: (c, r) =>
       startKey ||
-      (kind === "blend" && r.actual === "Built" ? "blend.B1" : undefined),
+      (kind === "blend" && !steps && r.actual === "Built"
+        ? "blend.B1"
+        : undefined),
   });
   if (config.walk.coverage)
     buildCoverage(

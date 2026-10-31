@@ -1,4 +1,20 @@
 blend.A | chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0)
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: -5.4503418765667024e-11, y: -3.481928125774903e-13 }]), radius 2
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 143 spans, deviation 5.410e-7, of the contact points 5.399e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 21.68170653733204 }, Vec2 { x: 2.9999999999999374, y: -7.613801263975579e-11 }]), radius 2
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 101 spans, deviation 3.616e-7, of the contact points 1.989e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: -6.380536647473463e-11, y: 3.000000000000455 }, Vec2 { x: -60.0, y: -22.817254306809616 }]), radius 2
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 137 spans, deviation 7.564e-7, of the contact points 3.986e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 4.4769897001882373e-13, y: -5.426143647547212e-11 }, Vec2 { x: -60.0, y: -25.16825502692595 }]), radius 2
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 142 spans, deviation 6.333e-7, of the contact points 6.524e-7
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 2, width 1.8546
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 2, width 2.0766
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 2, width 2.2443

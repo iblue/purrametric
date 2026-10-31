@@ -249,10 +249,17 @@ NESTED_KEYS = {
 
 
 def group_calls(items):
-    """Every intersection inside a blend becomes one step with its own steps as children, without the solver detail."""
+    """Every intersection inside a blend becomes one step with its own steps as children, without the solver detail,
+    and so does every call of Surface::blend."""
     out, call = [], None
     for s in items:
-        if s['key'].startswith('ssi.') or s['key'].startswith('num.'):
+        if s['key'].startswith(SURFACE_BLEND):
+            if not out or out[-1]['key'] != 'blend.surface':
+                out.append({'key': 'blend.surface', 'text': s['text'], 'values': [], 'kids': [], 'ms': s['ms'], 'd': 0})
+            group = out[-1]
+            group['ms'], group['d'] = s['ms'], group['d'] + max(s['d'], 0)
+            group['kids'].append(s)
+        elif s['key'].startswith('ssi.') or s['key'].startswith('num.'):
             if s['key'] in ('ssi.closed-form', 'ssi.no-closed-form'):
                 call = {'key': 'ssi.call', 'text': s['text'], 'values': [], 'kids': [], 'ms': s['ms'], 'd': 0}
                 out.append(call)
@@ -289,6 +296,7 @@ def is_failure(actual):
 
 
 HOMES = {}
+SURFACE_BLEND = ('fold.', 'procedural.')
 
 
 def pack_case(kind, case):

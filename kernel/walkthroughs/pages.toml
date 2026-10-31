@@ -1,5 +1,6 @@
 # The functions whose pages show an instrument, and what opens first. `kind` is a catalog, `only` narrows it to the
-# cases that show the function, and `start` is a case with a stop and a step. `tier` says how much the page explains.
+# cases that show the function, `steps` to the steps whose keys start with one of its entries, and `start` is a case
+# with a stop and a step. `tier` says how much the page explains.
 
 [[page]]
 function = "OperationsWorld::blend"
@@ -51,3 +52,11 @@ startKey = "num.newton"
 function = "GeometricAlgorithmsCurve::sample"
 tier = "Function"
 sample = true
+
+[[page]]
+function = "Surface::blend"
+tier = "Function"
+kind = "blend"
+only = ["edge-of-a-block", "rim-of-a-cylinder", "curved-supports"]
+steps = ["fold.", "procedural.", "blend.B1"]
+start = ["edge-of-a-block", 1, "fold.symmetry"]

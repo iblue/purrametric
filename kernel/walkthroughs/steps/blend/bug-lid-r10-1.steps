@@ -1,4 +1,20 @@
 blend.A | chain of 1 edges, convex, cross section Some(10.0); chain of 1 edges, convex, cross section Some(10.0); chain of 1 edges, convex, cross section Some(10.0); chain of 1 edges, convex, cross section Some(10.0)
+fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 10
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -10.0, y: -10.0 })
+fold.surface | cylinder r=10
+fold.facing | normal Vec3 { x: 0.0, y: -0.7071067811865476, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: -0.7071067811865475, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 10
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 10.0, y: 10.0 })
+fold.surface | cylinder r=10
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: -1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 10
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 10.0, y: 10.0 })
+fold.surface | cylinder r=10
+fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865476, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: 0.7071067811865475, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: -1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 10
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -10.0, y: -10.0 })
+fold.surface | cylinder r=10
+fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: -0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
 blend.B1 | cylinder r=10: normal_reversed false, radius 10, width 10.0000
 blend.B1 | cylinder r=10: normal_reversed false, radius 10, width 10.0000
 blend.B1 | cylinder r=10: normal_reversed false, radius 10, width 10.0000

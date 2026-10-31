@@ -1,4 +1,8 @@
 blend.A | chain of 1 edges, convex, cross section Some(36.0)
+fold.symmetry | Translation(Vec3 { x: -0.0057860281117654375, y: -0.9993520147823359, z: -0.03552565874372343 }), both supports keep their shape: plane, plane; r = 36
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -36.0, y: 42.33322216490613 })
+fold.surface | cylinder r=36
+fold.facing | normal Vec3 { x: 0.7617777064563612, y: -0.027419700717560183, z: 0.6472579748127059 }, away from the centre Vec3 { x: 0.7617777064563612, y: -0.02741970071756016, z: 0.6472579748127059 }: reversed false
 blend.B1 | cylinder r=36: normal_reversed false, radius 36, width 42.3332
 blend.B4 | edge over [-116.468, 116.063], piece over [-201.135, 200.730]
 blend.B2 | piece 0 side 0 on FaceId(25): []; piece 0 side 1 on FaceId(38): [Entering, Leaving]
