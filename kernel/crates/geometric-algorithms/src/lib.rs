@@ -26,6 +26,7 @@
 //!
 //! A violated precondition is a bug of the caller; the layer aborts with `assert!` or `panic!` like the geometry
 //! below it.
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod align;
 mod check;
