@@ -32,16 +32,32 @@
 mod layout;
 mod sign;
 
-use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
-use pm_numerics::{Box2, Box3, Vec2, Vec3, compare_exact};
+use pm_numerics::{Box2, Box3, Vec2, Vec3};
 use pm_topology::{
     Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
 };
 
 pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
+
+/// The extension of [`Facing`]: the sign it gives to the normal. It exists for what has a facing but no face yet
+/// (a planned piece of a face) and for whoever holds a facing and the normal of a surface.
+pub trait OrientedFacing {
+    /// +1 for `Outward`, −1 for `Inward`: the sign of the normal of the face against the normal of the surface, as
+    /// the normal of [`OrientedFaceRef::normal`] takes it. Multiplying by it is exact.
+    ///
+    /// # Cost
+    /// O(1).
+    fn normal_sign(self) -> f64;
+}
+
+impl OrientedFacing for Facing {
+    fn normal_sign(self) -> f64 {
+        sign::normal(self)
+    }
+}
 
 /// The extension of [`ShellRef`].
 pub trait OrientedShellRef {
@@ -335,11 +351,7 @@ impl OrientedFaceRef for FaceRef<'_> {
     }
 
     fn is_uv_mirrored(&self) -> bool {
-        compare_exact(
-            sign::normal(self.facing()),
-            0.0,
-            "a sign of the facing, exactly 1 or −1",
-        ) == Ordering::Less
+        self.facing() == Facing::Inward
     }
 
     fn space_box(self) -> Box3 {
@@ -388,12 +400,7 @@ impl OrientedLaneRef for LaneRef<'_> {
 
     fn uv_range(self) -> (f64, f64) {
         let (start, end) = self.range();
-        if compare_exact(
-            sign::normal(self.face().facing()),
-            0.0,
-            "a sign of the facing, exactly 1 or −1",
-        ) == Ordering::Less
-        {
+        if self.face().is_uv_mirrored() {
             (end, start)
         } else {
             (start, end)
@@ -450,7 +457,9 @@ impl OrientedEdgeRef for EdgeRef<'_> {
 
 /// The extensions of this layer, to import with `use pm_oriented_geometry::prelude::*`.
 pub mod prelude {
-    pub use crate::{OrientedEdgeRef, OrientedFaceRef, OrientedLaneRef, OrientedLoopRef, OrientedShellRef};
+    pub use crate::{
+        OrientedEdgeRef, OrientedFaceRef, OrientedFacing, OrientedLaneRef, OrientedLoopRef, OrientedShellRef,
+    };
 }
 
 #[cfg(test)]

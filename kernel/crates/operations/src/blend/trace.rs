@@ -3932,10 +3932,7 @@ impl<'w> Builder<'w> {
             let Surface::Plane(plane) = beyond.surface() else {
                 return None;
             };
-            let out = match beyond.facing() {
-                Facing::Outward => plane.frame().z(),
-                Facing::Inward => -plane.frame().z(),
-            };
+            let out = plane.frame().z() * beyond.facing().normal_sign();
             let on_plane = match classify((centre - plane.frame().origin()).dot(out), tol) {
                 Comparison::Within => true,
                 Comparison::Less | Comparison::Greater => false,

@@ -280,7 +280,7 @@ fn face_integral<T: Integrand>(
     g: &impl Fn(Vec3, Vec3) -> T,
 ) -> Result<T, SolveError> {
     let surface = face.surface();
-    let sign = if face.is_uv_mirrored() { -1.0 } else { 1.0 };
+    let sign = face.facing().normal_sign();
     let at = |uv: Vec2| {
         let d = surface.derivatives(uv.x, uv.y, 1);
         g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)

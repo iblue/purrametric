@@ -136,6 +136,18 @@ fn inward_reverses_normal_curvature_and_the_tangent_in_the_plane() {
 }
 
 #[test]
+fn a_facing_gives_the_sign_of_the_normal() {
+    assert_eq!(Facing::Outward.normal_sign(), 1.0);
+    assert_eq!(Facing::Inward.normal_sign(), -1.0);
+    let n = Vec3::new(0.0, 0.5, -1.0);
+    assert_eq!(
+        n * Facing::Inward.normal_sign(),
+        -n,
+        "the product with the sign is the negation, exactly"
+    );
+}
+
+#[test]
 fn the_material_angle_turns_from_the_face_against_its_normal() {
     // The bottom ring at t = 0 lies at (2, 0, 0): the face goes up (+z) from it, its normal points out (+x), so its
     // material lies towards −x.

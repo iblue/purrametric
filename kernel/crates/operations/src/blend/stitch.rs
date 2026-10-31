@@ -3086,10 +3086,7 @@ fn face_normal(traced: &Traced, piece: usize, p: Vec3) -> Vec3 {
         t.blended.surface.project(p, region).0
     });
     let n = t.blended.surface.normal(uv.x, uv.y);
-    match s.facing {
-        pm_topology::Facing::Outward => n,
-        pm_topology::Facing::Inward => -n,
-    }
+    n * s.facing.normal_sign()
 }
 
 /// The side of the edge of a piece at p: the direction in which its wedge lies, the normal of its face for a convex
