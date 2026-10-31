@@ -287,18 +287,23 @@ const CORNER_STEP: f64 = 0.5;
 /// sweep stays within the time of the gate.
 const CORNER_GATE_STEP: f64 = 1.0;
 
-/// The largest radius of the sweeps of the three rounds at the corner: 15, the largest at which they build; from 15.5
-/// on the fillet fails (Operation.Blend.NotManifold), which the bug test at r = 16 keeps.
-const CORNER_LARGEST: f64 = 15.0;
+/// The largest radius of the sweeps of the three rounds at the corner: 17, the largest at which they build; from 17.5
+/// on the fillet fails.
+const CORNER_LARGEST: f64 = 17.0;
 
 /// The faces of the body with the three rounds: its five, the three rounds and the corner face where they meet.
 const CORNER_FACES: u32 = 8;
 
-/// The radius of bug report 2026-10-29-220400, at which the fillet aborted as a bug.
-const CORNER_REPORTED: f64 = 16.0;
+/// The radius between the steps of the sweeps at which the three strips take the whole corner face, the arc face between
+/// the rounds: beyond it the rounds meet in one point, a vertex for the triangle, with one face less.
+const CORNER_FACE_GONE: f64 = 15.125;
+
+/// The first radius beyond [`CORNER_LARGEST`], at which the fillet fails, cleanly and not as a bug.
+const CORNER_BEYOND: f64 = 17.5;
 
 /// Sweeps the three rounds at the corner in steps of `step` up to [`CORNER_LARGEST`]: they build at every radius with
-/// a falling volume and [`CORNER_FACES`] faces, and fail cleanly, not as a bug, at [`CORNER_REPORTED`].
+/// a falling volume and [`CORNER_FACES`] faces up to [`CORNER_FACE_GONE`], one less beyond it, and fail cleanly, not as
+/// a bug, at [`CORNER_BEYOND`].
 fn sweep_corner(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(CORNER_TEST);
@@ -306,21 +311,27 @@ fn sweep_corner(step: f64) {
         .sweep_fillet(&test, CORNER_FILLET, &radii(step, CORNER_LARGEST))
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Falls);
-    assert_faces(&points, |_| CORNER_FACES);
-    let reported = runner
-        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_REPORTED])
+    assert_faces(&points, |r| {
+        if r < CORNER_FACE_GONE {
+            CORNER_FACES
+        } else {
+            CORNER_FACES - 1
+        }
+    });
+    let beyond = runner
+        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_BEYOND])
         .expect("the part has the fillet");
-    assert_fails_cleanly(&reported, 1, CORNER_FILLET);
+    assert_fails_cleanly(&beyond, 1, CORNER_FILLET);
 }
 
 #[test]
-fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_millimetre_up_to_fifteen() {
+fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_millimetre_up_to_seventeen() {
     sweep_corner(CORNER_GATE_STEP);
 }
 
 #[test]
 #[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
-fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_fifteen() {
+fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_seventeen() {
     sweep_corner(CORNER_STEP);
 }
 

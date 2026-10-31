@@ -1779,7 +1779,83 @@ fn cut_pieces(
             }
         }
     }
+    triple_points(traced, &cuts[face_cuts..], face_cuts, points, &mut places)?;
     Ok(places)
+}
+
+/// The places where a cut of two pieces meets a third piece, inside it: where three blends meet above a face that
+/// their strips consume, the three cuts of their pairs meet in one point, a vertex of the result, and each goes on
+/// beyond it into the wedge of the third. `sheet_cuts` are the cuts of two pieces, the first of them at the index
+/// `first` of all cuts. C3 groups the three points of such a place, and [`split_cuts`] splits the cuts there.
+///
+/// Why: the rounds of three edges around a face whose inscribed circle is smaller than the radius (the crossed
+/// segments at a corner from r = 15.5 on) leave none of the face. The contact curves on it cross in a triangle turned
+/// inside out, whose stretches lie in the strips of the others, and the cuts that begin at its corners cross above it.
+/// Unsplit, each piece had chords that crossed in a point no vertex held, and no choice of its regions closed: the
+/// architecture has the three cuts meet in that point without a rule of its own, which the table of points needs.
+/// Rejected: taking the triple point from the intersection of the cuts on one piece, which asks the same point of a
+/// curve against a curve on a surface, with a worse angle where two pieces are nearly tangent.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`].
+///
+/// # Cost
+/// Per cut and piece whose boxes meet one intersection of a curve with a surface.
+fn triple_points(
+    traced: &Traced,
+    sheet_cuts: &[SewCut],
+    first: usize,
+    points: &mut Vec<SewPoint>,
+    places: &mut Vec<CutPlace>,
+) -> Result<(), BlendError> {
+    for (k, cut) in sheet_cuts.iter().enumerate() {
+        let SewOther::Piece(j) = cut.other else {
+            continue;
+        };
+        let along = cut.curve.bounding_box(cut.t0, cut.t1);
+        for (m, third) in traced.pieces.iter().enumerate() {
+            if m == cut.piece || m == j {
+                continue;
+            }
+            let region = third.band();
+            if !along.intersects(&third.blended.surface.bounding_box(region)) {
+                continue;
+            }
+            let x = match cut
+                .curve
+                .intersect_surface(&third.blended.surface, cut.t0, cut.t1, region, cut.deviation)
+            {
+                Ok(x) => x,
+                // The cut lies on the third piece within the tolerance over its whole range: no place of its own.
+                Err(IntersectionError::Unsupported(_)) => continue,
+                Err(why) => {
+                    return Err(failed(
+                        traced.pieces[cut.piece].edge,
+                        SewPartner::Sheet(BlendCell::Blend(third.edge)),
+                        why,
+                    ));
+                }
+            };
+            for p in x.points {
+                if third.locate(p.uv, p.position, cut.deviation) != PiecePlace::Inside {
+                    continue;
+                }
+                points.push(SewPoint {
+                    position: p.position,
+                    tol: cut.deviation,
+                    vertex: None,
+                    on_edge: None,
+                    hint: true,
+                });
+                places.push(CutPlace {
+                    cut: first + k,
+                    t: p.t,
+                    point: points.len() - 1,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A place at which a cut is split: where a cut of one piece with a face meets another piece (C2, stage 2), at the

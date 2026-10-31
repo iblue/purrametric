@@ -1,8 +1,12 @@
-description = "Bug report 2026-10-29-220400: the crossed revolved circular segments of bug report 2026-10-29-191415, intersected; three edges rounded together with r = 16 (Fillet 20): the edge between the base and the arc face of the first, the edge where the arc faces cross, and the edge between the base and the arc face of the second, which meet in a corner. When reported, the fillet aborted as a bug (Internal.LocalInvariant in World::add_edge: a cut of two blends with a tolerance of 1.47e-3, after one step of tracing of 0.74 mm ran into the zone of touch at the crossing of their contact curves). Since 2026-10-29 that step stops at the border of the zone, and an edge beyond the largest local tolerance fails as Operation.Blend.ToleranceExceeded. Today the fillet fails with Operation.Blend.NotManifold, as from r = 15.5 on; up to r = 15 it builds (sweep in sweeps.rs). Expected: the fillet builds, or fails for a reason of the geometry; not analysed yet."
+description = "Bug report 2026-10-29-220400: the crossed revolved circular segments of bug report 2026-10-29-191415, intersected; three edges rounded together with r = 16 (Fillet 20): the edge between the base and the arc face of the first, the edge where the arc faces cross, and the edge between the base and the arc face of the second, around one face. When reported, the fillet aborted as a bug, then failed with Operation.Blend.NotManifold from r = 15.5 on. Between r = 15 and 15.25 the three strips take that face whole: the contact curves on it cross in a triangle turned inside out, and the cuts of the three pairs of blends meet in one point above it, which no cut was split at. Now the three rounds meet in that vertex. Not by hand: one face, three edges and two vertices less than at r = 15 (the triangle becomes the vertex), and the volume falls evenly through the change, by 690 to 700 per mm from r = 14 to 17 (the sweep in sweeps.rs)."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Fillet 20"
-error = "Operation.Blend.NotManifold"
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 651437.7072478156
+area = 54103.64823146734
+centroid = [-12.522143449276722, -65.9671020416251, 19.473109736964258]
