@@ -895,7 +895,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
     let mut beyond_faces: Vec<bool> = Vec::with_capacity(cuts.len());
     for cut in &cuts {
-        beyond_faces.push(lies_beyond_its_face(world, traced, cut, &crossing, &origin)?);
+        beyond_faces.push(lies_beyond_its_face(world, traced, cut, &crossing, &support_pieces)?);
     }
     let beyond_contacts: Vec<bool> = cuts
         .iter()
@@ -2288,8 +2288,8 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
 }
 
 /// Whether `cut` lies wholly on the continuation of the surface of a face beyond that face, which stays as it is: a
-/// face that is no support of the round and no crossing face (`crossing`, which the sheet reroutes and may grow up to
-/// it), whose boundary the cut does not meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches
+/// face no piece of which is a crossing face (`crossing`, which the sheet reroutes and may grow up to it), whose
+/// boundary the cut does not meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches
 /// beyond every face that may grow.
 ///
 /// Decision: the pieces are not split at such a cut; its edge goes with the other edges no lane uses in C7. As a chord
@@ -2307,28 +2307,38 @@ fn lies_beyond_its_face(
     traced: &Traced,
     cut: &SewCut,
     crossing: &[FaceId],
-    origin: &BTreeMap<FaceId, FaceId>,
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
 ) -> Result<bool, BlendError> {
     let SewOther::Face(f) = cut.other else {
         return Ok(false);
     };
-    if origin.contains_key(&f) || crossing.contains(&f) {
+    // A support of another blend is split by its imprint, into the pieces its cuts are asked of.
+    let single = [f];
+    let faces: &[FaceId] = support_pieces.get(&f).map_or(&single, Vec::as_slice);
+    if faces.iter().any(|g| crossing.contains(g)) {
         return Ok(false);
     }
-    let face = world.face(f);
-    if face.classify(cut.on_other.eval((cut.t0 + cut.t1) / 2.0)) != Containment::Outside {
-        return Ok(false);
+    for &g in faces {
+        let Some(face) = world.faces().try_get(g).map(|_| world.face(g)) else {
+            continue;
+        };
+        if face.classify(cut.on_other.eval((cut.t0 + cut.t1) / 2.0)) != Containment::Outside {
+            return Ok(false);
+        }
+        let crossings = face
+            .crossings(
+                &cut.curve,
+                &cut.on_other,
+                cut.t0,
+                cut.t1,
+                floored_tolerance(cut.deviation),
+            )
+            .map_err(|why| failed(traced.pieces[cut.piece].edge, SewPartner::Face(g), why))?;
+        if !crossings.is_empty() {
+            return Ok(false);
+        }
     }
-    let crossings = face
-        .crossings(
-            &cut.curve,
-            &cut.on_other,
-            cut.t0,
-            cut.t1,
-            floored_tolerance(cut.deviation),
-        )
-        .map_err(|why| failed(traced.pieces[cut.piece].edge, SewPartner::Face(f), why))?;
-    Ok(crossings.is_empty())
+    Ok(true)
 }
 
 /// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the
