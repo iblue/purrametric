@@ -2559,7 +2559,14 @@ impl<'s> Search<'s> {
             return Ok((walked, singular));
         }
         let zoned = Arc::new(open.with_touch_zones(zones));
-        Ok((raw(&zoned, t0, t1, false, limits), singular))
+        // The guide stays, but the pieces in a zone are built anew, and the corrector may give out before them: the
+        // branch reaches as far as its pieces do there, as in the walk, which read the curve without the zones.
+        let reach = zoned.domain(t0, t1);
+        let Some(range) = reach.range else {
+            return Ok((walked, singular));
+        };
+        let limits = [reach.start.or(limits[0]), reach.end.or(limits[1])];
+        Ok((raw(&zoned, range.lo(), range.hi(), false, limits), singular))
     }
 
     /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The

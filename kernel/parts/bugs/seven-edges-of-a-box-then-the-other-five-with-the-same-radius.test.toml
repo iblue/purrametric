@@ -1,0 +1,12 @@
+description = "Library part 00277926: a box 200 × 200 × 200, seven edges rounded with r = 12.7 (Fillet 1), the other five with the same radius (Fillet 2). The rounds of Fillet 2 end on the rounds of Fillet 1, tangentially, and their cuts with them lie beyond their contact curves, from the corner where the contact curve leaves its support on. Those cuts had to anchor: taken for cuts of nothing, the round of a face of Fillet 1 found no way around (Operation.Blend.Unclosed). Not by hand: the figures are those the part had before."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 48
+vertices = 28
+genus = 0
+volume = 7920181.2888250435
+area = 226855.53518475484
+centroid = [-0.0000000000000003572857194796561, -100.0, -0.00000000000000020944335279841912]
