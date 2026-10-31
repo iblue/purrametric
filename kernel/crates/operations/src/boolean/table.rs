@@ -600,8 +600,7 @@ impl Table {
                         None => {
                             let p = &x.points[k];
                             let on = [Carrier::OnFace(a, p.uv_a), Carrier::OnFace(b, p.uv_b)];
-                            let tol = floored_tolerance(piece.deviation);
-                            let ev = self.event(world, p.position, tol, on);
+                            let ev = self.event(world, p.position, piece.tolerance(), on);
                             event_of_point.insert(k, ev);
                             ev
                         }
