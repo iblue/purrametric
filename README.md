@@ -26,6 +26,7 @@ Implementiert ist der erste durchgehende Weg:
 - **Entwicklung:** Eine geänderte Komponente tauscht Vite ohne Neuladen aus (React Fast Refresh). Lädt die Seite doch neu (Store, Viewer, ein neuer Kernel, F5), macht sie dort weiter, wo sie war: Kamera, eingeblendete Ebenen und Ursprung, Tabs, ein offener Sketch, eine offene Feature-Seite mit ihrem Entwurf und die Auswahl; das Teil kommt aus dem Autosave. Startet der Kernel neu, öffnet die App das Teil wieder und stellt Sketch, Seite und Auswahl ebenso wieder her. Die UI hält dafür die Namen selbst (ihre Knoten), die neue Session gibt ihnen ihre Nummern (`Resync`).
 - **X-Ray:** Im Tab `Evaluate` zeigt ein Klick auf eine Face, Edge oder einen Vertex, was der Kernel davon hält: Name, Geometrie mit Parametern, Topologie und die Tessellierung (Punkte, Dreiecke, Qualität), dazu in der 3D-Ansicht die Dreiecke mit ihren Seiten und Punkten bzw. die Abtastung einer Edge.
 - **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen mit ihren Typen ansieht (auch per Mouseover im Quelltext) und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
+- **Docs:** Der Befehl `Docs` im Tab `Debug` öffnet die gebaute Doku des Kernels in einem neuen Tab: eine Seite pro Funktion mit Parametern, Beispiel, Aufrufern und Walkthrough. `npm run docs` in `app/` baut sie nach `kernel/target/walkthroughs` (etwa drei Minuten, braucht `rust-analyzer`); von dort liefert sie der Entwicklungsserver aus, ohne Build antwortet er mit 404. `index.html` öffnet auch ohne Server aus dem Dateisystem.
 - **Part-Tests:** Teile mit Erwartungen in `kernel/parts`, geordnet nach Feature, solche, die bauen, und solche, die berechtigt scheitern. Jeder Test prüft Gültigkeit, Determinismus (Trace aus und voll), Anzahlen, Volumen, Fläche und Schwerpunkt und vergleicht sich mit seinem freigegebenen Snapshot. Im Tab `Debug` zeigt der Befehl Part-Tests alle Tests mit Urteil und Laufzeit, öffnet das Teil eines Tests, gibt geänderte Tests frei und legt das offene Teil mit „Als Test speichern“ als neuen Test an (die Erwartungen schlägt der Runner aus dem Ergebnis vor). `kernel/parts/perf` enthält große Teile (z. B. 900 Bohrungen in einer Platte) für die Laufzeit.
 
 - **Bug-Reports:** Der Knopf „Bug melden“ in der Titelleiste (Strg+Umschalt+B) speichert jederzeit das Teil, das, was gerade versucht wird (der offene Sketch in seinem jetzigen Stand oder der Entwurf der offenen Feature-Seite), eine Notiz und die letzten Anfragen und Meldungen in `bug-reports/<Zeitpunkt>/` (von git ignoriert), dazu die Reproduktionsdatei eines Bugs des nativen Kernels.
@@ -45,11 +46,13 @@ app/                    npm-Workspace der UI
   packages/viewer       3D-Ansicht in WebGL 2, ohne React
   packages/kernel-client Warteschlange und Transporte zum Kernel, DAP-Client des Debuggers
   packages/protocol     aus Rust erzeugte Typen der Nachrichten und ihr Umschlag
-  apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge und die Part-Tests für Vite
+  apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge, die Part-Tests und die Doku für Vite
   e2e                   End-to-End-Tests mit Playwright
 doc/planned-architecture Architektur-Doku (Deutsch)
+doc/doku-schreiben.md   wie der Code dokumentiert wird (Deutsch)
 doc/ui                  Doku der UI (Deutsch), z. B. die Regeln der Icons
 tools/serve.py          rendert die Markdown-Doku als HTML
+tools/walkthroughs      baut die Doku des Kernels aus Code, Katalogen und Aufzeichnungen
 tools/float_comparisons.py zählt die Meldungen des Lints float_comparison pro Crate
 ```
 
@@ -120,8 +123,6 @@ npm run build
 Das Ergebnis liegt in `apps/web/dist`.
 
 ## Prüfen
-
-Vor jedem Commit müssen beide Seiten grün sein.
 
 Kernel, im Verzeichnis `kernel/`:
 
