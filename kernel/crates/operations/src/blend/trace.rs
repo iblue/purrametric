@@ -4121,12 +4121,16 @@ impl<'w> Builder<'w> {
         }
     }
 
-    /// True if a plane face at the vertex `v` at the end `k` of the chain of `piece` lies in the plane of its cross
-    /// section there, facing away from the blend. The face that an end face would lean on grows over it and faces the
-    /// blend ([`SectionEnd::grows`]); a face turned away has the material of the edge behind it, on the far side of the
-    /// plane from the end face (the wall of a notch less deep than the radius, whose edge with the floor of the notch
-    /// passes through the cross section): the two would meet back to back in a point of that floor.
+    /// True if a plane face at the vertex `v` at the end `k` of the chain of the convex `piece` lies in the plane of its
+    /// cross section there, facing away from the blend. The face that the end face of a convex blend would lean on grows
+    /// over it and faces the blend ([`SectionEnd::grows`]); a face turned away has the material of the edge behind it, on
+    /// the far side of the plane from the end face (the wall of a notch less deep than the radius, whose edge with the
+    /// floor of the notch passes through the cross section): the two would meet back to back in a point of that floor.
+    /// A concave blend adds material: its end face looks beyond the end as the face in its plane does, and joins it.
     fn wall_turned_away(&self, piece: &TracedPiece, k: usize, v: VertexId) -> bool {
+        if !piece.convex {
+            return false;
+        }
         let edge = self.world.edge(piece.edge);
         let u = if k == 0 { edge.t0() } else { edge.t1() };
         let Some(tangent) = edge.curve().derivative(u).normalized() else {
