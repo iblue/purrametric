@@ -67,10 +67,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 32,
-        "CurveEvaluations": 1199,
+        "CurveEvaluations": 1215,
         "CurveSurfaceIntersections": 24,
         "LeafCopies": 14,
-        "Projections": 71,
+        "Projections": 87,
         "RootSteps": 16,
         "SurfaceEvaluations": 866,
         "SurfaceIntersections": 4
@@ -80,11 +80,11 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 26,
-        "CurveEvaluations": 1561,
+        "CurveEvaluations": 1577,
         "CurveSurfaceIntersections": 41,
         "LeafCopies": 19,
         "NewtonSolves": 2,
-        "Projections": 261,
+        "Projections": 277,
         "QuadratureIntervals": 8,
         "RootSteps": 38,
         "SubdivisionPairs": 17,
