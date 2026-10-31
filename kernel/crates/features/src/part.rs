@@ -9,7 +9,7 @@ use pm_naming::{Name, NameBody, NameCounters, Token};
 use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::KERNEL_VERSION;
-use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, OperationKind};
+use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, FeatureWarning, OperationKind};
 use crate::feature::Feature;
 use crate::reference::{FeaturesReference, Resolution};
 use crate::regeneration::Regeneration;
@@ -159,6 +159,15 @@ impl Part {
     /// state of a feature and resolves the names it shows in it.
     pub fn state_after(&self, at: usize) -> Option<&State> {
         self.states.get(at).and_then(Option::as_ref)
+    }
+
+    /// What `features[at]` said about its result at its last regeneration; nothing if it is not computed or
+    /// suppressed, where its state is the one before it.
+    pub fn warnings(&self, at: usize) -> &[FeatureWarning] {
+        match self.state_after(at) {
+            Some(state) if !self.features[at].is_suppressed() => state.warnings(),
+            _ => &[],
+        }
     }
 
     /// The state before `features[at]`, its input: the empty state for the first feature; empty if the feature

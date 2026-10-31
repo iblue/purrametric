@@ -1,0 +1,82 @@
+{
+  "test": "bugs/circle-swept-into-itself-along-a-line-and-an-arc",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "b3be6ff75b400cd1",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 1,
+      "volume": 2237564.719112372,
+      "area": 100303.79168500907,
+      "centroid": [
+        9.669411175854416e-11,
+        45.032461002264824,
+        88.04019448970625
+      ],
+      "min": [
+        -45.73307265597374,
+        -45.733072661735775,
+        -2.2841308434369125
+      ],
+      "max": [
+        45.73307265597374,
+        145.98691684328168,
+        189.43585866158054
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 5,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CandidatePairs": 30,
+        "Classifications": 293,
+        "CurveEvaluations": 23416,
+        "CurveSurfaceIntersections": 47,
+        "FaceIntersections": 12,
+        "Fits": 3,
+        "MarchingSteps": 512,
+        "NewtonSolves": 1496,
+        "NewtonSteps": 1971,
+        "Projections": 7769,
+        "QuadratureIntervals": 84,
+        "RootSteps": 4303,
+        "SubdivisionPairs": 178,
+        "SurfaceEvaluations": 20257,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    }
+  ]
+}

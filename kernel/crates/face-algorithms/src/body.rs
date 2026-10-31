@@ -8,17 +8,18 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, Line};
 use pm_naming::Name;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3,
     classify as classify_value, compare_exact, compare_with_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef, ShellRef, World};
+use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, ShellRef, VertexId, World};
 use pm_trace::{Counter, Module, Trace};
 
 use crate::classify::{classify as classify_in_face, inner_point};
-use crate::{Containment, Containment3};
+use crate::{Containment, Containment3, FaceAlgorithmsFaceRef};
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
 ///
@@ -258,4 +259,23 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
             Ordering::Less | Ordering::Equal => Containment3::Outside,
         },
     )
+}
+/// See [`crate::FaceAlgorithmsBodyRef::crosses_itself`].
+pub(crate) fn crosses_itself(body: BodyRef<'_>) -> bool {
+    let faces: Vec<_> = body
+        .faces()
+        .map(|f| {
+            let edges: BTreeSet<EdgeId> = f.lanes().map(|l| l.edge().id()).collect();
+            let vertices: BTreeSet<VertexId> = f.lanes().flat_map(|l| l.edge().vertices()).map(|v| v.id()).collect();
+            (f, f.space_box(), edges, vertices)
+        })
+        .collect();
+    faces.iter().enumerate().any(|(i, (a, box_a, edges_a, vertices_a))| {
+        faces[i + 1..].iter().any(|(b, box_b, edges_b, vertices_b)| {
+            box_a.intersects(box_b)
+                && edges_a.is_disjoint(edges_b)
+                && vertices_a.is_disjoint(vertices_b)
+                && a.intersect(*b, &[], &[]).is_ok_and(|x| !x.pieces.is_empty())
+        })
+    })
 }

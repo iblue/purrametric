@@ -16,8 +16,8 @@
 
 use pm_errors::{BugKind, BugPayload};
 use pm_features::{
-    BugReport, CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, ParameterError,
-    ReferenceError, ReorderError,
+    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure,
+    ParameterError, ReferenceError, ReorderError,
 };
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
@@ -477,6 +477,19 @@ impl Coded for CheckFailure {
     }
 }
 
+/// The warning `warning` as data, as an error of the kernel without a place: a code with the objects it names. The
+/// text comes from the UI, as for an error, under `warning.<code>`.
+pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorView {
+    match warning {
+        FeatureWarning::SweepSelfIntersecting { regions } => ErrorView {
+            code: "Sweep.SelfIntersecting".to_string(),
+            objects: regions.iter().map(|r| names.id(r)).collect(),
+            numbers: Vec::new(),
+            position: None,
+        },
+    }
+}
+
 /// `Internal.<kind>`, the objects the bug named, and the number of its reproduction file.
 impl Coded for BugReport {
     fn describe(&self, data: &mut ErrorData) {
@@ -756,6 +769,16 @@ mod tests {
         assert_eq!(view.code, "Check.LoopsCoincide");
         assert_eq!(view.objects.len(), 4);
         assert!(view.numbers.is_empty());
+    }
+
+    #[test]
+    fn a_warning_is_a_code_with_its_objects() {
+        let mut names = NameTable::new();
+        let warning = FeatureWarning::SweepSelfIntersecting { regions: vec![face()] };
+        let view = warning_view(&warning, &mut names);
+        assert_eq!(view.code, "Sweep.SelfIntersecting");
+        assert_eq!(view.objects.len(), 1);
+        assert!(view.numbers.is_empty() && view.position.is_none());
     }
 
     #[test]

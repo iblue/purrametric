@@ -352,6 +352,49 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
 }
 
 #[test]
+fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
+    let path = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+            straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
+        ],
+        closed: false,
+    };
+    let (whole, _) = swept(&path);
+    let pieces = path.pieces().expect("lines and arcs");
+    assert_eq!(pieces.len(), 4);
+    assert_eq!(
+        pieces.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
+        vec![vec![0], vec![0, 1], vec![1, 2], vec![2]]
+    );
+    let length = |p: &SweepPath| {
+        p.segments
+            .iter()
+            .map(|s| s.curve.length(s.t0, s.t1).expect("finite"))
+            .sum::<f64>()
+    };
+    let total: f64 = pieces.iter().map(|p| length(&p.path)).sum();
+    assert_volume(total, whole);
+    // Each piece starts where the whole path passes the middle of the segment before it.
+    let middle = path.place_at(1, FRAC_PI_2 / 2.0).expect("a circle");
+    assert_eq!(pieces[2].place, middle);
+    // A closed path of n segments has n pieces, the last around the joint at its start.
+    let ring = SweepPath {
+        segments: vec![
+            arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, PI),
+            arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::new(6.0, 0.0, 0.0), PI),
+        ],
+        closed: true,
+    };
+    let around = ring.pieces().expect("arcs");
+    assert_eq!(
+        around.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
+        vec![vec![0, 1], vec![1, 0]]
+    );
+}
+
+#[test]
 fn a_closed_path_has_no_caps() {
     let ring = SweepPath {
         segments: vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)],

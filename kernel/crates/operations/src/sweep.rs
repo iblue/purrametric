@@ -119,7 +119,96 @@ pub struct SweepPath {
     pub closed: bool,
 }
 
+/// A piece of a [`SweepPath`], see [`SweepPath::pieces`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepPiece {
+    /// The rigid motion that carries what lies at the start of the whole path to the start of the piece.
+    pub place: Transform,
+    /// The piece, open.
+    pub path: SweepPath,
+    /// Per segment of the piece the segment of the whole path it comes from.
+    pub segments: Vec<usize>,
+}
+
+impl PathSegment {
+    /// The first half of the segment in its direction of travel, or the second.
+    fn half(&self, first: bool) -> PathSegment {
+        let middle = (self.t0 + self.t1) / 2.0;
+        let (t0, t1) = if first == (self.direction == Direction::Along) {
+            (self.t0, middle)
+        } else {
+            (middle, self.t1)
+        };
+        PathSegment {
+            curve: self.curve.clone(),
+            t0,
+            t1,
+            direction: self.direction,
+        }
+    }
+
+    /// The parameter of the middle of the segment.
+    fn middle(&self) -> f64 {
+        (self.t0 + self.t1) / 2.0
+    }
+}
+
 impl SweepPath {
+    /// The path cut at the middle of every segment: each piece holds one joint and two half segments (an end of an
+    /// open path gets a half segment of its own), so that it does not run through itself unless two neighbouring
+    /// segments alone do, and two pieces meet in a plane across a segment, on the same side surfaces. The pieces of a
+    /// closed path wrap around its last joint.
+    ///
+    /// Decision: at the middles, not at the joints. Pieces cut at a joint meet on surfaces that are tangent along the
+    /// whole section there, an intersection without a closed form; cut at a middle they lie on one surface.
+    ///
+    /// # Preconditions
+    /// Every segment up to the end is a line or a circle.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment that is neither.
+    ///
+    /// # Cost
+    /// O(segments²): the place of every piece.
+    pub fn pieces(&self) -> Result<Vec<SweepPiece>, SweepError> {
+        let n = self.segments.len();
+        let piece = |from: usize, to: usize, place: Transform| SweepPiece {
+            place,
+            path: SweepPath {
+                segments: vec![self.segments[from].half(false), self.segments[to].half(true)],
+                closed: false,
+            },
+            segments: vec![from, to],
+        };
+        let mut pieces = Vec::with_capacity(n + 1);
+        if !self.closed {
+            pieces.push(SweepPiece {
+                place: Transform::IDENTITY,
+                path: SweepPath {
+                    segments: vec![self.segments[0].half(true)],
+                    closed: false,
+                },
+                segments: vec![0],
+            });
+        }
+        for k in 1..n {
+            pieces.push(piece(k - 1, k, self.place_at(k - 1, self.segments[k - 1].middle())?));
+        }
+        if self.closed {
+            pieces.push(piece(n - 1, 0, self.place_at(n - 1, self.segments[n - 1].middle())?));
+        } else {
+            pieces.push(SweepPiece {
+                place: self.place_at(n - 1, self.segments[n - 1].middle())?,
+                path: SweepPath {
+                    segments: vec![self.segments[n - 1].half(false)],
+                    closed: false,
+                },
+                segments: vec![n - 1],
+            });
+        }
+        Ok(pieces)
+    }
+
     /// The rigid motion that carries what lies at the start of the path to the point at the parameter `t` of the
     /// segment `segment`, along the path: whoever has a profile there and wants it swept along the whole path moves
     /// it back to the start by the inverse.

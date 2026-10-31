@@ -4,19 +4,22 @@
 
 use std::cmp::Ordering;
 
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact};
-use pm_operations::{PathSegment, SweepPath};
+use pm_operations::{BoolOp, PathSegment, SweepPath};
 use pm_sketch::{EntityId, SketchPath, SketchProfile};
 use pm_topology::Direction;
 
-use crate::error::{FeatureError, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
-use crate::regeneration::Regeneration;
-use crate::tool::{ToolMotion, ToolOperation, resolve_in_sketches, resolve_regions, sketch_names, swept_tool};
+use crate::regeneration::{Regeneration, impossible};
+use crate::tool::{
+    Tool, ToolMotion, ToolOperation, marker, resolve_in_sketches, resolve_regions, sketch_names, swept_tool,
+};
 
 /// Regions of a planar sketch swept along a path of lines and arcs.
 ///
@@ -116,7 +119,13 @@ impl SweepFeature {
     ///    a planar sheet from them, the sheet swept along the path ([`swept_tool`]). The faces are named
     ///    `Side(entity, entity of the path)`,
     ///    `Start(regions)` and `End(regions)` (no caps for a closed path).
-    /// 7. **Result** by the operation ([`ToolOperation::apply`]).
+    /// 7. **Crossing itself:** a tool of several segments whose faces cut each other
+    ///    ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]) is built again as the union of the pieces of
+    ///    the path ([`SweepPath::pieces`]), with the edges where it runs through itself, and the feature warns
+    ///    ([`FeatureWarning::SweepSelfIntersecting`]). Rejected: failing, because the shape exists and the user asks for
+    ///    it; and keeping the crossing faces, a body that is no boundary of a solid, whose volume counts the overlap
+    ///    twice.
+    /// 8. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region, an entity of the path or a body of the scope;
@@ -144,10 +153,16 @@ impl SweepFeature {
         let to_world = frame.to_world().then(&back);
         let plane = Plane::new(frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
-        let tools = profiles
-            .iter()
-            .map(|profile| swept_tool(ctx, profile, &to_world, plane, motion))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut tools = Vec::with_capacity(profiles.len());
+        for profile in &profiles {
+            let tool = swept_tool(ctx, profile, &to_world, plane, motion)?;
+            let crosses = sweep_path.segments.len() > 1 && ctx.state().world().body(tool.body).crosses_itself();
+            tools.push(if crosses {
+                united_pieces(ctx, tool, profile, &to_world, plane, &sweep_path, &names)?
+            } else {
+                tool
+            });
+        }
         self.operation.apply(ctx, &targets, &tools)
     }
 
@@ -217,6 +232,44 @@ impl SweepFeature {
         };
         Ok((path, to_world))
     }
+}
+
+/// The tool of `profile` along `path` that runs through itself, `crossing`, built again as the union of the pieces of
+/// the path (see step 7 of [`SweepFeature::regenerate`]); `place` and `plane` as for the whole sweep.
+///
+/// # Errors
+/// Those of [`swept_tool`] for a piece, those of the boolean.
+///
+/// # Cost
+/// A sweep per piece and their union.
+fn united_pieces(
+    ctx: &mut Regeneration<'_>,
+    crossing: Tool,
+    profile: &SketchProfile,
+    place: &Transform,
+    plane: Plane,
+    path: &SweepPath,
+    names: &[Name],
+) -> Result<Tool, FeatureError> {
+    ctx.warn(FeatureWarning::SweepSelfIntersecting {
+        regions: profile.regions.clone(),
+    });
+    ctx.state_mut().world_mut().remove_body(crossing.body);
+    let pieces = path.pieces().unwrap_or_else(|e| impossible(OperationError::Sweep(e)));
+    let mut bodies = Vec::with_capacity(pieces.len());
+    for piece in &pieces {
+        let names: Vec<Name> = piece.segments.iter().map(|&k| names[k].clone()).collect();
+        let on_piece = Plane::new(plane.frame().transformed(&piece.place));
+        let motion = ToolMotion::Path(&piece.path, &names);
+        bodies.push(swept_tool(ctx, profile, &place.then(&piece.place), on_piece, motion)?.body);
+    }
+    let united = ctx.boolean(bodies[0], &bodies[1..], BoolOp::Unite)?;
+    let body = united.bodies[0];
+    Ok(Tool {
+        body,
+        marker: marker(ctx, body, &profile.regions),
+        regions: profile.regions.clone(),
+    })
 }
 
 /// The path `path` in space, by the transform `place` from the coordinates of its sketch.

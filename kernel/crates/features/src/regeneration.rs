@@ -14,7 +14,9 @@ use pm_operations::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
-use crate::error::{CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, OperationKind};
+use crate::error::{
+    CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind,
+};
 use crate::feature::Feature;
 use crate::namer::Namer;
 use crate::reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
@@ -44,14 +46,21 @@ impl<'a> Regeneration<'a> {
         operation: &'a Cell<Option<OperationKind>>,
     ) -> Regeneration<'a> {
         let references = feature.references();
+        let mut state = input.clone();
+        state.clear_warnings();
         Regeneration {
             feature: feature.name().clone(),
             input,
-            state: input.clone(),
+            state,
             resolutions: vec![None; references.len()],
             references,
             operation,
         }
+    }
+
+    /// Records what the feature has to say about its result.
+    pub(crate) fn warn(&mut self, warning: FeatureWarning) {
+        self.state.warn(warning);
     }
 
     /// The name of the feature that regenerates, e.g. Extrude 1.

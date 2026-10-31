@@ -14,7 +14,7 @@ import { FEATURE_MENU, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
-import { errorText } from '../i18n/errors';
+import { errorText, warningText } from '../i18n/errors';
 import { Icon, type IconName } from '../icons';
 
 /** The base planes in the order the tree lists them. */
@@ -35,6 +35,8 @@ interface RowProps {
   /** Whether the row stands for what is hovered, here or in the 3D view. */
   readonly hovered?: boolean;
   readonly error?: string | null;
+  /** What the feature of the row says about its result, for a row that built; none without anything to say. */
+  readonly warning?: string | null;
   /** Whether the row's children are shown, for a row that has children; none for a row without. */
   readonly expanded?: boolean;
   readonly onClick?: (toggle: boolean) => void;
@@ -45,8 +47,21 @@ interface RowProps {
 }
 
 function Row(props: RowProps) {
-  const { icon, text, depth, className, selected, hovered, error, expanded, onClick, onDoubleClick, onMenu, ...hover } =
-    props;
+  const {
+    icon,
+    text,
+    depth,
+    className,
+    selected,
+    hovered,
+    error,
+    warning,
+    expanded,
+    onClick,
+    onDoubleClick,
+    onMenu,
+    ...hover
+  } = props;
   return (
     <div
       className={`tree-row ${className ?? ''}${selected ? ' selected' : ''}${hovered ? ' hovered' : ''}`}
@@ -54,7 +69,7 @@ function Row(props: RowProps) {
       role="treeitem"
       aria-selected={selected ?? false}
       aria-expanded={expanded}
-      title={error ?? text}
+      title={error ?? warning ?? text}
       onClick={(event) => onClick?.(event.ctrlKey || event.metaKey || event.shiftKey)}
       onDoubleClick={onDoubleClick}
       onContextMenu={(event) => {
@@ -75,6 +90,11 @@ function Row(props: RowProps) {
       {error && (
         <span className="tree-err" aria-label={error}>
           <Icon name="error" />
+        </span>
+      )}
+      {!error && warning && (
+        <span className="tree-err" aria-label={warning}>
+          <Icon name="warning" />
         </span>
       )}
     </div>
@@ -212,6 +232,7 @@ export function FeatureTree() {
       ))}
       {features.map((feature, index) => {
         const failed = feature.status.type === 'failed' ? errorText(locale, feature.status.error, nameText) : null;
+        const warned = feature.warnings.map((warning) => warningText(locale, warning, nameText)).join('\n');
         const classes = [
           feature.suppressed ? 'suppressed' : '',
           feature.hidden ? 'hidden-feature' : '',
@@ -229,6 +250,7 @@ export function FeatureTree() {
               selected={selection.includes(feature.name)}
               {...hoverRow(feature.name)}
               error={failed}
+              warning={warned}
               onClick={(toggle) => select(feature.name, toggle)}
               onDoubleClick={() => {
                 if (modeKind === 'model') {

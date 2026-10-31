@@ -38,7 +38,7 @@ pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, Import
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
-pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 
 use std::fmt::Debug;
 

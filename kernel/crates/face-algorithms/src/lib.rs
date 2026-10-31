@@ -482,6 +482,16 @@ pub trait FaceAlgorithmsEdgeRef {
 
 /// The extension of [`BodyRef`].
 pub trait FaceAlgorithmsBodyRef {
+    /// True if two faces of the body that have no edge and no vertex in common cut each other along a curve, so that
+    /// the body runs through itself: a body the construction of a sweep can leave and the topology cannot see. A pair
+    /// whose intersection fails tells nothing and counts as not cutting; so does a pair that shares an edge or a vertex
+    /// and cuts elsewhere as well, because their contact there is tangent as often as not.
+    ///
+    /// # Cost
+    /// O(faces²) box tests after O(lanes) for the boxes; an intersection of the faces per pair whose boxes meet, up to
+    /// the first that cuts.
+    fn crosses_itself(self) -> bool;
+
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
     /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
@@ -661,6 +671,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 }
 
 impl FaceAlgorithmsBodyRef for BodyRef<'_> {
+    fn crosses_itself(self) -> bool {
+        body::crosses_itself(self)
+    }
+
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
         match index {
             Some(index) => body::classify(self, p, index),

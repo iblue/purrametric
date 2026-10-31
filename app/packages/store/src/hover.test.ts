@@ -97,6 +97,7 @@ function feature(name: number): Revived<FeatureView> {
     suppressed: false,
     hidden: false,
     status: { type: 'ok' },
+    warnings: [],
   };
 }
 

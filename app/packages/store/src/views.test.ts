@@ -179,6 +179,7 @@ describe('selectedFeature', () => {
     suppressed: false,
     hidden: false,
     status: { type: 'ok' as const },
+    warnings: [],
   };
   const part = { features: [sketch, { ...sketch, name: 5 }], rollback: 2, canUndo: false, canRedo: false };
 

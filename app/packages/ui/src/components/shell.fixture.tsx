@@ -87,6 +87,7 @@ const FEATURES: readonly FeatureView[] = [
     suppressed: false,
     hidden: false,
     status: { type: 'ok' },
+    warnings: [],
   },
   {
     name: 11,
@@ -103,6 +104,7 @@ const FEATURES: readonly FeatureView[] = [
       type: 'failed',
       error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },
     },
+    warnings: [],
   },
   {
     name: 17,
@@ -114,6 +116,7 @@ const FEATURES: readonly FeatureView[] = [
     suppressed: false,
     hidden: false,
     status: { type: 'ok' },
+    warnings: [],
   },
 ];
 

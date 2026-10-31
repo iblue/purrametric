@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-28-013630: a circle swept along a line and an arc that returns to the line runs through itself. It builds the union of what the circle passes, with the edges where the tube meets itself, and warns."
+
+# Checked: a sampling of six million points of the box gives the volume of the union of the cylinder (r = 45.73 up to
+# z = 93.58) and the piece of the torus (R = 50.13, r = 45.73, 301.4°) as 2238238 ± 661 against 2237564.7 here, 109884
+# below the 2347449 the crossing faces gave before, which counted the overlap twice. Four faces (the caps, the mantle
+# of the cylinder, the torus), and the tube closes a hole of radius 4.4 about the axis of the arc: genus 1.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 9
+vertices = 6
+genus = 1
+volume = 2237564.719112372
+area = 100303.79168500907
+centroid = [0.00000000009669411175854416, 45.032461002264824, 88.04019448970625]

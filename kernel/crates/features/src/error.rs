@@ -253,6 +253,18 @@ pub enum CheckError {
     },
 }
 
+/// What a feature that built says about its result: not wrong enough to fail, but the user should know. The feature
+/// stays computed, and the features after it go on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FeatureWarning {
+    /// The path of a sweep brings the profile back through its own way. The result is the union of what the profile
+    /// passes, with the edges where it runs through itself; the solid is valid, but it is rarely what was meant.
+    SweepSelfIntersecting {
+        /// The regions of the profile.
+        regions: Vec<Name>,
+    },
+}
+
 /// A bug of the kernel as the application sees it: what, where and when, and the number of the reproduction file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BugReport {
