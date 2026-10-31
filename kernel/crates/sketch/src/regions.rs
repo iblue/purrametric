@@ -394,10 +394,9 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
     }
     // Components: nodes joined by edges; an edge without nodes is a component of its own.
     let mut sets = DisjointSets::new(arrangement.nodes.len() + edges.len());
-    for (i, e) in edges.iter().enumerate() {
-        match (e.from, e.to) {
-            (Some(a), Some(b)) => sets.union(a, b),
-            _ => sets.union(arrangement.nodes.len() + i, arrangement.nodes.len() + i),
+    for e in edges.iter() {
+        if let (Some(a), Some(b)) = (e.from, e.to) {
+            sets.union(a, b);
         }
     }
     // Step 7: trace from every unvisited side.
