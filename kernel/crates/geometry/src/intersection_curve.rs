@@ -780,7 +780,8 @@ impl SurfacePair {
 
     /// The node at the point `p` of both surfaces with the parameter t: tangent, curvature vector and the rates of
     /// (u, v), see the module. Empty where the surfaces do not cut across: their normals are parallel within the
-    /// angular resolution, or a surface has no normal there.
+    /// angular resolution, or a surface has no normal there or does not resolve the rate of the tangent
+    /// ([`SurfaceDerivatives::resolved_parameters_of`]).
     pub fn node(&self, p: GuidePoint, t: f64) -> Option<GuideNode> {
         let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 2);
         let db = self.b.derivatives(p.uv_b.x, p.uv_b.y, 2);
@@ -794,7 +795,7 @@ impl SurfacePair {
             Comparison::Greater => {}
         }
         let tangent = cross.normalized()?;
-        let (rate_a, rate_b) = (da.parameters_of(tangent)?, db.parameters_of(tangent)?);
+        let (rate_a, rate_b) = (da.resolved_parameters_of(tangent)?, db.resolved_parameters_of(tangent)?);
         let (ka, kb) = (fa.normal_curvature(rate_a), fb.normal_curvature(rate_b));
         let c = na.dot(nb);
         // sin² θ = 1 − c², taken from the cross product: 1 − c² cancels to nothing where the normals are within about
@@ -1238,12 +1239,22 @@ struct TracedBranch {
     zone_ranges: Cache<[Option<(f64, f64)>; 2]>,
 }
 
-/// A chunk of the curve: the pieces over the range of chunk `index` of the guide and their measured deviation.
+/// A chunk of the curve: the pieces over the range of chunk `index` of the guide and the deviation measured for each.
+///
+/// Decision: the deviation per piece, not the largest of the chunk. A guide runs on beyond the range asked of it, up to
+/// a crossing of the surfaces outside the region, where its last pieces deviate by what the crossing leaves of them
+/// (5 · 10⁻³ mm, 31 mm beyond the end of a cut of two cylinders of radii 41 and 46 that touch there), and a chunk took
+/// the range before it down with it. Rejected: ending the chunks at the region, which a curve does not know.
+///
+/// Invariant: `errors` holds one deviation per piece of `spline`. Established by [`TracedBranch::refine`].
+///
+/// # Cost
+/// 8 bytes per piece.
 #[derive(Debug)]
 struct PieceChunk {
     index: usize,
     spline: GuideSpline,
-    error: f64,
+    errors: Vec<f64>,
 }
 
 impl PartialEq for TracedBranch {
@@ -1257,7 +1268,7 @@ impl PartialEq for TracedBranch {
 /// parameter of the curve minus `offset`; on a closed branch `turns` periods on.
 struct Piece<'b> {
     spline: &'b GuideSpline,
-    error: f64,
+    errors: &'b [f64],
     lo: f64,
     hi: f64,
     offset: f64,
@@ -1758,16 +1769,16 @@ impl TracedBranch {
         };
         chain.get(k, |previous| {
             let index = previous.map_or(0, |p| p.index + 1);
-            let (spline, error) = self.refine(direction, index)?;
-            Some(PieceChunk { index, spline, error })
+            let (spline, errors) = self.refine(direction, index)?;
+            Some(PieceChunk { index, spline, errors })
         })
     }
 
     /// The pieces of chunk `k` of the guide in `direction`, see the module: its nodes, and wherever the piece between
     /// two deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], a node at the exact point
-    /// in between, down to pieces of twice [`MARCH_MIN_STEP`]; with the largest deviation measured, the distance of
+    /// in between, down to pieces of twice [`MARCH_MIN_STEP`]; with the deviation measured per piece, the distance of
     /// the exact points on a and b added (up to the tolerance within a zone of touch).
-    fn refine(&self, direction: Direction, k: usize) -> Option<(GuideSpline, f64)> {
+    fn refine(&self, direction: Direction, k: usize) -> Option<(GuideSpline, Vec<f64>)> {
         let chunk = self.chunk(direction, k)?;
         if chunk.nodes.len() < 2 {
             return None;
@@ -1776,7 +1787,7 @@ impl TracedBranch {
         if direction == Direction::Behind {
             nodes.reverse();
         }
-        let mut error = 0.0_f64;
+        let mut errors = Vec::with_capacity(nodes.len() - 1);
         let mut i = 0;
         while i + 1 < nodes.len() {
             let (n0, n1) = (nodes[i], nodes[i + 1]);
@@ -1807,14 +1818,10 @@ impl TracedBranch {
                 continue;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
-            error = larger_exact(
-                error,
-                deviation + gap,
-                "deviations, the largest of which bounds all; a tie changes nothing",
-            );
+            errors.push(deviation + gap);
             i += 1;
         }
-        Some((GuideSpline::new(&nodes), error))
+        Some((GuideSpline::new(&nodes), errors))
     }
 
     /// The period of a closed branch and the winding of (u, v) over it.
@@ -1892,7 +1899,7 @@ impl TracedBranch {
         {
             return vec![Piece {
                 spline: &chunk.spline,
-                error: chunk.error,
+                errors: &chunk.errors,
                 lo: local,
                 hi: t1 - offset,
                 offset,
@@ -1911,7 +1918,7 @@ impl TracedBranch {
                 if let Some(part) = Range::new(a, b).meet_exact(Range::new(lo, hi)) {
                     out.push(Piece {
                         spline,
-                        error: chunk.error,
+                        errors: &chunk.errors,
                         lo: part.lo(),
                         hi: part.hi(),
                         offset,
@@ -2512,13 +2519,16 @@ impl IntersectionCurve {
         Some(chunk.placed(&self.placement, self.swapped))
     }
 
-    /// The largest deviation of the pieces from the exact intersection over [t0, t1]: of the chunks it touches.
+    /// The largest deviation of the pieces from the exact intersection over [t0, t1]: of the pieces it touches.
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the curve and is finite.
     pub fn deviation(&self, t0: f64, t1: f64) -> f64 {
         largest_exact(
-            self.branch.pieces(t0, t1).iter().map(|p| p.error),
+            self.branch
+                .pieces(t0, t1)
+                .iter()
+                .flat_map(|p| p.errors[p.spline.pieces.pieces_over(p.lo, p.hi)].iter().copied()),
             0.0,
             "stored deviations, the largest of which bounds all; a tie changes nothing",
         )

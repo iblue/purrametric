@@ -950,3 +950,41 @@ fn a_step_width_that_grows_beyond_the_way_back_to_the_seed_is_no_return() {
         "{d:?}"
     );
 }
+
+#[test]
+fn the_deviation_of_a_range_is_that_of_its_pieces_not_of_a_crossing_beyond_it() {
+    // Two cylinders that touch in one point, where their contact lines on a common wall cross: their intersection
+    // crosses itself there, some 30 beyond the range below, in the same chunk of the guide. The pieces through the
+    // crossing deviate; the range before it keeps its accuracy.
+    let along = Vec3::new(0.0, 0.729647117752176, 0.6838238688112181);
+    let inner = Frame::new(
+        Vec3::new(-13.574512300037206, 161.32649844537968, 41.0),
+        Vec3::Y,
+        Vec3::X,
+    )
+    .expect("not parallel");
+    let outer = Frame::new(
+        Vec3::new(-8.574512300037213, -14.217603589304296, 233.43623258339989),
+        along,
+        Vec3::X,
+    )
+    .expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Cylinder(Cylinder::new(inner, 41.0)),
+        Surface::Cylinder(Cylinder::new(outer, 46.0)),
+        Some(Side::A),
+    );
+    let start = seed(
+        &pair,
+        Vec3::new(1.0961647270724644, -194.6345279570524, 2.7146080656572167),
+    );
+    let curve = IntersectionCurve::new(pair, start, false);
+    let before = curve.deviation(-52.7, 0.0);
+    assert!(before <= FIT_ACCURACY, "{before}");
+    let reach = curve.domain(f64::NEG_INFINITY, 0.0).range.expect("a branch").lo();
+    let through = curve.deviation(reach, 0.0);
+    assert!(
+        through > 100.0 * before,
+        "up to the crossing at {reach}: {through} against {before}"
+    );
+}

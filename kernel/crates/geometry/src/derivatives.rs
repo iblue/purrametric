@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, classify, compare_exact};
 
 use crate::domain::ParameterAxis;
 
@@ -138,6 +138,23 @@ impl SurfaceDerivatives {
         }
         let (a, b) = (su.dot(w), sv.dot(w));
         Some(Vec2::new((g * a - f * b) / det, (e * b - f * a) / det))
+    }
+
+    /// [`Self::parameters_of`] for a unit vector `w` in the tangent plane, empty where the change of the parameters is
+    /// not resolved: its image S_u · du + S_v · dv misses `w` by more than the angular resolution. So it is where S_u and
+    /// S_v are nearly parallel, as at a fold of a surface or on its continuation: the rate is then so large that the
+    /// rounding of its image exceeds the direction it stands for, and the squared length of that image may even vanish
+    /// or turn negative, so nothing derived from the rate means anything.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 1; `w` is a unit vector.
+    pub fn resolved_parameters_of(&self, w: Vec3) -> Option<Vec2> {
+        let rate = self.parameters_of(w)?;
+        let image = self.at(1, 0) * rate.x + self.at(0, 1) * rate.y;
+        match classify((image - w).length(), ANGULAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => Some(rate),
+            Comparison::Greater => None,
+        }
     }
 
     /// The gradient and the Hessian of D(u, v) = ½·|S(u, v) − p|² at the point: the gradient ((S − p) · S_u, (S − p) ·
@@ -446,6 +463,25 @@ mod tests {
         assert_eq!(forms.normal_curvature(Vec2::new(1.0, 1.0)), -0.5);
         assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0)), forms.l);
         assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), forms.m);
+    }
+
+    #[test]
+    fn a_rate_the_derivatives_do_not_resolve_is_refused() {
+        let mut well = SurfaceDerivatives::new(1);
+        well.set(1, 0, Vec3::X);
+        well.set(0, 1, Vec3::Y);
+        let w = Vec3::new(0.6, 0.8, 0.0);
+        assert_eq!(well.resolved_parameters_of(w), well.parameters_of(w));
+        // S_v leans off S_u by 2·10⁻⁸: the rate is near 10⁷, and its image rounds by more than the angular resolution.
+        let su = Vec3::new(-0.19, -0.17, 0.97).normalized().expect("not zero");
+        let across = su.cross(Vec3::X).normalized().expect("not parallel");
+        let mut fold = SurfaceDerivatives::new(1);
+        fold.set(1, 0, su);
+        fold.set(0, 1, su * -18.0 + across * 3.6e-7);
+        let normal = fold.at(1, 0).cross(fold.at(0, 1));
+        let tangent = fold.at(1, 0).cross(normal).normalized().expect("not parallel");
+        assert!(fold.parameters_of(tangent).is_some());
+        assert_eq!(fold.resolved_parameters_of(tangent), None);
     }
 
     #[test]
