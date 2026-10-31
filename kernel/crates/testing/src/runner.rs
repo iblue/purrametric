@@ -20,6 +20,7 @@ use pm_api::errors::error_view;
 use pm_api::file::{OpenedPart, read_part, write_bug};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
+use pm_errors::Bug;
 use pm_face_algorithms::prelude::*;
 use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Part, State};
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
@@ -28,7 +29,7 @@ use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
     TimeCheck, Verdict,
 };
-use pm_topology::{BodyKind, BodyRef, FaceId};
+use pm_topology::{BodyId, BodyKind, BodyRef, FaceId};
 use pm_trace::Counter;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -468,34 +469,59 @@ pub struct SweepPoint {
 
 /// The figures of every body of `state` with the failures of what always holds for them: the full check, no face that
 /// folds its surface, no slit left, no two faces side by side on one surface, and mass properties and area that
-/// converge.
+/// converge. The checks run after the features, outside their boundary, so that a body on which one of them aborts
+/// is caught here: it is one failed test among the others, not the end of the run.
 fn checked_bodies(state: &State) -> (Vec<BodySnapshot>, Vec<TestFailure>) {
     let (mut bodies, mut failures) = (Vec::new(), Vec::new());
     for &b in state.bodies() {
         let body = state.world().body(b);
-        let world = state.world();
-        for error in world.deep_check(Some(b)).into_iter().chain(world.fold_check(Some(b))) {
-            failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
-        }
-        for edge in body.edges().filter(|e| e.is_slit()) {
-            failures.push(failure(format!(
-                "{}: the slit {:?} remains in the result",
-                body.name().to_text(),
-                edge.id()
-            )));
-        }
-        for [a, b] in side_by_side_on_one_surface(body) {
-            failures.push(failure(format!(
-                "{}: the faces {a:?} and {b:?} lie side by side on one surface",
-                body.name().to_text()
-            )));
-        }
-        match figures(body) {
-            Ok(figures) => bodies.push(figures),
-            Err(f) => failures.push(f),
+        match Bug::guard(|| checked_body(state, b)) {
+            Ok((figures, found)) => {
+                bodies.extend(figures);
+                failures.extend(found);
+            }
+            Err(payload) => {
+                let place = payload.detail.lines().next().unwrap_or_default();
+                failures.push(failure(format!(
+                    "{}: checking it aborts with the bug {}: {place}",
+                    body.name().to_text(),
+                    payload.kind.name()
+                )));
+            }
         }
     }
     (bodies, failures)
+}
+
+/// The figures of the body `b` of `state`, if it can be measured, with the failures of what always holds for it (see
+/// [`checked_bodies`]).
+fn checked_body(state: &State, b: BodyId) -> (Option<BodySnapshot>, Vec<TestFailure>) {
+    let world = state.world();
+    let body = world.body(b);
+    let mut failures = Vec::new();
+    for error in world.deep_check(Some(b)).into_iter().chain(world.fold_check(Some(b))) {
+        failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
+    }
+    for edge in body.edges().filter(|e| e.is_slit()) {
+        failures.push(failure(format!(
+            "{}: the slit {:?} remains in the result",
+            body.name().to_text(),
+            edge.id()
+        )));
+    }
+    for [a, b] in side_by_side_on_one_surface(body) {
+        failures.push(failure(format!(
+            "{}: the faces {a:?} and {b:?} lie side by side on one surface",
+            body.name().to_text()
+        )));
+    }
+    match figures(body) {
+        Ok(figures) => (Some(figures), failures),
+        Err(f) => {
+            failures.push(f);
+            (None, failures)
+        }
+    }
 }
 
 /// The pairs of different faces of the body across one of its edges that share their surface

@@ -1,5 +1,9 @@
 description = "Two blends that touch a common support at a crossing cut each other along a curve whose ends lie in zones of touch: the arm of the hyperbola there must not make the boundary of the face cross itself."
 
+# Checked: the volume is continuous over the radius, 2196050.1 at r = 15.99 and 2195830.4 at r = 16.01 around the
+# 2195940.3 here, and falls by 1100 per 0.1 mm from r = 15 to r = 17; the two faces of the rounds and the three of
+# the spheres remain.
+
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
