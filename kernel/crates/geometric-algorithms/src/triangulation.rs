@@ -13,9 +13,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Vec2, compare_exact, larger_exact};
-
-use crate::predicates::{in_circle, orient};
+use pm_numerics::{Box2, Vec2, compare_exact, in_circle, larger_exact, orient};
 
 /// No triangle: across a side of the enclosing triangle.
 const NONE: u32 = u32::MAX;

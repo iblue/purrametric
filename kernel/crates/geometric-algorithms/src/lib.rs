@@ -36,7 +36,6 @@ mod curve_distance;
 mod curve_surface;
 mod flatten;
 mod plane_crossing;
-mod predicates;
 mod result;
 mod sample;
 mod surface_axial;

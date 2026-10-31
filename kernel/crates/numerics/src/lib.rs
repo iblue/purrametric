@@ -1,7 +1,7 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
 //! polynomials in Bernstein form, the isolation of zeros by a Lipschitz constant, boxes, disjoint sets, the bridges of
-//! a graph, the hasher, the hash of bits, the division of ranges into equal parts, the global accuracy and the
-//! comparisons of floating-point numbers. Numerics knows nothing of curves, surfaces, topology or sketches; what it
+//! a graph, the hasher, the hash of bits, the division of ranges into equal parts, the global accuracy, the
+//! comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or sketches; what it
 //! computes it receives through callbacks.
 //!
 //! # Determinism
@@ -48,6 +48,7 @@ mod lipschitz;
 mod math;
 mod matrix3;
 mod parts;
+mod predicates;
 mod quadrature;
 mod range;
 mod roots;
@@ -84,6 +85,7 @@ pub use math::{
 };
 pub use matrix3::Mat3;
 pub use parts::{part_at, part_bound, part_bounds};
+pub use predicates::{in_circle, orient};
 pub use quadrature::{Integrand, QUADRATURE_MAX_INTERVALS, Quadrature};
 pub use range::{Meeting, Placement, Range, consecutive_stops, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};

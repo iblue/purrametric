@@ -21,7 +21,8 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 
-use pm_numerics::{Vec2, compare_exact};
+use crate::compare::compare_exact;
+use crate::vector::Vec2;
 
 /// Half the spacing of `f64` numbers at 1: the relative rounding error of a basic operation, 2⁻⁵³. Follows from the
 /// format.
@@ -73,6 +74,7 @@ const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
 ///
 /// # Cost
 /// Two products and a comparison; near collinearity an exact evaluation without allocation.
+#[inline]
 pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
     let left = (a.x - c.x) * (b.y - c.y);
     let right = (a.y - c.y) * (b.x - c.x);
@@ -100,6 +102,7 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
 /// # Cost
 /// About twenty products and a comparison; near the circle an exact evaluation, without allocation (the buffers of a
 /// thread are allocated on its first exact evaluation).
+#[inline]
 pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Ordering {
     let (adx, ady) = (a.x - d.x, a.y - d.y);
     let (bdx, bdy) = (b.x - d.x, b.y - d.y);
@@ -488,7 +491,7 @@ mod tests {
     fn in_circle_of_rounded_points_of_a_circle_is_consistent() {
         // Points of a circle rounded to f64 lie on it only up to rounding, so every quadruple is evaluated exactly:
         // the sign does not change under a cyclic turn of a, b, c and changes with their orientation.
-        use pm_numerics::sin_cos;
+        use crate::math::sin_cos;
         let points: Vec<Vec2> = (0..24)
             .map(|k| {
                 let (s, c) = sin_cos(0.37 + std::f64::consts::TAU * k as f64 / 24.0);
