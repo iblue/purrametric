@@ -215,9 +215,9 @@ const CROSSED_STEP: f64 = 0.1;
 /// within the time of the gate.
 const CROSSED_GATE_STEP: f64 = 1.0;
 
-/// The largest radius of the sweeps of the crossed rounds: 27.9, the largest before the rounds fail beyond the geometry
+/// The largest radius of the sweeps of the crossed rounds: 28.2, the largest before the rounds fail beyond the geometry
 /// they fit in (see [`CROSSED_BEYOND`]).
-const CROSSED_LARGEST: f64 = 27.9;
+const CROSSED_LARGEST: f64 = 28.2;
 
 /// The radius from which the round of the crossing edge has consumed the rest of the arc face between both rounds:
 /// one face less. It is known to the step of the fine sweep.
@@ -226,10 +226,10 @@ const CROSSED_CONSUMED: f64 = 23.9;
 /// The faces of the body with both rounds while the arc face between them is left, and once they consumed it.
 const CROSSED_FACES: (u32, u32) = (7, 6);
 
-/// Radii beyond the sweep, where the rounds no longer fit the body (no cap from 28, a surface that cannot grow far
-/// enough from 28.3): the fillet fails cleanly there, never as a bug. An intersection failed from 26.3 on until the
-/// sewing stopped intersecting the rounds with the faces on the surfaces of their supports.
-const CROSSED_BEYOND: [f64; 5] = [28.0, 28.2, 28.3, 29.0, 30.0];
+/// Radii beyond the sweep, where an intersection fails from 28.3 on: the fillet fails cleanly there, never as a bug. An
+/// intersection failed from 26.3 on until the sewing stopped intersecting the rounds with the faces on the surfaces of
+/// their supports.
+const CROSSED_BEYOND: [f64; 3] = [28.3, 29.0, 30.0];
 
 /// Sweeps the crossed rounds in steps of `step` up to the last multiple at or below [`CROSSED_LARGEST`]: they build at
 /// every radius with a falling volume and the faces of [`CROSSED_FACES`], and fail cleanly at the radii of
