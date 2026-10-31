@@ -64,8 +64,8 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
-    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, power_to_bernstein,
-    same_parameter, sin, smaller_exact,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, power_derivatives,
+    power_to_bernstein, same_parameter, sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -2192,26 +2192,12 @@ fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients {
 }
 
 /// The value at s of the piece with the coefficients `power` in the power basis and its derivatives in s up to
-/// `order`: Horner's scheme on the polynomial and on each derivative; the derivatives above the degree vanish.
+/// `order` ([`power_derivatives`]); the derivatives above `order` are zero.
 ///
 /// # Cost
 /// O(degree · order) operations on seven coordinates, no allocation.
 fn polynomial(power: &Coefficients, s: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
-    let mut out = [Joint::ZERO; MAX_DERIVATIVE_ORDER + 1];
-    let mut c = *power;
-    for (k, slot) in out.iter_mut().enumerate().take(order.min(PIECE_DEGREE) + 1) {
-        // c holds the coefficients of the k-th derivative, of degree n − k.
-        let n = PIECE_DEGREE - k;
-        let mut value = c[n];
-        for j in (0..n).rev() {
-            value = value * s + c[j];
-        }
-        *slot = value;
-        for j in 0..n {
-            c[j] = c[j + 1] * (j + 1) as f64;
-        }
-    }
-    out
+    power_derivatives(power, s, order)
 }
 
 /// A chunk of an intersection curve: the nodes of its refined guide and the quintic piece between each two in the

@@ -66,7 +66,7 @@ pub use accuracy::{
 };
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
-    bernstein_to_power, bernstein_value_and_slope, binomial, power_to_bernstein,
+    bernstein_to_power, bernstein_value_and_slope, binomial, power_derivatives, power_to_bernstein,
 };
 pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
