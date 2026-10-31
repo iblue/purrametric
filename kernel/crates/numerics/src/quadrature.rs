@@ -200,7 +200,7 @@ impl Quadrature {
         while let Some(cell) = stack.pop() {
             pieces = next_piece(pieces)?;
             let half = (cell.max - cell.min) * 0.5;
-            let mid = cell.min + half;
+            let mid = cell.center();
             let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
             for &(x, wkx, wgx) in &rule {
                 for &(y, wky, wgy) in &rule {
@@ -217,13 +217,7 @@ impl Quadrature {
             if total == 0.0 || error <= target * cell.area() / total {
                 sum = sum.plus(kronrod);
             } else {
-                let quadrants = [
-                    Box2::new(cell.min, mid),
-                    Box2::new(Vec2::new(mid.x, cell.min.y), Vec2::new(cell.max.x, mid.y)),
-                    Box2::new(Vec2::new(cell.min.x, mid.y), Vec2::new(mid.x, cell.max.y)),
-                    Box2::new(mid, cell.max),
-                ];
-                stack.extend(quadrants.into_iter().rev());
+                stack.extend(cell.quarters().into_iter().rev());
             }
         }
         Ok(sum)

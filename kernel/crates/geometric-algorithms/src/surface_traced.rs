@@ -3979,11 +3979,7 @@ fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
     } else {
         1
     };
-    let cut = m.component(axis);
-    (
-        Box2::new(piece.min, piece.max.with_component(axis, cut)),
-        Box2::new(piece.min.with_component(axis, cut), piece.max),
-    )
+    piece.split(axis, m.component(axis))
 }
 
 /// The branch of the curve over [t0, t1] with both sides as its curves in the parameter planes; its deviation that of

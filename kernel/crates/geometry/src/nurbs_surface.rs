@@ -657,7 +657,7 @@ impl NurbsSurface {
         if depth == REGULARITY_MAX_DEPTH {
             return Err(NurbsError::Singular(middle));
         }
-        for quarter in quarters(patch.region) {
+        for quarter in patch.region.quarters() {
             self.prove_regular(&patch.subdivided(quarter), depth + 1)?;
         }
         Ok(())
@@ -869,7 +869,7 @@ impl NurbsSurface {
             *earliest = start(patch);
             return;
         }
-        let mut children = quarters(patch.region).map(|q| patch.subdivided(q));
+        let mut children = patch.region.quarters().map(|q| patch.subdivided(q));
         children.sort_by(|a, b| {
             compare_exact(
                 start(a),
@@ -927,17 +927,6 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
     let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
     let first = bits(points[indices.next().expect("a row has control points")]);
     indices.all(|i| bits(points[i]) == first)
-}
-
-/// The four quarters of a rectangle.
-fn quarters(r: Box2) -> [Box2; 4] {
-    let c = r.center();
-    [
-        Box2::new(r.min, c),
-        Box2::new(Vec2::new(c.x, r.min.y), Vec2::new(r.max.x, c.y)),
-        Box2::new(Vec2::new(r.min.x, c.y), Vec2::new(c.x, r.max.y)),
-        Box2::new(c, r.max),
-    ]
 }
 
 /// The base and slope coefficients of a numerator of the normal along a ray to infinity (`along` 0: in u): for σ ≥ 0

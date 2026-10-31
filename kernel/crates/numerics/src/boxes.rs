@@ -103,6 +103,33 @@ impl Box2 {
         (self.min + self.max) * 0.5
     }
 
+    /// The four quarters about the centre, in the order lower left (min, centre), lower right, upper left, upper
+    /// right (centre, max): x runs fastest. Together they are the box, and they share the centre.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn quarters(&self) -> [Box2; 4] {
+        let c = self.center();
+        [
+            Box2::new(self.min, c),
+            Box2::new(Vec2::new(c.x, self.min.y), Vec2::new(self.max.x, c.y)),
+            Box2::new(Vec2::new(self.min.x, c.y), Vec2::new(c.x, self.max.y)),
+            Box2::new(c, self.max),
+        ]
+    }
+
+    /// The two parts of the box cut at `at` in the direction `axis` (0 for x, 1 for y): the lower one up to the cut,
+    /// the upper one from it.
+    ///
+    /// # Preconditions
+    /// `axis` < 2; `at` lies in the box in that direction.
+    pub fn split(&self, axis: usize, at: f64) -> (Box2, Box2) {
+        (
+            Box2::new(self.min, self.max.with_component(axis, at)),
+            Box2::new(self.min.with_component(axis, at), self.max),
+        )
+    }
+
     /// The length of the diagonal, a measure of size. 0 for the empty box.
     pub fn diagonal(&self) -> f64 {
         if self.is_empty() {
@@ -460,6 +487,33 @@ fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<Range>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quarters_of_a_box_are_the_box_in_the_order_of_x_then_y() {
+        let b = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 4.0));
+        let q = b.quarters();
+        let c = b.center();
+        assert_eq!(q[0], Box2::new(b.min, c));
+        assert_eq!(q[1], Box2::new(Vec2::new(c.x, b.min.y), Vec2::new(b.max.x, c.y)));
+        assert_eq!(q[2], Box2::new(Vec2::new(b.min.x, c.y), Vec2::new(c.x, b.max.y)));
+        assert_eq!(q[3], Box2::new(c, b.max));
+        assert_eq!(q.iter().fold(Box2::empty(), |all, part| all.union(part)), b);
+        assert_eq!(q.iter().map(Box2::area).sum::<f64>(), b.area());
+    }
+
+    #[test]
+    fn a_box_splits_into_two_that_make_it_whole_also_at_its_boundary() {
+        let b = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(4.0, 3.0));
+        let (low, high) = b.split(0, 1.0);
+        assert_eq!(low, Box2::new(b.min, Vec2::new(1.0, 3.0)));
+        assert_eq!(high, Box2::new(Vec2::new(1.0, 1.0), b.max));
+        let (low, high) = b.split(1, 2.0);
+        assert_eq!(low.union(&high), b);
+        assert_eq!((low.max.y, high.min.y), (2.0, 2.0));
+        let (empty_low, whole) = b.split(1, b.min.y);
+        assert_eq!(empty_low.area(), 0.0);
+        assert_eq!(whole, b);
+    }
 
     #[test]
     fn the_common_box_of_two_boxes_of_a_flat_set_is_not_lost_to_rounding() {
