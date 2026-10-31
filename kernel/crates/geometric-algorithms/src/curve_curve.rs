@@ -39,14 +39,16 @@
 //! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
 //! closer than two start values of the curve (a shallow cut), which the distance without sign misses.
 
+use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box3, Lipschitz, MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, parameter_resolution_at,
-    same_parameter, sqrt,
+    Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, acos, atan2, clamp_exact, classify,
+    compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at, same_parameter,
+    smaller_exact, sqrt,
 };
 
 use crate::curve_distance::{
@@ -118,7 +120,7 @@ pub(crate) fn closest_approach(
         "a closest approach of curves needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
     assert!(
-        within > 0.0,
+        compare_exact(within, 0.0, "a reach as given, a precondition") == Ordering::Greater,
         "the reach of a closest approach is positive, got {within}"
     );
     let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
@@ -142,8 +144,27 @@ pub(crate) fn closest_approach(
     Ok(candidates
         .into_iter()
         .map(|(t, s)| (t, s, a.eval(t).dist(b.eval(s))))
-        .filter(|&(_, _, d)| d <= within)
-        .min_by(|x, y| x.2.total_cmp(&y.2).then(x.0.total_cmp(&y.0)).then(x.1.total_cmp(&y.1))))
+        // A distance, not negative, against the reach: a candidate at the reach lies within it.
+        .filter(|&(_, _, d)| classify(d, within) == Comparison::Within)
+        .min_by(|x, y| {
+            compare_exact(
+                x.2,
+                y.2,
+                "distances of the candidates, the smallest of which is the closest approach",
+            )
+            .then(compare_exact(
+                x.0,
+                y.0,
+                "parameters of candidates at the same distance, the first of which is taken so that the result does \
+                 not depend on the order of the scans",
+            ))
+            .then(compare_exact(
+                x.1,
+                y.1,
+                "parameters of candidates at the same distance, the first of which is taken so that the result does \
+                 not depend on the order of the scans",
+            ))
+        }))
 }
 
 /// The intersection of two curves, in a common plane with the unit normal `plane` if given. Every unordered pair once,
@@ -160,7 +181,10 @@ fn intersect(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "an intersection of curves needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
-    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
     let pair = Pair {
         a,
         b,
@@ -226,9 +250,22 @@ fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
     match curve.period() {
         Some(p) => {
             let above = representative_from(t, lo, p);
-            if above - hi <= lo - (above - p) { hi } else { lo }
+            match compare_exact(
+                above - hi,
+                lo - (above - p),
+                "the distances in the parameter to the ends from outside the range, the nearer of which is taken; on \
+                 a tie the end",
+            ) {
+                Ordering::Less | Ordering::Equal => hi,
+                Ordering::Greater => lo,
+            }
         }
-        None => t.clamp(lo, hi),
+        None => clamp_exact(
+            t,
+            lo,
+            hi,
+            "a parameter outside the range, which only an end represents in it",
+        ),
     }
 }
 
@@ -247,13 +284,19 @@ fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
 /// O(1) on a closed or a wound curve; otherwise one domain of the curve over the window.
 fn local_range(curve: &Curve, t: f64, reach: f64) -> ProbeRange {
     assert!(
-        reach.is_finite() && reach > 0.0,
+        reach.is_finite() && compare_exact(reach, 0.0, "a reach as given, a precondition") == Ordering::Greater,
         "the probe of a contact reaches a finite positive length, got {reach}"
     );
     match curve.repeat() {
         Some(p) => {
             let half = p / 2.0;
-            if half <= reach {
+            // Half a repeat bounds the probe, which goes no farther around the curve: at it the bound ends the range.
+            if compare_exact(
+                half,
+                reach,
+                "half a repeat against the reach of the probe, a bound of the probe",
+            ) != Ordering::Greater
+            {
                 ProbeRange {
                     lo: t - half,
                     hi: t + half,
@@ -292,10 +335,21 @@ struct ProbeRange {
 }
 
 impl ProbeRange {
-    /// Whether the probe may follow the curve to x.
+    /// Whether the probe may follow the curve to x. Compared exactly: the ends are bounds of the probe (an end of the
+    /// domain, half a repeat, or the reach of the step itself, which the probe's parameter meets exactly), not
+    /// measurements.
     fn holds(&self, x: f64) -> bool {
-        let above = if self.lo_open { x > self.lo } else { x >= self.lo };
-        let below = if self.hi_open { x < self.hi } else { x <= self.hi };
+        let reason = "a probe against the ends of its range, bounds of the probe";
+        let above = match compare_exact(x, self.lo, reason) {
+            Ordering::Greater => true,
+            Ordering::Equal => !self.lo_open,
+            Ordering::Less => false,
+        };
+        let below = match compare_exact(x, self.hi, reason) {
+            Ordering::Less => true,
+            Ordering::Equal => !self.hi_open,
+            Ordering::Greater => false,
+        };
         above && below
     }
 }
@@ -318,7 +372,7 @@ impl Pair<'_> {
                 (tc, sc)
             }
         };
-        (self.a.eval(tc).dist(self.b.eval(sc)) <= self.tol).then_some((tc, sc))
+        self.a.eval(tc).coincides(self.b.eval(sc), self.tol).then_some((tc, sc))
     }
 
     /// The point at (t, s) with `contact`.
@@ -354,14 +408,22 @@ impl Pair<'_> {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.a.derivative(t).length();
         let speed_b = self.b.derivative(s).length();
-        if speed == 0.0 || speed_b == 0.0 {
+        // The steps are divided by the speeds: only a standstill, a speed of exactly zero, gives none.
+        let standstill =
+            |v: f64| compare_exact(v, 0.0, "a speed as a divisor, undefined only at zero") == Ordering::Equal;
+        if standstill(speed) || standstill(speed_b) {
             return Contact::Transversal;
         }
         let mut sides = [None, None];
         for (side, sign) in sides.iter_mut().zip([-1.0, 1.0]) {
             let mut step = self.tol / speed;
             let mut foot = s;
-            while step * speed <= 2.0 * MODEL_EXTENT {
+            while compare_exact(
+                step * speed,
+                2.0 * MODEL_EXTENT,
+                "the length of a step against the model space, a bound of the probe",
+            ) != Ordering::Greater
+            {
                 let x = t + sign * step;
                 if !local_range(self.a, t, step).holds(x) {
                     break;
@@ -373,7 +435,14 @@ impl Pair<'_> {
                     .project_near(q, s + PROBE_GROWTH * (foot - s))
                     .unwrap_or_else(|| onto.project(q));
                 foot = y;
-                if d >= probe {
+                // The distance of the probe is a bound of the search, twice the tolerance: a separation on either side
+                // of it lies beyond the tolerance, and the next step only doubles it.
+                if compare_exact(
+                    d,
+                    probe,
+                    "a distance against the separation the probe seeks, a bound of the search beyond the tolerance",
+                ) != Ordering::Less
+                {
                     *side = Some(q - self.b.eval(y));
                     break;
                 }
@@ -381,8 +450,33 @@ impl Pair<'_> {
             }
         }
         match sides {
-            [Some(before), Some(after)] if before.dot(after) > 0.0 => Contact::Tangential,
+            [Some(before), Some(after)] => self.contact_of_sides(before, after, probe),
             _ => Contact::Transversal,
+        }
+    }
+
+    /// The contact of two curves from their separations `before` and `after` on both sides of a common point, each at
+    /// least `probe` long: touching where both point to the same side, crossing where they point to opposite sides.
+    ///
+    /// The tolerance of the side is the target of the projections ([`PROJECTION_TARGET`]), a target of a computation
+    /// taken as the tolerance of a measurement: each separation runs from a point of `a` to its foot on `b`, found by a
+    /// projection that converged to that target and is known no finer. Its direction is therefore known to that
+    /// target over its length, and the lever is `probe`, the least length of a separation: the sign of the dot product
+    /// of the directions is decided where it exceeds PROJECTION_TARGET / `probe`.
+    ///
+    /// # Cost
+    /// O(1), two normalizations.
+    fn contact_of_sides(&self, before: Vec3, after: Vec3, probe: f64) -> Contact {
+        let direction = |v: Vec3| {
+            v.normalized()
+                .expect("a separation is at least the distance of the probe long")
+        };
+        match direction(before).side_within(direction(after), probe, PROJECTION_TARGET) {
+            Comparison::Greater => Contact::Tangential,
+            // Perpendicular within the tolerance: the curves part in different directions, neither to one side nor
+            // across; no touch, which needs both separations on one side.
+            Comparison::Within => Contact::Transversal,
+            Comparison::Less => Contact::Transversal,
         }
     }
 
@@ -397,11 +491,19 @@ impl Pair<'_> {
     /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which a projection cannot
     /// tell where the section is a whole closed curve (both ends are the same point).
     fn overlap_with(&self, ta: f64, tb: f64, sa: f64, sb: f64) -> Option<CurveOverlap> {
-        if tb <= ta || !is_longer_than(self.a, ta, tb, self.tol) {
+        // The ends as the run or the closed form gives them; their distance in space decides the length.
+        let reversed = compare_exact(
+            ta,
+            tb,
+            "the ends of a section in the order of its run, an empty one none",
+        ) != Ordering::Less;
+        if reversed || !is_longer_than(self.a, ta, tb, self.tol) {
             return None;
         }
-        let (lo, hi) = (sa.min(sb), sa.max(sb));
-        if hi <= lo {
+        let reason = "the ends of the section on the second curve, in either order";
+        let (lo, hi) = (smaller_exact(sa, sb, reason), larger_exact(sa, sb, reason));
+        // The checks of the largest distance need a range on the second curve; how long it is in space they decide.
+        if compare_exact(lo, hi, "the ordered ends on the second curve, equal ones no range") != Ordering::Less {
             return None;
         }
         // The ends of a run lie where the distance reaches the tolerance, known to the target of the root search.
@@ -422,33 +524,74 @@ impl Pair<'_> {
             t1: tb,
             s0: sa,
             s1: sb,
-            same_direction: along > 0.0,
-            deviation: there.max(back),
+            // The tangents of curves that lie on each other are parallel or opposite: the sign of their product is
+            // far from zero.
+            same_direction: compare_exact(
+                along,
+                0.0,
+                "the product of the tangents of curves on each other, far from zero: its sign",
+            ) == Ordering::Greater,
+            deviation: larger_exact(
+                there,
+                back,
+                "the largest distances in both directions, the larger of which is the deviation; a tie changes nothing",
+            ),
         })
     }
 
     /// Sorts and merges the overlaps, drops the points in them (their ends included), sorts the points by t and keeps
     /// of points within the tolerance of each other the first.
     fn finish(&self, mut points: Vec<CurvePoint>, mut overlaps: Vec<CurveOverlap>) -> CurveIntersection {
-        overlaps.sort_by(|x, y| x.t0.total_cmp(&y.t0));
+        overlaps.sort_by(|x, y| {
+            compare_exact(
+                x.t0,
+                y.t0,
+                "starts of sections, sorted exactly (a tolerance would not be transitive); a tie keeps their order",
+            )
+        });
         let mut merged: Vec<CurveOverlap> = Vec::with_capacity(overlaps.len());
         for o in overlaps {
+            // Sections that overlap or meet within the parameter resolution are one.
+            let meets = |last: &CurveOverlap| match compare_parameters(o.t0, last.t1) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
             match merged.last_mut() {
-                Some(last) if o.t0 <= last.t1 => {
-                    if o.t1 > last.t1 {
+                Some(last) if meets(last) => {
+                    if compare_exact(
+                        o.t1,
+                        last.t1,
+                        "the ends of joined sections, the later of which ends the union; a tie changes nothing",
+                    ) == Ordering::Greater
+                    {
                         last.t1 = o.t1;
                         last.s1 = o.s1;
                     }
-                    last.deviation = last.deviation.max(o.deviation);
+                    last.deviation = larger_exact(
+                        last.deviation,
+                        o.deviation,
+                        "deviations of joined sections, the largest of which bounds the union; a tie changes nothing",
+                    );
                 }
                 _ => merged.push(o),
             }
         }
-        points.retain(|p| !merged.iter().any(|o| o.t0 <= p.t && p.t <= o.t1));
-        points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        // A point in a section, its ends included within the parameter resolution, is part of it.
+        points.retain(|p| {
+            !merged
+                .iter()
+                .any(|o| Range::new(o.t0, o.t1).holds(p.t) == Placement::Within)
+        });
+        points.sort_by(|x, y| {
+            compare_exact(
+                x.t,
+                y.t,
+                "parameters of points, sorted exactly (a tolerance would not be transitive); a tie keeps their order",
+            )
+        });
         let mut kept: Vec<CurvePoint> = Vec::with_capacity(points.len());
         for p in points {
-            if kept.iter().all(|k| k.position.dist(p.position) > self.tol) {
+            if kept.iter().all(|k| !k.position.coincides(p.position, self.tol)) {
                 kept.push(p);
             }
         }
@@ -463,7 +606,11 @@ impl Pair<'_> {
     /// closest points of the lines, a crossing.
     fn line_line(&self, x: &Line, y: &Line) -> CurveIntersection {
         let (u, w) = (x.direction(), y.direction());
-        let extent = (self.t1 - self.t0).min(self.s1 - self.s0);
+        let extent = smaller_exact(
+            self.t1 - self.t0,
+            self.s1 - self.s0,
+            "the lengths of the ranges of two lines, the shorter of which bounds their deviation",
+        );
         if u.is_parallel_within(w, extent, self.tol) {
             return self.parallel_lines(x, y);
         }
@@ -487,28 +634,62 @@ impl Pair<'_> {
         let offset = x.origin() - y.origin();
         let (q0, q1) = (offset.perpendicular_to(w), u.perpendicular_to(w));
         let (qa, qb, qc) = (q1.dot(q1), q0.dot(q1), q0.dot(q0) - self.tol * self.tol);
-        let (near_lo, near_hi) = if qa == 0.0 {
-            if qc > 0.0 {
-                return CurveIntersection::default();
-            }
-            (f64::NEG_INFINITY, f64::INFINITY)
-        } else {
-            let discriminant = qb * qb - qa * qc;
-            if discriminant < 0.0 {
-                return CurveIntersection::default();
-            }
-            let root = sqrt(discriminant);
-            ((-qb - root) / qa, (-qb + root) / qa)
-        };
+        // The quadratic qa·t² + 2·qb·t + qc is divided by qa: only exactly parallel lines (qa = 0) keep one distance.
+        let (near_lo, near_hi) =
+            if compare_exact(qa, 0.0, "a coefficient as a divisor, undefined only at zero") == Ordering::Equal {
+                // The distance of the lines, not negative, against the tolerance: within it they lie on each other.
+                if classify(q0.length(), self.tol) == Comparison::Greater {
+                    return CurveIntersection::default();
+                }
+                (f64::NEG_INFINITY, f64::INFINITY)
+            } else {
+                // −discriminant / qa is the least squared distance less the squared tolerance: the root below needs it
+                // not negative, and at zero the least distance is the tolerance, within it, an interval of no width.
+                let discriminant = qb * qb - qa * qc;
+                if compare_exact(
+                    discriminant,
+                    0.0,
+                    "a discriminant under a square root, which needs it not negative; zero is a root",
+                ) == Ordering::Less
+                {
+                    return CurveIntersection::default();
+                }
+                let root = sqrt(discriminant);
+                ((-qb - root) / qa, (-qb + root) / qa)
+            };
         let (k, c) = (u.dot(w), offset.dot(w));
-        let (ya, yb) = ((self.s0 - c) / k, (self.s1 - c) / k);
-        let lo = near_lo.max(self.t0).max(ya.min(yb));
-        let hi = near_hi.min(self.t1).min(ya.max(yb));
-        if lo - hi > self.tol {
+        // The point of x at t has its foot at s = c + t·k on y; the range of y carried over to x is
+        // [(s0 − c) / k, (s1 − c) / k], in either order. k is the product of two unit directions that the test above
+        // took for parallel; at exactly zero (perpendicular lines, parallel only over a range no longer than the
+        // tolerance) there is no map of the parameters, and the case is the limit of the formula: one foot c for every
+        // t, so the whole of x where c lies in the range of y (its ends included within the parameter resolution),
+        // nothing otherwise.
+        let (y_lo, y_hi) = if compare_exact(k, 0.0, "a product as a divisor, undefined only at zero") == Ordering::Equal
+        {
+            match Range::new(self.s0, self.s1).holds(c) {
+                Placement::Within => (f64::NEG_INFINITY, f64::INFINITY),
+                Placement::Before | Placement::Beyond => return CurveIntersection::default(),
+            }
+        } else {
+            let (ya, yb) = ((self.s0 - c) / k, (self.s1 - c) / k);
+            let reason = "the range of the second line on the first, in either order";
+            (smaller_exact(ya, yb, reason), larger_exact(ya, yb, reason))
+        };
+        let reason = "the ends of three intervals, of which the intersection is taken";
+        let lo = larger_exact(larger_exact(near_lo, self.t0, reason), y_lo, reason);
+        let hi = smaller_exact(smaller_exact(near_hi, self.t1, reason), y_hi, reason);
+        // Lengths along the first line, whose parameter is its arc length: a gap beyond the tolerance leaves nothing,
+        // an interval within it is one point.
+        if classify(lo - hi, self.tol) == Comparison::Greater {
             return CurveIntersection::default();
         }
-        if hi - lo <= self.tol {
-            let middle = ((lo + hi) / 2.0).clamp(self.t0, self.t1);
+        if classify(hi - lo, self.tol) != Comparison::Greater {
+            let middle = clamp_exact(
+                (lo + hi) / 2.0,
+                self.t0,
+                self.t1,
+                "the middle of a short interval, held in the range of the first line",
+            );
             let s = c + middle * k;
             let points = self
                 .settle(middle, s)
@@ -1687,6 +1868,25 @@ mod tests {
         let far = line(at(2.0, -1.0) + up * (2.0 * TOL), dir(0.0, 1.0));
         assert_eq!(agree(&a, &near, (-5.0, 5.0), (-5.0, 5.0)).points.len(), 1);
         assert!(agree(&a, &far, (-5.0, 5.0), (-5.0, 5.0)).points.is_empty());
+    }
+
+    /// A line over a range no longer than the tolerance is parallel to every other by the rule of the tolerance model;
+    /// perpendicular to the other, it has one foot on it for all of its points. Where that foot lies in the range of
+    /// the other, at its end too, they meet; where it lies beyond, they do not.
+    #[test]
+    fn a_short_perpendicular_line_meets_another_where_its_foot_lies_in_the_range() {
+        // Along the axes, so that the product of the directions is exactly zero.
+        let a = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let b = Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y));
+        for (s0, s1) in [(0.0, 0.5 * TOL), (-0.5 * TOL, 0.0), (-0.25 * TOL, 0.25 * TOL)] {
+            // The foot inside the range of the other, and at either end of it.
+            for range in [(-5.0, 5.0), (2.0, 5.0), (-5.0, 2.0)] {
+                let x = intersect(&b, &a, (s0, s1), range);
+                assert_eq!(x.points.len(), 1, "[{s0}, {s1}] against {range:?}");
+                assert!((x.points[0].s - 2.0).abs() <= TOL, "{:?}", x.points[0]);
+            }
+        }
+        assert!(intersect(&b, &a, (0.0, 0.5 * TOL), (-5.0, 1.0)).points.is_empty());
     }
 
     #[test]
