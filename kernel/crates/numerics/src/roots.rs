@@ -1,11 +1,14 @@
 //! Roots of functions of one variable and of polynomials.
 
+use std::cmp::Ordering;
+
 use pm_trace::{Counter, Trace};
 
 use crate::accuracy::{PARAMETER_RESOLUTION, parameter_resolution_at, same_parameter};
 use crate::bernstein::{
     BERNSTEIN_CAPACITY, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, power_to_bernstein,
 };
+use crate::compare::compare_exact;
 use crate::linalg::max_abs;
 use crate::math::sqrt;
 use crate::solve::SolveError;
@@ -22,6 +25,32 @@ const BRACKET_SHRINK: f64 = 0.5;
 pub enum Roots {}
 
 impl Roots {
+    /// The sign of the value of a function at an end of a bracket of a root search, exactly: the precondition of
+    /// [`Roots::find_in`] is a strict change of sign, which a measurement against a tolerance would not decide.
+    ///
+    /// # Preconditions
+    /// `value` is not NaN.
+    pub fn sign(value: f64) -> Ordering {
+        compare_exact(
+            value,
+            0.0,
+            "a value at an end of a bracket, which the root search compares exactly",
+        )
+    }
+
+    /// True if the values `a` and `b` of a function at two parameters bracket a root for [`Roots::find_in`]: they
+    /// have strictly opposite signs, so a zero at an end brackets nothing (a zero at an end is a root of its own,
+    /// which the callers take as a candidate). The signs are exact, as the root search needs them, not a measurement.
+    ///
+    /// # Preconditions
+    /// Neither value is NaN.
+    pub fn brackets(a: f64, b: f64) -> bool {
+        matches!(
+            (Self::sign(a), Self::sign(b)),
+            (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+        )
+    }
+
     /// A root of `f` in [a, b], where f(a) and f(b) have different signs. `f` returns value and derivative.
     ///
     /// Newton, safeguarded by bisection: a Newton step that leaves the bracket, or a step after which the bracket did
@@ -109,7 +138,7 @@ impl Roots {
             return Ok(b);
         }
         assert!(
-            !fa.is_nan() && !fb.is_nan() && (fa < 0.0) != (fb < 0.0),
+            Self::brackets(fa, fb),
             "a root search needs a sign change, got f({a}) = {fa} and f({b}) = {fb}"
         );
         let (mut lo, mut hi) = (a, b);
@@ -470,6 +499,32 @@ mod tests {
             0.0,
         );
         assert_eq!(result, Err(SolveError::NotConverged));
+    }
+
+    #[test]
+    fn a_bracket_needs_strictly_opposite_signs() {
+        assert!(Roots::brackets(-1.0, 2.0));
+        assert!(Roots::brackets(3.0, -0.5));
+        assert!(!Roots::brackets(1.0, 2.0));
+        assert!(!Roots::brackets(-1.0, -2.0));
+        assert!(!Roots::brackets(0.0, 1.0));
+        assert!(!Roots::brackets(-1.0, 0.0));
+        assert!(!Roots::brackets(0.0, 0.0));
+    }
+
+    #[test]
+    fn the_sign_of_a_value_is_exact() {
+        assert_eq!(Roots::sign(-f64::MIN_POSITIVE), Ordering::Less);
+        assert_eq!(Roots::sign(0.0), Ordering::Equal);
+        assert_eq!(Roots::sign(f64::MIN_POSITIVE), Ordering::Greater);
+    }
+
+    #[test]
+    fn a_found_root_lies_in_every_bracket() {
+        let (a, b) = (-1.0, 3.0);
+        assert!(Roots::brackets(a * a * a + 0.5, b * b * b + 0.5));
+        let root = Roots::find_in(|x| (x * x * x + 0.5, 3.0 * x * x), a, b, 0.0).unwrap();
+        assert!((root * root * root + 0.5).abs() < 1e-12);
     }
 
     #[test]

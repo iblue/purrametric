@@ -52,8 +52,7 @@ use pm_numerics::{
 };
 
 use crate::curve_distance::{
-    Onto, Separation, SpanBoxes, bracket_sign, distance_samples, is_longer_than, max_distance_between, project,
-    separation,
+    Onto, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DISTANCE_SAMPLES, DistanceCheck,
@@ -1543,12 +1542,12 @@ fn scan_values(
         (s.slope, s.curvature)
     };
     for i in 0..n {
-        if bracket_sign(seps[i].slope) == Ordering::Equal {
+        if Roots::sign(seps[i].slope) == Ordering::Equal {
             candidate(at(i), seps[i].s);
         }
         if i + 1 < n
-            && bracket_sign(seps[i].slope) == Ordering::Less
-            && bracket_sign(seps[i + 1].slope) == Ordering::Greater
+            && Roots::sign(seps[i].slope) == Ordering::Less
+            && Roots::sign(seps[i + 1].slope) == Ordering::Greater
         {
             let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
                 .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
@@ -1841,15 +1840,9 @@ fn line_values(
     let gs: Vec<[f64; 3]> = values.iter().map(|&s| evaluate(s)).collect();
     // Where g lies within the tolerance of the line (a signed distance), an extremum of it is a candidate.
     let near = |g: f64| classify(g, tol) == Comparison::Within;
-    // The signs of g and g′ at the ends of a bracket of a root search, whose precondition they are; at a zero the value
-    // is a candidate itself.
-    let changes_sign = |x: f64, y: f64| {
-        let (x, y) = (bracket_sign(x), bracket_sign(y));
-        x != Ordering::Equal && y != Ordering::Equal && x != y
-    };
     for i in 0..values.len() {
         let [g, slope, _] = gs[i];
-        if bracket_sign(g) == Ordering::Equal || (bracket_sign(slope) == Ordering::Equal && near(g)) {
+        if Roots::sign(g) == Ordering::Equal || (Roots::sign(slope) == Ordering::Equal && near(g)) {
             candidate(foot(values[i]), values[i]);
         }
         let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
@@ -1857,7 +1850,7 @@ fn line_values(
         };
         // The interval as monotone pieces: split at the extremum of g where g′ changes sign.
         let mut pieces = [(values[i], g), (values[i + 1], h), (values[i + 1], h)];
-        if changes_sign(slope, next_slope) {
+        if Roots::brackets(slope, next_slope) {
             let m = Roots::find_in(
                 |x| {
                     let [_, d, dd] = signed(x);
@@ -1879,7 +1872,7 @@ fn line_values(
             // The third piece is empty where there is no extremum: its ends are the same value.
             let ascending =
                 compare_exact(x, y, "the ends of the pieces of an interval, ordered by the split") == Ordering::Less;
-            if ascending && changes_sign(gx, gy) {
+            if ascending && Roots::brackets(gx, gy) {
                 let s = Roots::find_in(
                     |x| {
                         let [v, d, _] = signed(x);

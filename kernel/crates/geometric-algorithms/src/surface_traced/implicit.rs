@@ -573,7 +573,7 @@ fn joined(
             return Ok(true);
         }
         let (sa, sb) = (f(a).1, f(b).1);
-        let m = if bracket(sa, sb) {
+        let m = if Roots::brackets(sa, sb) {
             Roots::find_in(|t| (f(t).1, bend(t)), a, b, 0.0)?
         } else {
             (a + b) / 2.0
@@ -625,7 +625,7 @@ fn touch_crossings(
     e: &Enclosure,
 ) -> Result<Vec<f64>, SolveError> {
     let ((v0, s0), (v1, s1)) = (f(e.t0), f(e.t1));
-    if bracket(s0, s1) {
+    if Roots::brackets(s0, s1) {
         let m = Roots::find_in(|t| (f(t).1, bend(t)), e.t0, e.t1, 0.0)?;
         let vm = f(m).0;
         // The value at the extremum against that at the start: of opposite sides, a root lies on each side of it (a
@@ -639,7 +639,7 @@ fn touch_crossings(
                 {
                     continue;
                 }
-                if bracket(vlo, vhi) {
+                if Roots::brackets(vlo, vhi) {
                     roots.push(Roots::find_in(&f, lo, hi, PROJECTION_TARGET)?);
                 } else {
                     // The isolation samples f with the target as the band of its zeros, so an end of a touch may lie
@@ -668,17 +668,6 @@ fn touch_crossings(
     } else {
         Vec::new()
     })
-}
-
-/// True if the values `a` and `b` of a function at two parameters have opposite signs, both not zero: they bracket
-/// a root between them for the solver ([`Roots::find_in`]), compared exactly. The signs of values, not a measurement
-/// against a tolerance: the solver needs a strict change of sign, and a zero at an end brackets nothing.
-fn bracket(a: f64, b: f64) -> bool {
-    let sign = |v: f64| compare_exact(v, 0.0, "a value whose strict sign brackets a root for the solver");
-    matches!(
-        (sign(a), sign(b)),
-        (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
-    )
 }
 
 #[cfg(test)]

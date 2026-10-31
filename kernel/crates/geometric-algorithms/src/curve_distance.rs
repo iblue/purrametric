@@ -707,21 +707,6 @@ pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
     (s.slope, s.curvature)
 }
 
-/// The sign of the value of a function at an end of a bracket of the safeguarded root search ([`Roots::find_in`]),
-/// whose precondition is that the signs at both ends differ: compared exactly, as the root search compares them. A
-/// value within the rounding of zero brackets a root beside it, which the search finds within its target as the end
-/// itself, and at zero the end is the root, which the callers take as a candidate of its own.
-///
-/// # Cost
-/// O(1).
-pub(crate) fn bracket_sign(value: f64) -> Ordering {
-    compare_exact(
-        value,
-        0.0,
-        "the sign at an end of a bracket of the root search, which compares it exactly as its precondition",
-    )
-}
-
 /// The largest distance of `a` over [t0, t1] from `b`, prepared over its range: at every start value, and at the
 /// local maxima between start values where D′ changes from positive to negative, found by the safeguarded root search
 /// on D′. Stops at the first point farther than `tol`, in the order of the start values. A bracket whose root search
@@ -756,8 +741,8 @@ pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, to
         }
         largest = largest_of(largest, here.distance);
         if let Some((tp, before)) = previous
-            && bracket_sign(before.slope) == Ordering::Greater
-            && bracket_sign(here.slope) == Ordering::Less
+            && Roots::sign(before.slope) == Ordering::Greater
+            && Roots::sign(here.slope) == Ordering::Less
             && let Ok(x) = Roots::find_in(|x| separation_slope(a, b, x), tp, t, 0.0)
         {
             let d = separation(a, b, x).distance;

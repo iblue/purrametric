@@ -1000,7 +1000,7 @@ impl<'g> Job<'g> {
         for i in 0..n {
             if on(&probes[i]) {
                 add(ts[i], self.contact(ts[i]));
-            } else if sign(probes[i].rate) == Ordering::Equal
+            } else if Roots::sign(probes[i].rate) == Ordering::Equal
                 && classify(probes[i].signed, self.tol) == Comparison::Within
             {
                 // An extremum on the start value itself: the rate is zero there exactly; one beside zero is found by
@@ -1020,14 +1020,14 @@ impl<'g> Job<'g> {
             } else {
                 (ts[i + 1], probes[i + 1])
             };
-            if opposite(a.signed, b.signed) {
+            if Roots::brackets(a.signed, b.signed) {
                 let signed = |x: f64| {
                     let p = self.probe(x);
                     (p.signed, p.rate)
                 };
                 let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
                 add(t, Contact::Transversal);
-            } else if sign(a.signed) != Ordering::Equal && opposite(a.rate, b.rate) {
+            } else if Roots::sign(a.signed) != Ordering::Equal && Roots::brackets(a.rate, b.rate) {
                 // An extremum of the signed distance between the start values: towards the surface a touch within the
                 // tolerance, or, beyond it, two piercings, one on each side of the extremum.
                 let rate = |x: f64| {
@@ -1046,7 +1046,7 @@ impl<'g> Job<'g> {
                     ),
                     "the distance at an extremum against the farther end of its bracket: a maximum lies above both",
                 ) == Ordering::Less;
-                if opposite(extremum.signed, a.signed) {
+                if Roots::brackets(extremum.signed, a.signed) {
                     for (lo, hi) in [(ta, m), (m, tb)] {
                         let signed = |x: f64| {
                             let p = self.probe(x);
@@ -1075,7 +1075,11 @@ impl<'g> Job<'g> {
         let half = (toward - t) / 2.0;
         let speed = self.curve.derivative(t).length();
         if compare_exact(speed, 0.0, "a speed, divided by where it is not zero") == Ordering::Greater {
-            let direction = match sign(half) {
+            let direction = match compare_exact(
+                half,
+                0.0,
+                "the direction of a step in the parameter, which is the sign of its length",
+            ) {
                 Ordering::Less => -1.0,
                 Ordering::Equal | Ordering::Greater => 1.0,
             };
@@ -1125,7 +1129,7 @@ impl<'g> Job<'g> {
             }
         }
         // The sides are signed distances of at least the probe distance, or zero where a side never left.
-        if sign(sides[0]) != Ordering::Equal && sign(sides[0]) == sign(sides[1]) {
+        if Roots::sign(sides[0]) != Ordering::Equal && Roots::sign(sides[0]) == Roots::sign(sides[1]) {
             Contact::Tangential
         } else {
             Contact::Transversal
@@ -1245,22 +1249,6 @@ fn section(t0: f64, t1: f64, pcurve: PCurve, deviation: f64) -> CurveSurfaceSect
         pcurve,
         deviation,
     }
-}
-
-/// The sign of a signed distance or of its rate at a start value, exactly: the root searches bracket a sign change of
-/// the value itself ([`Roots::find_in`]), so the brackets are decided by the same exact signs the searches need.
-fn sign(x: f64) -> Ordering {
-    compare_exact(
-        x,
-        0.0,
-        "a signed distance or its rate, whose exact sign the bracket of a root search needs",
-    )
-}
-
-/// True if `a` and `b` have opposite signs, neither zero: they bracket a root.
-fn opposite(a: f64, b: f64) -> bool {
-    let (sa, sb) = (sign(a), sign(b));
-    sa != Ordering::Equal && sb != Ordering::Equal && sa != sb
 }
 
 /// True if the curve has left the surface at a point with the signed distance `signed`: at least `probe` from it, the

@@ -471,7 +471,7 @@ impl Run {
             return Ok(());
         }
         if let Some((t0, f0)) = self.decided
-            && (f0 < 0.0) != (value < 0.0)
+            && Roots::brackets(f0, value)
         {
             let root = Roots::find_in(&mut *f, t0, t, target)?;
             found.push(Isolated::Root {
