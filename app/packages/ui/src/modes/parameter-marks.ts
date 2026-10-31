@@ -13,6 +13,7 @@ import {
   type ScreenPoint,
   screenDelta,
   screenLength,
+  strokeScreenPath,
   type Vec3,
   type Viewer,
 } from '@purrametric/viewer/api';
@@ -26,13 +27,8 @@ import { type Locale, translate } from '../i18n/i18n';
 import type { UiState } from '../ui-store';
 import type { PointerInput, WheelInput } from './controller';
 import { PRIMARY_BUTTON } from './controller';
-import {
-  ANGLE_ARC_STEPS_PER_TURN,
-  DIMENSION_BOX_HEIGHT,
-  DIMENSION_COLORS,
-  paintValueLabel,
-  valueLabelWidth,
-} from './sketch/dimension-painter';
+import { DIMENSION_BOX_HEIGHT, DIMENSION_COLORS, paintValueLabel, valueLabelWidth } from './sketch/dimension-painter';
+import { sampleArc } from './sketch/planar';
 
 /** A number of the open page with where it lies and the value the page shows. */
 export interface ParameterMark {
@@ -226,23 +222,6 @@ export function markText(locale: Locale, mark: ParameterMark): string {
   return translate(locale, key, { value: displayValue(mark.unit, mark.value) });
 }
 
-/** Strokes a polyline of screen positions; positions behind the camera break it. */
-function strokePolyline(context: CanvasRenderingContext2D, points: readonly (ScreenPoint | null)[]): void {
-  context.beginPath();
-  let drawing = false;
-  for (const point of points) {
-    if (point === null) {
-      drawing = false;
-    } else if (drawing) {
-      context.lineTo(point.x, point.y);
-    } else {
-      context.moveTo(point.x, point.y);
-      drawing = true;
-    }
-  }
-  context.stroke();
-}
-
 /**
  * The tip of the arrowhead of a mark: `ARROW_REACH_PX` beyond the knob in the direction from the knob to `ahead`, the
  * point one pixel's length further along the line or the circle; none where that pixel shows shorter than
@@ -300,14 +279,12 @@ export function paintMark(overlay: OverlayContext, mark: ParameterMark, text: st
   // A value a pixel's length further along, whose point gives the direction in which the value grows on the screen.
   let ahead: number;
   if (geometry.type === 'linear') {
-    strokePolyline(context, [project(ORIGIN), knob]);
+    strokeScreenPath(context, [project(ORIGIN), knob]);
     ahead = value + pixel / geometry.rate;
   } else {
-    const turned = geometry.rate * value;
-    const steps = Math.max(1, Math.ceil((Math.abs(turned) / (2 * Math.PI)) * ANGLE_ARC_STEPS_PER_TURN));
-    const arc = Array.from({ length: steps + 1 }, (_, i) => project(markPoint(geometry, (value * i) / steps)));
-    strokePolyline(context, [project(ORIGIN), project(markPoint(geometry, 0))]);
-    strokePolyline(context, arc);
+    const arc = sampleArc(geometry.rate * value, (angle) => project(markPoint(geometry, angle / geometry.rate)));
+    strokeScreenPath(context, [project(ORIGIN), project(markPoint(geometry, 0))]);
+    strokeScreenPath(context, arc);
     ahead = value + pixel / geometry.radius / geometry.rate;
   }
   const tip = arrowTip(knob, project(markPoint(geometry, ahead)));

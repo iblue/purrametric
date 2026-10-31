@@ -9,11 +9,13 @@ import {
   ORIGIN_COLOR,
   originAxisEnd,
   paintOriginMark,
+  strokeScreenPath,
 } from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
+import { sampleArc } from './planar';
 import { constrainedNames, type ViewConstraint } from './sketch-model';
 import type {
   ScreenCurve,
@@ -68,9 +70,6 @@ export const LABEL_PADDING = 3;
 
 /** How far in pixels a label sits beside what it labels, so that it does not hide the curve. */
 export const LABEL_OFFSET = 12;
-
-/** Segments of a full circle when an arc is previewed; at 64 a circle of a few hundred pixels looks round. */
-export const ARC_STEPS_PER_TURN = 64;
 
 /** The texts the painter writes, from the translations. */
 export interface SketchLabels {
@@ -285,38 +284,26 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
 }
 
 /** The screen points of an entity's polyline (three floats per point, in the sketch's coordinates). */
-function polylineOnScreen(entity: Revived<SketchEntityView>, project: Project): ScreenPoint[] {
+function polylineOnScreen(entity: Revived<SketchEntityView>, project: Project): (ScreenPoint | null)[] {
   const { polyline } = entity;
-  const screen: ScreenPoint[] = [];
+  const screen: (ScreenPoint | null)[] = [];
   for (let i = 0; i + 2 < polyline.length; i += 3) {
-    const at = project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]);
-    if (at) {
-      screen.push(at);
-    }
+    screen.push(project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
   }
   return screen;
 }
 
 function stroke(
   context: CanvasRenderingContext2D,
-  screen: readonly ScreenPoint[],
+  screen: readonly (ScreenPoint | null)[],
   color: string,
   width: number,
   dashed: boolean,
 ): void {
-  const [first, ...rest] = screen;
-  if (!first) {
-    return;
-  }
   context.strokeStyle = color;
   context.lineWidth = width;
   context.setLineDash(dashed ? DASH : []);
-  context.beginPath();
-  context.moveTo(first.x, first.y);
-  for (const point of rest) {
-    context.lineTo(point.x, point.y);
-  }
-  context.stroke();
+  strokeScreenPath(context, screen);
   context.setLineDash([]);
 }
 
@@ -360,18 +347,15 @@ function drawLabel(context: CanvasRenderingContext2D, text: string, at: ScreenPo
 
 /** Positions along a previewed arc. */
 function arcPositions(arc: PreviewArc): SketchPosition[] {
-  const steps = Math.max(1, Math.ceil((Math.abs(arc.sweep) / (2 * Math.PI)) * ARC_STEPS_PER_TURN));
-  const positions: SketchPosition[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const angle = arc.from + (arc.sweep * i) / steps;
-    positions.push([arc.center[0] + arc.radius * Math.cos(angle), arc.center[1] + arc.radius * Math.sin(angle), 0]);
-  }
-  return positions;
+  return sampleArc(arc.sweep, (angle) => [
+    arc.center[0] + arc.radius * Math.cos(arc.from + angle),
+    arc.center[1] + arc.radius * Math.sin(arc.from + angle),
+    0,
+  ]);
 }
 
 function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, project: Project, labels: SketchLabels) {
-  const onScreen = (positions: readonly SketchPosition[]) =>
-    positions.map(project).filter((point): point is ScreenPoint => point !== null);
+  const onScreen = (positions: readonly SketchPosition[]) => positions.map(project);
   for (const [a, b] of preview.segments) {
     stroke(context, onScreen([a, b]), SKETCH_COLORS.preview, CURVE_WIDTH, true);
   }
@@ -379,7 +363,7 @@ function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, pr
     stroke(context, onScreen(arcPositions(arc)), SKETCH_COLORS.preview, CURVE_WIDTH, true);
   }
   context.fillStyle = SKETCH_COLORS.preview;
-  for (const at of onScreen(preview.points)) {
+  for (const at of preview.points.map(project).filter((point): point is ScreenPoint => point !== null)) {
     context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
   }
   const inference = preview.inference;

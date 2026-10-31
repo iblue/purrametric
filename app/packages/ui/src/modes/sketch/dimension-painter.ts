@@ -5,10 +5,23 @@
 // pixels.
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { emphasisCssColor, fillArrowHead } from '@purrametric/viewer/api';
+import { emphasisCssColor, fillArrowHead, strokeScreenPath } from '@purrametric/viewer/api';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import { add, dot, inSector, inSketch, norm, type Planar, rotate, scale, sub, unit, X_DIRECTION } from './planar';
+import {
+  add,
+  dot,
+  inSector,
+  inSketch,
+  norm,
+  type Planar,
+  rotate,
+  sampleArc,
+  scale,
+  sub,
+  unit,
+  X_DIRECTION,
+} from './planar';
 import type { ScreenBox } from './screen-index';
 
 /**
@@ -51,9 +64,6 @@ export const DIMENSION_BOX_BORDER = 'rgba(0, 0, 0, 0.15)';
 
 /** How far a label the user has not placed sits from what it dimensions, in CSS pixels. */
 export const DEFAULT_LABEL_PX = 24;
-
-/** The segments of the arc of an angle per full turn: smooth for arcs of a few hundred pixels. */
-export const ANGLE_ARC_STEPS_PER_TURN = 64;
 
 /** How far the rays of an angle reach beyond its arc, as a share of the arc's radius. */
 export const ANGLE_RAY_REACH = 1.05;
@@ -162,15 +172,12 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
       const inMeasured = inSector(w, geometry.from, sweep);
       const from = paint.opposite && !inMeasured ? scale(geometry.from, -1) : geometry.from;
       const radius = Math.max(norm(w), DEFAULT_LABEL_PX * pixel);
-      const steps = Math.max(2, Math.ceil((Math.abs(sweep) / (2 * Math.PI)) * ANGLE_ARC_STEPS_PER_TURN));
-      const arc = Array.from({ length: steps + 1 }, (_, i) =>
-        add(vertex, scale(rotate(from, (sweep * i) / steps), radius)),
-      );
+      const arc = sampleArc(sweep, (angle) => add(vertex, scale(rotate(from, angle), radius)));
       strokePolyline(context, project, arc);
       line(vertex, add(vertex, scale(from, radius * ANGLE_RAY_REACH)));
       line(vertex, add(vertex, scale(rotate(from, sweep), radius * ANGLE_RAY_REACH)));
       const [first, second] = [arc[0], arc[1]];
-      const [last, beforeLast] = [arc[steps], arc[steps - 1]];
+      const [last, beforeLast] = [arc.at(-1), arc.at(-2)];
       if (first && second && last && beforeLast) {
         arrow(second, first);
         arrow(beforeLast, last);
@@ -185,17 +192,10 @@ function strokeLine(context: CanvasRenderingContext2D, project: Project, from: P
 }
 
 function strokePolyline(context: CanvasRenderingContext2D, project: Project, points: readonly Planar[]): void {
-  const screen = points.map((p) => project(inSketch(p))).filter((s): s is ScreenPoint => s !== null);
-  const [first, ...rest] = screen;
-  if (!first) {
-    return;
-  }
-  context.beginPath();
-  context.moveTo(first.x, first.y);
-  for (const point of rest) {
-    context.lineTo(point.x, point.y);
-  }
-  context.stroke();
+  strokeScreenPath(
+    context,
+    points.map((p) => project(inSketch(p))),
+  );
 }
 
 /**

@@ -6,6 +6,22 @@ import type { SketchPosition } from '@purrametric/store';
 /** A point or a direction in the sketch's plane. */
 export type Planar = readonly [number, number];
 
+/** The segments of an arc per full turn: smooth for arcs of a few hundred pixels. */
+export const ARC_STEPS_PER_TURN = 64;
+
+/**
+ * Samples an arc by the angle swept from its start: the values of `at` for the angles 0 to `sweep` (signed, in radians)
+ * in equal steps, [`ARC_STEPS_PER_TURN`] to a full turn but at least two, so that there are always the first and the
+ * last segment of an arrow's head to read.
+ *
+ * # Cost
+ * O(|sweep| / 2π · [`ARC_STEPS_PER_TURN`]) calls of `at`, one allocation.
+ */
+export function sampleArc<T>(sweep: number, at: (angle: number) => T): T[] {
+  const steps = Math.max(2, Math.ceil((Math.abs(sweep) / (2 * Math.PI)) * ARC_STEPS_PER_TURN));
+  return Array.from({ length: steps + 1 }, (_, i) => at((sweep * i) / steps));
+}
+
 /** The direction of the sketch's x axis. */
 export const X_DIRECTION: Planar = [1, 0];
 

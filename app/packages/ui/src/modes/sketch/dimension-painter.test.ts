@@ -15,21 +15,31 @@ import {
 /** The lines a context strokes, the triangles it fills and the texts it writes, recorded. */
 interface Recording {
   readonly lines: ScreenPoint[][];
+  /** The number of pieces (starts of a line) of every stroked path. */
+  readonly pieces: number[];
   readonly fills: ScreenPoint[][];
   readonly texts: [string, ScreenPoint][];
 }
 
 /** A 2D context that records its paths and measures a text by its length. */
 function recorder(): { readonly context: CanvasRenderingContext2D; readonly recording: Recording } {
-  const recording: Recording = { lines: [], fills: [], texts: [] };
+  const recording: Recording = { lines: [], pieces: [], fills: [], texts: [] };
   let path: ScreenPoint[] = [];
+  let pieces = 0;
   const target = {
     beginPath: () => {
       path = [];
+      pieces = 0;
     },
-    moveTo: (x: number, y: number) => path.push({ x, y }),
+    moveTo: (x: number, y: number) => {
+      pieces++;
+      path.push({ x, y });
+    },
     lineTo: (x: number, y: number) => path.push({ x, y }),
-    stroke: () => recording.lines.push(path),
+    stroke: () => {
+      recording.lines.push(path);
+      recording.pieces.push(pieces);
+    },
     fill: () => recording.fills.push(path),
     fillText: (text: string, x: number, y: number) => recording.texts.push([text, { x, y }]),
     measureText: (text: string) => ({ width: text.length }),
@@ -46,7 +56,12 @@ function recorder(): { readonly context: CanvasRenderingContext2D; readonly reco
 /** The view of the tests: the sketch's coordinates on the screen as they are, y down. */
 const project = (p: SketchPosition): ScreenPoint => ({ x: p[0], y: p[1] });
 
-function paint(dimension: Revived<DimensionView>, label: SketchPosition | null, opposite = false): Recording {
+function paint(
+  dimension: Revived<DimensionView>,
+  label: SketchPosition | null,
+  opposite = false,
+  projection: (p: SketchPosition) => ScreenPoint | null = project,
+): Recording {
   const { context, recording } = recorder();
   const style: DimensionPaint = {
     dimension,
@@ -57,7 +72,7 @@ function paint(dimension: Revived<DimensionView>, label: SketchPosition | null, 
     outlined: false,
     opposite,
   };
-  const box = paintDimension(context, project, 1, style);
+  const box = paintDimension(context, projection, 1, style);
   expect(box && box.right - box.left).toBe(3 + 2 * DIMENSION_BOX_PADDING);
   expect(box && box.bottom - box.top).toBe(DIMENSION_BOX_HEIGHT);
   return recording;
@@ -67,6 +82,9 @@ function paint(dimension: Revived<DimensionView>, label: SketchPosition | null, 
 function start(recording: Recording): ScreenPoint | undefined {
   return recording.lines[0]?.[0];
 }
+
+/** The view of the tests where the points with y between 10 and 15 lie behind the camera. */
+const behindCamera = (p: SketchPosition): ScreenPoint | null => (p[1] > 10 && p[1] < 15 ? null : project(p));
 
 describe('paintDimension', () => {
   it('draws a distance: extension lines past the dimension line, arrows at its ends, the text at the label', () => {
@@ -145,5 +163,18 @@ describe('paintDimension', () => {
     expect(start(paint(dimension, [-30, -30, 0], true))?.x).toBeCloseTo(-Math.hypot(30, 30));
     // An arc's opening has no opposite sector.
     expect(start(paint(dimension, [-30, -30, 0], false))?.x).toBeCloseTo(Math.hypot(30, 30));
+  });
+
+  it('breaks the arc of an angle where it passes points the view cannot show, instead of bridging them', () => {
+    const dimension = {
+      value: Math.PI / 2,
+      geometry: { type: 'angular' as const, vertex: [0, 0] as const, from: [1, 0] as const, sweep: Math.PI / 2 },
+      anchor: [0, 0] as const,
+      label: null,
+    };
+    expect(paint(dimension, [30, 30, 0]).pieces[0]).toBe(1);
+    const broken = paint(dimension, [30, 30, 0], false, behindCamera);
+    expect(broken.pieces[0]).toBe(2);
+    expect(broken.lines[0]?.every((at) => at.y <= 10 || at.y >= 15)).toBe(true);
   });
 });

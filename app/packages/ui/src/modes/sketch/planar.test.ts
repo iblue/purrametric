@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   add,
+  ARC_STEPS_PER_TURN,
   cross,
   dot,
   inSector,
   inSketch,
   norm,
   rotate,
+  sampleArc,
   scale,
   signedAngle,
   sub,
@@ -54,5 +56,27 @@ describe('inSector', () => {
     expect(inSector([1, -1], X_DIRECTION, quarter)).toBe(false);
     expect(inSector([1, -1], X_DIRECTION, -quarter)).toBe(true);
     expect(inSector([1, 1], X_DIRECTION, -quarter)).toBe(false);
+  });
+});
+
+describe('sampleArc', () => {
+  it('gives the values at the angles from 0 to the sweep in equal steps', () => {
+    const angles = sampleArc(Math.PI, (angle) => angle);
+    expect(angles).toHaveLength(ARC_STEPS_PER_TURN / 2 + 1);
+    expect(angles[0]).toBe(0);
+    expect(angles.at(-1)).toBe(Math.PI);
+    expect(angles[1]).toBeCloseTo(Math.PI / (ARC_STEPS_PER_TURN / 2));
+  });
+
+  it('runs backwards for a negative sweep', () => {
+    const angles = sampleArc(-Math.PI / 2, (angle) => angle);
+    expect(angles[0]).toBeCloseTo(0);
+    expect(angles.at(-1)).toBe(-Math.PI / 2);
+    expect(angles).toHaveLength(ARC_STEPS_PER_TURN / 4 + 1);
+  });
+
+  it('takes at least two segments, also for a tiny or empty arc', () => {
+    expect(sampleArc(1e-6, (angle) => angle)).toHaveLength(3);
+    expect(sampleArc(0, (angle) => angle)).toEqual([0, 0, 0]);
   });
 });

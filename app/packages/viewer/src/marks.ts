@@ -9,6 +9,36 @@ import { ARROW_HEAD_LENGTH, FILLED_ARROW_HEAD, ORIGIN_DOT_RADIUS, ORIGIN_LINE_WI
 /** What drawing a filled path needs of a 2D context. */
 export type PathContext = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'closePath' | 'fill'>;
 
+/** What stroking a path needs of a 2D context. */
+export type StrokeContext = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'stroke'>;
+
+/**
+ * Strokes a polyline of screen positions with the style set on `context`. A position that is none (a point of the
+ * curve behind the camera, out of the reach of the projection) breaks the line: the chord over the gap is no picture
+ * of the curve.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(points), no allocation.
+ */
+export function strokeScreenPath(context: StrokeContext, points: readonly (ScreenPoint | null)[]): void {
+  context.beginPath();
+  let drawing = false;
+  for (const point of points) {
+    if (point === null) {
+      drawing = false;
+    } else if (drawing) {
+      context.lineTo(point.x, point.y);
+    } else {
+      context.moveTo(point.x, point.y);
+      drawing = true;
+    }
+  }
+  context.stroke();
+}
+
 /**
  * The two corners of the base of an arrowhead of the shape `head` with its tip at `tip`, pointing in the direction from
  * `from` to `tip`: `head.length` back from the tip along the shaft and `head.halfWidth` to each side, the left one

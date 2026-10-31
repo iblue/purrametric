@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ScreenPoint } from './api';
-import { arrowHeadBase, fillArrowHead, originAxisEnd, type PathContext } from './marks';
+import {
+  arrowHeadBase,
+  fillArrowHead,
+  originAxisEnd,
+  type PathContext,
+  strokeScreenPath,
+  type StrokeContext,
+} from './marks';
 import { ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, emphasisCssColor, FILLED_ARROW_HEAD } from './render/palette';
 
 /** A context that records the corners of the paths it fills. */
@@ -51,6 +58,49 @@ describe('fillArrowHead', () => {
     const { context, fills } = recorder();
     fillArrowHead(context, { x: 5, y: 5 }, { x: 5, y: 5 });
     expect(fills).toEqual([]);
+  });
+});
+
+/** A context that records, for every stroke, the pieces of the path as lists of points. */
+function strokes(points: readonly (ScreenPoint | null)[]): ScreenPoint[][][] {
+  const strokesDrawn: ScreenPoint[][][] = [];
+  let pieces: ScreenPoint[][] = [];
+  const context: StrokeContext = {
+    beginPath: () => {
+      pieces = [];
+    },
+    moveTo: (x: number, y: number) => pieces.push([{ x, y }]),
+    lineTo: (x: number, y: number) => pieces.at(-1)?.push({ x, y }),
+    stroke: () => strokesDrawn.push(pieces),
+  };
+  strokeScreenPath(context, points);
+  return strokesDrawn;
+}
+
+describe('strokeScreenPath', () => {
+  const a = { x: 0, y: 0 };
+  const b = { x: 1, y: 0 };
+  const c = { x: 2, y: 0 };
+  const d = { x: 3, y: 0 };
+
+  it('strokes the points as one line', () => {
+    expect(strokes([a, b, c])).toEqual([[[a, b, c]]]);
+  });
+
+  it('breaks the line at a point that is none, whether it lies at the start, in the middle or at the end', () => {
+    expect(strokes([null, a, b])).toEqual([[[a, b]]]);
+    expect(strokes([a, b, null, c, d])).toEqual([
+      [
+        [a, b],
+        [c, d],
+      ],
+    ]);
+    expect(strokes([a, b, null])).toEqual([[[a, b]]]);
+  });
+
+  it('strokes an empty path without a piece', () => {
+    expect(strokes([])).toEqual([[]]);
+    expect(strokes([null, null])).toEqual([[]]);
   });
 });
 

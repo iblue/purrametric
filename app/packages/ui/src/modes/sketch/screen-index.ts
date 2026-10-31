@@ -14,7 +14,8 @@ export interface ScreenSketchPoint {
 /** An entity's polyline on the screen. */
 export interface ScreenCurve {
   readonly name: NameId;
-  readonly screen: readonly ScreenPoint[];
+  /** The positions of its polyline; none where a point lies behind the camera, which breaks the curve. */
+  readonly screen: readonly (ScreenPoint | null)[];
 }
 
 /** The middle of a line on the screen. */
