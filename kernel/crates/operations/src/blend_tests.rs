@@ -8,22 +8,24 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface, SurfaceEval};
+use pm_geometry::{
+    BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, Law, Line, NurbsSurface, Plane, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{
     LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos,
     larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, World};
+use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
 
 use crate::blend::blend;
 use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BoolOp, MixedOrder, OverflowPolicy, ProfileLoop,
-    ProfileSegment, SweepCell, SweepEnd,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BoolOp, BoundaryEdge, BoundaryFace, BoundarySolid,
+    BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell, SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -2859,4 +2861,98 @@ fn overlapping_strips_of_different_convexity_take_two_rounds_as_two_blends_one_a
         (got - expected).abs() <= 1e-9 * expected,
         "volume {got} against {expected}"
     );
+}
+
+/// The stump of the tetrahedron over (0, 0, 0), (1, −1, 0), (1, 1, 0) up to (0, 0, 1) with its tip at the origin cut
+/// off at a quarter of its edges: the bottom is a bilinear NURBS patch whose side u = 0 is a pole at the origin, just
+/// outside the face.
+fn stump_on_a_patch_with_a_pole() -> BoundarySpec {
+    use Direction::{Against, Along};
+    let s = 0.25;
+    let (a, b) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+    let (p, q, r) = (a * s, b * s, Vec3::Z * s);
+    let vertices = vec![p, q, r, a, b, Vec3::Z];
+    let edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 4), (2, 5), (3, 4), (3, 5), (4, 5)]
+        .into_iter()
+        .map(|(start, end): (usize, usize)| {
+            let direction = vertices[end] - vertices[start];
+            let curve = Curve::Line(Line::new(vertices[start], direction * (1.0 / direction.length())));
+            BoundaryEdge { curve, start, end }
+        })
+        .collect();
+    let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    let points = vec![Vec3::ZERO, Vec3::ZERO, a, b];
+    let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+    let plane = |origin: Vec3, x: Vec3, y: Vec3| {
+        let normal = x.cross(y).normalized().expect("not parallel");
+        Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel")))
+    };
+    let face = |surface: Surface, facing: Facing, lanes: Vec<(usize, Direction)>| BoundaryFace {
+        surface,
+        facing,
+        loops: vec![lanes],
+    };
+    let faces = vec![
+        face(
+            Surface::Nurbs(Arc::new(patch)),
+            Facing::Inward,
+            vec![(0, Along), (4, Along), (6, Against), (3, Against)],
+        ),
+        face(
+            plane(Vec3::ZERO, a, Vec3::Z),
+            Facing::Outward,
+            vec![(3, Along), (7, Along), (5, Against), (2, Along)],
+        ),
+        face(
+            plane(Vec3::ZERO, Vec3::Z, b),
+            Facing::Outward,
+            vec![(5, Along), (8, Against), (4, Against), (1, Along)],
+        ),
+        face(
+            plane(a, b - a, Vec3::Z - a),
+            Facing::Outward,
+            vec![(6, Along), (8, Along), (7, Against)],
+        ),
+        face(
+            plane(p, q - p, r - p),
+            Facing::Inward,
+            vec![(0, Against), (2, Against), (1, Against)],
+        ),
+    ];
+    BoundarySpec {
+        vertices,
+        edges,
+        solids: vec![BoundarySolid { shells: vec![faces] }],
+    }
+}
+
+#[test]
+fn every_edge_of_a_stump_on_a_patch_with_a_pole_rounds_to_a_valid_body() {
+    // The blends of the edges at the patch reach towards the pole, where the surface has no continuation: a start of
+    // their section predicted beyond it is measured by the span at the pole, and the check of the result is clean.
+    let spec = stump_on_a_patch_with_a_pole();
+    let named = |cell: ImportCell| {
+        let (kind, n) = match cell {
+            ImportCell::Body(i) => (Token::Body, i),
+            ImportCell::Face(i) => (Token::Face, i),
+            ImportCell::Edge(i) => (Token::Line, i),
+            ImportCell::Vertex(i) => (Token::Point, i),
+        };
+        Some(Name::numbered(None, kind, n as u32 + 1))
+    };
+    let whole = 1.0 / 3.0 * (1.0 - 0.25 * 0.25 * 0.25);
+    for edge in 0..spec.edges.len() {
+        for r in [0.02, 0.05, 0.1] {
+            let mut world = World::new();
+            let body = world.import_solids(&spec, named).expect("imports")[0];
+            let mut edges: Vec<EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
+            edges.sort();
+            fillet(&mut world, body, &[(vec![edges[edge]], r)])
+                .unwrap_or_else(|e| panic!("edge {edge} at r = {r}: {e:?}"));
+            name_all(&mut world);
+            assert_eq!(world.deep_check(None), vec![], "edge {edge} at r = {r}");
+            let volume = world.body(body).mass_properties(1e-8).expect("converges").volume;
+            assert!(volume < whole, "edge {edge} at r = {r}: {volume} against {whole}");
+        }
+    }
 }
