@@ -15,7 +15,9 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, same_parameter};
+use pm_numerics::{
+    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, same_parameter,
+};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -467,6 +469,15 @@ impl LaneSpec {
         self.direction.ordered(e.t0, e.t1)
     }
 
+    /// The box in the parameter plane that the planned lane covers: its curve over the range of the edge.
+    ///
+    /// # Preconditions
+    /// The edge exists in `world`.
+    pub fn uv_box(&self, world: &World) -> Box2 {
+        let e = world.edge(self.edge);
+        self.pcurve.bounding_box(e.t0(), e.t1())
+    }
+
     /// The planned lane run the other way: the same edge and curve in the parameter plane, the direction switched.
     pub fn reversed(&self) -> LaneSpec {
         LaneSpec {
@@ -590,6 +601,12 @@ impl<'w> LaneRef<'w> {
     /// The edge in the parameter plane of the surface of the face.
     pub fn pcurve(self) -> &'w PCurve {
         &self.data().pcurve
+    }
+
+    /// The box in the parameter plane that the lane covers: its curve over the range of the edge. The same as
+    /// [`LaneSpec::uv_box`] of the lane as a planned one.
+    pub fn uv_box(self) -> Box2 {
+        self.pcurve().bounding_box(self.edge().t0(), self.edge().t1())
     }
 
     /// The lane as a planned one: its edge, direction and curve in the parameter plane, e.g. for a region of planned
@@ -746,6 +763,11 @@ impl<'w> EdgeRef<'w> {
     /// The curve.
     pub fn curve(self) -> &'w Curve {
         &self.data().curve
+    }
+
+    /// The box in space that the edge covers: its curve over its range, without the tolerance.
+    pub fn space_box(self) -> Box3 {
+        self.curve().bounding_box(self.t0(), self.t1())
     }
 
     /// The parameter at the start.

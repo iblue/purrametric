@@ -2,7 +2,6 @@
 //! classifying many points in a face with many loops (a plate with thousands of holes) meets only the lanes near each
 //! point and path instead of computing the box of every lane each time.
 
-use pm_geometry::CurveEval;
 use pm_geometry::PCurveEval;
 use pm_numerics::{Box2, Box3, BoxTree, Vec2, Vec3};
 use pm_topology::{FaceRef, LanePos};
@@ -56,7 +55,7 @@ impl LaneIndex {
                 Vec3::new(b.min.x, b.min.y, 0.0),
                 Vec3::new(b.max.x, b.max.y, 0.0),
             ));
-            space.push(edge.curve().bounding_box(t0, t1).expanded(edge.tolerance()));
+            space.push(edge.space_box().expanded(edge.tolerance()));
         }
         LaneIndex {
             lanes,

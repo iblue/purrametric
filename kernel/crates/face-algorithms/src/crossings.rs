@@ -176,7 +176,7 @@ fn hits<'w, S: FaceSource<'w>>(
         let edge = source.lane_edge(lane);
         let sum = tol + edge.tolerance();
         let (e0, e1) = (edge.t0(), edge.t1());
-        if !edge.curve().bounding_box(e0, e1).expanded(sum).intersects(&reach) {
+        if !edge.space_box().expanded(sum).intersects(&reach) {
             continue;
         }
         let x = curve.intersect_curve(edge.curve(), t0, t1, e0, e1, sum)?;

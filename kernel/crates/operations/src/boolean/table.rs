@@ -822,9 +822,7 @@ fn candidates(world: &World, ops: &Operands) -> Vec<CandidatePair> {
     };
     let edge_box = |e: EdgeId| {
         let edge = world.edge(e);
-        edge.curve()
-            .bounding_box(edge.t0(), edge.t1())
-            .expanded(edge.tolerance())
+        edge.space_box().expanded(edge.tolerance())
     };
     let face_box = |f: FaceId| {
         let face = world.face(f);

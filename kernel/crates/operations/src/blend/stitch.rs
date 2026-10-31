@@ -411,7 +411,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 if blended.contains(&e.id())
                     || !seen.insert(e.id())
                     || e.lanes().any(|o| on_supports[i].binary_search(&o.face().id()).is_ok())
-                    || !e.curve().bounding_box(e.t0(), e.t1()).intersects(&own)
+                    || !e.space_box().intersects(&own)
                 {
                     continue;
                 }

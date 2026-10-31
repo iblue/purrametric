@@ -361,19 +361,13 @@ impl OrientedFaceRef for FaceRef<'_> {
 
 /// The (u, v) range of planned loops on `surface`, the loops planned for a created face.
 fn spec_uv_box(world: &World, surface: &Surface, loops: &[LoopSpec]) -> Box2 {
-    let pieces = loops.iter().flat_map(|l| l.lanes.iter()).map(|lane| {
-        let e = world.edge(lane.edge);
-        lane.pcurve.bounding_box(e.t0(), e.t1())
-    });
+    let pieces = loops.iter().flat_map(|l| l.lanes.iter()).map(|lane| lane.uv_box(world));
     face_uv_box(surface, pieces)
 }
 
 impl OrientedLoopRef for LoopRef<'_> {
     fn uv_box(self) -> Box2 {
-        self.lanes().fold(Box2::empty(), |b, l| {
-            let e = l.edge();
-            b.union(&l.pcurve().bounding_box(e.t0(), e.t1()))
-        })
+        self.lanes().fold(Box2::empty(), |b, l| b.union(&l.uv_box()))
     }
 
     fn uv_winding(self) -> (i32, i32) {

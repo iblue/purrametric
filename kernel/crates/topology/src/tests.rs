@@ -10,7 +10,7 @@ use pm_geometry::{
     SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_trace::TopologyKind;
 
 use crate::*;
@@ -528,6 +528,32 @@ fn the_faces_of_an_edge_are_those_of_its_lanes_and_those_of_a_vertex_each_once()
         let of_lanes: Vec<EdgeId> = face.lanes().map(|l| l.edge().id()).collect();
         assert_eq!(face.edges().map(|e| e.id()).collect::<Vec<_>>(), of_lanes);
         assert_eq!(of_lanes.len(), 4, "a lane per side of a face of a cube");
+    }
+}
+
+#[test]
+fn the_boxes_of_an_edge_and_of_a_lane_cover_the_curve_over_the_range_of_the_edge() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    for edge in world.body(body).edges() {
+        let ends: Vec<Vec3> = edge.vertices().map(|v| v.point()).collect();
+        let (a, b) = (ends[0], ends[1]);
+        let expected = Box3::new(
+            Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)),
+            Vec3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)),
+        );
+        assert_eq!(edge.space_box(), expected, "{:?}", edge.id());
+    }
+    for face in world.body(body).faces() {
+        for lane in face.lanes() {
+            let (t0, t1) = (lane.edge().t0(), lane.edge().t1());
+            assert_eq!(lane.uv_box(), lane.pcurve().bounding_box(t0, t1));
+            assert_eq!(
+                lane.spec().uv_box(&world),
+                lane.uv_box(),
+                "a planned lane covers what the created one does"
+            );
+        }
     }
 }
 

@@ -29,7 +29,6 @@ pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::CurveEval;
 use pm_numerics::{Box3, SolveError, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeRef, FaceId, FaceRef, VertexRef, World};
@@ -222,7 +221,7 @@ impl AnalysisFaceRef for FaceRef<'_> {
 
 impl AnalysisEdgeRef for EdgeRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
-        self.curve().bounding_box(self.t0(), self.t1()).transformed(frame)
+        self.space_box().transformed(frame)
     }
 
     fn polyline(self, chord: f64) -> Vec<Vec3> {

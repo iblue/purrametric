@@ -9,7 +9,7 @@
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurvePoint};
-use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_from, periods_up_to};
+use pm_geometry::{Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_from, periods_up_to};
 use std::cmp::Ordering;
 
 use pm_numerics::{
@@ -88,12 +88,7 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
     let mut consider = |lane: LanePos| {
         let edge = source.lane_edge(lane);
         let tol = edge.tolerance();
-        if !edge
-            .curve()
-            .bounding_box(edge.t0(), edge.t1())
-            .expanded(tol)
-            .contains(x)
-        {
+        if !edge.space_box().expanded(tol).contains(x) {
             return;
         }
         let (t, distance) = edge.curve().project(x, edge.t0(), edge.t1());
