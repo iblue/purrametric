@@ -217,13 +217,13 @@ describe('Shell', () => {
   it('reverses the direction of an extrusion by the button in front of its length', async () => {
     const { app } = renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
-    const reverse = await screen.findByRole('button', { name: t('extrude.flip') });
+    const reverse = await screen.findByRole('button', { name: t('pm.reverse') });
     expect(reverse.getAttribute('aria-pressed')).toBe('false');
     expect(reverse.nextElementSibling?.querySelector('input')).not.toBeNull();
     fireEvent.click(reverse);
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ flip: true });
-    expect(screen.getByRole('button', { name: t('extrude.flip') }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: t('pm.reverse') }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('chooses the operation of an extrusion by its icon', async () => {

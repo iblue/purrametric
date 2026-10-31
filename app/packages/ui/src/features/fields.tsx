@@ -140,28 +140,25 @@ export function MeasureField({ label, unit, value, change, leading }: MeasureFie
   );
 }
 
-/** Properties of a toggle button. */
-export interface ToggleButtonProps {
-  readonly icon: IconName;
-  /** What the button switches on, as its tooltip and accessible name. */
-  readonly label: MessageKey;
+/** Properties of the button that reverses a direction. */
+export interface DirectionToggleProps {
   readonly pressed: boolean;
   readonly change: (pressed: boolean) => void;
 }
 
-/** A small button with an icon that is either pressed or not, e.g. to reverse a direction. */
-export function ToggleButton({ icon, label, pressed, change }: ToggleButtonProps) {
+/** A small button with the flip icon that is either pressed or not: it reverses the direction of a feature. */
+export function DirectionToggle({ pressed, change }: DirectionToggleProps) {
   const t = useTranslate();
   return (
     <button
       type="button"
       className={`pm-toggle${pressed ? ' active' : ''}`}
-      title={t(label)}
-      aria-label={t(label)}
+      title={t('pm.reverse')}
+      aria-label={t('pm.reverse')}
       aria-pressed={pressed}
       onClick={() => change(!pressed)}
     >
-      <Icon name={icon} />
+      <Icon name="flip" />
     </button>
   );
 }

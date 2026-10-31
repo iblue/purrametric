@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import { command, hasBody, inModel, key } from '../commands/command';
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
+import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -330,9 +330,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const kind = extentKind(extent, awaiting);
   const props = { spec, awaiting, change };
   const atLength = directionShownAtLength(extent, awaiting);
-  const direction = (
-    <ToggleButton icon="flip" label="extrude.flip" pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />
-  );
+  const direction = <DirectionToggle pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />;
   return (
     <>
       <RegionsSection {...props} field={REGIONS} />

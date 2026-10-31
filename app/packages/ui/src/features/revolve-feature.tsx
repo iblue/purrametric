@@ -5,7 +5,7 @@ import type { FeatureParameter, NameId, Revived, RevolveExtent } from '@purramet
 import { type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
-import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
+import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -165,9 +165,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
   const { extent } = spec;
   const props = { spec, awaiting, change };
   // The button that reverses the turn stands in front of the first angle; a symmetric extent has no turn to reverse.
-  const direction = (
-    <ToggleButton icon="flip" label="revolve.flip" pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />
-  );
+  const direction = <DirectionToggle pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />;
   return (
     <>
       <RegionsSection {...props} field={REGIONS} />

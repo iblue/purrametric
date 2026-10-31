@@ -4,7 +4,7 @@
 import type { AppState } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
-import { CheckField, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
+import { CheckField, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -70,9 +70,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
   const { definition } = spec;
   // The button that reverses the offset stands in front of the distance, as the direction of an extrusion does.
   const direction = (
-    <ToggleButton
-      icon="flip"
-      label="plane.reverse"
+    <DirectionToggle
       pressed={definition.reverse}
       change={(reverse) => change({ ...spec, definition: { ...definition, reverse } })}
     />
