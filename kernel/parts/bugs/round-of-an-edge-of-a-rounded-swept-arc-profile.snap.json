@@ -73,7 +73,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 1182,
+        "CurveEvaluations": 1183,
         "Projections": 26,
         "QuadratureIntervals": 20,
         "SurfaceEvaluations": 1064

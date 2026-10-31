@@ -63,7 +63,7 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 230,
+        "CurveEvaluations": 231,
         "Projections": 8,
         "QuadratureIntervals": 12,
         "RootSteps": 12,
@@ -75,7 +75,7 @@
       "counters": {
         "CandidatePairs": 36,
         "Classifications": 218,
-        "CurveEvaluations": 10006,
+        "CurveEvaluations": 10007,
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 5,
         "LeafCopies": 8,
