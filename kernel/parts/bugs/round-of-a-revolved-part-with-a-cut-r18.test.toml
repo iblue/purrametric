@@ -1,0 +1,26 @@
+description = "The part of bugs/round-of-a-revolved-part-with-a-cut-r15 with r = 18: a branch of 0.04 beside a crossing lost its pieces to the touch zone of that crossing and kept the ends of its walk, and the next projection onto it aborted."
+
+# Checked: on the smooth curve of the sweep, 467,288, 463,199 and 458,909 at r = 16, 17 and 18, the steps growing
+# evenly.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 25
+vertices = 16
+genus = 0
+volume = 458908.5897201315
+area = 38949.525375899255
+centroid = [0.0000000008670779531438173, 145.8579764910873, 3.4766594770831007]
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹Extrude 1: Twin, Around(Revolve 1 · Side(Sketch 1 / Circle 1), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 2)) ‹Revolve 1: Twin, Rank 2›), Extrude 1 · Side(Sketch 2 / Line 1) ‹Extrude 1: Twin, Rank 1›, Extrude 1 · Side(Sketch 2 / Line 1) ‹Extrude 1: Twin, Rank 2›, Revolve 1 · Side(Sketch 1 / Circle 2) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 2)) ‹Revolve 1: Twin, Rank 2›))›, Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 2)) ‹Revolve 1: Twin, Rank 1›) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 1 / Circle 1))›)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 1245966.348163189
+area = 79116.01610645348
+centroid = [-0.000000003232522857587449, -4.448650511100377, -0.6231602329529662]
