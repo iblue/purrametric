@@ -50,7 +50,7 @@
 //!   [`BlendUnsupported::Strip`].
 //! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve: the
 //!   closed curve would need splitting at corners around its period ([`BlendUnsupported::Ring`]). A ring edge whose
-//!   contact curves stay inside or outside their supports becomes an annulus.
+//!   contact curves stay inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** ([`BlendUnsupported::RunOut`]): the closed form of the cross section where the supports become
 //!   tangent.
 //! - **Options:** propagation, the style of corners, the order of rounds, the policy of overflows and the cliff
@@ -248,8 +248,8 @@ pub enum BlendUnsupported {
     /// The contact curve of the blend along the edge crosses the other edge, which is smooth or joins the supports of
     /// two pieces of a chain: a change of support, which needs a new piece on the face beyond.
     Support(EdgeId, EdgeId),
-    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support or the contact curve
-    /// of another blend.
+    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support, other than along one
+    /// ring edge of it, or the contact curve of another blend.
     Ring(EdgeId),
     /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different radius,
     /// a change of support at an end, a corner of different radii, or a corner of the second round at a vertex that

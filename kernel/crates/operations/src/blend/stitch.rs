@@ -293,7 +293,22 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             c.end.map(|i| corner_vertex(i, &points)),
         );
         let edge = match c.kind {
-            SheetCurveKind::OnEdge(edge) => piece_between(world, &split_pieces, edge, start, end),
+            SheetCurveKind::OnEdge(edge) => {
+                let piece = piece_between(world, &split_pieces, edge, start, end);
+                // Within the tolerances of edge and contact curve the edge may lie farther from the blend than its
+                // own tolerance.
+                if compare_exact(
+                    c.tol,
+                    MAX_LOCAL_TOL,
+                    "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+                ) == Ordering::Greater
+                {
+                    return Err(BlendError::ToleranceExceeded(world.edge(piece).middle(), c.tol));
+                }
+                let tol = larger_tolerance(world.edge(piece).tolerance(), c.tol);
+                world.edge_mut(piece).set_tol(tol);
+                piece
+            }
             _ => world.add_edge(c.curve.clone(), c.t0, c.t1, start, end, Some(c.tol), None),
         };
         curve_edges.push(edge);

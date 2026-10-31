@@ -1,0 +1,15 @@
+description = "Library part 00189927: a disc of radius 50.8 and height 2 with a tube between the radii 37.8 and 50.8 and of height 13 on it, the outer rim of the tube rounded with r = 13, as wide as its top face. The contact curve on the top face is its inner rim whole: the top face goes, and the blend meets the wall inside the tube along that rim."
+
+# Checked: π·50.8²·2 + π·(50.8² − 37.8²)·13 = 63,254.9 less the spandrel of the round turned about the axis: area
+# (1 − π/4)·13² = 36.268, its centroid 37.8 + 13/(6·(1 − π/4)) = 47.896 from the axis, by Pappus 10,914.5: 52,340.4.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 52340.52878859724
+area = 22233.86371948136
+centroid = [-0.0000000000000012405799496826167, 0.0000000000000029534261302103204, 3.4418740905676124]
