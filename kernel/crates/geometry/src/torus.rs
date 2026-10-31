@@ -425,13 +425,8 @@ mod tests {
 
     #[test]
     fn signed_distance_and_uv_of_invert_eval() {
-        let ring = tori()[0];
         for (u, v, h) in [(2.0, 0.6 + TAU, 0.3), (-1.0, -2.5, -0.2)] {
-            let q = ring.eval(u, v) + ring.normal(u, v) * h;
-            let (d, gradient) = ring.signed_distance(q);
-            assert!((d - h).abs() < 1e-13);
-            assert!((gradient - ring.normal(u, v)).length() < 1e-13);
-            assert!((ring.uv_of(q, Vec2::new(u, v)) - Vec2::new(u, v)).length() < 1e-13);
+            check_analytic_inverse(&tori()[0], (u, v, h), Vec2::new(u, v));
         }
         for spindle in [tori()[2], tori()[3]] {
             let (u, v) = (0.4, 0.3 * spindle.spindle_end());

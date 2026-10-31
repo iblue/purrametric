@@ -416,13 +416,8 @@ mod tests {
 
     #[test]
     fn signed_distance_and_uv_of_invert_eval() {
-        let s = sphere();
         for (u, v, h) in [(2.0, 0.6, 0.3), (-1.0 + TAU, -1.0, -0.2)] {
-            let q = s.eval(u, v) + s.normal(u, v) * h;
-            let (d, gradient) = s.signed_distance(q);
-            assert!((d - h).abs() < 1e-13);
-            assert!((gradient - s.normal(u, v)).length() < 1e-13);
-            assert!((s.uv_of(q, Vec2::new(u, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+            check_analytic_inverse(&sphere(), (u, v, h), Vec2::new(u, 0.0));
         }
     }
 

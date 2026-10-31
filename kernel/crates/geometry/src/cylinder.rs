@@ -242,13 +242,7 @@ mod tests {
 
     #[test]
     fn signed_distance_and_uv_of_invert_eval() {
-        let c = cylinder();
-        let (u, v, h) = (2.0 + TAU, -0.6, -0.4);
-        let q = c.eval(u, v) + c.normal(u, v) * h;
-        let (d, gradient) = c.signed_distance(q);
-        assert!((d - h).abs() < 1e-13);
-        assert!((gradient - c.normal(u, v)).length() < 1e-14);
-        assert!((c.uv_of(q, Vec2::new(7.5, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+        check_analytic_inverse(&cylinder(), (2.0 + TAU, -0.6, -0.4), Vec2::new(7.5, 0.0));
     }
 
     #[test]

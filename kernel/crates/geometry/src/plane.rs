@@ -258,13 +258,7 @@ mod tests {
 
     #[test]
     fn signed_distance_and_uv_of_invert_eval() {
-        let p = plane();
-        let (u, v, h) = (0.7, -1.1, 0.25);
-        let q = p.eval(u, v) + p.normal(u, v) * h;
-        let (d, gradient) = p.signed_distance(q);
-        assert!((d - h).abs() < 1e-14);
-        assert!((gradient - p.normal(u, v)).length() < 1e-15);
-        assert!((p.uv_of(q, Vec2::ZERO) - Vec2::new(u, v)).length() < 1e-14);
+        check_analytic_inverse(&plane(), (0.7, -1.1, 0.25), Vec2::ZERO);
     }
 
     #[test]

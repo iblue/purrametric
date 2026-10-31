@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 
 use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3, cos};
 
-use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
+use crate::eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
 use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
 
 /// Step of the central difference quotients.
@@ -29,6 +29,25 @@ const BOUND_SAMPLES: usize = 64;
 
 /// Relative slack of a bound of a derivative against the sampled values: the rounding of the evaluation.
 const BOUND_SLACK: f64 = 1e-12;
+
+/// Accepted error of the inverse of an analytic surface (distance, gradient and parameters), in the units of the
+/// surfaces of the tests (of the order of 1): a few hundred times the rounding of a double near 1, the most the
+/// evaluation of the least accurate surface of the tests (the cone) needs.
+const INVERSE_TOLERANCE: f64 = 1e-13;
+
+/// Checks that the signed distance and `uv_of` of `s` invert its evaluation: the point at height `h` over (`u`, `v`)
+/// along the normal has the signed distance `h`, the gradient of it is the normal, and `uv_of` started at `near`
+/// returns (`u`, `v`).
+pub(crate) fn check_analytic_inverse(s: &(impl AnalyticSurface + SurfaceEval), (u, v, h): (f64, f64, f64), near: Vec2) {
+    let q = s.eval(u, v) + s.normal(u, v) * h;
+    let (d, gradient) = s.signed_distance(q);
+    assert!((d - h).abs() < INVERSE_TOLERANCE, "the distance {d} against {h}");
+    assert!((gradient - s.normal(u, v)).length() < INVERSE_TOLERANCE, "the gradient");
+    assert!(
+        (s.uv_of(q, near) - Vec2::new(u, v)).length() < INVERSE_TOLERANCE,
+        "the parameters"
+    );
+}
 
 /// A plane through `origin` with the normal `normal`, its x axis any direction perpendicular to the normal.
 pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Surface {

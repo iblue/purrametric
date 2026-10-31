@@ -377,13 +377,8 @@ mod tests {
 
     #[test]
     fn signed_distance_and_uv_of_invert_eval() {
-        let c = cone();
         for (u, v, h) in [(2.0, 0.6, 0.3), (-1.0, -1.0, -0.2)] {
-            let q = c.eval(u, v) + c.normal(u, v) * h;
-            let (d, gradient) = c.signed_distance(q);
-            assert!((d - h).abs() < 1e-13);
-            assert!((gradient - c.normal(u, v)).length() < 1e-13);
-            assert!((c.uv_of(q, Vec2::new(u, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+            check_analytic_inverse(&cone(), (u, v, h), Vec2::new(u, 0.0));
         }
     }
 
