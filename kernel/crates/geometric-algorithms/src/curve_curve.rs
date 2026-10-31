@@ -710,23 +710,36 @@ impl Pair<'_> {
         let f = c.frame();
         let a = f.local(x.origin());
         let u = f.local_vector(x.direction());
-        let height = (a.z + self.t0 * u.z).abs().max((a.z + self.t1 * u.z).abs());
+        let height = larger_exact(
+            (a.z + self.t0 * u.z).abs(),
+            (a.z + self.t1 * u.z).abs(),
+            "the heights of the ends of a line over a plane, the larger of which bounds it over its range",
+        );
         let v = u.xy();
         let (vv, speed) = (v.dot(v), v.length());
         let mut points = Vec::new();
-        if height <= self.tol && u.z.abs() <= speed {
+        // In the plane: the line within the tolerance of it (a height, not negative) and not steeper than 45°, a bound
+        // that chooses between the two ways, which both find the points of a line that lies so flat in the plane.
+        let in_plane = classify(height, self.tol) == Comparison::Within
+            && compare_exact(
+                u.z.abs(),
+                speed,
+                "the rise of the line against its run in the plane, the bound of 45° that chooses the way",
+            ) != Ordering::Greater;
+        if in_plane {
             let p0 = a.xy();
             let tau = -p0.dot(v) / vv;
             let foot = p0 + v * tau;
             let distance = foot.length();
-            let depth = c.radius() - distance;
-            let candidates: Vec<(f64, Contact)> = if depth < -self.tol {
-                Vec::new()
-            } else if depth.abs() <= self.tol {
-                vec![(tau, Contact::Tangential)]
-            } else {
-                let h = sqrt(c.radius() * c.radius() - distance * distance) / speed;
-                vec![(tau - h, Contact::Transversal), (tau + h, Contact::Transversal)]
+            // How deep the line cuts the circle, a length: within the tolerance it touches, beyond it it misses or
+            // crosses twice.
+            let candidates: Vec<(f64, Contact)> = match classify(c.radius() - distance, self.tol) {
+                Comparison::Less => Vec::new(),
+                Comparison::Within => vec![(tau, Contact::Tangential)],
+                Comparison::Greater => {
+                    let h = sqrt(c.radius() * c.radius() - distance * distance) / speed;
+                    vec![(tau - h, Contact::Transversal), (tau + h, Contact::Transversal)]
+                }
             };
             for (t, contact) in candidates {
                 let s = c.frame().local(x.eval(t)).azimuth();
@@ -734,7 +747,7 @@ impl Pair<'_> {
                     points.push(self.point(ts, contact));
                 }
             }
-        } else if u.z != 0.0 {
+        } else if compare_exact(u.z, 0.0, "a rise as a divisor, undefined only at zero") != Ordering::Equal {
             let t = -a.z / u.z;
             let s = c.frame().local(x.eval(t)).azimuth();
             if let Some((t, s)) = self.settle(t, s) {
@@ -757,28 +770,44 @@ impl Pair<'_> {
         let lift = centre.z.abs() + r2 * Vec2::new(lx.z, ly.z).length();
         let mut points = Vec::new();
         let mut overlaps = Vec::new();
-        if lift <= self.tol {
+        // Lengths, compared with the tolerance: the lift of the second circle off the plane of the first (not
+        // negative), the distance of the centres (not negative), the difference of the radii and the gaps.
+        let within = |length: f64| classify(length, self.tol) == Comparison::Within;
+        if within(lift) {
             let c = centre.xy();
             let distance = c.length();
-            if distance <= self.tol {
-                if (r1 - r2).abs() <= self.tol {
+            if within(distance) {
+                if within(r1 - r2) {
                     self.concentric(c1, lx, ly, &mut points, &mut overlaps);
                 }
                 return self.finish(points, overlaps);
             }
             let outer = distance - (r1 + r2);
             let inner = (r1 - r2).abs() - distance;
-            if outer > self.tol || inner > self.tol {
+            let apart = |gap: f64| classify(gap, self.tol) == Comparison::Greater;
+            if apart(outer) || apart(inner) {
                 return self.finish(points, overlaps);
             }
             let phi = centre.azimuth();
-            let candidates: Vec<(f64, Contact)> = if outer.abs() <= self.tol {
+            let candidates: Vec<(f64, Contact)> = if within(outer) {
                 vec![(phi, Contact::Tangential)]
-            } else if inner.abs() <= self.tol {
-                vec![(if r1 >= r2 { phi } else { phi + PI }, Contact::Tangential)]
+            } else if within(inner) {
+                // The radii of circles that touch inside differ by at least the distance of their centres less the
+                // tolerance, which is more than nothing here: the larger holds the other.
+                let first_outside = compare_exact(
+                    r1,
+                    r2,
+                    "the radii of circles touching inside, apart by more than nothing: the larger holds the other",
+                ) != Ordering::Less;
+                vec![(if first_outside { phi } else { phi + PI }, Contact::Tangential)]
             } else {
                 let along = (distance * distance + r1 * r1 - r2 * r2) / (2.0 * distance);
-                let beta = atan2(sqrt((r1 * r1 - along * along).max(0.0)), along);
+                let height = larger_exact(
+                    r1 * r1 - along * along,
+                    0.0,
+                    "a square under a root, below zero only by rounding where the circles almost touch",
+                );
+                let beta = atan2(sqrt(height), along);
                 vec![(phi - beta, Contact::Transversal), (phi + beta, Contact::Transversal)]
             };
             for (t, contact) in candidates {
@@ -794,15 +823,25 @@ impl Pair<'_> {
         let gamma = (f1.origin() - f2.origin()).dot(n2);
         let (alpha, beta) = (r1 * f1.x().dot(n2), r1 * f1.y().dot(n2));
         let m = Vec2::new(alpha, beta).length();
-        if m == 0.0 {
+        if compare_exact(m, 0.0, "an amplitude as a divisor, undefined only at zero") == Ordering::Equal {
             return self.finish(points, overlaps);
         }
         let theta = atan2(beta, alpha);
-        let candidates = if gamma.abs() <= m {
+        // The arc cosine needs |γ| ≤ m, compared exactly; beyond it the least height |γ| − m, a length, against the
+        // tolerance: within it the first circle touches the plane where it comes nearest.
+        let candidates = if compare_exact(
+            gamma.abs(),
+            m,
+            "the height against the amplitude, the arc cosine of their ratio defined up to one",
+        ) != Ordering::Greater
+        {
             let psi = acos(-gamma / m);
             vec![theta - psi, theta + psi]
-        } else if gamma.abs() - m <= self.tol {
-            vec![if gamma > 0.0 { theta + PI } else { theta }]
+        } else if classify(gamma.abs() - m, self.tol) == Comparison::Within {
+            // |γ| > m > 0 here: the side of the plane is that of γ.
+            let above = compare_exact(gamma, 0.0, "a height beyond the amplitude, far from zero: its sign")
+                == Ordering::Greater;
+            vec![if above { theta + PI } else { theta }]
         } else {
             Vec::new()
         };
@@ -828,17 +867,33 @@ impl Pair<'_> {
         overlaps: &mut Vec<CurveOverlap>,
     ) {
         let phi0 = lx.azimuth();
-        let sign = if lx.cross(ly).z >= 0.0 { 1.0 } else { -1.0 };
+        // The normal of the second circle in the frame of the first, ±1 along its axis for coplanar circles.
+        let sign = match compare_exact(
+            lx.cross(ly).z,
+            0.0,
+            "the normal of a coplanar circle along the axis of the first, far from zero: its sign",
+        ) {
+            Ordering::Greater | Ordering::Equal => 1.0,
+            Ordering::Less => -1.0,
+        };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
-        let (jl, jh) = (ja.min(jb), ja.max(jb));
+        let reason = "the range of the second circle in angles of the first, in either order";
+        let (jl, jh) = (smaller_exact(ja, jb, reason), larger_exact(ja, jb, reason));
         let first = periods_from(jh, self.t0, TAU);
         let last = periods_up_to(jl, self.t1, TAU);
         let mut k = first;
-        while k <= last {
-            let lo = self.t0.max(jl + TAU * k);
-            let hi = self.t1.min(jh + TAU * k);
-            if hi >= lo {
-                if c1.radius() * (hi - lo) <= self.tol {
+        while compare_exact(k, last, "counts of periods, whole numbers") != Ordering::Greater {
+            let reason = "the ends of two ranges, of which the intersection is taken";
+            let lo = larger_exact(self.t0, jl + TAU * k, reason);
+            let hi = smaller_exact(self.t1, jh + TAU * k, reason);
+            // Ranges that meet within the parameter resolution share a point: a piece of no length, a touch.
+            let meets = match compare_parameters(hi, lo) {
+                Comparison::Greater | Comparison::Within => true,
+                Comparison::Less => false,
+            };
+            if meets {
+                // The length of the piece on the circle against the tolerance: within it, a point.
+                if classify(c1.radius() * (hi - lo), self.tol) != Comparison::Greater {
                     let middle = (lo + hi) / 2.0;
                     let s = (middle - TAU * k - phi0) * sign;
                     if let Some(ts) = self.settle(middle, s) {
