@@ -4121,6 +4121,28 @@ impl<'w> Builder<'w> {
         }
     }
 
+    /// True if a plane face at the vertex `v` at the end `k` of the chain of `piece` lies in the plane of its cross
+    /// section there, facing away from the blend. The face that an end face would lean on grows over it and faces the
+    /// blend ([`SectionEnd::grows`]); a face turned away has the material of the edge behind it, on the far side of the
+    /// plane from the end face (the wall of a notch less deep than the radius, whose edge with the floor of the notch
+    /// passes through the cross section): the two would meet back to back in a point of that floor.
+    fn wall_turned_away(&self, piece: &TracedPiece, k: usize, v: VertexId) -> bool {
+        let edge = self.world.edge(piece.edge);
+        let u = if k == 0 { edge.t0() } else { edge.t1() };
+        let Some(tangent) = edge.curve().derivative(u).normalized() else {
+            return false;
+        };
+        let beyond = if k == 0 { tangent * -1.0 } else { tangent };
+        let vertex = self.world.vertex(v);
+        vertex.faces().any(|f| {
+            let surface = f.surface();
+            let (uv, _) = surface.project(vertex.point(), f.uv_box());
+            matches!(surface, Surface::Plane(_))
+                && f.normal(uv)
+                    .is_same_direction_within(beyond, piece.width, LINEAR_RESOLUTION)
+        })
+    }
+
     /// [`Builder::section_end`], and with `flush` the same for an end where both contact curves leave their supports
     /// instead of one that stays ([`Builder::flush_end`]).
     fn end_at_cross_section(
@@ -4140,6 +4162,9 @@ impl<'w> Builder<'w> {
         if !inside(piece.range.0, piece.range.1, u) {
             // The piece at this end lies beyond a change of support at or past the end of the chain: the cross
             // section at the vertex is no cross section of it.
+            return Ok(None);
+        }
+        if !flush && self.wall_turned_away(piece, k, v) {
             return Ok(None);
         }
         let mut crossings: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
