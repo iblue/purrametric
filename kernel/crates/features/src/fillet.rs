@@ -360,7 +360,7 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         ),
         BlendError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
         BlendError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
-        BlendError::Unclosed(f) => (vec![world.face_name(*f)], None),
+        BlendError::Unclosed(f) | BlendError::Breakthrough(f) => (vec![world.face_name(*f)], None),
         BlendError::NotManifold(at) => (Vec::new(), at.first().copied()),
         BlendError::Unsupported(reason) => match *reason {
             BlendUnsupported::RunOut(e) | BlendUnsupported::Surface(e) | BlendUnsupported::Ring(e) => {

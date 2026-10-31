@@ -664,6 +664,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Blend.Unclosed': 'Die Fläche {o0} ließ sich nicht neu beranden.',
+  'error.Operation.Blend.Breakthrough': 'Die Verrundung bricht in die Fläche {o0} ein.',
   'error.Operation.Blend.ConsumesBody':
     'Die Verrundung entlang {o0} würde den ganzen Körper entfernen. Einen kleineren Radius wählen.',
   'error.Operation.Blend.SplitsBody':

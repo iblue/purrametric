@@ -520,6 +520,49 @@ fn a_nurbs_face_narrower_than_the_round_at_its_foot_grows_up_to_the_round_like_a
     }
 }
 
+/// The cube of edge 20 with a cavity from `low` to `high` inside it, and the edge at y = 0, z = 20 along x.
+fn cube_with_a_cavity(world: &mut World, low: Vec3, high: Vec3) -> (BodyId, EdgeId) {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
+    let tool = block(world, 2, low, high);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the cavity");
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(20.0, 0.0, 20.0));
+    (body, edge)
+}
+
+#[test]
+fn a_cavity_whole_in_the_spandrel_of_a_round_goes_with_it() {
+    // A round of r = 10 about (y, z) = (10, 10): the far corner of the cavity at (1.5, 18.5) lies 12.0 from that centre,
+    // so all of the cavity lies in the material the round takes away, and the body is the rounded cube alone.
+    let mut world = World::new();
+    let (body, edge) = cube_with_a_cavity(&mut world, Vec3::new(5.0, 0.5, 18.5), Vec3::new(7.0, 1.5, 19.5));
+    assert_eq!(world.body(body).shells().count(), 2);
+    fillet(&mut world, body, &[(vec![edge], 10.0)]).expect("the round");
+    assert_eq!(world.body(body).shells().count(), 1);
+    assert_valid_with_volume(&mut world, body, 8000.0 - (1.0 - PI / 4.0) * 100.0 * 20.0);
+}
+
+#[test]
+fn a_round_that_passes_through_a_cavity_fails_where_it_breaks_in() {
+    // The same round through a cavity from (2, 16) to (4, 18): its corner (4, 16) lies 8.5 from the centre of the ball,
+    // inside it, and its corner (2, 18) 11.3, in the spandrel: the sheet passes through the cavity, whose faces border
+    // no strip.
+    let mut world = World::new();
+    let (body, edge) = cube_with_a_cavity(&mut world, Vec3::new(5.0, 2.0, 16.0), Vec3::new(7.0, 4.0, 18.0));
+    let outer = world.edge(edge).lanes().next().expect("a lane").face().shell().id();
+    let faces: Vec<_> = world
+        .body(body)
+        .faces()
+        .filter(|f| f.shell().id() != outer)
+        .map(|f| f.id())
+        .collect();
+    let error = fillet(&mut world, body, &[(vec![edge], 10.0)]).expect_err("the round breaks into the cavity");
+    assert!(
+        matches!(error, BlendError::Breakthrough(f) if faces.contains(&f)),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
     // A blind hole of radius 2 from the top of the cube down to z = 4, its bottom rim rounded with r = 2 (concave):

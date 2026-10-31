@@ -637,6 +637,7 @@ export const en = {
   'error.Operation.Blend.ToleranceExceeded': 'The round needs a tolerance above the limit.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
   'error.Operation.Blend.Unclosed': 'The face {o0} could not be bounded again.',
+  'error.Operation.Blend.Breakthrough': 'The round breaks into the face {o0}.',
   'error.Operation.Blend.ConsumesBody': 'The round along {o0} would remove the whole body. Choose a smaller radius.',
   'error.Operation.Blend.SplitsBody':
     'The round along {o0} would split the body into separate pieces. Choose a smaller radius.',

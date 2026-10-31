@@ -263,7 +263,7 @@ pub enum BlendUnsupported {
 /// Why a blend failed. All are failures, not bugs: they depend on the model.
 ///
 /// Only the variants the implemented phases can produce are present; those of the runouts (`CannotRunOut`) and of
-/// the checks after the choice (`Breakthrough`, `Touching`) join with them.
+/// the check for a touch after the choice (`Touching`) join with them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendError {
     /// The edge has one lane: it lies on the rim of a sheet.
@@ -297,6 +297,10 @@ pub enum BlendError {
     /// For a gap in the rim of a crossing face there is no single path along its cuts with the sheet, or the face
     /// would be lost and rerouted at once.
     Unclosed(FaceId),
+    /// The sheet passes through the face inside it, where both stay: the faces of the result would pass through each
+    /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel to
+    /// it, or a cavity of the body.
+    Breakthrough(FaceId),
     /// Every face of the body is lost to the blend along the edge: its strips, the faces it consumes and what hangs on
     /// them only. No face of the body is left to bound the result; the radius does not fit the body.
     ///
@@ -368,7 +372,7 @@ fn step_failed(world: &World, e: &BlendError) {
             },
             BlendError::ToleranceExceeded(p, _) => points.push(*p),
             BlendError::BelowMinimumSize(a, b) => vertices.extend([*a, *b]),
-            BlendError::Unclosed(f) => faces.push(*f),
+            BlendError::Unclosed(f) | BlendError::Breakthrough(f) => faces.push(*f),
             BlendError::NotManifold(at) => points.extend(at.iter().copied()),
             BlendError::IntersectionFailed(_, _, why) => points.push(why.near()),
             BlendError::Unsupported(u) => match u {
@@ -804,6 +808,7 @@ impl Lineage {
             BlendError::CannotExtend(ExtendTarget::Face(_), _)
             | BlendError::ToleranceExceeded(..)
             | BlendError::Unclosed(_)
+            | BlendError::Breakthrough(_)
             | BlendError::NotManifold(_) => error,
         }
     }

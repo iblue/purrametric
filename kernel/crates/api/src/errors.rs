@@ -374,6 +374,9 @@ impl Coded for BlendError {
             BlendError::Unclosed(_) => {
                 data.segment("Unclosed");
             }
+            BlendError::Breakthrough(_) => {
+                data.segment("Breakthrough");
+            }
             BlendError::ConsumesBody(_) => {
                 data.segment("ConsumesBody");
             }

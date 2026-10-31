@@ -228,8 +228,8 @@ pub(super) struct Sewn {
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] (C2); [`BlendError::ToleranceExceeded`], [`BlendError::BelowMinimumSize`] (C3);
-/// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5); [`BlendError::NotManifold`] (C6);
-/// [`BlendError::SplitsBody`] (C7).
+/// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5); [`BlendError::NotManifold`],
+/// [`BlendError::Breakthrough`] (C6); [`BlendError::SplitsBody`] (C7).
 ///
 /// # Cost
 /// C2 one intersection of surfaces per piece and face near it and per pair of pieces near each other, the rims
@@ -921,7 +921,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &on_paths, &rerouted)?;
+    let mut lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &on_paths, &rerouted)?;
+    lost.extend(cavities_in_spandrels(world, traced, body, &cuts));
     // Decision: a blend that loses every face of the body fails here, once the lost faces are known, with the edge of
     // its first piece. No region of the sheet can bound the result alone: a piece stays only where a face of the body
     // or another region partners it at each of its edges, and its contact curves border faces of the body. The round
@@ -971,7 +972,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }
     }
 
-    let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;
+    let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges);
+    let stays = chosen.as_deref().ok();
+    if let Some(f) = broken_into(world, traced, (&all_regions, stays), &lost, &cuts, &on_paths) {
+        return Err(BlendError::Breakthrough(f));
+    }
+    let chosen = chosen?;
     check_lost(world, traced, &lost, &strips);
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C6", || {
         let mut values: Vec<std::sync::Arc<dyn pm_trace::TraceValue>> = Vec::new();
@@ -2645,6 +2651,90 @@ fn spread_lost(
     Ok(lost)
 }
 
+/// The faces of the shells of `body` that lie whole in the spandrel of a convex blend: a shell apart from the supports,
+/// no face of which a cut of the sheet reaches and a point of which lies beyond the ball of a piece ([`beside_ball`]).
+/// The spandrel is the material the blend takes away, so a cavity in it goes with it, and its faces with the lost ones.
+///
+/// One point of the shell decides: no cut reaches it, so all of it lies on one side of the sheet.
+///
+/// # Cost
+/// O(faces of the body) to gather the shells, and per shell apart a point and its cross section per piece.
+fn cavities_in_spandrels(world: &World, traced: &Traced, body: BodyId, cuts: &[SewCut]) -> Vec<FaceId> {
+    let on_sheet: BTreeSet<_> = traced
+        .sheet
+        .supports
+        .iter()
+        .filter(|&&f| world.faces().try_get(f).is_some())
+        .map(|&f| world.face(f).shell().id())
+        .collect();
+    // A cut on the continuation of the surface of a face, beyond its rim, does not reach the face. Asked only of the
+    // shells apart from the supports, whose faces the sewing has left as they were.
+    let reached = |f: FaceId| {
+        cuts.iter().any(|c| {
+            c.other == SewOther::Face(f)
+                && world.face(f).classify(c.on_other.eval((c.t0 + c.t1) / 2.0)) != Containment::Outside
+        })
+    };
+    let mut out = Vec::new();
+    for shell in world.body(body).shells() {
+        let faces: Vec<FaceId> = shell.faces().map(|f| f.id()).collect();
+        let Some(&first) = faces.first() else {
+            continue;
+        };
+        if on_sheet.contains(&shell.id()) || faces.iter().any(|&f| reached(f)) {
+            continue;
+        }
+        let face = world.face(first);
+        let uv = face.inner_point();
+        let point = face.surface().eval(uv.x, uv.y);
+        let spandrel = traced.pieces.iter().any(|piece| {
+            piece.convex
+                && beside_ball(piece, point).is_some_and(|off| classify(off, LINEAR_RESOLUTION) == Comparison::Greater)
+        });
+        if spandrel {
+            out.extend(faces);
+        }
+    }
+    out
+}
+
+/// A face of the body that the sheet breaks into (C6, step 3): a cut with a face that stays, on no path of C5, whose
+/// middle lies inside that face and in a region of the sheet that stays, on its rim or inside it (the cuts around a
+/// cavity meet inside the piece and split nothing). `chosen` says which of `regions` stay, none where the choice
+/// failed: that such a cut split the sheet is then the reason.
+///
+/// # Cost
+/// O(cuts · lanes of the regions), a classification per cut with a face that stays.
+fn broken_into(
+    world: &World,
+    traced: &Traced,
+    (regions, chosen): (&[Region], Option<&[bool]>),
+    lost: &BTreeSet<FaceId>,
+    cuts: &[SewCut],
+    on_paths: &BTreeSet<EdgeId>,
+) -> Option<FaceId> {
+    cuts.iter().find_map(|cut| {
+        let (SewOther::Face(f), Some(edge)) = (cut.other, cut.edge) else {
+            return None;
+        };
+        if lost.contains(&f) || on_paths.contains(&edge) || world.faces().try_get(f).is_none() {
+            return None;
+        }
+        let middle = (cut.t0 + cut.t1) / 2.0;
+        let surface = &traced.sheet.pieces[cut.piece].surface;
+        let probe = cut.on_piece.eval(middle);
+        let in_a_region = regions
+            .iter()
+            .enumerate()
+            .filter(|&(k, r)| r.piece == cut.piece && chosen.is_none_or(|c| c[k]))
+            .any(|(_, r)| {
+                r.loops.iter().flatten().any(|l| l.edge == edge)
+                    || r.loops.first().is_some_and(|outer| holds(world, surface, outer, probe))
+            });
+        (in_a_region && world.face(f).classify(cut.on_other.eval(middle)) == Containment::Inside).then_some(f)
+    })
+}
+
 /// The regions of a piece after its split at the cuts on it: every chord (a path of cuts from a vertex of the outer
 /// loop of a region through vertices inside it to another vertex of that loop) splits the region that holds it, so
 /// that cuts meeting inside the piece (the cuts of a mitre of different radii with an end face and with each other)
@@ -2708,7 +2798,7 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         for loop_lanes in [first, second] {
             let aligned = align(surface, &loop_lanes, world, None);
             let mut loops = vec![aligned];
-            if goes_around(world, surface, &loops[0]) {
+            if is_around(surface, loop_drift(world, &loops[0])) {
                 loops.append(&mut holes);
             }
             regions.push(Region { piece, loops });
@@ -2860,35 +2950,6 @@ fn split_at_ring_around(
         loops.push(vec![ring]);
         regions.push(Region { piece, loops });
     }
-}
-
-/// Whether the loop, its curves in a chain, goes around a period of the surface: it ends half a period or more from
-/// where it begins in the parameter plane, where a loop that does not ends where it begins.
-fn goes_around(world: &World, surface: &Surface, lanes: &[PlannedLane]) -> bool {
-    let end_of = |l: &PlannedLane, last: bool| {
-        let e = world.edge(l.edge);
-        l.pcurve.eval(if last == (l.direction == Direction::Along) {
-            e.t1()
-        } else {
-            e.t0()
-        })
-    };
-    let (Some(first), Some(last)) = (lanes.first(), lanes.last()) else {
-        return false;
-    };
-    let moved = end_of(last, true) - end_of(first, false);
-    let (pu, pv) = surface.periods();
-    let around = |d: f64, period: Option<f64>| {
-        period.is_some_and(|p| {
-            compare_exact(
-                d.abs(),
-                p / 2.0,
-                "the distance between the ends of a loop, 0 or a whole number of periods up to the tolerances of its \
-                 lanes, against half a period",
-            ) == Ordering::Greater
-        })
-    };
-    around(moved.x, pu) || around(moved.y, pv)
 }
 
 /// A chord of one of the regions along the open cuts: the region, the lanes from its outer loop to its outer loop in

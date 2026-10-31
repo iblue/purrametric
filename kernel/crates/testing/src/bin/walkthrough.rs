@@ -100,6 +100,7 @@ fn blend_code(e: &BlendError) -> &'static str {
         BlendError::ToleranceExceeded(..) => "Operation.Blend.ToleranceExceeded",
         BlendError::BelowMinimumSize(..) => "Operation.Blend.BelowMinimumSize",
         BlendError::Unclosed(_) => "Operation.Blend.Unclosed",
+        BlendError::Breakthrough(_) => "Operation.Blend.Breakthrough",
         BlendError::ConsumesBody(_) => "Operation.Blend.ConsumesBody",
         BlendError::SplitsBody(_) => "Operation.Blend.SplitsBody",
         BlendError::NotManifold(_) => "Operation.Blend.NotManifold",
@@ -116,7 +117,7 @@ fn blend_code(e: &BlendError) -> &'static str {
     }
 }
 
-const BLEND_CODES: [&str; 25] = [
+const BLEND_CODES: [&str; 26] = [
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -131,6 +132,7 @@ const BLEND_CODES: [&str; 25] = [
     "Operation.Blend.ToleranceExceeded",
     "Operation.Blend.BelowMinimumSize",
     "Operation.Blend.Unclosed",
+    "Operation.Blend.Breakthrough",
     "Operation.Blend.ConsumesBody",
     "Operation.Blend.SplitsBody",
     "Operation.Blend.NotManifold",
