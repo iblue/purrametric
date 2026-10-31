@@ -288,7 +288,7 @@ impl Matrix {
     /// thresholds of the rank where only the threshold is needed, or where the matrix is decomposed in blocks
     /// ([`Matrix::blocks`]), whose first pivots are smaller than that of the whole.
     ///
-    /// The squares are summed row by row into one sum per column, in row order as [`Matrix::column_norm`] sums them,
+    /// The squares are summed row by row into one sum per column, in row order as the norm of one column sums them,
     /// so that the matrix is read in its order in memory instead of a column at a time.
     ///
     /// # Cost

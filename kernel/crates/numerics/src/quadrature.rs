@@ -279,7 +279,7 @@ impl Quadrature {
     }
 
     /// The integral of `f` over the triangle a, b, c, with the sign of its orientation, for an `f` that is smooth
-    /// only within the cells of a grid: the triangle is cut by the lines x = `xs`[i] and y = `ys`[j] into its parts
+    /// only within the cells of a grid: the triangle is cut by the lines x = `xs[i]` and y = `ys[j]` into its parts
     /// in the cells, each fanned into triangles and integrated with [`Quadrature::integrate_triangle`] with its share
     /// of `target` by area. E.g. the mass properties over a face on a fitted surface, whose derivatives jump at the
     /// knots: across a knot the rule converges slowly, within a cell in a few pieces.

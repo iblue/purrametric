@@ -43,7 +43,7 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> MIX_SHIFT_3)
 }
 
-/// A deterministic hasher of 64 bits: per word of input one step of SplitMix64 (add [`GOLDEN_GAMMA`], combine the
+/// A deterministic hasher of 64 bits: per word of input one step of SplitMix64 (add the golden gamma, combine the
 /// word, mix).
 ///
 /// Every integer is one word, whatever its width on the platform (`usize` is 32 bits in WebAssembly and 64 natively),
