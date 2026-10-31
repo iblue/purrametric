@@ -964,6 +964,9 @@ mod tests {
         let ids = world.import_solids(&wedge(), named).expect("imported");
         assert_eq!(ids.len(), 1);
         assert!(world.deep_check(Some(ids[0])).is_empty());
+        let body = world.body(ids[0]);
+        let volume = body.mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - 1.0 / 3.0).abs() < 1e-6, "{volume}");
     }
 
     #[test]

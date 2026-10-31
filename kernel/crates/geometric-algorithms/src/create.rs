@@ -18,7 +18,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, larger_exact, part_bound, same_parameter, sin_cos,
+    compare_with_tolerance, larger_exact, part_bound, sin_cos,
 };
 
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
@@ -564,20 +564,6 @@ fn nurbs_pole_limit(
     Some(foot(p).with_component(free, foot(curve.eval(far.1)).component(free)))
 }
 
-/// True if `uv` lies on a side of the NURBS surface `n` that is a pole, where Newton has no direction along the side to
-/// go by, so that no search for a foot starts there.
-fn on_pole(n: &NurbsSurface, uv: Vec2) -> bool {
-    let range = n.knot_range();
-    [
-        (SurfaceSide::UMin, uv.x, range.min.x),
-        (SurfaceSide::UMax, uv.x, range.max.x),
-        (SurfaceSide::VMin, uv.y, range.min.y),
-        (SurfaceSide::VMax, uv.y, range.max.y),
-    ]
-    .into_iter()
-    .any(|(side, at, end)| n.poles()[side.index()] && same_parameter(at, end))
-}
-
 /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
 /// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the foot of the
 /// point is sought by Newton from `near` ([`Surface::foot`] to [`PROJECTION_TARGET`]), so that it follows the curve as
@@ -599,7 +585,10 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
     let reference = near.unwrap_or(Vec2::ZERO);
     let uv = match (surface, near) {
         (Surface::Nurbs(n), None) => surface_distance::project(surface, p, n.knot_range()).0,
-        (Surface::Nurbs(n), Some(near)) if on_pole(n, near) => surface_distance::project(surface, p, n.knot_range()).0,
+        // Newton has no direction along a pole to go by: no search for a foot starts there.
+        (Surface::Nurbs(n), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
+            surface_distance::project(surface, p, n.knot_range()).0
+        }
         (Surface::Nurbs(n), Some(near)) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
@@ -984,7 +973,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::FIT_ACCURACY;
+    use pm_geometry::{FIT_ACCURACY, KnotVector};
     use pm_numerics::Transform;
 
     use super::*;
@@ -1329,6 +1318,24 @@ mod tests {
             .expect("a line along the cone");
         assert!(near.min.x.is_infinite() && near.max.x.is_infinite(), "{near:?}");
         assert!((near.max.y - 2.5).abs() < 1e-12, "{near:?}");
+    }
+
+    #[test]
+    fn the_box_of_a_curve_from_a_pole_without_a_period_stays_finite() {
+        // A wedge of a bilinear patch with its pole at the origin: the line along its side v = 0 leaves the pole, where
+        // a unit step of v has length zero, and the direction of v has no period that bounds the growth instead.
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let (a, b) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+        let points = vec![Vec3::ZERO, Vec3::ZERO, a, b];
+        let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+        let patch = Surface::Nurbs(Arc::new(patch));
+        let side = Curve::Line(Line::new(Vec3::ZERO, a * (1.0 / a.length())));
+        let near = side
+            .uv_box_on(&patch, 0.0, a.length(), 0.5)
+            .expect("a line along the patch");
+        assert!(near.is_finite(), "{near:?}");
+        // The range of a search over that box reaches the far side of the patch.
+        assert!(near.min.y < 0.0 && near.max.y >= 1.0, "{near:?}");
     }
 
     #[test]

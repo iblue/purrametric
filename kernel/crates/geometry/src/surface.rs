@@ -17,7 +17,7 @@ use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, ParameterAxis};
+use crate::domain::{Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::assert_rigid;
@@ -342,13 +342,28 @@ impl Surface {
     /// Where `uv` lies on a pole within `tol`: the direction whose parameter line contracts there, the coordinate that
     /// says nothing about the point; empty off a pole. A parameter line through `uv` in a periodic direction contracts
     /// to a point if the point half a period further along it lies within `tol` of it (the apex of a cone, the poles of
-    /// a sphere and of a spindle torus); u is asked before v.
+    /// a sphere and of a spindle torus); u is asked before v. A side of a NURBS surface that is one point contracts in
+    /// any direction, the sides at the ends of u first ([`NurbsSurface::poles`]).
     ///
     /// # Cost
-    /// One evaluation per periodic direction, and one of `uv`.
+    /// One evaluation per periodic direction and per side that is a pole, and one of `uv`.
     pub fn pole_axis(&self, uv: Vec2, tol: f64) -> Option<ParameterAxis> {
         let (pu, pv) = self.periods();
         let p = self.eval(uv.x, uv.y);
+        if let Surface::Nurbs(n) = self {
+            let at_pole = |side: SurfaceSide, at: Vec2| n.poles()[side.index()] && self.eval(at.x, at.y).coincides(p, tol);
+            let range = n.knot_range();
+            if at_pole(SurfaceSide::UMin, Vec2::new(range.min.x, uv.y))
+                || at_pole(SurfaceSide::UMax, Vec2::new(range.max.x, uv.y))
+            {
+                return Some(ParameterAxis::V);
+            }
+            if at_pole(SurfaceSide::VMin, Vec2::new(uv.x, range.min.y))
+                || at_pole(SurfaceSide::VMax, Vec2::new(uv.x, range.max.y))
+            {
+                return Some(ParameterAxis::U);
+            }
+        }
         let contracts = |half: Vec2| self.eval(uv.x + half.x, uv.y + half.y).coincides(p, tol);
         if pu.is_some_and(|pu| contracts(Vec2::new(pu / 2.0, 0.0))) {
             Some(ParameterAxis::U)
@@ -357,6 +372,39 @@ impl Surface {
         } else {
             None
         }
+    }
+
+    /// The box `b` cut at the sides of a NURBS surface that are poles, which the surface does not continue. The box of
+    /// a curve in the parameter plane is conservative by the parameter resolution; a range taken from it stays on the
+    /// surface. Any other surface evaluates beyond every end of a range.
+    ///
+    /// # Preconditions
+    /// `b` meets the range of the knots of a NURBS surface.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held_at_poles(&self, b: Box2) -> Box2 {
+        let Surface::Nurbs(n) = self else {
+            return b;
+        };
+        let (range, poles) = (n.knot_range(), n.poles());
+        let low = |at: f64, side: SurfaceSide, end: f64, why: &'static str| {
+            if poles[side.index()] { larger_exact(at, end, why) } else { at }
+        };
+        let high = |at: f64, side: SurfaceSide, end: f64, why: &'static str| {
+            if poles[side.index()] { smaller_exact(at, end, why) } else { at }
+        };
+        let why = "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing";
+        Box2::new(
+            Vec2::new(
+                low(b.min.x, SurfaceSide::UMin, range.min.x, why),
+                low(b.min.y, SurfaceSide::VMin, range.min.y, why),
+            ),
+            Vec2::new(
+                high(b.max.x, SurfaceSide::UMax, range.max.x, why),
+                high(b.max.y, SurfaceSide::VMax, range.max.y, why),
+            ),
+        )
     }
 
     /// (u, v) of the foot of `p` in closed form on an analytic surface ([`AnalyticSurface::uv_of`]): periodic
