@@ -74,9 +74,9 @@ key = "num.isolate"
 title = "Lipschitz: one depth of the halving"
 text = "Each part [c, d] is judged at its middle m with its reach h = (d − c) / 2. Since |f(x) − f(m)| ≤ L · h, the bow tie around (m, f(m)) holds the graph over the part. Where the bow tie misses zero, |f(m)| > L · h + ε, the part holds no zero and falls away: that is a proof, not a sample. A part that cannot be excluded is halved until it is no wider than the leaf width."
 file = "numerics/src/lipschitz.rs"
-anchor = "let excluded = Lipschitz::excludes(fm, constant, half, target);"
-before = 7
-after = 19
+anchor = "let excluded = Lipschitz::excludes(fm, local, half, target);"
+before = 8
+after = 20
 
 [[step]]
 key = "num.places"
@@ -314,9 +314,9 @@ key = "blend.B1"
 title = "B1 · Blend surface"
 text = "Per edge the blend surface: the ball of the radius rolls along the edge and touches both supports. Where the edge and its supports keep their shape, it folds to a cylinder, torus or sphere; otherwise it is the procedural surface. The drawn arcs are cross curves at five places of the edge."
 file = "operations/src/blend/trace.rs"
-anchor = "let blended = Surface::blend("
-before = 7
-after = 11
+anchor = "let blended = Surface::blend_opening("
+before = 6
+after = 13
 
 [[step]]
 key = "blend.B2"
@@ -395,9 +395,9 @@ key = "blend.C6"
 title = "C6 · Choice"
 text = "Every piece is split by its cuts into regions. A region at a free rim goes, and from there every edge asks for exactly two lanes."
 file = "operations/src/blend/stitch.rs"
-anchor = "let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;"
-before = 3
-after = 1
+anchor = "let chosen = choose("
+before = 0
+after = 15
 
 [[step]]
 key = "blend.C7"
