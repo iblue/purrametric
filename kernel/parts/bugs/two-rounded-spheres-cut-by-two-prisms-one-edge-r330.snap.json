@@ -6,7 +6,7 @@
     "name": "Fillet 25",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "7538552ecd43bf88",
+  "hash": "8a9b7622c186e65e",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -142,7 +142,7 @@
       "counters": {
         "CandidatePairs": 23,
         "Classifications": 51,
-        "CurveEvaluations": 67485,
+        "CurveEvaluations": 67472,
         "CurveSurfaceIntersections": 20,
         "FaceIntersections": 8,
         "Fits": 8,
@@ -151,9 +151,9 @@
         "NewtonSolves": 2231,
         "NewtonSteps": 2295,
         "NotConverged": 1,
-        "Projections": 3044,
+        "Projections": 3031,
         "QuadratureIntervals": 568,
-        "RootSteps": 2536,
+        "RootSteps": 2558,
         "SubdivisionPairs": 80,
         "SurfaceEvaluations": 106664,
         "SurfaceIntersections": 8

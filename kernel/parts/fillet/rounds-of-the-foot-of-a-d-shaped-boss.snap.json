@@ -96,9 +96,9 @@
         "NewtonSteps": 11857,
         "Projections": 3954,
         "QuadratureIntervals": 340,
-        "RootSteps": 1343,
+        "RootSteps": 1382,
         "SubdivisionPairs": 961,
-        "SurfaceEvaluations": 71410,
+        "SurfaceEvaluations": 71412,
         "SurfaceIntersections": 26
       }
     }

@@ -80,6 +80,7 @@
         "FaceIntersections": 4,
         "LeafCopies": 4,
         "Projections": 321,
+        "RootSteps": 6,
         "SurfaceEvaluations": 791,
         "SurfaceIntersections": 4
       }
@@ -96,7 +97,7 @@
         "NewtonSteps": 234,
         "Projections": 193,
         "QuadratureIntervals": 48,
-        "RootSteps": 44,
+        "RootSteps": 56,
         "SubdivisionPairs": 25,
         "SurfaceEvaluations": 4697,
         "SurfaceIntersections": 9

@@ -71,6 +71,7 @@
         "CurveSurfaceIntersections": 72,
         "LeafCopies": 10,
         "Projections": 152,
+        "RootSteps": 32,
         "SurfaceEvaluations": 1240,
         "SurfaceIntersections": 12
       }
@@ -96,7 +97,7 @@
         "NewtonSteps": 17,
         "Projections": 20102,
         "QuadratureIntervals": 280,
-        "RootSteps": 3270,
+        "RootSteps": 3348,
         "SubdivisionPairs": 12429,
         "SurfaceEvaluations": 18919,
         "SurfaceIntersections": 29

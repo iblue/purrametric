@@ -66,6 +66,7 @@
         "CurveEvaluations": 230,
         "Projections": 8,
         "QuadratureIntervals": 12,
+        "RootSteps": 12,
         "SurfaceEvaluations": 176
       }
     },
@@ -83,9 +84,9 @@
         "NewtonSteps": 914,
         "Projections": 3046,
         "QuadratureIntervals": 1104,
-        "RootSteps": 957,
+        "RootSteps": 1032,
         "SubdivisionPairs": 206,
-        "SurfaceEvaluations": 9040,
+        "SurfaceEvaluations": 9042,
         "SurfaceIntersections": 7
       }
     },

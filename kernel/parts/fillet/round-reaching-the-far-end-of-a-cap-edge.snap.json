@@ -65,6 +65,7 @@
         "CurveSurfaceIntersections": 32,
         "LeafCopies": 11,
         "Projections": 114,
+        "RootSteps": 12,
         "SurfaceEvaluations": 689,
         "SurfaceIntersections": 5
       }

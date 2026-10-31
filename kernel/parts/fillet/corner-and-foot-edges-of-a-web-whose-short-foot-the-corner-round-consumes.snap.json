@@ -92,6 +92,7 @@
         "LeafCopies": 10,
         "NewtonSolves": 21,
         "Projections": 90,
+        "RootSteps": 8,
         "SurfaceEvaluations": 575,
         "SurfaceIntersections": 3
       }

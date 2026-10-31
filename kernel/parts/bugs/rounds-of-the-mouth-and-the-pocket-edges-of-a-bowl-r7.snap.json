@@ -85,6 +85,7 @@
         "FaceIntersections": 10,
         "LeafCopies": 3,
         "Projections": 568,
+        "RootSteps": 49,
         "SurfaceEvaluations": 898,
         "SurfaceIntersections": 10
       }
@@ -103,7 +104,7 @@
         "NotConverged": 19,
         "Projections": 39499,
         "QuadratureIntervals": 1844,
-        "RootSteps": 11632,
+        "RootSteps": 11644,
         "SubdivisionPairs": 188,
         "SurfaceEvaluations": 380603,
         "SurfaceIntersections": 25

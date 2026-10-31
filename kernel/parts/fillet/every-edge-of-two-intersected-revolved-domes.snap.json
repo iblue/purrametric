@@ -93,7 +93,7 @@
         "NewtonSteps": 4016,
         "Projections": 4160,
         "QuadratureIntervals": 914,
-        "RootSteps": 2764,
+        "RootSteps": 2771,
         "SubdivisionPairs": 179,
         "SurfaceEvaluations": 51259,
         "SurfaceIntersections": 9
@@ -113,7 +113,7 @@
         "NotConverged": 582,
         "Projections": 20860,
         "QuadratureIntervals": 6487,
-        "RootSteps": 3209,
+        "RootSteps": 3212,
         "SubdivisionPairs": 338,
         "SurfaceEvaluations": 245408,
         "SurfaceIntersections": 21
