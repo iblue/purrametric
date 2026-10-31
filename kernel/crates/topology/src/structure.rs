@@ -82,18 +82,15 @@ impl World {
                 sets.union(i, j);
             }
         }
-        // Components in the order of their smallest face: roots in ascending order of position.
-        let roots: Vec<usize> = (0..faces.len()).map(|i| sets.find(i)).collect();
-        let mut components: Vec<usize> = roots.clone();
-        components.sort_unstable();
-        components.dedup();
-        let mut assigned: Vec<Option<ShellId>> = vec![None; components.len()];
+        // Components in the order of their smallest face.
+        let component_of = sets.labels();
+        let components = component_of.iter().max().map_or(0, |&last| last + 1);
+        let mut assigned: Vec<Option<ShellId>> = vec![None; components];
         let former = self.bodies.get(body).shells.clone();
         let mut unused = Vec::new();
         for shell in former.iter() {
             let smallest = faces.iter().position(|&f| self.faces.get(f).shell == shell);
-            let slot = smallest.map(|i| components.binary_search(&roots[i]).expect("every root is a component"));
-            match slot {
+            match smallest.map(|i| component_of[i]) {
                 Some(c) if assigned[c].is_none() => assigned[c] = Some(shell),
                 _ => unused.push(shell),
             }
@@ -108,7 +105,7 @@ impl World {
             .map(|s| s.expect("every component has a shell"))
             .collect();
         for (i, &face) in faces.iter().enumerate() {
-            let c = components.binary_search(&roots[i]).expect("every root is a component");
+            let c = component_of[i];
             // Written only where it changes: a write copies the leaf of the arena, and most faces keep their shell.
             if self.faces.get(face).shell != shells[c] {
                 self.faces.get_mut(face).shell = shells[c];

@@ -2008,10 +2008,9 @@ fn strips(
             }
         }
     }
-    let run_of: Vec<usize> = (0..traced.pieces.len()).map(|p| runs.find(p)).collect();
+    let run_of = runs.labels();
     let mut out = BTreeSet::new();
-    for run in run_of.iter().copied().collect::<BTreeSet<usize>>() {
-        let members: Vec<usize> = (0..traced.pieces.len()).filter(|&p| run_of[p] == run).collect();
+    for (run, members) in runs.groups().iter().enumerate() {
         let allowed: BTreeSet<FaceId> = members
             .iter()
             .flat_map(|&p| traced.pieces[p].supports)

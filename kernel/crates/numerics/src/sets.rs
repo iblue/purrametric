@@ -79,6 +79,63 @@ impl DisjointSets {
         self.flipped[join] = fa ^ fb ^ !same;
     }
 
+    /// For every member the index of its set, the sets counted by their smallest member: the set of member 0 is 0, the
+    /// next member that is not in a set counted before opens set 1, and so on.
+    ///
+    /// # Cost
+    /// O(n α(n)), one allocation.
+    pub fn labels(&mut self) -> Vec<usize> {
+        let mut labels: Vec<usize> = Vec::with_capacity(self.parent.len());
+        let mut count = 0;
+        for i in 0..self.parent.len() {
+            let root = self.find(i);
+            if root == i {
+                labels.push(count);
+                count += 1;
+            } else {
+                // The root is the smallest member, so it was labelled before `i`.
+                labels.push(labels[root]);
+            }
+        }
+        labels
+    }
+
+    /// The sets: the members of a set ascending, the sets by their smallest member (the order of
+    /// [`DisjointSets::labels`]).
+    ///
+    /// # Cost
+    /// O(n α(n)), one allocation per set.
+    pub fn groups(&mut self) -> Vec<Vec<usize>> {
+        let labels = self.labels();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (member, &label) in labels.iter().enumerate() {
+            if label == groups.len() {
+                groups.push(Vec::new());
+            }
+            groups[label].push(member);
+        }
+        groups
+    }
+
+    /// [`DisjointSets::groups`] with every member replaced by `items[member]`.
+    ///
+    /// # Preconditions
+    /// One item per member.
+    ///
+    /// # Cost
+    /// As [`DisjointSets::groups`].
+    pub fn groups_of<T: Copy>(&mut self, items: &[T]) -> Vec<Vec<T>> {
+        assert_eq!(
+            items.len(),
+            self.parent.len(),
+            "groups_of needs one item per member of the sets"
+        );
+        self.groups()
+            .into_iter()
+            .map(|group| group.into_iter().map(|member| items[member]).collect())
+            .collect()
+    }
+
     /// Unites every two members whose balls meet: member i is the ball with the centre and the radius `ball(i)`, and
     /// two members are united if the distance of their centres is at most the sum of their radii, e.g. points whose
     /// spheres of tolerance meet. Unions made before stay; the sets do not depend on the order of the members, because
@@ -181,6 +238,46 @@ mod tests {
         assert_eq!((0..3).map(|i| s.find(i)).collect::<Vec<_>>(), vec![0, 1, 0]);
         let mut empty = DisjointSets::new(0);
         empty.unite_touching(|_| unreachable!("no members"));
+    }
+
+    #[test]
+    fn groups_ascend_by_their_smallest_member() {
+        let mut s = DisjointSets::new(7);
+        s.union(4, 2);
+        s.union(6, 4);
+        s.union(5, 1);
+        assert_eq!(s.groups(), vec![vec![0], vec![1, 5], vec![2, 4, 6], vec![3]]);
+        assert_eq!(s.labels(), vec![0, 1, 2, 3, 2, 1, 2]);
+        // Against the general case: members grouped by their representative.
+        let roots: Vec<usize> = (0..7).map(|i| s.find(i)).collect();
+        let by_root: Vec<Vec<usize>> = (0..7)
+            .filter(|&i| roots[i] == i)
+            .map(|root| (0..7).filter(|&i| roots[i] == root).collect())
+            .collect();
+        assert_eq!(s.groups(), by_root);
+    }
+
+    #[test]
+    fn no_members_and_single_members_have_their_own_groups() {
+        assert!(DisjointSets::new(0).groups().is_empty());
+        assert!(DisjointSets::new(0).labels().is_empty());
+        assert_eq!(DisjointSets::new(3).groups(), vec![vec![0], vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn groups_of_maps_the_members_to_their_items() {
+        let mut s = DisjointSets::new(4);
+        s.union(3, 1);
+        assert_eq!(
+            s.groups_of(&['a', 'b', 'c', 'd']),
+            vec![vec!['a'], vec!['b', 'd'], vec!['c']]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "one item per member")]
+    fn groups_of_needs_one_item_per_member() {
+        DisjointSets::new(2).groups_of(&[1]);
     }
 
     #[test]

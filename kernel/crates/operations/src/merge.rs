@@ -114,11 +114,7 @@ fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
     for &(a, b) in &shared {
         sets.union(index(a), index(b));
     }
-    let mut groups: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
-    for (i, &f) in faces.iter().enumerate() {
-        groups.entry(sets.find(i)).or_default().push(f);
-    }
-    groups.into_values().collect()
+    sets.groups_of(&faces)
 }
 
 /// True if an edge has one lane in each face.

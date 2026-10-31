@@ -11,6 +11,7 @@ use std::ops::{Index, IndexMut};
 
 use crate::compare::{compare_exact, larger_exact};
 use crate::math::{atan2, sin_cos, sqrt};
+use crate::sets::DisjointSets;
 use crate::solve::SolveError;
 use crate::vector::Vec2;
 
@@ -314,45 +315,28 @@ impl Matrix {
     /// them by their column.
     ///
     /// # Cost
-    /// O(m · n) for reading the entries, nearly linear union-find over m + n nodes; one allocation per block.
+    /// O(m · n) for reading the entries, disjoint sets over m + n nodes; one allocation per block.
     pub fn blocks(&self) -> Vec<MatrixBlock> {
         let (m, n) = (self.rows, self.columns);
         // Nodes 0..m are the rows, m..m + n the columns.
-        let mut parent: Vec<usize> = (0..m + n).collect();
-        let root = |parent: &mut Vec<usize>, mut x: usize| {
-            while parent[x] != x {
-                parent[x] = parent[parent[x]];
-                x = parent[x];
-            }
-            x
-        };
+        let mut sets = DisjointSets::new(m + n);
         for i in 0..m {
             for (j, &value) in self.row(i).iter().enumerate() {
                 if value != 0.0 {
-                    let (a, b) = (root(&mut parent, i), root(&mut parent, m + j));
-                    // The smaller node becomes the root, so that the result does not depend on the order of unions.
-                    parent[a.max(b)] = a.min(b);
+                    sets.union(i, m + j);
                 }
             }
         }
-        let mut index_of_root: Vec<Option<usize>> = vec![None; m + n];
-        let mut blocks: Vec<MatrixBlock> = Vec::new();
-        for node in 0..m + n {
-            let r = root(&mut parent, node);
-            let index = *index_of_root[r].get_or_insert_with(|| {
-                blocks.push(MatrixBlock {
-                    rows: Vec::new(),
-                    columns: Vec::new(),
-                });
-                blocks.len() - 1
-            });
-            if node < m {
-                blocks[index].rows.push(node);
-            } else {
-                blocks[index].columns.push(node - m);
-            }
-        }
-        blocks
+        sets.groups()
+            .into_iter()
+            .map(|group| {
+                let split = group.partition_point(|&node| node < m);
+                MatrixBlock {
+                    rows: group[..split].to_vec(),
+                    columns: group[split..].iter().map(|&node| node - m).collect(),
+                }
+            })
+            .collect()
     }
 
     /// The matrix of the entries at the given rows and columns, in their order.

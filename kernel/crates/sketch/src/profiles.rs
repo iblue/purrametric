@@ -126,11 +126,7 @@ impl Sketch {
             }
         }
         let mut profiles = Vec::new();
-        for root in 0..chosen.len() {
-            if sets.find(root) != root {
-                continue;
-            }
-            let members: Vec<usize> = (0..chosen.len()).filter(|&m| sets.find(m) == root).collect();
+        for members in sets.groups() {
             let mut remaining: Vec<Piece> = Vec::new();
             for &m in &members {
                 for p in &pieces_of[m] {

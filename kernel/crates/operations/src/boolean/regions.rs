@@ -101,13 +101,10 @@ pub(crate) fn classify(
                 }
             }
         }
-        let mut regions: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
-        for (i, &f) in faces.iter().enumerate() {
-            regions.entry(sets.find(i)).or_default().push(f);
-        }
+        let regions = sets.groups_of(&faces);
         if ops.sheets[0] && side == 1 {
             // The faces of the solid tool of a sheet target all go; nothing decides about them.
-            for region in regions.values() {
+            for region in regions.iter() {
                 for &f in region {
                     of_face.insert(f, (side, Class::Outside));
                 }
@@ -116,7 +113,7 @@ pub(crate) fn classify(
         }
         let others = OnceCell::new();
         let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
-        for region in regions.values() {
+        for region in regions.iter() {
             let class = match region_class(world, region, &counterparts, &on) {
                 Ok(Some(class)) => class,
                 Ok(None) => by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))),

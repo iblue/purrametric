@@ -121,19 +121,9 @@ impl PointGroups {
             sets.union(a, b);
         }
         sets.unite_touching(|i| (members[i].position, members[i].tol));
-        let mut index_of_root: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut group_of = Vec::with_capacity(n);
-        let mut grouped: Vec<Vec<usize>> = Vec::new();
-        for i in 0..n {
-            let root = sets.find(i);
-            let g = *index_of_root.entry(root).or_insert_with(|| {
-                grouped.push(Vec::new());
-                grouped.len() - 1
-            });
-            grouped[g].push(i);
-            group_of.push(g);
-        }
-        let groups = grouped
+        let group_of = sets.labels();
+        let groups = sets
+            .groups()
             .into_iter()
             .map(|indices| group(members, indices))
             .collect::<Result<Vec<_>, _>>()?;

@@ -341,12 +341,7 @@ impl Plan {
                 }
             }
         }
-        let mut first = vec![usize::MAX; joints];
-        for j in 0..joints {
-            let root = sets.find(j);
-            first[root] = first[root].min(j);
-        }
-        (0..joints).map(|j| first[sets.find(j)]).collect()
+        (0..joints).map(|j| sets.find(j)).collect()
     }
 }
 
