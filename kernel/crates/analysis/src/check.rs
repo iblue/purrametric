@@ -11,6 +11,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
+    largest_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -297,18 +298,14 @@ fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
 
 /// See [`crate::AnalysisEdgeRef::deviation`].
 pub(crate) fn edge_deviation(edge: EdgeRef<'_>) -> f64 {
-    edge.lanes()
-        .map(|l| {
+    largest_exact(
+        edge.lanes().map(|l| {
             edge.curve()
                 .deviation_on_surface(l.face().surface(), l.pcurve(), edge.t0(), edge.t1())
-        })
-        .fold(0.0, |largest, d| {
-            larger_exact(
-                largest,
-                d,
-                "deviations of one object, the largest of which is its deviation; a tie changes nothing",
-            )
-        })
+        }),
+        0.0,
+        "deviations of one object, the largest of which is its deviation; a tie changes nothing",
+    )
 }
 
 /// See [`crate::AnalysisVertexRef::deviation`].

@@ -16,7 +16,7 @@ use pm_geometry::{Curve, CurveEval, PCurve, Surface, SurfaceEval, representative
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, compare_exact,
-    compare_parameters, larger_exact, same_parameter,
+    compare_parameters, larger_exact, largest_exact, same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -396,16 +396,13 @@ fn intersected(
         uv_b: range(b)?,
         space,
     };
-    let reach = through
-        .iter()
-        .flat_map(|&p| [a.project(p, region.uv_a).1, b.project(p, region.uv_b).1])
-        .fold(0.0, |largest, d| {
-            larger_exact(
-                largest,
-                d,
-                "measured distances, of which the largest bounds all; a tie changes nothing",
-            )
-        });
+    let reach = largest_exact(
+        through
+            .iter()
+            .flat_map(|&p| [a.project(p, region.uv_a).1, b.project(p, region.uv_b).1]),
+        0.0,
+        "measured distances, of which the largest bounds all; a tie changes nothing",
+    );
     if compare_exact(
         reach,
         MAX_LOCAL_TOL,

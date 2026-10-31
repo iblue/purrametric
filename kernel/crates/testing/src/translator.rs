@@ -58,7 +58,7 @@ use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2,
-    bridges, classify, compare_exact, compare_with_tolerance, larger_exact, sin_cos,
+    bridges, classify, compare_exact, compare_with_tolerance, largest_exact, sin_cos,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, Entity, EntityGeometry, EntityId, LineEntity, PointEntity, Region, Sketch,
@@ -1766,13 +1766,11 @@ fn onshape_turn(frame: &Frame) -> PlaneTurn {
         .into_iter()
         .map(|plane| (normal.dot(plane.normal()).abs(), plane))
         .collect();
-    let nearest = planes.iter().map(|p| p.0).fold(0.0, |nearest, p| {
-        larger_exact(
-            nearest,
-            p,
-            "the cosines to the base planes, of which the largest is the nearest; a tie changes nothing",
-        )
-    });
+    let nearest = largest_exact(
+        planes.iter().map(|p| p.0),
+        0.0,
+        "the cosines to the base planes, of which the largest is the nearest; a tie changes nothing",
+    );
     // No cosine lies above the largest: Greater does not occur, and those within the angular resolution of it are
     // equally near, of which the order of the rule takes the first.
     let plane = planes

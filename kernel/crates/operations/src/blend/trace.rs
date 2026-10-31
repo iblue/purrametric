@@ -42,7 +42,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, clamp_exact,
     classify, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact,
-    larger_tolerance, parameter_step, same_parameter, smaller_exact,
+    larger_tolerance, largest_exact, parameter_step, same_parameter, smaller_exact, smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
@@ -1332,17 +1332,14 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             let PieceEnd::Open(v) = ends[i][k] else {
                 continue;
             };
-            let widest = (0..edges.len())
-                .flat_map(|j| [(j, 0), (j, 1)])
-                .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
-                .map(|(j, l)| widths[j][l])
-                .fold(widths[i][k], |widest, w| {
-                    larger_exact(
-                        widest,
-                        w,
-                        "widths of strips, the widest of which measures the extension; a tie changes nothing",
-                    )
-                });
+            let widest = largest_exact(
+                (0..edges.len())
+                    .flat_map(|j| [(j, 0), (j, 1)])
+                    .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
+                    .map(|(j, l)| widths[j][l]),
+                widths[i][k],
+                "widths of strips, the widest of which measures the extension; a tie changes nothing",
+            );
             // A next edge almost tangent to the chain caps nothing; the segments decide that end as any other.
             let at_end = cap_reach(world, edge, k, &blends[i], widest)?;
             (need[k], reach[k]) = (at_end.need, at_end.reach);
@@ -4866,20 +4863,15 @@ fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, tol: f64) -> Option<f64> {
 /// Two contact points per side.
 fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f64) -> f64 {
     let first = curve.parameter_reach(t, length);
-    let shortest = [SupportSide::Left, SupportSide::Right]
-        .into_iter()
-        .filter_map(|side| {
+    let shortest = smallest_exact(
+        [SupportSide::Left, SupportSide::Right].into_iter().filter_map(|side| {
             let a = blended.contact_at(side, t).ok()?;
             let b = blended.contact_at(side, t + sign * first).ok()?;
             Some(a.dist(b))
-        })
-        .fold(f64::INFINITY, |least, chord| {
-            smaller_exact(
-                least,
-                chord,
-                "chords of the contact curves, the shortest of which scales the reach; a tie changes nothing",
-            )
-        });
+        }),
+        f64::INFINITY,
+        "chords of the contact curves, the shortest of which scales the reach; a tie changes nothing",
+    );
     // The reach is scaled only by a chord shorter than the length; at a tie both branches give the same reach, and
     // a chord of no length only guards the division.
     let scaled = compare_exact(

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::TriangulationError;
-use pm_numerics::{compare_exact, same_parameter, smaller_exact};
+use pm_numerics::{compare_exact, same_parameter, smallest_exact};
 use pm_topology::{EdgeId, EdgeRef, FaceId, World};
 use pm_trace::Module;
 
@@ -230,16 +230,11 @@ impl Boundaries {
             .filter_map(|l| self.requests.get(&l.face().id()))
             .map(|r| &**r)
             .collect();
-        let chord = requests
-            .iter()
-            .map(|r| r.chord())
-            .fold(quality.chord(), |finest, chord| {
-                smaller_exact(
-                    finest,
-                    chord,
-                    "chords asked for by the faces, the finest of which serves all; a tie changes nothing",
-                )
-            });
+        let chord = smallest_exact(
+            requests.iter().map(|r| r.chord()),
+            quality.chord(),
+            "chords asked for by the faces, the finest of which serves all; a tie changes nothing",
+        );
         let mut ts = edge_samples(edge, chord, quality.angle());
         let mut seams: Vec<f64> = requests.iter().flat_map(|r| r.seam_samples(world, edge.id())).collect();
         // The samples on the seams are found by their values (a face finds its own by its value), so they compare

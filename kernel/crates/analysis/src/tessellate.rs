@@ -47,7 +47,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
-    compare_exact, larger_exact, same_parameter, smaller_exact, sqrt,
+    compare_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -1121,13 +1121,11 @@ fn place_chains(
         }
     }
     let lowest = |c: &Chain, d: usize| {
-        c.points.iter().fold(f64::INFINITY, |m, q| {
-            smaller_exact(
-                m,
-                q.uv.component(d),
-                "coordinates of the polylines as built, which the triangulation takes exactly",
-            )
-        })
+        smallest_exact(
+            c.points.iter().map(|q| q.uv.component(d)),
+            f64::INFINITY,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        )
     };
     for d in 0..2 {
         let Some(p) = (if d == 0 { periods.0 } else { periods.1 }) else {
@@ -1848,18 +1846,14 @@ impl<S: Meshed> Refinement<'_, S> {
 /// The length in space of the longest side of triangle `t`.
 fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
     let c = tri.corners(t);
-    (0..3)
-        .map(|i| {
+    largest_exact(
+        (0..3).map(|i| {
             let (a, b) = Triangulation::side_ends(c, i);
             points[a as usize].dist(points[b as usize])
-        })
-        .fold(0.0, |longest, length| {
-            larger_exact(
-                longest,
-                length,
-                "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
-            )
-        })
+        }),
+        0.0,
+        "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+    )
 }
 
 /// Refines the triangulation in `chart` until every triangle meets the quality and is well shaped in the chart (or
@@ -2062,15 +2056,11 @@ impl Measured {
             return true;
         }
         let n_centre = face.normal(foot);
-        let longest = (0..3)
-            .map(|i| self.point[i].dist(self.point[(i + 1) % 3]))
-            .fold(0.0, |longest, length| {
-                larger_exact(
-                    longest,
-                    length,
-                    "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
-                )
-            });
+        let longest = largest_exact(
+            (0..3).map(|i| self.point[i].dist(self.point[(i + 1) % 3])),
+            0.0,
+            "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+        );
         let bent = || {
             self.normal
                 .iter()
