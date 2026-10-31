@@ -152,8 +152,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, consecutive_stops, larger_exact, same_parameter, second_order_reach,
-    sin_cos, smaller_exact, sqrt, touch_zone,
+    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, larger_exact, same_parameter,
+    second_order_reach, sin_cos, smaller_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -3999,11 +3999,7 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
         ends: [None, None],
         deviation: if compare_exact(t0, t1, "the ends of a walk, equal where the guide takes no step") == Ordering::Less
         {
-            larger_exact(
-                curve.deviation(t0, t1),
-                LINEAR_RESOLUTION,
-                "a deviation and the lower bound of every tolerance, the larger of which; a tie changes nothing",
-            )
+            floored_tolerance(curve.deviation(t0, t1))
         } else {
             LINEAR_RESOLUTION
         },

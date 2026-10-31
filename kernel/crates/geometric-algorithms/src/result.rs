@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use pm_geometry::{Curve, DomainLimit, PCurve, representative_from};
 use pm_numerics::{
-    Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, same_parameter, smaller_exact,
+    Box2, Box3, Vec2, Vec3, compare_exact, floored_tolerance, larger_exact, same_parameter, smaller_exact,
 };
 
 /// How two objects meet at a point or along a branch.
@@ -107,11 +107,7 @@ impl CurveOverlap {
     /// # Cost
     /// O(1).
     pub fn tolerance(&self) -> f64 {
-        larger_exact(
-            self.deviation,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        )
+        floored_tolerance(self.deviation)
     }
 
     /// The range of the section on the second curve, ascending: from s0 in the direction of the section (along the
@@ -266,11 +262,7 @@ impl CurveSurfaceSection {
     /// # Cost
     /// O(1).
     pub fn tolerance(&self) -> f64 {
-        larger_exact(
-            self.deviation,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        )
+        floored_tolerance(self.deviation)
     }
 }
 
@@ -412,11 +404,7 @@ impl IntersectionBranch {
     /// # Cost
     /// O(1).
     pub fn tolerance(&self) -> f64 {
-        larger_exact(
-            self.deviation,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        )
+        floored_tolerance(self.deviation)
     }
 
     /// The branch with the roles of the surfaces swapped.
@@ -488,6 +476,8 @@ impl SurfaceIntersection {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
+
+    use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
 

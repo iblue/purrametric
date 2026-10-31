@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+    classify, compare_exact, compare_with_tolerance, floored_tolerance, larger_exact, smaller_exact,
 };
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
@@ -529,11 +529,7 @@ impl ContactCurve {
     /// # Cost
     /// O(1).
     pub fn tolerance(&self) -> f64 {
-        larger_exact(
-            self.deviation,
-            LINEAR_RESOLUTION,
-            "stored tolerances, of which the largest bounds all; a tie changes nothing",
-        )
+        floored_tolerance(self.deviation)
     }
 }
 
