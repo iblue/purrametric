@@ -21,8 +21,8 @@ use pm_numerics::{
     larger_exact, largest_exact, smaller_exact,
 };
 
-use crate::link::{Element, Evidence, Key, jaccard};
-use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
+use crate::link::{Element, Evidence, Key, Similarity, jaccard_counts};
+use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NO_RANK};
 
 /// The evidence of all members of a group of same-named objects: their keys and their bounding boxes in the
 /// coordinate system of their location.
@@ -259,7 +259,7 @@ impl SplitGroup {
     ///
     /// 1. **Stored numbers** decide alone: the member with the equal key, or none.
     /// 2. **Neighbourhood:** the members with the best Jaccard similarity of the evidence, within
-    ///    [`NAME_MATCH_MARGIN`] of the best; if the best is above 0 and only one member is that close, it is the one.
+    ///    1/[`crate::NAME_MATCH_MARGIN_PARTS`] of the best; if the best is above 0 and only one member is that close, it is the one.
     ///    If the best is 0, every member stays a candidate.
     /// 3. **Location**, among the remaining candidates: the nearest by normalized box distance, if it is at most
     ///    [`NAME_ANCHOR_MAX`] away and at most [`NAME_ANCHOR_RATIO`] times as far as the second nearest. Otherwise
@@ -291,52 +291,31 @@ impl SplitGroup {
             .collect();
         sharing.sort_unstable();
         sharing.dedup();
-        let similar: Vec<(u32, f64)> = sharing
+        let similar: Vec<(u32, Similarity)> = sharing
             .into_iter()
             .map(|i| {
                 let k = &self.keys[i as usize];
                 let s = if std::mem::discriminant(&k.evidence) == std::mem::discriminant(&key.evidence) {
-                    jaccard(&own.elements[i as usize], theirs)
+                    jaccard_counts(&own.elements[i as usize], theirs)
                 } else {
-                    0.0
+                    Similarity::NONE
                 };
                 (i, s)
             })
             .collect();
-        let best = largest_exact(
-            similar.iter().map(|&(_, s)| s),
-            0.0,
-            "similarities are ratios of counts, each rounded once; the largest is the best, a tie changes nothing",
-        );
+        let best = similar.iter().fold(Similarity::NONE, |best, &(_, s)| best.larger(s));
         // Within the margin of a best above it only similar members can tie; otherwise every member does, as the
         // members without a shared element have similarity 0.
-        let above_margin = compare_exact(
-            best,
-            NAME_MATCH_MARGIN,
-            "similarities are ratios of counts, each rounded once, with no measurement between them; a best at the \
-             margin ties every member",
-        ) == Ordering::Greater;
-        let tied: Vec<u32> = if above_margin {
+        let tied: Vec<u32> = if best.above_margin() {
             similar
                 .iter()
-                .filter(|&&(_, s)| {
-                    compare_exact(
-                        s,
-                        best - NAME_MATCH_MARGIN,
-                        "similarities are ratios of counts, each rounded once, with no measurement between them; a \
-                         similarity at the margin below the best is tied",
-                    ) != Ordering::Less
-                })
+                .filter(|&&(_, s)| s.ties(best))
                 .map(|&(i, _)| i)
                 .collect()
         } else {
             (0..self.keys.len()).map(index).collect()
         };
-        let shares = compare_exact(
-            best,
-            0.0,
-            "a similarity is a ratio of counts, exactly 0 where no element is shared",
-        ) == Ordering::Greater;
+        let shares = best.is_positive();
         if shares && tied.len() == 1 {
             return Choice::Member(tied[0]);
         }

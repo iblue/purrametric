@@ -56,14 +56,15 @@ pub const NAME_AROUND_LIMIT: usize = 8;
 /// the unchanged one. Bounds the index for faces of very many parts.
 pub const NAME_ROOT_LIMIT: usize = 16;
 
-/// Margin of the Jaccard similarity within which members count as equally good in matching.
+/// Margin of the Jaccard similarity within which members count as equally good in matching, as a fraction 1/n of n
+/// = this number: similarities are fractions of counts and are compared as such, without rounding.
 ///
 /// A face borders about four to five others, so a neighbourhood holds about four names that are not common to the whole
 /// group; one name more or less in such a neighbourhood, e.g. a neighbour that was split or merged since, changes the
 /// similarity by about a quarter. A difference of up to one such name does not tell which member is meant, and the
 /// location decides; a difference of more than one name does. Depends on the typical size of a neighbourhood, at most
 /// [`NAME_AROUND_LIMIT`]: smaller neighbourhoods would need a larger margin.
-pub const NAME_MATCH_MARGIN: f64 = 0.25;
+pub const NAME_MATCH_MARGIN_PARTS: usize = 4;
 
 /// Largest distance of the boxes of two members, normalized to the extent of their groups, at which a piece still
 /// counts as the same: a quarter of the extent of the group.
