@@ -297,8 +297,8 @@ pub(super) struct TracedPiece {
     pub radius: f64,
     /// The blend is convex: the ball lies in the material.
     pub convex: bool,
-    /// The contact curves over its range, left and right; none on a side whose contact point is a pole (only on a
-    /// ring piece, see [`Blended::pole`]).
+    /// The contact curves over its range, left and right; none on a side whose contact point is a pole (a ring piece,
+    /// or a piece joined to its chain at both ends, see [`Blended::pole`]).
     pub contacts: [Option<ContactCurve>; 2],
 }
 
@@ -454,21 +454,38 @@ impl TracedPiece {
     /// The contact curve `side`.
     ///
     /// # Preconditions
-    /// The side has a contact curve: the piece is not a ring piece with a pole there.
+    /// The side has a contact curve: its contact point is no pole.
     pub fn contact(&self, side: usize) -> &ContactCurve {
         self.contacts[side]
             .as_ref()
-            .expect("only the side of a ring piece whose contact point is a pole has no contact curve")
+            .expect("only a side whose contact point is a pole has no contact curve")
+    }
+
+    /// The contact point of the side `side` at u: on its contact curve, or the pole.
+    pub fn contact_point(&self, side: usize, u: f64) -> Vec3 {
+        match &self.contacts[side] {
+            Some(c) => c.curve.eval(u),
+            None => self.blended.contact_ref[side].position,
+        }
+    }
+
+    /// How far the contact point of the side `side` may lie off its place: the tolerance of its contact curve, the
+    /// linear resolution at a pole, where the blend meets its support in a point known in closed form.
+    pub fn contact_tolerance(&self, side: usize) -> f64 {
+        self.contacts[side]
+            .as_ref()
+            .map_or(LINEAR_RESOLUTION, ContactCurve::tolerance)
     }
 
     /// The support `side` and the place of the contact point on it at the end `k` (0 the start, 1 the end) of the
     /// range: where the piece meets the next of its chain at a joint ([`support_change`]).
-    ///
-    /// # Preconditions
-    /// The side has a contact curve.
     pub fn contact_at_end(&self, side: usize, k: usize) -> (FaceId, Vec2) {
         let u = if k == 0 { self.range.0 } else { self.range.1 };
-        (self.supports[side], self.contact(side).on_support.eval(u))
+        let place = match &self.contacts[side] {
+            Some(c) => c.on_support.eval(u),
+            None => self.blended.contact_ref[side].uv,
+        };
+        (self.supports[side], place)
     }
 }
 
@@ -1557,6 +1574,10 @@ fn change_supports(
             continue;
         };
         let piece = &traced[i];
+        if piece.contacts[1 - change.side].is_none() {
+            // The walk beyond starts its balls from both contact points on curves of their supports.
+            return Err(BlendError::Unsupported(BlendUnsupported::Surface(piece.edge)));
+        }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
         let Beyond { pieces: beyond, last } = walk_beyond(world, &chains[piece.chain], piece, change, upper, bounded)?;
@@ -2062,9 +2083,12 @@ fn changes(world: &World, piece: &TracedPiece) -> Result<Changes, BlendError> {
     let mut out = Vec::new();
     let mut all: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
     for (side, slot) in all.iter_mut().enumerate() {
+        // At a pole the ball touches its support in one point, which crosses nothing.
+        let Some(contact) = &piece.contacts[side] else {
+            continue;
+        };
         let support = piece.supports[side];
         let face = world.face(support);
-        let contact = piece.contact(side);
         let tol = contact.tolerance();
         let mut crossings = face
             .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
@@ -2468,7 +2492,7 @@ impl<'w> Builder<'w> {
     /// # Errors
     /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range, and with
     /// [`DomainLimit::Loop`] where an end needs more than its share of the rest of the period of a closed edge;
-    /// [`BlendUnsupported::Surface`] for a pole at an open end.
+    /// [`BlendUnsupported::Surface`] for a pole on a piece with an end that is no joint.
     #[allow(
         clippy::too_many_arguments,
         reason = "what phase B knows about the ends of the piece before it exists"
@@ -2533,11 +2557,14 @@ impl<'w> Builder<'w> {
                 self.bounded.insert((edge, k), limit);
             }
         }
-        let ring = matches!(ends[0], PieceEnd::Around);
+        // A pole closes a ring piece, and between two joints it is the corner where the cross curves of both meet. At
+        // any other end the sheet would reach beyond the pole, or close at it, in a way no cap decides yet.
+        let closes_at_pole = ends
+            .iter()
+            .all(|end| matches!(end, PieceEnd::Around | PieceEnd::Joint(..)));
         let contact = |side, (u0, u1): (f64, f64)| {
             if blend.blended.pole(side).is_some() {
-                // A pole only closes a ring piece; at an open end it would be a corner of the cross curves.
-                return if ring {
+                return if closes_at_pole {
                     Ok(None)
                 } else {
                     Err(BlendError::Unsupported(BlendUnsupported::Surface(edge)))
@@ -2691,8 +2718,8 @@ impl<'w> Builder<'w> {
                     continue;
                 }
                 for (side, corner) in corners[k].iter_mut().enumerate() {
-                    let p = piece.contact(side).curve.eval(u);
-                    let tol = piece.contact(side).tolerance();
+                    let p = piece.contact_point(side, u);
+                    let tol = piece.contact_tolerance(side);
                     let on = match ends[i][k] {
                         PieceEnd::Joint(j, kj) => {
                             let other = if k != kj { side } else { 1 - side };
@@ -2854,9 +2881,10 @@ impl<'w> Builder<'w> {
 
     /// A cross curve of a piece at u from the left contact point to the right one.
     fn cross_curve(&mut self, piece: &TracedPiece, u: f64, corners: [usize; 2], kind: SheetCurveKind) -> usize {
-        let v = |side: usize| {
-            let on = piece.contact(side).on_blend.eval(u);
-            piece.blended.place_of(on, u).y
+        let poles = piece.blended.contact_places();
+        let v = |side: usize| match &piece.contacts[side] {
+            Some(c) => piece.blended.place_of(c.on_blend.eval(u), u).y,
+            None => [poles.0, poles.1][side],
         };
         self.curves.push(SheetCurve {
             curve: piece.blended.cross_curve(u),
@@ -2864,7 +2892,7 @@ impl<'w> Builder<'w> {
             t1: v(1),
             start: Some(corners[0]),
             end: Some(corners[1]),
-            tol: larger_tolerance(piece.contact(0).tolerance(), piece.contact(1).tolerance()),
+            tol: larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1)),
             kind,
         });
         self.curves.len() - 1
@@ -2925,10 +2953,9 @@ impl<'w> Builder<'w> {
         }
         c.tol = larger_tolerance(c.tol, apart);
         for (side, &corner) in corners.iter().enumerate() {
-            let contact = piece.contact(side);
-            let tol = contact.tolerance();
             if compare_exact(
-                self.corners.enclose(corner, contact.curve.eval(u), tol),
+                self.corners
+                    .enclose(corner, piece.contact_point(side, u), piece.contact_tolerance(side)),
                 MAX_LOCAL_TOL,
                 "a tolerance against its upper bound, which the world checks exactly: at the bound it is allowed",
             ) == Ordering::Greater
@@ -2960,7 +2987,7 @@ impl<'w> Builder<'w> {
         if on_support(self.world, at_end) {
             return None;
         }
-        let (support, contact) = (piece.supports[side], piece.contact(side));
+        let (support, contact) = (piece.supports[side], piece.contacts[side].as_ref()?);
         let u = if k == 0 { piece.range.0 } else { piece.range.1 };
         let tol = contact.tolerance();
         let crossings = self
@@ -4299,6 +4326,14 @@ impl<'w> Builder<'w> {
     ) -> Result<SheetPiece, BlendError> {
         let mut segments: [Vec<Segment>; 2] = [Vec::new(), Vec::new()];
         for (side, out) in segments.iter_mut().enumerate() {
+            if piece.contacts[side].is_none() {
+                // A pole: the cross curves at both ends meet in its corner, and the rim has no curve on this side. The
+                // ball touches the support in that point alone, which has to lie on it.
+                if !on_support(self.world, piece.contact_at_end(side, 0)) {
+                    return Err(BlendError::Unsupported(BlendUnsupported::Surface(piece.edge)));
+                }
+                continue;
+            }
             let empty = Vec::new();
             let meets = meets.get(&(index, side)).unwrap_or(&empty);
             *out = self.segments(

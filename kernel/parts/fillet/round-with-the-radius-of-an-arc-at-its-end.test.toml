@@ -1,19 +1,12 @@
-description = "A hexagonal prism, two edges rounded with r = 10, then the arc at the end of one round rounded with r = 10 as well: the ball touches the end in the centre of the arc, a pole at an open end of the chain, which the blend does not resolve yet."
-
-# Not checked by hand: the body is the result of the features before the failing round, as the kernel computes it;
-# the test pins the failure of that round (its feature and code) until the blend resolves it.
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.Surface"
+description = "A hexagonal prism, two edges rounded with r = 10, then the arc at the end of one round rounded with r = 10 as well, propagated along the straight edges on both sides of the arc: the ball touches the end in the centre of the arc, a pole of the sphere between the two joints of the chain, where the contact curves of both lines end. By hand the volume falls by 5498.909, see bugs/edge-of-the-end-face-along-the-outer-corner-round-of-an-l-bar, the same body."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 10
-edges = 24
-vertices = 16
+faces = 13
+edges = 30
+vertices = 19
 genus = 0
-volume = 367087.4432917636
-area = 41583.39067900024
-centroid = [-0.0000000000000018865663629289065, 10.741122842904758, -3.85540037905771]
+volume = 361588.5344630854
+area = 40420.66237996628
+centroid = [-0.3460753489484463, 10.808822785163418, -3.6036578681925464]

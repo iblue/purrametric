@@ -1,8 +1,12 @@
-description = "Bug report 2026-10-28-115947: an L-shaped profile on Right extruded symmetrically by 50, its outer and inner corner edges rounded with r = 10 (Fillet 1), then the edge between an end face and the outer corner round rounded with r = 10 as well (Fillet 2). The reporter saw Operation.Blend.TooBig (radius too large); whether that is justified for a round as large as the round it runs along is open. Today Fillet 2 fails with Operation.Blend.Unsupported.Surface. Expected: the fillet builds; the failure is the bug."
+description = "Bug report 2026-10-28-115947: an L-shaped profile on Right extruded symmetrically by 50, its outer and inner corner edges rounded with r = 10 (Fillet 1), then the edge between an end face and the outer corner round rounded with r = 10 as well (Fillet 2). The reporter saw Operation.Blend.TooBig, justified from r = 10.00001 on, where no ball fits into the arc of radius 10; at r = 10 itself the ball fits. Propagation makes the chain line, arc, line, and the blend of the arc folds to a sphere about the centre of the arc, which touches the end face in that one point, a pole between the two joints of the chain: the contact curves of both lines end there, and the cross curves of the sphere meet there. By hand: the volume falls by (1 − π/4)·r²·(L1 + L2) for the lines of 122.057 and 123.583, by 0.0383 and 0.0934 times ∫ x dA = 47.935 for the side faces that lean away at their far ends, and by θ·r³/6 for the arc of 1.3267 rad, 5498.909 in all, from 367087.443 to 361588.534. Three new faces."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.Surface"
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 361588.5344630854
+area = 40420.66237996628
+centroid = [-0.3460753489484463, 10.808822785163418, -3.6036578681925464]
