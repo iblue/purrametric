@@ -443,6 +443,81 @@ fn a_round_of_the_rim_of_a_lens_just_below_its_inscribed_ball_keeps_both_faces()
     assert_eq!(world.body(body).faces().count(), 3);
 }
 
+/// A plate 1 thick, 30 long and 10 high on a floor; its end face on x = 30, 1 wide, keeps its plane or, with `nurbs`, is
+/// a NURBS patch on that plane with the parameters of the plane over the face. Returns the body and the foot of the
+/// long side y = 1 of the plate.
+fn plate_on_a_floor(world: &mut World, nurbs: bool) -> (BodyId, EdgeId) {
+    use pm_geometry::{KnotVector, NurbsSurface};
+    let floor = block(world, 1, Vec3::new(-20.0, -20.0, -10.0), Vec3::new(50.0, 20.0, 0.0));
+    let plate = block(world, 2, Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 1.0, 10.0));
+    let united = world.boolean(floor, &[plate], BoolOp::Unite).expect("the union").bodies[0];
+    name_all(world);
+    let end = world
+        .body(united)
+        .faces()
+        .find(|f| {
+            f.lanes().count() == 4
+                && f.lanes()
+                    .all(|l| (l.start_vertex().expect("a vertex").point().x - 30.0).abs() < 1e-9)
+                && f.space_box().max.y - f.space_box().min.y < 2.0
+        })
+        .map(|f| f.id())
+        .expect("the end face of the plate");
+    if nurbs {
+        let face = world.face(end);
+        let Surface::Plane(plane) = face.surface() else {
+            panic!("a plane")
+        };
+        let (frame, uv) = (*plane.frame(), face.uv_box());
+        let knots = |lo: f64, hi: f64| Arc::new(KnotVector::new(1, vec![lo, lo, hi, hi], false).expect("valid knots"));
+        let at = |u: f64, v: f64| frame.origin() + frame.x() * u + frame.y() * v;
+        let points = vec![
+            at(uv.min.x, uv.min.y),
+            at(uv.min.x, uv.max.y),
+            at(uv.max.x, uv.min.y),
+            at(uv.max.x, uv.max.y),
+        ];
+        let patch = NurbsSurface::new(knots(uv.min.x, uv.max.x), knots(uv.min.y, uv.max.y), points, Vec::new())
+            .expect("regular");
+        world.face_mut(end).set_surface(Surface::Nurbs(Arc::new(patch)));
+    }
+    let foot = edge_between(world, united, Vec3::new(0.0, 1.0, 0.0), Vec3::new(30.0, 1.0, 0.0));
+    (united, foot)
+}
+
+#[test]
+fn a_nurbs_face_narrower_than_the_round_at_its_foot_grows_up_to_the_round_like_a_plane() {
+    // The end face of the plate, 1 wide, grows sideways along the round of the foot by the radius. The patch on the plane
+    // of the end face gives the same result as the plane; for r > 1 it has to grow by more than its own width.
+    for r in [0.5, 2.0, 5.0] {
+        let [on_plane, on_patch] = [false, true].map(|nurbs| {
+            let mut world = World::new();
+            let (body, foot) = plate_on_a_floor(&mut world, nurbs);
+            let before = world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume;
+            fillet(&mut world, body, &[(vec![foot], r)]).expect("the round of the foot");
+            world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume
+                - before
+        });
+        let spandrel = (1.0 - PI / 4.0) * r * r * 30.0;
+        assert!(
+            (on_plane - spandrel).abs() < 1e-6,
+            "r = {r}: {on_plane} against {spandrel}"
+        );
+        assert!(
+            (on_patch - on_plane).abs() < 1e-6,
+            "r = {r}: {on_patch} against {on_plane}"
+        );
+    }
+}
+
 #[test]
 fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
     // A blind hole of radius 2 from the top of the cube down to z = 4, its bottom rim rounded with r = 2 (concave):

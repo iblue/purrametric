@@ -143,19 +143,27 @@ impl SurfaceEval for Surface {
 impl Surface {
     /// The change of u and of v that covers `reach` in space around `points`: `reach` over the smallest length of a
     /// unit step at the points ([`parameter_step`]), at most the width of the surface as it is defined
-    /// ([`Surface::defined_widths`]), so unbounded only in a direction without such a width where the step has length
-    /// zero (a pole), where every change stays within the reach; 0 for a reach of 0, also at a pole. Conservative only
-    /// at the points: the length of a step may be smaller elsewhere.
+    /// ([`Surface::defined_widths`]) or, on a surface narrower than `reach`, the change that covers `reach` at the
+    /// fastest speed of the surface ([`Surface::defined_speeds`]); so unbounded only in a direction without a width
+    /// where the step has length zero (a pole), where every change stays within the reach; 0 for a reach of 0, also at
+    /// a pole. Conservative only at the points: the length of a step may be smaller elsewhere.
     ///
     /// Decision: the width bounds the change, at a pole and near it alike. Towards a pole the step shrinks, so the
     /// change grows without bound long before the step is zero, and a point one rounding beside the pole asks for 10¹⁵;
     /// a change wider than the surface has crossed all of it, and what it reaches beyond is the continuation, which
-    /// near the pole stays at the pole. The change is continuous in the speed, with no jump at zero. A surface shorter
-    /// across than `reach` is therefore searched one width beyond itself, not the whole reach. Rejected: the domain
-    /// as the bound, whose continuation across a pole ends 10¹⁵ away or nowhere; no change at a pole, which leaves the
-    /// jump to the huge change at the smallest speed above zero; a smallest speed, a number that means nothing to a
-    /// surface; the range of the knots as the bound of the grown range, whose side would be the very line searched for
-    /// where a curve runs along the end of the knots.
+    /// near the pole stays at the pole. The change is continuous in the speed, with no jump at zero. Rejected: the
+    /// domain as the bound, whose continuation across a pole ends 10¹⁵ away or nowhere; no change at a pole, which
+    /// leaves the jump to the huge change at the smallest speed above zero; a smallest speed, a number that means
+    /// nothing to a surface; the range of the knots as the bound of the grown range, whose side would be the very line
+    /// searched for where a curve runs along the end of the knots.
+    ///
+    /// Decision: a surface narrower than `reach` is left by the whole reach, not by one width. A face that grows up to
+    /// a blend needs it: the end face of a plate 1 thick on a floor, a NURBS patch of that width, grows sideways along
+    /// the round of its foot by the radius, and from r = 2 on the search ended short of the blend, so that the face
+    /// failed to close although the same plate builds with a planar end face. The width alone could not tell a narrow
+    /// surface from a slow one; the fastest speed can: a narrow surface reaches `reach` beyond its width at that speed,
+    /// and beside a pole the speed of the far side of the surface stays what it is, so the bound stays finite there.
+    /// Rejected: the width of the face instead of that of the surface, which a pole knows just as little.
     ///
     /// # Preconditions
     /// At least one point; `reach` ≥ 0.
@@ -182,15 +190,24 @@ impl Surface {
                 slowest(least.y, d.at(0, 1).length()),
             )
         });
-        let widest = self.defined_widths();
-        let change = |speed: f64, widest: f64| {
+        let (widest, fastest) = (self.defined_widths(), self.defined_speeds());
+        let change = |speed: f64, widest: f64, fastest: f64| {
+            let bound = larger_exact(
+                widest,
+                parameter_step(reach, fastest).unwrap_or(f64::INFINITY),
+                "the width of the surface and the change that covers the reach at its fastest speed, the larger of \
+                 which bounds the change; a tie changes nothing",
+            );
             smaller_exact(
                 parameter_step(reach, speed).unwrap_or(f64::INFINITY),
-                widest,
-                "a change against the width of the surface, which bounds it; a tie changes nothing",
+                bound,
+                "a change against what bounds it; a tie changes nothing",
             )
         };
-        Vec2::new(change(least.x, widest.x), change(least.y, widest.y))
+        Vec2::new(
+            change(least.x, widest.x, fastest.x),
+            change(least.y, widest.y, fastest.y),
+        )
     }
 
     /// The width in u and in v of the range the definition of the surface gives, without its continuation: that of the
@@ -217,6 +234,40 @@ impl Surface {
             | Surface::Extrusion(_)
             | Surface::Blend(_) => unbounded,
         }
+    }
+
+    /// The largest length of a unit step in u and in v at the corners of the range the definition of the surface gives:
+    /// over the knots of a NURBS surface, in a direction with a width ([`Surface::defined_widths`]); 0 for every other
+    /// type, whose changes no width bounds. At the corners a NURBS surface is its control net, and its speed there
+    /// stands for the surface: the side of a patch opposite a pole keeps its length.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivatives per corner of a NURBS surface.
+    pub fn defined_speeds(&self) -> Vec2 {
+        let Surface::Nurbs(s) = self else {
+            return Vec2::ZERO;
+        };
+        let range = s.knot_range();
+        let corners = [
+            range.min,
+            range.max,
+            Vec2::new(range.min.x, range.max.y),
+            Vec2::new(range.max.x, range.min.y),
+        ];
+        corners.into_iter().fold(Vec2::ZERO, |fastest, p| {
+            let d = self.derivatives(p.x, p.y, 1);
+            let faster = |a: f64, b: f64| {
+                larger_exact(
+                    a,
+                    b,
+                    "speeds at the corners of the surface, the fastest of which stands for it; a tie changes nothing",
+                )
+            };
+            Vec2::new(
+                faster(fastest.x, d.at(1, 0).length()),
+                faster(fastest.y, d.at(0, 1).length()),
+            )
+        })
     }
 
     /// The curve in the parameter plane of the surface through the parameters `exact(t)` of points on it over the range
@@ -570,6 +621,30 @@ mod tests {
         assert_eq!(pointed_cone().defined_widths(), unbounded);
         let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
         assert_eq!(cylinder.defined_widths(), unbounded);
+    }
+
+    #[test]
+    fn a_surface_narrower_than_the_reach_is_left_by_the_whole_reach() {
+        // The bilinear patch of 1 × 1 at unit speed: a reach of 3 is three widths in both directions.
+        use crate::knots::KnotVector;
+
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+        let patch = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular"),
+        ));
+        assert_eq!(patch.defined_speeds(), Vec2::new(1.0, 1.0));
+        assert_eq!(patch.parameter_reach([Vec2::new(0.5, 0.5)], 3.0), Vec2::new(3.0, 3.0));
+    }
+
+    #[test]
+    fn across_a_pole_a_reach_beyond_the_surface_stays_that_of_its_fastest_speed() {
+        // In v the patch has speed 0 at its pole and 2 along its far side: a reach of 5 at the pole asks for 2.5 widths,
+        // whatever the speed there, and a reach within the surface for one.
+        let patch = patch_with_a_pole();
+        assert_eq!(patch.defined_speeds().y, 2.0);
+        assert_eq!(patch.parameter_reach([Vec2::new(0.0, 0.5)], 5.0).y, 2.5);
+        assert_eq!(patch.parameter_reach([Vec2::new(0.0, 0.5)], 0.1).y, 1.0);
     }
 
     #[test]
