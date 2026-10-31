@@ -22,7 +22,7 @@ use pm_geometry::{CurveEval, representative_from, unroll};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Vec3, bridges, classify,
-    compare_exact,
+    compare_exact, consecutive_stops,
 };
 
 use crate::curve::EntityCurve;
@@ -411,30 +411,17 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, edges: &m
         if stops.len() > 1 && stops[0].1 == stops[stops.len() - 1].1 {
             stops.pop();
         }
-        match stops.len() {
-            0 => edges.push(edge(curve.t0, curve.t1, None, None)),
-            n => {
-                for i in 0..n {
-                    let (t0, a) = stops[i];
-                    let (t1, b) = if i + 1 < n {
-                        stops[i + 1]
-                    } else {
-                        (stops[0].0 + period, stops[0].1)
-                    };
-                    edges.push(edge(t0, t1, Some(a), Some(b)));
-                }
-            }
-        }
-    } else {
-        if stops.len() == 1 {
-            // Start and end are one node and nothing lies between: one edge from the node back to it.
-            let node = stops[0].1;
-            edges.push(edge(curve.t0, curve.t1, Some(node), Some(node)));
+        if stops.is_empty() {
+            edges.push(edge(curve.t0, curve.t1, None, None));
             return;
         }
-        for w in stops.windows(2) {
-            edges.push(edge(w[0].0, w[1].0, Some(w[0].1), Some(w[1].1)));
-        }
+    } else if let [(_, node)] = stops[..] {
+        // Start and end are one node and nothing lies between: one edge from the node back to it.
+        edges.push(edge(curve.t0, curve.t1, Some(node), Some(node)));
+        return;
+    }
+    for [(t0, a), (t1, b)] in consecutive_stops(&stops, curve.closed.then_some(period)) {
+        edges.push(edge(t0, t1, Some(a), Some(b)));
     }
 }
 

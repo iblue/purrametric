@@ -32,7 +32,10 @@ use pm_geometry::{CurveEval, representative_from};
 use pm_naming::Name;
 use std::cmp::Ordering;
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_exact, compare_with_tolerance};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_exact, compare_with_tolerance,
+    consecutive_stops,
+};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::EntityCurve;
@@ -139,19 +142,15 @@ impl Sketch {
         }
         let period = curve.t1 - curve.t0;
         // The pieces: between consecutive cuts, and from the ends to the first and last cut of an open curve.
-        let ranges: Vec<(f64, f64)> = if curve.closed {
-            (0..cuts.len())
-                .map(|i| match cuts.get(i + 1) {
-                    Some(next) => (cuts[i].t, next.t),
-                    None => (cuts[i].t, cuts[0].t + period),
-                })
-                .collect()
-        } else {
-            let mut bounds = vec![curve.t0];
-            bounds.extend(cuts.iter().map(|c| c.t));
-            bounds.push(curve.t1);
-            bounds.windows(2).map(|w| (w[0], w[1])).collect()
-        };
+        let mut stops: Vec<(f64, ())> = cuts.iter().map(|c| (c.t, ())).collect();
+        if !curve.closed {
+            stops.insert(0, (curve.t0, ()));
+            stops.push((curve.t1, ()));
+        }
+        let ranges: Vec<(f64, f64)> = consecutive_stops(&stops, curve.closed.then_some(period))
+            .into_iter()
+            .map(|[(a, ()), (b, ())]| (a, b))
+            .collect();
         let pick = in_plane(pick);
         let mut picked = 0;
         let mut nearest = f64::INFINITY;

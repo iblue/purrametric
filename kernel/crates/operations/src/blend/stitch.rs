@@ -48,7 +48,7 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, co
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, larger_exact, part_bound, second_order_reach,
+    classify, compare_exact, compare_with_tolerance, consecutive_stops, larger_exact, part_bound, second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -1811,37 +1811,28 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
         if ends.is_none() && inner.len() > 1 && group(inner[0].1) == group(inner[inner.len() - 1].1) {
             inner.pop();
         }
-        let piece = |t0: f64, t1: f64, ends: [usize; 2]| SewCut {
-            t0,
-            t1,
-            ends: Some(ends),
-            ..cut.clone()
-        };
-        let mut pieces = Vec::with_capacity(inner.len() + 1);
-        match cut.ends {
-            _ if inner.is_empty() => pieces.push(cut.clone()),
-            Some([start, end]) => {
-                let mut from = (cut.t0, start);
-                for &(t, point) in &inner {
-                    pieces.push(piece(from.0, t, [from.1, point]));
-                    from = (t, point);
-                }
-                pieces.push(piece(from.0, cut.t1, [from.1, end]));
-            }
-            None => {
-                let period = cut
-                    .curve
+        let pieces: Vec<SewCut> = if inner.is_empty() {
+            vec![cut.clone()]
+        } else {
+            let period = cut.ends.is_none().then(|| {
+                cut.curve
                     .period()
-                    .expect("a closed branch of an intersection runs over one period of its curve");
-                for (m, &(t, point)) in inner.iter().enumerate() {
-                    let (next_t, next_point) = match inner.get(m + 1) {
-                        Some(&next) => next,
-                        None => (inner[0].0 + period, inner[0].1),
-                    };
-                    pieces.push(piece(t, next_t, [point, next_point]));
-                }
+                    .expect("a closed branch of an intersection runs over one period of its curve")
+            });
+            if let Some([start, end]) = cut.ends {
+                inner.insert(0, (cut.t0, start));
+                inner.push((cut.t1, end));
             }
-        }
+            consecutive_stops(&inner, period)
+                .into_iter()
+                .map(|[(t0, a), (t1, b)]| SewCut {
+                    t0,
+                    t1,
+                    ends: Some([a, b]),
+                    ..cut.clone()
+                })
+                .collect()
+        };
         out.extend(pieces.into_iter().filter(|c| match c.ends {
             Some([a, b]) if group(a) == group(b) => {
                 let tol = groups.groups[group(a)].tol;

@@ -152,8 +152,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, larger_exact, same_parameter, second_order_reach, sin_cos,
-    smaller_exact, sqrt, touch_zone,
+    compare_parameters, compare_with_tolerance, consecutive_stops, larger_exact, same_parameter, second_order_reach,
+    sin_cos, smaller_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -3498,29 +3498,24 @@ impl<'s> Search<'s> {
                 vec![(r.clone(), at_crossing)]
             }
             Meets::Passes(t) => {
-                let passes = self.passes(&r, t, at);
-                let part = |t0: f64, t1: f64| Raw {
-                    t0,
-                    t1,
-                    closed: false,
-                    ..r.clone()
-                };
-                if r.closed {
-                    let period = r.t1 - r.t0;
-                    let mut bounds = passes.clone();
-                    bounds.push(passes[0] + period);
-                    bounds.windows(2).map(|w| (part(w[0], w[1]), [true, true])).collect()
-                } else {
-                    let mut bounds = vec![r.t0];
-                    bounds.extend(&passes);
-                    bounds.push(r.t1);
-                    let last = bounds.len() - 2;
-                    bounds
-                        .windows(2)
-                        .enumerate()
-                        .map(|(k, w)| (part(w[0], w[1]), [k > 0, k < last]))
-                        .collect()
+                // The stops with whether they lie at the crossing: all but the ends of an open branch.
+                let mut stops: Vec<(f64, bool)> = self.passes(&r, t, at).iter().map(|&t| (t, true)).collect();
+                if !r.closed {
+                    stops.insert(0, (r.t0, false));
+                    stops.push((r.t1, false));
                 }
+                consecutive_stops(&stops, r.closed.then_some(r.t1 - r.t0))
+                    .into_iter()
+                    .map(|[(t0, a), (t1, b)]| {
+                        let part = Raw {
+                            t0,
+                            t1,
+                            closed: false,
+                            ..r.clone()
+                        };
+                        (part, [a, b])
+                    })
+                    .collect()
             }
         };
         // Per part: the piece, its ends at the crossing, its other singular ends.

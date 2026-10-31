@@ -1,7 +1,7 @@
 //! Closed ranges of numbers: of the parameters of a curve, an edge or a span, and of a coordinate in the box of an
 //! analytic type. The one place of the ends of such a range, their order and the arithmetic on them (an infinite end
-//! included), and of the rule where a parameter lies against a range: before it, within it (its ends included, with the
-//! parameter resolution), or beyond it.
+//! included), of the rule where a parameter lies against a range: before it, within it (its ends included, with the
+//! parameter resolution), or beyond it, and of the pieces a range falls into between stops on it.
 
 use std::cmp::Ordering;
 
@@ -56,6 +56,22 @@ pub fn product_of_bounds(a: f64, b: f64) -> f64 {
         ) == Ordering::Equal
     };
     if zero(a) || zero(b) { 0.0 } else { a * b }
+}
+
+/// The pieces between consecutive `stops`, each a parameter with what stands there, as the stops at both ends of the
+/// piece; with a `period` also the piece from the last stop to the first one a period on, which closes the round of a
+/// closed curve. An open range gets its pieces before the first and after the last stop by stops at its ends.
+///
+/// # Preconditions
+/// The parameters ascend; `period`, if given, is positive.
+///
+/// # Cost
+/// O(stops), one allocation.
+pub fn consecutive_stops<T: Copy>(stops: &[(f64, T)], period: Option<f64>) -> Vec<[(f64, T); 2]> {
+    let around = period
+        .zip(stops.first().zip(stops.last()))
+        .map(|(period, (&(t, first), &last))| [last, (t + period, first)]);
+    stops.windows(2).map(|w| [w[0], w[1]]).chain(around).collect()
 }
 
 /// A closed range [lo, hi] of numbers, e.g. of the parameters of an edge on its curve or of one coordinate of a box.
@@ -335,6 +351,27 @@ fn backwards(lo: f64, hi: f64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_stops_give_no_pieces() {
+        assert!(consecutive_stops::<u8>(&[], None).is_empty());
+        assert!(consecutive_stops::<u8>(&[], Some(1.0)).is_empty());
+    }
+
+    #[test]
+    fn one_stop_gives_a_piece_only_once_around_a_period() {
+        assert!(consecutive_stops(&[(0.5, 'a')], None).is_empty());
+        assert_eq!(consecutive_stops(&[(0.5, 'a')], Some(2.0)), [[(0.5, 'a'), (2.5, 'a')]]);
+    }
+
+    #[test]
+    fn consecutive_stops_pair_up_and_a_period_closes_the_round() {
+        let stops = [(0.0, 'a'), (1.0, 'b'), (3.0, 'c')];
+        let open = [[(0.0, 'a'), (1.0, 'b')], [(1.0, 'b'), (3.0, 'c')]];
+        assert_eq!(consecutive_stops(&stops, None), open);
+        let closed = [open[0], open[1], [(3.0, 'c'), (4.0, 'a')]];
+        assert_eq!(consecutive_stops(&stops, Some(4.0)), closed);
+    }
     use crate::accuracy::parameter_resolution_at;
 
     #[test]
