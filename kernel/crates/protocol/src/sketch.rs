@@ -39,6 +39,14 @@ pub enum SketchOp {
         /// Construction geometry: solved, but part of no region.
         construction: bool,
     },
+    /// What one gesture draws: new entities with their points and constraints, which the kernel constructs. Creates its
+    /// entities, then its new points, then its constraints.
+    AddShape {
+        /// What, from which points and positions.
+        shape: ShapeSpec<SketchRef>,
+        /// Construction geometry: solved, but part of no region. The diagonals of a centred rectangle always are.
+        construction: bool,
+    },
     /// A new constraint.
     AddConstraint {
         /// Which.
@@ -227,6 +235,66 @@ pub enum EntitySpec<R> {
         mid: R,
         /// End point.
         end: R,
+    },
+}
+
+/// What one gesture draws, on references `R` to points; one variant per shape of the kernel's sketch. Positions are in
+/// the sketch's coordinates. Clicks that determine no shape are refused.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ShapeSpec<R> {
+    /// The circular arc from `start` to `end` through a position, with a new centre and a new point in its middle.
+    ArcThrough {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// A position on the arc, which sets its bulge.
+        through: [f64; 3],
+    },
+    /// The circular arc around `center` from `start` up to a direction, with a new point in its middle.
+    CenterArc {
+        /// Centre point.
+        center: R,
+        /// Start point; the radius is its distance from the centre.
+        start: R,
+        /// A position in the direction of the end, seen from the centre.
+        towards: [f64; 3],
+        /// The end point, if the arc ends on one; else a new point on the circle.
+        end: Option<R>,
+        /// Whether the arc runs counterclockwise from `start`, else clockwise.
+        counterclockwise: bool,
+    },
+    /// A straight slot around the centres of its ends: two lines and two half circles, tangent, of equal radius.
+    Slot {
+        /// The centre of the arc at the start of the axis.
+        first: R,
+        /// The centre of the arc at the end of the axis.
+        second: R,
+        /// A position whose distance from the axis is the radius.
+        width: [f64; 3],
+    },
+    /// A rectangle along the axes from two opposite corners, its sides horizontal and vertical by constraints.
+    Rectangle {
+        /// A corner.
+        first: R,
+        /// The corner opposite to it.
+        opposite: R,
+    },
+    /// A rectangle along the axes from its centre and a corner, with its diagonals as construction lines.
+    CenterRectangle {
+        /// Centre point.
+        center: R,
+        /// A corner.
+        corner: R,
+    },
+    /// A circle around `center` through a position.
+    Circle {
+        /// Centre point.
+        center: R,
+        /// A position on the circle, which sets its radius.
+        on: [f64; 3],
     },
 }
 
@@ -439,6 +507,9 @@ pub struct SketchView {
     /// The names the last request created, per operation of its batch and in the order of creation within each
     /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
     pub created: Vec<Vec<NameId>>,
+    /// Whether this is a preview: the sketch with a batch applied that its history does not hold, whose objects are
+    /// those in `created`.
+    pub previewed: bool,
     /// The derivations: geometry taken from outside the sketch.
     pub derivations: Vec<SketchDerivationView>,
     /// Whether the open sketch has a state to go back to.

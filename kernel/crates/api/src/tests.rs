@@ -14,7 +14,7 @@ use pm_protocol::feature::{
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
-use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchPointView, SketchRef, SketchView};
+use pm_protocol::sketch::{ConstraintSpec, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
@@ -1903,6 +1903,89 @@ fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
         ui.refused(RequestBody::PreviewSketch { ops: ops(0.0) }),
         RequestError::BadRequest { .. }
     ));
+}
+
+/// A batch of two new points and the arc between them through a position.
+fn arc_through(through: [f64; 3]) -> Vec<SketchOp> {
+    vec![
+        SketchOp::AddPoint {
+            position: [20.0, 0.0, 0.0],
+        },
+        SketchOp::AddPoint {
+            position: [40.0, 0.0, 0.0],
+        },
+        SketchOp::AddShape {
+            shape: ShapeSpec::ArcThrough {
+                start: created(0),
+                end: created(1),
+                through,
+            },
+            construction: false,
+        },
+    ]
+}
+
+#[test]
+fn a_shape_is_previewed_as_it_is_applied_and_reports_what_it_created() {
+    let mut ui = Ui::new();
+    let (before, _) = sketch_beside_a_block(&mut ui);
+    let ops = arc_through([30.0, 10.0, 0.0]);
+    let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops.clone() }));
+    assert!(preview.previewed);
+    assert_eq!(preview.created[2].len(), 3, "the arc, its centre and its middle");
+    let (ended, _) = sketch(ui.send(RequestBody::EndSketchPreview));
+    assert!(!ended.previewed);
+    assert_eq!(ended.entities.len(), before.entities.len());
+    let (edited, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    assert!(!edited.previewed);
+    assert_eq!(edited.created, preview.created);
+    assert_eq!(edited.entities.len(), before.entities.len() + 1);
+}
+
+#[test]
+fn a_shape_of_no_determining_clicks_is_refused_with_its_code() {
+    let mut ui = Ui::new();
+    sketch_beside_a_block(&mut ui);
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: arc_through([30.0, 0.0, 0.0]),
+    });
+    let RequestError::Sketch { error } = refused else {
+        panic!("not an error of the sketch: {refused:?}");
+    };
+    assert_eq!(error.code, "Sketch.NoShape");
+}
+
+#[test]
+fn a_reference_beyond_the_objects_of_a_shape_is_a_bad_request() {
+    let mut ui = Ui::new();
+    sketch_beside_a_block(&mut ui);
+    let mut ops = arc_through([30.0, 10.0, 0.0]);
+    ops.push(SketchOp::AddConstraint {
+        constraint: ConstraintSpec::Fix {
+            point: SketchRef::Created { op: 2, index: 3 },
+        },
+    });
+    assert!(matches!(
+        ui.refused(RequestBody::EditSketch { ops }),
+        RequestError::BadRequest { .. }
+    ));
+}
+
+#[test]
+fn a_shape_on_a_vertex_of_the_model_takes_its_reference_geometry() {
+    let mut ui = Ui::new();
+    let (before, end) = sketch_beside_a_block(&mut ui);
+    let vertex = end.vertices[0].vertex;
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: vertex },
+                on: [90.0, 90.0, 0.0],
+            },
+            construction: false,
+        }],
+    }));
+    assert_eq!(drawn.derivations.len(), before.derivations.len() + 1);
 }
 
 #[test]

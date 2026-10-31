@@ -46,6 +46,11 @@ regions: Array<RegionView>,
  */
 created: Array<Array<NameId>>, 
 /**
+ * Whether this is a preview: the sketch with a batch applied that its history does not hold, whose objects are
+ * those in `created`.
+ */
+previewed: boolean, 
+/**
  * The derivations: geometry taken from outside the sketch.
  */
 derivations: Array<SketchDerivationView>, 

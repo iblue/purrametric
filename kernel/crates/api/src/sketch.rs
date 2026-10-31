@@ -19,13 +19,13 @@ use pm_protocol::NameId;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay};
 use pm_protocol::sketch::{
     ConstraintSpec, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView, EntitySpec,
-    FrameView, RegionView, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView,
-    SketchRef as WireRef, SketchView,
+    FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp,
+    SketchPointView, SketchRef as WireRef, SketchView,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity,
     EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G, LineEntity,
-    MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
+    MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -94,6 +94,9 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
         match op {
             SketchOp::AddEntity { geometry, .. } => {
                 let Ok(_) = entity_of(geometry, &mut collect);
+            }
+            SketchOp::AddShape { shape, .. } => {
+                let Ok(_) = shape_of(shape, &mut collect);
             }
             SketchOp::AddConstraint { constraint } => {
                 let Ok(_) = constraint_of(constraint, &mut collect);
@@ -174,6 +177,10 @@ impl<'a> Translation<'a> {
             },
             SketchOp::AddEntity { geometry, construction } => SketchEdit::AddEntity {
                 geometry: entity_of(geometry, r)?,
+                construction: *construction,
+            },
+            SketchOp::AddShape { shape, construction } => SketchEdit::AddShape {
+                shape: shape_of(shape, r)?,
                 construction: *construction,
             },
             SketchOp::AddConstraint { constraint } => SketchEdit::AddConstraint {
@@ -488,14 +495,18 @@ pub fn dimension_candidates(
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions and
-/// for `Extend` (the constraint on the target), none for the operations that only change or remove; `Split`, `Trim`
-/// and `Derive` create as many objects as the geometry gives.
+/// for `Extend` (the constraint on the target), as many as its kind says for a shape, none for the operations that only
+/// change or remove; `Split`, `Trim` and `Derive` create as many objects as the geometry gives.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddPoint { .. }
         | SketchOp::AddEntity { .. }
         | SketchOp::AddConstraint { .. }
         | SketchOp::Extend { .. } => Some(1),
+        SketchOp::AddShape { shape, .. } => {
+            let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()));
+            Some(shape.created() as u32)
+        }
         SketchOp::RemoveConstraint { .. }
         | SketchOp::RemoveEntity { .. }
         | SketchOp::MergePoints { .. }
@@ -574,6 +585,47 @@ fn entity_of<R, Q, X>(spec: &EntitySpec<R>, mut r: impl FnMut(&R) -> Result<Q, X
             mid: r(mid)?,
             end: r(end)?,
         }),
+    })
+}
+
+/// The kernel's shape of a shape of the wire, with `r` translating each reference to a point.
+fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>) -> Result<Shape<Q>, X> {
+    Ok(match spec {
+        ShapeSpec::ArcThrough { start, end, through } => Shape::ArcThrough {
+            start: r(start)?,
+            end: r(end)?,
+            through: Vec3::from(*through),
+        },
+        ShapeSpec::CenterArc {
+            center,
+            start,
+            towards,
+            end,
+            counterclockwise,
+        } => Shape::CenterArc {
+            center: r(center)?,
+            start: r(start)?,
+            towards: Vec3::from(*towards),
+            end: end.as_ref().map(&mut r).transpose()?,
+            counterclockwise: *counterclockwise,
+        },
+        ShapeSpec::Slot { first, second, width } => Shape::Slot {
+            first: r(first)?,
+            second: r(second)?,
+            width: Vec3::from(*width),
+        },
+        ShapeSpec::Rectangle { first, opposite } => Shape::Rectangle {
+            first: r(first)?,
+            opposite: r(opposite)?,
+        },
+        ShapeSpec::CenterRectangle { center, corner } => Shape::CenterRectangle {
+            center: r(center)?,
+            corner: r(corner)?,
+        },
+        ShapeSpec::Circle { center, on } => Shape::Circle {
+            center: r(center)?,
+            on: Vec3::from(*on),
+        },
     })
 }
 
@@ -838,6 +890,8 @@ pub struct SketchViewParts<'a> {
     pub feature: NameId,
     /// The names the request created, per operation.
     pub created: &'a [Vec<Name>],
+    /// Whether the sketch is a preview.
+    pub previewed: bool,
     /// Whether to send the regions: not while dragging, where the shape changes with every step.
     pub regions: bool,
     /// Whether the sketch's history has a step back.
@@ -911,6 +965,7 @@ pub fn sketch_view(
         constraints,
         regions,
         created: parts.created.iter().map(|c| names.ids(c)).collect(),
+        previewed: parts.previewed,
         derivations: sketch
             .derivations()
             .map(|(_, d)| SketchDerivationView {

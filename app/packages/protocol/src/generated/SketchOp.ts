@@ -3,6 +3,7 @@ import type { ConstraintSpec } from "./ConstraintSpec";
 import type { DerivationKindSpec } from "./DerivationKindSpec";
 import type { EntitySpec } from "./EntitySpec";
 import type { NameId } from "./NameId";
+import type { ShapeSpec } from "./ShapeSpec";
 import type { SketchRef } from "./SketchRef";
 
 /**
@@ -20,6 +21,14 @@ position: [number, number, number], } | { "type": "addEntity",
 geometry: EntitySpec<SketchRef>, 
 /**
  * Construction geometry: solved, but part of no region.
+ */
+construction: boolean, } | { "type": "addShape", 
+/**
+ * What, from which points and positions.
+ */
+shape: ShapeSpec<SketchRef>, 
+/**
+ * Construction geometry: solved, but part of no region. The diagonals of a centred rectangle always are.
  */
 construction: boolean, } | { "type": "addConstraint", 
 /**

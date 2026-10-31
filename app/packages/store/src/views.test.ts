@@ -155,6 +155,7 @@ describe('sketchStatus', () => {
     constraints: [],
     regions: [],
     created: [],
+    previewed: false,
     derivations: [],
     canUndo: false,
     canRedo: false,

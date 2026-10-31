@@ -127,6 +127,7 @@ const SKETCH: SketchView = {
   constraints: [],
   regions: [],
   created: [],
+  previewed: false,
   derivations: [],
   canUndo: false,
   canRedo: false,
