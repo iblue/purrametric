@@ -29,6 +29,42 @@ pub enum Parameter {
     Derived,
 }
 
+impl Parameter {
+    /// The number of the instance a reference refers to; empty for any other parameter.
+    pub fn as_reference(&self) -> Option<u64> {
+        match *self {
+            Parameter::Reference(number) => Some(number),
+            _ => None,
+        }
+    }
+
+    /// The value of a real or an integer; empty for any other parameter, a typed value too.
+    pub fn as_number(&self) -> Option<f64> {
+        match *self {
+            Parameter::Real(r) => Some(r),
+            Parameter::Integer(i) => Some(i as f64),
+            _ => None,
+        }
+    }
+
+    /// The value of the enumerations `T` and `F`; empty for any other parameter, the unknown `U` too.
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Parameter::Enumeration(e) if e == "T" => Some(true),
+            Parameter::Enumeration(e) if e == "F" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The items of a list; empty for any other parameter.
+    pub fn as_list(&self) -> Option<&[Parameter]> {
+        match self {
+            Parameter::List(items) => Some(items),
+            _ => None,
+        }
+    }
+}
+
 /// An instance of the data section: a simple one with one entity, or a complex one with several partial entities
 /// (e.g. a rational B-spline curve), each with its own parameters.
 ///
@@ -444,6 +480,32 @@ END-ISO-10303-21;
             file.get(6).expect("#6").first_part().1[1..3],
             [Parameter::Unset, Parameter::Derived]
         );
+    }
+
+    #[test]
+    fn a_parameter_gives_its_value_only_as_its_own_kind() {
+        let reference = Parameter::Reference(7);
+        let real = Parameter::Real(1.5);
+        let integer = Parameter::Integer(3);
+        let typed = Parameter::Typed("LENGTH_MEASURE".to_string(), Box::new(Parameter::Real(1.5)));
+        let (yes, no) = (
+            Parameter::Enumeration("T".to_string()),
+            Parameter::Enumeration("F".to_string()),
+        );
+        let unknown = Parameter::Enumeration("U".to_string());
+        let list = Parameter::List(vec![Parameter::Unset]);
+        assert_eq!(reference.as_reference(), Some(7));
+        assert_eq!(real.as_reference(), None);
+        assert_eq!(real.as_number(), Some(1.5));
+        assert_eq!(integer.as_number(), Some(3.0));
+        assert_eq!(typed.as_number(), None);
+        assert_eq!(reference.as_number(), None);
+        assert_eq!(yes.as_bool(), Some(true));
+        assert_eq!(no.as_bool(), Some(false));
+        assert_eq!(unknown.as_bool(), None);
+        assert_eq!(list.as_bool(), None);
+        assert_eq!(list.as_list(), Some(&[Parameter::Unset][..]));
+        assert_eq!(reference.as_list(), None);
     }
 
     #[test]

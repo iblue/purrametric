@@ -234,16 +234,16 @@ pub fn read_step(
     for (number, instance) in file.instances() {
         match instance.simple_name() {
             Some("MANIFOLD_SOLID_BREP") => {
-                let outer = reference(number, instance, "MANIFOLD_SOLID_BREP", position::OUTER_SHELL)?;
+                let outer = Attributes::of(&file, number, "MANIFOLD_SOLID_BREP")?.reference(position::OUTER_SHELL)?;
                 let solid = BoundarySolid {
                     shells: vec![reader.shell(outer, true)?],
                 };
                 reader.spec.solids.push(solid);
             }
             Some("BREP_WITH_VOIDS") => {
-                let outer = reference(number, instance, "BREP_WITH_VOIDS", position::OUTER_SHELL)?;
-                let mut shells = vec![reader.shell(outer, true)?];
-                for void in references(number, instance, "BREP_WITH_VOIDS", position::VOIDS)? {
+                let brep = Attributes::of(&file, number, "BREP_WITH_VOIDS")?;
+                let mut shells = vec![reader.shell(brep.reference(position::OUTER_SHELL)?, true)?];
+                for void in brep.references(position::VOIDS)? {
                     shells.push(reader.shell(void, true)?);
                 }
                 reader.spec.solids.push(BoundarySolid { shells });
@@ -278,14 +278,15 @@ impl Units {
         else {
             return Ok(units);
         };
-        let Some(Parameter::List(list)) = assigned.get(position::UNITS) else {
-            return Err(StepError::Malformed(number, "a list of units"));
-        };
+        let list = assigned
+            .get(position::UNITS)
+            .and_then(Parameter::as_list)
+            .ok_or(StepError::Malformed(number, "a list of units"))?;
         for unit in list {
-            let Parameter::Reference(u) = unit else {
-                return Err(StepError::Malformed(number, "a reference to a unit"));
-            };
-            let instance = file.get(*u).ok_or(StepError::Missing(*u))?;
+            let u = unit
+                .as_reference()
+                .ok_or(StepError::Malformed(number, "a reference to a unit"))?;
+            let instance = file.get(u).ok_or(StepError::Missing(u))?;
             if instance.part("LENGTH_UNIT").is_some() {
                 units.length = unit_factor(file, instance, "METRE", MILLIMETRES_PER_METRE)?;
             } else if instance.part("PLANE_ANGLE_UNIT").is_some() {
@@ -313,25 +314,27 @@ fn unit_factor(file: &Part21, unit: &Instance, base: &str, si_factor: f64) -> Re
         return Ok(prefix * si_factor);
     }
     if let Some(conversion) = unit.part("CONVERSION_BASED_UNIT") {
-        let Some(Parameter::Reference(m)) = conversion.get(position::CONVERSION_FACTOR) else {
-            return Err(StepError::Units("the measure of a conversion-based unit"));
-        };
-        let measure = file.get(*m).ok_or(StepError::Missing(*m))?;
+        let m = conversion
+            .get(position::CONVERSION_FACTOR)
+            .and_then(Parameter::as_reference)
+            .ok_or(StepError::Units("the measure of a conversion-based unit"))?;
+        let measure = file.get(m).ok_or(StepError::Missing(m))?;
         let parameters = match measure.part("MEASURE_WITH_UNIT") {
             Some(parameters) => parameters,
             None if measure.simple_name().is_some() => measure.first_part().1,
             None => return Err(StepError::Units("the measure with unit of a conversion-based unit")),
         };
         let value = match parameters.get(position::MEASURE_VALUE) {
-            Some(Parameter::Typed(_, value)) => number(value),
-            Some(value) => number(value),
+            Some(Parameter::Typed(_, value)) => value.as_number(),
+            Some(value) => value.as_number(),
             None => None,
         }
         .ok_or(StepError::Units("the value of a conversion-based unit"))?;
-        let Some(Parameter::Reference(inner)) = parameters.get(position::MEASURE_UNIT) else {
-            return Err(StepError::Units("the unit of a conversion-based unit"));
-        };
-        let inner = file.get(*inner).ok_or(StepError::Missing(*inner))?;
+        let inner = parameters
+            .get(position::MEASURE_UNIT)
+            .and_then(Parameter::as_reference)
+            .ok_or(StepError::Units("the unit of a conversion-based unit"))?;
+        let inner = file.get(inner).ok_or(StepError::Missing(inner))?;
         return Ok(value * unit_factor(file, inner, base, si_factor)?);
     }
     Err(StepError::Units("an SI or conversion-based unit"))
@@ -349,58 +352,105 @@ fn prefix_factor(prefix: &str) -> Option<f64> {
     })
 }
 
-/// The value of a number parameter.
-fn number(parameter: &Parameter) -> Option<f64> {
-    match *parameter {
-        Parameter::Real(r) => Some(r),
-        Parameter::Integer(i) => Some(i as f64),
-        _ => None,
+/// The parameters of an entity, with the number and the name that an error about them gives: the name of the entity
+/// or, where a place tells more, a description of what it expected there. A view over the instance, which holds no
+/// state of its own, so that a reader can keep it across its own calls.
+#[derive(Clone, Copy)]
+struct Attributes<'f> {
+    parameters: &'f [Parameter],
+    number: u64,
+    name: &'static str,
+}
+
+impl<'f> Attributes<'f> {
+    fn new(parameters: &'f [Parameter], number: u64, name: &'static str) -> Attributes<'f> {
+        Attributes {
+            parameters,
+            number,
+            name,
+        }
     }
-}
 
-/// The parameters of the simple instance `number`, which must be the entity `name`.
-fn parameters<'f>(file: &'f Part21, number: u64, name: &'static str) -> Result<&'f [Parameter], StepError> {
-    let instance = file.get(number).ok_or(StepError::Missing(number))?;
-    instance.part(name).ok_or(StepError::Malformed(number, name))
-}
-
-/// The reference at `index` among the parameters of entity `name` of `instance`.
-fn reference(number: u64, instance: &Instance, name: &'static str, index: usize) -> Result<u64, StepError> {
-    match instance.part(name).and_then(|p| p.get(index)) {
-        Some(Parameter::Reference(r)) => Ok(*r),
-        _ => Err(StepError::Malformed(number, name)),
+    /// The parameters of the entity `name` of the instance `number`.
+    ///
+    /// # Errors
+    /// [`StepError::Missing`] without such an instance; [`StepError::Malformed`] if it does not have the entity.
+    fn of(file: &'f Part21, number: u64, name: &'static str) -> Result<Attributes<'f>, StepError> {
+        let instance = file.get(number).ok_or(StepError::Missing(number))?;
+        let parameters = instance.part(name).ok_or(StepError::Malformed(number, name))?;
+        Ok(Attributes::new(parameters, number, name))
     }
-}
 
-/// The list of references at `index` among the parameters of entity `name` of `instance`.
-fn references(number: u64, instance: &Instance, name: &'static str, index: usize) -> Result<Vec<u64>, StepError> {
-    match instance.part(name).and_then(|p| p.get(index)) {
-        Some(Parameter::List(list)) => list
-            .iter()
-            .map(|p| match p {
-                Parameter::Reference(r) => Ok(*r),
-                _ => Err(StepError::Malformed(number, name)),
-            })
-            .collect(),
-        _ => Err(StepError::Malformed(number, name)),
+    /// The name of the entity of the simple instance `instance`, numbered `number`, and its parameters, the errors about
+    /// which give `name`.
+    ///
+    /// # Errors
+    /// [`StepError::Unsupported`] for a complex instance.
+    fn simple_entity(
+        number: u64,
+        instance: &'f Instance,
+        name: &'static str,
+    ) -> Result<(&'f str, Attributes<'f>), StepError> {
+        let (entity, parameters) = instance.first_part();
+        match instance.simple_name() {
+            Some(_) => Ok((entity, Attributes::new(parameters, number, name))),
+            None => Err(StepError::Unsupported(number, entity.to_string())),
+        }
     }
-}
 
-/// The boolean at `index` among `parameters`.
-fn flag(parameters: &[Parameter], index: usize, number: u64, name: &'static str) -> Result<bool, StepError> {
-    match parameters.get(index) {
-        Some(Parameter::Enumeration(e)) if e == "T" => Ok(true),
-        Some(Parameter::Enumeration(e)) if e == "F" => Ok(false),
-        _ => Err(StepError::Malformed(number, name)),
+    /// The same parameters, whose errors give `name`.
+    fn named(self, name: &'static str) -> Attributes<'f> {
+        Attributes { name, ..self }
     }
-}
 
-/// The real at `index` among `parameters`.
-fn real(parameters: &[Parameter], index: usize, number: u64, name: &'static str) -> Result<f64, StepError> {
-    parameters
-        .get(index)
-        .and_then(self::number)
-        .ok_or(StepError::Malformed(number, name))
+    /// The parameter at `index` as `read` gives it.
+    ///
+    /// # Errors
+    /// [`StepError::Malformed`] without a parameter there, or if `read` gives none.
+    fn at<T>(self, index: usize, read: impl FnOnce(&'f Parameter) -> Option<T>) -> Result<T, StepError> {
+        self.parameters
+            .get(index)
+            .and_then(read)
+            .ok_or(StepError::Malformed(self.number, self.name))
+    }
+
+    /// The reference at `index`.
+    fn reference(self, index: usize) -> Result<u64, StepError> {
+        self.at(index, Parameter::as_reference)
+    }
+
+    /// The boolean at `index`.
+    fn flag(self, index: usize) -> Result<bool, StepError> {
+        self.at(index, Parameter::as_bool)
+    }
+
+    /// The real at `index`.
+    fn real(self, index: usize) -> Result<f64, StepError> {
+        self.at(index, Parameter::as_number)
+    }
+
+    /// The list at `index`, whose items are the attributes of the view.
+    fn nested(self, index: usize) -> Result<Attributes<'f>, StepError> {
+        let parameters = self.at(index, Parameter::as_list)?;
+        Ok(Attributes { parameters, ..self })
+    }
+
+    /// The list of references at `index`.
+    fn references(self, index: usize) -> Result<Vec<u64>, StepError> {
+        let list = self.nested(index)?;
+        (0..list.parameters.len()).map(|i| list.reference(i)).collect()
+    }
+
+    /// All attributes as reals, e.g. weights.
+    fn reals(self) -> Result<Vec<f64>, StepError> {
+        (0..self.parameters.len()).map(|i| self.real(i)).collect()
+    }
+
+    /// The three numbers in the list of the coordinates of a point or the ratios of a direction.
+    fn triple(self) -> Result<Vec3, StepError> {
+        let c = self.nested(position::COORDINATES)?;
+        Ok(Vec3::new(c.real(0)?, c.real(1)?, c.real(2)?))
+    }
 }
 
 /// The reader of the topology and geometry of one file into a boundary description.
@@ -427,39 +477,34 @@ impl Reader<'_> {
     /// # Cost
     /// O(instances).
     fn refuse_placements(&self) -> Result<(), StepError> {
-        let target =
-            |parameters: &[Parameter], index: usize, number: u64, name: &'static str| match parameters.get(index) {
-                Some(Parameter::Reference(p)) => self.placement(*p),
-                _ => Err(StepError::Malformed(number, name)),
-            };
+        let target = |attributes: Attributes<'_>, index: usize| self.placement(attributes.reference(index)?);
         for (number, instance) in self.file.instances() {
-            let (from, to) =
-                if let Some(relationship) = instance.part("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION") {
-                    let name = "the transformation of a representation relationship";
-                    let Some(Parameter::Reference(t)) = relationship.get(position::RELATIONSHIP_TRANSFORMATION) else {
-                        return Err(StepError::Malformed(number, name));
-                    };
-                    let transformation = self.file.get(*t).ok_or(StepError::Missing(*t))?;
-                    let Some(items) = transformation.part("ITEM_DEFINED_TRANSFORMATION") else {
-                        return Err(StepError::Unsupported(*t, transformation.first_part().0.to_string()));
-                    };
-                    (
-                        target(items, position::TRANSFORM_ITEM_1, *t, name)?,
-                        target(items, position::TRANSFORM_ITEM_2, *t, name)?,
-                    )
-                } else if let Some(mapped) = instance.part("MAPPED_ITEM") {
-                    let name = "the map of a mapped item";
-                    let Some(Parameter::Reference(map)) = mapped.get(position::MAPPING_SOURCE) else {
-                        return Err(StepError::Malformed(number, name));
-                    };
-                    let origin = parameters(self.file, *map, "REPRESENTATION_MAP")?;
-                    (
-                        target(origin, position::MAPPING_ORIGIN, *map, name)?,
-                        target(mapped, position::MAPPING_TARGET, number, name)?,
-                    )
-                } else {
-                    continue;
+            let (from, to) = if let Some(relationship) =
+                instance.part("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
+            {
+                let name = "the transformation of a representation relationship";
+                let t = Attributes::new(relationship, number, name).reference(position::RELATIONSHIP_TRANSFORMATION)?;
+                let transformation = self.file.get(t).ok_or(StepError::Missing(t))?;
+                let Some(items) = transformation.part("ITEM_DEFINED_TRANSFORMATION") else {
+                    return Err(StepError::Unsupported(t, transformation.first_part().0.to_string()));
                 };
+                let items = Attributes::new(items, t, name);
+                (
+                    target(items, position::TRANSFORM_ITEM_1)?,
+                    target(items, position::TRANSFORM_ITEM_2)?,
+                )
+            } else if let Some(mapped) = instance.part("MAPPED_ITEM") {
+                let name = "the map of a mapped item";
+                let mapped = Attributes::new(mapped, number, name);
+                let map = mapped.reference(position::MAPPING_SOURCE)?;
+                let origin = Attributes::of(self.file, map, "REPRESENTATION_MAP")?.named(name);
+                (
+                    target(origin, position::MAPPING_ORIGIN)?,
+                    target(mapped, position::MAPPING_TARGET)?,
+                )
+            } else {
+                continue;
+            };
             if !from.coincides(&to) {
                 return Err(StepError::Unsupported(
                     number,
@@ -487,23 +532,21 @@ impl Reader<'_> {
     /// runs against its shell.
     fn shell(&mut self, number: u64, along: bool) -> Result<Vec<BoundaryFace>, StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
-        if instance.part("ORIENTED_CLOSED_SHELL").is_some() {
-            let parameters = parameters(self.file, number, "ORIENTED_CLOSED_SHELL")?;
-            let inner = reference(number, instance, "ORIENTED_CLOSED_SHELL", position::ORIENTED_SHELL)?;
-            let orientation = flag(parameters, position::SHELL_ORIENTATION, number, "ORIENTED_CLOSED_SHELL")?;
-            return self.shell(inner, along == orientation);
+        if let Some(oriented) = instance.part("ORIENTED_CLOSED_SHELL") {
+            let oriented = Attributes::new(oriented, number, "ORIENTED_CLOSED_SHELL");
+            let inner = oriented.reference(position::ORIENTED_SHELL)?;
+            return self.shell(inner, along == oriented.flag(position::SHELL_ORIENTATION)?);
         }
-        let faces = references(number, instance, "CLOSED_SHELL", position::SHELL_FACES)?;
+        let faces = Attributes::of(self.file, number, "CLOSED_SHELL")?.references(position::SHELL_FACES)?;
         faces.into_iter().map(|f| self.face(f, along)).collect()
     }
 
     /// An `ADVANCED_FACE`, turned if `along` is false.
     fn face(&mut self, number: u64, along: bool) -> Result<BoundaryFace, StepError> {
-        let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
-        let parameters = parameters(self.file, number, "ADVANCED_FACE")?;
-        let bounds = references(number, instance, "ADVANCED_FACE", position::FACE_BOUNDS)?;
-        let surface = self.surface(reference(number, instance, "ADVANCED_FACE", position::FACE_SURFACE)?)?;
-        let same_sense = flag(parameters, position::FACE_SAME_SENSE, number, "ADVANCED_FACE")?;
+        let attributes = Attributes::of(self.file, number, "ADVANCED_FACE")?;
+        let bounds = attributes.references(position::FACE_BOUNDS)?;
+        let surface = self.surface(attributes.reference(position::FACE_SURFACE)?)?;
+        let same_sense = attributes.flag(position::FACE_SAME_SENSE)?;
         let mut loops = Vec::with_capacity(bounds.len());
         for bound in bounds {
             let bound_instance = self.file.get(bound).ok_or(StepError::Missing(bound))?;
@@ -511,11 +554,10 @@ impl Reader<'_> {
             if name != "FACE_BOUND" && name != "FACE_OUTER_BOUND" {
                 return Err(StepError::Malformed(bound, "FACE_BOUND"));
             }
-            let Some(Parameter::Reference(lp)) = bound_parameters.get(position::BOUND_LOOP) else {
-                return Err(StepError::Malformed(bound, "FACE_BOUND"));
-            };
-            let orientation = flag(bound_parameters, position::BOUND_ORIENTATION, bound, "FACE_BOUND")?;
-            let mut lanes = self.edge_loop(*lp)?;
+            let bound_attributes = Attributes::new(bound_parameters, bound, "FACE_BOUND");
+            let lp = bound_attributes.reference(position::BOUND_LOOP)?;
+            let orientation = bound_attributes.flag(position::BOUND_ORIENTATION)?;
+            let mut lanes = self.edge_loop(lp)?;
             if orientation != along {
                 lanes.reverse();
                 for lane in &mut lanes {
@@ -538,15 +580,13 @@ impl Reader<'_> {
         if instance.part("VERTEX_LOOP").is_some() {
             return Err(StepError::Unsupported(number, "VERTEX_LOOP".to_string()));
         }
-        let oriented = references(number, instance, "EDGE_LOOP", position::LOOP_EDGES)?;
+        let oriented = Attributes::of(self.file, number, "EDGE_LOOP")?.references(position::LOOP_EDGES)?;
         let mut lanes = Vec::with_capacity(oriented.len());
         for o in oriented {
-            let parameters = parameters(self.file, o, "ORIENTED_EDGE")?;
-            let Some(Parameter::Reference(edge)) = parameters.get(position::ORIENTED_EDGE_ELEMENT) else {
-                return Err(StepError::Malformed(o, "ORIENTED_EDGE"));
-            };
-            let orientation = flag(parameters, position::ORIENTED_EDGE_ORIENTATION, o, "ORIENTED_EDGE")?;
-            let (index, along_curve) = self.edge(*edge)?;
+            let attributes = Attributes::of(self.file, o, "ORIENTED_EDGE")?;
+            let edge = attributes.reference(position::ORIENTED_EDGE_ELEMENT)?;
+            let orientation = attributes.flag(position::ORIENTED_EDGE_ORIENTATION)?;
+            let (index, along_curve) = self.edge(edge)?;
             let direction = if orientation == along_curve {
                 Direction::Along
             } else {
@@ -564,20 +604,13 @@ impl Reader<'_> {
         if let Some(&known) = self.edges.get(&number) {
             return Ok(known);
         }
-        let parameters = parameters(self.file, number, "EDGE_CURVE")?;
-        let vertex = |i: usize| match parameters.get(i) {
-            Some(Parameter::Reference(v)) => Ok(*v),
-            _ => Err(StepError::Malformed(number, "EDGE_CURVE")),
-        };
+        let attributes = Attributes::of(self.file, number, "EDGE_CURVE")?;
         let (first, second) = (
-            self.vertex(vertex(position::EDGE_START)?)?,
-            self.vertex(vertex(position::EDGE_END)?)?,
+            self.vertex(attributes.reference(position::EDGE_START)?)?,
+            self.vertex(attributes.reference(position::EDGE_END)?)?,
         );
-        let Some(Parameter::Reference(curve)) = parameters.get(position::EDGE_GEOMETRY) else {
-            return Err(StepError::Malformed(number, "EDGE_CURVE"));
-        };
-        let curve = self.curve(*curve)?;
-        let same_sense = flag(parameters, position::EDGE_SAME_SENSE, number, "EDGE_CURVE")?;
+        let curve = self.curve(attributes.reference(position::EDGE_GEOMETRY)?)?;
+        let same_sense = attributes.flag(position::EDGE_SAME_SENSE)?;
         let (start, end) = if same_sense { (first, second) } else { (second, first) };
         let index = self.spec.edges.len();
         self.spec.edges.push(BoundaryEdge { curve, start, end });
@@ -590,11 +623,8 @@ impl Reader<'_> {
         if let Some(&known) = self.vertices.get(&number) {
             return Ok(known);
         }
-        let parameters = parameters(self.file, number, "VERTEX_POINT")?;
-        let Some(Parameter::Reference(point)) = parameters.get(position::VERTEX_GEOMETRY) else {
-            return Err(StepError::Malformed(number, "VERTEX_POINT"));
-        };
-        let point = self.point(*point)?;
+        let point = Attributes::of(self.file, number, "VERTEX_POINT")?.reference(position::VERTEX_GEOMETRY)?;
+        let point = self.point(point)?;
         let index = self.spec.vertices.len();
         self.spec.vertices.push(point);
         self.vertices.insert(number, index);
@@ -603,26 +633,20 @@ impl Reader<'_> {
 
     /// A `CARTESIAN_POINT` in millimetres.
     fn point(&self, number: u64) -> Result<Vec3, StepError> {
-        let parameters = parameters(self.file, number, "CARTESIAN_POINT")?;
-        let c = triple(parameters, number, "CARTESIAN_POINT")?;
-        Ok(c * self.units.length)
+        Ok(Attributes::of(self.file, number, "CARTESIAN_POINT")?.triple()? * self.units.length)
     }
 
     /// A `DIRECTION`, as written (not normalized).
     fn direction(&self, number: u64) -> Result<Vec3, StepError> {
-        let parameters = parameters(self.file, number, "DIRECTION")?;
-        triple(parameters, number, "DIRECTION")
+        Attributes::of(self.file, number, "DIRECTION")?.triple()
     }
 
     /// An `AXIS2_PLACEMENT_3D` as a frame: z the axis (default +z), x the reference direction made perpendicular to
     /// it (default +x).
     fn frame(&self, number: u64) -> Result<Frame, StepError> {
-        let parameters = parameters(self.file, number, "AXIS2_PLACEMENT_3D")?;
-        let Some(Parameter::Reference(location)) = parameters.get(position::LOCATION) else {
-            return Err(StepError::Malformed(number, "AXIS2_PLACEMENT_3D"));
-        };
-        let origin = self.point(*location)?;
-        let optional = |i: usize, default: Vec3| match parameters.get(i) {
+        let attributes = Attributes::of(self.file, number, "AXIS2_PLACEMENT_3D")?;
+        let origin = self.point(attributes.reference(position::LOCATION)?)?;
+        let optional = |i: usize, default: Vec3| match attributes.parameters.get(i) {
             Some(Parameter::Reference(d)) => self.direction(*d),
             Some(Parameter::Unset) | None => Ok(default),
             _ => Err(StepError::Malformed(number, "AXIS2_PLACEMENT_3D")),
@@ -640,15 +664,14 @@ impl Reader<'_> {
         Frame::new(origin, z, x).ok_or(StepError::Malformed(number, "a reference direction off the axis"))
     }
 
+    /// The frame of the placement of an elementary surface or a conic.
+    fn placement_frame(&self, attributes: Attributes<'_>) -> Result<Frame, StepError> {
+        self.frame(attributes.named("a placement").reference(position::PLACEMENT)?)
+    }
+
     /// A length at `index` in millimetres, which must be positive.
-    fn length(
-        &self,
-        parameters: &[Parameter],
-        index: usize,
-        number: u64,
-        name: &'static str,
-    ) -> Result<f64, StepError> {
-        let value = real(parameters, index, number, name)? * self.units.length;
+    fn length(&self, attributes: Attributes<'_>, index: usize) -> Result<f64, StepError> {
+        let value = attributes.real(index)? * self.units.length;
         if !value.is_finite()
             || compare_exact(
                 value,
@@ -656,7 +679,7 @@ impl Reader<'_> {
                 "a length as the file gives it, checked against the rule of its entity: a length of 0 is none",
             ) != Ordering::Greater
         {
-            return Err(StepError::Malformed(number, "a positive length"));
+            return Err(StepError::Malformed(attributes.number, "a positive length"));
         }
         Ok(value)
     }
@@ -667,23 +690,15 @@ impl Reader<'_> {
         if instance.part("B_SPLINE_SURFACE_WITH_KNOTS").is_some() {
             return self.spline_surface(number, instance);
         }
-        let Some(name) = instance.simple_name() else {
-            return Err(StepError::Unsupported(number, instance.first_part().0.to_string()));
-        };
-        let params = instance.first_part().1;
-        let frame = || match params.get(position::PLACEMENT) {
-            Some(Parameter::Reference(p)) => self.frame(*p),
-            _ => Err(StepError::Malformed(number, "a placement")),
-        };
-        let size = |index: usize| self.length(params, index, number, "the parameters of a surface");
+        let (name, attributes) = Attributes::simple_entity(number, instance, "the parameters of a surface")?;
+        let frame = || self.placement_frame(attributes);
+        let size = |index: usize| self.length(attributes, index);
         Ok(match name {
             "PLANE" => Surface::Plane(Plane::new(frame()?)),
             "CYLINDRICAL_SURFACE" => Surface::Cylinder(Cylinder::new(frame()?, size(position::FIRST_SIZE)?)),
             "CONICAL_SURFACE" => {
-                let radius =
-                    real(params, position::FIRST_SIZE, number, "the parameters of a surface")? * self.units.length;
-                let half_angle =
-                    real(params, position::SECOND_SIZE, number, "the parameters of a surface")? * self.units.angle;
+                let radius = attributes.real(position::FIRST_SIZE)? * self.units.length;
+                let half_angle = attributes.real(position::SECOND_SIZE)? * self.units.angle;
                 let valid = compare_exact(
                     radius,
                     0.0,
@@ -713,8 +728,7 @@ impl Reader<'_> {
                 let minor = size(position::SECOND_SIZE)?;
                 // The degenerate torus keeps its inner part (a lemon) unless select_outer; the kernel writes the lemon
                 // with a negative major radius.
-                let inner = name == "DEGENERATE_TOROIDAL_SURFACE"
-                    && !flag(params, position::SELECT_OUTER, number, "the parameters of a surface")?;
+                let inner = name == "DEGENERATE_TOROIDAL_SURFACE" && !attributes.flag(position::SELECT_OUTER)?;
                 let major = if inner { -major } else { major };
                 if compare_exact(
                     major,
@@ -736,27 +750,18 @@ impl Reader<'_> {
         if instance.part("B_SPLINE_CURVE_WITH_KNOTS").is_some() {
             return self.spline(number, instance);
         }
-        let Some(name) = instance.simple_name() else {
-            return Err(StepError::Unsupported(number, instance.first_part().0.to_string()));
-        };
-        let params = instance.first_part().1;
-        let frame = || match params.get(position::PLACEMENT) {
-            Some(Parameter::Reference(p)) => self.frame(*p),
-            _ => Err(StepError::Malformed(number, "a placement")),
-        };
-        let size = |index: usize| self.length(params, index, number, "the parameters of a curve");
+        let (name, attributes) = Attributes::simple_entity(number, instance, "the parameters of a curve")?;
+        let frame = || self.placement_frame(attributes);
+        let size = |index: usize| self.length(attributes, index);
         Ok(match name {
             "LINE" => {
-                let (Some(Parameter::Reference(p)), Some(Parameter::Reference(v))) =
-                    (params.get(position::LINE_POINT), params.get(position::LINE_VECTOR))
-                else {
-                    return Err(StepError::Malformed(number, "LINE"));
-                };
-                let origin = self.point(*p)?;
-                let vector = parameters(self.file, *v, "VECTOR")?;
-                let Some(&Parameter::Reference(d)) = vector.get(position::VECTOR_DIRECTION) else {
-                    return Err(StepError::Malformed(*v, "VECTOR"));
-                };
+                let line = attributes.named("LINE");
+                let (p, v) = (
+                    line.reference(position::LINE_POINT)?,
+                    line.reference(position::LINE_VECTOR)?,
+                );
+                let origin = self.point(p)?;
+                let d = Attributes::of(self.file, v, "VECTOR")?.reference(position::VECTOR_DIRECTION)?;
                 let direction = self.direction(d)?;
                 let length = direction.length();
                 if compare_exact(
@@ -808,23 +813,17 @@ impl Reader<'_> {
             position::SPLINE_ATTRIBUTES,
         )?;
         let degree = spline_degree(curve, position::SPLINE_DEGREE, number)?;
-        let points = match curve.get(position::SPLINE_POINTS) {
-            Some(Parameter::List(list)) => self.points(list, number)?,
-            _ => return Err(StepError::Malformed(number, "control points")),
-        };
+        let curve = Attributes::new(curve, number, "control points");
+        let points = self.points(curve.nested(position::SPLINE_POINTS)?)?;
         let weights = match instance.part("RATIONAL_B_SPLINE_CURVE") {
-            Some(rational) => match rational.get(position::WEIGHTS) {
-                Some(Parameter::List(list)) => reals(list, number, "weights")?,
-                _ => return Err(StepError::Malformed(number, "weights")),
-            },
+            Some(rational) => Attributes::new(rational, number, "weights")
+                .nested(position::WEIGHTS)?
+                .reals()?,
             None => Vec::new(),
         };
-        let closed = flag(
-            curve,
-            position::SPLINE_CLOSED,
-            number,
-            "the closed flag of a B-spline curve",
-        )?;
+        let closed = curve
+            .named("the closed flag of a B-spline curve")
+            .flag(position::SPLINE_CLOSED)?;
         let (knots, first) = spline_knots(
             number,
             SplineAxis {
@@ -862,31 +861,22 @@ impl Reader<'_> {
             "B_SPLINE_SURFACE_WITH_KNOTS",
             position::SPLINE_SURFACE_ATTRIBUTES,
         )?;
-        let rows: Vec<Vec<Vec3>> = match surface.get(position::SPLINE_SURFACE_POINTS) {
-            Some(Parameter::List(rows)) => rows
-                .iter()
-                .map(|row| match row {
-                    Parameter::List(row) => self.points(row, number),
-                    _ => Err(StepError::Malformed(number, "rows of control points")),
-                })
-                .collect::<Result<_, _>>()?,
-            _ => return Err(StepError::Malformed(number, "rows of control points")),
-        };
+        let list =
+            Attributes::new(surface, number, "rows of control points").nested(position::SPLINE_SURFACE_POINTS)?;
+        let rows: Vec<Vec<Vec3>> = (0..list.parameters.len())
+            .map(|i| self.points(list.nested(i)?.named("control points")))
+            .collect::<Result<_, _>>()?;
         let columns = rows.first().map_or(0, Vec::len);
         if rows.iter().any(|row| row.len() != columns) {
             return Err(StepError::Malformed(number, "rows of control points of equal length"));
         }
         let weights: Vec<Vec<f64>> = match instance.part("RATIONAL_B_SPLINE_SURFACE") {
-            Some(rational) => match rational.get(position::WEIGHTS) {
-                Some(Parameter::List(rows)) => rows
-                    .iter()
-                    .map(|row| match row {
-                        Parameter::List(row) => reals(row, number, "rows of weights"),
-                        _ => Err(StepError::Malformed(number, "rows of weights")),
-                    })
-                    .collect::<Result<_, _>>()?,
-                _ => return Err(StepError::Malformed(number, "rows of weights")),
-            },
+            Some(rational) => {
+                let list = Attributes::new(rational, number, "rows of weights").nested(position::WEIGHTS)?;
+                (0..list.parameters.len())
+                    .map(|i| list.nested(i)?.reals())
+                    .collect::<Result<_, _>>()?
+            }
             None => Vec::new(),
         };
         if !weights.is_empty() && (weights.len() != rows.len() || weights.iter().any(|row| row.len() != columns)) {
@@ -901,7 +891,7 @@ impl Reader<'_> {
             Ok(SplineAxis {
                 degree: spline_degree(surface, degree, number)?,
                 count,
-                closed: flag(surface, closed, number, "the closed flags of a B-spline surface")?,
+                closed: Attributes::new(surface, number, "the closed flags of a B-spline surface").flag(closed)?,
                 multiplicities: knots.get(own[0]),
                 values: knots.get(own[1]),
             })
@@ -933,12 +923,9 @@ impl Reader<'_> {
     }
 
     /// The `CARTESIAN_POINT`s of a list of references, in millimetres.
-    fn points(&self, list: &[Parameter], number: u64) -> Result<Vec<Vec3>, StepError> {
-        list.iter()
-            .map(|p| match p {
-                Parameter::Reference(r) => self.point(*r),
-                _ => Err(StepError::Malformed(number, "control points")),
-            })
+    fn points(&self, list: Attributes<'_>) -> Result<Vec<Vec3>, StepError> {
+        (0..list.parameters.len())
+            .map(|i| self.point(list.reference(i)?))
             .collect()
     }
 }
@@ -979,13 +966,6 @@ fn spline_degree(parameters: &[Parameter], index: usize, number: u64) -> Result<
         }
         _ => Err(StepError::Malformed(number, "the degree of a B-spline")),
     }
-}
-
-/// The reals of a list, e.g. weights.
-fn reals(list: &[Parameter], number: u64, name: &'static str) -> Result<Vec<f64>, StepError> {
-    list.iter()
-        .map(|w| self::number(w).ok_or(StepError::Malformed(number, name)))
-        .collect()
 }
 
 /// True if two weights agree within the linear resolution relative to the first: weights are ratios without unit.
@@ -1036,7 +1016,7 @@ fn spline_knots(
     let most = n + degree + 1;
     let mut knots = Vec::new();
     for (m, k) in multiplicities.iter().zip(values) {
-        let (&Parameter::Integer(m), Some(k)) = (m, self::number(k)) else {
+        let (&Parameter::Integer(m), Some(k)) = (m, k.as_number()) else {
             return Err(StepError::Malformed(number, "knots with multiplicities"));
         };
         let m = usize::try_from(m)
@@ -1083,19 +1063,6 @@ fn spline_knots(
     };
     let knots = KnotVector::new(degree, knots, periodic).map_err(|e| StepError::Nurbs(number, e))?;
     Ok((knots, first))
-}
-
-/// The three numbers in the list of the coordinates of a point or the ratios of a direction.
-fn triple(parameters: &[Parameter], number: u64, name: &'static str) -> Result<Vec3, StepError> {
-    let Some(Parameter::List(c)) = parameters.get(position::COORDINATES) else {
-        return Err(StepError::Malformed(number, name));
-    };
-    let coordinate = |i: usize| {
-        c.get(i)
-            .and_then(self::number)
-            .ok_or(StepError::Malformed(number, name))
-    };
-    Ok(Vec3::new(coordinate(0)?, coordinate(1)?, coordinate(2)?))
 }
 
 #[cfg(test)]
@@ -1612,6 +1579,157 @@ mod tests {
         assert_eq!(
             reader(&spline_file("2")).curve(5).err(),
             Some(StepError::Malformed(5, "a multiplicity per knot"))
+        );
+    }
+
+    /// A point, a placement and a plane the cases of the errors build on.
+    const BASE: &str = "#90=CARTESIAN_POINT('',(0.,0.,0.));\n#91=AXIS2_PLACEMENT_3D('',#90,$,$);\n#92=PLANE('',#91);\n";
+
+    #[test]
+    fn a_malformed_attribute_names_the_instance_and_what_was_expected() {
+        type Read = for<'a, 'b> fn(&'a mut Reader<'b>) -> Option<StepError>;
+        let spline = |points: &str, closed: &str| {
+            format!(
+                "#1=( B_SPLINE_CURVE(1,{points},.UNSPECIFIED.,{closed},.F.) \
+                 B_SPLINE_CURVE_WITH_KNOTS((2,2),(0.,1.),.UNSPECIFIED.) );"
+            )
+        };
+        let rational = "#1=( B_SPLINE_CURVE(1,(#90,#90),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((2,2),(0.,1.),\
+             .UNSPECIFIED.) RATIONAL_B_SPLINE_CURVE(WEIGHTS) );";
+        let surface = |points: &str, weights: &str| {
+            format!(
+                "#1=( B_SPLINE_SURFACE(1,1,{points},.UNSPECIFIED.,.F.,.F.,.F.) \
+                 B_SPLINE_SURFACE_WITH_KNOTS((2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.) {weights} );"
+            )
+        };
+        let shell: Read = |r| r.shell(1, true).err();
+        let face: Read = |r| r.face(1, true).err();
+        let edge_loop: Read = |r| r.edge_loop(1).err();
+        let edge: Read = |r| r.edge(1).err();
+        let vertex: Read = |r| r.vertex(1).err();
+        let point: Read = |r| r.point(1).err();
+        let direction: Read = |r| r.direction(1).err();
+        let frame: Read = |r| r.frame(1).err();
+        let surface_of: Read = |r| r.surface(1).err();
+        let curve: Read = |r| r.curve(1).err();
+        let placements: Read = |r| r.refuse_placements().err();
+        let relationship = "the transformation of a representation relationship";
+        let map = "the map of a mapped item";
+        let of_surface = "the parameters of a surface";
+        let of_curve = "the parameters of a curve";
+        let flags = "the closed flags of a B-spline surface";
+        let rows = "rows of control points";
+        let cases: Vec<(String, Read, u64, &str)> =
+            vec![
+            ("#1=ORIENTED_CLOSED_SHELL('',*,1.,.T.);".into(), shell, 1, "ORIENTED_CLOSED_SHELL"),
+            ("#1=ORIENTED_CLOSED_SHELL('',*,#90,$);".into(), shell, 1, "ORIENTED_CLOSED_SHELL"),
+            ("#1=CLOSED_SHELL('',#90);".into(), shell, 1, "CLOSED_SHELL"),
+            ("#1=CLOSED_SHELL('',(1));".into(), shell, 1, "CLOSED_SHELL"),
+            ("#1=ADVANCED_FACE('',#2,#92,.T.);".into(), face, 1, "ADVANCED_FACE"),
+            ("#1=ADVANCED_FACE('',(#2),$,.T.);".into(), face, 1, "ADVANCED_FACE"),
+            ("#1=ADVANCED_FACE('',(#2),#92,$);".into(), face, 1, "ADVANCED_FACE"),
+            ("#1=ADVANCED_FACE('',(#2),#92,.T.);#2=EDGE_LOOP('',());".into(), face, 2, "FACE_BOUND"),
+            ("#1=ADVANCED_FACE('',(#2),#92,.T.);#2=FACE_BOUND('',3,.T.);".into(), face, 2, "FACE_BOUND"),
+            ("#1=ADVANCED_FACE('',(#2),#92,.T.);#2=FACE_BOUND('',#90,$);".into(), face, 2, "FACE_BOUND"),
+            ("#1=EDGE_LOOP('',#90);".into(), edge_loop, 1, "EDGE_LOOP"),
+            ("#1=EDGE_LOOP('',(#2));#2=ORIENTED_EDGE('',*,*,$,.T.);".into(), edge_loop, 2, "ORIENTED_EDGE"),
+            ("#1=EDGE_LOOP('',(#2));#2=ORIENTED_EDGE('',*,*,#90,$);".into(), edge_loop, 2, "ORIENTED_EDGE"),
+            ("#1=EDGE_CURVE('',$,$,$,.T.);".into(), edge, 1, "EDGE_CURVE"),
+            ("#1=VERTEX_POINT('',$);".into(), vertex, 1, "VERTEX_POINT"),
+            ("#1=CARTESIAN_POINT('',1.);".into(), point, 1, "CARTESIAN_POINT"),
+            ("#1=CARTESIAN_POINT('',(0.,0.));".into(), point, 1, "CARTESIAN_POINT"),
+            ("#1=DIRECTION('',(0.,0.,$));".into(), direction, 1, "DIRECTION"),
+            ("#1=AXIS2_PLACEMENT_3D('',$,$,$);".into(), frame, 1, "AXIS2_PLACEMENT_3D"),
+            ("#1=AXIS2_PLACEMENT_3D('',#90,1,$);".into(), frame, 1, "AXIS2_PLACEMENT_3D"),
+            ("#1=PLANE('',$);".into(), surface_of, 1, "a placement"),
+            ("#1=CYLINDRICAL_SURFACE('',#91,$);".into(), surface_of, 1, of_surface),
+            ("#1=CYLINDRICAL_SURFACE('',#91,-1.);".into(), surface_of, 1, "a positive length"),
+            ("#1=CONICAL_SURFACE('',#91,$,1.);".into(), surface_of, 1, of_surface),
+            ("#1=CONICAL_SURFACE('',#91,1.,$);".into(), surface_of, 1, of_surface),
+            ("#1=DEGENERATE_TOROIDAL_SURFACE('',#91,2.,1.,$);".into(), surface_of, 1, of_surface),
+            ("#1=CIRCLE('',$,1.);".into(), curve, 1, "a placement"),
+            ("#1=CIRCLE('',#91,$);".into(), curve, 1, of_curve),
+            ("#1=LINE('',$,#2);".into(), curve, 1, "LINE"),
+            ("#1=LINE('',#90,$);".into(), curve, 1, "LINE"),
+            ("#1=LINE('',#90,#2);#2=VECTOR('',$,1.);".into(), curve, 2, "VECTOR"),
+            (spline("#90", ".F."), curve, 1, "control points"),
+            (spline("(1,#90)", ".F."), curve, 1, "control points"),
+            (spline("(#90,#90)", "$"), curve, 1, "the closed flag of a B-spline curve"),
+            (rational.replace("WEIGHTS", "1."), curve, 1, "weights"),
+            (rational.replace("WEIGHTS", "(1.,$)"), curve, 1, "weights"),
+            (surface("#90", ""), surface_of, 1, rows),
+            (surface("(#90)", ""), surface_of, 1, rows),
+            (surface("((1))", ""), surface_of, 1, "control points"),
+            (surface("((#90))", "RATIONAL_B_SPLINE_SURFACE(1.)"), surface_of, 1, "rows of weights"),
+            (surface("((#90))", "RATIONAL_B_SPLINE_SURFACE((1.))"), surface_of, 1, "rows of weights"),
+            (surface("((#90))", "RATIONAL_B_SPLINE_SURFACE(($))"), surface_of, 1, "rows of weights"),
+            (surface("((#90))", "RATIONAL_B_SPLINE_SURFACE((($)))"), surface_of, 1, "rows of weights"),
+            (
+                surface("((#90))", "").replace(".F.,.F.,.F.", "$,.F.,.F."),
+                surface_of,
+                1,
+                flags,
+            ),
+            ("#1=REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION($);".into(), placements, 1, relationship),
+            (
+                "#1=REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#2);#2=ITEM_DEFINED_TRANSFORMATION('','',$,#91);"
+                    .into(),
+                placements,
+                2,
+                relationship,
+            ),
+            (
+                "#1=REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#2);#2=ITEM_DEFINED_TRANSFORMATION('','',#91,$);"
+                    .into(),
+                placements,
+                2,
+                relationship,
+            ),
+            ("#1=MAPPED_ITEM('',$,#91);".into(), placements, 1, map),
+            ("#1=MAPPED_ITEM('',#2,$);#2=REPRESENTATION_MAP(#91,#90);".into(), placements, 1, map),
+            ("#1=MAPPED_ITEM('',#2,#91);#2=REPRESENTATION_MAP($,#90);".into(), placements, 2, map),
+            ("#1=MAPPED_ITEM('',#90,#91);".into(), placements, 90, "REPRESENTATION_MAP"),
+        ];
+        for (data, read, number, expected) in cases {
+            let parts = geometry(&format!("{BASE}{data}\n"));
+            let error = read(&mut reader(&parts));
+            assert_eq!(error, Some(StepError::Malformed(number, expected)), "{data}");
+        }
+        for (data, expected) in [
+            ("#1=MANIFOLD_SOLID_BREP('',$);", "MANIFOLD_SOLID_BREP"),
+            ("#1=BREP_WITH_VOIDS('',$,());", "BREP_WITH_VOIDS"),
+        ] {
+            assert_eq!(
+                read(&file(&format!("{data}\n"))).err(),
+                Some(StepError::Malformed(1, expected))
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_unit_names_what_was_expected() {
+        let context = |units: &str| format!("#1=( GLOBAL_UNIT_ASSIGNED_CONTEXT({units}) );\n");
+        let units = |data: &str| Units::of(&geometry(data)).err();
+        assert_eq!(units(&context("#2")), Some(StepError::Malformed(1, "a list of units")));
+        assert_eq!(
+            units(&context("(2)")),
+            Some(StepError::Malformed(1, "a reference to a unit"))
+        );
+        assert_eq!(units(&context("(#9)")), Some(StepError::Missing(9)));
+        let conversion = |measure: &str, data: &str| {
+            context("(#2)") + &format!("#2=( CONVERSION_BASED_UNIT('',{measure}) LENGTH_UNIT() );\n{data}")
+        };
+        assert_eq!(
+            units(&conversion("$", "")),
+            Some(StepError::Units("the measure of a conversion-based unit"))
+        );
+        assert_eq!(
+            units(&conversion("#3", "#3=MEASURE_WITH_UNIT($,#2);\n")),
+            Some(StepError::Units("the value of a conversion-based unit"))
+        );
+        assert_eq!(
+            units(&conversion("#3", "#3=MEASURE_WITH_UNIT(1.,$);\n")),
+            Some(StepError::Units("the unit of a conversion-based unit"))
         );
     }
 }
