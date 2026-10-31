@@ -2275,8 +2275,9 @@ mod tests {
             Sample { at: 0.0, value: 1.0 },
             Sample { at: 1.0, value: 2.0 },
         ])));
-        let not_folded =
-            |section: &Arc<BlendSection>, edge: &Curve| Surface::fold(&left, &right, section, edge, 0.0, 5.0).err();
+        let not_folded = |section: &Arc<BlendSection>, edge: &Curve| {
+            Surface::fold(&left, &right, section, edge, 0.0, 5.0, None).err()
+        };
         assert_eq!(not_folded(&course, &line), Some(NotFolded::CourseNotConstant));
         assert_eq!(not_folded(&section(R), &line), None);
     }

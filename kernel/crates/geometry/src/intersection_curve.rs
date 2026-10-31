@@ -64,8 +64,8 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, clamp_exact,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, same_parameter,
-    sin, smaller_exact,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact,
+    same_parameter, sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
