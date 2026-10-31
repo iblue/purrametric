@@ -1,0 +1,88 @@
+{
+  "test": "bugs/round-of-the-rim-and-the-inner-face-of-a-notch-in-a-ring-revolved-by-324-degrees-r3",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 6",
+    "error": "Operation.Blend.Unclosed"
+  },
+  "hash": "ef18a605934a0481",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 2007695.9343957948,
+      "area": 150037.93002419567,
+      "centroid": [
+        52.01582053318894,
+        48.23215321831593,
+        -2.513331010984303
+      ],
+      "min": [
+        -61.26667520134852,
+        -48.837074741187436,
+        -118.28491818583663
+      ],
+      "max": [
+        148.74282025902264,
+        130.63581090565702,
+        118.28491818583663
+      ],
+      "faceNames": [
+        "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Line 5 Right, Sketch 2 / Line 8 Left, Sketch 2 / Arc 2 Right)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 2)",
+        "Revolve 1 · Side(Sketch 2 / Line 1)",
+        "Revolve 1 · Side(Sketch 2 / Line 2)",
+        "Revolve 1 · Side(Sketch 2 / Line 3)",
+        "Revolve 1 · Side(Sketch 2 / Line 4)",
+        "Revolve 1 · Side(Sketch 2 / Line 5)",
+        "Revolve 1 · Side(Sketch 2 / Line 8) ‹Revolve 1: Twin, Around(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Line 3))›",
+        "Revolve 1 · Side(Sketch 2 / Line 8) ‹Revolve 1: Twin, Around(Revolve 1 · Side(Sketch 2 / Line 2), Revolve 1 · Side(Sketch 2 / Line 5))›",
+        "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Line 5 Right, Sketch 2 / Line 8 Left, Sketch 2 / Arc 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 176,
+        "Projections": 38
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 1184,
+        "Projections": 38,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 944
+      }
+    },
+    {
+      "feature": "Fillet 6",
+      "counters": {
+        "Classifications": 148,
+        "CurveEvaluations": 424897,
+        "CurveSurfaceIntersections": 641,
+        "Fits": 183,
+        "LeafCopies": 14,
+        "MarchingSteps": 4674,
+        "NewtonSolves": 42727,
+        "NewtonSteps": 49745,
+        "NotConverged": 1930,
+        "Projections": 201327,
+        "QuadratureIntervals": 2508,
+        "RootSteps": 32795,
+        "SubdivisionPairs": 624,
+        "SurfaceEvaluations": 882495,
+        "SurfaceIntersections": 135
+      }
+    }
+  ]
+}

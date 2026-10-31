@@ -12,8 +12,9 @@ use crate::test_support::{
 };
 use crate::{
     AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
-    DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve,
-    PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, Torus, TouchZone,
+    DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, KnotVector, MARCH_MAX_ANGLE,
+    NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, Torus,
+    TouchZone,
 };
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
@@ -853,4 +854,51 @@ fn the_derivative_bounds_hold_the_speed_of_the_pieces_and_of_their_sides() {
     let bound = curve.derivative_bound(-20.0, 35.0);
     assert!((moved.derivative_bound(-20.0, 35.0).expect("a bound") - bound.expect("a bound")).abs() < 1e-12);
     assert_eq!(curve.swapped().derivative_bound(-20.0, 35.0), bound);
+}
+
+/// The plane z = 0 over [0, 100]² as a NURBS surface, x = 100 u and y = 100 v, cubic in u with four narrow spans of
+/// 0.01 at the start and one wide span after them, linear in v: the step width of a guide along x grows from 0.5 to
+/// 48 where it enters the wide span. The control points in u lie at the Greville abscissae, where a spline of degree 3
+/// reproduces the linear x exactly.
+fn narrow_then_wide_plane() -> Surface {
+    let u_knots = [0.0, 0.0, 0.0, 0.0, 0.01, 0.02, 0.03, 0.04, 1.0, 1.0, 1.0, 1.0];
+    let u = Arc::new(KnotVector::new(3, u_knots.to_vec(), false).expect("valid knots"));
+    let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    let mut points = Vec::new();
+    for i in 0..u_knots.len() - 4 {
+        let greville = (u_knots[i + 1] + u_knots[i + 2] + u_knots[i + 3]) / 3.0;
+        for j in 0..2 {
+            points.push(Vec3::new(100.0 * greville, 100.0 * j as f64, 0.0));
+        }
+    }
+    Surface::Nurbs(Arc::new(
+        NurbsSurface::new(u, v, points, Vec::new()).expect("a regular plane"),
+    ))
+}
+
+#[test]
+fn a_step_width_that_grows_beyond_the_way_back_to_the_seed_is_no_return() {
+    // The line y = 50 on the plane of narrow and wide spans, cut by the plane y = 50, from a seed at x = 0.5 in a
+    // narrow span: steps of 0.5 take the guide more than two widths away, and where it leaves the narrow spans (at
+    // x = 4 ahead, at x = 0 behind, where the surface goes on beyond its range) the step width grows past the way
+    // back to the seed, which lies behind it. Before, the branch ended there behind, 8 from the seed, in a loop. The
+    // open branch runs on both ways to the edge of the model space, as a line on surfaces that go on does.
+    let wall = Frame::new(Vec3::new(0.0, 50.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(narrow_then_wide_plane(), Surface::Plane(Plane::new(wall)), None);
+    let near = Vec3::new(0.5, 50.0, 0.0);
+    let on_wall = pair
+        .surface(Side::B)
+        .implicit()
+        .expect("analytic")
+        .uv_of(near, Vec2::ZERO);
+    let start = pair
+        .correct(near, Vec3::X, Vec2::new(0.005, 0.5), on_wall)
+        .expect("the corrector converges on the line");
+    let curve = IntersectionCurve::new(pair, start, false);
+    let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (d.start, d.end),
+        (Some(DomainLimit::ModelExtent), Some(DomainLimit::ModelExtent)),
+        "{d:?}"
+    );
 }

@@ -19,7 +19,8 @@
 //! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
 //! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the seed than
 //! the next step width, after the branch had been further than two step widths away, with a tangent within
-//! [`MARCH_MAX_ANGLE`] of that at the seed, and within a step of the seed in both parameter planes): a closed branch
+//! [`MARCH_MAX_ANGLE`] of that at the seed, the seed ahead of it in the direction of travel, and within a step of the
+//! seed in both parameter planes): a closed branch
 //! then ends exactly on the seed at t = period, an open one with [`DomainLimit::Loop`]. Where the creator fixed the
 //! end of a zone of touch, the branch ends there with [`DomainLimit::Singular`] also where tracing passes it within
 //! the zone ([`TouchZone::end`]).
@@ -1379,7 +1380,26 @@ impl TracedBranch {
             let gives_way =
                 compare_exact(gap, MARCH_MIN_STEP, "a distance against the bound of the march") == Ordering::Less;
             let before = if gives_way { node } else { next };
+            // Decision: a return reaches the seed ahead, in the direction of travel: the seed lies more than the linear
+            // resolution ahead of the node the closing step starts from along its tangent. The step width is the
+            // width at the new node, and where it grows fast, it can exceed the way the guide has come: the round of
+            // r = 3 of the edge and the inner face of the notch in a ring revolved by 324° (bug report
+            // 2026-10-30-220737) traced a cut of its sheet with steps of 0.027 mm, two of them, away from the seed
+            // by more than two widths, and then a step width of 0.118 mm at the third node, 0.082 mm behind the seed
+            // with a tangent along its own: the open branch ended there with a loop, the closed branch built for it
+            // ran on to a singular point and never came back. Within the resolution the seed lies beside the node,
+            // which is no return either: a closing step starts at least the smallest step from the seed and turns by
+            // less than MARCH_MAX_ANGLE, so the seed lies far ahead. Rejected: measuring `away` against the largest
+            // step width so far, which a width that grows after the guide is away would pass as well.
+            let ahead = match classify(
+                (self.seed.position - before.position).dot(before.tangent) * sign,
+                LINEAR_RESOLUTION,
+            ) {
+                Comparison::Greater => true,
+                Comparison::Less | Comparison::Within => false,
+            };
             let near = away
+                && ahead
                 && compare_exact(gap, h, "a distance against the next step width, a bound of the march")
                     == Ordering::Less
                 && compare_exact(
