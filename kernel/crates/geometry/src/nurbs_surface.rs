@@ -39,7 +39,7 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, bernstein_product, binomial,
-    compare_exact, compare_parameters, larger_exact, same_parameter, smaller_exact,
+    compare_exact, compare_parameters, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact,
 };
 
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
@@ -804,20 +804,16 @@ impl NurbsSurface {
                 );
                 continue;
             }
-            let lowest = base.iter().map(|&b| b.dot(m)).fold(f64::INFINITY, |a, x| {
-                smaller_exact(
-                    a,
-                    x,
-                    "coefficients of one ray, the lowest of which bounds it; a tie changes nothing",
-                )
-            });
-            let steepest = slope.iter().map(|&c| -c.dot(m)).fold(0.0, |a, x| {
-                larger_exact(
-                    a,
-                    x,
-                    "slopes of one ray, the steepest of which bounds it; a tie changes nothing",
-                )
-            });
+            let lowest = smallest_exact(
+                base.iter().map(|&b| b.dot(m)),
+                f64::INFINITY,
+                "coefficients of one ray, the lowest of which bounds it; a tie changes nothing",
+            );
+            let steepest = largest_exact(
+                slope.iter().map(|&c| -c.dot(m)),
+                0.0,
+                "slopes of one ray, the steepest of which bounds it; a tie changes nothing",
+            );
             // Only a falling ray folds, at a reach continuous in its slope: a slope near 0 folds far away.
             if compare_exact(
                 steepest,

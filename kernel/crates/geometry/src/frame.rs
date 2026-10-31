@@ -8,7 +8,8 @@ use std::hash::Hasher;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2,
-    Vec3, asin, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact, sin_cos,
+    Vec3, asin, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact, largest_exact,
+    sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -264,17 +265,13 @@ impl Frame {
         );
         let centre = b.center();
         let local = self.local(centre);
-        let radius = b
-            .corners()
-            .iter()
-            .map(|&k| (k - centre).perpendicular_to(self.z).length())
-            .fold(0.0, |widest, r| {
-                larger_exact(
-                    widest,
-                    r,
-                    "distances of the corners, the largest of which bounds the box; a tie changes nothing",
-                )
-            });
+        let radius = largest_exact(
+            b.corners()
+                .iter()
+                .map(|&k| (k - centre).perpendicular_to(self.z).length()),
+            0.0,
+            "distances of the corners, the largest of which bounds the box; a tie changes nothing",
+        );
         let (lo, hi) = b.extent_along(self.z);
         let base = self.origin.dot(self.z);
         AxialSpread {

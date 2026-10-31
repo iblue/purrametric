@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError, Transform, Vec2, Vec3,
-    binomial, compare_exact, compare_parameters, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
-    sqrt,
+    binomial, compare_exact, compare_parameters, larger_exact, largest_exact, parameter_resolution_at, same_parameter,
+    smaller_exact, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -723,15 +723,11 @@ impl PCurveEval for NurbsCurve2 {
         });
         match reach {
             Reach::Bounded => {
-                let size = [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()]
-                    .into_iter()
-                    .fold(b.min.x.abs(), |m, x| {
-                        larger_exact(
-                            m,
-                            x,
-                            "coordinates of one box, the largest of which scales it; a tie changes nothing",
-                        )
-                    });
+                let size = largest_exact(
+                    [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()],
+                    b.min.x.abs(),
+                    "coordinates of one box, the largest of which scales it; a tie changes nothing",
+                );
                 b.expanded(parameter_resolution_at(size))
             }
             Reach::Unbounded => Box2::unbounded(),

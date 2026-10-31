@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_with_tolerance, floored_tolerance, larger_exact, smaller_exact,
+    classify, compare_exact, compare_with_tolerance, floored_tolerance, largest_exact, smaller_exact, smallest_exact,
 };
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
@@ -143,17 +143,11 @@ impl Law {
     pub fn min(&self) -> f64 {
         match self {
             Law::Constant(value) => *value,
-            Law::Linear(samples) => samples
-                .iter()
-                .map(|s| s.value)
-                .chain([self.at(0.0), self.at(1.0)])
-                .fold(f64::INFINITY, |a, b| {
-                    smaller_exact(
-                        a,
-                        b,
-                        "values of the course, of which the smallest bounds it; a tie changes nothing",
-                    )
-                }),
+            Law::Linear(samples) => smallest_exact(
+                samples.iter().map(|s| s.value).chain([self.at(0.0), self.at(1.0)]),
+                f64::INFINITY,
+                "values of the course, of which the smallest bounds it; a tie changes nothing",
+            ),
             Law::Part(whole, ..) => whole.min(),
         }
     }
@@ -164,17 +158,11 @@ impl Law {
     pub fn max(&self) -> f64 {
         match self {
             Law::Constant(value) => *value,
-            Law::Linear(samples) => samples
-                .iter()
-                .map(|s| s.value)
-                .chain([self.at(0.0), self.at(1.0)])
-                .fold(f64::NEG_INFINITY, |a, b| {
-                    larger_exact(
-                        a,
-                        b,
-                        "values of the course, of which the largest bounds it; a tie changes nothing",
-                    )
-                }),
+            Law::Linear(samples) => largest_exact(
+                samples.iter().map(|s| s.value).chain([self.at(0.0), self.at(1.0)]),
+                f64::NEG_INFINITY,
+                "values of the course, of which the largest bounds it; a tie changes nothing",
+            ),
             Law::Part(whole, ..) => whole.max(),
         }
     }

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use pm_cache::Cache;
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, StableHasher, Vec3, classify, compare_exact, compare_with_tolerance,
-    larger_exact, smaller_exact,
+    larger_exact, largest_exact, smaller_exact,
 };
 
 use crate::link::{Element, Evidence, Key, jaccard};
@@ -303,13 +303,11 @@ impl SplitGroup {
                 (i, s)
             })
             .collect();
-        let best = similar.iter().fold(0.0, |m: f64, &(_, s)| {
-            larger_exact(
-                m,
-                s,
-                "similarities are ratios of counts, each rounded once; the largest is the best, a tie changes nothing",
-            )
-        });
+        let best = largest_exact(
+            similar.iter().map(|&(_, s)| s),
+            0.0,
+            "similarities are ratios of counts, each rounded once; the largest is the best, a tie changes nothing",
+        );
         // Within the margin of a best above it only similar members can tie; otherwise every member does, as the
         // members without a shared element have similarity 0.
         let above_margin = compare_exact(
@@ -422,13 +420,11 @@ impl SplitGroup {
             (normalize(a.min, own), normalize(b.min, other)),
             (normalize(a.max, own), normalize(b.max, other)),
         ];
-        pairs.iter().fold(0.0, |m: f64, (p, q)| {
-            larger_exact(
-                m,
-                (*p - *q).max_norm(),
-                "the largest of the differences bounds all; a tie changes nothing",
-            )
-        })
+        largest_exact(
+            pairs.iter().map(|(p, q)| (*p - *q).max_norm()),
+            0.0,
+            "the largest of the differences bounds all; a tie changes nothing",
+        )
     }
 
     /// The frames [`SplitGroup::distance`] normalizes the boxes of `self` and of `now` to: each that of its own group,

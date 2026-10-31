@@ -64,8 +64,8 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
-    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, power_derivatives,
-    power_to_bernstein, same_parameter, sin, smaller_exact,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, largest_exact,
+    power_derivatives, power_to_bernstein, same_parameter, sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -2346,15 +2346,15 @@ impl GuideSpline {
     /// # Cost
     /// One conversion to Bézier points per piece, no allocation.
     fn speed_bound(&self, lo: f64, hi: f64, norm: impl Fn(Joint) -> f64 + Copy) -> f64 {
-        self.pieces_over(lo, hi).fold(0.0, |bound: f64, i| {
+        let bounds = self.pieces_over(lo, hi).map(|i| {
             let points = bezier_form(&self.pieces[i]);
-            let piece = Segment::polynomial(self.breaks[i], self.breaks[i + 1], &points);
-            larger_exact(
-                bound,
-                piece.derivative_bound(norm),
-                "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-            )
-        })
+            Segment::polynomial(self.breaks[i], self.breaks[i + 1], &points).derivative_bound(norm)
+        });
+        largest_exact(
+            bounds,
+            0.0,
+            "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
+        )
     }
 
     /// The boxes of the pieces that meet [lo, hi].
@@ -2630,13 +2630,11 @@ impl IntersectionCurve {
     /// # Preconditions
     /// [t0, t1] lies in the domain of the curve and is finite.
     pub fn deviation(&self, t0: f64, t1: f64) -> f64 {
-        self.branch.pieces(t0, t1).iter().fold(0.0, |m: f64, p| {
-            larger_exact(
-                m,
-                p.error,
-                "stored deviations, the largest of which bounds all; a tie changes nothing",
-            )
-        })
+        largest_exact(
+            self.branch.pieces(t0, t1).iter().map(|p| p.error),
+            0.0,
+            "stored deviations, the largest of which bounds all; a tie changes nothing",
+        )
     }
 
     /// The curve of `side` in its parameter plane, shared with this curve.
@@ -2719,13 +2717,11 @@ impl CurveEval for IntersectionCurve {
     /// (see the module), so the bound is proven, not sampled. The placement is a rigid motion and keeps lengths.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         let speed = |piece: &Piece<'_>| piece.spline.speed_bound(piece.lo, piece.hi, |j| j.xyz.length());
-        Some(self.branch.pieces(t0, t1).iter().map(speed).fold(0.0, |a, b| {
-            larger_exact(
-                a,
-                b,
-                "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-            )
-        }))
+        Some(largest_exact(
+            self.branch.pieces(t0, t1).iter().map(speed),
+            0.0,
+            "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
+        ))
     }
 
     /// The reach of the branch, see [`IntersectionCurve`]; a closed branch everywhere.

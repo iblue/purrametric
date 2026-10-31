@@ -15,7 +15,7 @@ use std::f64::consts::FRAC_PI_2;
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, Vec2, Vec3, VectorSpace,
     bernstein_split_left, bernstein_split_right, binomial, compare_exact, compare_with_tolerance, larger_exact,
-    same_parameter, smaller_exact, sqrt,
+    largest_exact, same_parameter, smallest_exact, sqrt,
 };
 
 use crate::domain::SurfaceSide;
@@ -82,15 +82,11 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
         return None;
     }
     let axis = sum * (1.0 / length);
-    let mut half: f64 = 0.0;
-    for c in coefficients {
-        half = larger_exact(
-            half,
-            axis.angle(c),
-            "angles to one axis, the largest of which bounds the cone; a tie changes nothing",
-        );
-    }
-    let half = half + ANGULAR_RESOLUTION;
+    let half = largest_exact(
+        coefficients.map(|c| axis.angle(c)),
+        0.0,
+        "angles to one axis, the largest of which bounds the cone; a tie changes nothing",
+    ) + ANGULAR_RESOLUTION;
     // Within the angular resolution of π/2 the sum may vanish as well as not: the measurement does not decide, and
     // nothing can be said.
     match compare_with_tolerance(half, FRAC_PI_2, ANGULAR_RESOLUTION) {
@@ -296,20 +292,16 @@ impl<P: VectorSpace> Segment<P> {
     pub fn derivative_bound(&self, norm: impl Fn(P) -> f64) -> f64 {
         let n = self.degree;
         let centre = self.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
-        let radius = self.hull().fold(0.0, |r: f64, p| {
-            larger_exact(
-                r,
-                norm(p - centre),
-                "distances of one piece, the largest of which bounds it; a tie changes nothing",
-            )
-        });
-        let lightest = self.weights[..=n].iter().fold(f64::INFINITY, |w, &x| {
-            smaller_exact(
-                w,
-                x,
-                "weights of one piece, the lightest of which bounds it; a tie changes nothing",
-            )
-        });
+        let radius = largest_exact(
+            self.hull().map(|p| norm(p - centre)),
+            0.0,
+            "distances of one piece, the largest of which bounds it; a tie changes nothing",
+        );
+        let lightest = smallest_exact(
+            self.weights[..=n].iter().copied(),
+            f64::INFINITY,
+            "weights of one piece, the lightest of which bounds it; a tie changes nothing",
+        );
         let (mut centred, mut weight_change) = (0.0_f64, 0.0_f64);
         for k in 0..n {
             let dw = self.weights[k + 1] - self.weights[k];
@@ -476,20 +468,16 @@ impl Patch {
         let (a, b) = (self.degree_u, self.degree_v);
         let count = (a + 1) * (b + 1);
         let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
-        let radius = self.hull().fold(0.0, |r: f64, p| {
-            larger_exact(
-                r,
-                (p - centre).length(),
-                "distances of one patch, the largest of which bounds it; a tie changes nothing",
-            )
-        });
-        let lightest = self.weights[..count].iter().fold(f64::INFINITY, |w, &x| {
-            smaller_exact(
-                w,
-                x,
-                "weights of one patch, the lightest of which bounds it; a tie changes nothing",
-            )
-        });
+        let radius = largest_exact(
+            self.hull().map(|p| (p - centre).length()),
+            0.0,
+            "distances of one patch, the largest of which bounds it; a tie changes nothing",
+        );
+        let lightest = smallest_exact(
+            self.weights[..count].iter().copied(),
+            f64::INFINITY,
+            "weights of one patch, the lightest of which bounds it; a tie changes nothing",
+        );
         // The largest centred difference and change of weight between the coefficients k0 and k1, accumulated.
         let step = |(centred, weight_change): (f64, f64), k0: usize, k1: usize| {
             let dw = self.weights[k1] - self.weights[k0];

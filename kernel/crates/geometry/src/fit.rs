@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     InnerProductSpace, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, TENTH, Vec2, Vec3, Vector, compare_exact,
-    larger_exact,
+    larger_exact, largest_exact,
 };
 
 use crate::knots::{KnotVector, NurbsError};
@@ -372,13 +372,11 @@ fn refine<P: FitPoint>(
             }
             errors.push(worst);
         }
-        let error = errors.iter().fold(0.0, |m: f64, &e| {
-            larger_exact(
-                m,
-                e,
-                "errors of the spans of one fit, the largest of which is its error; a tie changes nothing",
-            )
-        });
+        let error = largest_exact(
+            errors.iter().copied(),
+            0.0,
+            "errors of the spans of one fit, the largest of which is its error; a tie changes nothing",
+        );
         // The deviation against the accuracy of the fit is the decision, no measurement with a tolerance: a deviation
         // at the accuracy meets it, and the refinement has no third answer.
         let meets = |e: f64| {

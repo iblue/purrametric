@@ -39,8 +39,8 @@ use pm_cache::ChainCache;
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, Range, SolveError,
     SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, same_parameter, sin,
-    sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
+    compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, largest_exact,
+    same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -1738,13 +1738,13 @@ impl BlendSurface {
     /// # Cost
     /// The chunks over [u0, u1], built on first use.
     fn carried_error(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
-        self.chunks_over(u0, u1).iter().fold(0.0, |e: f64, (c, _)| {
-            larger_exact(
-                e,
-                c.contact_error[side.index()],
-                "stored errors, the largest of which bounds all; a tie changes nothing",
-            )
-        })
+        largest_exact(
+            self.chunks_over(u0, u1)
+                .iter()
+                .map(|(c, _)| c.contact_error[side.index()]),
+            0.0,
+            "stored errors, the largest of which bounds all; a tie changes nothing",
+        )
     }
 
     /// The contact curves of [`Self::contact_pcurves`] fitted through the contact points the fit of the cross sections
@@ -1908,13 +1908,11 @@ impl BlendSurface {
 
     /// The largest error of the fit over [u0, u1].
     fn fit_error(&self, u0: f64, u1: f64) -> f64 {
-        self.chunks_over(u0, u1).iter().fold(0.0, |e, (c, _)| {
-            larger_exact(
-                e,
-                c.error,
-                "stored errors, the largest of which bounds all; a tie changes nothing",
-            )
-        })
+        largest_exact(
+            self.chunks_over(u0, u1).iter().map(|(c, _)| c.error),
+            0.0,
+            "stored errors, the largest of which bounds all; a tie changes nothing",
+        )
     }
 
     /// The patches in Bernstein form of the surface over `region`: per span of the fit in u and quarter of the
@@ -2215,13 +2213,11 @@ impl SurfaceEval for BlendSurface {
                     "bounds of the patches, the largest of which bounds all; a tie changes nothing",
                 ),
             );
-            circle = hull.iter().fold(circle, |c, q| {
-                larger_exact(
-                    c,
-                    q.largest_radius(),
-                    "bounds of the patches, the largest of which bounds all; a tie changes nothing",
-                )
-            });
+            circle = largest_exact(
+                hull.iter().map(|q| q.largest_radius()),
+                circle,
+                "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+            );
         });
         Some(Vec2::new(
             patches.x,
