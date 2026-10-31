@@ -6,8 +6,10 @@
 //! normal equations of a fit with B-splines; other systems are solved densely (see [`crate::GaussNewton`]), and a
 //! matrix whose rows and columns fall apart into blocks ([`Matrix::blocks`]) can be decomposed block by block.
 
+use std::cmp::Ordering;
 use std::ops::{Index, IndexMut};
 
+use crate::compare::{compare_exact, larger_exact};
 use crate::math::{atan2, sin_cos, sqrt};
 use crate::solve::SolveError;
 use crate::vector::Vec2;
@@ -849,6 +851,76 @@ impl SymmetricEigen2 {
         let (sin, cos) = sin_cos(self.angle());
         Vec2::new(cos, sin)
     }
+
+    /// The square root of the larger eigenvalue: for a positive semi-definite matrix the larger singular value, e.g.
+    /// the major semi-axis of an ellipse. An eigenvalue below zero by rounding counts as zero.
+    ///
+    /// # Preconditions
+    /// The matrix is positive semi-definite up to rounding.
+    ///
+    /// # Cost
+    /// One square root.
+    pub fn larger_root(&self) -> f64 {
+        sqrt(larger_exact(
+            self.larger(),
+            0.0,
+            "an eigenvalue of a positive semi-definite matrix, below zero only by rounding; a tie changes nothing",
+        ))
+    }
+
+    /// The square root of the smaller eigenvalue, e.g. the minor semi-axis of an ellipse; an eigenvalue below zero by
+    /// rounding counts as zero. Never above [`SymmetricEigen2::larger_root`], since the square root is monotonic.
+    ///
+    /// # Preconditions
+    /// The matrix is positive semi-definite up to rounding.
+    ///
+    /// # Cost
+    /// One square root.
+    pub fn smaller_root(&self) -> f64 {
+        sqrt(larger_exact(
+            self.smaller(),
+            0.0,
+            "an eigenvalue of a positive semi-definite matrix, below zero only by rounding; a tie changes nothing",
+        ))
+    }
+
+    /// True if the larger eigenvalue is the one of larger magnitude; on a tie of the magnitudes it is, so that the
+    /// second of [`SymmetricEigen2::by_magnitude`] is always the larger.
+    fn larger_dominates(&self) -> bool {
+        compare_exact(
+            self.larger().abs(),
+            self.smaller().abs(),
+            "the magnitudes of the eigenvalues, of which the larger is the second; on a tie either axis",
+        ) != Ordering::Less
+    }
+
+    /// The eigenvalues (λ₁, λ₂) ordered by magnitude, |λ₁| ≤ |λ₂|; on a tie λ₂ is the larger.
+    ///
+    /// # Preconditions
+    /// The eigenvalues are not NaN.
+    pub fn by_magnitude(&self) -> (f64, f64) {
+        if self.larger_dominates() {
+            (self.smaller(), self.larger())
+        } else {
+            (self.larger(), self.smaller())
+        }
+    }
+
+    /// The unit eigenvector of λ₂, the eigenvalue of larger magnitude of [`SymmetricEigen2::by_magnitude`]; the one of
+    /// λ₁ is its [`Vec2::perpendicular`].
+    ///
+    /// # Preconditions
+    /// The eigenvalues are not NaN.
+    ///
+    /// # Cost
+    /// One arctangent, one sine and cosine.
+    pub fn dominant_axis(&self) -> Vec2 {
+        if self.larger_dominates() {
+            self.axis()
+        } else {
+            self.axis().perpendicular()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -886,6 +958,46 @@ mod tests {
         assert!((swapped.angle() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
         let identity = SymmetricEigen2::new(2.0, 0.0, 2.0);
         assert_eq!((identity.radius(), identity.angle()), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_roots_are_the_semi_axes_of_an_ellipse_from_conjugate_semi_diameters() {
+        // The semi-diameters (3, 0) and (0, 4) are the semi-axes themselves.
+        let e = SymmetricEigen2::new(9.0, 0.0, 16.0);
+        assert_eq!((e.larger_root(), e.smaller_root()), (4.0, 3.0));
+        // A circle of radius 2 from the diameters (2, 0) and (0, 2) turned by 30° has equal roots.
+        let circle = SymmetricEigen2::new(4.0, 0.0, 4.0);
+        assert_eq!((circle.larger_root(), circle.smaller_root()), (2.0, 2.0));
+        // A rank-one matrix has a vanishing minor root, even where rounding takes its eigenvalue below zero: the root of
+        // a rounding error of 1e-17 in the eigenvalue is 3e-9.
+        let flat = SymmetricEigen2::new(0.1, 0.1, 0.1);
+        assert!(flat.smaller_root() <= 1e-8);
+        assert!((flat.larger_root() - sqrt(0.2)).abs() <= 1e-15);
+    }
+
+    #[test]
+    fn the_eigenvalues_by_magnitude_keep_their_product_and_their_order() {
+        for (a, b, c) in [
+            (3.0, 1.0, -2.0),
+            (-5.0, 0.5, 1.0),
+            (-2.0, 0.5, -7.0),
+            (1.0, -4.0, 1.0),
+            (2.0, 0.0, 2.0),
+        ] {
+            let e = SymmetricEigen2::new(a, b, c);
+            let (l1, l2) = e.by_magnitude();
+            assert!(l1.abs() <= l2.abs(), "{a} {b} {c}");
+            assert!((l1 * l2 - (a * c - b * b)).abs() <= 1e-13 * (a * c - b * b).abs().max(1.0));
+            let apply = |v: Vec2| Vec2::new(a * v.x + b * v.y, b * v.x + c * v.y);
+            let axis = e.dominant_axis();
+            assert!(
+                (apply(axis) - axis * l2).length() <= 1e-14 * e.radius().max(1.0),
+                "{a} {b} {c}"
+            );
+        }
+        // On a tie of the magnitudes the second is the larger.
+        assert_eq!(SymmetricEigen2::new(2.0, 0.0, -2.0).by_magnitude(), (-2.0, 2.0));
+        assert_eq!(SymmetricEigen2::new(2.0, 0.0, -2.0).dominant_axis(), Vec2::X);
     }
 
     fn residual(a: &Matrix, x: &Vector, b: &Vector) -> f64 {

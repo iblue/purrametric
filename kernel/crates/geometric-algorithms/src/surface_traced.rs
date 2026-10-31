@@ -2059,16 +2059,7 @@ impl<'s> Search<'s> {
         }
         // The eigenvector of λ₂ in the basis (e₁, e₂), and the null direction perpendicular to it.
         let eigen = SymmetricEigen2::new(q11, q12, q22);
-        let larger_first = compare_exact(
-            eigen.larger().abs(),
-            eigen.smaller().abs(),
-            "the magnitudes of the eigenvalues, the larger of which is λ₂; on a tie either axis",
-        ) != Ordering::Less;
-        let across = if larger_first {
-            eigen.axis()
-        } else {
-            eigen.axis().perpendicular()
-        };
+        let across = eigen.dominant_axis();
         let along = across.perpendicular();
         let in_space = |x: Vec2| e1 * x.x + e2 * x.y;
         let heights = self.heights(p);
@@ -3788,15 +3779,7 @@ impl<'s> Search<'s> {
             return (0.0, 0.0);
         };
         let eigen = SymmetricEigen2::new(q11, q12, q22);
-        let (x, y) = (eigen.smaller(), eigen.larger());
-        match compare_exact(
-            x.abs(),
-            y.abs(),
-            "magnitudes of the eigenvalues, ordered; on a tie as they come",
-        ) {
-            Ordering::Less | Ordering::Equal => (x, y),
-            Ordering::Greater => (y, x),
-        }
+        eigen.by_magnitude()
     }
 }
 

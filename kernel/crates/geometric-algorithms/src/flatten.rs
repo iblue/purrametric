@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, Wave};
-use pm_numerics::{SymmetricEigen2, Vec2, Vec3, compare_exact, larger_exact, smaller_exact, sqrt};
+use pm_numerics::{SymmetricEigen2, Vec2, Vec3, compare_exact};
 
 /// What a piece of a curve becomes in a plane, in the coordinates of the plane (the plane z = 0 of a frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,17 +92,7 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
 /// roots of the eigenvalues of u·uᵀ + v·vᵀ, along its eigenvectors, and it runs counterclockwise if u × v is positive.
 fn ellipse_of(center: Vec2, u: Vec2, v: Vec2) -> Ellipse2 {
     let eigen = SymmetricEigen2::new(u.x * u.x + v.x * v.x, u.x * u.y + v.x * v.y, u.y * u.y + v.y * v.y);
-    let major = sqrt(eigen.larger());
-    let smaller = larger_exact(
-        eigen.smaller(),
-        0.0,
-        "an eigenvalue of a positive semi-definite matrix, below zero only by rounding; a tie changes nothing",
-    );
-    let minor = smaller_exact(
-        sqrt(smaller),
-        major,
-        "the semi-axes of one eigen-decomposition, the minor not above the major; a tie changes nothing",
-    );
+    let (major, minor) = (eigen.larger_root(), eigen.smaller_root());
     let axis = eigen.axis();
     // The conic is not seen edge-on (decided by the caller with the tolerance): u × v, the area of its image spanned by
     // the semi-diameters, is not zero, and its sign is the sense of the image.

@@ -161,11 +161,7 @@ impl SectionPoint {
     /// One square root for the eigenvalue and one for the result.
     pub fn largest_radius(&self) -> f64 {
         let (xx, xy, yy) = (self.x.dot(self.x), self.x.dot(self.y), self.y.dot(self.y));
-        sqrt(larger_exact(
-            SymmetricEigen2::new(xx, xy, yy).larger(),
-            0.0,
-            "an eigenvalue of a Gram matrix, not negative but for rounding, which the bound removes",
-        ))
+        SymmetricEigen2::new(xx, xy, yy).larger_root()
     }
 }
 
