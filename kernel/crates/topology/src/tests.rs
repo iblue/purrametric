@@ -778,6 +778,34 @@ fn tolerances_at_the_resolution_are_stored_empty() {
 }
 
 #[test]
+fn a_tolerance_is_only_raised() {
+    let mut world = World::new();
+    let v = world.add_vertex(Vec3::ZERO, None, None);
+    let coarse = 4.0 * LINEAR_RESOLUTION;
+    let coarser = 2.0 * coarse;
+    world.vertex_mut(v).raise_tol(LINEAR_RESOLUTION / 2.0);
+    assert_eq!(world.vertex(v).tol(), None, "below the resolution nothing is stored");
+    world.vertex_mut(v).raise_tol(LINEAR_RESOLUTION);
+    assert_eq!(
+        world.vertex(v).tol(),
+        None,
+        "at the resolution, which an empty tolerance means, nothing changes"
+    );
+    world.vertex_mut(v).raise_tol(coarse);
+    assert_eq!(world.vertex(v).tol(), Some(coarse), "an empty tolerance is raised");
+    world.vertex_mut(v).raise_tol(coarse / 2.0);
+    assert_eq!(world.vertex(v).tol(), Some(coarse), "a finer tolerance changes nothing");
+    world.vertex_mut(v).raise_tol(coarse);
+    assert_eq!(
+        world.vertex(v).tol(),
+        Some(coarse),
+        "an equal tolerance changes nothing"
+    );
+    world.vertex_mut(v).raise_tol(coarser);
+    assert_eq!(world.vertex(v).tol(), Some(coarser), "a coarser tolerance is taken");
+}
+
+#[test]
 fn setters_replace_names_surfaces_curves_and_blends() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

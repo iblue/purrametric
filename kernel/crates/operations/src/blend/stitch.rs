@@ -257,14 +257,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for c in &sheet.corners {
         let vertex = match c.on {
             CornerOn::Vertex(v) => {
-                let coarser = compare_exact(
-                    c.tol,
-                    world.vertex(v).tolerance(),
-                    "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
-                ) == Ordering::Greater;
-                if coarser {
-                    world.vertex_mut(v).set_tol(c.tol);
-                }
+                world.vertex_mut(v).raise_tol(c.tol);
                 v
             }
             CornerOn::Nothing | CornerOn::Edge(..) => world.add_vertex(c.position, Some(c.tol), None),
@@ -657,14 +650,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 world.merge_vertices(keep, v, g.tol);
             }
         }
-        let coarser = compare_exact(
-            g.tol,
-            world.vertex(keep).tolerance(),
-            "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
-        ) == Ordering::Greater;
-        if coarser {
-            world.vertex_mut(keep).set_tol(g.tol);
-        }
+        world.vertex_mut(keep).raise_tol(g.tol);
         group_vertex.push(keep);
     }
     for (i, p) in points.iter_mut().enumerate() {

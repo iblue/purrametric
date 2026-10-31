@@ -10,11 +10,12 @@
 //! There is a writing handle for every kind of object that has a setter. Shells and loops have none (they change only
 //! through the methods of the world), so they have no writing handle.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, larger_exact, same_parameter};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, same_parameter};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -1094,6 +1095,23 @@ impl<'w> VertexMut<'w> {
     pub fn set_tol(&mut self, tol: f64) {
         let v = self.world.vertices.get_mut(self.id);
         v.tol = local_tol(Some(tol), v.name.as_ref());
+    }
+
+    /// Raises the local tolerance to `tol` if that is coarser than the tolerance that applies; otherwise nothing is
+    /// written (a write copies the leaf of the arena).
+    ///
+    /// # Preconditions
+    /// As [`VertexMut::set_tol`].
+    pub fn raise_tol(&mut self, tol: f64) {
+        let applies = self.world.vertices.get(self.id).tol.unwrap_or(LINEAR_RESOLUTION);
+        if compare_exact(
+            tol,
+            applies,
+            "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
+        ) == Ordering::Greater
+        {
+            self.set_tol(tol);
+        }
     }
 
     /// Sets the name. Deviation: the topology has no setter for names; the feature layer needs one to name new

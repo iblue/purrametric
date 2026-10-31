@@ -2,7 +2,6 @@
 //! for the cut curves and for the edges of the other operand lying on its faces, and its faces are split along them.
 //! The boolean remembers for every new edge its counterpart in the other operand.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
@@ -308,14 +307,7 @@ fn group_vertices(
             .and_then(|m| m.vertex);
         let vertex = match own {
             Some(v) => {
-                let finer = compare_exact(
-                    world.vertex(v).tolerance(),
-                    group.tol,
-                    "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
-                ) == Ordering::Less;
-                if finer {
-                    world.vertex_mut(v).set_tol(group.tol);
-                }
+                world.vertex_mut(v).raise_tol(group.tol);
                 v
             }
             None if needed(g) => world.add_vertex(group.position, Some(group.tol), None),
