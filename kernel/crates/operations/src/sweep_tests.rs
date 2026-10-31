@@ -207,6 +207,26 @@ fn turning_the_other_way_mirrors_the_result() {
 }
 
 #[test]
+fn a_turn_short_of_a_full_one_by_less_than_the_minimum_size_is_a_full_turn() {
+    // At the corner farthest from the axis, x = 3, the gap of the angle ε is 3 ε against the minimum size 10⁻⁴.
+    let profile = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(3.0, 0.0, 0.0),
+        Vec3::new(3.0, 2.0, 0.0),
+        Vec3::new(1.0, 2.0, 0.0),
+    ]);
+    let tube = PI * (9.0 - 1.0) * 2.0;
+    let (full, faces) = revolved(std::slice::from_ref(&profile), TAU);
+    assert_eq!(faces, 4);
+    let (closed, faces) = revolved(std::slice::from_ref(&profile), TAU - 1e-5);
+    assert_eq!((closed, faces), (full, 4), "the same as the full turn");
+    // Wider at the far corner than the minimum size, though narrower at the near one: the ends stay.
+    let (volume, faces) = revolved(std::slice::from_ref(&profile), TAU - 5e-5);
+    assert_eq!(faces, 6);
+    assert_volume(volume, tube * (TAU - 5e-5) / TAU);
+}
+
+#[test]
 fn failures_of_the_revolution() {
     let mut world = World::new();
     let across = sheet(

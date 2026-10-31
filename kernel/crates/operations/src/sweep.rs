@@ -443,6 +443,61 @@ fn motions(path: &SweepPath) -> Result<Vec<Motion>, SweepError> {
     Ok(motions)
 }
 
+/// The lowest and the highest x of the profile `p`, moved by `place`, in `frame`, from the exact boxes of its curves.
+fn extent_across(world: &World, p: &Profile, place: &Transform, frame: &Frame) -> (f64, f64) {
+    let local = frame.to_world().inverse();
+    let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &e in &p.edges {
+        let edge = world.edge(e);
+        let b = edge
+            .curve()
+            .transformed(place)
+            .transformed(&local)
+            .bounding_box(edge.t0(), edge.t1());
+        lowest = smaller_exact(
+            lowest,
+            b.min.x,
+            "bounds of exact boxes, the lowest of which bounds the profile; a tie changes nothing",
+        );
+        highest = larger_exact(
+            highest,
+            b.max.x,
+            "bounds of exact boxes, the highest of which bounds the profile; a tie changes nothing",
+        );
+    }
+    (lowest, highest)
+}
+
+/// True if a turn of the profile `p` about `axis` by `angle` leaves a gap between its ends below the minimum size:
+/// the arc of the point of the profile farthest from the axis over the rest of the full turn does not surely reach
+/// it (within the tolerance of the profile it fails as below it, as [`SweepError::TooShort`] does). Such a turn is a
+/// full turn.
+///
+/// Decision: the gap is measured at the farthest point of the profile, the reverse of [`SweepError::TooShort`]. The
+/// end faces then move by at most the minimum size, so the closed body is the same model within what the kernel can
+/// tell apart anywhere; a turn whose gap is wider stays a turn with two end faces, even if they come closer than the
+/// minimum size near the axis (with a gap of 1.75·10⁻⁴ mm at 100 mm from the axis, 8.4·10⁻⁵ mm at 48 mm), which a
+/// wedge on an axis does at every angle. Rejected: the nearest point of the profile, where the end faces come
+/// closest: it moves the geometry far from the axis by as many times the minimum size as the profile is farther out
+/// than in, with no bound for a profile near the axis, and a profile that touches the axis would close at every
+/// angle, because the gap there is 0.
+fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool {
+    let Some(frame) = Frame::new(axis.origin(), axis.direction(), axis.direction().cross(p.normal)) else {
+        return false;
+    };
+    let (lowest, highest) = extent_across(world, p, &Transform::IDENTITY, &frame);
+    let reach = larger_exact(
+        highest,
+        -lowest,
+        "bounds of exact boxes about one axis, the larger of which is the reach; a tie changes nothing",
+    );
+    let tol = tolerance(world, p);
+    match compare_with_tolerance(reach * (TAU - angle), MIN_FEATURE_FACTOR * tol, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
 /// Decides everything about the sweep of the profile `p` by `motions` before anything is created (see [`Plan`]).
 ///
 /// Per segment, with N the normal of the profile there:
@@ -503,26 +558,7 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                 }
                 let across = normal.cross(a);
                 let frame = Frame::new(axis.origin(), a, across).expect("the axis lies in the plane of the profile");
-                let local = frame.to_world().inverse();
-                let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
-                for &e in &p.edges {
-                    let edge = world.edge(e);
-                    let b = edge
-                        .curve()
-                        .transformed(place)
-                        .transformed(&local)
-                        .bounding_box(edge.t0(), edge.t1());
-                    lowest = smaller_exact(
-                        lowest,
-                        b.min.x,
-                        "bounds of exact boxes, the lowest of which bounds the profile; a tie changes nothing",
-                    );
-                    highest = larger_exact(
-                        highest,
-                        b.max.x,
-                        "bounds of exact boxes, the highest of which bounds the profile; a tie changes nothing",
-                    );
-                }
+                let (lowest, highest) = extent_across(world, p, place, &frame);
                 // Within the tolerance of the profile, an extent across the axis reaches up to it, not over it.
                 let (over, under) = (classify(highest, tol), classify(lowest, tol));
                 if over == Comparison::Greater && under == Comparison::Less {
@@ -635,7 +671,8 @@ pub(crate) fn revolve(
         "a profile is revolved by an angle in (0, 2π], got {angle}"
     );
     Trace::span(Span::Revolve, Module::Operations, || {
-        let full = compare_exact(angle, TAU, "an angle as given: a full turn is given as 2π") == Ordering::Equal;
+        let closes = profile(world, profile_body).is_some_and(|p| closes_the_turn(world, &p, axis, angle));
+        let (angle, full) = if closes { (TAU, true) } else { (angle, false) };
         product(world, profile_body, vec![Motion::Turn(*axis, angle)], full, body, name)
     })
 }
