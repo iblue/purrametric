@@ -1,0 +1,2 @@
+blend.A | chain of 3 edges, convex, cross section Some(2.0)
+blend.failed | Unsupported(Surface(EdgeId(22)))

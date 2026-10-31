@@ -1,0 +1,16 @@
+description = "A block 25 x 15 x 25 with a blind bore and two counterbored cross holes, four edges rounded with r = 5, then one more edge with r = 4. From r = 2.8 the contact curve stays on its support beyond the end of the chain, and no face ends it there. Up to r = 2 it builds."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.NoCap"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 36
+vertices = 20
+genus = 1
+volume = 6747.2045503009795
+area = 3605.8393049758906
+centroid = [-0.03965176807735426, -13.209396112551092, -7.802983232436037]

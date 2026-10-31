@@ -1,0 +1,20 @@
+blend.A | chain of 1 edges, convex, cross section Some(64.77); chain of 1 edges, convex, cross section Some(64.77)
+blend.B1 | torus R=11.430000000000007 r=64.77: normal_reversed false, radius 64.77, width 64.7700
+blend.B1 | torus R=11.430000000000007 r=64.77: normal_reversed false, radius 64.77, width 64.7700
+blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
+blend.B2 | 
+blend.B6 | 2 pieces, 4 curves, 0 corners, supports [FaceId(1), FaceId(2), FaceId(3)]
+blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 4 curves became edges
+ssi.closed-form | torus R=11.430000000000007 r=64.77 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | torus R=11.430000000000007 r=64.77 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | torus R=11.430000000000007 r=64.77 x torus R=11.430000000000007 r=64.77: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points []
+blend.C2 | 0 cuts: ; 0 points
+blend.C3 | 0 points in 0 groups
+blend.C4 | 4 strips: [FaceId(2), FaceId(3), FaceId(8), FaceId(11)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(3), FaceId(8), FaceId(11)}
+blend.C6 | 2 regions, 2 kept
+blend.C7 | 2 new faces
+blend.D | check_topology: 0 errors

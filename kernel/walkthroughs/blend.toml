@@ -227,25 +227,53 @@ why = "The opening of the edge becomes smooth along it: the closed form of the c
 part = "bugs/partly-revolved-region-rounded-r29-and-r11-then-an-edge-r1"
 stops = [[1.0, "Operation.Blend.Unsupported.RunOut"]]
 
-[[uncovered]]
-error = "Operation.Blend.ConsumesBody"
-reason = "Reached by a round whose ball touches every support in a pole, the rim of a lens with its inscribed ball, which the unit test of the blend builds; no part has it."
+[[case]]
+id = "consumes-body"
+title = "Rounds that leave only their ball"
+group = "error"
+why = "Both rims of a cylinder as high as wide, rounded with its radius: the supports go with their strips, and nothing of the body stays between the rounds."
+part = "fillet/both-rims-of-a-cylinder-as-high-as-wide"
+stops = [[64.77, "Built"], [76.2, "Operation.Blend.ConsumesBody"]]
 
-[[uncovered]]
-error = "Operation.Blend.NoCap"
-reason = "Needs a contact curve that stays on its support beyond the end of its chain with no end face that closes it. The unit tests of the blend build it (the end of a chain where the next edge continues it tangentially); no part keeps it."
+[[case]]
+id = "no-cap"
+title = "No face caps the end of a round"
+group = "error"
+why = "The contact curve stays on its support beyond the vertex where the chain ends, and neither a face nor the continuation of an edge ends it there."
+part = "fillet/round-of-an-edge-of-a-block-with-bores-that-no-face-caps"
+stops = [[2.0, "Built"], [4.0, "Operation.Blend.NoCap"]]
 
-[[uncovered]]
-error = "Operation.Blend.Breakthrough"
-reason = "Needs a sheet that passes through a face beside its strip, a cavity or a bore just below the edge. The unit test of the blend builds it; no part keeps it."
+[[case]]
+id = "breakthrough"
+title = "Round breaks into a pocket"
+group = "error"
+why = "The round of an outer corner reaches the corner of the pocket behind a thin rim: the sheet cuts the floor of the pocket, a face that no strip borders."
+part = "fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it"
+stops = [[3.5, "Built"], [5.0, "Operation.Blend.Breakthrough"]]
 
-[[uncovered]]
-error = "Operation.Blend.Unsupported.Ring"
-reason = "Needs a closed contact curve that runs along the boundary of its support, crosses a smooth edge of it or meets another contact curve. No model in the parts reaches it; a closed contact curve that crosses a sharp edge builds."
+[[case]]
+id = "unsupported-ring"
+title = "Closed contact curve meets another"
+group = "error"
+why = "The closed contact curve of a ring edge meets the contact curve of the edges around it, a case the ring pieces do not resolve yet."
+part = "fillet/rim-of-a-link-with-two-eyes"
+stops = [[3.5, "Built"], [5.0, "Operation.Blend.Unsupported.Ring"]]
 
-[[uncovered]]
-error = "Operation.Blend.Unsupported.Surface"
-reason = "Needs a pole on a piece with an end that is no joint, or a change of support on the other side of a piece with a pole. No model in the parts reaches it; a pole between two joints builds."
+[[case]]
+id = "unsupported-surface"
+title = "Pole at an end of a piece"
+group = "error"
+why = "A piece of a round whose contact curve is a pole ends elsewhere than at a joint or around its ring."
+part = "fillet/foot-of-a-slot-shaped-boss-on-a-rounded-ring"
+stops = [[1.0, "Built"], [2.0, "Operation.Blend.Unsupported.Surface"]]
+
+[[case]]
+id = "unsupported-strip"
+title = "Contact curves share a stretch"
+group = "error"
+why = "Two contact curves lie on each other along a part of a support, not along all of it: the support would have to be split by one and lost whole beside the other."
+part = "fillet/rounds-of-a-plate-of-four-lobes-sharing-a-contact-curve-in-part"
+stops = [[2.0, "Operation.Blend.Unsupported.Strip"]]
 
 [[uncovered]]
 error = "Operation.Blend.ToleranceExceeded"
@@ -254,10 +282,6 @@ reason = "Needs a group of points beyond MAX_LOCAL_TOL. No model in the parts an
 [[uncovered]]
 error = "Operation.Blend.BelowMinimumSize"
 reason = "Needs two vertices of the body in one group of the sewing. No model in the parts and the radius scans reached it."
-
-[[uncovered]]
-error = "Operation.Blend.Unsupported.Strip"
-reason = "Needs two contact curves that lie on each other along a part only. No model in the parts and the radius scans reached it."
 
 [[uncovered]]
 error = "Operation.Blend.SlitEdge"

@@ -1,0 +1,17 @@
+blend.A | chain of 1 edges, convex, cross section Some(76.2); chain of 1 edges, convex, cross section Some(76.2)
+blend.B1 | sphere r=76.2: normal_reversed false, radius 76.2, width 76.2000
+blend.B1 | sphere r=76.2: normal_reversed false, radius 76.2, width 76.2000
+blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
+blend.B2 | 
+blend.B6 | 2 pieces, 1 curves, 0 corners, supports [FaceId(1), FaceId(2), FaceId(3)]
+blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 1 curves became edges
+ssi.closed-form | sphere r=76.2 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=76.2 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=76.2 x sphere r=76.2: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+blend.C2 | 0 cuts: ; 0 points
+blend.C3 | 0 points in 0 groups
+blend.C4 | 3 strips: [FaceId(1), FaceId(2), FaceId(3)]
+blend.failed | ConsumesBody(EdgeId(1))

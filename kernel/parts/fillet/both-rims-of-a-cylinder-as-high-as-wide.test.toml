@@ -1,0 +1,16 @@
+description = "A cylinder of radius 76.2 and height 152.4 with both rims rounded with its own radius: the two rounds meet in the circle at half the height, and of the body nothing would be left but their ball. Up to r = 64.77 it builds."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.ConsumesBody"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 2779999.913320515
+area = 109448.81548505952
+centroid = [-112.68742382526398, 5.368968471884729, 76.2]
