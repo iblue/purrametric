@@ -844,7 +844,7 @@ impl<'g> Job<'g> {
             Surface::Sphere(_) => (-FRAC_PI_2, FRAC_PI_2),
             // The generator from the apex outwards, as far as the farthest point of the curve from the apex.
             Surface::Cone(c) => {
-                let apex = self.surface.eval(0.0, c.apex_v());
+                let apex = c.apex();
                 let reach = self.curve.bounding_box(self.t0, self.t1);
                 let far = reach.corners().iter().map(|p| p.dist(apex)).fold(0.0, |a, b| {
                     larger_exact(

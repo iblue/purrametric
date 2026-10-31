@@ -125,13 +125,6 @@ fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) 
     Ok(Some(geometry))
 }
 
-/// The apex of a cone.
-fn apex(cone: &Cone) -> Vec3 {
-    let f = cone.frame();
-    let (_, cos) = sin_cos(cone.half_angle());
-    f.origin() + f.z() * (cone.apex_v() * cos)
-}
-
 /// The generators of a cone in the directions `ds` from its apex, each a line from the apex (shared as the point
 /// `apex`) along the generator: on the cone the line of constant u from v at the apex, on `other` the curve of `lift`.
 /// A direction decided as a touch within a tolerance misses the cone by a small angle ε, |d · z − cos α| / sin α; its
@@ -146,7 +139,7 @@ fn generators(
     geometry: &mut Geometry,
 ) -> Result<(), Unclosed> {
     let f = cone.frame();
-    let top = apex(cone);
+    let top = cone.apex();
     let point = geometry.points.len();
     geometry.points.push(IntersectionPoint {
         position: top,
@@ -241,7 +234,7 @@ fn plane_cone(
     if n.is_parallel_within(z, s, tol) {
         return Ok(None);
     }
-    let top = apex(cone);
+    let top = cone.apex();
     let (sin, cos) = sin_cos(cone.half_angle());
     let mut geometry = Geometry::default();
     // The distance of the apex from the plane against the tolerance: within it the plane runs through the apex.
@@ -460,7 +453,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
 /// Two cones with a common apex, not about a common axis: their common generators.
 fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (zx, zy) = (x.frame().z(), y.frame().z());
-    if !apex(x).coincides(apex(y), tol) || zx.is_parallel_within(zy, size(pair.region), tol) {
+    if !x.apex().coincides(y.apex(), tol) || zx.is_parallel_within(zy, size(pair.region), tol) {
         return Ok(None);
     }
     let (_, cx) = sin_cos(x.half_angle());
@@ -565,7 +558,7 @@ mod tests {
             2.0,
             std::f64::consts::FRAC_PI_6,
         );
-        assert!(apex(&c).length() < 1e-12, "the apex lies at the origin");
+        assert!(c.apex().length() < 1e-12, "the apex lies at the origin");
         Surface::Cone(c)
     }
 
@@ -651,7 +644,7 @@ mod tests {
         let (s, co) = sin_cos(half);
         let k = Surface::Cone(Cone::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z), s / co, half));
         let Surface::Cone(c) = &k else { unreachable!() };
-        assert!(apex(c).length() < 1e-9, "the apex lies at the origin");
+        assert!(c.apex().length() < 1e-9, "the apex lies at the origin");
         let (g, t) = (Vec3::new(s, 0.0, co), Vec3::new(co, 0.0, -s));
         let size = region(&k, &k).space.diagonal();
         let tilted = |phi: f64| {
@@ -761,7 +754,7 @@ mod tests {
         let height = 2.0;
         let radius = height * pm_numerics::tan(std::f64::consts::FRAC_PI_6);
         let tilted = Cone::new(frame(w * height, w), radius, std::f64::consts::FRAC_PI_6);
-        assert!(apex(&tilted).length() < 1e-12, "the same apex");
+        assert!(tilted.apex().length() < 1e-12, "the same apex");
         let x = intersect(&a, &Surface::Cone(tilted));
         assert_eq!(x.branches.len(), 2, "the cones cross along two generators");
         for br in &x.branches {

@@ -86,6 +86,16 @@ impl Cone {
         -self.radius / s
     }
 
+    /// The apex, the point of the axis at v = [`Cone::apex_v`]: exactly on the axis, where `eval` at the apex leaves a
+    /// rounding of the vanishing radius across it.
+    ///
+    /// # Cost
+    /// One sine and cosine.
+    pub fn apex(&self) -> Vec3 {
+        let (_, c) = sin_cos(self.half_angle);
+        self.frame.origin() + self.frame.z() * (self.apex_v() * c)
+    }
+
     /// The radius ρ(v) = radius + v·sin α of the circle at v.
     pub fn radius_at(&self, v: f64) -> f64 {
         let (s, _) = sin_cos(self.half_angle);
@@ -342,6 +352,20 @@ mod tests {
         assert_eq!(d.range.min.y, c.apex_v());
         assert!(c.radius_at(c.apex_v()).abs() < 1e-15);
         let apex = c.eval(0.0, c.apex_v());
+        assert!(apex.dist(c.eval(2.0, c.apex_v())) < 1e-14);
+    }
+
+    #[test]
+    fn the_apex_lies_on_the_axis_where_the_surface_meets_it() {
+        let c = cone();
+        let apex = c.apex();
+        let f = c.frame();
+        let across = apex - f.origin() - f.z() * (apex - f.origin()).dot(f.z());
+        assert!(
+            across.length() < 1e-15,
+            "on the axis up to the rounding of the projection"
+        );
+        assert!(apex.dist(c.eval(0.0, c.apex_v())) < 1e-14);
         assert!(apex.dist(c.eval(2.0, c.apex_v())) < 1e-14);
     }
 
