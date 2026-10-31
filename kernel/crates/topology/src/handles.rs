@@ -406,6 +406,9 @@ impl<'w> LoopRef<'w> {
     /// sides of a triangle on a cone that meet at its apex, half a turn apart. Such a junction says nothing about
     /// the chain and is not tested.
     ///
+    /// The last lane is not compared with the first: a loop around the surface closes there by its winding, a whole
+    /// period.
+    ///
     /// # Cost
     /// O(1) on a surface without periods, else two evaluations of curves in the parameter plane per lane, and at a
     /// junction whose ends lie periods apart the test for a pole.

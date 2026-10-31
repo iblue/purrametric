@@ -908,6 +908,55 @@ fn the_fold_check_finds_a_face_that_folds_its_surface_and_no_fold_beside_it() {
     assert_eq!(world.fold_check(None), vec![]);
 }
 
+/// The ring of a cylinder of radius 1 in two half circles, the second one placed `shift` along u in the parameter
+/// plane; the face and the loop of it.
+fn ring_in_halves(world: &mut World, shift: f64) -> FaceId {
+    let shell = sheet(world, 7);
+    let circle = Curve::Circle(Circle::new(frame(0.0), 1.0));
+    let start = world.add_vertex(Vec3::X, None, None);
+    let opposite = world.add_vertex(-Vec3::X, None, None);
+    let first = world.add_edge(circle.clone(), 0.0, PI, Some(start), Some(opposite), None, None);
+    let second = world.add_edge(circle, PI, TAU, Some(opposite), Some(start), None, None);
+    let along = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(1.0, 0.0)));
+    let lanes = vec![
+        LaneSpec {
+            edge: first,
+            direction: Direction::Along,
+            pcurve: along(0.0),
+        },
+        LaneSpec {
+            edge: second,
+            direction: Direction::Along,
+            pcurve: along(shift),
+        },
+    ];
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), 1.0));
+    world.add_face(
+        shell,
+        cylinder,
+        Facing::Outward,
+        name(16),
+        None,
+        vec![LoopSpec { lanes }],
+    )
+}
+
+#[test]
+fn a_lane_a_period_off_the_one_before_it_is_a_loop_that_is_not_chained() {
+    let mut chained = World::new();
+    ring_in_halves(&mut chained, 0.0);
+    name_all(&mut chained);
+    assert_eq!(chained.deep_check(None), vec![]);
+    let mut shifted = World::new();
+    let face = ring_in_halves(&mut shifted, TAU);
+    name_all(&mut shifted);
+    let r#loop = shifted.face(face).loops().next().expect("a loop").id();
+    assert_eq!(
+        shifted.deep_check(None),
+        vec![DeepCheckError::LoopNotChained { r#loop }]
+    );
+}
+
 #[test]
 fn the_full_check_finds_short_edges_and_vertices_off_their_curves() {
     let mut world = World::new();
