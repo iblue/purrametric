@@ -1410,7 +1410,7 @@ mod tests {
     use super::*;
     use crate::cone::Cone;
     use crate::eval::PCurveEval;
-    use crate::plane::Plane;
+    use crate::test_support::plane;
 
     const R: f64 = 2.0;
 
@@ -1444,12 +1444,6 @@ mod tests {
             "the bound"
         );
         assert_eq!(contact_with_deviation(3e-4).tolerance(), 3e-4, "a fit");
-    }
-
-    fn plane(origin: Vec3, normal: Vec3) -> Surface {
-        Surface::Plane(Plane::new(
-            Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"),
-        ))
     }
 
     fn section(radius: f64) -> Arc<BlendSection> {

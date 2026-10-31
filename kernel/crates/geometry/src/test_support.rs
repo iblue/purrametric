@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3, cos};
 
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
-use crate::{MAX_DERIVATIVE_ORDER, NormalCone};
+use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
 
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;
@@ -29,6 +29,13 @@ const BOUND_SAMPLES: usize = 64;
 
 /// Relative slack of a bound of a derivative against the sampled values: the rounding of the evaluation.
 const BOUND_SLACK: f64 = 1e-12;
+
+/// A plane through `origin` with the normal `normal`, its x axis any direction perpendicular to the normal.
+pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Surface {
+    Surface::Plane(Plane::new(
+        Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"),
+    ))
+}
 
 /// The quality of a bound of a derivative in closed form, exact, against the samples: the derivatives of the analytic
 /// types are sinusoids of the parameter, and over a range of at most a period the grid of [`BOUND_SAMPLES`] meets an

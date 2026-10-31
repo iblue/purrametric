@@ -2368,7 +2368,6 @@ mod tests {
     use crate::frame::Frame;
     use crate::intersection_curve::{IntersectionCurve, SurfacePair};
     use crate::line::Line;
-    use crate::plane::Plane;
     use crate::test_support::*;
     use crate::torus::Torus;
     use pm_numerics::parameter_resolution_at;
@@ -2381,12 +2380,6 @@ mod tests {
     /// How close an exact cross section comes to the closed form: Newton stops when the centres from both supports
     /// agree within its target, which near the axis of a torus moves the contact points by a few times that.
     const SECTION_MATCH: f64 = pm_numerics::LINEAR_RESOLUTION / pm_numerics::TARGET_DIVISOR;
-
-    fn plane(origin: Vec3, normal: Vec3) -> Surface {
-        Surface::Plane(Plane::new(
-            Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"),
-        ))
-    }
 
     fn circular(law: Law) -> Arc<BlendSection> {
         Arc::new(BlendSection::Circular(law))

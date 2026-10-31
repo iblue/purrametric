@@ -111,7 +111,7 @@ pub(crate) fn same_as_traced(a: &Surface, b: &Surface) -> SurfaceIntersection {
 }
 
 /// A plane through `origin` with the normal `normal`.
-fn plane(origin: Vec3, normal: Vec3) -> Surface {
+pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Surface {
     Surface::Plane(Plane::new(frame(origin, normal)))
 }
 

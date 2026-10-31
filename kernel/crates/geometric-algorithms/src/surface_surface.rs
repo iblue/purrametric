@@ -725,19 +725,10 @@ mod tests {
     use pm_numerics::{Box2, Vec2};
 
     use super::*;
+    use crate::surface_test_support::{frame, plane};
     use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
-
-    fn frame(origin: Vec3, z: Vec3) -> Frame {
-        Frame::new(origin, z, Vec3::X)
-            .or_else(|| Frame::new(origin, z, Vec3::Y))
-            .expect("not parallel")
-    }
-
-    fn plane(origin: Vec3, normal: Vec3) -> Surface {
-        Surface::Plane(Plane::new(frame(origin, normal)))
-    }
 
     fn cylinder(origin: Vec3, radius: f64) -> Surface {
         Surface::Cylinder(Cylinder::new(frame(origin, Vec3::Z), radius))

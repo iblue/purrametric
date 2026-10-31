@@ -1280,15 +1280,9 @@ mod tests {
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
-    use crate::surface_test_support::growing_blend;
+    use crate::surface_test_support::{frame, growing_blend};
 
     const TOL: f64 = LINEAR_RESOLUTION;
-
-    fn frame(origin: Vec3, z: Vec3) -> Frame {
-        Frame::new(origin, z, Vec3::X)
-            .or_else(|| Frame::new(origin, z, Vec3::Y))
-            .expect("not parallel")
-    }
 
     fn ground() -> Surface {
         Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)))

@@ -548,7 +548,7 @@ mod tests {
     use pm_geometry::Sphere;
 
     use super::*;
-    use crate::surface_test_support::{TOL, frame, on_both, region, same_as_traced};
+    use crate::surface_test_support::{TOL, frame, on_both, plane, region, same_as_traced};
     use crate::{BranchEnds, GeometricAlgorithmsSurface, IntersectionBranch, SurfaceIntersection};
 
     /// A cone with its apex at the origin about z, half angle 30°.
@@ -560,10 +560,6 @@ mod tests {
         );
         assert!(c.apex().length() < 1e-12, "the apex lies at the origin");
         Surface::Cone(c)
-    }
-
-    fn plane(origin: Vec3, normal: Vec3) -> Surface {
-        Surface::Plane(Plane::new(frame(origin, normal)))
     }
 
     fn intersect(a: &Surface, b: &Surface) -> SurfaceIntersection {
