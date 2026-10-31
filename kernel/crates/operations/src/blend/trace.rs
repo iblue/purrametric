@@ -33,7 +33,7 @@ use std::sync::Arc;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, Crossing, Transition};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
+use pm_geometric_algorithms::{BranchEnds, CurveOverlap, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{
     BLEND_MARCH_HALVINGS, BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval,
     DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve,
@@ -2878,12 +2878,17 @@ impl<'w> Builder<'w> {
                                     why,
                                 )
                             })?;
-                        if !x.overlaps.is_empty() {
-                            // The two contact curves lie on each other: a full round, whose pieces share the curve
-                            // between common corners ([`Builder::shared_contact`]); checked when the loops are built.
+                        let face = self.world.face(support);
+                        // The two contact curves lie on each other: a full round, whose pieces share the curve between
+                        // common corners ([`Builder::shared_contact`]); checked when the loops are built. Not where
+                        // they do so off the support: the extensions of two edges of one line beyond the gap between
+                        // them (the teeth of a comb) lie on each other outside the wall that ends at each tooth.
+                        let on_support = |o: &CurveOverlap| {
+                            face.classify(ca.on_support.eval((o.t0 + o.t1) / 2.0)) != Containment::Outside
+                        };
+                        if x.overlaps.iter().any(on_support) {
                             overlapping.push((i, j, support));
                         }
-                        let face = self.world.face(support);
                         for p in x.points {
                             if face.classify(ca.on_support.eval(p.t)) != Containment::Inside {
                                 continue;
