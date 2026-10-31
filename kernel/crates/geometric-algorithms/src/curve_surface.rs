@@ -1095,7 +1095,8 @@ impl<'g> Job<'g> {
 
     /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
     /// [`CONTACT_PROBE_FACTOR`] tolerances from the surface, along its whole extension. Touching if it lies on the
-    /// same side both times, otherwise piercing; also piercing if one side never leaves within the model space.
+    /// same side both times, otherwise piercing; also piercing if one side never leaves within the model space or
+    /// the curve ends first, e.g. a line of a surface at the pole it starts from, with no point before it.
     fn contact(&self, t: f64) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.curve.derivative(t).length();
@@ -1103,7 +1104,8 @@ impl<'g> Job<'g> {
             return Contact::Transversal;
         }
         let mut sides = [0.0, 0.0];
-        for (side, direction) in sides.iter_mut().zip([-1.0, 1.0]) {
+        for (side, ahead) in sides.iter_mut().zip([false, true]) {
+            let direction = if ahead { 1.0 } else { -1.0 };
             let mut step = self.tol / speed;
             while compare_exact(
                 step * speed,
@@ -1111,7 +1113,16 @@ impl<'g> Job<'g> {
                 "a way along the curve against the model space, the bound of the stepping",
             ) != Ordering::Greater
             {
-                let signed = self.probe(t + direction * step).signed;
+                let x = t + direction * step;
+                let ended = if ahead {
+                    self.curve.domain(t, x).end.is_some()
+                } else {
+                    self.curve.domain(x, t).start.is_some()
+                };
+                if ended {
+                    break;
+                }
+                let signed = self.probe(x).signed;
                 if has_left(signed, probe) {
                     *side = signed;
                     break;
@@ -2047,6 +2058,25 @@ mod tests {
         let far = circle(Vec3::new(5.0, -30.0, -50.0), Vec3::Z, 10.0);
         let x = intersect(&far, &blend, (0.0, TAU), uv);
         assert!(x.points.is_empty() && x.sections.is_empty());
+    }
+
+    #[test]
+    fn a_curve_that_ends_on_a_surface_at_a_pole_meets_it_there_and_is_not_followed_beyond() {
+        use pm_geometry::{KnotVector, NurbsSurface};
+
+        // A bilinear patch with a pole at u = 0: its parameter line in the continuation beyond v = 0 starts at the pole
+        // and has no point before it, and the plane y = 0 runs through the pole.
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::Y];
+        let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+        let line = Surface::Nurbs(Arc::new(patch))
+            .parameter_line(ParameterAxis::U, -0.5)
+            .expect("no pole");
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Y)));
+        let x = intersect(&line, &plane, (0.0, 1.0), region());
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert!(x.points[0].t.abs() < TOL, "{x:?}");
+        assert_eq!(x.points[0].contact, Contact::Transversal);
     }
 
     /// The special case against the general one: the cross section of a blend surface as a circle (its parameter line
