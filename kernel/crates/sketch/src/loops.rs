@@ -64,30 +64,14 @@ impl SketchSegment {
         departure(&self.curve, self.end_parameter(), self.reversed)
     }
 
-    /// ½ ∫ (x dy − y dx) over the segment in the direction of travel, in closed form: ½ (A × B) for a line from A to
-    /// B; ½ (o × (B − A) + σ·a·b·(t1 − t0)) for a circle or an ellipse with centre o and half axes a and b, σ = 1 if
-    /// it runs counterclockwise seen from +z.
+    /// ½ ∫ (x dy − y dx) over the segment in the direction of travel: the component z of [`Curve::area_vector`], z = 0
+    /// being the plane of the sketch.
     pub(crate) fn area(&self) -> f64 {
-        let (a, b) = (self.curve.eval(self.t0), self.curve.eval(self.t1));
-        let conic = |center: Vec3, x: Vec3, y: Vec3, axes: f64| {
-            let sigma = x.cross(y).z;
-            center.cross(b - a).z + sigma * axes * (self.t1 - self.t0)
-        };
-        let forward = 0.5
-            * match &self.curve {
-                Curve::Line(_) => a.cross(b).z,
-                Curve::Circle(c) => {
-                    let f = c.frame();
-                    conic(f.origin(), f.x(), f.y(), c.radius() * c.radius())
-                }
-                Curve::Ellipse(e) => {
-                    let f = e.frame();
-                    conic(f.origin(), f.x(), f.y(), e.major() * e.minor())
-                }
-                Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
-                    unreachable!("the curves of a sketch are those of its entities: lines, circles and ellipses")
-                }
-            };
+        let forward = self
+            .curve
+            .area_vector(self.t0, self.t1)
+            .expect("the curves of a sketch are those of its entities: lines, circles and ellipses")
+            .z;
         if self.reversed { -forward } else { forward }
     }
 }

@@ -12,7 +12,7 @@ use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
-use crate::frame::assert_rigid;
+use crate::frame::{Frame, assert_rigid};
 use crate::intersection_curve::IntersectionCurve;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -120,6 +120,32 @@ impl CurveEval for Curve {
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
+impl Curve {
+    /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; ½ (o × (B − A) + (x × y)·a·b·(t1 −
+    /// t0)) for a circle or an ellipse with centre o, axes x and y and half axes a and b. The curve lies in no
+    /// distinguished plane: projected onto a direction, this is the area that the ray from the origin sweeps along the
+    /// curve seen along that direction, e.g. its component z for a curve in the plane z = 0. Empty for every other curve,
+    /// which has no closed form.
+    ///
+    /// # Preconditions
+    /// `t0` and `t1` are finite.
+    ///
+    /// # Cost
+    /// O(1), two evaluations of the curve.
+    pub fn area_vector(&self, t0: f64, t1: f64) -> Option<Vec3> {
+        let conic = |frame: &Frame, axes: f64| {
+            let chord = self.eval(t1) - self.eval(t0);
+            (frame.origin().cross(chord) + frame.x().cross(frame.y()) * axes * (t1 - t0)) * 0.5
+        };
+        match self {
+            Curve::Line(_) => Some(self.eval(t0).cross(self.eval(t1)) * 0.5),
+            Curve::Circle(c) => Some(conic(c.frame(), c.radius() * c.radius())),
+            Curve::Ellipse(e) => Some(conic(e.frame(), e.major() * e.minor())),
+            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+        }
+    }
+}
+
 impl fmt::Display for Curve {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -151,6 +177,10 @@ impl BitHash for Curve {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::{PI, TAU};
+
+    use pm_numerics::Quadrature;
+
     use super::*;
 
     #[test]
@@ -160,6 +190,53 @@ mod tests {
         assert_eq!(c.period(), None);
         assert_eq!(c.length(0.0, 3.0), Ok(3.0));
         assert!(std::mem::size_of::<Curve>() <= 128);
+    }
+
+    /// ½ ∫ C × C′ dt by quadrature, the general way, component by component.
+    fn swept_by_quadrature(c: &Curve, t0: f64, t1: f64) -> Vec3 {
+        let component = |k: usize| {
+            let half_cross = |t: f64| c.eval(t).cross(c.derivative(t)).component(k) / 2.0;
+            Quadrature::integrate(half_cross, t0, t1, 1e-12).expect("a smooth integrand")
+        };
+        Vec3::new(component(0), component(1), component(2))
+    }
+
+    #[test]
+    fn the_area_vector_is_the_integral_of_the_general_way() {
+        let tilted = Frame::new(
+            Vec3::new(1.0, -2.0, 3.0),
+            Vec3::new(1.0, 2.0, 2.0),
+            Vec3::new(2.0, 1.0, -2.0),
+        )
+        .expect("not parallel");
+        let flipped = Frame::from_axes(Vec3::new(4.0, 1.0, 0.0), Vec3::X, -Vec3::Y, -Vec3::Z);
+        let curves = [
+            (Curve::Line(Line::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y)), -1.0, 4.0),
+            (Curve::Circle(Circle::new(flipped, 2.0)), 0.3, 2.0),
+            (Curve::Circle(Circle::new(tilted, 2.5)), -1.0, 4.0),
+            (Curve::Ellipse(Ellipse::new(tilted, 3.0, 1.5)), 0.5, 5.0),
+        ];
+        for (curve, t0, t1) in curves {
+            let closed = curve.area_vector(t0, t1).expect("a closed form");
+            let general = swept_by_quadrature(&curve, t0, t1);
+            assert!(closed.dist(general) < 1e-10, "{curve}: {closed:?} {general:?}");
+        }
+    }
+
+    #[test]
+    fn a_full_turn_sweeps_the_area_of_the_curve_wherever_the_origin_lies() {
+        let frame = Frame::new(Vec3::new(5.0, -3.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.0)).area_vector(0.0, TAU);
+        assert!(circle.expect("a closed form").dist(Vec3::Z * (PI * 4.0)) < 1e-14);
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0)).area_vector(1.0, 1.0 + TAU);
+        assert!(ellipse.expect("a closed form").dist(Vec3::Z * (PI * 6.0)) < 1e-13);
+    }
+
+    #[test]
+    fn a_curve_without_a_closed_form_has_no_area_vector() {
+        let k = std::sync::Arc::new(crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let nurbs = NurbsCurve::new(k, vec![Vec3::ZERO, Vec3::X], Vec::new()).expect("a regular segment");
+        assert_eq!(Curve::Nurbs(Arc::new(nurbs)).area_vector(0.0, 1.0), None);
     }
 
     #[test]
