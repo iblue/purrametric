@@ -152,8 +152,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, larger_exact, largest_exact,
-    same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
+    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
+    largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -2561,8 +2561,9 @@ impl<'s> Search<'s> {
         let zoned = Arc::new(open.with_touch_zones(zones));
         // The guide stays, but the pieces in a zone are built anew, and the corrector may give out before them: the
         // branch reaches as far as its pieces do there, as in the walk, which read the curve without the zones.
+        // Where the zones leave no piece at all the curve has no parameter left, and the branch stays as it was walked.
         let reach = zoned.domain(t0, t1);
-        let Some(range) = reach.range else {
+        let Some(range) = reach.range.filter(|r| !is_sliver(r.lo(), r.hi())) else {
             return Ok((walked, singular));
         };
         let limits = [reach.start.or(limits[0]), reach.end.or(limits[1])];
