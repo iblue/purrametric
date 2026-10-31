@@ -751,7 +751,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let wedged = wedged(world, traced, &events, &points, &curve_edges, &split_pieces);
+    let wedged = wedged(
+        world,
+        traced,
+        &events,
+        &points,
+        &curve_edges,
+        &split_pieces,
+        &edge_ranges,
+    );
     // The continuations of edges: on the support (imprinted with the curve of the edge there, bounding the strip with
     // the contact curve they end) and on the face beyond the edge (a link of its path in C5). Each with all its pieces,
     // as the contact curves: an event of another piece splits it in C4 like any curve of the sheet, and the strip and
@@ -894,7 +902,24 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
 
     // C5: crossing faces rerouted along their cuts.
-    let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
+    // The vertices on the sheet; not those only cuts beyond the contact curves of their piece end at, which no region
+    // holds and no face reaches for: the ends of such a cut on an edge of a wall anchor nothing.
+    let mut sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
+    let cut_ends = |dead: bool| -> BTreeSet<VertexId> {
+        cuts.iter()
+            .zip(&beyond_contacts)
+            .filter(|&(_, &beyond)| beyond == dead)
+            .flat_map(|(c, _)| c.ends.into_iter().flatten())
+            .filter_map(|k| points[k].vertex)
+            .collect()
+    };
+    let corners: BTreeSet<VertexId> = points[..sheet.corners.len()].iter().filter_map(|p| p.vertex).collect();
+    let live = cut_ends(false);
+    for v in cut_ends(true) {
+        if !live.contains(&v) && !corners.contains(&v) {
+            sheet_vertices.remove(&v);
+        }
+    }
     let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
     let strip_edges: BTreeSet<EdgeId> = strips
         .iter()
@@ -973,7 +998,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }
     }
 
-    let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges);
+    let chosen = choose(
+        world,
+        body,
+        traced,
+        &all_regions,
+        &lost,
+        &cuts,
+        &free_edges,
+        &edge_ranges,
+    );
     let stays = chosen.as_deref().ok();
     if let Some(f) = broken_into(world, traced, (&all_regions, stays), &lost, &cuts, &on_paths) {
         return Err(BlendError::Breakthrough(f));
@@ -1537,6 +1571,7 @@ fn wedged(
     points: &[SewPoint],
     curve_edges: &[EdgeId],
     split_pieces: &[EdgePieces],
+    edge_ranges: &[(f64, f64)],
 ) -> BTreeSet<EdgeId> {
     let sheet = &traced.sheet;
     let mut out = BTreeSet::new();
@@ -1566,6 +1601,12 @@ fn wedged(
             // An event in the group of a corner at an end of the curve is that corner: the curve meets the piece only
             // where it ends, and enters no wedge there.
             if ends.contains(&Some(v)) {
+                continue;
+            }
+            // Beyond the contact curves of piece i it has no wedge ([`in_another_wedge`]).
+            let (a, b) = traced.pieces[i].range;
+            let u = traced.pieces[i].blended.section_through(point.position, (a + b) / 2.0);
+            if u.is_ok_and(|u| beyond_contacts_at(traced, i, u, edge_ranges[i])) {
                 continue;
             }
             // At a mitre the end nearest to the event: two edges that close a loop meet in a mitre at either end.
@@ -2186,10 +2227,19 @@ fn beyond_its_contacts(traced: &Traced, cut: &SewCut, edge_range: (f64, f64)) ->
     let (a, b) = piece.range;
     let uv = cut.on_piece.eval((cut.t0 + cut.t1) / 2.0);
     let u = piece.blended.place_of(uv, (a + b) / 2.0).x;
+    beyond_contacts_at(traced, cut.piece, u, edge_range)
+}
+
+/// Whether the cross section at `u` of the piece `i` lies beyond the end of its edge (over `edge_range` before the
+/// splits) where neither contact curve of the piece lies on a support or on an edge.
+///
+/// # Cost
+/// A walk over the rim of the piece.
+fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64)) -> bool {
     if Range::new(edge_range.0, edge_range.1).holds(u) == Placement::Within {
         return false;
     }
-    !traced.sheet.pieces[cut.piece].loops.iter().flatten().any(|l| {
+    !traced.sheet.pieces[i].loops.iter().flatten().any(|l| {
         let c = &traced.sheet.curves[l.curve];
         match c.kind {
             SheetCurveKind::Contact(..) => Range::new(c.t0, c.t1).holds(u) == Placement::Within,
@@ -3178,6 +3228,7 @@ fn choose(
     lost: &BTreeSet<FaceId>,
     cuts: &[SewCut],
     free_edges: &BTreeSet<EdgeId>,
+    edge_ranges: &[(f64, f64)],
 ) -> Result<Vec<bool>, BlendError> {
     // None: undecided.
     let mut state: Vec<Option<bool>> = vec![None; regions.len()];
@@ -3188,7 +3239,7 @@ fn choose(
     }
     // First: a region of a blend in the wedge of another blend of the round goes.
     for (k, r) in regions.iter().enumerate() {
-        if state[k].is_none() && r.piece < traced.pieces.len() && in_another_wedge(world, traced, r) {
+        if state[k].is_none() && r.piece < traced.pieces.len() && in_another_wedge(world, traced, r, edge_ranges) {
             state[k] = Some(false);
         }
     }
@@ -3345,7 +3396,7 @@ fn choose(
 ///
 /// # Cost
 /// Per other piece the cross section through the point and its centre and contact points.
-fn in_another_wedge(world: &World, traced: &Traced, region: &Region) -> bool {
+fn in_another_wedge(world: &World, traced: &Traced, region: &Region, edge_ranges: &[(f64, f64)]) -> bool {
     let me = &traced.pieces[region.piece];
     let Some(uv) = probe(world, &me.blended.surface, region) else {
         return false;
@@ -3360,6 +3411,13 @@ fn in_another_wedge(world: &World, traced: &Traced, region: &Region) -> bool {
                 Comparison::Greater => other.convex,
                 Comparison::Less => !other.convex,
             })
+            // Beyond the contact curves of the other no ball of it touches anything: its wedge ends with them. The
+            // extension of the round of an edge reaches over the next edge of a slight kink, whose own round lies a
+            // hair beside that ball.
+            && other
+                .blended
+                .section_through(x, (other.range.0 + other.range.1) / 2.0)
+                .is_ok_and(|u| !beyond_contacts_at(traced, j, u, edge_ranges[j]))
     })
 }
 

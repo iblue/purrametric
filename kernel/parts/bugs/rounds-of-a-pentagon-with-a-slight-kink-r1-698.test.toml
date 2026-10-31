@@ -1,0 +1,14 @@
+description = "The prism of bugs/rounds-of-a-pentagon-with-a-slight-kink-r3 with the radius of the report, the first that failed."
+
+# Checked: on the line of the kernel's r = 1.697 and 1.7 (2,153.71 and 2,153.58).
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 12
+edges = 25
+vertices = 15
+genus = 0
+volume = 2153.6623837307366
+area = 1035.8157029922975
+centroid = [2.673166576121749, 9.4064119231251, 4.918891989039884]

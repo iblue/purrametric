@@ -1,0 +1,82 @@
+{
+  "test": "bugs/rounds-of-a-pentagon-with-a-slight-kink-r1-698",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "6ef175d168335c38",
+  "bodies": [
+    {
+      "name": "Extrude 4 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 25,
+      "vertices": 15,
+      "genus": 0,
+      "volume": 2153.6623837307366,
+      "area": 1035.8157029922975,
+      "centroid": [
+        2.673166576121749,
+        9.4064119231251,
+        4.918891989039884
+      ],
+      "min": [
+        -11.202234502545174,
+        -0.24884478602741567,
+        0.0
+      ],
+      "max": [
+        11.876663061331154,
+        15.672239921074112,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 4 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)",
+        "Extrude 4 · Side(Sketch 3 / Line 1)",
+        "Extrude 4 · Side(Sketch 3 / Line 4)",
+        "Extrude 4 · Side(Sketch 3 / Line 5)",
+        "Extrude 4 · Side(Sketch 3 / Line 6)",
+        "Extrude 4 · Side(Sketch 3 / Line 7)",
+        "Extrude 4 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 4 · Side(Sketch 3 / Line 1), Extrude 4 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 4 · Side(Sketch 3 / Line 4), Extrude 4 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 4 · Side(Sketch 3 / Line 5), Extrude 4 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 4 · Side(Sketch 3 / Line 6), Extrude 4 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 4 · Side(Sketch 3 / Line 7), Extrude 4 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 88,
+        "Projections": 9
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 423,
+        "Projections": 9,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 107,
+        "CurveEvaluations": 8556,
+        "CurveSurfaceIntersections": 139,
+        "LeafCopies": 11,
+        "NewtonSolves": 212,
+        "NewtonSteps": 93,
+        "Projections": 1602,
+        "QuadratureIntervals": 15,
+        "RootSteps": 477,
+        "SurfaceEvaluations": 6109,
+        "SurfaceIntersections": 23
+      }
+    }
+  ]
+}
