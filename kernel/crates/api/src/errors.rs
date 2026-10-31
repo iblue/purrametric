@@ -450,22 +450,26 @@ impl Coded for SketchError {
 }
 
 /// The code of the first violation, the body and then the objects and numbers of every violation, so that the UI
-/// can mark every place. Only one kind of violation exists so far; with more, the first one names the code.
+/// can mark every place.
 impl Coded for CheckFailure {
     fn describe(&self, data: &mut ErrorData) {
         data.segment("Check");
-        let mut violations = Vec::new();
-        for error in &self.errors {
-            match error {
-                CheckError::EdgeTooShort { edge, length } => violations.push(("EdgeTooShort", edge, *length)),
-            }
-        }
-        if let Some((segment, _, _)) = violations.first() {
-            data.segment(segment);
+        if let Some(first) = self.errors.first() {
+            data.segment(match first {
+                CheckError::EdgeTooShort { .. } => "EdgeTooShort",
+                CheckError::LoopsCoincide { .. } => "LoopsCoincide",
+            });
         }
         data.objects([&self.body]);
-        for (_, edge, length) in violations {
-            data.objects([edge]).number(length);
+        for error in &self.errors {
+            match error {
+                CheckError::EdgeTooShort { edge, length } => {
+                    data.objects([edge]).number(*length);
+                }
+                CheckError::LoopsCoincide { face, edges } => {
+                    data.objects([face, &edges[0], &edges[1]]);
+                }
+            }
         }
     }
 }
@@ -732,6 +736,23 @@ mod tests {
         assert_eq!(view.code, "Check.EdgeTooShort");
         assert_eq!(view.objects.len(), 3);
         assert_eq!(view.numbers, vec![0.001, 0.002]);
+    }
+
+    #[test]
+    fn a_check_failure_names_the_face_and_the_edges_of_loops_on_each_other() {
+        let mut names = NameTable::new();
+        let edge = |n| Name::numbered(None, Token::Line, n);
+        let failure = CheckFailure {
+            body: face(),
+            errors: vec![CheckError::LoopsCoincide {
+                face: face(),
+                edges: [edge(1), edge(2)],
+            }],
+        };
+        let view = error_view(&FeatureError::Check(failure), &mut names);
+        assert_eq!(view.code, "Check.LoopsCoincide");
+        assert_eq!(view.objects.len(), 4);
+        assert!(view.numbers.is_empty());
     }
 
     #[test]

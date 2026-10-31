@@ -274,13 +274,17 @@ impl<'a> Regeneration<'a> {
     /// O(objects of the world) for the topology plus a few evaluations per edge of the body.
     fn check(&self, body: BodyId) -> Result<(), FeatureError> {
         let world = self.state.world();
-        let mut too_short = Vec::new();
+        let mut violations = Vec::new();
         let mut bugs = Vec::new();
         for error in world.deep_check(Some(body)) {
             match error {
-                DeepCheckError::EdgeTooShort { edge, length } => too_short.push(CheckError::EdgeTooShort {
+                DeepCheckError::EdgeTooShort { edge, length } => violations.push(CheckError::EdgeTooShort {
                     edge: self.state.name_of(Located::Edge(edge)),
                     length,
+                }),
+                DeepCheckError::LoopsCoincide { face, edges } => violations.push(CheckError::LoopsCoincide {
+                    face: self.state.name_of(Located::Face(face)),
+                    edges: edges.map(|e| self.state.name_of(Located::Edge(e))),
                 }),
                 other => bugs.push(other),
             }
@@ -294,12 +298,12 @@ impl<'a> Regeneration<'a> {
                 format!("the full check of the result found {bugs:?}"),
             );
         }
-        if too_short.is_empty() {
+        if violations.is_empty() {
             Ok(())
         } else {
             Err(FeatureError::Check(CheckFailure {
                 body: name,
-                errors: too_short,
+                errors: violations,
             }))
         }
     }

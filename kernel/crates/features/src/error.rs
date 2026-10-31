@@ -222,7 +222,8 @@ pub struct CheckFailure {
 }
 
 /// A violation of the minimum size in the result of a feature: a failure, not a bug, because it depends on the model
-/// and the user has to change a dimension.
+/// and the user has to change a dimension. An edge can be too short, and a face can have no width at all between two
+/// of its loops.
 ///
 /// The other findings of the full check (a violated invariant of the topology, geometry beyond the tolerances) are
 /// bugs of the operation that left them and arrive as [`FeatureError::Internal`]. The width and the waist of faces are
@@ -235,6 +236,14 @@ pub enum CheckError {
         edge: Name,
         /// Its length.
         length: f64,
+    },
+    /// Two loops of a face of the result lie on each other along these two edges, e.g. where a round consumes
+    /// exactly the width of a rim.
+    LoopsCoincide {
+        /// The face.
+        face: Name,
+        /// The two edges on each other.
+        edges: [Name; 2],
     },
 }
 
