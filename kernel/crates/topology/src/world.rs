@@ -121,6 +121,39 @@ impl World {
         &self.vertices
     }
 
+    /// The name of the body, empty if it does not live in this world, e.g. after an operation that failed removed it.
+    ///
+    /// # Cost
+    /// O(1), a clone of a shared name.
+    pub fn body_name(&self, id: BodyId) -> Option<Name> {
+        self.bodies.try_get(id).map(|b| b.name().clone())
+    }
+
+    /// The name of the face, empty if it does not live in this world.
+    ///
+    /// # Cost
+    /// As [`World::body_name`].
+    pub fn face_name(&self, id: FaceId) -> Option<Name> {
+        self.faces.try_get(id).map(|f| f.name().clone())
+    }
+
+    /// The name of the edge, empty if it does not live in this world or has no name yet (an edge that a running
+    /// feature creates).
+    ///
+    /// # Cost
+    /// As [`World::body_name`].
+    pub fn edge_name(&self, id: EdgeId) -> Option<Name> {
+        self.edges.try_get(id).and_then(|e| e.name().cloned())
+    }
+
+    /// The name of the vertex, empty if it does not live in this world or has no name yet.
+    ///
+    /// # Cost
+    /// As [`World::body_name`].
+    pub fn vertex_name(&self, id: VertexId) -> Option<Name> {
+        self.vertices.try_get(id).and_then(|v| v.name().cloned())
+    }
+
     /// True if `other` is an unchanged clone of this world: every arena is the same version of the same family
     /// ([`Arena::same_version`]). A world changed and changed back is another version, so false answers "maybe
     /// equal", true "certainly equal".

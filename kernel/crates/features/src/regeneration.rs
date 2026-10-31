@@ -11,7 +11,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, BooleanError, BooleanResult, CandidatePair};
-use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
+use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
 use crate::error::{CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, OperationKind};
@@ -174,27 +174,23 @@ impl<'a> Regeneration<'a> {
         }
         result.map_err(|error| {
             let world = self.state().world();
-            let face = |f: FaceId| world.faces().try_get(f).map(|x| x.name().clone());
-            let edge = |e: EdgeId| world.edges().try_get(e).and_then(|x| x.name().cloned());
-            let vertex = |v: VertexId| world.vertices().try_get(v).and_then(|x| x.name().cloned());
-            let body = |b: BodyId| world.bodies().try_get(b).map(|x| x.name().clone());
             let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
                 BooleanError::OpenOperand(b) | BooleanError::SheetOperands(b) | BooleanError::NotDividing(b) => {
-                    (vec![body(*b)], None)
+                    (vec![world.body_name(*b)], None)
                 }
                 BooleanError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
-                BooleanError::BelowMinimumSize(a, b) => (vec![vertex(*a), vertex(*b)], None),
-                BooleanError::NotManifold(edges) => (edges.iter().map(|&e| edge(e)).collect(), None),
-                BooleanError::SeamedRing(e) => (vec![edge(*e)], None),
-                BooleanError::Touching(a, b) => (vec![face(*a), face(*b)], None),
+                BooleanError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
+                BooleanError::NotManifold(edges) => (edges.iter().map(|&e| world.edge_name(e)).collect(), None),
+                BooleanError::SeamedRing(e) => (vec![world.edge_name(*e)], None),
+                BooleanError::Touching(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
                 BooleanError::IntersectionFailed(pair, why) => {
                     let objects = match *pair {
-                        CandidatePair::VertexVertex(a, b) => vec![vertex(a), vertex(b)],
-                        CandidatePair::VertexEdge(v, e) => vec![vertex(v), edge(e)],
-                        CandidatePair::EdgeEdge(a, b) => vec![edge(a), edge(b)],
-                        CandidatePair::VertexFace(v, f) => vec![vertex(v), face(f)],
-                        CandidatePair::EdgeFace(e, f) => vec![edge(e), face(f)],
-                        CandidatePair::FaceFace(a, b) => vec![face(a), face(b)],
+                        CandidatePair::VertexVertex(a, b) => vec![world.vertex_name(a), world.vertex_name(b)],
+                        CandidatePair::VertexEdge(v, e) => vec![world.vertex_name(v), world.edge_name(e)],
+                        CandidatePair::EdgeEdge(a, b) => vec![world.edge_name(a), world.edge_name(b)],
+                        CandidatePair::VertexFace(v, f) => vec![world.vertex_name(v), world.face_name(f)],
+                        CandidatePair::EdgeFace(e, f) => vec![world.edge_name(e), world.face_name(f)],
+                        CandidatePair::FaceFace(a, b) => vec![world.face_name(a), world.face_name(b)],
                     };
                     (objects, Some(why.near()))
                 }

@@ -532,6 +532,29 @@ fn the_faces_of_an_edge_are_those_of_its_lanes_and_those_of_a_vertex_each_once()
 }
 
 #[test]
+fn the_name_of_an_object_is_empty_if_it_is_gone_or_has_none_yet() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let (face, edge, vertex) = {
+        let b = world.body(body);
+        (
+            b.faces().next().expect("faces"),
+            b.edges().next().expect("edges"),
+            b.vertices().next().expect("vertices"),
+        )
+    };
+    let (face, edge, vertex) = (face.id(), edge.id(), vertex.id());
+    assert_eq!(world.body_name(body), Some(name(1)));
+    assert_eq!(world.face_name(face), Some(world.face(face).name().clone()));
+    assert_eq!(world.edge_name(edge), world.edge(edge).name().cloned());
+    assert_eq!(world.vertex_name(vertex), world.vertex(vertex).name().cloned());
+    let fresh = world.add_vertex(Vec3::new(5.0, 5.0, 5.0), None, None);
+    assert_eq!(world.vertex_name(fresh), None, "a vertex without a name yet");
+    world.remove_face(face);
+    assert_eq!(world.face_name(face), None, "a removed face");
+}
+
+#[test]
 fn the_boxes_of_an_edge_and_of_a_lane_cover_the_curve_over_the_range_of_the_edge() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

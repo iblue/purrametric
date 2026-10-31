@@ -323,12 +323,9 @@ struct Chosen {
 /// the world before the blend, where the IDs of the body are those of the error; a parameter on an edge becomes its
 /// point.
 fn blend_failure(world: &World, error: BlendError) -> FeatureError {
-    let edge = |e| world.edges().try_get(e).and_then(|x| x.name().cloned());
-    let vertex = |v| world.vertices().try_get(v).and_then(|x| x.name().cloned());
-    let face = |f| world.faces().try_get(f).map(|x| x.name().clone());
     let cell = |c| match c {
-        BlendCell::Blend(e) => edge(e),
-        BlendCell::Corner(v) | BlendCell::End(_, v) => vertex(v),
+        BlendCell::Blend(e) => world.edge_name(e),
+        BlendCell::Corner(v) | BlendCell::End(_, v) => world.vertex_name(v),
     };
     let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
         BlendError::LaminarEdge(e)
@@ -337,39 +334,43 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         | BlendError::TooSmall(e)
         | BlendError::Consumed(e)
         | BlendError::ConsumesBody(e)
-        | BlendError::SplitsBody(e) => (vec![edge(*e)], None),
-        BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => (vec![vertex(*v)], None),
+        | BlendError::SplitsBody(e) => (vec![world.edge_name(*e)], None),
+        BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
+            (vec![world.vertex_name(*v)], None)
+        }
         BlendError::TooBig(e, t) => (
-            vec![edge(*e)],
+            vec![world.edge_name(*e)],
             world.edges().try_get(*e).map(|_| world.edge(*e).curve().eval(*t)),
         ),
         BlendError::IntersectionFailed(c, partner, why) => {
             let partner = match *partner {
-                SewPartner::Face(f) => face(f),
-                SewPartner::Edge(e) => edge(e),
+                SewPartner::Face(f) => world.face_name(f),
+                SewPartner::Edge(e) => world.edge_name(e),
                 SewPartner::Sheet(other) => cell(other),
             };
             (vec![cell(*c), partner], Some(why.near()))
         }
-        BlendError::Overflow(e, x) => (vec![edge(*e), edge(*x)], None),
+        BlendError::Overflow(e, x) => (vec![world.edge_name(*e), world.edge_name(*x)], None),
         BlendError::CannotExtend(what, _) => (
             vec![match *what {
-                ExtendTarget::Face(f) => face(f),
-                ExtendTarget::Edge(e) => edge(e),
+                ExtendTarget::Face(f) => world.face_name(f),
+                ExtendTarget::Edge(e) => world.edge_name(e),
             }],
             None,
         ),
         BlendError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
-        BlendError::BelowMinimumSize(a, b) => (vec![vertex(*a), vertex(*b)], None),
-        BlendError::Unclosed(f) => (vec![face(*f)], None),
+        BlendError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
+        BlendError::Unclosed(f) => (vec![world.face_name(*f)], None),
         BlendError::NotManifold(at) => (Vec::new(), at.first().copied()),
         BlendError::Unsupported(reason) => match *reason {
             BlendUnsupported::RunOut(e) | BlendUnsupported::Surface(e) | BlendUnsupported::Ring(e) => {
-                (vec![edge(e)], None)
+                (vec![world.edge_name(e)], None)
             }
-            BlendUnsupported::Overflow(e, x) | BlendUnsupported::Support(e, x) => (vec![edge(e), edge(x)], None),
-            BlendUnsupported::Vertex(v) => (vec![vertex(v)], None),
-            BlendUnsupported::Strip(f) => (vec![face(f)], None),
+            BlendUnsupported::Overflow(e, x) | BlendUnsupported::Support(e, x) => {
+                (vec![world.edge_name(e), world.edge_name(x)], None)
+            }
+            BlendUnsupported::Vertex(v) => (vec![world.vertex_name(v)], None),
+            BlendUnsupported::Strip(f) => (vec![world.face_name(f)], None),
         },
     };
     FeatureError::Operation(OperationFailure {
