@@ -213,9 +213,9 @@ impl WireNames<'_> {
         let body = *self
             .bodies
             .get(&id)
-            .ok_or_else(|| bad(format!("the name {id:?} has no node")))?;
+            .ok_or_else(|| Refusal::BadRequest(format!("the name {id:?} has no node")))?;
         if !self.open.insert(id) {
-            return Err(bad(format!("the name {id:?} embeds itself")));
+            return Err(Refusal::BadRequest(format!("the name {id:?} embeds itself")));
         }
         let name = self.body(body)?;
         self.open.remove(&id);
@@ -230,7 +230,8 @@ impl WireNames<'_> {
 
     /// The name of a node: the reverse of [`NameTable::id`]'s wire form.
     fn body(&mut self, body: &NameBody) -> Result<Name, Refusal> {
-        let token = |name: &str| Token::named(name).ok_or_else(|| bad(format!("no token is named {name}")));
+        let token =
+            |name: &str| Token::named(name).ok_or_else(|| Refusal::BadRequest(format!("no token is named {name}")));
         Ok(match body {
             NameBody::Numbered { owner, kind, number } => {
                 let owner = owner.map(|o| self.name(o)).transpose()?;
@@ -243,7 +244,8 @@ impl WireNames<'_> {
             NameBody::Vertex { around } => Name::try_vertex(self.names(around)?)?,
             NameBody::Merged { parts } => Name::try_merged(self.names(parts)?)?,
             NameBody::Linked { base, link } => {
-                let kind = LinkKind::named(&link.kind).ok_or_else(|| bad(format!("no link is a {}", link.kind)))?;
+                let kind = LinkKind::named(&link.kind)
+                    .ok_or_else(|| Refusal::BadRequest(format!("no link is a {}", link.kind)))?;
                 let evidence = self.evidence(&link.evidence)?;
                 Name::linked(
                     self.name(*base)?,
@@ -268,26 +270,27 @@ impl WireNames<'_> {
             "Stored" => view
                 .numbers
                 .iter()
-                .map(|&n| u32_of(n).ok_or_else(|| bad(format!("{n} is no stored number"))))
+                .map(|&n| u32_of(n).ok_or_else(|| Refusal::BadRequest(format!("{n} is no stored number"))))
                 .collect::<Result<Vec<u32>, Refusal>>()
                 .map(Evidence::Stored),
             "Bounded" => {
                 if view.names.len() != view.numbers.len() {
-                    return Err(bad("bounds without a side each".to_string()));
+                    return Err(Refusal::BadRequest("bounds without a side each".to_string()));
                 }
                 let entities = self.names(&view.names)?;
                 let bounds = entities
                     .into_iter()
                     .zip(&view.numbers)
                     .map(|(entity, &side)| {
-                        let side = side_of_value(side).ok_or_else(|| bad(format!("{side} is no side")))?;
+                        let side =
+                            side_of_value(side).ok_or_else(|| Refusal::BadRequest(format!("{side} is no side")))?;
                         Ok(Bound { entity, side })
                     })
                     .collect::<Result<Vec<Bound>, Refusal>>()?;
                 Ok(Evidence::bounded(bounds))
             }
             "Around" => Ok(Evidence::around(self.names(&view.names)?)),
-            other => Err(bad(format!("no evidence is {other}"))),
+            other => Err(Refusal::BadRequest(format!("no evidence is {other}"))),
         }
     }
 }
@@ -303,11 +306,6 @@ fn u32_of(value: f64) -> Option<u32> {
          number is that integer",
     ) == Ordering::Equal)
         .then_some(whole)
-}
-
-/// A refusal of names that are no names, with what is wrong for developers.
-fn bad(detail: String) -> Refusal {
-    Refusal::BadRequest(detail)
 }
 
 #[cfg(test)]

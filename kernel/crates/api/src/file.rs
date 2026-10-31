@@ -1194,9 +1194,10 @@ pub struct OpenedPart {
 /// # Cost
 /// O(size of the file), plus one solve and analysis per sketch.
 pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
-    let file: PartFile = serde_json::from_str(content).map_err(|e| bad(format!("not a part file: {e}")))?;
+    let file: PartFile =
+        serde_json::from_str(content).map_err(|e| Refusal::BadRequest(format!("not a part file: {e}")))?;
     if file.format != PART_FORMAT || file.version != FILE_VERSION {
-        return Err(bad(format!(
+        return Err(Refusal::BadRequest(format!(
             "a file of format {} version {}, not {PART_FORMAT} version {FILE_VERSION}",
             file.format, file.version
         )));
@@ -1215,7 +1216,10 @@ pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
     for feature in &file.features {
         let feature = reader.feature(feature)?;
         if features.iter().any(|f: &Feature| f.name() == feature.name()) {
-            return Err(bad(format!("the feature {} occurs twice", feature.name().to_text())));
+            return Err(Refusal::BadRequest(format!(
+                "the feature {} occurs twice",
+                feature.name().to_text()
+            )));
         }
         match feature.name().body() {
             NameBody::Numbered {
@@ -1224,26 +1228,32 @@ pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
                 number,
             } if *kind == feature.kind() => {
                 if *number >= counters.peek(*kind) {
-                    return Err(bad(format!("{} lies above its counter", feature.name().to_text())));
+                    return Err(Refusal::BadRequest(format!(
+                        "{} lies above its counter",
+                        feature.name().to_text()
+                    )));
                 }
             }
-            _ => return Err(bad(format!("{} is no name of a feature", feature.name().to_text()))),
+            _ => {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is no name of a feature",
+                    feature.name().to_text()
+                )));
+            }
         }
         features.push(feature);
     }
     if file.rollback > features.len() {
-        return Err(bad(format!("the marker {} lies outside the list", file.rollback)));
+        return Err(Refusal::BadRequest(format!(
+            "the marker {} lies outside the list",
+            file.rollback
+        )));
     }
     Ok(OpenedPart {
         features,
         rollback: file.rollback,
         counters,
     })
-}
-
-/// A refusal of the file.
-fn bad(detail: String) -> Refusal {
-    Refusal::BadRequest(detail)
 }
 
 /// The counters of a file.
@@ -1257,7 +1267,7 @@ fn counters(files: &[CounterFile]) -> Result<NameCounters, Refusal> {
 
 /// The token of a stored value.
 fn token(value: u16) -> Result<Token, Refusal> {
-    Token::from_value(value).ok_or_else(|| bad(format!("no token has the value {value}")))
+    Token::from_value(value).ok_or_else(|| Refusal::BadRequest(format!("no token has the value {value}")))
 }
 
 /// The names of a file being read, in the order of the table, and its groups as far as they are built.
@@ -1273,7 +1283,7 @@ impl NameReader<'_> {
         self.names
             .get(i as usize)
             .cloned()
-            .ok_or_else(|| bad(format!("name {i} is not in the table before it is used")))
+            .ok_or_else(|| Refusal::BadRequest(format!("name {i} is not in the table before it is used")))
     }
 
     /// The names at indices.
@@ -1304,7 +1314,9 @@ impl NameReader<'_> {
                 let key = self.key(&link.key)?;
                 let group = link.group.map(|g| self.group(g)).transpose()?;
                 let link = Link::try_new(kind, feature, key, group).ok_or_else(|| {
-                    bad("a link whose key is not a member of its group, or stored numbers with a group".to_string())
+                    Refusal::BadRequest(
+                        "a link whose key is not a member of its group, or stored numbers with a group".to_string(),
+                    )
                 })?;
                 Name::linked(base, link)
             }
@@ -1341,13 +1353,13 @@ impl NameReader<'_> {
     fn group(&mut self, g: u32) -> Result<Arc<SplitGroup>, Refusal> {
         let i = g as usize;
         let Some(file) = self.groups.get(i) else {
-            return Err(bad(format!("group {g} is not in the file")));
+            return Err(Refusal::BadRequest(format!("group {g} is not in the file")));
         };
         if let Some(built) = &self.built_groups[i] {
             return Ok(built.clone());
         }
         if file.keys.len() != file.boxes.len() {
-            return Err(bad(format!("group {g} has not one box per key")));
+            return Err(Refusal::BadRequest(format!("group {g} has not one box per key")));
         }
         let keys = file.keys.iter().map(|k| self.key(k)).collect::<Result<Vec<_>, _>>()?;
         let mut boxes = Vec::with_capacity(file.boxes.len());
@@ -1364,14 +1376,15 @@ impl NameReader<'_> {
                         ) == Ordering::Greater
                     };
                     if (0..3).any(above) {
-                        return Err(bad(format!("group {g} has a box with min above max")));
+                        return Err(Refusal::BadRequest(format!("group {g} has a box with min above max")));
                     }
                     Box3::new(Vec3::from(*min), Vec3::from(*max))
                 }
             });
         }
         let group = Arc::new(
-            SplitGroup::try_new(keys, boxes).ok_or_else(|| bad(format!("group {g} has two members with one key")))?,
+            SplitGroup::try_new(keys, boxes)
+                .ok_or_else(|| Refusal::BadRequest(format!("group {g} has two members with one key")))?,
         );
         self.built_groups[i] = Some(group.clone());
         Ok(group)
@@ -1453,7 +1466,7 @@ impl NameReader<'_> {
                 ..
             } => {
                 if regions.is_empty() {
-                    return Err(bad("an extrusion without regions".to_string()));
+                    return Err(Refusal::BadRequest("an extrusion without regions".to_string()));
                 }
                 let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let extent = match extent {
@@ -1477,7 +1490,7 @@ impl NameReader<'_> {
                 ..
             } => {
                 if regions.is_empty() {
-                    return Err(bad("a revolution without regions".to_string()));
+                    return Err(Refusal::BadRequest("a revolution without regions".to_string()));
                 }
                 let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let extent = match *extent {
@@ -1503,7 +1516,9 @@ impl NameReader<'_> {
                 ..
             } => {
                 if regions.is_empty() || path.is_empty() {
-                    return Err(bad("a sweep without regions or without a path".to_string()));
+                    return Err(Refusal::BadRequest(
+                        "a sweep without regions or without a path".to_string(),
+                    ));
                 }
                 let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let path = path.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
@@ -1532,7 +1547,7 @@ impl NameReader<'_> {
                 name, sets, propagate, ..
             } => {
                 if sets.is_empty() {
-                    return Err(bad("a fillet without sets".to_string()));
+                    return Err(Refusal::BadRequest("a fillet without sets".to_string()));
                 }
                 let sets = sets
                     .iter()
@@ -1586,7 +1601,10 @@ impl NameReader<'_> {
         let mut seen = Vec::new();
         let mut unique = |n: Name| -> Result<Name, Refusal> {
             if seen.contains(&n) {
-                return Err(bad(format!("{} occurs twice in its sketch", n.to_text())));
+                return Err(Refusal::BadRequest(format!(
+                    "{} occurs twice in its sketch",
+                    n.to_text()
+                )));
             }
             seen.push(n.clone());
             Ok(n)
@@ -1673,13 +1691,12 @@ impl NameReader<'_> {
             .iter()
             .map(|d| {
                 if d.sources.is_empty() {
-                    return Err(bad("a derivation without sources".to_string()));
+                    return Err(Refusal::BadRequest("a derivation without sources".to_string()));
                 }
                 let kind = match d.kind {
                     DerivationKindFile::Convert => DerivationKind::Convert,
-                    DerivationKindFile::Offset { distance } => {
-                        DerivationKind::offset(distance).ok_or_else(|| bad(format!("an offset by {distance}")))?
-                    }
+                    DerivationKindFile::Offset { distance } => DerivationKind::offset(distance)
+                        .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?,
                     DerivationKindFile::Intersection => DerivationKind::Intersection,
                     DerivationKindFile::Silhouette => DerivationKind::Silhouette,
                 };
@@ -1700,7 +1717,7 @@ impl NameReader<'_> {
             constraints,
         };
         Sketch::from_content(name, BasePlane::Top.frame(false), content)
-            .map_err(|e| bad(format!("a sketch does not build: {e:?}")))
+            .map_err(|e| Refusal::BadRequest(format!("a sketch does not build: {e:?}")))
     }
 
     /// A condition.
