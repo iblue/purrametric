@@ -93,7 +93,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   ]);
 
   // A rectangle: two opposite corners; the kernel solves it and finds its region.
-  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
   await clickView(page, FIRST_CORNER);
   await clickView(page, SECOND_CORNER);
   await expect.poll(async () => (await snapshot(page)).sketchRegions).toBe(1);
@@ -125,7 +125,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   expect(extruded.faces).toBe(BOX_FACES);
   expect(extruded.facesOfBodies).toBe(BOX_FACES);
   expect(extruded.top).toBeCloseTo(FIRST_LENGTH, -Math.log10(LENGTH_TOLERANCE));
-  const row = page.getByRole('treeitem', { name: 'Extrude 1' });
+  const row = page.getByRole('treeitem', { name: 'Extrude 1', exact: true });
   await expect(row).toBeVisible();
   await expect(row.locator('.tree-err')).toHaveCount(0);
 
@@ -158,7 +158,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   expect(changed.notices).toEqual([]);
 
   // The sketch hidden from its context menu: the main view leaves its region out, the body stays.
-  await page.getByRole('treeitem', { name: 'Sketch 1' }).click({ button: 'right' });
+  await page.getByRole('treeitem', { name: 'Sketch 1', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Hide sketch' }).click();
   await expect.poll(async () => (await settled(page)).features[0]?.hidden).toBe(true);
   const hidden = await settled(page);
