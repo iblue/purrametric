@@ -31,8 +31,9 @@ use pm_numerics::{
 use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
 
-/// The degree of every fit the kernel builds itself. Cubic is the lowest degree with continuous curvature (C2) and
-/// cheap to evaluate.
+/// The degree of every fit by least squares the kernel builds itself, e.g. the curves in parameter planes. Cubic is the
+/// lowest degree with continuous curvature (C2) and cheap to evaluate. The cross sections of a blend surface are not
+/// fitted here: they interpolate exact values and derivatives with quintic pieces (see the blend surface).
 pub const FIT_DEGREE: usize = 3;
 
 /// Places per span at which a fit is built and its error measured. The error of a fit is a smooth function on a cubic
