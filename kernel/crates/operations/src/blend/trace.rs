@@ -3497,7 +3497,61 @@ impl<'w> Builder<'w> {
                 out.extend([inner, outer]);
             }
         }
+        for segment in &mut out {
+            self.lay_on_edge(face, piece, contact, &crossings, segment);
+        }
         Ok(out)
+    }
+
+    /// Makes `segment` of a contact curve the edge it lies on, where it lies inside its support but a crossing along the
+    /// boundary covers it: the place between two ends of the crossings that no other crossing reaches, as a joint or
+    /// the continuation of an edge has it. The corners at its ends become places of that edge, which C1 splits there. A
+    /// segment on no single edge, or on one whose parameter is no affine function of its own, stays as it is.
+    ///
+    /// Decision: a contact curve on an edge of its support is that edge, as the architecture asks: the face whose width
+    /// is the radius vanishes there. The segments find such a stretch only between crossings; over a whole range the
+    /// crossing lies at the ends of the range, which are corners of their own. So the round of a pocket with the width
+    /// of the rim beside it (bug report 2026-10-30-123359, r = 10) ran its contact curves along the outer edges of the
+    /// rim, inside their support by the classification of the boundary, and left two loops of that face on each other,
+    /// and the foot of a boss whose radius reaches the edge of the wall it stands on did the same. Rejected: splitting
+    /// the crossing at the joints, a second place where corners on an edge are found; deciding it at the corners of a
+    /// joint, where the piece that lies along the edge may be the one built second.
+    fn lay_on_edge(
+        &mut self,
+        face: pm_topology::FaceRef<'_>,
+        piece: &TracedPiece,
+        contact: &ContactCurve,
+        crossings: &[Crossing],
+        segment: &mut Segment,
+    ) {
+        if !matches!(segment.kind, SheetCurveKind::Contact(..)) {
+            return;
+        }
+        let covers = |c: &&Crossing| {
+            !in_a_point(c)
+                && compare_parameters(c.t0, segment.t0) != Comparison::Greater
+                && compare_parameters(c.t1, segment.t1) != Comparison::Less
+        };
+        let Some(run) = crossings.iter().find(covers) else {
+            return;
+        };
+        let from = (segment.t0, segment.start);
+        let to = (segment.t1, segment.end);
+        let Ok(on_edge) = self.along_edge(face, piece, contact, run, from, to) else {
+            return;
+        };
+        let (edge, alpha, beta) = on_edge.on_edge.expect("a segment along an edge has its map");
+        for (t, corner) in [from, to] {
+            let s = (t - beta) / alpha;
+            let c = &mut self.corners.corners[corner];
+            if matches!(c.on, CornerOn::Nothing) {
+                c.on = match vertex_at(self.world.edge(edge), s) {
+                    Some(v) => CornerOn::Vertex(v),
+                    None => CornerOn::Edge(edge, s),
+                };
+            }
+        }
+        *segment = on_edge;
     }
 
     /// Whether the point `p` of the face `support` lies inside the strip of `piece` on it: the cross section of its

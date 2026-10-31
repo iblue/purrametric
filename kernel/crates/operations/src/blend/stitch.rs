@@ -771,10 +771,17 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             continue;
         };
         let ends = [c.start, c.end].map(|k| k.expect("a continuation ends at its vertex and at its point"));
+        let ends_at = |d: &super::sheet::SheetCurve| ends.iter().any(|k| [d.start, d.end].contains(&Some(*k)));
         let Some((support, contact)) = sheet.curves.iter().enumerate().find_map(|(j, d)| match &d.kind {
-            SheetCurveKind::Contact(face, _) if ends.iter().any(|k| [d.start, d.end].contains(&Some(*k))) => {
-                Some((*face, j))
-            }
+            SheetCurveKind::Contact(face, _) if ends_at(d) => Some((*face, j)),
+            // A contact curve that lies on an edge of its support: the support is the one of the faces of the edge
+            // continued that the sheet touches.
+            SheetCurveKind::OnEdge(_) if ends_at(d) => world
+                .edge(e)
+                .faces()
+                .map(|f| f.id())
+                .find(|f| sheet.supports.contains(f))
+                .map(|f| (f, j)),
             _ => None,
         }) else {
             continue;

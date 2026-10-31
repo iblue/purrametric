@@ -1,19 +1,12 @@
-description = "A round of a pocket with a radius of exactly the width of the rim beside it: its contact lies on the outer edge of the rim, so that two loops of the rim coincide and the face has no width there. A failure of the check, as NotManifold just above this radius, not an abort of the tessellation."
-
-# Checked: at r = 9.99 the part builds with a rim 0.01 wide, at r = 10.01 the round runs over the rim (NotManifold). At
-# r = 10 the contact of the round on the rim lies on the outer edge of the rim on both long sides.
-
-[fails]
-feature = "Fillet 2"
-error = "Check.LoopsCoincide"
+description = "Bug report 2026-10-30-123359: a round of a pocket with a radius of exactly the width of the rim beside it. Its contact curve lies on the outer edges of the rim along the straight and the arc stretches of the pocket, and inside the rim only at the corners. A contact curve on an edge of its support is that edge, so the face of the rim falls into its four corners, and the round meets the outer walls along those edges: 34 faces for 31 at r = 9.99, three more for the one rim in four. The volume runs on through r = 10: 923454.42 at r = 9, 923409.85 at 9.9, 923404.46 at 9.99, 923403.85 at 10. From r = 10.01 on the fillet fails with Operation.Blend.NotManifold: the round rolling over the outer edges of the rim into the outer walls is not resolved yet."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 11
-edges = 24
-vertices = 16
+faces = 34
+edges = 68
+vertices = 36
 genus = 0
-volume = 923440.4016821722
-area = 82131.02880528753
-centroid = [47.18265431333101, 0.000000000000012937728282857691, -1.8922470967991494]
+volume = 923403.8472076587
+area = 78512.59332090241
+centroid = [47.4169645988806, -0.000000000000005238759419173314, -1.887043515654112]
