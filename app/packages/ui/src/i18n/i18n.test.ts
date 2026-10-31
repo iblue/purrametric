@@ -1,7 +1,7 @@
 import { PROTOCOL_VERSION } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { errorText, noticeText, requestErrorText } from './errors';
+import { errorText, noticeText, requestErrorText, warningText } from './errors';
 import {
   DICTIONARIES,
   formatNumber,
@@ -77,6 +77,18 @@ describe('preferredLocale', () => {
 function nameOf(name: number): string {
   return `#${name}`;
 }
+
+describe('warningText', () => {
+  it('takes the text of a code from the dictionary and names its objects', () => {
+    const warning = { code: 'Sweep.SelfIntersecting', objects: [4], numbers: [], position: null };
+    expect(warningText('en', warning, nameOf)).toContain('#4');
+  });
+
+  it('shows the code of a warning without a text', () => {
+    const warning = { code: 'Sweep.Future', objects: [], numbers: [], position: null };
+    expect(warningText('en', warning, nameOf)).toContain('Sweep.Future');
+  });
+});
 
 describe('errorText', () => {
   it('fills the objects and numbers of an error', () => {

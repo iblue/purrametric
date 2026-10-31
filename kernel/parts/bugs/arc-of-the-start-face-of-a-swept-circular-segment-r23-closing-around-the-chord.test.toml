@@ -1,0 +1,12 @@
+description = "Bug report 2026-10-29-011137: a circular segment wider than a half (the arc of radius 60.1656 over 257°, the chord 37.4882 from the centre) on Right swept along a line and an arc; the edge between the arc face and the start face rounded with r = 23 (Fillet 1). The report: the two end faces at the ends of the arc should not exist. Right: up to r = R − d = 22.6774 the contact curve on the start face, the circle moved inwards by r, crosses the chord and the face through the chord caps the blend; beyond it the circle stays inside the start face, and the blend ended at its cross sections at the ends of the arc, a step in the volume of +800 at r = 22.68. Now the ball rolls on around the disc inside that circle, the rest of the start face up to the chord is strip, and the chord face cuts the band from the contact curve on the arc face at one end of the arc to the other. By hand, at depth h below the start face the body is the segment cut by the circle of radius (R − r) + √(r² − (r − h)²): the integral over h of what that takes gives 5554742.519, the volume here to 10⁻³ (and at r = 22, 22.6, 25, 36 and 60)."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 7
+edges = 11
+vertices = 6
+genus = 0
+volume = 5554742.518749095
+area = 222809.02742066295
+centroid = [184.28788525237255, 7.221348829823395, -93.45080257409536]

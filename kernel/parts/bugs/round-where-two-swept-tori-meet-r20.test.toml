@@ -1,0 +1,16 @@
+description = "The part of fillet/round-where-two-swept-tori-meet with r = 20. It aborted: with the touch zones found at its ends a branch of the cut was built anew over the range of the walk, whose pieces in a zone did not reach that far (t lies beyond the reach of the intersection curve). The branch now reaches as far as its pieces. The cut of the sheet with the face fails to converge from there, so that the fillet fails cleanly, as at r = 25 and 30; r = 10, 15 and 40 build."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 1073362.5537297672
+area = 156104.09461141273
+centroid = [-336.29510297559375, -60.612715976455576, 9.63842429843213]

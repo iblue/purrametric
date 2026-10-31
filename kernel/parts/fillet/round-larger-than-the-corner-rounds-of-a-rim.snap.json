@@ -75,10 +75,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 68,
-        "CurveEvaluations": 1935,
+        "CurveEvaluations": 1983,
         "CurveSurfaceIntersections": 72,
         "LeafCopies": 10,
-        "Projections": 152,
+        "Projections": 184,
         "RootSteps": 32,
         "SurfaceEvaluations": 1240,
         "SurfaceIntersections": 12
@@ -131,14 +131,14 @@
         "QuadratureIntervals": 75,
         "RootSteps": 601,
         "SubdivisionPairs": 146,
-        "SurfaceEvaluations": 7718,
+        "SurfaceEvaluations": 7722,
         "SurfaceIntersections": 9
       }
     },
     {
       "feature": "Fillet 4",
       "counters": {
-        "CurveEvaluations": 160
+        "CurveEvaluations": 164
       }
     }
   ]

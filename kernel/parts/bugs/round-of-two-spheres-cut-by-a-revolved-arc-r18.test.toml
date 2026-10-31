@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-30-002740 with r = 18: the question whether the sheet breaks into a face was put to a face C5 had rerouted already, whose loops leave no path to the place, and the sewing aborted. It fails as at r = 21; the shape exists and needs the ridge of two blends across the middle."
+
+[fails]
+feature = "Fillet 6"
+error = "Operation.Blend.NotManifold"
+
+# Not checked by hand: a failure that stands for a missing part of the sewing, not for a shape that does not exist.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 2272785.322933432
+area = 114732.39602289007
+centroid = [-0.000000000703866250006957, -78.10041877317208, 8.732337562625327]

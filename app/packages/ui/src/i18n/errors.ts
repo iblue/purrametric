@@ -37,6 +37,19 @@ export function errorText(locale: Locale, error: Revived<ErrorView>, nameOf: Nam
 }
 
 /**
+ * The text of a warning of the kernel about a feature that built, by its code; a code without a text shows a general
+ * text with the code.
+ *
+ * # Preconditions
+ * None.
+ */
+export function warningText(locale: Locale, warning: Revived<ErrorView>, nameOf: NameTextOf): string {
+  const key = `warning.${warning.code}`;
+  const params = errorParams(locale, warning, nameOf);
+  return isMessageKey(key) ? translate(locale, key, params) : translate(locale, 'warning.unknownCode', params);
+}
+
+/**
  * The text of a request the kernel refused as a whole.
  *
  * # Preconditions

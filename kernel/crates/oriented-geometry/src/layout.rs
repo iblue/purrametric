@@ -15,8 +15,9 @@ use std::cmp::Ordering;
 use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2, classify, compare_exact,
+    same_parameter,
 };
-use pm_topology::{FaceRef, LoopRef};
+use pm_topology::{FaceRef, LaneRef, LoopRef};
 
 use crate::sign;
 use crate::{OrientedFaceRef, OrientedLoopRef};
@@ -95,7 +96,8 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
         ) == Ordering::Greater
     {
         let (mut area, mut spans) = (0.0, 0.0);
-        for lane in l.lanes() {
+        let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
+        for (k, &lane) in lanes.iter().enumerate() {
             let e = lane.edge();
             let pcurve = lane.pcurve();
             let mut along = 0.0;
@@ -108,6 +110,7 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
                 spans += 1.0;
             }
             area += along * sign::uv_tangent(facing, lane.direction());
+            area += along_pole(lane, lanes[(k + 1) % lanes.len()]) * sign::normal(facing);
         }
         // The error of the area is at most the target per span: within it the sign is not certain yet, and the target
         // is refined.
@@ -119,6 +122,20 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
         target *= LOOP_SIGN_REFINEMENT;
     }
     None
+}
+
+/// The part of the integral of u dv around a loop on the way from the end of `lane` to the start of `next` along a pole
+/// that contracts a parameter line, where they lie apart in (u, v) and the loop has no lane: the chord between them;
+/// 0 where they meet. On the pole of a sphere or a cone v stays the same along it and so does the integral; a side of a
+/// NURBS patch that is one point runs along v, and without it the area of the wedge came out negative.
+fn along_pole(lane: LaneRef<'_>, next: LaneRef<'_>) -> f64 {
+    let (from, to) = (lane.end_uv(), next.start_uv());
+    let apart = !(same_parameter(from.x, to.x) && same_parameter(from.y, to.y));
+    if apart && lane.face().surface().is_pole(from, LINEAR_RESOLUTION) {
+        (from.x + to.x) / 2.0 * (to.y - from.y)
+    } else {
+        0.0
+    }
 }
 
 /// Whether a face on `surface` whose loops do not wind surely lies inside one of them, as far as the domain over
@@ -213,6 +230,15 @@ pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
 
 /// See [`OrientedFaceRef::uv_layout`].
 pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
+    let layout = placed(face);
+    UvLayout {
+        range: face.surface().held_at_poles(layout.range),
+        ..layout
+    }
+}
+
+/// The shifts of the loops of `face` and the range they cover, the box of the curves of its lanes where they bound it.
+fn placed(face: FaceRef<'_>) -> UvLayout {
     let surface = face.surface();
     let loops: Vec<LoopRef<'_>> = face.loops().collect();
     let mut boxes: Vec<Box2> = loops.iter().map(|l| l.uv_box()).collect();
@@ -227,7 +253,7 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
     }
     // Without a period the loops need no placing; where the face lies inside its outer loop, whose box holds the
     // others (a plane), the range is their union without asking which loop that is.
-    if periods == (None, None) && surely_inside_a_loop(surface, loops[0]) {
+    if !surface.is_periodic() && surely_inside_a_loop(surface, loops[0]) {
         return UvLayout {
             range: union(&boxes),
             shifts,

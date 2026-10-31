@@ -114,7 +114,14 @@ class FakeKernel {
         // As the kernel, at the rollback marker, which is at the end here.
         this.features = [
           ...this.features,
-          { name: SKETCH_NAME, spec: body.edit.spec, suppressed: false, hidden: false, status: { type: 'ok' } },
+          {
+            name: SKETCH_NAME,
+            spec: body.edit.spec,
+            suppressed: false,
+            hidden: false,
+            status: { type: 'ok' },
+            warnings: [],
+          },
         ];
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
       }
@@ -128,7 +135,7 @@ class FakeKernel {
         };
         const features = [
           ...this.features,
-          { name: 1, spec: body.edit.spec, suppressed: false, hidden: false, status },
+          { name: 1, spec: body.edit.spec, suppressed: false, hidden: false, status, warnings: [] },
         ];
         return {
           kind: 'ok',
@@ -268,7 +275,9 @@ describe('createApp', () => {
     const { app, kernel, transport } = await started();
     app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false);
     // A feature the store has not heard of yet comes before the marker, so the new sketch is inserted behind it.
-    kernel.features = [{ name: 3, spec: extrusion(1), suppressed: false, hidden: false, status: { type: 'ok' } }];
+    kernel.features = [
+      { name: 3, spec: extrusion(1), suppressed: false, hidden: false, status: { type: 'ok' }, warnings: [] },
+    ];
     expect(await app.actions.commitFeature()).toBe(true);
     expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME, quality: null }]);
   });
@@ -304,7 +313,14 @@ describe('createApp', () => {
     const kernel = new FakeKernel();
     const error = { code: 'Parameter.LengthNotPositive', objects: [], numbers: [0], position: null };
     kernel.features = [
-      { name: 1, spec: extrusion(0), suppressed: false, hidden: false, status: { type: 'failed', error } },
+      {
+        name: 1,
+        spec: extrusion(0),
+        suppressed: false,
+        hidden: false,
+        status: { type: 'failed', error },
+        warnings: [],
+      },
     ];
     const { app } = await started(kernel, 'kept');
     expect(app.store.getState().notices.map((notice) => notice.message)).toEqual([{ kind: 'featureFailed', error }]);

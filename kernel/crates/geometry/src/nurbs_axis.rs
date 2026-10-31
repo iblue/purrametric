@@ -6,7 +6,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Comparison, Range, compare_exact, compare_parameters, is_sliver, larger_exact, part_at, part_bound, smaller_exact,
+    Comparison, Range, clamp_exact, compare_exact, compare_parameters, is_sliver, larger_exact, part_at, part_bound,
+    same_parameter, smaller_exact,
 };
 
 use crate::knots::KnotVector;
@@ -137,10 +138,12 @@ impl Axis<'_> {
         self.transition[end.index()].expect("the end is continued")
     }
 
-    /// Where t lies: in the range (periodic: reduced, an end of an open range included) or beyond an end.
+    /// Where t lies: in the range (periodic: reduced, an end of an open range included) or beyond an end. A t beyond an
+    /// end that is not continued by at most the parameter resolution is that end: parameters within the resolution of
+    /// each other are the same parameter, and a curve in the parameter plane that ends at the pole reaches it rounded.
     ///
     /// # Preconditions
-    /// t lies in the range or beyond an end that is continued.
+    /// t lies in the range, within the parameter resolution of it, or beyond an end that is continued.
     pub(crate) fn place(&self, t: f64) -> Place {
         if self.knots.is_periodic() {
             return Place::Inside(self.knots.reduce(t));
@@ -164,6 +167,9 @@ impl Axis<'_> {
         } else {
             return Place::Inside(t);
         };
+        if self.transition[end.index()].is_none() && same_parameter(t, self.end(end)) {
+            return Place::Inside(self.end(end));
+        }
         assert!(
             self.transition[end.index()].is_some(),
             "a NURBS is not continued beyond a pole, got the parameter {t} outside [{lo}, {hi}]"
@@ -377,10 +383,11 @@ impl Axis<'_> {
     }
 
     /// The span that contains t, as [`Axis::spans`] divides the direction: its bounds, ±∞ on a ray; on the boundary
-    /// of two the one that begins there.
+    /// of two the one that begins there. Beyond an end that is not continued (a pole) no span contains t: the span at
+    /// that end, because a search that starts there, predicted beyond the surface, measures its window by it.
     ///
     /// # Preconditions
-    /// t lies in the range or beyond an end that is continued.
+    /// t is not NaN.
     ///
     /// # Cost
     /// O(log knots), no allocation.
@@ -421,7 +428,12 @@ impl Axis<'_> {
                 (f64::NEG_INFINITY, far)
             };
         }
-        inside(t)
+        inside(clamp_exact(
+            t,
+            lo,
+            hi,
+            "a parameter beyond an end that is not continued belongs to the span at that end",
+        ))
     }
 }
 
@@ -438,6 +450,17 @@ mod tests {
     /// A periodic cubic with the knots 0, 1, 2, 3, 4, 5 over one period.
     fn periodic() -> KnotVector {
         KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true).expect("valid knots")
+    }
+
+    #[test]
+    fn beyond_an_end_that_is_not_continued_the_span_is_the_one_at_that_end() {
+        let knots = open();
+        let axis = Axis {
+            knots: &knots,
+            transition: [None, None],
+        };
+        assert_eq!(axis.span_at(-3.0), axis.span_at(0.0));
+        assert_eq!(axis.span_at(7.0), axis.span_at(4.0));
     }
 
     fn continued(knots: &KnotVector) -> Axis<'_> {

@@ -39,10 +39,10 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton, Range, SolveError,
-    SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, is_sliver, larger_exact, largest_exact,
-    same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
+    Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, equal_exact, is_sliver,
+    larger_exact, largest_exact, same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
@@ -857,11 +857,19 @@ impl BlendSurface {
     }
 
     /// The cross section at u marched from the known one `from`: Newton from the predictor x + dx/du · Δu; where it
-    /// does not converge, first to the middle and from there on, at most [`BLEND_MARCH_HALVINGS`] times halved.
+    /// does not converge, or finds another ball ([`Self::follows`]), first to the middle and from there on, at most
+    /// [`BLEND_MARCH_HALVINGS`] times halved.
     fn march(&self, from: &Solution, u: f64, depth: usize) -> Result<Solution, SolveError> {
         let du = u - from.u;
         let predicted = std::array::from_fn(|i| from.x[i] + from.rate[i] * du);
-        match self.solve(u, predicted) {
+        let solved = self.solve(u, predicted).and_then(|s| {
+            if self.follows(from, &s) {
+                Ok(s)
+            } else {
+                Err(SolveError::NotConverged)
+            }
+        });
+        match solved {
             Ok(s) => Ok(s),
             Err(error) if depth >= BLEND_MARCH_HALVINGS => Err(error),
             Err(_) => {
@@ -869,6 +877,50 @@ impl BlendSurface {
                 self.march(&middle, u, depth + 1)
             }
         }
+    }
+
+    /// Whether `to` is the cross section the march from `from` leads to: Newton moved its ball from the predictor by no
+    /// more than the predictor moved it from `from`, within the linear resolution, and its parameters on periodic
+    /// supports lie on the sheet of `from` as well as of the predictor.
+    ///
+    /// Why: the balls along an edge are one branch among all balls that touch both supports, and a predictor over a long
+    /// step can lie nearer to another. The round of the edge of a spindle cut by a revolved arc, whose span of 0.64 in u
+    /// has its first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for r = 12,
+    /// though every step of 1/64 of the span stays on it. A fit through such a point does not converge at that place, and
+    /// the round failed as too big at the end of its edge, with a cross section everywhere along it. Rejected: a limit on
+    /// the step in u, which knows no length of the branch; asking only that a cross section exists, which that other ball
+    /// passes; the corrector measured against a length, which depends on the model, where this rule says that Newton
+    /// has to correct a predictor, not replace it.
+    ///
+    /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor overshoots,
+    /// as it does from a place where the parameters move fast. At r = 20 of the same round the rate at the start of the
+    /// span led the predictor 2π off; the fit of the cross sections measures the circles, not the parameters, and so
+    /// carried contact points up to 203 mm off, from which [`Self::section_at`] found other balls. Where the sheets of
+    /// the start and of the predictor differ, the step is too long to tell.
+    ///
+    /// # Cost
+    /// O(1), and the representative of a parameter per periodic support.
+    fn follows(&self, from: &Solution, to: &Solution) -> bool {
+        let step = from.ball_rate * (to.u - from.u);
+        let corrected = (to.ball - from.ball - step).length();
+        let on_branch = match compare_with_tolerance(corrected, step.length(), LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        on_branch
+            && (0..2).all(|side| {
+                let at = |x: &[f64; 4]| Vec2::new(x[2 * side], x[2 * side + 1]);
+                let (place, before) = (at(&to.x), at(&from.x));
+                let unrolled = self.support_surface(side).unrolled(place, before);
+                let same = |a: f64, b: f64| {
+                    compare_exact(
+                        a,
+                        b,
+                        "a parameter against its representative, the same bits unless moved by a whole period",
+                    ) == Ordering::Equal
+                };
+                same(unrolled.x, place.x) && same(unrolled.y, place.y)
+            })
     }
 
     /// The first cross section, at the start ([`BlendStart`]): at a known cross section solved there with the full
@@ -1997,13 +2049,13 @@ impl BlendSurface {
             let rate = self.fitted(u, 1)[1];
             let forward =
                 Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)).range(c.contacts[0].v, c.contacts[1].v);
-            // The band folds where it does not move forward; there is no third answer, and at zero it stands still,
-            // which folds as well: the bound is the decision.
-            compare_exact(
-                forward.lo(),
-                0.0,
-                "the least forward motion of the band against zero, where it stops moving forward",
-            ) != Ordering::Greater
+            // The band folds where it does not move forward. u runs along the spine as a length, so the motion per u
+            // is a ratio of lengths, the sine of an angle: below the angular resolution the band stands still, which
+            // folds as well.
+            match classify(forward.lo(), ANGULAR_RESOLUTION) {
+                Comparison::Greater => false,
+                Comparison::Less | Comparison::Within => true,
+            }
         })
     }
 
@@ -2685,7 +2737,11 @@ impl PartialEq for BlendSurface {
                 "the definition as stored: the same range is the same surface",
             ) == Ordering::Equal
             && self.start == o.start
-            && self.placement == o.placement
+            && equal_exact(
+                &self.placement,
+                &o.placement,
+                "a placement compared as a part of a definition",
+            )
     }
 }
 
@@ -2854,6 +2910,42 @@ mod tests {
         };
         check_tangent_to_supports(b, &[0.0, 2.5, 5.0]);
         assert_eq!(b.periods(), (None, Some(TAU)));
+    }
+
+    #[test]
+    fn a_march_follows_the_ball_it_predicts_on_the_sheet_of_its_start() {
+        // The rim of a cylinder: a step of 0.1 corrects the ball by far less than it moves it, so the solution follows.
+        // A ball taken from elsewhere does not, nor the same ball a period off in the parameter of the mantle.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let b = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.5,
+            2.0,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.5)),
+        )
+        .expect("a blend");
+        let from = b.first().expect("the first cross section");
+        let to = b.march(&from, 0.6, 0).expect("the next one");
+        assert!(b.follows(&from, &to));
+        let elsewhere = Solution {
+            ball: to.ball + Vec3::new(0.0, 0.0, 10.0),
+            ..to
+        };
+        assert!(!b.follows(&from, &elsewhere));
+        let mut around = to;
+        around.x[0] += TAU;
+        assert!(!b.follows(&from, &around));
     }
 
     #[test]

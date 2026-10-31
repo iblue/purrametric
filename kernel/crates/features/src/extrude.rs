@@ -191,7 +191,8 @@ impl ExtrudeFeature {
     /// [`FeatureError::Reference`] for a region, a vertex or a body of the scope;
     /// [`ParameterError::RegionsFromDifferentSketches`]; [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`];
     /// [`FeatureError::Sketch`] if no profile can be formed; [`ParameterError::LengthNotPositive`] for a blind or
-    /// symmetric length not above 0; [`ParameterError::EndOnWrongSide`] for a vertex not on the side it ends;
+    /// symmetric length not above 0; [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and
+    /// [`ParameterError::EndInSketchPlane`] for one in its plane;
     /// [`FeatureError::Operation`] with [`SweepError::TooShort`] if the height lies below the minimum size, or with
     /// the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
     /// [`ParameterError::NoOverlap`] for an operation without effect. The other failures of the operations a valid
@@ -323,11 +324,15 @@ fn side_length(
             };
             let vertex = ctx.input().world().vertex(v);
             let distance = (vertex.point() - frame.origin()).dot(side);
+            let vertex_name = || ctx.input().name_of(resolution.hits[0]);
             // A vertex within its tolerance of the plane of the sketch lies on neither side: no length to extrude.
             match classify(distance, vertex.tolerance()) {
                 Comparison::Greater => Ok(distance),
-                Comparison::Less | Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndOnWrongSide {
-                    vertex: ctx.input().name_of(resolution.hits[0]),
+                Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndInSketchPlane {
+                    vertex: vertex_name(),
+                })),
+                Comparison::Less => Err(FeatureError::Parameter(ParameterError::EndOnWrongSide {
+                    vertex: vertex_name(),
                     distance,
                 })),
             }

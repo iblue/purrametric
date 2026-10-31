@@ -30,9 +30,7 @@ use std::cmp::Ordering;
 use pm_geometry::{
     Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
 };
-use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Vec3, classify, compare_exact, compare_parameters, larger_exact,
-};
+use pm_numerics::{Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, larger_exact};
 
 use crate::curve_distance::{is_longer_than, project};
 use crate::surface_axial::{about, axial, common_axis};
@@ -186,8 +184,7 @@ pub(crate) struct Raw {
 }
 
 impl Raw {
-    /// A branch of a closed form: exact, so its deviation is the linear resolution, and its ends lie where the region
-    /// ends.
+    /// A branch of a closed form: exact, so its deviation is 0, as measured, and its ends lie where the region ends.
     pub(crate) fn exact(
         curve: Curve,
         pcurve_a: PCurve,
@@ -206,7 +203,7 @@ impl Raw {
             contact,
             limits: [None, None],
             ends: [None, None],
-            deviation: LINEAR_RESOLUTION,
+            deviation: 0.0,
         }
     }
 }
@@ -443,8 +440,7 @@ fn assemble(
 }
 
 /// The pieces of a branch not covered by a known branch. On a closed branch a known branch covers the range between
-/// the feet of its ends on the branch if its ends and its middle lie within the tolerance of the branch (and its
-/// deviation). On an open branch it covers the range the two share: from the foot of each of its ends that lies on
+/// the feet of its ends on the branch if its ends and its middle lie within the tolerance and that of the known branch. On an open branch it covers the range the two share: from the foot of each of its ends that lies on
 /// the branch, or else from the end of the branch that lies on it, if the middle of that range lies on it as well. A
 /// closed branch stays closed if nothing covers it; otherwise its uncovered arcs are open.
 ///
@@ -463,7 +459,7 @@ fn assemble(
 fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: f64) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
-        let limit = tol + k.deviation;
+        let limit = tol + k.tolerance();
         let on_raw = |t: f64| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
         let Some(p) = period else {
             if let Some(range) = shared_range(raw, k, limit) {
@@ -472,8 +468,8 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
             continue;
         };
         let feet = [k.t0, (k.t0 + k.t1) / 2.0, k.t1].map(on_raw);
-        // Distances against the tolerance and the deviation of the known branch, the sum of both: within it a point
-        // lies on the branch.
+        // Distances against the tolerance and that of the known branch, the sum of both: within it a point lies on the
+        // branch.
         if feet
             .iter()
             .any(|&(_, distance)| classify(distance, limit) != Comparison::Within)
@@ -599,8 +595,8 @@ fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f
 
 /// Splits a piece of a branch at the hint points on it and adds its branches: a hint point within the tolerance of
 /// an end becomes that end, one inside splits it; an open end without a hint point ends at the point it shares with
-/// other branches of a closed form, or else at a new point `Boundary`. A closed
-/// piece without hint points stays one closed branch. Pieces not longer than the tolerance fall away.
+/// other branches of a closed form, or else at a new point `Boundary`. A closed piece without hint points stays one
+/// closed branch. Pieces not longer than the tolerance fall away, and leave no point behind.
 fn split(
     piece: &Raw,
     through: &[Vec3],
@@ -636,26 +632,22 @@ fn split(
             "parameters of hint points, sorted exactly so that the pieces follow the curve; a tie keeps their order",
         )
     });
-    let mut stops: Vec<(f64, usize)> = Vec::new();
+    // The stops with their points; an open end without a point gets one only if a piece ends there.
+    let mut stops: Vec<(f64, Option<usize>)> = Vec::new();
+    let hinted = |&(t, i): &(f64, usize)| (t, Some(i));
     match period {
         Some(p) => {
             if inner.is_empty() {
                 branches.push(branch(piece, piece.t0, piece.t1, BranchEnds::Closed));
                 return;
             }
-            stops.extend(inner.iter().copied());
-            stops.push((inner[0].0 + p, inner[0].1));
+            stops.extend(inner.iter().map(hinted));
+            stops.push((inner[0].0 + p, Some(inner[0].1)));
         }
         None => {
-            let start = start_hint
-                .or(piece.ends[0])
-                .unwrap_or_else(|| boundary(piece, piece.t0, points));
-            let end = end_hint
-                .or(piece.ends[1])
-                .unwrap_or_else(|| boundary(piece, piece.t1, points));
-            stops.push((piece.t0, start));
-            stops.extend(inner.iter().copied());
-            stops.push((piece.t1, end));
+            stops.push((piece.t0, start_hint.or(piece.ends[0])));
+            stops.extend(inner.iter().map(hinted));
+            stops.push((piece.t1, end_hint.or(piece.ends[1])));
         }
     }
     for w in stops.windows(2) {
@@ -670,6 +662,8 @@ fn split(
         if !forward || !is_longer_than(curve, t0, t1, tol) {
             continue;
         }
+        let s = s.unwrap_or_else(|| boundary(piece, t0, points));
+        let e = e.unwrap_or_else(|| boundary(piece, t1, points));
         for &i in &[s, e] {
             if points[i].hint.is_some() {
                 points[i].kind = PointKind::Junction;
@@ -722,7 +716,7 @@ mod tests {
 
     use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, FIT_ACCURACY, Frame, Line2, Sphere};
     use pm_numerics::Box3;
-    use pm_numerics::{Box2, Vec2};
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
 
     use super::*;
     use crate::surface_test_support::{frame, plane};
@@ -754,6 +748,34 @@ mod tests {
             region.uv_b = turn;
         }
         region
+    }
+
+    #[test]
+    fn a_piece_too_short_leaves_no_point_behind() {
+        let (a, b) = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::ZERO, Vec3::Y));
+        let x = intersect(&a, &b, &region(1.0), &Hints::default());
+        let [branch] = &x.branches[..] else {
+            panic!("the line of two planes: {x:?}");
+        };
+        let short = Raw::exact(
+            branch.curve.clone(),
+            branch.pcurve_a.clone(),
+            branch.pcurve_b.clone(),
+            (0.0, 0.5 * TOL),
+            false,
+            Contact::Transversal,
+        );
+        let (mut points, mut branches) = (Vec::new(), Vec::new());
+        split(&short, &[], &mut points, &mut branches, TOL);
+        assert!(branches.is_empty() && points.is_empty(), "{branches:?}, {points:?}");
+    }
+
+    #[test]
+    fn a_branch_of_a_closed_form_lies_on_both_surfaces_with_a_deviation_of_zero_as_measured() {
+        let (a, b) = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::ZERO, Vec3::Y));
+        let x = intersect(&a, &b, &region(1.0), &Hints::default());
+        assert_eq!(x.branches[0].deviation, 0.0);
+        assert_eq!(x.branches[0].tolerance(), LINEAR_RESOLUTION);
     }
 
     fn intersect(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints) -> SurfaceIntersection {

@@ -1,0 +1,16 @@
+description = "The disc of bugs/rim-of-a-disc-rounded-with-its-height with r = 1.99998: the contact curve runs 2e-5 from the other rim, within the sum of the tolerances of edge and contact curve, and is taken for that rim. The rim then lies farther from the blend than its own tolerance: it aborted with a curve off the sheet (and at r = 1.99999 with an edge off its tolerance) until the edge took the distance as its tolerance."
+
+# Checked: the volume of r = 2 by Pappus, 92.97701 (bugs/rim-of-a-disc-rounded-with-its-height), plus 2e-5 of the slope
+# of the volume in r, 19: 92.97738. The rim stands in for a contact curve 2e-5 above it: the gap of 2e-5 over the
+# boundary lets the volume measured from the boundary fall by 2π·R²·2e-5/3 = 7.6e-4, to 92.9766, within the tolerance.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 92.97663580556716
+area = 142.1950218881987
+centroid = [-0.00000000000000012857583602074077, -0.00000000000000014504961501089817, 0.8827361959548349]

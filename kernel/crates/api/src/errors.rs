@@ -16,8 +16,8 @@
 
 use pm_errors::{BugKind, BugPayload};
 use pm_features::{
-    BugReport, CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, ParameterError,
-    ReferenceError, ReorderError,
+    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure,
+    ParameterError, ReferenceError, ReorderError,
 };
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
@@ -116,6 +116,9 @@ impl Coded for ParameterError {
         match self {
             ParameterError::RegionsFromDifferentSketches(sketches) => {
                 data.segment("RegionsFromDifferentSketches").objects(sketches);
+            }
+            ParameterError::EndInSketchPlane { vertex } => {
+                data.segment("EndInSketchPlane").objects([vertex]);
             }
             ParameterError::EndOnWrongSide { vertex, distance } => {
                 data.segment("EndOnWrongSide").objects([vertex]).number(*distance);
@@ -371,6 +374,9 @@ impl Coded for BlendError {
             BlendError::Unclosed(_) => {
                 data.segment("Unclosed");
             }
+            BlendError::Breakthrough(_) => {
+                data.segment("Breakthrough");
+            }
             BlendError::ConsumesBody(_) => {
                 data.segment("ConsumesBody");
             }
@@ -450,23 +456,40 @@ impl Coded for SketchError {
 }
 
 /// The code of the first violation, the body and then the objects and numbers of every violation, so that the UI
-/// can mark every place. Only one kind of violation exists so far; with more, the first one names the code.
+/// can mark every place.
 impl Coded for CheckFailure {
     fn describe(&self, data: &mut ErrorData) {
         data.segment("Check");
-        let mut violations = Vec::new();
-        for error in &self.errors {
-            match error {
-                CheckError::EdgeTooShort { edge, length } => violations.push(("EdgeTooShort", edge, *length)),
-            }
-        }
-        if let Some((segment, _, _)) = violations.first() {
-            data.segment(segment);
+        if let Some(first) = self.errors.first() {
+            data.segment(match first {
+                CheckError::EdgeTooShort { .. } => "EdgeTooShort",
+                CheckError::LoopsCoincide { .. } => "LoopsCoincide",
+            });
         }
         data.objects([&self.body]);
-        for (_, edge, length) in violations {
-            data.objects([edge]).number(length);
+        for error in &self.errors {
+            match error {
+                CheckError::EdgeTooShort { edge, length } => {
+                    data.objects([edge]).number(*length);
+                }
+                CheckError::LoopsCoincide { face, edges } => {
+                    data.objects([face, &edges[0], &edges[1]]);
+                }
+            }
         }
+    }
+}
+
+/// The warning `warning` as data, as an error of the kernel without a place: a code with the objects it names. The
+/// text comes from the UI, as for an error, under `warning.<code>`.
+pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorView {
+    match warning {
+        FeatureWarning::SweepSelfIntersecting { regions } => ErrorView {
+            code: "Sweep.SelfIntersecting".to_string(),
+            objects: regions.iter().map(|r| names.id(r)).collect(),
+            numbers: Vec::new(),
+            position: None,
+        },
     }
 }
 
@@ -732,6 +755,33 @@ mod tests {
         assert_eq!(view.code, "Check.EdgeTooShort");
         assert_eq!(view.objects.len(), 3);
         assert_eq!(view.numbers, vec![0.001, 0.002]);
+    }
+
+    #[test]
+    fn a_check_failure_names_the_face_and_the_edges_of_loops_on_each_other() {
+        let mut names = NameTable::new();
+        let edge = |n| Name::numbered(None, Token::Line, n);
+        let failure = CheckFailure {
+            body: face(),
+            errors: vec![CheckError::LoopsCoincide {
+                face: face(),
+                edges: [edge(1), edge(2)],
+            }],
+        };
+        let view = error_view(&FeatureError::Check(failure), &mut names);
+        assert_eq!(view.code, "Check.LoopsCoincide");
+        assert_eq!(view.objects.len(), 4);
+        assert!(view.numbers.is_empty());
+    }
+
+    #[test]
+    fn a_warning_is_a_code_with_its_objects() {
+        let mut names = NameTable::new();
+        let warning = FeatureWarning::SweepSelfIntersecting { regions: vec![face()] };
+        let view = warning_view(&warning, &mut names);
+        assert_eq!(view.code, "Sweep.SelfIntersecting");
+        assert_eq!(view.objects.len(), 1);
+        assert!(view.numbers.is_empty() && view.position.is_none());
     }
 
     #[test]

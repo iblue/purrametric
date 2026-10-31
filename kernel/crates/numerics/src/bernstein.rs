@@ -4,6 +4,8 @@
 //! of its n + 1 coefficients b_0 … b_n, p(x) = Σ binom(n, i) · (1 − x)^(n−i) · x^i · b_i. Every function works in
 //! place, on a slice given to it or on the stack, without allocation, so that it can run in the inner loops of
 //! subdivisions and root searches.
+//!
+//! Comparisons with operators: the sign of a product, which is what the angle of two real values is defined by.
 
 use std::f64::consts::PI;
 use std::ops::{Add, Mul, Sub};
@@ -111,7 +113,7 @@ static BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE] = {
 /// The binomial coefficient n over k as `f64`, 0 for k > n. Exact while every intermediate product
 /// binom(n, i) · (n − i) stays below 2⁵³, so up to n = 51; the polynomials of the kernel stay far below.
 ///
-/// Addition: from a table up to n = 51, the rounded product beyond ([`binomial_product`]). The subdivision of an
+/// Addition: from a table up to n = 51, the rounded product beyond. The subdivision of an
 /// intersection calls it in the inner loops of the coefficients of the normal of a patch (about a thousand calls per
 /// patch), where the product with its rounding took a third of the time of the normal.
 ///

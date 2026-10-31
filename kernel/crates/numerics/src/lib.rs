@@ -60,7 +60,7 @@ mod vector;
 
 pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
-    PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, compare_parameters,
+    PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, ball_half_angle, compare_parameters,
     floored_tolerance, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, parameter_resolution_at,
     parameter_step, same_parameter, second_order_reach, total_order_key, touch_zone,
 };
@@ -72,7 +72,7 @@ pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use compare::{
-    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact,
+    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, larger_exact, largest_exact,
     smaller_exact, smallest_exact,
 };
 pub use graphs::bridges;

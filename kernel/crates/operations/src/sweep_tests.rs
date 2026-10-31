@@ -5,7 +5,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Curve, Frame, Line, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
@@ -207,6 +207,26 @@ fn turning_the_other_way_mirrors_the_result() {
 }
 
 #[test]
+fn a_turn_short_of_a_full_one_by_less_than_the_minimum_size_is_a_full_turn() {
+    // At the corner farthest from the axis, x = 3, the gap of the angle ε is 3 ε against the minimum size 10⁻⁴.
+    let profile = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(3.0, 0.0, 0.0),
+        Vec3::new(3.0, 2.0, 0.0),
+        Vec3::new(1.0, 2.0, 0.0),
+    ]);
+    let tube = PI * (9.0 - 1.0) * 2.0;
+    let (full, faces) = revolved(std::slice::from_ref(&profile), TAU);
+    assert_eq!(faces, 4);
+    let (closed, faces) = revolved(std::slice::from_ref(&profile), TAU - 1e-5);
+    assert_eq!((closed, faces), (full, 4), "the same as the full turn");
+    // Wider at the far corner than the minimum size, though narrower at the near one: the ends stay.
+    let (volume, faces) = revolved(std::slice::from_ref(&profile), TAU - 5e-5);
+    assert_eq!(faces, 6);
+    assert_volume(volume, tube * (TAU - 5e-5) / TAU);
+}
+
+#[test]
 fn failures_of_the_revolution() {
     let mut world = World::new();
     let across = sheet(
@@ -291,6 +311,87 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
     let (volume, faces) = swept(&path);
     assert_volume(volume, 2.0 + 3.0 * FRAC_PI_2 + 2.0);
     assert_eq!(faces, 4 * 3 + 2);
+}
+
+#[test]
+fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the_path() {
+    let path = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+        ],
+        closed: false,
+    };
+    let (start, up) = (Vec3::ZERO, Vec3::Z);
+    // At the start nothing moves, half way up the line only a translation.
+    assert_eq!(path.place_at(0, 0.0).expect("a line").apply_point(start), start);
+    let on_line = path.place_at(0, 1.0).expect("a line");
+    assert!(on_line.apply_point(start).dist(Vec3::new(0.0, 0.0, 1.0)) < 1e-12);
+    // In the arc the turn up to the point, also for a segment run against its curve.
+    let on_arc = path.place_at(1, FRAC_PI_2 / 2.0).expect("a circle");
+    let segment = &path.segments[1];
+    let point = segment.curve.eval(FRAC_PI_2 / 2.0);
+    assert!(on_arc.apply_point(start).dist(point) < 1e-12);
+    assert!(
+        on_arc
+            .apply_vector(up)
+            .dist(segment.curve.derivative(FRAC_PI_2 / 2.0) * (1.0 / 3.0))
+            < 1e-12
+    );
+    let against = PathSegment {
+        direction: Direction::Against,
+        ..segment.clone()
+    };
+    let back = SweepPath {
+        segments: vec![against],
+        closed: false,
+    };
+    let from = segment.curve.eval(FRAC_PI_2);
+    let halfway = back.place_at(0, FRAC_PI_2 / 2.0).expect("a circle");
+    assert!(halfway.apply_point(from).dist(point) < 1e-12);
+}
+
+#[test]
+fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
+    let path = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+            straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
+        ],
+        closed: false,
+    };
+    let (whole, _) = swept(&path);
+    let pieces = path.pieces().expect("lines and arcs");
+    assert_eq!(pieces.len(), 4);
+    assert_eq!(
+        pieces.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
+        vec![vec![0], vec![0, 1], vec![1, 2], vec![2]]
+    );
+    let length = |p: &SweepPath| {
+        p.segments
+            .iter()
+            .map(|s| s.curve.length(s.t0, s.t1).expect("finite"))
+            .sum::<f64>()
+    };
+    let total: f64 = pieces.iter().map(|p| length(&p.path)).sum();
+    assert_volume(total, whole);
+    // Each piece starts where the whole path passes the middle of the segment before it.
+    let middle = path.place_at(1, FRAC_PI_2 / 2.0).expect("a circle");
+    assert_eq!(pieces[2].place, middle);
+    // A closed path of n segments has n pieces, the last around the joint at its start.
+    let ring = SweepPath {
+        segments: vec![
+            arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, PI),
+            arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::new(6.0, 0.0, 0.0), PI),
+        ],
+        closed: true,
+    };
+    let around = ring.pieces().expect("arcs");
+    assert_eq!(
+        around.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
+        vec![vec![0, 1], vec![1, 0]]
+    );
 }
 
 #[test]

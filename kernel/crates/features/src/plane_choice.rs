@@ -5,7 +5,7 @@
 use pm_analysis::prelude::*;
 use pm_geometry::{Frame, Surface};
 use pm_naming::{EntityKind, Reference};
-use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3, equal_exact};
 use pm_oriented_geometry::prelude::*;
 
 use crate::error::{FeatureError, ParameterError};
@@ -44,7 +44,11 @@ impl BasePlane {
         ChosenPlane {
             normal,
             origin: Vec3::ZERO,
-            parallel_to_z: normal.cross(Vec3::Z) == Vec3::ZERO,
+            parallel_to_z: equal_exact(
+                &normal.cross(Vec3::Z),
+                &Vec3::ZERO,
+                "the normals of the base planes are exact, their cross product with an axis exactly 0",
+            ),
         }
     }
 

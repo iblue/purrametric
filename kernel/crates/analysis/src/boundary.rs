@@ -28,7 +28,7 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::TriangulationError;
-use pm_numerics::{compare_exact, same_parameter, smallest_exact};
+use pm_numerics::{compare_exact, equal_exact, same_parameter, smallest_exact};
 use pm_topology::{EdgeId, EdgeRef, FaceId, World};
 use pm_trace::Module;
 
@@ -143,7 +143,14 @@ impl Boundaries {
         });
         let mut build: BTreeSet<FaceId> = asked.iter().map(|&(f, _)| f).collect();
         for (&e, samples) in edges.iter().zip(sampled) {
-            if self.samples.get(&e).is_some_and(|old| **old == *samples) {
+            let unchanged = |old: &Arc<[f64]>| {
+                equal_exact(
+                    &old[..],
+                    &samples[..],
+                    "samples of one edge, copied from one list and not computed again",
+                )
+            };
+            if self.samples.get(&e).is_some_and(unchanged) {
                 continue;
             }
             self.samples.set(e, samples);

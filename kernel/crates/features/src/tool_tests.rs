@@ -12,8 +12,8 @@ use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry, LineEntity, Sketch, Ske
 use crate::prelude::*;
 use crate::tests::{Collect, created, distance_to_role, failure, locations_at, rectangle};
 use crate::{
-    BasePlane, Feature, FeatureError, FeatureParameter, OperationError, ParameterError, Part, PlaneChoice,
-    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
+    BasePlane, Feature, FeatureError, FeatureParameter, FeatureWarning, OperationError, ParameterError, Part,
+    PlaneChoice, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
 };
 use pm_operations::SweepError;
 
@@ -424,6 +424,102 @@ fn a_square_sweeps_along_a_line_and_a_bend_with_side_faces_per_segment() {
         })
         .count();
     assert_eq!(sides, 4, "each side face along the line names it, alone or merged");
+}
+
+#[test]
+fn a_path_through_the_plane_of_the_profile_is_swept_on_both_sides_of_it() {
+    // The special case of a path that starts in the plane, moved along the plane normal: the same solid, moved.
+    let measured = |offset: f64| {
+        let (mut part, _) = swept(&path(Vec3::new(0.0, offset, 0.0), true), &[5, 6]);
+        part.regenerate(0).expect("the sweep regenerates");
+        let state = part.current();
+        let body = state.world().body(state.bodies()[0]);
+        let volume = body.mass_properties(1e-9).expect("converges").volume;
+        (
+            volume,
+            body.bounding_box(&pm_numerics::Transform::IDENTITY),
+            body.faces().count(),
+        )
+    };
+    let (volume, bounds, faces) = measured(0.0);
+    let (through, moved, faces_through) = measured(-4.0);
+    assert!((through - volume).abs() < 1e-7, "{through} against {volume}");
+    assert_eq!(faces_through, faces);
+    let shift = Vec3::new(0.0, -4.0, 0.0);
+    assert!(
+        moved.min.dist(bounds.min + shift) < 1e-9,
+        "{moved:?} against {bounds:?}"
+    );
+    assert!(
+        moved.max.dist(bounds.max + shift) < 1e-9,
+        "{moved:?} against {bounds:?}"
+    );
+}
+
+/// The edits of a path on Top that runs into itself: a line from the origin along +y by 10, then an arc of radius 5
+/// tangent to it to the right, by 330° around, which ends across the line (edits 0–3 points, 4 the line, 5 the arc).
+fn path_into_itself() -> Vec<SketchEdit> {
+    let on_arc = |degrees: f64| {
+        let (s, c) = pm_numerics::sin_cos(degrees.to_radians());
+        Vec3::new(5.0 + 5.0 * c, 10.0 + 5.0 * s, 0.0)
+    };
+    let mut edits: Vec<SketchEdit> = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(5.0, 10.0, 0.0),
+        on_arc(15.0),
+        on_arc(-150.0),
+    ]
+    .into_iter()
+    .map(|position| SketchEdit::AddPoint { position })
+    .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(2),
+            start: created(1),
+            mid: created(3),
+            end: created(4),
+        }),
+        construction: false,
+    });
+    edits
+}
+
+#[test]
+fn a_sweep_that_runs_into_itself_builds_their_union_and_warns() {
+    let (mut part, _) = swept(&path_into_itself(), &[5, 6]);
+    part.regenerate(0).expect("the sweep regenerates");
+    let at = part.features().len() - 1;
+    let warnings = part.warnings(at);
+    assert!(
+        matches!(warnings, [FeatureWarning::SweepSelfIntersecting { regions }] if regions.len() == 1),
+        "{warnings:?}"
+    );
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    // The square of area 4 along the line and the arc, less what they share: the lane through the line of width 2.
+    let along = 4.0 * (10.0 + 5.0 * 330.0_f64.to_radians());
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!(
+        volume < along - 1.0 && volume > along - 16.0,
+        "{volume} against {along}"
+    );
+    assert!(body.edges().count() > 16, "the edges where it runs through itself");
+    assert!(part.warnings(0).is_empty());
+}
+
+#[test]
+fn a_sweep_clear_of_itself_says_nothing() {
+    let (mut part, _) = swept(&path(Vec3::ZERO, true), &[5, 6]);
+    part.regenerate(0).expect("the sweep regenerates");
+    assert!(part.warnings(part.features().len() - 1).is_empty());
 }
 
 #[test]

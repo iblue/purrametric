@@ -1,0 +1,14 @@
+description = "Library part 00433749: a beam of 1200 by 40 by 40 whose four long edges are rounded with r = 20: four full rounds meet and every long face goes. The whole loop of each end face lies on strips, and no closed cut replaces it: four open cuts do, chained. Failed with Unclosed."
+
+# Checked: a cylinder of radius 20 and length 1200: π·20²·1200 = 1,507,964.47, area 2π·20·1200 + 2π·20² = 153,309.72.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 1507964.4737231014
+area = 153309.72149518188
+centroid = [41.11980274319649, -20.0, -62.49537701701905]

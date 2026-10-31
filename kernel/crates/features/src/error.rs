@@ -56,12 +56,18 @@ pub enum FeatureError {
 pub enum ParameterError {
     /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
     RegionsFromDifferentSketches(Vec<Name>),
-    /// Extrude with an end up to a vertex: the vertex does not lie on the side the extrusion goes to, or in the plane.
+    /// Extrude with an end up to a vertex: the vertex lies behind the sketch, not on the side the extrusion goes to.
     EndOnWrongSide {
         /// The vertex.
         vertex: Name,
         /// Its distance from the plane of the sketch, with sign, in the direction of the side.
         distance: f64,
+    },
+    /// Extrude with an end up to a vertex: the vertex lies in the plane of the sketch, on neither side, so there is no
+    /// length to extrude.
+    EndInSketchPlane {
+        /// The vertex.
+        vertex: Name,
     },
     /// Extrude: a blind or symmetric length not above 0.
     LengthNotPositive {
@@ -222,7 +228,8 @@ pub struct CheckFailure {
 }
 
 /// A violation of the minimum size in the result of a feature: a failure, not a bug, because it depends on the model
-/// and the user has to change a dimension.
+/// and the user has to change a dimension. An edge can be too short, and a face can have no width at all between two
+/// of its loops.
 ///
 /// The other findings of the full check (a violated invariant of the topology, geometry beyond the tolerances) are
 /// bugs of the operation that left them and arrive as [`FeatureError::Internal`]. The width and the waist of faces are
@@ -235,6 +242,26 @@ pub enum CheckError {
         edge: Name,
         /// Its length.
         length: f64,
+    },
+    /// Two loops of a face of the result lie on each other along these two edges, e.g. where a round consumes
+    /// exactly the width of a rim.
+    LoopsCoincide {
+        /// The face.
+        face: Name,
+        /// The two edges on each other.
+        edges: [Name; 2],
+    },
+}
+
+/// What a feature that built says about its result: not wrong enough to fail, but the user should know. The feature
+/// stays computed, and the features after it go on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FeatureWarning {
+    /// The path of a sweep brings the profile back through its own way. The result is the union of what the profile
+    /// passes, with the edges where it runs through itself; the solid is valid, but it is rarely what was meant.
+    SweepSelfIntersecting {
+        /// The regions of the profile.
+        regions: Vec<Name>,
     },
 }
 

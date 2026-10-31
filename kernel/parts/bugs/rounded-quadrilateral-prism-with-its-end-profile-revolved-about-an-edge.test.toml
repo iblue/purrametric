@@ -1,8 +1,12 @@
-description = "Bug report 2026-10-28-142547: a quadrilateral on Right extruded by 167, its four long edges rounded with r = 20 (Fillet 1), and the outline of the rounded end face, sketched on it, revolved by 360° about one of its edges and added (Revolve 1): the boolean of the revolve against the blend faces fails. Today Revolve 1 fails with Operation.Boolean.IntersectionFailed.NotConverged, no longer where the second circle of the horn torus of a round meets the end face (it grazes the arc of the round there within the tolerance, which the middle of its piece took for lying on the boundary), but against the cylinder of the same round: the torus touches it along the arc of the profile, on the outer half of it from inside and on the inner half from outside, and at the two points between the touch is of higher order, where the branches leave along which they cross; tracing them fails 2.5 mm from the end. Expected: the revolve builds; the failure is the bug."
+description = "Bug report 2026-10-28-142547: a quadrilateral on Right extruded by 167, its four long edges rounded with r = 20 (Fillet 1), and the outline of the rounded end face revolved by 360 degrees about one of its edges and added (Revolve 1). The tori of the corner arcs touch the cylinders of the rounds along those arcs, two of them horn tori whose pinch lies at the ends of the axis, and two branches part from that touch at the middle of an arc. Checked by hand: the prism 1531710.85 and the revolve 2537000 by the rule of Pappus (area 9171.92, centroid 44.02 from the axis) less the half of the revolve inside the prism, 546500 by a quadrature on a raster of the profile, give 3522200 against 3522022.7, within the raster."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Revolve 1"
-error = "Operation.Boolean.IntersectionFailed.NotConverged"
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 34
+vertices = 20
+genus = 0
+volume = 3522022.6899739923
+area = 146073.54365213032
+centroid = [135.76218070230024, 11.023680959478849, 48.85785322660068]

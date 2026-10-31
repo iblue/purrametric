@@ -1,9 +1,10 @@
-blend.A | chain of 1 edges, convex, cross section Some(10.0)
-fold.symmetry | Rotation(Frame { origin: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=10, plane; r = 10
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 0.0, y: -10.0 })
-fold.surface | sphere r=10
-fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865475 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
-blend.B1 | sphere r=10: normal_reversed false, radius 10, width 10.0000
-blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
-blend.B2 | 
-blend.failed | Unsupported(Ring(EdgeId(2)))
+blend.A | chain of 3 edges, convex, cross section Some(5.0); chain of 1 edges, convex, cross section Some(5.0); chain of 1 edges, convex, cross section Some(5.0); chain of 1 edges, convex, cross section Some(5.0)
+blend.B1 | cylinder r=5: normal_reversed false, radius 5, width 5.0000
+blend.B1 | torus R=10 r=5: normal_reversed false, radius 5, width 5.0000
+blend.B1 | cylinder r=5: normal_reversed false, radius 5, width 5.0000
+blend.B1 | torus R=25 r=5: normal_reversed false, radius 5, width 5.0000
+blend.B1 | torus R=20 r=5: normal_reversed false, radius 5, width 5.0000
+blend.B1 | torus R=12.5 r=5: normal_reversed false, radius 5, width 5.0000
+blend.B4 | edge over [7.489, 58.404], piece over [-2.511, 58.404]; edge over [4.976, 7.590], piece over [4.976, 7.590]; edge over [7.489, 58.404], piece over [-2.511, 58.404]; edge over [1.182, 5.101], piece over [0.780, 5.503]; edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []
+blend.failed | Unsupported(Ring(EdgeId(17)))

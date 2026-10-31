@@ -1,0 +1,15 @@
+description = "The lid of fillet/lid-of-a-block, 20 by 10 by 5, rounded with r = 5.01: wider than half the lid, so that the four rounds take the whole lid and all four walls and meet in a roof of four hips and a ridge, with the bottom face cut back to the four cuts."
+
+# Checked: as for r = 5, 725.03. The ridge grazes the short rounds a hair beside their contact curves and its two hits
+# fall into one, so it takes the triple point from its hips.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 725.0317056870723
+area = 556.7648177093372
+centroid = [10.0, 5.0, 2.00713937272475]

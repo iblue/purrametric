@@ -4,6 +4,9 @@
 //! Every rule estimates its own error; a piece whose estimate exceeds its share of the target (proportional to its
 //! length or area) is subdivided. Pieces are processed depth first, left before right, and their results are summed
 //! in that order, so that the sum is the same bits on every platform.
+//!
+//! Comparisons with operators: the error estimates of the cells against their shares of the target. They decide where
+//! to refine, and the result carries the target it reached.
 
 use pm_trace::{Counter, Trace};
 
@@ -279,7 +282,7 @@ impl Quadrature {
     }
 
     /// The integral of `f` over the triangle a, b, c, with the sign of its orientation, for an `f` that is smooth
-    /// only within the cells of a grid: the triangle is cut by the lines x = `xs`[i] and y = `ys`[j] into its parts
+    /// only within the cells of a grid: the triangle is cut by the lines x = `xs[i]` and y = `ys[j]` into its parts
     /// in the cells, each fanned into triangles and integrated with [`Quadrature::integrate_triangle`] with its share
     /// of `target` by area. E.g. the mass properties over a face on a fitted surface, whose derivatives jump at the
     /// knots: across a knot the rule converges slowly, within a cell in a few pieces.

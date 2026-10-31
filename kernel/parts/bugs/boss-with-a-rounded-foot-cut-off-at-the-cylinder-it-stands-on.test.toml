@@ -1,0 +1,12 @@
+description = "Bug report 2026-10-30-205423: a hollow boss with a foot rounded with r = 6 on a ring (Fillet 1), Extrude 5 cuts everything outside the outer cylinder of the ring away, with a tool whose inner wall is that cylinder, so the round touches the wall along its contact curve. The contact curve lies a fit off the cylinder, Transversal by the angular resolution, and the boss and the round took more pieces than the subdivision allows (IntersectionFailed.NotConverged); the seam along the curve then took a rounding for a side. Checked by hand: the volume falls by 26514.6, of which the boss beyond the cylinder is 25764.2 by quadrature, and the round the rest, 750 against 7.7 mm2 of section over a curve of 141."
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›"
+shells = 1
+faces = 13
+edges = 15
+vertices = 0
+genus = 3
+volume = 400374.195287639
+area = 91369.80188261595
+centroid = [35.01909732444979, -0.3356224347454261, 0.10574776670659485]

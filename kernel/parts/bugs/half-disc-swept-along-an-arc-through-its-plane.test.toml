@@ -1,0 +1,27 @@
+description = "Bug report 2026-10-28-184324: a half disc swept along an arc that runs through the plane of the half disc between its ends. The sweep goes both ways from the profile: the whole arc, not a part of it."
+
+# Checked: by the theorem of Pappus, the area of the profile 2705.7 times the distance 225.999 of its centroid from
+# the axis of the arc times the angle 2.30759 of the arc gives 1411048.7, the volume of Sweep 1 below. The cap faces and
+# the two side faces make the four faces.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 2232111.6710999575
+area = 157440.66195931833
+centroid = [5.249408199280928, 0.0, 19.870345726129244]
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 1411048.7310477695
+area = 116590.76851207516
+centroid = [-27.26706831731887, -113.09145926332326, 17.64492230224581]

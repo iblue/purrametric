@@ -1,0 +1,15 @@
+description = "The block of fillet/top-edges-of-a-d-shaped-block with r = 2.25: the surfaces of two blends and of the arc wall meet 1e-4 from the corner of the arc, and a small region of the sheet between them borders only other regions. It came first in the order of the pieces, had no face to take its shell from, and the blend aborted."
+
+# Checked: between the kernel's r = 2.2 and 2.3 (464,808 and 464,771) by the spandrel, which grows with r²: the volume
+# falls by 37 over that step, 18.6 up to r = 2.25, and 464,790 lies on that line. The area likewise.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 464789.7169460157
+area = 37669.698064211865
+centroid = [24.478385296437274, 4.230383875489659, 8.347112665731446]

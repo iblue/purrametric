@@ -3,6 +3,10 @@
 //! Points and directions have the same type; whether a `Vec3` is a point or a direction is decided by its use, e.g.
 //! [`crate::Transform::apply_point`] or [`crate::Transform::apply_vector`]. Every operation evaluates in the order
 //! written, with one rounding per operation: no fused multiply-add, so that the bits are the same on every platform.
+//!
+//! Comparisons with operators: a length or a determinant against exactly 0 for what has no direction or no circle, the
+//! checks of unit vectors, the choice of the smallest component, a total order of keys, and the rules for directions
+//! themselves, where the three-valued rules are written out.
 
 use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};

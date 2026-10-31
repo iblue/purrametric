@@ -463,17 +463,7 @@ impl<'g> Job<'g> {
                 Comparison::Less | Comparison::Greater => {}
             }
         } else {
-            match height {
-                Height::Linear { h0, rate } => candidates.push((-h0 / rate, Contact::Transversal)),
-                Height::Conic(wave) => match wave.zeros(self.tol) {
-                    WaveZeros::None => {}
-                    WaveZeros::Touch(t) => candidates.push((t, Contact::Tangential)),
-                    WaveZeros::Two(a, b) => {
-                        candidates.push((a, Contact::Transversal));
-                        candidates.push((b, Contact::Transversal));
-                    }
-                },
-            }
+            candidates.extend(height.zeros(self.tol));
         }
         let points = candidates
             .into_iter()

@@ -24,6 +24,7 @@ function kernel(capture: boolean) {
     suppressed: false,
     hidden: false,
     status: { type: 'failed', error: error('Internal.InvalidId', [7]) },
+    warnings: [],
   };
   const part = { features: [failed], rollback: 1, canUndo: false, canRedo: false };
   const empty = {

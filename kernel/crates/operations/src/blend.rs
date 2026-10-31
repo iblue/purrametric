@@ -50,7 +50,7 @@
 //!   [`BlendUnsupported::Strip`].
 //! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve: the
 //!   closed curve would need splitting at corners around its period ([`BlendUnsupported::Ring`]). A ring edge whose
-//!   contact curves stay inside or outside their supports becomes an annulus.
+//!   contact curves stay inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** ([`BlendUnsupported::RunOut`]): the closed form of the cross section where the supports become
 //!   tangent.
 //! - **Options:** propagation, the style of corners, the order of rounds, the policy of overflows and the cliff
@@ -248,8 +248,8 @@ pub enum BlendUnsupported {
     /// The contact curve of the blend along the edge crosses the other edge, which is smooth or joins the supports of
     /// two pieces of a chain: a change of support, which needs a new piece on the face beyond.
     Support(EdgeId, EdgeId),
-    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support or the contact curve
-    /// of another blend.
+    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support, other than along one
+    /// ring edge of it, or the contact curve of another blend.
     Ring(EdgeId),
     /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different radius,
     /// a change of support at an end, a corner of different radii, or a corner of the second round at a vertex that
@@ -263,7 +263,7 @@ pub enum BlendUnsupported {
 /// Why a blend failed. All are failures, not bugs: they depend on the model.
 ///
 /// Only the variants the implemented phases can produce are present; those of the runouts (`CannotRunOut`) and of
-/// the checks after the choice (`Breakthrough`, `Touching`) join with them.
+/// the check for a touch after the choice (`Touching`) join with them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendError {
     /// The edge has one lane: it lies on the rim of a sheet.
@@ -297,6 +297,10 @@ pub enum BlendError {
     /// For a gap in the rim of a crossing face there is no single path along its cuts with the sheet, or the face
     /// would be lost and rerouted at once.
     Unclosed(FaceId),
+    /// The sheet passes through the face inside it, where both stay: the faces of the result would pass through each
+    /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel to
+    /// it, or a cavity of the body.
+    Breakthrough(FaceId),
     /// Every face of the body is lost to the blend along the edge: its strips, the faces it consumes and what hangs on
     /// them only. No face of the body is left to bound the result; the radius does not fit the body.
     ///
@@ -307,12 +311,13 @@ pub enum BlendError {
     /// remain (the top edge of the cube of edge 10 with r = 20): that is decided where the contact curves are traced.
     /// Rejected: `TooBig`, which names the place where no ball fits, while here the ball fits everywhere.
     ///
-    /// No test reaches it since the tracing fails a round whose contact curves touch their supports nowhere as
-    /// `TooBig` (that round of r = 330 among them). Where a contact curve lies on its support, the rest of the support
-    /// beyond it bounds material the round keeps, so a valid sewing never loses every face. It stays as the second
-    /// defence for a wrong decision of C5 that loses that rest with the faces it hangs on, so that an empty body never
-    /// passes for a result; the check that every lost face lies in a spandrel of the round names such a decision first
-    /// where it can.
+    /// The tracing fails a round whose contact curves touch their supports nowhere as `TooBig` (that round of r = 330
+    /// among them). Where a contact curve lies on its support, the rest of the support beyond it bounds material the
+    /// round keeps. What remains is a ball that touches every support in a pole: the rim of a lens rounded with its
+    /// inscribed ball, whose two faces lie whole in the strips and whose piece has no rim. It is also the second defence
+    /// for a wrong decision of C5 that loses the rest of a support with the faces it hangs on, so that an empty body
+    /// never passes for a result; the check that every lost face lies in a spandrel of the round names such a decision
+    /// first where it can.
     ConsumesBody(EdgeId),
     /// The round along the edge takes all the material that joins two parts of the body: the result falls apart into
     /// pieces that share no edge, more shells than the body had. A body is one connected piece, so the radius does not
@@ -367,7 +372,7 @@ fn step_failed(world: &World, e: &BlendError) {
             },
             BlendError::ToleranceExceeded(p, _) => points.push(*p),
             BlendError::BelowMinimumSize(a, b) => vertices.extend([*a, *b]),
-            BlendError::Unclosed(f) => faces.push(*f),
+            BlendError::Unclosed(f) | BlendError::Breakthrough(f) => faces.push(*f),
             BlendError::NotManifold(at) => points.extend(at.iter().copied()),
             BlendError::IntersectionFailed(_, _, why) => points.push(why.near()),
             BlendError::Unsupported(u) => match u {
@@ -803,6 +808,7 @@ impl Lineage {
             BlendError::CannotExtend(ExtendTarget::Face(_), _)
             | BlendError::ToleranceExceeded(..)
             | BlendError::Unclosed(_)
+            | BlendError::Breakthrough(_)
             | BlendError::NotManifold(_) => error,
         }
     }

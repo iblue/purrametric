@@ -38,7 +38,7 @@ pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, Import
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
-pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 
 use std::fmt::Debug;
 
@@ -191,8 +191,9 @@ pub trait OperationsWorld {
     /// turn, axis × x for the direction x from the axis to the profile, in place of the vector. An object of the
     /// profile on the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at
     /// both ends, a line there gives no side face and is one edge between the caps. A full turn has no caps and no
-    /// copies; its side edges are ring edges. A profile on one side of the axis turned by at most a full turn does not
-    /// intersect itself; the result is valid if the profile is.
+    /// copies; its side edges are ring edges. A turn that leaves its ends closer than the minimum size at the point of
+    /// the profile farthest from the axis is a full turn. A profile on one side of the axis turned by at most a full
+    /// turn does not intersect itself; the result is valid if the profile is.
     ///
     /// Deviation: a function of its own on the product of the extrusion, as the documentation leaves open; the cells
     /// carry the segment of the path (always 0 here).
@@ -376,6 +377,17 @@ pub trait OperationsWorld {
     /// both and a closed form of curve × surface per lane that moves to another surface; per vertex a few
     /// projections. No pass over the bodies.
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
+
+    /// True if [`OperationsWorld::merge_faces_along`] makes the faces `a` and `b` one along an edge between them: they
+    /// share their surface, and every edge of the face with the larger ID lies on the surface of the other within its
+    /// own tolerance, which merging does not grow. A question that fails counts as not shared.
+    ///
+    /// # Preconditions
+    /// `a` and `b` are different faces of one valid body with an edge between them.
+    ///
+    /// # Cost
+    /// A closed form for the surfaces, and one of curve × surface per lane of the face with the larger ID.
+    fn merges_faces(&self, a: FaceId, b: FaceId) -> bool;
 
     /// New solids in this world from a boundary description, e.g. read from a file, one per solid of `spec`; returns
     /// their IDs in the order of `spec`. `name` gives the names from the index of the object in `spec` (see
@@ -614,6 +626,10 @@ impl OperationsWorld for World {
 
     fn merge_faces_along(&mut self, edges: &[EdgeId]) {
         merge::merge_faces_along(self, edges);
+    }
+
+    fn merges_faces(&self, a: FaceId, b: FaceId) -> bool {
+        merge::merges_faces(self, a, b)
     }
 
     fn import_solids(

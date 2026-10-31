@@ -1,0 +1,15 @@
+description = "Bug report 2026-10-30-204253: a column on a cross of two arms, all as wide as the column, one foot edge rounded with r = 5. At the end of the edge both contact curves leave their supports, so no end at the cross section was looked for, and the faces of the column and of the arm on the plane of the cross section touch only in the vertex. Neither reaches the other around the spandrel: failed with Unclosed. The end face closes it, and the two faces and the end face become one."
+
+# Checked: the volume of the cross without the round, 8,952,351 by the sum of its arms, plus the prism of the round,
+# (1 − π/4)·25·109.149 = 585.6: 8,952,937.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 63
+vertices = 36
+genus = 0
+volume = 8952941.969363939
+area = 416712.79854928964
+centroid = [19.75502242110999, -16.83141287192092, 52.27395980480675]

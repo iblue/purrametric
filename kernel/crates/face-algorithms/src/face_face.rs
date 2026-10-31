@@ -38,7 +38,12 @@ use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, Fa
 /// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
 /// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
 pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
-    larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance()) + LINEAR_RESOLUTION
+    pair_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance())
+}
+
+/// The tolerance of [`tolerance`] from the largest tolerances of the edges of both faces.
+fn pair_tolerance(a: f64, b: f64) -> f64 {
+    larger_tolerance(a, b) + LINEAR_RESOLUTION
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
@@ -355,7 +360,7 @@ pub(crate) fn shares_surface_with(
     if a.surface() == b.surface() {
         return Ok(same_facing);
     }
-    let tol = larger_tolerance(ea.tolerance, eb.tolerance) + LINEAR_RESOLUTION;
+    let tol = pair_tolerance(ea.tolerance, eb.tolerance);
     let space = ea.space.union(&eb.space).expanded(tol);
     let range = |f: FaceRef<'_>, uv: Box2| f.surface().principal_region(uv.expanded(space.diagonal()));
     let ranges = || [range(a, ea.uv), range(b, eb.uv)];

@@ -65,6 +65,12 @@ pub trait SurfaceEval {
     /// The period in u and in v; empty where the direction is not periodic.
     fn periods(&self) -> (Option<f64>, Option<f64>);
 
+    /// True if the surface is periodic in u or in v.
+    fn is_periodic(&self) -> bool {
+        let (pu, pv) = self.periods();
+        pu.is_some() || pv.is_some()
+    }
+
     /// True if the surface is periodic in u and in v, e.g. a ring torus: a face on it may have no boundary at all.
     fn is_doubly_periodic(&self) -> bool {
         let (pu, pv) = self.periods();
@@ -92,7 +98,8 @@ pub trait SurfaceEval {
     /// so no side ends for a reason of the surface.
     fn domain(&self, within: Box2) -> Domain;
 
-    /// A box in space that surely contains the image of `region`: conservative and deterministic.
+    /// A box in space that surely contains the image of `region`: conservative and deterministic. On a [`Surface`]
+    /// the box of an empty region is empty; a type is only asked for one that is not.
     fn bounding_box(&self, region: Box2) -> Box3;
 
     /// A cone that surely contains every normal over `region`: conservative and deterministic.
@@ -590,6 +597,16 @@ pub trait PCurveEval {
     /// # Cost
     /// O(1) for the analytic types; for the others one pass over the pieces of the range per coordinate.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2>;
+
+    /// A bound per coordinate of the second derivative |c″| over the whole curve: for an isolation of the places where
+    /// a coordinate reaches a level ([`pm_numerics::Lipschitz::isolate_curved`]), which costs little at a touch with
+    /// it. Empty where the type has no bound in closed form.
+    ///
+    /// # Cost
+    /// O(1).
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        None
+    }
 
     /// The part of [t0, t1] in which the curve is defined.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;

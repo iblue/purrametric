@@ -1,0 +1,69 @@
+{
+  "test": "fillet/both-rims-of-a-cylinder-as-high-as-wide",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.ConsumesBody"
+  },
+  "hash": "cccb2f996010633c",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 2779999.913320515,
+      "area": 109448.81548505952,
+      "centroid": [
+        -112.68742382526398,
+        5.368968471884729,
+        76.2
+      ],
+      "min": [
+        -188.88742382526397,
+        -70.83103152811528,
+        0.0
+      ],
+      "max": [
+        -36.487423825263974,
+        81.56896847188473,
+        152.4
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 147,
+        "Projections": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 310,
+        "Projections": 121,
+        "SurfaceEvaluations": 21,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

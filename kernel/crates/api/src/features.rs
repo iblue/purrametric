@@ -19,7 +19,7 @@ use pm_protocol::feature::{
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
 
-use crate::errors::{Refusal, error_view};
+use crate::errors::{Refusal, error_view, warning_view};
 use crate::names::NameTable;
 use crate::sketch::{frame_view, known};
 
@@ -84,6 +84,7 @@ pub fn part_view(
                 },
                 _ => FeatureStatus::NotComputed,
             },
+            warnings: part.warnings(at).iter().map(|w| warning_view(w, names)).collect(),
         })
         .collect();
     PartView {

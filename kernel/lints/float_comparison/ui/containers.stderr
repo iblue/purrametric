@@ -1,0 +1,51 @@
+warning: comparison operator on a type that holds floating-point numbers outside pm-numerics
+  --> $DIR/containers.rs:18:13
+   |
+LL |     let _ = a == Vec3::ZERO;
+   |             ^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+   = note: `#[warn(float_comparison)]` on by default
+
+warning: comparison operator on a type that holds floating-point numbers outside pm-numerics
+  --> $DIR/containers.rs:19:13
+   |
+LL |     let _ = b != Vec2::ZERO;
+   |             ^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on a type that holds floating-point numbers outside pm-numerics
+  --> $DIR/containers.rs:20:13
+   |
+LL |     let _ = m == Some(1.0);
+   |             ^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on a type that holds floating-point numbers outside pm-numerics
+  --> $DIR/containers.rs:21:13
+   |
+LL |     let _ = t == (1.0, 2);
+   |             ^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparison operator on a type that holds floating-point numbers outside pm-numerics
+  --> $DIR/containers.rs:22:13
+   |
+LL |     let _ = v == [0.0, 1.0];
+   |             ^^^^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: comparing method of a type that holds floating-point numbers outside pm-numerics
+  --> $DIR/containers.rs:23:15
+   |
+LL |     let _ = a.eq(&Vec3::X);
+   |               ^^^^^^^^^^^^
+   |
+   = help: compare measured quantities with `pm_numerics::compare_with_tolerance` (or `classify`) and a named tolerance, handling `Within`; exactly comparable ones with `pm_numerics::compare_exact` and the reason as a string literal
+
+warning: 6 warnings emitted
+

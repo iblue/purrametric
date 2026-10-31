@@ -80,6 +80,11 @@ impl PCurveEval for Circle2 {
         Some(Vec2::new(u, v))
     }
 
+    /// c″ = −(c − centre): the radius bounds every coordinate.
+    fn second_derivative_bound(&self) -> Option<Vec2> {
+        Some(Vec2::new(self.radius, self.radius))
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)

@@ -1,4 +1,7 @@
 //! Roots of functions of one variable and of polynomials.
+//!
+//! Comparisons with operators: the signs and magnitudes of function values inside the search for a root. They steer the
+//! bisection and the steps, whose result is bounded by the target of the search, not decided by one comparison.
 
 use std::cmp::Ordering;
 

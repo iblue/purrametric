@@ -12,7 +12,7 @@
           "start": 1,
           "end": 0
         },
-        "deviation": 0.00001,
+        "deviation": 0.0,
         "samples": [
           [
             -1.910672978251212,
@@ -70,7 +70,7 @@
           "start": 0,
           "end": 2
         },
-        "deviation": 0.00001,
+        "deviation": 0.0,
         "samples": [
           [
             -3.6739403974420594e-16,
@@ -128,7 +128,7 @@
           "start": 0,
           "end": 3
         },
-        "deviation": 0.00001,
+        "deviation": 0.0,
         "samples": [
           [
             1.2246467991473532e-16,
@@ -186,7 +186,7 @@
           "start": 4,
           "end": 0
         },
-        "deviation": 0.00001,
+        "deviation": 0.0,
         "samples": [
           [
             1.910672978251212,
@@ -298,7 +298,7 @@
       }
     ]
   },
-  "hash": "90964080de406e35",
+  "hash": "1114399ea74c3074",
   "counters": [
     {
       "feature": "Intersect",

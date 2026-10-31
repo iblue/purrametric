@@ -1,0 +1,15 @@
+description = "Bug report 2026-10-31-033523 with r = 3: a prism on a pentagon with a kink of 2 degrees in one side, its top edges rounded. The extension of the round of one edge of the kink reaches over the other edge, whose round lies a hair beside its ball, and the region of that round counted as in the wedge of the extension, from r = 1.698 on, where the extension of 2r reaches the middle of the region: failed with NotManifold. Beyond its contact curves a blend has no wedge. It builds on up to r = 4."
+
+# Checked: the sweep over r is smooth, 2,154 at r = 1.69, 2,139.5 at 2, 2,111.6 at 2.5, 2,078.4 at 3, 2,040.2 at 3.5,
+# with differences that grow evenly: the spandrel grows with r².
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 12
+edges = 25
+vertices = 15
+genus = 0
+volume = 2078.3917697004213
+area = 995.7701337661903
+centroid = [2.6792226721704, 9.412625335763053, 4.765848791400328]

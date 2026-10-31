@@ -1,0 +1,16 @@
+description = "Library part 00740955 up to Fillet 1: the round of r = 5.08 of the top of a rim 6.35 high on a plate 1.27 thick reaches exactly down to the plate, so its contact curve on the wall runs along the edge of the wall at the plate and past its end. The sewing left a face of no width between them, which no check found and every measurement aborted on. Expected for now: the clean failure Operation.Blend.Unsupported.Strip. The reference has the part; the failure gives way to checked bodies when the round joins the edge of its support."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Strip"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 38
+edges = 103
+vertices = 68
+genus = 0
+volume = 61265.07314582109
+area = 31173.44813455218
+centroid = [-4.91265670278708, 12.908651960967305, 2.909063655977341]

@@ -119,6 +119,132 @@ pub struct SweepPath {
     pub closed: bool,
 }
 
+/// A piece of a [`SweepPath`], see [`SweepPath::pieces`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepPiece {
+    /// The rigid motion that carries what lies at the start of the whole path to the start of the piece.
+    pub place: Transform,
+    /// The piece, open.
+    pub path: SweepPath,
+    /// Per segment of the piece the segment of the whole path it comes from.
+    pub segments: Vec<usize>,
+}
+
+impl PathSegment {
+    /// The first half of the segment in its direction of travel, or the second.
+    fn half(&self, first: bool) -> PathSegment {
+        let middle = (self.t0 + self.t1) / 2.0;
+        let (t0, t1) = if first == (self.direction == Direction::Along) {
+            (self.t0, middle)
+        } else {
+            (middle, self.t1)
+        };
+        PathSegment {
+            curve: self.curve.clone(),
+            t0,
+            t1,
+            direction: self.direction,
+        }
+    }
+
+    /// The parameter of the middle of the segment.
+    fn middle(&self) -> f64 {
+        (self.t0 + self.t1) / 2.0
+    }
+}
+
+impl SweepPath {
+    /// The path cut at the middle of every segment: each piece holds one joint and two half segments (an end of an
+    /// open path gets a half segment of its own), so that it does not run through itself unless two neighbouring
+    /// segments alone do, and two pieces meet in a plane across a segment, on the same side surfaces. The pieces of a
+    /// closed path wrap around its last joint.
+    ///
+    /// Decision: at the middles, not at the joints. Pieces cut at a joint meet on surfaces that are tangent along the
+    /// whole section there, an intersection without a closed form; cut at a middle they lie on one surface.
+    ///
+    /// # Preconditions
+    /// Every segment up to the end is a line or a circle.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment that is neither.
+    ///
+    /// # Cost
+    /// O(segments²): the place of every piece.
+    pub fn pieces(&self) -> Result<Vec<SweepPiece>, SweepError> {
+        let n = self.segments.len();
+        let piece = |from: usize, to: usize, place: Transform| SweepPiece {
+            place,
+            path: SweepPath {
+                segments: vec![self.segments[from].half(false), self.segments[to].half(true)],
+                closed: false,
+            },
+            segments: vec![from, to],
+        };
+        let mut pieces = Vec::with_capacity(n + 1);
+        if !self.closed {
+            pieces.push(SweepPiece {
+                place: Transform::IDENTITY,
+                path: SweepPath {
+                    segments: vec![self.segments[0].half(true)],
+                    closed: false,
+                },
+                segments: vec![0],
+            });
+        }
+        for k in 1..n {
+            pieces.push(piece(k - 1, k, self.place_at(k - 1, self.segments[k - 1].middle())?));
+        }
+        if self.closed {
+            pieces.push(piece(n - 1, 0, self.place_at(n - 1, self.segments[n - 1].middle())?));
+        } else {
+            pieces.push(SweepPiece {
+                place: self.place_at(n - 1, self.segments[n - 1].middle())?,
+                path: SweepPath {
+                    segments: vec![self.segments[n - 1].half(false)],
+                    closed: false,
+                },
+                segments: vec![n - 1],
+            });
+        }
+        Ok(pieces)
+    }
+
+    /// The rigid motion that carries what lies at the start of the path to the point at the parameter `t` of the
+    /// segment `segment`, along the path: whoever has a profile there and wants it swept along the whole path moves
+    /// it back to the start by the inverse.
+    ///
+    /// # Preconditions
+    /// `segment` is below the number of segments, `t` lies in its range.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment up to `segment` that is neither a line nor a circle.
+    ///
+    /// # Cost
+    /// O(segments), no allocation.
+    pub fn place_at(&self, segment: usize, t: f64) -> Result<Transform, SweepError> {
+        let motion = |k: usize, s: &PathSegment| {
+            let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
+            Motion::of(s).ok_or(SweepError::UnsupportedPath(index))
+        };
+        let mut place = Transform::IDENTITY;
+        for (k, s) in self.segments[..segment].iter().enumerate() {
+            place = place.then(&motion(k, s)?.transform());
+        }
+        let last = &self.segments[segment];
+        let (t0, t1) = match last.direction {
+            Direction::Along => (last.t0, t),
+            Direction::Against => (t, last.t1),
+        };
+        let part = PathSegment {
+            curve: last.curve.clone(),
+            t0,
+            t1,
+            direction: last.direction,
+        };
+        Ok(place.then(&motion(segment, &part)?.transform()))
+    }
+}
+
 /// One segment of the path as the motion of the profile.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Motion {
@@ -129,6 +255,25 @@ enum Motion {
 }
 
 impl Motion {
+    /// The motion of the segment `s`, none for a curve that is neither a line nor a circle.
+    fn of(s: &PathSegment) -> Option<Motion> {
+        match &s.curve {
+            Curve::Line(_) => {
+                let (from, to) = s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1));
+                Some(Motion::Translation(to - from))
+            }
+            Curve::Circle(circle) => {
+                let z = circle.frame().z();
+                let direction = match s.direction {
+                    Direction::Along => z,
+                    Direction::Against => -z,
+                };
+                Some(Motion::Turn(Line::new(circle.frame().origin(), direction), s.t1 - s.t0))
+            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+        }
+    }
+
     /// The rigid motion that maps the profile at the start of the segment onto the profile at its end.
     fn transform(&self) -> Transform {
         match *self {
@@ -350,24 +495,7 @@ fn motions(path: &SweepPath) -> Result<Vec<Motion>, SweepError> {
     let mut motions = Vec::with_capacity(path.segments.len());
     for (k, s) in path.segments.iter().enumerate() {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
-        let motion = match &s.curve {
-            Curve::Line(_) => {
-                let (from, to) = s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1));
-                Motion::Translation(to - from)
-            }
-            Curve::Circle(circle) => {
-                let z = circle.frame().z();
-                let direction = match s.direction {
-                    Direction::Along => z,
-                    Direction::Against => -z,
-                };
-                Motion::Turn(Line::new(circle.frame().origin(), direction), s.t1 - s.t0)
-            }
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
-                return Err(SweepError::UnsupportedPath(index));
-            }
-        };
-        motions.push(motion);
+        motions.push(Motion::of(s).ok_or(SweepError::UnsupportedPath(index))?);
     }
     let n = path.segments.len();
     let joints = if path.closed { n } else { n - 1 };
@@ -402,6 +530,61 @@ fn motions(path: &SweepPath) -> Result<Vec<Motion>, SweepError> {
         }
     }
     Ok(motions)
+}
+
+/// The lowest and the highest x of the profile `p`, moved by `place`, in `frame`, from the exact boxes of its curves.
+fn extent_across(world: &World, p: &Profile, place: &Transform, frame: &Frame) -> (f64, f64) {
+    let local = frame.to_world().inverse();
+    let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &e in &p.edges {
+        let edge = world.edge(e);
+        let b = edge
+            .curve()
+            .transformed(place)
+            .transformed(&local)
+            .bounding_box(edge.t0(), edge.t1());
+        lowest = smaller_exact(
+            lowest,
+            b.min.x,
+            "bounds of exact boxes, the lowest of which bounds the profile; a tie changes nothing",
+        );
+        highest = larger_exact(
+            highest,
+            b.max.x,
+            "bounds of exact boxes, the highest of which bounds the profile; a tie changes nothing",
+        );
+    }
+    (lowest, highest)
+}
+
+/// True if a turn of the profile `p` about `axis` by `angle` leaves a gap between its ends below the minimum size:
+/// the arc of the point of the profile farthest from the axis over the rest of the full turn does not surely reach
+/// it (within the tolerance of the profile it fails as below it, as [`SweepError::TooShort`] does). Such a turn is a
+/// full turn.
+///
+/// Decision: the gap is measured at the farthest point of the profile, the reverse of [`SweepError::TooShort`]. The
+/// end faces then move by at most the minimum size, so the closed body is the same model within what the kernel can
+/// tell apart anywhere; a turn whose gap is wider stays a turn with two end faces, even if they come closer than the
+/// minimum size near the axis (with a gap of 1.75·10⁻⁴ mm at 100 mm from the axis, 8.4·10⁻⁵ mm at 48 mm), which a
+/// wedge on an axis does at every angle. Rejected: the nearest point of the profile, where the end faces come
+/// closest: it moves the geometry far from the axis by as many times the minimum size as the profile is farther out
+/// than in, with no bound for a profile near the axis, and a profile that touches the axis would close at every
+/// angle, because the gap there is 0.
+fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool {
+    let Some(frame) = Frame::new(axis.origin(), axis.direction(), axis.direction().cross(p.normal)) else {
+        return false;
+    };
+    let (lowest, highest) = extent_across(world, p, &Transform::IDENTITY, &frame);
+    let reach = larger_exact(
+        highest,
+        -lowest,
+        "bounds of exact boxes about one axis, the larger of which is the reach; a tie changes nothing",
+    );
+    let tol = tolerance(world, p);
+    match compare_with_tolerance(reach * (TAU - angle), MIN_FEATURE_FACTOR * tol, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
 }
 
 /// Decides everything about the sweep of the profile `p` by `motions` before anything is created (see [`Plan`]).
@@ -464,26 +647,7 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                 }
                 let across = normal.cross(a);
                 let frame = Frame::new(axis.origin(), a, across).expect("the axis lies in the plane of the profile");
-                let local = frame.to_world().inverse();
-                let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
-                for &e in &p.edges {
-                    let edge = world.edge(e);
-                    let b = edge
-                        .curve()
-                        .transformed(place)
-                        .transformed(&local)
-                        .bounding_box(edge.t0(), edge.t1());
-                    lowest = smaller_exact(
-                        lowest,
-                        b.min.x,
-                        "bounds of exact boxes, the lowest of which bounds the profile; a tie changes nothing",
-                    );
-                    highest = larger_exact(
-                        highest,
-                        b.max.x,
-                        "bounds of exact boxes, the highest of which bounds the profile; a tie changes nothing",
-                    );
-                }
+                let (lowest, highest) = extent_across(world, p, place, &frame);
                 // Within the tolerance of the profile, an extent across the axis reaches up to it, not over it.
                 let (over, under) = (classify(highest, tol), classify(lowest, tol));
                 if over == Comparison::Greater && under == Comparison::Less {
@@ -596,7 +760,8 @@ pub(crate) fn revolve(
         "a profile is revolved by an angle in (0, 2π], got {angle}"
     );
     Trace::span(Span::Revolve, Module::Operations, || {
-        let full = compare_exact(angle, TAU, "an angle as given: a full turn is given as 2π") == Ordering::Equal;
+        let closes = profile(world, profile_body).is_some_and(|p| closes_the_turn(world, &p, axis, angle));
+        let (angle, full) = if closes { (TAU, true) } else { (angle, false) };
         product(world, profile_body, vec![Motion::Turn(*axis, angle)], full, body, name)
     })
 }

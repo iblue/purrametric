@@ -1,0 +1,12 @@
+description = "Library part 00130554: a tube of radii 12.7 and 25.4 and length 76.2 along x, cut at its end by a stepped prism symmetric about y (Extrude 2), whose sides are 50.8 apart and whose top touches the mantle. The side y = -25.4 of the end of the first step touches the circle of the mantle at the middle of the arc between the other two sides of that step: the rounding of the width of the side (50.79999999999999) put that one point beyond the range of the plane, and the arc fell out of the intersection, which was read off the middle of the arc, so that the region of the mantle lay on both sides of a seam (Internal.Inconsistent). Volume by hand: the tube less the segments of the annulus above z = 9.525 over x in [-12.7, 0] and above z = -9.525 over x in [-25.4, -12.7], 115833.3297 - 6408.1719 - 12897.3831 = 96527.7748."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 26
+vertices = 16
+genus = 1
+volume = 96527.77476807334
+area = 20032.817702557248
+centroid = [-42.75311259399484, 0.00000000000000008174999752866306, -2.186173232350166]

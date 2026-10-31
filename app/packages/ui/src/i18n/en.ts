@@ -562,10 +562,14 @@ export const en = {
   'evidence.Around': 'Around',
 
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
+  'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
+  'warning.Sweep.SelfIntersecting':
+    'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
   'error.Parameter.RegionsFromDifferentSketches':
     'The regions lie in more than one sketch ({objects}). Choose regions of one sketch.',
   'error.Parameter.EndOnWrongSide':
     'The vertex {o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
+  'error.Parameter.EndInSketchPlane': 'The vertex {o0} lies in the plane of the sketch: there is no length to extrude.',
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.DistanceNegative': 'The distance must not be negative (it is {n0} mm).',
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
@@ -599,7 +603,8 @@ export const en = {
   'error.Reference.Unclear': 'A reference is unclear between {objects}. Choose the one meant.',
   'error.Reference.NotSingle': 'A reference hits several objects ({objects}). Choose one.',
   'error.Reorder.DependsOn': 'The feature depends on {o0} and cannot move before it.',
-  'error.Check.EdgeTooShort': 'The edge {o0} is shorter than the minimum size ({n0} mm).',
+  'error.Check.EdgeTooShort': 'The edge {o1} is shorter than the minimum size ({n0} mm).',
+  'error.Check.LoopsCoincide': 'The face {o1} has no width: two of its boundaries lie on each other along {o2}.',
   'error.Check.FaceTooNarrow': 'The face {o0} is narrower than the minimum size ({n0} mm).',
   'error.Check.Waist': 'The face {o0} narrows to {n0} mm, below the minimum size.',
   'error.Operation.Profile.GapAtCorner': 'The profile has a gap at a corner.',
@@ -632,10 +637,10 @@ export const en = {
   'error.Operation.Blend.ToleranceExceeded': 'The round needs a tolerance above the limit.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
   'error.Operation.Blend.Unclosed': 'The face {o0} could not be bounded again.',
+  'error.Operation.Blend.Breakthrough': 'The round breaks into the face {o0}.',
   'error.Operation.Blend.ConsumesBody': 'The round along {o0} would remove the whole body. Choose a smaller radius.',
   'error.Operation.Blend.SplitsBody':
     'The round along {o0} would split the body into separate pieces. Choose a smaller radius.',
-  'error.Operation.Blend.Breakthrough': 'The round breaks into the boundary of {o0}.',
   'error.Operation.Blend.NotManifold': 'The round would leave edges with one or three faces.',
   'error.Operation.Blend.Touching': 'The round touches {o0} without a common edge.',
   'error.Operation.Blend.Unnamed': 'Internal error: a face of the round has no name.',

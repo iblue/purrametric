@@ -1,0 +1,15 @@
+description = "Library part 00086662: a disc of radius 4.25 and height 2, one rim rounded with r = 2. The contact curve on the wall is the other rim whole: the wall goes as a strip, and the blend meets the face beyond that rim along it. The closed form of the blend built it; the one path took a ring piece whose contact curve meets the boundary of its support for unsupported."
+
+# Checked: π·4.25²·2 = 113.490 less the spandrel of the round turned about the axis: area (1 − π/4)·r² = 0.8584, its
+# centroid 2.25 + r/(6·(1 − π/4)) = 3.8033 from the axis, by Pappus 20.513: 92.977.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 92.9770062416443
+area = 142.19529114788443
+centroid = [-0.0000000000000002828657122564253, 0.00000000000000018080904902754458, 0.8827355428257747]

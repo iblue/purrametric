@@ -6,10 +6,11 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometry::{CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
-use pm_numerics::{Box3, Transform};
+use pm_numerics::{Box3, Transform, equal_exact};
 use pm_sketch::{Region, Sketch, SketchObject};
 use pm_topology::{BodyId, World};
 
+use crate::error::FeatureWarning;
 use crate::index::NameIndex;
 use crate::reference::Located;
 
@@ -76,6 +77,8 @@ pub struct State {
     index: NameIndex,
     sketches: Vec<Arc<SketchEntry>>,
     planes: Vec<Arc<PlaneEntry>>,
+    /// What the feature that made this state said about it; nothing of the features before it.
+    warnings: Vec<FeatureWarning>,
 }
 
 impl State {
@@ -88,7 +91,23 @@ impl State {
             index: NameIndex::new(),
             sketches: Vec::new(),
             planes: Vec::new(),
+            warnings: Vec::new(),
         }
+    }
+
+    /// What the feature that made this state said about it.
+    pub fn warnings(&self) -> &[FeatureWarning] {
+        &self.warnings
+    }
+
+    /// Starts the warnings of a feature, with this state as its input.
+    pub(crate) fn clear_warnings(&mut self) {
+        self.warnings.clear();
+    }
+
+    /// Adds a warning of the feature that makes this state.
+    pub(crate) fn warn(&mut self, warning: FeatureWarning) {
+        self.warnings.push(warning);
     }
 
     /// The world with all bodies.
@@ -406,7 +425,11 @@ impl State {
         rest.iter().all(|&o| match (first, o) {
             (Located::Face(a), Located::Face(b)) => self.world.face(a).surface() == self.world.face(b).surface(),
             (Located::Edge(a), Located::Edge(b)) => self.world.edge(a).curve() == self.world.edge(b).curve(),
-            (Located::Vertex(a), Located::Vertex(b)) => self.world.vertex(a).point() == self.world.vertex(b).point(),
+            (Located::Vertex(a), Located::Vertex(b)) => equal_exact(
+                &self.world.vertex(a).point(),
+                &self.world.vertex(b).point(),
+                "the points of two vertices as the same geometry, the identity of a definition as for surfaces",
+            ),
             (a, b) => a == b,
         })
     }

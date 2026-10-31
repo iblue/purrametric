@@ -1,0 +1,12 @@
+description = "Library part 00600312: Fillet 2 rounds a chain of edges with r = 4.5 across corners Fillet 1 rounded with r = 0.5. The contact curves on the end face lie on the edges of that face over the stretches 0.5 long at those corners, so that they closed no ring on the face, which aborted (Internal.Inconsistent) and then failed as Operation.Blend.Unclosed. A contact curve on an edge of its support is that edge now, and the part builds. Not by hand: 74 faces and 144 vertices before the round, 146 faces after it, and the volume falls evenly with the radius through r = 4.5 (46682.74 at 4.4, 46561.00 at 4.5, 46436.62 at 4.6, by 1217 and 1244 per mm). The library no longer compares this part, it stops at a later revolve."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 146
+edges = 372
+vertices = 216
+genus = 6
+volume = 46560.99560651035
+area = 17196.94143255087
+centroid = [0.00000000000006511874600105118, -0.00000000000020945058712067987, -0.00000000000000012445781766354788]

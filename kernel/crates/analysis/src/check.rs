@@ -7,11 +7,12 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
-    largest_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
+    largest_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -69,6 +70,15 @@ pub enum DeepCheckError {
     LoopUndecided {
         /// The loop.
         r#loop: LoopId,
+    },
+    /// Two loops of a face run along each other: an edge of one lies on an edge of the other, so that the face has no
+    /// width there. A face between two loops needs at least the minimum size; the mesh of such a face does not exist.
+    /// Arises where a rim is consumed exactly, e.g. a round whose radius equals the width of the rim it runs on.
+    LoopsCoincide {
+        /// The face.
+        face: FaceId,
+        /// An edge of one loop that lies on an edge of another one, and that edge.
+        edges: [EdgeId; 2],
     },
     /// The surface of a face folds over itself inside the face: S_u × S_v vanishes along a curve and turns over, so that
     /// the face covers a part of space twice with opposite normals, e.g. a blend whose ball runs along a path more
@@ -130,7 +140,63 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
             errors.push(DeepCheckError::LoopNotChained { r#loop: l });
         }
     }
+    faces.sort_unstable();
+    for &f in &faces {
+        if let Some(edges) = coinciding_loops(world.face(f)) {
+            errors.push(DeepCheckError::LoopsCoincide { face: f, edges });
+        }
+    }
     errors
+}
+
+/// An edge of a loop of `face` that lies on an edge of another loop of it, with that edge; none if no such pair
+/// exists. Two edges of different loops are compared when their boxes, grown by the tolerances, meet: the first one
+/// in a sweep along x whose curve lies wholly on the other within the sum of their tolerances. Edges that only touch
+/// at a point, as the loops at a vertex of the surface may, or cross, are not on each other.
+///
+/// # Cost
+/// Nothing on a face of one loop. Otherwise O(lanes · log lanes) for the sweep, plus the projection of the first
+/// sample that lies off the other curve for each pair of edges whose boxes meet, usually none.
+fn coinciding_loops(face: FaceRef<'_>) -> Option<[EdgeId; 2]> {
+    face.loops().nth(1)?;
+    let mut lanes: Vec<(Box3, usize, EdgeRef<'_>)> = face
+        .loops()
+        .enumerate()
+        .flat_map(|(k, l)| l.lanes().map(move |lane| (k, lane.edge())))
+        .map(|(k, e)| {
+            let bounds = e.curve().bounding_box(e.t0(), e.t1()).expanded(e.tolerance());
+            (bounds, k, e)
+        })
+        .collect();
+    lanes.sort_by_key(|(bounds, ..)| total_order_key(bounds.min.x));
+    for (i, (bounds, k, edge)) in lanes.iter().enumerate() {
+        let others = lanes[i + 1..].iter().take_while(|(other, ..)| {
+            compare_exact(
+                other.min.x,
+                bounds.max.x,
+                "the ends of two boxes grown by their tolerances: the growth is the margin of the sweep",
+            ) != Ordering::Greater
+        });
+        for (other, l, on) in others {
+            if k != l && bounds.intersects(other) && lies_on(*edge, *on) {
+                return Some([edge.id(), on.id()]);
+            }
+        }
+    }
+    None
+}
+
+/// True if one of two edges lies wholly on the other within the sum of their tolerances.
+fn lies_on(a: EdgeRef<'_>, b: EdgeRef<'_>) -> bool {
+    let tol = a.tolerance() + b.tolerance();
+    let within = |x: EdgeRef<'_>, y: EdgeRef<'_>| {
+        matches!(
+            x.curve()
+                .max_distance_to_piece(y.curve(), x.t0(), x.t1(), y.t0(), y.t1(), tol),
+            DistanceCheck::Within(_)
+        )
+    };
+    within(a, b) || within(b, a)
 }
 
 /// See [`crate::AnalysisWorld::fold_check`].

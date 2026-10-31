@@ -182,21 +182,26 @@ impl Domain {
     }
 
     /// The request cut to the fixed range [v_min, v_max] in v, with `limit` at each side the fixed range cuts.
-    /// Unbounded ends of the fixed range are ±∞. A side of the request within the parameter resolution of the fixed
-    /// end reaches it: the end of the range is the end, and the side gets its limit. An empty request has no side to
-    /// cut and no range in v to meet the fixed one: it stays empty, without limits.
+    /// Unbounded ends of the fixed range are ±∞, and no end of the surface: an unbounded side of the request reaches
+    /// nothing there and gets no limit. A side of the request within the parameter resolution of a finite end reaches
+    /// it: the end of the range is the end, and the side gets its limit. An empty request has no side to cut and no
+    /// range in v to meet the fixed one: it stays empty, without limits.
     pub(crate) fn cut_in_v(within: Box2, v_min: f64, v_max: f64, limit: DomainLimit) -> Domain {
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());
         }
         let mut limits = [None; 4];
-        match compare_parameters(within.min.y, v_min) {
-            Comparison::Less | Comparison::Within => limits[SurfaceSide::VMin.index()] = Some(limit),
-            Comparison::Greater => {}
+        if v_min.is_finite() {
+            match compare_parameters(within.min.y, v_min) {
+                Comparison::Less | Comparison::Within => limits[SurfaceSide::VMin.index()] = Some(limit),
+                Comparison::Greater => {}
+            }
         }
-        match compare_parameters(within.max.y, v_max) {
-            Comparison::Within | Comparison::Greater => limits[SurfaceSide::VMax.index()] = Some(limit),
-            Comparison::Less => {}
+        if v_max.is_finite() {
+            match compare_parameters(within.max.y, v_max) {
+                Comparison::Within | Comparison::Greater => limits[SurfaceSide::VMax.index()] = Some(limit),
+                Comparison::Less => {}
+            }
         }
         let range = match Range::new(within.min.y, within.max.y).meet_exact(Range::new(v_min, v_max)) {
             Some(v) => Box2::new(
@@ -420,6 +425,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unbounded_end_of_the_fixed_range_gives_no_limit() {
+        let open = Box2::new(Vec2::new(0.0, -2.0), Vec2::new(1.0, f64::INFINITY));
+        let d = Domain::cut_in_v(open, -1.0, f64::INFINITY, DomainLimit::Pole);
+        assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));
+        assert_eq!(d.limit(SurfaceSide::VMax), None);
+        let d = Domain::cut_in_v(Box2::unbounded(), f64::NEG_INFINITY, 1.0, DomainLimit::Pole);
+        assert_eq!(d.limit(SurfaceSide::VMin), None);
+        assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::Pole));
+    }
+
+    #[test]
     fn a_request_outside_the_range_is_empty() {
         let within = Box2::new(Vec2::new(0.0, 2.0), Vec2::new(1.0, 3.0));
         let d = Domain::cut_in_v(within, -1.0, 1.0, DomainLimit::Pole);
@@ -452,6 +468,7 @@ mod tests {
                 let d = s.domain(within);
                 assert!(d.range.is_empty(), "{s} over {within:?}: {d:?}");
                 assert_eq!(d.limits, [None; 4], "{s} over {within:?}");
+                assert!(s.bounding_box(within).is_empty(), "{s} over {within:?}");
             }
         }
     }

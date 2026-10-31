@@ -5,9 +5,9 @@
 //! **Locally at the seams.** At a seam the class of an adjacent piece follows from the geometry there without a new
 //! question: with `inward` of its lane, the direction into the piece, it is inside if `inward` points against the
 //! normal of the face in whose interior the counterpart lies, or into the wedge of material of the counterpart edge (on
-//! the material side of both tangent planes at a convex edge, of at least one at a concave edge). A dot product within
-//! the angular resolution of zero decides nothing, and another seam of the region is used; two seams that contradict
-//! each other are a bug.
+//! the material side of both tangent planes at a convex edge, of at least one at a concave edge). A dot product
+//! perpendicular by the rule for directions over the seam decides nothing, and another seam of the region is used; two
+//! seams that contradict each other are a bug.
 //!
 //! **Regions without a deciding seam** (a tool inside the target, a region that only touches the other operand) are
 //! classified by the point in body at the inner point of their first face; a region of pieces lying on the other
@@ -28,6 +28,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec3, classify as classify_value, compare_exact,
+    larger_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
@@ -248,7 +249,9 @@ fn region_class(
 
 /// The class of the piece of `lane` at the middle of its seam against the counterpart edge `other`: against the
 /// normal of a face in whose interior the counterpart lies (both its lanes in faces with the same normal there), or
-/// into the wedge of material of a counterpart with two faces at an angle. Empty within the angular resolution, and
+/// into the wedge of material of a counterpart with two faces at an angle. Empty where the direction into the piece is
+/// perpendicular to the normals by the rule for directions over the seam (the tolerances of both edges, at least the
+/// angular resolution, over its length), and
 /// at a counterpart whose two faces meet with opposite normals (a cusp).
 ///
 /// Decision: a cusp decides nothing, as a dot product within the angular resolution of zero. Its wedge of material
@@ -265,11 +268,12 @@ fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     let c = world.edge(other);
     let (s, _) = c.curve().project(x, c.t0(), c.t1());
     let normals: Vec<Vec3> = c.lanes().map(|l| l.face().normal(l.pcurve().eval(s))).collect();
-    // The sides of the inward direction against the normals, within the angular resolution of perpendicular.
-    let dots: Vec<Comparison> = normals
-        .iter()
-        .map(|n| classify_value(inward.dot(*n), ANGULAR_RESOLUTION))
-        .collect();
+    // The sides of the inward direction against the normals, perpendicular by the rule for directions over the seam:
+    // at a seam along which the surfaces touch, the contact curve of a fitted blend on its support among them, the
+    // direction into the piece lies in the tangent plane of the other face to what the surfaces are tolerated.
+    let size = edge.space_box().diagonal();
+    let tol = larger_tolerance(edge.tolerance() + c.tolerance(), ANGULAR_RESOLUTION * size);
+    let dots: Vec<Comparison> = normals.iter().map(|n| inward.side_within(*n, size, tol)).collect();
     // Normals of unit length parallel within the angular resolution.
     let parallel = |a: Vec3, b: Vec3| match classify_value(a.cross(b).length(), ANGULAR_RESOLUTION) {
         Comparison::Less | Comparison::Within => true,

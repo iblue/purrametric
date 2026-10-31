@@ -206,7 +206,7 @@ pub(crate) fn swept_tool(
 ///
 /// # Cost
 /// A run over the faces of the body, O(faces of the world) at worst.
-fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) -> Name {
+pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) -> Name {
     let start = ctx.created(Token::Start, regions.to_vec());
     let body = ctx.state().world().body(solid);
     if body.faces().any(|f| *f.name() == start) {

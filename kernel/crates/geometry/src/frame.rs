@@ -8,8 +8,8 @@ use std::hash::Hasher;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2,
-    Vec3, asin, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact, largest_exact,
-    sin_cos,
+    Vec3, ball_half_angle, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact,
+    largest_exact, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -335,10 +335,7 @@ impl AxialSpread {
     /// # Cost
     /// O(1).
     pub fn half_angle(&self) -> Option<f64> {
-        match compare_with_tolerance(self.radius, self.distance, LINEAR_RESOLUTION) {
-            Comparison::Less => Some(asin(self.radius / self.distance)),
-            Comparison::Within | Comparison::Greater => None,
-        }
+        ball_half_angle(self.radius, self.distance)
     }
 
     /// The range of the distances from the axis of the points of the box: [max(distance − radius, 0), distance +
@@ -736,7 +733,9 @@ mod tests {
         let s = f.spread_of(&b);
         assert_eq!((s.azimuth, s.distance, s.heights), (0.0, 10.0, (3.0, 13.0)));
         assert!((s.radius - pm_numerics::sqrt(5.0)).abs() <= 1e-15);
-        assert!((s.half_angle().expect("off the axis") - asin(pm_numerics::sqrt(5.0) / 10.0)).abs() <= 1e-15);
+        assert!(
+            (s.half_angle().expect("off the axis") - pm_numerics::asin(pm_numerics::sqrt(5.0) / 10.0)).abs() <= 1e-15
+        );
     }
 
     #[test]

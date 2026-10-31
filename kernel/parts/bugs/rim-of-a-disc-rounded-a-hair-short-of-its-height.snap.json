@@ -1,0 +1,68 @@
+{
+  "test": "bugs/rim-of-a-disc-rounded-a-hair-short-of-its-height",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "8ebcdb780b1bb608",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 92.97663580556716,
+      "area": 142.1950218881987,
+      "centroid": [
+        -1.2857583602074077e-16,
+        -1.4504961501089817e-16,
+        0.8827361959548349
+      ],
+      "min": [
+        -4.25,
+        -4.25,
+        0.0
+      ],
+      "max": [
+        4.25,
+        4.25,
+        2.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 147,
+        "Projections": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 381,
+        "LeafCopies": 4,
+        "Projections": 91,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 150,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

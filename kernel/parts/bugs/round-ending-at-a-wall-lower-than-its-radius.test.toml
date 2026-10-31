@@ -1,0 +1,16 @@
+description = "A block 100 x 100 x 100 with a notch 10 deep over 50 of its top and a row of pockets in one side, an edge of the top rounded with r = 12 up to the wall of the notch. The wall is lower than the radius, so that it does not cap the round, and the contact curve stays on the side below it. The end at the cross section laid an end face on the wall, and the topology of the result failed its check: a bug. It fails now as at r = 10, no cap ends the round; up to 9.9 the wall caps it."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.NoCap"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 31
+edges = 74
+vertices = 48
+genus = 1
+volume = 924200.0837177185
+area = 68584.6513280236
+centroid = [-50.004169798556674, 50.35180510147288, 48.54178062166003]

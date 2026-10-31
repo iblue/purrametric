@@ -13,8 +13,8 @@ use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
-    Frame2, Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, Torus, periods_between, representative_from,
+    Frame2, Line, Line2, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface,
+    SurfaceCurve, SurfaceEval, SurfaceSide, Torus, periods_between, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
@@ -38,6 +38,12 @@ const UNROLL_SAMPLES_PER_SPAN: usize = pm_geometry::FIT_SAMPLES_PER_SPAN;
 /// resolution of any span the kernel builds, so a curve that still turns faster passes through a pole, which is a
 /// precondition violated.
 const UNROLL_MAX_DEPTH: usize = 30;
+
+/// The part of the range of a curve at an end at a pole of a NURBS surface over which it takes its free parameter from
+/// the far end of that stretch: a millionth, so little that the parameter hardly changes over it and a kink at its far
+/// end stays far below the accuracy of a fit in space, and more than the length near the pole over which a foot does
+/// not determine that parameter, the accuracy of a foot over the speed of the surface across the pole.
+const POLE_PROBE: f64 = 1e-6;
 
 /// The relative slack of the precondition that the range of a closed curve to fit is one period: |t1 − t0 − p| at most
 /// this times p. The slack of a precondition, checked as a bug of the caller, not the tolerance of a decision: the fit
@@ -507,6 +513,57 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
     leaves.then(|| d.azimuth())
 }
 
+/// (u, v) on the NURBS surface `n` of the point `p` of `curve` at t where the curve ends at a pole of the surface and t
+/// lies within [`POLE_PROBE`] of the range [t0, t1] of that end: the foot of `p` with the parameter along the pole, which
+/// no foot there determines, that of the foot at the far end of that stretch. Empty elsewhere.
+///
+/// Decision: from a point of the curve, not from the direction leaving the pole as [`pole_azimuth`] does: at the pole
+/// of a NURBS surface the direction of a parameter line of the free parameter has no closed form; a wedge of a bilinear
+/// patch with one side collapsed turns it with the parameter. Over a stretch, not only at the pole: the free parameter
+/// of a foot grows ill-conditioned towards the pole, and over a stretch the parameter of the far end joins the feet
+/// beyond it continuously. Rejected: leaving the foot as it is, which puts the free parameter anywhere, so that the
+/// table jumps at the end of the curve and the fit fails.
+fn nurbs_pole_limit(
+    (n, surface): (&NurbsSurface, &Surface),
+    curve: &Curve,
+    (p, t): (Vec3, f64),
+    (t0, t1): (f64, f64),
+) -> Option<Vec2> {
+    let range = n.knot_range();
+    let stretch = POLE_PROBE * (t1 - t0);
+    let in_stretch = |t: f64, end: f64| {
+        compare_exact(
+            (t - end).abs(),
+            stretch,
+            "the distance of a parameter from an end against the stretch of the limit, the bound of a choice that \
+             joins continuously",
+        ) != Ordering::Greater
+    };
+    let far = [(t0, t0 + stretch), (t1, t1 - stretch)]
+        .into_iter()
+        .find(|&(end, _)| in_stretch(t, end))
+        .map(|(end, far)| (curve.eval(end), far))?;
+    let sides = [
+        (SurfaceSide::UMin, 0, range.min.x),
+        (SurfaceSide::UMax, 0, range.max.x),
+        (SurfaceSide::VMin, 1, range.min.y),
+        (SurfaceSide::VMax, 1, range.max.y),
+    ];
+    let foot = surface_distance::project(surface, far.0, range).0;
+    let (_, axis, _) = sides.into_iter().find(|&(side, axis, end)| {
+        let corner = foot.with_component(axis, end);
+        n.poles()[side.index()] && surface.eval(corner.x, corner.y).coincides(far.0, LINEAR_RESOLUTION)
+    })?;
+    let free = 1 - axis;
+    // The feet as beyond the stretch: over the domain, a curve beside the patch has them on its continuation.
+    let foot = |x: Vec3| {
+        let start = surface_distance::project(surface, x, range).0;
+        let domain = surface.domain(Box2::unbounded()).bounds();
+        surface.foot(x, start, domain, PROJECTION_TARGET).unwrap_or(start)
+    };
+    Some(foot(p).with_component(free, foot(curve.eval(far.1)).component(free)))
+}
+
 /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
 /// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the foot of the
 /// point is sought by Newton from `near` ([`Surface::foot`] to [`PROJECTION_TARGET`]), so that it follows the curve as
@@ -528,6 +585,10 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
     let reference = near.unwrap_or(Vec2::ZERO);
     let uv = match (surface, near) {
         (Surface::Nurbs(n), None) => surface_distance::project(surface, p, n.knot_range()).0,
+        // Newton has no direction along a pole to go by: no search for a foot starts there.
+        (Surface::Nurbs(n), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
+            surface_distance::project(surface, p, n.knot_range()).0
+        }
         (Surface::Nurbs(n), Some(near)) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
@@ -557,6 +618,9 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
     } else {
         curve.derivative(t)
     };
+    if let Surface::Nurbs(n) = surface {
+        return nurbs_pole_limit((n, surface), curve, (p, t), (t0, t1)).unwrap_or(uv);
+    }
     match pole_azimuth(surface, p, inward) {
         Some(azimuth) => Vec2::new(pm_geometry::unroll(azimuth, reference.x, std::f64::consts::TAU), uv.y),
         None => uv,
@@ -746,8 +810,13 @@ pub(crate) fn pcurve_on(
     let table = unrolled(curve, surface, t0, t1)?;
     let exact =
         |t: f64| -> Result<Vec2, SolveError> { Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t)))) };
-    let deviation =
-        |_: f64, fitted: Vec2, exact: Vec2| surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y));
+    // The fit of a curve that ends on a side the surface does not continue (a pole) overshoots it by the accuracy of the
+    // fit; what the fit measures, and the curve, stay on the surface.
+    let bounds = surface_bounds(surface);
+    let deviation = |_: f64, fitted: Vec2, exact: Vec2| {
+        let fitted = bounds.map_or(fitted, |b| b.held(fitted));
+        surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y))
+    };
     let breaks = curve.spans(t0, t1);
     let fitted = if closed {
         let (_, first) = table[0];
@@ -760,7 +829,17 @@ pub(crate) fn pcurve_on(
         NurbsCurve2::fit(breaks, exact, deviation)
     };
     let (pcurve, error) = fitted.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?;
+    let pcurve = match bounds {
+        Some(b) => pcurve.held_in(b),
+        None => pcurve,
+    };
     Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
+}
+
+/// The range in the parameter plane a curve on `surface` stays in: the domain of a NURBS surface, whose evaluation ends
+/// at a side it does not continue; empty on the others, which evaluate everywhere.
+fn surface_bounds(surface: &Surface) -> Option<Box2> {
+    matches!(surface, Surface::Nurbs(_)).then(|| surface.domain(Box2::unbounded()).bounds())
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::continued_pcurve`].
@@ -894,7 +973,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::FIT_ACCURACY;
+    use pm_geometry::{FIT_ACCURACY, KnotVector};
     use pm_numerics::Transform;
 
     use super::*;
@@ -1239,6 +1318,24 @@ mod tests {
             .expect("a line along the cone");
         assert!(near.min.x.is_infinite() && near.max.x.is_infinite(), "{near:?}");
         assert!((near.max.y - 2.5).abs() < 1e-12, "{near:?}");
+    }
+
+    #[test]
+    fn the_box_of_a_curve_from_a_pole_without_a_period_stays_finite() {
+        // A wedge of a bilinear patch with its pole at the origin: the line along its side v = 0 leaves the pole, where
+        // a unit step of v has length zero, and the direction of v has no period that bounds the growth instead.
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let (a, b) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+        let points = vec![Vec3::ZERO, Vec3::ZERO, a, b];
+        let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+        let patch = Surface::Nurbs(Arc::new(patch));
+        let side = Curve::Line(Line::new(Vec3::ZERO, a * (1.0 / a.length())));
+        let near = side
+            .uv_box_on(&patch, 0.0, a.length(), 0.5)
+            .expect("a line along the patch");
+        assert!(near.is_finite(), "{near:?}");
+        // The range of a search over that box reaches the far side of the patch.
+        assert!(near.min.y < 0.0 && near.max.y >= 1.0, "{near:?}");
     }
 
     #[test]

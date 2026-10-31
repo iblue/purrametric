@@ -1,0 +1,87 @@
+{
+  "test": "bugs/tube-cut-by-a-stepped-prism-tangent-to-its-mantle",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "79446a0b33c146c6",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 26,
+      "vertices": 16,
+      "genus": 1,
+      "volume": 96527.77476807334,
+      "area": 20032.817702557248,
+      "centroid": [
+        -42.75311259399484,
+        8.174999752866306e-17,
+        -2.186173232350166
+      ],
+      "min": [
+        -76.2,
+        -25.4,
+        -25.4
+      ],
+      "max": [
+        0.0,
+        25.400000000000002,
+        25.4
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Side(Sketch 1 / Circle 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹Extrude 2: Twin, Rank 1›",
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹Extrude 2: Twin, Rank 2›",
+        "Extrude 2 · Side(Sketch 2 / Line 2) ‹Extrude 2: Twin, Rank 1›",
+        "Extrude 2 · Side(Sketch 2 / Line 2) ‹Extrude 2: Twin, Rank 2›",
+        "Extrude 2 · Side(Sketch 2 / Line 3) ‹Extrude 2: Twin, Rank 1›",
+        "Extrude 2 · Side(Sketch 2 / Line 3) ‹Extrude 2: Twin, Rank 2›",
+        "Extrude 2 · Side(Sketch 2 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 18,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 316,
+        "Projections": 10,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 60,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 84,
+        "Classifications": 337,
+        "CurveEvaluations": 4201,
+        "CurveSurfaceIntersections": 37,
+        "FaceIntersections": 17,
+        "LeafCopies": 8,
+        "Projections": 1253,
+        "RootSteps": 22,
+        "SurfaceEvaluations": 1516,
+        "SurfaceIntersections": 17
+      }
+    }
+  ]
+}

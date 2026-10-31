@@ -582,10 +582,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'evidence.Around': 'Umgeben von',
 
   'error.unknownCode': 'Der Kernel hat einen Fehler gemeldet, für den es hier keinen Text gibt ({code}).',
+  'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
+  'warning.Sweep.SelfIntersecting':
+    'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'error.Parameter.RegionsFromDifferentSketches':
     'Die Bereiche liegen in mehr als einer Skizze ({objects}). Bereiche einer Skizze wählen.',
   'error.Parameter.EndOnWrongSide':
     'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
+  'error.Parameter.EndInSketchPlane':
+    'Der Eckpunkt {o0} liegt in der Ebene der Skizze: Es gibt keine Länge zum Extrudieren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.DistanceNegative': 'Der Abstand darf nicht negativ sein (er ist {n0} mm).',
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
@@ -623,7 +628,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Reference.Unclear': 'Eine Referenz ist unklar zwischen {objects}. Das gemeinte wählen.',
   'error.Reference.NotSingle': 'Eine Referenz trifft mehrere Objekte ({objects}). Eines wählen.',
   'error.Reorder.DependsOn': 'Das Feature hängt von {o0} ab und kann nicht davor stehen.',
-  'error.Check.EdgeTooShort': 'Die Kante {o0} ist kürzer als die Mindestgröße ({n0} mm).',
+  'error.Check.EdgeTooShort': 'Die Kante {o1} ist kürzer als die Mindestgröße ({n0} mm).',
+  'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
   'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',
   'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',
@@ -658,11 +664,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Blend.Unclosed': 'Die Fläche {o0} ließ sich nicht neu beranden.',
+  'error.Operation.Blend.Breakthrough': 'Die Verrundung bricht in die Fläche {o0} ein.',
   'error.Operation.Blend.ConsumesBody':
     'Die Verrundung entlang {o0} würde den ganzen Körper entfernen. Einen kleineren Radius wählen.',
   'error.Operation.Blend.SplitsBody':
     'Die Verrundung entlang {o0} würde den Körper in getrennte Stücke teilen. Einen kleineren Radius wählen.',
-  'error.Operation.Blend.Breakthrough': 'Die Verrundung bricht in den Rand von {o0} ein.',
   'error.Operation.Blend.NotManifold': 'Die Verrundung hinterließe Kanten mit einer oder drei Flächen.',
   'error.Operation.Blend.Touching': 'Die Verrundung berührt {o0} ohne gemeinsame Kante.',
   'error.Operation.Blend.Unnamed': 'Interner Fehler: Eine Fläche der Verrundung hat keinen Namen.',

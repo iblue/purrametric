@@ -299,6 +299,7 @@ dependencies = [
  "pm-analysis",
  "pm-arena",
  "pm-errors",
+ "pm-face-algorithms",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",

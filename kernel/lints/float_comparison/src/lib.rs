@@ -13,34 +13,38 @@
 #![warn(unused_extern_crates)]
 
 extern crate rustc_ast;
+extern crate rustc_attr_ir;
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
 
 use clippy_utils::consts::ConstEvalCtxt;
-use clippy_utils::diagnostics::span_lint_and_help;
+use clippy_utils::diagnostics::{span_lint_and_help, span_lint_hir_and_then};
 use clippy_utils::is_inside_always_const_context;
 use rustc_ast::LitKind;
-use rustc_hir::def_id::{DefId, LOCAL_CRATE};
-use rustc_hir::{BinOpKind, Expr, ExprKind, HirId, Pat, PatKind, UnOp};
+use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LOCAL_CRATE};
+use rustc_attr_ir::Attribute;
+use rustc_hir::{BinOpKind, Expr, ExprKind, HirId, Node, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_middle::ty::{self, Ty};
-use rustc_span::Span;
+use rustc_span::{Span, sym};
 
 dylint_linting::declare_late_lint! {
     /// ### What it does
     ///
     /// Reports, outside the crate `pm-numerics` and outside the compilation of tests:
     ///
-    /// - a comparison operator (`<`, `>`, `<=`, `>=`, `==`, `!=`) whose operands are `f64` or `f32`;
+    /// - a comparison operator (`<`, `>`, `<=`, `>=`, `==`, `!=`) whose operands are `f64` or `f32`, or a value of them
+    ///   (`Vec3`, `Option<f64>`, a tuple, an array), whose comparison compares its floats exactly;
     /// - a comparing method of `f64` or `f32` (`partial_cmp`, `total_cmp`, `min`, `max`, `clamp`, `signum`,
     ///   `is_sign_negative`, `is_sign_positive`, and `lt`, `le`, `gt`, `ge`, `eq`, `ne`), called or passed as a
     ///   function (`f64::max`, `f64::total_cmp`); a closure given to `sort_by`, `max_by` and the like is found by the
     ///   comparison inside it;
     /// - a test whether a range of floats contains a value (`(lo..=hi).contains(&t)`), and a pattern that matches a
     ///   float by a literal or a range (`0.0..=1.0 =>`);
-    /// - a call of `compare_exact`, `smaller_exact`, `larger_exact` or `clamp_exact` whose reason is not a non-empty
-    ///   string literal;
+    /// - a call of `compare_exact`, `smaller_exact`, `larger_exact`, `clamp_exact` or `equal_exact` whose reason is not a
+    ///   non-empty string literal;
+    /// - an `allow(float_comparison)` on anything smaller than an item: a statement or an expression;
     /// - a call of `compare_with_tolerance`, `classify` or one of the comparisons of `pm-numerics` for a kind of
     ///   quantity (`coincides`, `is_parallel_within`, `is_perpendicular_within`, `side_within`,
     ///   `is_same_direction_within`, `touch_zone`, `is_tangent_within`) whose tolerance is a floating-point literal.
@@ -86,6 +90,12 @@ dylint_linting::declare_late_lint! {
 /// The crate that implements the comparisons: the only one allowed to compare with operators.
 const NUMERICS: &str = "pm_numerics";
 
+/// The crates of the standard library, whose containers compare what they hold.
+const STANDARD_CRATES: &[&str] = &["core", "alloc", "std"];
+
+/// The methods of `PartialEq` and `PartialOrd`, which compare a type that holds floats as its operators do.
+const COMPARISON_TRAIT_METHODS: &[&str] = &["partial_cmp", "lt", "le", "gt", "ge", "eq", "ne"];
+
 /// The comparing methods of `f64` and `f32`.
 const COMPARING_METHODS: &[&str] = &[
     "partial_cmp",
@@ -115,6 +125,7 @@ const EXACT: &[(&str, usize)] = &[
     ("smallest_exact", 2),
     ("largest_exact", 2),
     ("clamp_exact", 3),
+    ("equal_exact", 2),
 ];
 
 /// The comparisons of `pm-numerics` with a tolerance, with the index of the tolerance among the arguments (`self`
@@ -143,11 +154,20 @@ impl<'tcx> LateLintPass<'tcx> for FloatComparison {
         }
         match expr.kind {
             ExprKind::Binary(op, lhs, rhs) if is_comparison(op.node) => {
-                if is_float(cx, lhs) && !(is_constant(cx, lhs) && is_constant(cx, rhs)) {
+                if is_constant(cx, lhs) && is_constant(cx, rhs) {
+                    return;
+                }
+                if is_float(cx, lhs) {
                     report(
                         cx,
                         expr.span,
                         "comparison operator on floating-point numbers outside pm-numerics",
+                    );
+                } else if holds_float(cx, cx.typeck_results().expr_ty(lhs)) {
+                    report(
+                        cx,
+                        expr.span,
+                        "comparison operator on a type that holds floating-point numbers outside pm-numerics",
                     );
                 }
             }
@@ -160,6 +180,17 @@ impl<'tcx> LateLintPass<'tcx> for FloatComparison {
                         cx,
                         call,
                         "comparing method of a floating-point number outside pm-numerics",
+                    );
+                }
+                if COMPARISON_TRAIT_METHODS.contains(&name)
+                    && !is_float(cx, receiver)
+                    && holds_float(cx, cx.typeck_results().expr_ty(receiver))
+                {
+                    let call = segment.ident.span.with_hi(expr.span.hi());
+                    report(
+                        cx,
+                        call,
+                        "comparing method of a type that holds floating-point numbers outside pm-numerics",
                     );
                 }
                 if name == "contains" && is_float_range(cx, receiver) {
@@ -205,6 +236,35 @@ impl<'tcx> LateLintPass<'tcx> for FloatComparison {
             report(cx, pat.span, "pattern on a floating-point number outside pm-numerics");
         }
     }
+
+    /// Reports at the level of the crate, not of the node: an `allow` on the node would silence its own report.
+    fn check_attribute(&mut self, cx: &LateContext<'tcx>, attr: &'tcx Attribute) {
+        let node = cx.tcx.hir_node(cx.last_node_with_lint_attrs);
+        let below_an_item = matches!(
+            node,
+            Node::Expr(_) | Node::Stmt(_) | Node::LetStmt(_) | Node::Arm(_) | Node::Block(_) | Node::ExprField(_)
+        );
+        if below_an_item && allows_this_lint(attr) {
+            span_lint_hir_and_then(
+                cx,
+                FLOAT_COMPARISON,
+                cx.tcx.local_def_id_to_hir_id(CRATE_DEF_ID),
+                attr.span(),
+                "an exception of the comparison of floats below an item",
+                |diag| {
+                    diag.help("an exception stands at the item, where it says why");
+                },
+            );
+        }
+    }
+}
+
+/// True if `attr` is an `allow` that names this lint.
+fn allows_this_lint(attr: &Attribute) -> bool {
+    attr.has_name(sym::allow)
+        && attr
+            .meta_item_list()
+            .is_some_and(|items| items.iter().any(|item| item.has_name(rustc_span::Symbol::intern("float_comparison"))))
 }
 
 /// True where nothing is reported: in a build of tests (its comparisons check, they do not decide), in `pm-numerics`,
@@ -227,6 +287,35 @@ fn is_comparison(op: BinOpKind) -> bool {
 /// True if `expr` has the type `f64` or `f32`, behind any number of references.
 fn is_float(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     cx.typeck_results().expr_ty(expr).peel_refs().is_floating_point()
+}
+
+/// True if `ty` is a value of floating-point numbers: an `f64` or an `f32`, a value type of `pm-numerics` (`Vec3`,
+/// `Range`, ...) with them, or a tuple, array, slice or container of the standard library (`Option`, `Vec`) of such, behind
+/// any number of references.
+///
+/// Decision: the types of the higher crates stay out, whatever they hold. Their `==` asks for the identity of a definition
+/// (`Name`, `Surface`, `Curve`) or a variant (`Containment::Inside`), never for a measured quantity, and most of them are
+/// no comparison of numbers at all. Rejected: every type with a float in a field, which reported such comparisons 139 of
+/// 178 times.
+fn holds_float<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> bool {
+    let ty = ty.peel_refs();
+    if ty.is_floating_point() {
+        return true;
+    }
+    match *ty.kind() {
+        ty::Tuple(elements) => elements.iter().any(|t| holds_float(cx, t)),
+        ty::Array(element, _) | ty::Slice(element) => holds_float(cx, element),
+        ty::Adt(adt, args) => {
+            let krate = cx.tcx.crate_name(adt.did().krate);
+            if krate.as_str() == NUMERICS {
+                adt.all_fields()
+                    .any(|f| holds_float(cx, cx.tcx.type_of(f.did).instantiate(cx.tcx, args).skip_normalization()))
+            } else {
+                STANDARD_CRATES.contains(&krate.as_str()) && args.types().any(|t| holds_float(cx, t))
+            }
+        }
+        _ => false,
+    }
 }
 
 /// True if `expr` is a range of the standard library over `f64` or `f32`, behind any number of references.
@@ -351,6 +440,16 @@ fn methods() {
 #[test]
 fn calls() {
     dylint_testing::ui_test_example(env!("CARGO_PKG_NAME"), "calls");
+}
+
+#[test]
+fn containers() {
+    dylint_testing::ui_test_example(env!("CARGO_PKG_NAME"), "containers");
+}
+
+#[test]
+fn exceptions() {
+    dylint_testing::ui_test_example(env!("CARGO_PKG_NAME"), "exceptions");
 }
 
 #[test]

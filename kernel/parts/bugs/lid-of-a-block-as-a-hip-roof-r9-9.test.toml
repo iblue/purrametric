@@ -1,0 +1,14 @@
+description = "The roof of bugs/lid-of-a-block-as-a-hip-roof-r6 just short of r = 10, where the contact curves of the long edges reach the opposite edges."
+
+# Checked: as for r = 5, 248.6977.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 248.69769786187229
+area = 320.3605431017677
+centroid = [9.999999999999998, 5.0, 1.2497234058759132]

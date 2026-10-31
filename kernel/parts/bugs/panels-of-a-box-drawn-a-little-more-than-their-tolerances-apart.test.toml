@@ -1,0 +1,89 @@
+description = "Library part 00642233, with the one region of Extrude 3 that touches the body it is added to (the other three lie apart from it): panels with fingers drawn in three planes, whose sides run 2.4e-5 apart at one end and 1.8e-5 at the other, tilted by 1e-6 rad, with edges of tolerance 1e-5. The two edges passed within the sum of their tolerances over a third of their length, an overlap the edge against the faces of the other did not confirm (Internal.Inconsistent); they touch at their ends, and the step between them is a face 6.4 long and 2e-5 wide, whose inner point lies on a line across it. Checked by hand: the two panels only touch, so the volume of the union, 562.26764155, is the sum of the volumes of the body and the panel built as a body of its own, 281.13378359 + 281.13385796."
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 12), Extrude 1 · Side(Sketch 1 / Line 13), Extrude 1 · Side(Sketch 1 / Line 14), Extrude 1 · Side(Sketch 1 / Line 44), Extrude 1 · Side(Sketch 1 / Line 47), Extrude 1 · Side(Sketch 1 / Arc 2))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13360874511295
+area = 299.69382420244904
+centroid = [2.943577212323626, 9.999999999999996, 2.5]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 5), Extrude 1 · Side(Sketch 1 / Line 6), Extrude 1 · Side(Sketch 1 / Line 7), Extrude 1 · Side(Sketch 1 / Line 31), Extrude 1 · Side(Sketch 1 / Line 32), Extrude 1 · Side(Sketch 1 / Line 33), Extrude 1 · Side(Sketch 1 / Line 48), Extrude 1 · Side(Sketch 1 / Arc 4))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13360874511335
+area = 299.69382420244955
+centroid = [10.000000000000004, 2.9435772123236257, 2.5]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 16), Extrude 1 · Side(Sketch 1 / Line 17), Extrude 1 · Side(Sketch 1 / Line 18), Extrude 1 · Side(Sketch 1 / Line 20), Extrude 1 · Side(Sketch 1 / Line 21), Extrude 1 · Side(Sketch 1 / Line 22), Extrude 1 · Side(Sketch 1 / Line 46), Extrude 1 · Side(Sketch 1 / Arc 1))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13360874511284
+area = 299.69382420244915
+centroid = [10.000000000000002, 17.056422787676375, 2.5]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 24), Extrude 1 · Side(Sketch 1 / Line 25), Extrude 1 · Side(Sketch 1 / Line 26), Extrude 1 · Side(Sketch 1 / Line 28), Extrude 1 · Side(Sketch 1 / Line 29), Extrude 1 · Side(Sketch 1 / Line 43), Extrude 1 · Side(Sketch 1 / Line 45), Extrude 1 · Side(Sketch 1 / Arc 3))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13360874511227
+area = 299.6938242024481
+centroid = [17.05642278767637, 10.000000000000005, 2.5000000000000004]
+
+[[bodies]]
+name = "Extrude 2 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 10), Extrude 2 · Side(Sketch 2 / Line 11), Extrude 2 · Side(Sketch 2 / Line 12), Extrude 2 · Side(Sketch 2 / Line 28), Extrude 2 · Side(Sketch 2 / Line 31), Extrude 2 · Side(Sketch 2 / Arc 2))›"
+shells = 1
+faces = 19
+edges = 48
+vertices = 31
+genus = 0
+volume = 562.2676415469775
+area = 599.3876993273198
+centroid = [0.2217793968113318, 0.22178965576378123, -9.999979838390304]
+
+[[bodies]]
+name = "Extrude 2 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 4), Extrude 2 · Side(Sketch 2 / Line 5), Extrude 2 · Side(Sketch 2 / Line 6), Extrude 2 · Side(Sketch 2 / Line 24), Extrude 2 · Side(Sketch 2 / Line 25), Extrude 2 · Side(Sketch 2 / Line 26), Extrude 2 · Side(Sketch 2 / Line 32), Extrude 2 · Side(Sketch 2 / Arc 4))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13374332729035
+area = 299.69394372484396
+centroid = [-2.5000000000000004, 10.000003512665094, -17.056405646441302]
+
+[[bodies]]
+name = "Extrude 2 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 13), Extrude 2 · Side(Sketch 2 / Line 14), Extrude 2 · Side(Sketch 2 / Line 15), Extrude 2 · Side(Sketch 2 / Line 16), Extrude 2 · Side(Sketch 2 / Line 17), Extrude 2 · Side(Sketch 2 / Line 18), Extrude 2 · Side(Sketch 2 / Line 30), Extrude 2 · Side(Sketch 2 / Arc 1))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13295244040376
+area = 299.6931762311215
+centroid = [-2.5, 10.000005158008676, -2.943578496866934]
+
+[[bodies]]
+name = "Extrude 2 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 19), Extrude 2 · Side(Sketch 2 / Line 20), Extrude 2 · Side(Sketch 2 / Line 21), Extrude 2 · Side(Sketch 2 / Line 22), Extrude 2 · Side(Sketch 2 / Line 23), Extrude 2 · Side(Sketch 2 / Line 27), Extrude 2 · Side(Sketch 2 / Line 29), Extrude 2 · Side(Sketch 2 / Arc 3))›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 281.13412807688627
+area = 299.6940217283841
+centroid = [-2.5, 17.05642039162818, -9.999973944539695]

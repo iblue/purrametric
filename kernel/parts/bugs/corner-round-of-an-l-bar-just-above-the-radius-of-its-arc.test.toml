@@ -1,0 +1,12 @@
+description = "The corner round of an L bar with r = 10.000001 on the arc of radius 10 between the two edges, a sphere with a pole on the end face. The contact curves of the blends on both sides cross 10⁻⁶ before their joints with it. That crossing is the pole, not a meeting of the two; taken for one, it left a contact curve from the pole to itself, and the topology check found a bug."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 361588.5338298331
+area = 40420.662279384116
+centroid = [-0.3460754053094548, 10.80882276748157, -3.6036578399248356]

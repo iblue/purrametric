@@ -14,7 +14,9 @@ use pm_operations::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
-use crate::error::{CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, OperationKind};
+use crate::error::{
+    CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind,
+};
 use crate::feature::Feature;
 use crate::namer::Namer;
 use crate::reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
@@ -44,14 +46,21 @@ impl<'a> Regeneration<'a> {
         operation: &'a Cell<Option<OperationKind>>,
     ) -> Regeneration<'a> {
         let references = feature.references();
+        let mut state = input.clone();
+        state.clear_warnings();
         Regeneration {
             feature: feature.name().clone(),
             input,
-            state: input.clone(),
+            state,
             resolutions: vec![None; references.len()],
             references,
             operation,
         }
+    }
+
+    /// Records what the feature has to say about its result.
+    pub(crate) fn warn(&mut self, warning: FeatureWarning) {
+        self.state.warn(warning);
     }
 
     /// The name of the feature that regenerates, e.g. Extrude 1.
@@ -274,13 +283,17 @@ impl<'a> Regeneration<'a> {
     /// O(objects of the world) for the topology plus a few evaluations per edge of the body.
     fn check(&self, body: BodyId) -> Result<(), FeatureError> {
         let world = self.state.world();
-        let mut too_short = Vec::new();
+        let mut violations = Vec::new();
         let mut bugs = Vec::new();
         for error in world.deep_check(Some(body)) {
             match error {
-                DeepCheckError::EdgeTooShort { edge, length } => too_short.push(CheckError::EdgeTooShort {
+                DeepCheckError::EdgeTooShort { edge, length } => violations.push(CheckError::EdgeTooShort {
                     edge: self.state.name_of(Located::Edge(edge)),
                     length,
+                }),
+                DeepCheckError::LoopsCoincide { face, edges } => violations.push(CheckError::LoopsCoincide {
+                    face: self.state.name_of(Located::Face(face)),
+                    edges: edges.map(|e| self.state.name_of(Located::Edge(e))),
                 }),
                 other => bugs.push(other),
             }
@@ -294,12 +307,12 @@ impl<'a> Regeneration<'a> {
                 format!("the full check of the result found {bugs:?}"),
             );
         }
-        if too_short.is_empty() {
+        if violations.is_empty() {
             Ok(())
         } else {
             Err(FeatureError::Check(CheckFailure {
                 body: name,
-                errors: too_short,
+                errors: violations,
             }))
         }
     }

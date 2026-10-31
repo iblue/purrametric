@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Comparison, Range, Vec2, atan2, classify as classify_value, compare_exact, compare_with_tolerance,
-    is_tangent_within, larger_exact, parameter_resolution_at,
+    equal_exact, is_tangent_within, larger_exact, parameter_resolution_at,
 };
 use pm_topology::LanePos;
 use pm_trace::{Counter, Module, Trace};
@@ -31,12 +31,23 @@ pub(crate) fn classify<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Containmen
 /// [`classify`], with the lanes near the point and the paths found through `index` (built over `source`) instead of
 /// testing the box of every lane.
 pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Containment {
+    attempt_in(source, uv, index).unwrap_or_else(|| {
+        inconsistent(
+            source,
+            format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
+        )
+    })
+}
+
+/// [`classify_in`], empty where every path to `uv` is degenerate: on a face whose loops an operation is rebuilding, as
+/// the sewing of a blend asks, that is no defect of a finished face.
+pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Option<Containment> {
     Trace::count(Counter::Classifications, 1);
     if source.loop_count() == 0 {
-        return Containment::Inside;
+        return Some(Containment::Inside);
     }
     if let Some(boundary) = boundary_in_space(source, uv, index) {
-        return boundary;
+        return Some(boundary);
     }
     // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
     // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
@@ -60,16 +71,10 @@ pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opt
             }
         })
     };
-    let decided = match index {
+    match index {
         Some(ix) => ix.nearest_first(uv).find_map(from),
         None => source.lanes().find_map(from),
-    };
-    decided.unwrap_or_else(|| {
-        inconsistent(
-            source,
-            format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
-        )
-    })
+    }
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
@@ -263,7 +268,12 @@ pub(crate) struct UvHit {
     pub(crate) s: f64,
     /// Whether the segment crosses or touches the lane.
     pub(crate) contact: Contact,
-    /// True if the hit lies within the tolerance of an end of the lane on an edge with vertices.
+    /// True if the hit lies within the tolerance of an end of the lane on an edge with vertices, or of the joint of two
+    /// copies of a ring whose curve in the parameter plane winds: a segment passing that place within the tolerance
+    /// need not cross the lane, and a path through it is degenerate. The copies of such a ring lie on one line, which a
+    /// path leaving the ring at a shallow angle does not cross again; its distance from the joint a period on may still
+    /// be within the tolerance, where the end of the copy took the place of the crossing. On a cylinder of radius 2.5 a
+    /// path from the middle of a ring to a point 1.1 · 10⁻⁵ beside it, half a turn and more on, counted a crossing there.
     pub(crate) at_vertex: bool,
     /// True if the lane was shifted by a period to meet the segment.
     pub(crate) shifted: bool,
@@ -295,11 +305,12 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
         let edge = source.lane_edge(lane);
         let (t0, t1) = (edge.t0(), edge.t1());
         let base = source.lane_pcurve(lane);
-        let pcurve = if shift == Vec2::ZERO {
-            base.clone()
-        } else {
-            base.shifted(shift)
-        };
+        let unshifted = equal_exact(
+            &shift,
+            &Vec2::ZERO,
+            "a shift by whole periods, exactly 0 where there is none",
+        );
+        let pcurve = if unshifted { base.clone() } else { base.shifted(shift) };
         let points = segment_meets(&segment, reach, length, &pcurve, t0, t1)?;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
@@ -315,8 +326,8 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
                 lane,
                 s: p.s,
                 contact: p.contact,
-                at_vertex: !edge.is_ring() && (near(t0) || near(t1)),
-                shifted: shift != Vec2::ZERO,
+                at_vertex: (wound || !edge.is_ring()) && (near(t0) || near(t1)),
+                shifted: !unshifted,
                 on_lane: pcurve.eval(p.s),
             })?;
         }
@@ -423,28 +434,52 @@ fn shifts(range: Box2, reach: Box2, (pu, pv): (Option<f64>, Option<f64>)) -> imp
     })
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::inner_point`].
+/// See [`crate::FaceAlgorithmsFaceRef::inner_point`]: on lines of constant v, and where none of those meets the face
+/// inside, of constant u.
+///
+/// Decision: lines of constant u after those of constant v. Every line along a face narrower than twice
+/// [`UV_CROSSING_TOL`] runs along a lane within that tolerance: a triangle 6.4 mm long and 2 · 10⁻⁵ wide along u, the
+/// step between two edges of a boolean a little farther apart than their tolerances, has no line of constant v that
+/// says anything, and a line across it meets both long lanes cleanly. Rejected: taking such a face as narrower than the
+/// minimum size, which the edges of the boolean had just found it is not.
 pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
     let range = source.uv_box();
-    let centre = (range.min + range.max) * 0.5;
     if source.loop_count() == 0 {
-        return centre;
+        return (range.min + range.max) * 0.5;
     }
-    let width = range.max.x - range.min.x;
+    inner_point_on_lines(source, range, 1)
+        .or_else(|| inner_point_on_lines(source, range, 0))
+        .unwrap_or_else(|| {
+            inconsistent(
+                source,
+                "no line of constant parameter through the middle of a lane meets the face inside".to_string(),
+            )
+        })
+}
+
+/// The middle of the longest piece inside the face on the first of the lines of constant coordinate `level_axis` (0 for
+/// u, 1 for v) over `range` that meets the face inside: through the middle of the range, the middles of the lanes, and
+/// the middles between those ([`between_levels`]).
+fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axis: usize) -> Option<Vec2> {
+    let along = 1 - level_axis;
+    let centre = (range.min + range.max) * 0.5;
+    let width = range.max.component(along) - range.min.component(along);
+    let direction = Vec2::ZERO.with_component(along, 1.0);
     let middles: Vec<f64> = source
         .lanes()
         .map(|lane| {
             let edge = source.lane_edge(lane);
-            source.lane_pcurve(lane).eval((edge.t0() + edge.t1()) / 2.0).y
+            let middle = source.lane_pcurve(lane).eval((edge.t0() + edge.t1()) / 2.0);
+            middle.component(level_axis)
         })
         .collect();
-    let levels = std::iter::once(centre.y)
+    let levels = std::iter::once(centre.component(level_axis))
         .chain(middles.iter().copied())
-        .chain(std::iter::once_with(|| between_levels(&middles, range)).flatten());
-    for v in levels {
-        let start = Vec2::new(range.min.x, v);
+        .chain(std::iter::once_with(|| between_levels(&middles, range, level_axis)).flatten());
+    for level in levels {
+        let start = range.min.with_component(level_axis, level);
         let mut cuts: Vec<f64> = vec![0.0, width];
-        let hits = for_each_hit(source, start, Vec2::X, width, None, |hit| {
+        let hits = for_each_hit(source, start, direction, width, None, |hit| {
             cuts.push(hit.t);
             Some(())
         });
@@ -477,43 +512,40 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
             if !longer {
                 continue;
             }
-            let middle = start + Vec2::new((w[0] + w[1]) / 2.0, 0.0);
+            let middle = start + direction * ((w[0] + w[1]) / 2.0);
             if classify(source, middle) == Containment::Inside {
                 best = Some((length, middle));
             }
         }
-        if let Some((_, point)) = best {
-            return point;
+        if best.is_some() {
+            return best.map(|(_, point)| point);
         }
     }
-    inconsistent(
-        source,
-        "no line of constant v through the middle of a lane meets the face inside".to_string(),
-    )
+    None
 }
 
-/// The levels of v that [`inner_point`] tries after the middle of the range and the middles of the lanes: the middles
-/// between consecutive ones of those middles and the ends of the range of v, ascending, where they lie farther apart
-/// than [`UV_CROSSING_TOL`].
+/// The levels of coordinate `axis` that [`inner_point`] tries after the middle of the range and the middles of the
+/// lanes: the middles between consecutive ones of those middles and the ends of the range, ascending, where they lie
+/// farther apart than [`UV_CROSSING_TOL`].
 ///
 /// Deviation: the documentation stops at the middles of the lanes, taking a face that no line through them meets
 /// inside as narrower than the minimum size. A line runs along every lane of constant v through its middle, and
 /// lanes at the middle of the range or at the middles of others leave no level: a side face of a bar notched across
 /// its top down to the middle of its height, with a square pocket centred on it whose sides lie at the middles of the
 /// sides of the notch. Between two consecutive levels no lane of constant v lies (each one's middle is a level), so a
-/// line there runs along no lane, and the middles cover the range of the face. Rejected: lines of constant u as well,
-/// which meet the same coincidences on a face symmetric in u.
+/// line there runs along no lane, and the middles cover the range of the face.
 ///
 /// # Cost
 /// O(n log n) for n lanes, one allocation for the sorted levels and one for the result; computed only when the levels
 /// before fail.
-fn between_levels(middles: &[f64], range: Box2) -> Vec<f64> {
-    let mut levels: Vec<f64> = middles.iter().copied().chain([range.min.y, range.max.y]).collect();
+fn between_levels(middles: &[f64], range: Box2, axis: usize) -> Vec<f64> {
+    let ends = [range.min.component(axis), range.max.component(axis)];
+    let mut levels: Vec<f64> = middles.iter().copied().chain(ends).collect();
     levels.sort_by(|a, b| {
         compare_exact(
             *a,
             *b,
-            "levels of v, sorted exactly: a tolerance would not be transitive",
+            "levels of a coordinate, sorted exactly: a tolerance would not be transitive",
         )
     });
     levels

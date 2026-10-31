@@ -1,0 +1,121 @@
+{
+  "test": "fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Fillet 2",
+    "error": "Operation.Blend.Breakthrough"
+  },
+  "hash": "8745691b90f21985",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 30,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 101777.42782132012,
+      "area": 16937.27063395066,
+      "centroid": [
+        2.1586738820280487,
+        0.4544253193035337,
+        11.838773514703092
+      ],
+      "min": [
+        -25.7852219901979,
+        -45.84418070036919,
+        0.0
+      ],
+      "max": [
+        30.11477800980211,
+        44.15581929963083,
+        25.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Right)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 306,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 33,
+        "CurveEvaluations": 1167,
+        "CurveSurfaceIntersections": 40,
+        "LeafCopies": 10,
+        "Projections": 91,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 763,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 146,
+        "CurveEvaluations": 1176,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
+        "LeafCopies": 3,
+        "Projections": 231,
+        "SurfaceEvaluations": 983,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 46,
+        "CurveEvaluations": 1819,
+        "CurveSurfaceIntersections": 58,
+        "LeafCopies": 24,
+        "MarchingSteps": 128,
+        "NewtonSolves": 330,
+        "NewtonSteps": 342,
+        "Projections": 346,
+        "RootSteps": 144,
+        "SubdivisionPairs": 38,
+        "SurfaceEvaluations": 2884,
+        "SurfaceIntersections": 13
+      }
+    }
+  ]
+}

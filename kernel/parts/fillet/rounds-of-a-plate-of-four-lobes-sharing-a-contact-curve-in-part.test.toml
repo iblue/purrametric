@@ -1,0 +1,16 @@
+description = "A plate 7 thick of a central eye and three lobes around it, joined by arcs, with its faces and two edges rounded with r = 2: two contact curves lie on each other along a part only."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Strip"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 19610.520257241264
+area = 7411.86865796682
+centroid = [-0.06468267719622581, 0.03823377936881034, 3.5]

@@ -47,8 +47,8 @@ mod tool;
 
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use error::{
-    BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, OperationError,
-    OperationFailure, OperationKind, ParameterError,
+    BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning,
+    OperationError, OperationFailure, OperationKind, ParameterError,
 };
 pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};

@@ -47,8 +47,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, is_finite_range, larger_exact, parameter_resolution_at, same_parameter,
-    smaller_exact, sqrt,
+    compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, parameter_resolution_at,
+    same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::{
@@ -602,7 +602,18 @@ impl Pair<'_> {
     }
 
     /// Two parallel lines: the distance of x(t) from y is |q0 + t·q1| with q the part perpendicular to y, below the
-    /// tolerance on an interval from a quadratic; cut to the range of x and to the range of y carried over to x.
+    /// tolerance on an interval from a quadratic; cut to the range of x and to the range of y carried over to x. What
+    /// is left is one point if it is not longer than the tolerance on either line, a touch where they come closest if
+    /// the lines part inside both ranges (see the module: an overlap ends only where a range ends), else an overlap.
+    ///
+    /// Decision: the length on both lines. Measured on the first alone, a piece shorter than the tolerance counted as
+    /// parallel to every line (the rule for directions over the shorter range) overlapped a perpendicular line a little
+    /// longer than the tolerance over all of it, and was one point the other way round.
+    ///
+    /// Decision: lines that part inside both ranges touch, as a line touches a plane it comes close to. Two edges drawn
+    /// 2.4 · 10⁻⁵ apart at one end and 1.8 · 10⁻⁵ at the other, tolerances 10⁻⁵ each, overlapped over the third of
+    /// their length within the sum, while the edge against the faces of the other, whose answers a section of two edges
+    /// needs, lay on neither over its range: two answers about the same place that contradicted each other.
     fn parallel_lines(&self, x: &Line, y: &Line) -> CurveIntersection {
         let (u, w) = (x.direction(), y.direction());
         let offset = x.origin() - y.origin();
@@ -651,39 +662,55 @@ impl Pair<'_> {
                 larger_exact(ya, yb, "the range of the second line on the first, in either order"),
             )
         };
-        let lo = larger_exact(
+        let (start, end) = (
             larger_exact(
-                near_lo,
                 self.t0,
-                "the range of the second line on the first, in either order",
+                y_lo,
+                "the ends of the ranges of both lines on the first, of which the intersection is taken",
             ),
-            y_lo,
-            "the range of the second line on the first, in either order",
+            smaller_exact(
+                self.t1,
+                y_hi,
+                "the ends of the ranges of both lines on the first, of which the intersection is taken",
+            ),
+        );
+        let lo = larger_exact(
+            near_lo,
+            start,
+            "the ends of two intervals, of which the intersection is taken",
         );
         let hi = smaller_exact(
-            smaller_exact(
-                near_hi,
-                self.t1,
-                "the ends of three intervals, of which the intersection is taken",
-            ),
-            y_hi,
-            "the ends of three intervals, of which the intersection is taken",
+            near_hi,
+            end,
+            "the ends of two intervals, of which the intersection is taken",
         );
-        // Lengths along the first line, whose parameter is its arc length: a gap beyond the tolerance leaves nothing,
-        // an interval within it is one point.
+        // Lengths along the first line, whose parameter is its arc length, and on the second, shorter by the cosine of
+        // their angle: a gap beyond the tolerance leaves nothing, an interval within it on either line is one point.
         if classify(lo - hi, self.tol) == Comparison::Greater {
             return CurveIntersection::default();
         }
-        if classify(hi - lo, self.tol) != Comparison::Greater {
-            let middle = clamp_exact(
-                (lo + hi) / 2.0,
+        let short = classify((hi - lo) * k.abs(), self.tol) != Comparison::Greater;
+        // The interval of the quadratic ends inside both ranges by more than the parameter resolution; an infinite one
+        // is that of lines at one distance, which never part.
+        let parted = |near: f64, range_end: f64, inside: Comparison| {
+            near.is_finite() && compare_parameters(near, range_end) == inside
+        };
+        if short || parted(near_lo, start, Comparison::Greater) || parted(near_hi, end, Comparison::Less) {
+            // Where the lines come closest in the interval (the middle of one too short to tell), held in the range of
+            // the first line.
+            let closest = if short {
+                (lo + hi) / 2.0
+            } else {
+                clamp_exact(-qb / qa, lo, hi, "the closest place held in the interval of a touch")
+            };
+            let at = clamp_exact(
+                closest,
                 self.t0,
                 self.t1,
-                "the middle of a short interval, held in the range of the first line",
+                "a place of a short interval, held in the range of the first line",
             );
-            let s = c + middle * k;
             let points = self
-                .settle(middle, s)
+                .settle(at, c + at * k)
                 .map(|ts| self.point(ts, Contact::Tangential))
                 .into_iter()
                 .collect();
@@ -1443,7 +1470,13 @@ fn halve_near(
         if near.meets(&b.expanded(tol)) {
             let from = parts.len();
             halve_near(curve, half, &b, (near, tol), depth + 1, parts);
-            if parts.len() == from + 1 && parts[from] == half {
+            let whole = parts.len() == from + 1
+                && equal_exact(
+                    &parts[from],
+                    &half,
+                    "a piece handed on as it came: its bounds are copies",
+                );
+            if whole {
                 kept_whole += 1;
             }
         }
@@ -2089,6 +2122,43 @@ mod tests {
                 .points
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn lines_that_part_inside_both_ranges_touch_where_they_come_closest() {
+        // Drifting together, parallel by the rule for directions: 1.2 tolerances apart at t = 0, one at t = 4/3, 0.45
+        // at the end at t = 5.
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let drifting = line(at(0.0, 1.2 * TOL), dir(1.0, -0.15 * TOL));
+        let x = intersect(&a, &drifting, (0.0, 5.0), (0.0, 5.0));
+        assert!(x.overlaps.is_empty(), "{x:?}");
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert_eq!(x.points[0].contact, Contact::Tangential);
+        assert!(
+            (x.points[0].t - 5.0).abs() < 1e-9,
+            "the end where they come closest, {x:?}"
+        );
+        // Within the tolerance over the whole range they overlap, tilted or not.
+        let lying = line(at(0.0, 0.9 * TOL), dir(1.0, -0.1 * TOL));
+        assert_eq!(intersect(&a, &lying, (0.0, 5.0), (0.0, 5.0)).overlaps.len(), 1);
+        // Where a range starts only after the lines come within the tolerance, the overlap ends where ranges end.
+        let x = intersect(&a, &drifting, (0.0, 5.0), (2.0, 5.0));
+        assert_eq!(x.overlaps.len(), 1, "{x:?}");
+    }
+
+    #[test]
+    fn a_piece_shorter_than_the_tolerance_across_a_line_is_one_point_whichever_comes_first() {
+        // Across each other: a piece of half a tolerance is parallel to everything over its range, and the other piece
+        // is a little longer than the tolerance.
+        let long = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let short = line(at(0.75 * TOL, 0.0), dir(0.0, 1.0));
+        let (over_long, over_short) = ((0.0, 1.5 * TOL), (0.0, 0.5 * TOL));
+        let first = intersect(&long, &short, over_long, over_short);
+        let second = intersect(&short, &long, over_short, over_long);
+        for x in [&first, &second] {
+            assert!(x.overlaps.is_empty(), "{x:?}");
+            assert_eq!(x.points.len(), 1, "{x:?}");
+        }
     }
 
     #[test]

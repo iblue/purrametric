@@ -4,15 +4,15 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 use std::sync::Arc;
 
-use pm_numerics::{Box2, Vec2, Vec3, sin_cos, sqrt};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos, sqrt};
 
 use crate::test_support::{
     check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives, check_surface_transform, motion,
     reflection,
 };
 use crate::{
-    Curve, CurveEval, DomainLimit, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Surface, SurfaceEval,
-    SurfaceSide,
+    Curve, CurveEval, DomainLimit, Frame, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Plane, Surface,
+    SurfaceEval, SurfaceSide,
 };
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
@@ -200,6 +200,48 @@ fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
     let c = flat.normal_cone(region(0.0, 1.0, 0.0, 1.0));
     assert!(c.half_angle() < 1e-9, "{c:?}");
     assert!((c.axis() - Vec3::Z).length() < 1e-12);
+}
+
+#[test]
+fn a_side_of_a_patch_that_is_one_point_is_a_pole_of_the_surface() {
+    let s = Surface::Nurbs(Arc::new(cap()));
+    assert_eq!(
+        s.pole_axis(Vec2::new(0.5, 0.0), LINEAR_RESOLUTION),
+        Some(ParameterAxis::U)
+    );
+    assert_eq!(
+        s.pole_axis(Vec2::new(0.1, 0.0), LINEAR_RESOLUTION),
+        Some(ParameterAxis::U)
+    );
+    assert_eq!(s.pole_axis(Vec2::new(0.5, 0.5), LINEAR_RESOLUTION), None);
+    assert_eq!(
+        s.pole_axis(Vec2::new(0.5, 1.0), LINEAR_RESOLUTION),
+        None,
+        "the other end is a line"
+    );
+}
+
+#[test]
+fn a_range_is_cut_at_a_pole_and_nowhere_else() {
+    let s = Surface::Nurbs(Arc::new(cap()));
+    let b = Box2::new(Vec2::new(-1.0, -1e-12), Vec2::new(2.0, 2.0));
+    let held = s.held_at_poles(b);
+    assert_eq!(
+        held.min,
+        Vec2::new(-1.0, 0.0),
+        "the pole at v = 0 ends it, the side at u = 0 not"
+    );
+    assert_eq!(held.max, b.max);
+    let plane = Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+    ));
+    assert_eq!(plane.held_at_poles(b), b);
+}
+
+#[test]
+fn a_parameter_a_rounding_beyond_a_pole_is_the_pole() {
+    let s = cap();
+    assert_eq!(s.eval(0.5, -1e-13), s.eval(0.5, 0.0));
 }
 
 #[test]

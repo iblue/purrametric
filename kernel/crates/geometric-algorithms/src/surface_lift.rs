@@ -116,8 +116,8 @@ pub(crate) struct Lifted<'c> {
     pub(crate) lifts: [&'c Lift; 2],
     pub(crate) stops: &'c [Stop],
     pub(crate) contact: Contact,
-    /// The largest distance of the curve from the surfaces: the linear resolution where it lies on both exactly, more
-    /// where the closed form decided a position within the tolerance.
+    /// The largest distance of the curve from the surfaces, as the closed form measures it: 0 where it lies on both
+    /// exactly, more where the closed form decided a position within the tolerance.
     pub(crate) deviation: f64,
 }
 
@@ -379,18 +379,24 @@ fn shallow(
 /// coordinate is periodic), ascending. The coordinate c crosses a bound where c(t) − level vanishes, for the levels
 /// lo + k · p and hi + k · p that the box of the coordinate over the range reaches (lo and hi without a period); the
 /// zeros are isolated with the bound of |c′| as the Lipschitz constant and refined by Newton ([`Lipschitz::isolate`]).
-/// Between two crossings the coordinate stays on one side, read off the middle of the stretch, the bounds included;
-/// a touch of a level without a crossing changes no side (a coordinate within the resolution of a level is on it to
-/// the isolation, so the noise about a touch is no crossing). The parts keep t0 and t1 exactly where the curve is inside there, their
-/// other ends are the crossings, and a stretch not longer than the parameter resolution is a sliver and none. A range
-/// that is a sliver itself has no crossing to find: it is in or out by its start.
+/// Between two crossings the coordinate stays on one side, the bounds included, read off the middle of the longest
+/// run of the stretch that the isolation cleared of every level ([`clear_middle`]); a stretch without such a run lies
+/// on a level, which is inside. A touch of a level without a crossing changes no side (a coordinate within the
+/// resolution of a level is on it to the isolation, so the noise about a touch is no crossing). The parts keep t0 and
+/// t1 exactly where the curve is inside there, their other ends are the crossings, and a stretch not longer than the
+/// parameter resolution is a sliver and none. A range that is a sliver itself has no crossing to find: it is in or out
+/// by its start.
 ///
 /// Decision: the isolation of numerics with the derivative bound of the curve, as every search for the zeros of a
-/// function of a curve parameter in this crate, and the side of a stretch from its middle, far from the levels.
-/// Rejected: toggling the side from the start of the range at every crossing, because a crossing within a rounding
-/// of an end of the range escapes the isolation where the curve meets the Lipschitz bound there (the rule of
+/// function of a curve parameter in this crate, and the side of a stretch from a place the isolation cleared, far from
+/// the levels. Rejected: toggling the side from the start of the range at every crossing, because a crossing within a
+/// rounding of an end of the range escapes the isolation where the curve meets the Lipschitz bound there (the rule of
 /// exclusion is strict in exact arithmetic only; a sinusoid touching a bound at the end of a piece did), and the side
-/// of the start then stood for the whole stretch. The leaves of the isolation are
+/// of the start then stood for the whole stretch. Rejected: the middle of the stretch, which is the touch itself
+/// where a stretch lies symmetrically about it: a circle of radius 25.4 in the plane of a rectangle 50.8 wide touches
+/// the far side at the middle of the arc between the other two sides, the rounding of the width of the rectangle (its
+/// side lay at 50.79999999999999) put that one point beyond the bound, and the whole arc fell out of the intersection
+/// of the plane and a tube. The leaves of the isolation are
 /// as wide as the parameter width over which c moves by at most the parameter resolution of the level (that
 /// resolution over the bound of |c′|, plus the resolution of t so that a leaf is wider than it): a dip across a level
 /// narrower than that moves the coordinate by less than its resolution and is no crossing. Rejected: halving the
@@ -462,7 +468,11 @@ fn within(
             levels
         }
     };
+    let curvature = pcurve
+        .second_derivative_bound()
+        .map_or(f64::INFINITY, |b| b.component(axis));
     let mut crossings: Vec<f64> = Vec::new();
+    let mut touches: Vec<(f64, f64)> = Vec::new();
     for level in levels {
         let resolution = parameter_resolution_at(level);
         let width = resolution / bound
@@ -475,13 +485,20 @@ fn within(
             let d = pcurve.derivatives(t, 1);
             (d.at(0).component(axis) - level, d.at(1).component(axis))
         };
-        let places = Lipschitz::isolate(f, t0, t1, bound, width, resolution)?;
-        for place in places {
-            if let Isolated::Root { t, .. } = place {
-                crossings.push(t);
+        for place in Lipschitz::isolate_curved(f, t0, t1, (bound, curvature), width, resolution)? {
+            match place {
+                Isolated::Root { t, .. } => crossings.push(t),
+                Isolated::Touch(place) => touches.push((place.t0, place.t1)),
             }
         }
     }
+    touches.sort_by(|a, b| {
+        compare_exact(
+            a.0,
+            b.0,
+            "starts of the touches of several levels, put in order; a tie keeps their order",
+        )
+    });
     crossings.sort_by(|a, b| {
         compare_exact(
             *a,
@@ -490,10 +507,10 @@ fn within(
              levels met at once, which toggle twice",
         )
     });
-    // The side of each stretch between crossings is read off its middle, which lies off the levels by more than a
-    // rounding unless the curve runs along a level (inside then, the bounds included, and within the tolerance in
-    // space either way). A crossing within a rounding of an end of the range may escape the isolation (its rule of
-    // exclusion is strict in exact arithmetic only); the middle of the stretch still tells its side.
+    // The side of each stretch between crossings is read where the isolation cleared it of every level, off them by
+    // more than a rounding; where it cleared nothing the curve runs along a level (inside then, the bounds included,
+    // and within the tolerance in space either way). A crossing within a rounding of an end of the range may escape
+    // the isolation (its rule of exclusion is strict in exact arithmetic only); the place cleared still tells the side.
     let mut ends = Vec::with_capacity(crossings.len() + 2);
     ends.push(t0);
     ends.extend(crossings);
@@ -501,7 +518,8 @@ fn within(
     let mut parts: Vec<(f64, f64)> = Vec::new();
     for w in ends.windows(2) {
         let (x, y) = (w[0], w[1]);
-        if is_sliver(x, y) || !inside_at(pcurve.eval((x + y) / 2.0).component(axis)) {
+        let inside = clear_middle((x, y), &touches).is_none_or(|t| inside_at(pcurve.eval(t).component(axis)));
+        if is_sliver(x, y) || !inside {
             continue;
         }
         match parts.last_mut() {
@@ -515,6 +533,36 @@ fn within(
         }
     }
     Ok(parts)
+}
+
+/// The middle of the longest run of [x, y] outside `touches` (intervals sorted by their start), or empty if they leave
+/// no run longer than the parameter resolution.
+fn clear_middle((x, y): (f64, f64), touches: &[(f64, f64)]) -> Option<f64> {
+    let mut longest: Option<(f64, f64)> = None;
+    let mut consider = |a: f64, b: f64| {
+        let is_run = compare_exact(a, b, "the ends of a run, backwards where a touch covers it") == Ordering::Less
+            && !is_sliver(a, b);
+        let longer = longest.is_none_or(|(c, d)| {
+            compare_exact(b - a, d - c, "lengths of runs, of which either serves on a tie") == Ordering::Greater
+        });
+        if is_run && longer {
+            longest = Some((a, b));
+        }
+    };
+    let mut from = x;
+    for &(a, b) in touches {
+        consider(
+            from,
+            smaller_exact(a, y, "the start of a touch cut to the stretch; a tie changes nothing"),
+        );
+        from = larger_exact(
+            from,
+            b,
+            "the end of a touch, past which the run goes on; a tie changes nothing",
+        );
+    }
+    consider(from, y);
+    longest.map(|(a, b)| (a + b) / 2.0)
 }
 
 #[cfg(test)]
@@ -578,16 +626,43 @@ mod tests {
         // v = sin t reaches 1 at π/2 from inside: no crossing, the whole range.
         let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, 1.0), None).unwrap();
         assert_eq!(parts, vec![(0.0, TAU)], "from inside: the whole range");
-        // It touches −1 at 3π/2 from outside: the bound is included, so the visit is the plateau on which sin t
-        // rounds to −1 exactly, a part about 2 · 10⁻⁸ wide about 3π/2, and nothing else.
+        // It touches −1 at 3π/2 from outside: no crossing either, and the side of the stretch is that beside the touch.
         let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, -1.0), None).unwrap();
-        assert!(parts.len() <= 1, "from outside: at most the plateau, {parts:?}");
-        for (x, y) in parts {
-            assert!(
-                (x - 1.5 * PI).abs() < 1e-6 && y - x < 1e-6,
-                "a visit of the plateau only, [{x}, {y}]"
-            );
-        }
+        assert!(parts.is_empty(), "from outside: nothing, {parts:?}");
+    }
+
+    /// A circle of radius 25.4 about (0, 25.4), the width of the rectangle it touches 50.8.
+    fn circle_in_a_rectangle() -> PCurve {
+        PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(0.0, 25.4), Vec2::X, Vec2::Y), 25.4))
+    }
+
+    #[test]
+    fn a_touch_at_the_middle_of_a_stretch_does_not_stand_for_it() {
+        // The arc about the top of the circle, symmetric about the touch, so that the middle of the stretch is the
+        // touch; a bound a rounding below the top leaves that one point beyond it.
+        let (t0, t1) = (FRAC_PI_2 - 0.4, FRAC_PI_2 + 0.4);
+        let hi = 50.79999999999999;
+        let top = circle_in_a_rectangle().eval((t0 + t1) / 2.0).y;
+        assert!(top > hi, "the case needs the middle beyond the bound, got {top}");
+        let parts = within(&circle_in_a_rectangle(), t0, t1, 1, (0.0, hi), None).unwrap();
+        assert_eq!(parts, vec![(t0, t1)], "from inside: the whole arc");
+        // The same touch from outside: the middle lies on the bound, which is included, the arc does not.
+        let parts = within(&circle_in_a_rectangle(), t0, t1, 1, (50.8, 60.0), None).unwrap();
+        assert!(parts.is_empty(), "from outside: nothing, {parts:?}");
+    }
+
+    #[test]
+    fn the_side_of_a_stretch_comes_from_its_longest_run_outside_the_touches() {
+        let touches = [(1.0, 2.0), (6.0, 7.0)];
+        assert_eq!(clear_middle((0.0, 10.0), &touches), Some(4.0), "between the touches");
+        assert_eq!(clear_middle((0.0, 2.0), &touches), Some(0.5), "before the first");
+        assert_eq!(
+            clear_middle((6.5, 10.0), &touches),
+            Some(8.5),
+            "after the last, which starts before the stretch"
+        );
+        assert_eq!(clear_middle((3.0, 5.0), &[]), Some(4.0), "the middle without touches");
+        assert_eq!(clear_middle((1.2, 1.8), &touches), None, "a touch covers the stretch");
     }
 
     #[test]

@@ -935,6 +935,30 @@ fn an_extrusion_ends_up_to_a_vertex() {
 }
 
 #[test]
+fn an_extrusion_up_to_a_vertex_in_the_plane_of_its_sketch_has_no_length() {
+    let mut block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let (_, floor) = state
+        .world()
+        .vertices()
+        .iter()
+        .find(|(_, v)| v.point().z.abs() < 1e-9)
+        .expect("a vertex on the bottom");
+    let in_plane = Reference::new(state, floor.name().expect("named").clone()).expect("the vertex exists");
+    let at = sketch_on(
+        &mut block.part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(40.0, 0.0, 5.0, 5.0),
+    );
+    let up = ExtrudeExtent::OneSide(EndCondition::UpToVertex(in_plane.clone()));
+    let flat = extrude_with(&mut block.part, at, up, false).expect_err("no length to extrude");
+    assert!(matches!(
+        flat,
+        FeatureError::Parameter(ParameterError::EndInSketchPlane { vertex: v }) if v == *in_plane.name()
+    ));
+}
+
+#[test]
 fn two_sides_and_symmetric_extents_reach_both_ways() {
     let mut part = Part::new(Arc::new(Collect::default()));
     let at = sketch_on(

@@ -1,4 +1,7 @@
 //! A spatial index over boxes (bounding volume hierarchy), e.g. over the faces of a body.
+//!
+//! Comparisons with operators: the extents of a box for the axis of a split and total orders of keys. Conservative
+//! boxes decide only what to visit, and the order of equal keys is fixed by the index.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;

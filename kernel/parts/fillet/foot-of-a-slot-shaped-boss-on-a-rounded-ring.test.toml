@@ -1,0 +1,16 @@
+description = "A thick ring of radii 20 and 72.5, its rims rounded with r = 15, with a slot-shaped boss added on the round; its foot rounded with r = 2. There a piece with a pole has an end that is no joint. Up to r = 1 it builds."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Surface"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 25
+vertices = 12
+genus = 1
+volume = 1013042.178019192
+area = 64349.38851205298
+centroid = [0.000000000004742479548595356, -0.08790001120075941, 0.03518164764420284]

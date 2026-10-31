@@ -7,8 +7,8 @@ use std::sync::Arc;
 use pm_arena::Id;
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
-    ExtrusionSurface, Frame, Law, Line, Line2, NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceEval,
-    Torus,
+    ExtrusionSurface, Frame, Law, Line, Line2, NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve,
+    SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
@@ -954,6 +954,38 @@ fn a_lane_a_period_off_the_one_before_it_is_a_loop_that_is_not_chained() {
     assert_eq!(
         shifted.deep_check(None),
         vec![DeepCheckError::LoopNotChained { r#loop }]
+    );
+}
+
+#[test]
+fn the_full_check_reports_a_loop_on_a_torus_whose_side_it_cannot_tell() {
+    // A loop of winding (0, 0) out along a line of the parameter plane and back along the same line encloses no area:
+    // nothing says whether it bounds its face from outside, and with that the genus of the shell stays open.
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Body, 1));
+    let shell = world.add_shell(body);
+    let torus = Surface::Torus(Torus::new(frame(0.0), 3.0, 1.0));
+    let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0)));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(torus.clone(), line.clone())));
+    let (a, b) = (
+        world.add_vertex(curve.eval(0.0), None, None),
+        world.add_vertex(curve.eval(1.0), None, None),
+    );
+    let out = world.add_edge(curve.clone(), 0.0, 1.0, Some(a), Some(b), None, None);
+    let back = world.add_edge(curve, 0.0, 1.0, Some(a), Some(b), None, None);
+    let lane = |edge, direction| LaneSpec {
+        edge,
+        direction,
+        pcurve: line.clone(),
+    };
+    let lanes = vec![lane(out, Direction::Along), lane(back, Direction::Against)];
+    let face = Name::numbered(None, Token::Face, 1);
+    world.add_face(shell, torus, Facing::Outward, face, None, vec![LoopSpec { lanes }]);
+    name_all(&mut world);
+    let found = world.deep_check(None);
+    assert!(
+        found.iter().any(|e| matches!(e, DeepCheckError::LoopUndecided { .. })),
+        "{found:?}"
     );
 }
 

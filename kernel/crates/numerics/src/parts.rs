@@ -3,6 +3,9 @@
 //! agree bit for bit (a knot interval of a NURBS of high degree is divided like this, and so is a span of a curve in
 //! the parameter plane that crosses many spans of its surface), and no station leaves its range: the ends of the
 //! division are the ends of the range, bit for bit.
+//!
+//! Comparisons with operators: a parameter against the exact bounds of a division, which are computed the same way on
+//! both sides, and the preconditions of a division.
 
 /// Boundary k of the division of [a, b] into `parts` equal parts: exactly a for k = 0, exactly b for k = `parts`,
 /// a + (b − a) · k / `parts` between. Monotone in k where a ≤ b.

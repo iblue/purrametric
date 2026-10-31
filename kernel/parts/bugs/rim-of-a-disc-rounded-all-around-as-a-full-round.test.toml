@@ -1,0 +1,16 @@
+description = "Library part 00096342: the wall of a disc of radius 12.7 and height 4.7752 rounded with r = 2.3876 on both rims, half its height: the closed contact curves of the two rings lie on each other along the middle of the wall. The closed form of the blend shared them as one curve; the one path shared open contact curves only and failed with Unsupported.Strip."
+
+# Checked: the disc of radius 12.7 − 2.3876 = 10.3124, π·10.3124²·4.7752 = 1,595.5, plus the half circle of the full
+# round turned about the axis, area π·r²/2 = 8.9544 at 10.3124 + 4r/(3π) = 11.3257 from it, 637.2; plus the two rods,
+# π·4.7625²·3.175 = 226.2 and π·2.3876²·9.525 = 170.6: 2,629.5.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 2629.4085707819113
+area = 1463.7410637921353
+centroid = [-0.000000000000000093508479280666, -3.39946642260922, -0.00000000000000002245433877463361]

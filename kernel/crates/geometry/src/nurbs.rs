@@ -26,9 +26,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError, Transform, Vec2, Vec3,
-    binomial, compare_exact, compare_parameters, larger_exact, largest_exact, parameter_resolution_at, same_parameter,
-    smaller_exact, sqrt,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError,
+    Transform, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, larger_exact, largest_exact,
+    parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -104,13 +104,14 @@ impl<P: InnerProductSpace> Extension<P> {
         let length = EXTENSION_TRANSITION_SPANS * width;
         let (dd, ed) = (outward.dot(outward), bend.dot(outward));
         let decrease = smaller_exact(ed, 0.0, "a dot product and 0, the smaller of which bounds the decrease");
-        // The bound of the speed is the decision of the formula: at 0 the derivative vanishes from s = ℓ on, and the
-        // reach below is ℓ there, continuous with every negative bound.
-        let regular = compare_exact(
-            dd + length / 2.0 * decrease,
-            0.0,
-            "a bound of the speed as the formula gives it: positive is regular for every s, else the reach follows",
-        ) == Ordering::Greater;
+        // The bound is the speed at s = ℓ along D times |D|: relative to |D|² the sine of an angle in length ratios. At
+        // 0 the derivative vanishes from s = ℓ on, and the reach below is ℓ there, continuous with every negative
+        // bound; within the angular resolution the speed has vanished as well, and the reach stays ℓ instead of jumping
+        // to no end at all for the rounding of a bound just above 0.
+        let regular = match classify(dd + length / 2.0 * decrease, ANGULAR_RESOLUTION * dd) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
         let reach = if regular {
             f64::INFINITY
         } else {
@@ -585,6 +586,23 @@ fn prove_regular<P: InnerProductSpace>(segment: &Segment<P>, depth: usize) -> Re
     prove_regular(&segment.subdivided(middle, segment.t1), depth + 1)
 }
 
+impl NurbsCurve2 {
+    /// The curve with its control points held in `bounds`: in them as a whole, because a curve lies in the hull of its
+    /// control points, and the same where they lie in them. A fit that overshoots a side the surface does not continue
+    /// by its accuracy moves by that much.
+    ///
+    /// # Preconditions
+    /// `bounds` is not empty.
+    ///
+    /// # Cost
+    /// O(n), one allocation.
+    pub fn held_in(self, bounds: Box2) -> NurbsCurve2 {
+        let points = self.points.iter().map(|&p| bounds.held(p)).collect();
+        Nurbs::wound(self.knots.clone(), points, self.weights.clone(), self.winding)
+            .expect("the numbers of a curve do not change with its points")
+    }
+}
+
 impl NurbsCurve {
     /// The derivatives at t as [`CurveDerivatives`].
     fn curve_derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
@@ -785,6 +803,19 @@ mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
     use super::*;
+
+    #[test]
+    fn a_curve_held_in_a_box_lies_in_it_and_keeps_what_lies_in_it() {
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0 + 1e-8), Vec2::new(2.0, 0.0)];
+        let curve = NurbsCurve2::new(knots, points, Vec::new()).expect("regular");
+        let held = curve
+            .clone()
+            .held_in(Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0)));
+        assert_eq!(held.points()[1], Vec2::new(1.0, 1.0));
+        assert_eq!(held.points()[0], curve.points()[0]);
+        assert_eq!(held.eval(0.5).x, curve.eval(0.5).x);
+    }
     use crate::test_support::{
         check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform,
         check_pcurve_derivative_bound, motion,

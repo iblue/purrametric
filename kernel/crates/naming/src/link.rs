@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::group::SplitGroup;
 use crate::name::Name;
-use crate::{NAME_AROUND_LIMIT, NO_RANK};
+use crate::{NAME_AROUND_LIMIT, NAME_MATCH_MARGIN_PARTS, NO_RANK};
 
 /// A link of a name: in which feature a group of same-named objects arose, of which kind, and the key that tells this
 /// member from the others.
@@ -226,6 +226,14 @@ fn element(root: Name, side: Option<RegionSide>) -> Element {
 /// # Cost
 /// O(|A| + |B|) comparisons, no allocation.
 pub(crate) fn jaccard(a: &[Element], b: &[Element]) -> f64 {
+    jaccard_counts(a, b).value()
+}
+
+/// The Jaccard similarity as the fraction of counts it is, [`jaccard`] without its rounding.
+///
+/// # Cost
+/// O(|A| + |B|) comparisons, no allocation.
+pub(crate) fn jaccard_counts(a: &[Element], b: &[Element]) -> Similarity {
     let (mut i, mut j, mut common) = (0, 0, 0);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
@@ -238,8 +246,68 @@ pub(crate) fn jaccard(a: &[Element], b: &[Element]) -> f64 {
             }
         }
     }
-    let union = a.len() + b.len() - common;
-    if union == 0 { 0.0 } else { common as f64 / union as f64 }
+    Similarity {
+        common,
+        union: a.len() + b.len() - common,
+    }
+}
+
+/// A Jaccard similarity: the elements two sets share over the elements of both. Compared by cross multiplication, so
+/// that a tie is a tie and a similarity at a margin below another one is at it, whatever the rounding of the ratios.
+///
+/// Invariant: `common` ≤ `union`; 0 of 0 is the similarity of two empty sets, 0. Established by [`jaccard_counts`] and
+/// [`Similarity::NONE`].
+///
+/// # Cost
+/// Two `usize`, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Similarity {
+    common: usize,
+    union: usize,
+}
+
+impl Similarity {
+    /// Nothing shared.
+    pub(crate) const NONE: Similarity = Similarity { common: 0, union: 1 };
+
+    /// The similarity as a number.
+    pub(crate) fn value(self) -> f64 {
+        if self.union == 0 {
+            0.0
+        } else {
+            self.common as f64 / self.union as f64
+        }
+    }
+
+    /// The numerator and denominator of the fraction, 0 of 1 for two empty sets.
+    fn fraction(self) -> (u128, u128) {
+        (self.common as u128, self.union.max(1) as u128)
+    }
+
+    /// The larger of two similarities; a tie changes nothing.
+    pub(crate) fn larger(self, other: Similarity) -> Similarity {
+        let ((a, b), (c, d)) = (self.fraction(), other.fraction());
+        if c * b > a * d { other } else { self }
+    }
+
+    /// True if something is shared.
+    pub(crate) fn is_positive(self) -> bool {
+        self.common > 0
+    }
+
+    /// True if the similarity lies above the margin 1/[`NAME_MATCH_MARGIN_PARTS`].
+    pub(crate) fn above_margin(self) -> bool {
+        let (a, b) = self.fraction();
+        a * NAME_MATCH_MARGIN_PARTS as u128 > b
+    }
+
+    /// True if the similarity is at most the margin 1/[`NAME_MATCH_MARGIN_PARTS`] below `best`: a/b ≥ c/d − 1/m as
+    /// m·a·d + b·d ≥ m·c·b, in integers.
+    pub(crate) fn ties(self, best: Similarity) -> bool {
+        let ((a, b), (c, d)) = (self.fraction(), best.fraction());
+        let m = NAME_MATCH_MARGIN_PARTS as u128;
+        m * a * d + b * d >= m * c * b
+    }
 }
 
 /// The evidence of a key. Ordered by variant, then contents, for the index of a group.
@@ -352,6 +420,20 @@ mod tests {
             rank,
             ambiguous: false,
         }
+    }
+
+    #[test]
+    fn a_similarity_at_the_margin_below_the_best_ties_whatever_rounding_says() {
+        let of = |common, union| Similarity { common, union };
+        // 7/10 − 1/4 = 9/20: exactly at the margin, where 0.7 − 0.25 rounds to just above 0.45.
+        assert!(of(9, 20).ties(of(7, 10)));
+        assert!(!of(8, 20).ties(of(7, 10)));
+        assert!(of(1, 2).larger(of(2, 4)).is_positive());
+        assert_eq!(of(1, 3).larger(of(2, 3)).value(), of(2, 3).value());
+        assert!(of(1, 3).above_margin());
+        assert!(!of(1, 4).above_margin());
+        assert!(!of(0, 0).is_positive());
+        assert_eq!(of(0, 0).value(), 0.0);
     }
 
     #[test]

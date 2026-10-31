@@ -41,7 +41,7 @@ use pm_geometric_algorithms::{
     IntersectionPoint, Orientation,
 };
 use pm_geometry::{Curve, PCurve};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
 
@@ -176,6 +176,17 @@ pub struct EdgeFaceSection {
     pub along: Option<LanePos>,
 }
 
+impl EdgeFaceSection {
+    /// The tolerance of the section: its stored deviation, at least the linear resolution, as for the sections of the
+    /// geometric algorithms.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        floored_tolerance(self.deviation)
+    }
+}
+
 /// The intersection of an edge with a face.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeFaceIntersection {
@@ -209,6 +220,17 @@ pub struct FacePiece {
     /// Addition: whoever passed the known branches already has them (in the boolean they are sections of edges that
     /// are or become edges), and must not turn them into edges a second time.
     pub known: Option<usize>,
+}
+
+impl FacePiece {
+    /// The tolerance of the piece: its stored deviation, at least the linear resolution, as for the branches of the
+    /// geometric algorithms.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        floored_tolerance(self.deviation)
+    }
 }
 
 /// The pieces of the intersection curves of two faces that lie in both, with their end points.
@@ -277,6 +299,13 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// As [`FaceAlgorithmsFaceRef::classify`].
     fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment;
+
+    /// [`FaceAlgorithmsFaceRef::classify`], empty where every path to `uv` is degenerate instead of a bug: for a caller
+    /// that asks of a face whose loops it is rebuilding.
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsFaceRef::classify`].
+    fn try_classify(self, uv: Vec2) -> Option<Containment>;
 
     /// A point (u, v) surely in the interior of the face, deterministic: the middle of the longest piece inside of a
     /// line of constant v through the face, at the middle of the range of v or else at the v of the middle of each
@@ -460,6 +489,16 @@ pub trait FaceAlgorithmsEdgeRef {
 
 /// The extension of [`BodyRef`].
 pub trait FaceAlgorithmsBodyRef {
+    /// True if two faces of the body that have no edge and no vertex in common cut each other along a curve, so that
+    /// the body runs through itself: a body the construction of a sweep can leave and the topology cannot see. A pair
+    /// whose intersection fails tells nothing and counts as not cutting; so does a pair that shares an edge or a vertex
+    /// and cuts elsewhere as well, because their contact there is tangent as often as not.
+    ///
+    /// # Cost
+    /// O(faces²) box tests after O(lanes) for the boxes; an intersection of the faces per pair whose boxes meet, up to
+    /// the first that cuts.
+    fn crosses_itself(self) -> bool;
+
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
     /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
@@ -560,6 +599,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         classify::classify(Against::new(self, loops), uv)
     }
 
+    fn try_classify(self, uv: Vec2) -> Option<Containment> {
+        classify::attempt_in(self, uv, None)
+    }
+
     fn inner_point(self) -> Vec2 {
         classify::inner_point(self)
     }
@@ -639,6 +682,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 }
 
 impl FaceAlgorithmsBodyRef for BodyRef<'_> {
+    fn crosses_itself(self) -> bool {
+        body::crosses_itself(self)
+    }
+
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
         match index {
             Some(index) => body::classify(self, p, index),

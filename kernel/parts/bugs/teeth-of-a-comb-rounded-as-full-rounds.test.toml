@@ -1,0 +1,15 @@
+description = "Library part 00350841: a pentagon of height 5 with a row of teeth of 5 by 5 along each side, 50 edges of the teeth rounded with r = 2.5, half the height, as full rounds. The edges of neighbouring teeth lie on one line: the extensions of their blends beyond the gap between them lie on each other outside the walls, which the check for full rounds took for overlapping strips and failed with Unsupported.Strip."
+
+# Checked: the library compares this part with the shape the other kernel exported, volume and area within its
+# tolerance (Correct), and 107 faces: the top, the bottom and the walls left, the rounds of the teeth.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 107
+edges = 315
+vertices = 210
+genus = 1
+volume = 8585.595550305163
+area = 6734.35029236752
+centroid = [-0.000000000000009769962616701378, 0.0000000000000184297022087776, 2.4999999999999996]

@@ -8,22 +8,25 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface, SurfaceEval};
+use pm_geometry::{
+    BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, Law, Line, NurbsSurface, Plane, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{
     LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos,
     larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, World};
+use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
 
 use crate::blend::blend;
 use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, MixedOrder,
-    OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell, SweepEnd,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BoolOp, BoundaryEdge, BoundaryFace,
+    BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell,
+    SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -366,6 +369,199 @@ fn the_rim_of_a_rod_rounded_with_its_radius_becomes_a_hemisphere() {
     );
     assert!(matches!(world.face(result.faces[0]).surface(), Surface::Sphere(_)));
     assert_valid_with_volume(&mut world, body, PI * 25.0 * 5.0 + 2.0 / 3.0 * PI * 125.0);
+}
+
+/// A lens: the balls of radius 10 about (0, ±4, 0) in common (their outline on x ≥ 0 revolved about y). Returns the body
+/// and its rim, the circle of radius √84 in the plane y = 0.
+fn lens(world: &mut World) -> (BodyId, EdgeId) {
+    let (ball, offset) = (10.0, 4.0);
+    let half = sqrt(ball * ball - offset * offset);
+    let arc = |o: Vec3, t0: f64, t1: f64, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(o, Vec3::Z, Vec3::X).expect("not parallel"),
+            ball,
+        )),
+        t0,
+        t1,
+        direction: Direction::Along,
+        name: crate::tests::entity(n),
+    };
+    let (bottom, top) = (Vec3::new(0.0, offset - ball, 0.0), Vec3::new(0.0, ball - offset, 0.0));
+    let (lower, upper) = (Vec3::new(0.0, offset, 0.0), Vec3::new(0.0, -offset, 0.0));
+    let rim = Vec3::new(half, 0.0, 0.0);
+    let outline = [ProfileLoop {
+        segments: vec![
+            arc(lower, -PI / 2.0, atan2(-offset, half), 1),
+            arc(upper, atan2(offset, half), PI / 2.0, 2),
+            segment(top, bottom, 3),
+        ],
+        corners: vec![bottom, rim, top],
+    }];
+    let profile = sheet(world, &outline);
+    let body = world
+        .revolve(
+            profile,
+            &Line::new(Vec3::ZERO, Vec3::Y),
+            2.0 * PI,
+            Name::numbered(None, Token::Body, 2),
+            |w, cell| match cell {
+                SweepCell::Side(e, _) => Some(Name::created(
+                    Name::numbered(None, Token::Revolve, 1),
+                    Token::Side,
+                    w.edge(e).name().into_iter().cloned().collect(),
+                )),
+                _ => None,
+            },
+        )
+        .expect("the lens");
+    world.remove_body(profile);
+    name_all(world);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| e.is_ring())
+        .map(|e| e.id())
+        .expect("the rim");
+    (body, edge)
+}
+
+#[test]
+fn a_round_of_the_rim_of_a_lens_with_its_inscribed_ball_loses_both_faces_and_fails() {
+    // The largest ball in the lens has r = 6 about its centre and touches each face in a point on the axis, a pole on
+    // both sides: both faces lie whole in the strips, no face of the body is left, and the piece has no rim that could
+    // bound anything.
+    let mut world = World::new();
+    let (body, rim) = lens(&mut world);
+    let error = fillet(&mut world, body, &[(vec![rim], 6.0)]).expect_err("no face of the lens is left");
+    assert_eq!(error, BlendError::ConsumesBody(rim));
+}
+
+#[test]
+fn a_round_of_the_rim_of_a_lens_just_below_its_inscribed_ball_keeps_both_faces() {
+    // The general case of the test above: both faces keep a small cap about the axis.
+    let mut world = World::new();
+    let (body, rim) = lens(&mut world);
+    let result = fillet(&mut world, body, &[(vec![rim], 5.9)]).expect("the torus between the caps");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 3);
+}
+
+/// A plate 1 thick, 30 long and 10 high on a floor; its end face on x = 30, 1 wide, keeps its plane or, with `nurbs`, is
+/// a NURBS patch on that plane with the parameters of the plane over the face. Returns the body and the foot of the
+/// long side y = 1 of the plate.
+fn plate_on_a_floor(world: &mut World, nurbs: bool) -> (BodyId, EdgeId) {
+    use pm_geometry::{KnotVector, NurbsSurface};
+    let floor = block(world, 1, Vec3::new(-20.0, -20.0, -10.0), Vec3::new(50.0, 20.0, 0.0));
+    let plate = block(world, 2, Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 1.0, 10.0));
+    let united = world.boolean(floor, &[plate], BoolOp::Unite).expect("the union").bodies[0];
+    name_all(world);
+    let end = world
+        .body(united)
+        .faces()
+        .find(|f| {
+            f.lanes().count() == 4
+                && f.lanes()
+                    .all(|l| (l.start_vertex().expect("a vertex").point().x - 30.0).abs() < 1e-9)
+                && f.space_box().max.y - f.space_box().min.y < 2.0
+        })
+        .map(|f| f.id())
+        .expect("the end face of the plate");
+    if nurbs {
+        let face = world.face(end);
+        let Surface::Plane(plane) = face.surface() else {
+            panic!("a plane")
+        };
+        let (frame, uv) = (*plane.frame(), face.uv_box());
+        let knots = |lo: f64, hi: f64| Arc::new(KnotVector::new(1, vec![lo, lo, hi, hi], false).expect("valid knots"));
+        let at = |u: f64, v: f64| frame.origin() + frame.x() * u + frame.y() * v;
+        let points = vec![
+            at(uv.min.x, uv.min.y),
+            at(uv.min.x, uv.max.y),
+            at(uv.max.x, uv.min.y),
+            at(uv.max.x, uv.max.y),
+        ];
+        let patch = NurbsSurface::new(knots(uv.min.x, uv.max.x), knots(uv.min.y, uv.max.y), points, Vec::new())
+            .expect("regular");
+        world.face_mut(end).set_surface(Surface::Nurbs(Arc::new(patch)));
+    }
+    let foot = edge_between(world, united, Vec3::new(0.0, 1.0, 0.0), Vec3::new(30.0, 1.0, 0.0));
+    (united, foot)
+}
+
+#[test]
+fn a_nurbs_face_narrower_than_the_round_at_its_foot_grows_up_to_the_round_like_a_plane() {
+    // The end face of the plate, 1 wide, grows sideways along the round of the foot by the radius. The patch on the plane
+    // of the end face gives the same result as the plane; for r > 1 it has to grow by more than its own width.
+    for r in [0.5, 2.0, 5.0] {
+        let [on_plane, on_patch] = [false, true].map(|nurbs| {
+            let mut world = World::new();
+            let (body, foot) = plate_on_a_floor(&mut world, nurbs);
+            let before = world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume;
+            fillet(&mut world, body, &[(vec![foot], r)]).expect("the round of the foot");
+            world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume
+                - before
+        });
+        let spandrel = (1.0 - PI / 4.0) * r * r * 30.0;
+        assert!(
+            (on_plane - spandrel).abs() < 1e-6,
+            "r = {r}: {on_plane} against {spandrel}"
+        );
+        assert!(
+            (on_patch - on_plane).abs() < 1e-6,
+            "r = {r}: {on_patch} against {on_plane}"
+        );
+    }
+}
+
+/// The cube of edge 20 with a cavity from `low` to `high` inside it, and the edge at y = 0, z = 20 along x.
+fn cube_with_a_cavity(world: &mut World, low: Vec3, high: Vec3) -> (BodyId, EdgeId) {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
+    let tool = block(world, 2, low, high);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the cavity");
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(20.0, 0.0, 20.0));
+    (body, edge)
+}
+
+#[test]
+fn a_cavity_whole_in_the_spandrel_of_a_round_goes_with_it() {
+    // A round of r = 10 about (y, z) = (10, 10): the far corner of the cavity at (1.5, 18.5) lies 12.0 from that centre,
+    // so all of the cavity lies in the material the round takes away, and the body is the rounded cube alone.
+    let mut world = World::new();
+    let (body, edge) = cube_with_a_cavity(&mut world, Vec3::new(5.0, 0.5, 18.5), Vec3::new(7.0, 1.5, 19.5));
+    assert_eq!(world.body(body).shells().count(), 2);
+    fillet(&mut world, body, &[(vec![edge], 10.0)]).expect("the round");
+    assert_eq!(world.body(body).shells().count(), 1);
+    assert_valid_with_volume(&mut world, body, 8000.0 - (1.0 - PI / 4.0) * 100.0 * 20.0);
+}
+
+#[test]
+fn a_round_that_passes_through_a_cavity_fails_where_it_breaks_in() {
+    // The same round through a cavity from (2, 16) to (4, 18): its corner (4, 16) lies 8.5 from the centre of the ball,
+    // inside it, and its corner (2, 18) 11.3, in the spandrel: the sheet passes through the cavity, whose faces border
+    // no strip.
+    let mut world = World::new();
+    let (body, edge) = cube_with_a_cavity(&mut world, Vec3::new(5.0, 2.0, 16.0), Vec3::new(7.0, 4.0, 18.0));
+    let outer = world.edge(edge).lanes().next().expect("a lane").face().shell().id();
+    let faces: Vec<_> = world
+        .body(body)
+        .faces()
+        .filter(|f| f.shell().id() != outer)
+        .map(|f| f.id())
+        .collect();
+    let error = fillet(&mut world, body, &[(vec![edge], 10.0)]).expect_err("the round breaks into the cavity");
+    assert!(
+        matches!(error, BlendError::Breakthrough(f) if faces.contains(&f)),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -1929,17 +2125,31 @@ fn an_elliptic_edge_needs_the_procedural_blend_surface() {
 }
 
 #[test]
-fn a_ring_whose_contact_curve_leaves_its_support_is_not_resolved_yet() {
-    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of
-    // r = 1 on the top face crosses that edge, which would split the closed curve at corners.
-    let mut world = World::new();
-    let (body, rim) = tilted_hole(&mut world, Vec3::new(0.0, 0.5, 1.0), 7.5);
-    let faces = world.body(body).faces().count();
-    assert_eq!(
-        fillet(&mut world, body, &[(vec![rim], 1.0)]),
-        Err(BlendError::Unsupported(BlendUnsupported::Ring(rim)))
-    );
-    assert_eq!(world.body(body).faces().count(), faces, "the body is unchanged");
+fn a_ring_whose_contact_curve_leaves_its_support_notches_the_edge_it_crosses() {
+    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of r = 1
+    // on the top face crosses that edge twice, a notch, and the back wall is cut by the band. The ring beside the edge
+    // loses less than the same ring in the middle of the top face, since the stretch beyond the edge has nothing to
+    // round on the top face, and most of what that one loses.
+    let removed = |y: f64| {
+        let mut world = World::new();
+        let (body, rim) = tilted_hole(&mut world, Vec3::new(0.0, 0.5, 1.0), y);
+        let before = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume;
+        fillet(&mut world, body, &[(vec![rim], 1.0)]).expect("the round of the rim");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+        before
+            - world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume
+    };
+    let (middle, beside) = (removed(5.0), removed(7.5));
+    assert!(beside < middle && beside > 0.5 * middle, "{beside} against {middle}");
 }
 
 #[test]
@@ -2695,4 +2905,98 @@ fn overlapping_strips_of_different_convexity_take_two_rounds_as_two_blends_one_a
         (got - expected).abs() <= 1e-9 * expected,
         "volume {got} against {expected}"
     );
+}
+
+/// The stump of the tetrahedron over (0, 0, 0), (1, −1, 0), (1, 1, 0) up to (0, 0, 1) with its tip at the origin cut
+/// off at a quarter of its edges: the bottom is a bilinear NURBS patch whose side u = 0 is a pole at the origin, just
+/// outside the face.
+fn stump_on_a_patch_with_a_pole() -> BoundarySpec {
+    use Direction::{Against, Along};
+    let s = 0.25;
+    let (a, b) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+    let (p, q, r) = (a * s, b * s, Vec3::Z * s);
+    let vertices = vec![p, q, r, a, b, Vec3::Z];
+    let edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 4), (2, 5), (3, 4), (3, 5), (4, 5)]
+        .into_iter()
+        .map(|(start, end): (usize, usize)| {
+            let direction = vertices[end] - vertices[start];
+            let curve = Curve::Line(Line::new(vertices[start], direction * (1.0 / direction.length())));
+            BoundaryEdge { curve, start, end }
+        })
+        .collect();
+    let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    let points = vec![Vec3::ZERO, Vec3::ZERO, a, b];
+    let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+    let plane = |origin: Vec3, x: Vec3, y: Vec3| {
+        let normal = x.cross(y).normalized().expect("not parallel");
+        Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel")))
+    };
+    let face = |surface: Surface, facing: Facing, lanes: Vec<(usize, Direction)>| BoundaryFace {
+        surface,
+        facing,
+        loops: vec![lanes],
+    };
+    let faces = vec![
+        face(
+            Surface::Nurbs(Arc::new(patch)),
+            Facing::Inward,
+            vec![(0, Along), (4, Along), (6, Against), (3, Against)],
+        ),
+        face(
+            plane(Vec3::ZERO, a, Vec3::Z),
+            Facing::Outward,
+            vec![(3, Along), (7, Along), (5, Against), (2, Along)],
+        ),
+        face(
+            plane(Vec3::ZERO, Vec3::Z, b),
+            Facing::Outward,
+            vec![(5, Along), (8, Against), (4, Against), (1, Along)],
+        ),
+        face(
+            plane(a, b - a, Vec3::Z - a),
+            Facing::Outward,
+            vec![(6, Along), (8, Along), (7, Against)],
+        ),
+        face(
+            plane(p, q - p, r - p),
+            Facing::Inward,
+            vec![(0, Against), (2, Against), (1, Against)],
+        ),
+    ];
+    BoundarySpec {
+        vertices,
+        edges,
+        solids: vec![BoundarySolid { shells: vec![faces] }],
+    }
+}
+
+#[test]
+fn every_edge_of_a_stump_on_a_patch_with_a_pole_rounds_to_a_valid_body() {
+    // The blends of the edges at the patch reach towards the pole, where the surface has no continuation: a start of
+    // their section predicted beyond it is measured by the span at the pole, and the check of the result is clean.
+    let spec = stump_on_a_patch_with_a_pole();
+    let named = |cell: ImportCell| {
+        let (kind, n) = match cell {
+            ImportCell::Body(i) => (Token::Body, i),
+            ImportCell::Face(i) => (Token::Face, i),
+            ImportCell::Edge(i) => (Token::Line, i),
+            ImportCell::Vertex(i) => (Token::Point, i),
+        };
+        Some(Name::numbered(None, kind, n as u32 + 1))
+    };
+    let whole = 1.0 / 3.0 * (1.0 - 0.25 * 0.25 * 0.25);
+    for edge in 0..spec.edges.len() {
+        for r in [0.02, 0.05, 0.1] {
+            let mut world = World::new();
+            let body = world.import_solids(&spec, named).expect("imports")[0];
+            let mut edges: Vec<EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
+            edges.sort();
+            fillet(&mut world, body, &[(vec![edges[edge]], r)])
+                .unwrap_or_else(|e| panic!("edge {edge} at r = {r}: {e:?}"));
+            name_all(&mut world);
+            assert_eq!(world.deep_check(None), vec![], "edge {edge} at r = {r}");
+            let volume = world.body(body).mass_properties(1e-8).expect("converges").volume;
+            assert!(volume < whole, "edge {edge} at r = {r}: {volume} against {whole}");
+        }
+    }
 }

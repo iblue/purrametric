@@ -12,8 +12,8 @@ use std::f64::consts::TAU;
 use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface, Wave, WaveZeros, representative_from};
 use pm_numerics::{Box2, Placement, Range, clamp_exact, compare_exact};
 
-use crate::IntersectionError;
 use crate::curve_surface::intersect_surface;
+use crate::{Contact, IntersectionError};
 
 /// The height of a curve above the plane z = 0 of a frame as a function of its parameter: a line rises linearly, a
 /// conic o + a·cos t·x + b·sin t·y oscillates as the wave h₀ + p·cos t + q·sin t. The one place where the height of a
@@ -49,6 +49,22 @@ impl Height {
             Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
             Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
         })
+    }
+
+    /// The parameters where the height reaches 0 within `tol`, with how: a line once, a conic twice or in one touch where
+    /// the depth R − |h₀| of the sinusoid is within `tol`, or not at all. Only for a curve not parallel to the plane.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn zeros(&self, tol: f64) -> Vec<(f64, Contact)> {
+        match *self {
+            Height::Linear { h0, rate } => vec![(-h0 / rate, Contact::Transversal)],
+            Height::Conic(wave) => match wave.zeros(tol) {
+                WaveZeros::None => Vec::new(),
+                WaveZeros::Touch(t) => vec![(t, Contact::Tangential)],
+                WaveZeros::Two(a, b) => vec![(a, Contact::Transversal), (b, Contact::Transversal)],
+            },
+        }
     }
 
     /// The height at t.
@@ -106,14 +122,12 @@ pub(crate) fn plane_crossings(
     if is_parallel(curve, frame, size, tol) {
         return Ok(Vec::new());
     }
-    let mut crossings = match height {
-        Height::Linear { h0, rate } => vec![-h0 / rate],
-        Height::Conic(wave) => match wave.zeros(tol) {
-            WaveZeros::None => return Ok(Vec::new()),
-            WaveZeros::Touch(t) => vec![representative_from(t, t0, TAU)],
-            WaveZeros::Two(a, b) => vec![representative_from(a, t0, TAU), representative_from(b, t0, TAU)],
-        },
-    };
+    let linear = matches!(height, Height::Linear { .. });
+    let mut crossings: Vec<f64> = height
+        .zeros(tol)
+        .into_iter()
+        .map(|(t, _)| if linear { t } else { representative_from(t, t0, TAU) })
+        .collect();
     // Parameters from the closed form, compared with the range by the parameter resolution; one within it at an end
     // is that end, moved onto it, so that the parameters lie in [t0, t1] as the caller evaluates them.
     let range = Range::new(t0, t1);

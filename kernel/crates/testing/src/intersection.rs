@@ -80,7 +80,7 @@ use pm_geometry::{
     Law, Line, NormalSide, NurbsSurface, Plane, Sample, Sphere, Surface, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, compare_exact, part_bounds};
+use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, compare_exact, equal_exact, part_bounds};
 use pm_operations::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
@@ -660,7 +660,7 @@ impl ExpectFile {
 /// A text for the developer if the axis is zero or parallel to the hint.
 fn frame(origin: [f64; 3], axis: [f64; 3], x: Option<[f64; 3]>) -> Result<Frame, String> {
     let (origin, z) = (Vec3::from(origin), Vec3::from(axis));
-    if z == Vec3::ZERO {
+    if equal_exact(&z, &Vec3::ZERO, "an axis as a test file gives it, checked as given") {
         return Err("an axis is not zero".to_string());
     }
     match x {

@@ -287,18 +287,23 @@ const CORNER_STEP: f64 = 0.5;
 /// sweep stays within the time of the gate.
 const CORNER_GATE_STEP: f64 = 1.0;
 
-/// The largest radius of the sweeps of the three rounds at the corner: 15, the largest at which they build; from 15.5
-/// on the fillet fails (Operation.Blend.NotManifold), which the bug test at r = 16 keeps.
-const CORNER_LARGEST: f64 = 15.0;
+/// The largest radius of the sweeps of the three rounds at the corner: 17, the largest at which they build; from 17.5
+/// on the fillet fails.
+const CORNER_LARGEST: f64 = 17.0;
 
 /// The faces of the body with the three rounds: its five, the three rounds and the corner face where they meet.
 const CORNER_FACES: u32 = 8;
 
-/// The radius of bug report 2026-10-29-220400, at which the fillet aborted as a bug.
-const CORNER_REPORTED: f64 = 16.0;
+/// The radius between the steps of the sweeps at which the three strips take the whole corner face, the arc face between
+/// the rounds: beyond it the rounds meet in one point, a vertex for the triangle, with one face less.
+const CORNER_FACE_GONE: f64 = 15.125;
+
+/// The first radius beyond [`CORNER_LARGEST`], at which the fillet fails, cleanly and not as a bug.
+const CORNER_BEYOND: f64 = 17.5;
 
 /// Sweeps the three rounds at the corner in steps of `step` up to [`CORNER_LARGEST`]: they build at every radius with
-/// a falling volume and [`CORNER_FACES`] faces, and fail cleanly, not as a bug, at [`CORNER_REPORTED`].
+/// a falling volume and [`CORNER_FACES`] faces up to [`CORNER_FACE_GONE`], one less beyond it, and fail cleanly, not as
+/// a bug, at [`CORNER_BEYOND`].
 fn sweep_corner(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(CORNER_TEST);
@@ -306,21 +311,27 @@ fn sweep_corner(step: f64) {
         .sweep_fillet(&test, CORNER_FILLET, &radii(step, CORNER_LARGEST))
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Falls);
-    assert_faces(&points, |_| CORNER_FACES);
-    let reported = runner
-        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_REPORTED])
+    assert_faces(&points, |r| {
+        if r < CORNER_FACE_GONE {
+            CORNER_FACES
+        } else {
+            CORNER_FACES - 1
+        }
+    });
+    let beyond = runner
+        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_BEYOND])
         .expect("the part has the fillet");
-    assert_fails_cleanly(&reported, 1, CORNER_FILLET);
+    assert_fails_cleanly(&beyond, 1, CORNER_FILLET);
 }
 
 #[test]
-fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_millimetre_up_to_fifteen() {
+fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_millimetre_up_to_seventeen() {
     sweep_corner(CORNER_GATE_STEP);
 }
 
 #[test]
 #[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
-fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_fifteen() {
+fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_seventeen() {
     sweep_corner(CORNER_STEP);
 }
 
@@ -453,20 +464,19 @@ const LEMON_FILLET: &str = "Fillet 7";
 /// which the report saw the fillet build and fail between neighbouring radii.
 const LEMON_STEP: f64 = 0.25;
 
-/// The step of the coarse sweep of the round towards the pole of the lemon in the gate, in mm: the whole millimetre
-/// of the report.
-const LEMON_GATE_STEP: f64 = 1.0;
+/// The step of the coarse sweep of the round towards the pole of the lemon in the gate, in mm: the two millimetres of
+/// the other sweeps of a spindle, since the range of the sweep doubled.
+const LEMON_GATE_STEP: f64 = 2.0;
 
-/// The largest radius of the sweeps of the round towards the pole of the lemon: 11.75, the last quarter before 12,
-/// from which the fit of the core of the blend over the edge does not converge although there are cross sections
-/// along all of it (Operation.Blend.TooBig at the end of the edge), a fault of its own.
-const LEMON_LARGEST: f64 = 11.75;
+/// The largest radius of the sweeps of the round towards the pole of the lemon: 24, the last that builds. From 24.25 on
+/// the round fails with Operation.Blend.Unclosed, from 25.5 on with Operation.Blend.TooBig.
+const LEMON_LARGEST: f64 = 24.0;
 
 /// Sweeps the round towards the pole of the lemon in steps of `step` up to the last multiple at or below
 /// [`LEMON_LARGEST`]: it builds at every radius with a rising volume, as a concave round adds material.
 fn sweep_lemon(step: f64) {
     // Half a fine step beyond the largest radius, to which it is known, so that the rounding of k · step does not
-    // decide; a coarse step that would round up to 12 stops below.
+    // decide.
     let swept: Vec<f64> = radii(step, LEMON_LARGEST)
         .into_iter()
         .filter(|&r| r < LEMON_LARGEST + LEMON_STEP / 2.0)
@@ -478,13 +488,13 @@ fn sweep_lemon(step: f64) {
 }
 
 #[test]
-fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_millimetre_up_to_eleven() {
+fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_every_two_millimetres_up_to_twenty_four() {
     sweep_lemon(LEMON_GATE_STEP);
 }
 
 #[test]
-#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
-fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_quarter_millimetre_below_twelve() {
+#[ignore = "runs about 30 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_round_of_an_edge_towards_the_pole_of_a_lemon_cut_builds_at_every_quarter_millimetre_up_to_twenty_four() {
     sweep_lemon(LEMON_STEP);
 }
 

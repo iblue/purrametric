@@ -1,0 +1,15 @@
+description = "Library part 00082364: a frame of 12.7 by 9.525 with walls of 1.27, of height 6.35, one vertical outer corner rounded with r = 2.54. The search for cuts reaches beyond the walls inside the frame, whose planes meet the round beside the frame; those cuts split the piece at places where nothing bounds it, and the round failed with NotManifold from r = 2 on. It builds on up to r = 5, where the round opens the corner of the cavity."
+
+# Checked: (12.7·9.525 − 10.16·6.985)·6.35 = 317.499 less the spandrel of the corner, (1 − π/4)·2.54²·6.35 = 8.791:
+# 308.708.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 1
+volume = 308.70762992269067
+area = 590.3071235368246
+centroid = [6.1853150949850315, -4.643025767098074, 3.175]

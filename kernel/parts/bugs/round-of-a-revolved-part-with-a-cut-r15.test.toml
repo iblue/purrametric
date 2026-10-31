@@ -1,0 +1,26 @@
+description = "Bug report 2026-10-30-203739, Fillet 2 with r = 15: as in bugs/top-edges-of-a-d-shaped-block-r2-25, a chosen region of the sheet came before the regions it borders, and the blend aborted."
+
+# Checked: the volume of the first body between the kernel's r = 14.5 and 15.5 (473,025 and 469,254) lies on a smooth
+# curve, the steps of 0.5 falling by 1,802, 1,858 and 1,913 from r = 14 on; the other body does not change.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 25
+vertices = 16
+genus = 0
+volume = 471167.099597778
+area = 39915.92043045686
+centroid = [0.0000000009782124841518538, 145.0032941460669, 3.7325082213465164]
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹Extrude 1: Twin, Around(Revolve 1 · Side(Sketch 1 / Circle 1), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 2)) ‹Revolve 1: Twin, Rank 2›), Extrude 1 · Side(Sketch 2 / Line 1) ‹Extrude 1: Twin, Rank 1›, Extrude 1 · Side(Sketch 2 / Line 1) ‹Extrude 1: Twin, Rank 2›, Revolve 1 · Side(Sketch 1 / Circle 2) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 2)) ‹Revolve 1: Twin, Rank 2›))›, Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 2)) ‹Revolve 1: Twin, Rank 1›) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 1 / Circle 1))›)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 1245966.348163189
+area = 79116.01610645348
+centroid = [-0.000000003232522857587449, -4.448650511100377, -0.6231602329529662]

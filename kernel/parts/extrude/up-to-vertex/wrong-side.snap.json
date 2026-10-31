@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 3,
     "name": "Extrude 2",
-    "error": "Parameter.EndOnWrongSide"
+    "error": "Parameter.EndInSketchPlane"
   },
   "hash": "48689a7a07431f3b",
   "bodies": [

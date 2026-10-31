@@ -1,0 +1,12 @@
+description = "Bug report 2026-10-30-002842 with r = 20: the edge where an arc segment, partly revolved and removed from the spindle, meets its sketch plane, the round that runs towards the pole of the lemon torus of the cut. From r = 12 on it failed with Operation.Blend.TooBig at the end of the edge, though every step of a sixty-fourth of the span of the edge stays on one branch of balls: the first samples of the fit, marched from the start of the span, found balls 80 to 100 mm off the branch, or at r = 20 the same ball a period off in the parameters of a support, so that the fit carried contact points up to 203 mm off. A march now keeps to the branch and its sheet. Not by hand: the part is the check of the march, and the volume rises smoothly with the radius over 0.25 to 24 in steps of 0.25 (the sweep in sweeps.rs)."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 11
+vertices = 8
+genus = 0
+volume = 2867052.6008653357
+area = 129870.65945951767
+centroid = [4.493505770538075, -67.04775156633781, 16.152779208134554]
