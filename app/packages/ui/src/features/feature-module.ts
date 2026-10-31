@@ -3,7 +3,7 @@
 // marks to drag, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
 // one opens. The frame knows no single feature, only the registry.
 import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
-import type { App, AppState, Spec } from '@purrametric/store';
+import { type App, type AppState, bodyOfFace, type Spec, toggled } from '@purrametric/store';
 import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
@@ -48,7 +48,7 @@ export interface SpecField<S> {
   items(spec: S): readonly PickedItem[];
   /**
    * The parameters with a picked object added, or removed if it is in the field already; none if the object does not
-   * fit the field.
+   * fit the field. A field that always holds one item replaces it instead.
    */
   pick(spec: S, hit: PickedObject, state: AppState): S | null;
   /** The parameters without an item. */
@@ -162,4 +162,51 @@ export function nameItems(names: readonly NameId[]): readonly PickedItem[] {
 /** The name an item stands for, or none for a base plane. */
 export function itemName(item: PickedItem): NameId | null {
   return item.kind === 'name' ? item.name : null;
+}
+
+/** The name of a picked object of one of `kinds`, or none for any other object and for a base plane. */
+function namedOfKinds(kinds: readonly PickKind[]): (hit: PickedObject) => NameId | null {
+  return (hit) => (hit.kind !== 'basePlane' && kinds.includes(hit.kind) ? hit.name : null);
+}
+
+/**
+ * The body a picked face belongs to, or none for any other object.
+ *
+ * # Preconditions
+ * None.
+ */
+export function pickedBody(hit: PickedObject, state: AppState): NameId | null {
+  return hit.kind === 'face' ? bodyOfFace(state.views.Main, hit.name) : null;
+}
+
+/**
+ * The selection field of a list of names, on parameters of type `S` that hold it where `get` and `set` say. Picking
+ * toggles the name `accept` makes of a hit (by default the name of an object of one of the field's kinds); a hit it
+ * makes no name of does not fit the field.
+ *
+ * # Preconditions
+ * `set` stores the list so that `get` returns it.
+ */
+export function nameListField<S>(
+  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint' | 'kinds'>,
+  get: (spec: S) => readonly NameId[],
+  set: (spec: S, names: readonly NameId[]) => S,
+  accept: (hit: PickedObject, spec: S, state: AppState) => NameId | null = namedOfKinds(texts.kinds),
+): SpecField<S> {
+  return {
+    ...texts,
+    items: (spec) => nameItems(get(spec)),
+    pick(spec, hit, state) {
+      const name = accept(hit, spec, state);
+      return name === null ? null : set(spec, toggled(get(spec), name));
+    },
+    remove: (spec, item) =>
+      item.kind === 'name'
+        ? set(
+            spec,
+            get(spec).filter((name) => name !== item.name),
+          )
+        : spec,
+    renamed: (spec, rename) => set(spec, get(spec).map(rename)),
+  };
 }

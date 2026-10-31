@@ -2,14 +2,14 @@
 // of the regions, and what happens to the bodies (a new body, added to, removed from or intersected with bodies of a
 // scope).
 import type { NameId } from '@purrametric/protocol';
-import { type AppState, viewObjects, toggled } from '@purrametric/store';
+import { type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
-  nameItems,
+  nameListField,
   openPage,
   type SelectionField,
   type SpecOf,
@@ -42,17 +42,12 @@ const REGIONS: SelectionField<'sweep'> = regionsField();
 const SCOPE: SelectionField<'sweep'> = scopeField();
 
 /** The field of the path: lines and arcs of a sketch, in any order; the kernel chains them. */
-const PATH: SelectionField<'sweep'> = {
-  id: 'path',
-  label: 'sweep.path',
-  hint: 'sweep.pathHint',
-  kinds: ['sketchCurve'],
-  items: (spec) => nameItems(spec.path),
-  pick: (spec, hit, state) =>
-    hit.kind !== 'basePlane' && isPathCurve(state, hit.name) ? { ...spec, path: toggled(spec.path, hit.name) } : null,
-  remove: (spec, item) => (item.kind === 'name' ? { ...spec, path: spec.path.filter((p) => p !== item.name) } : spec),
-  renamed: (spec, rename) => ({ ...spec, path: spec.path.map(rename) }),
-};
+const PATH: SelectionField<'sweep'> = nameListField(
+  { id: 'path', label: 'sweep.path', hint: 'sweep.pathHint', kinds: ['sketchCurve'] },
+  (spec) => spec.path,
+  (spec, path) => ({ ...spec, path }),
+  (hit, _, state) => (hit.kind !== 'basePlane' && isPathCurve(state, hit.name) ? hit.name : null),
+);
 
 /** Whether the parameters describe a sweep the kernel can build. */
 function complete(spec: SweepSpec): boolean {

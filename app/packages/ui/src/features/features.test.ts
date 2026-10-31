@@ -19,6 +19,7 @@ import {
   newExtrude,
   withExtentKind,
 } from './extrude-feature';
+import { nameListField, type PickedObject } from './feature-module';
 import { DEFAULT_FILLET_RADIUS, newFillet } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
@@ -643,5 +644,53 @@ describe('SPEC_NAMES', () => {
         { targets: [102, 103], radius: 2 },
       ],
     });
+  });
+});
+
+describe('nameListField', () => {
+  interface Held {
+    readonly names: readonly number[];
+    readonly other: string;
+  }
+  const texts = { id: 'held', label: 'toolBody.regions', hint: 'toolBody.regionsHint', kinds: ['edge'] } as const;
+  const get = (spec: Held) => spec.names;
+  const set = (spec: Held, names: readonly number[]): Held => ({ ...spec, names });
+  const field = nameListField(texts, get, set);
+  const spec: Held = { names: [4, 5], other: 'kept' };
+  const state = stateWithFaces([]);
+
+  it('shows the names as items', () => {
+    expect(field.items(spec)).toEqual([
+      { kind: 'name', name: 4 },
+      { kind: 'name', name: 5 },
+    ]);
+  });
+
+  it('toggles a picked object of its kinds and keeps the rest of the parameters', () => {
+    expect(field.pick(spec, { kind: 'edge', name: 6 }, state)).toEqual({ names: [4, 5, 6], other: 'kept' });
+    expect(field.pick(spec, { kind: 'edge', name: 4 }, state)).toEqual({ names: [5], other: 'kept' });
+  });
+
+  it('refuses an object of another kind and a base plane', () => {
+    expect(field.pick(spec, { kind: 'face', name: 6 }, state)).toBeNull();
+    expect(field.pick(spec, { kind: 'basePlane', plane: 'Top' }, state)).toBeNull();
+  });
+
+  it('toggles the name `accept` makes of the hit, or refuses the hit if it makes none', () => {
+    const accepted = nameListField(texts, get, set, (hit: PickedObject, held) =>
+      hit.kind === 'face' && held.other === 'kept' ? 9 : null,
+    );
+    expect(accepted.pick(spec, { kind: 'face', name: 1 }, state)).toEqual({ names: [4, 5, 9], other: 'kept' });
+    expect(accepted.pick(spec, { kind: 'edge', name: 4 }, state)).toBeNull();
+    expect(accepted.pick({ ...spec, other: '' }, { kind: 'face', name: 1 }, state)).toBeNull();
+  });
+
+  it('removes a name item and ignores a base plane', () => {
+    expect(field.remove(spec, { kind: 'name', name: 4 })).toEqual({ names: [5], other: 'kept' });
+    expect(field.remove(spec, { kind: 'basePlane', plane: 'Top' })).toBe(spec);
+  });
+
+  it('renames every name', () => {
+    expect(field.renamed(spec, (name) => name + 10)).toEqual({ names: [14, 15], other: 'kept' });
   });
 });

@@ -2,11 +2,11 @@
 // the field of the regions, and the result kind with its scope (a new body, or added to, removed from or intersected
 // with bodies). The kernel shares the same result kind among the three.
 import type { NameId, Revived, ToolOperation } from '@purrametric/protocol';
-import { type AppState, bodyNames, bodyOfFace, sketchOfRegion, toggled } from '@purrametric/store';
+import { type AppState, bodyNames, sketchOfRegion } from '@purrametric/store';
 
 import { useUiContext } from '../context';
 import { type IconChoiceOption, IconChoiceField, Section, SelectionBox } from './fields';
-import { nameItems, type SpecField } from './feature-module';
+import { nameListField, pickedBody, type SpecField } from './feature-module';
 
 type Operation = Revived<ToolOperation>;
 
@@ -87,17 +87,11 @@ export function operationComplete(operation: Operation): boolean {
  * None.
  */
 export function regionsField<S extends ToolSpec>(): SpecField<S> {
-  return {
-    id: 'regions',
-    label: 'toolBody.regions',
-    hint: 'toolBody.regionsHint',
-    kinds: ['region'],
-    items: (spec) => nameItems(spec.regions),
-    pick: (spec, hit) => (hit.kind === 'region' ? { ...spec, regions: toggled(spec.regions, hit.name) } : null),
-    remove: (spec, item) =>
-      item.kind === 'name' ? { ...spec, regions: spec.regions.filter((r) => r !== item.name) } : spec,
-    renamed: (spec, rename) => ({ ...spec, regions: spec.regions.map(rename) }),
-  };
+  return nameListField(
+    { id: 'regions', label: 'toolBody.regions', hint: 'toolBody.regionsHint', kinds: ['region'] },
+    (spec) => spec.regions,
+    (spec, regions) => ({ ...spec, regions }),
+  );
 }
 
 /**
@@ -107,31 +101,13 @@ export function regionsField<S extends ToolSpec>(): SpecField<S> {
  * None.
  */
 export function scopeField<S extends ToolSpec>(): SpecField<S> {
-  return {
-    id: 'scope',
-    label: 'toolBody.scope',
-    hint: 'toolBody.scopeHint',
-    kinds: ['face'],
-    items: (spec) => nameItems(scopeOf(spec.operation)),
-    pick(spec, hit, state) {
-      const body = hit.kind === 'face' ? bodyOfFace(state.views.Main, hit.name) : null;
-      if (body === null || spec.operation.type === 'newBody') {
-        return null;
-      }
-      return { ...spec, operation: operationOf(spec.operation.type, toggled(spec.operation.scope, body)) };
-    },
-    remove(spec, item) {
-      if (item.kind !== 'name' || spec.operation.type === 'newBody') {
-        return spec;
-      }
-      const scope = spec.operation.scope.filter((b) => b !== item.name);
-      return { ...spec, operation: operationOf(spec.operation.type, scope) };
-    },
-    renamed: (spec, rename) =>
-      spec.operation.type === 'newBody'
-        ? spec
-        : { ...spec, operation: operationOf(spec.operation.type, spec.operation.scope.map(rename)) },
-  };
+  return nameListField(
+    { id: 'scope', label: 'toolBody.scope', hint: 'toolBody.scopeHint', kinds: ['face'] },
+    (spec) => scopeOf(spec.operation),
+    (spec, scope) =>
+      spec.operation.type === 'newBody' ? spec : { ...spec, operation: operationOf(spec.operation.type, scope) },
+    (hit, spec, state) => (spec.operation.type === 'newBody' ? null : pickedBody(hit, state)),
+  );
 }
 
 /** Properties of a section of a feature with a tool body. */

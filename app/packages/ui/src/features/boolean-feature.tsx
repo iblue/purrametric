@@ -1,15 +1,16 @@
 // The boolean feature: bodies united, subtracted or intersected. Unite and intersect treat all bodies alike; subtract
 // removes the tools from every target and can keep the tools as bodies. Bodies are picked by one of their faces.
 import type { BooleanOperation, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, bodyOfFace, toggled } from '@purrametric/store';
+import { type AppState, bodyOfFace } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { CheckField, IconChoiceField, type IconChoiceOption, Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
-  nameItems,
+  nameListField,
   openPage,
+  pickedBody,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
@@ -55,36 +56,24 @@ export function operationOf(kind: BooleanKind, lists: Lists, keepTools: boolean)
 
 /** A selection field of bodies, picked by a face: the bodies of a union or an intersection, or the targets or tools. */
 function bodiesField(slot: 'first' | 'tools', label: 'boolean.bodies' | 'boolean.targets' | 'boolean.tools') {
-  const field: SelectionField<'boolean'> = {
-    id: label,
-    label,
-    hint: 'boolean.bodiesHint',
-    kinds: ['face'],
-    items: (spec) => nameItems(listsOf(spec.operation)[slot]),
-    pick(spec, hit, state) {
-      const body = hit.kind === 'face' ? bodyOfFace(state.views.Main, hit.name) : null;
-      return body === null ? null : withList(spec, slot, (list) => toggled(list, body));
-    },
-    remove: (spec, item) =>
-      item.kind === 'name' ? withList(spec, slot, (list) => list.filter((b) => b !== item.name)) : spec,
-    renamed: (spec, rename) => withList(spec, slot, (list) => list.map(rename)),
-  };
+  const field: SelectionField<'boolean'> = nameListField(
+    { id: label, label, hint: 'boolean.bodiesHint', kinds: ['face'] },
+    (spec) => listsOf(spec.operation)[slot],
+    (spec, list) => withList(spec, slot, list),
+    (hit, _, state) => pickedBody(hit, state),
+  );
   return field;
 }
 
-/** The parameters with one list of bodies changed. */
-function withList(
-  spec: BooleanSpec,
-  slot: 'first' | 'tools',
-  change: (list: readonly NameId[]) => readonly NameId[],
-): BooleanSpec {
+/** The parameters with one list of bodies replaced. */
+function withList(spec: BooleanSpec, slot: 'first' | 'tools', list: readonly NameId[]): BooleanSpec {
   const { operation } = spec;
   if (operation.type === 'subtract') {
     return slot === 'first'
-      ? { ...spec, operation: { ...operation, targets: change(operation.targets) } }
-      : { ...spec, operation: { ...operation, tools: change(operation.tools) } };
+      ? { ...spec, operation: { ...operation, targets: list } }
+      : { ...spec, operation: { ...operation, tools: list } };
   }
-  return slot === 'first' ? { ...spec, operation: { ...operation, bodies: change(operation.bodies) } } : spec;
+  return slot === 'first' ? { ...spec, operation: { ...operation, bodies: list } } : spec;
 }
 
 const BODIES = bodiesField('first', 'boolean.bodies');

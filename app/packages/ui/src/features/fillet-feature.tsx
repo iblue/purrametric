@@ -1,7 +1,7 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, and whether edges that
 // continue a chosen edge tangentially are taken along.
 import type { FilletSet, Revived } from '@purrametric/protocol';
-import { type AppState, viewObjects, toggled } from '@purrametric/store';
+import { type AppState, viewObjects } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { useTranslate, useUiContext } from '../context';
@@ -11,7 +11,7 @@ import {
   type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
-  nameItems,
+  nameListField,
   openPage,
   type PickedObject,
   type SelectionField,
@@ -46,31 +46,14 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
 
 /** The selection field of the set at an index. */
 function setField(index: number): SelectionField<'fillet'> {
-  return {
-    id: setFieldId(index),
-    label: 'fillet.targets',
-    hint: 'fillet.targetsHint',
-    kinds: ['edge', 'face'],
-    items: (spec) => nameItems(spec.sets[index]?.targets ?? []),
-    pick(spec, hit) {
+  return nameListField(
+    { id: setFieldId(index), label: 'fillet.targets', hint: 'fillet.targetsHint', kinds: ['edge', 'face'] },
+    (spec) => spec.sets[index]?.targets ?? [],
+    (spec, targets) => {
       const set = spec.sets[index];
-      if (!set || (hit.kind !== 'edge' && hit.kind !== 'face')) {
-        return null;
-      }
-      return withSet(spec, index, { ...set, targets: toggled(set.targets, hit.name) });
+      return set ? withSet(spec, index, { ...set, targets }) : spec;
     },
-    remove(spec, item) {
-      const set = spec.sets[index];
-      if (!set || item.kind !== 'name') {
-        return spec;
-      }
-      return withSet(spec, index, { ...set, targets: set.targets.filter((target) => target !== item.name) });
-    },
-    renamed(spec, rename) {
-      const set = spec.sets[index];
-      return set ? withSet(spec, index, { ...set, targets: set.targets.map(rename) }) : spec;
-    },
-  };
+  );
 }
 
 /** Whether every set has targets and a positive radius. */
