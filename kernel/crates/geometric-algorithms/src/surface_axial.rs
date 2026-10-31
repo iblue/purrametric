@@ -477,7 +477,7 @@ pub(crate) fn about(
             lifts: [&la, &lb],
             stops: &stops,
             contact: p.contact,
-            deviation: LINEAR_RESOLUTION,
+            deviation: 0.0,
         };
         emit(Pair { a, b, region, tol }, &lifted, &mut geometry)?;
     }

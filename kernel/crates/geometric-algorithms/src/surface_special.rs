@@ -22,7 +22,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, floored_tolerance, larger_exact, sin_cos, sqrt,
+    compare_with_tolerance, larger_exact, sin_cos, sqrt,
 };
 
 use crate::create::{lies_in_plane, on_plane};
@@ -174,7 +174,7 @@ fn generators(
             lifts,
             stops: &[Stop::Shared(0.0, point)],
             contact,
-            deviation: floored_tolerance(off * reach),
+            deviation: off * reach,
         };
         emit(pair, &lifted, geometry)?;
     }
@@ -395,7 +395,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
     let w = n.cross(f.z()).normalized().expect("the plane runs along the axis");
     let u0 = f.local_vector(w).xy().azimuth();
     let reach = torus.major().abs() + torus.minor();
-    let deviation = floored_tolerance(offset.abs() + f.z().cross(axis).length() * reach);
+    let deviation = offset.abs() + f.z().cross(axis).length() * reach;
     let circles = [(u0, w), (u0 + PI, -w)].map(|(u, r)| {
         let frame = Frame::from_axes(origin + r * torus.major(), r, axis, r.cross(axis));
         (u, Curve::Circle(Circle::new(frame, torus.minor())))
@@ -522,7 +522,7 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
             contact: Contact::Transversal,
             // Equal radii and crossing axes within the tolerance: the curves lie on the second cylinder within the
             // difference.
-            deviation: floored_tolerance((x.radius() - y.radius()).abs() + p1.dist(p2)),
+            deviation: (x.radius() - y.radius()).abs() + p1.dist(p2),
         };
         emit(pair, &lifted, &mut geometry)?;
     }

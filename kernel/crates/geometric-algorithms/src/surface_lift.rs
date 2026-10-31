@@ -116,8 +116,8 @@ pub(crate) struct Lifted<'c> {
     pub(crate) lifts: [&'c Lift; 2],
     pub(crate) stops: &'c [Stop],
     pub(crate) contact: Contact,
-    /// The largest distance of the curve from the surfaces: the linear resolution where it lies on both exactly, more
-    /// where the closed form decided a position within the tolerance.
+    /// The largest distance of the curve from the surfaces, as the closed form measures it: 0 where it lies on both
+    /// exactly, more where the closed form decided a position within the tolerance.
     pub(crate) deviation: f64,
 }
 
