@@ -6,10 +6,10 @@
 // with every valid value as it is typed; both share `useValueEntry`.
 import type { RequestError, Revived } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type InputHTMLAttributes, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslate, useUi, useUiContext } from '../context';
-import { displayValue, evaluateExpression, wireValue } from '../features/expression';
+import { displayValue, positiveWireValue } from '../features/expression';
 import { formatNumber } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { type DimensionDraft, dimensionOps, isSigned } from '../modes/sketch/dimensions';
@@ -20,19 +20,21 @@ import type { DimensionEditing } from '../ui-store';
  * side (see `isSigned`) takes the other side if `reversed`; any other draft ignores it.
  */
 export function dimensionBatch(draft: DimensionDraft, text: string, reversed = false): readonly Op[] | null {
-  const entered = evaluateExpression(text, draft.unit);
-  if (entered === null || entered <= 0) {
-    return null;
-  }
-  return dimensionOps(draft, wireValue(draft.unit, isSigned(draft) && reversed ? -entered : entered));
+  const value = positiveWireValue(text, draft.unit);
+  return value === null ? null : dimensionOps(draft, isSigned(draft) && reversed ? -value : value);
 }
 
 /** An editor of a value as the user fills it in, and what it does. */
 export interface ValueEntry {
   /** What the value is, with its unit. */
   readonly title: string;
-  readonly text: string;
-  readonly setText: (text: string) => void;
+  /**
+   * The properties of the `<input>` that takes the value: its text, its change, and Enter to commit and Escape to close.
+   */
+  readonly input: Pick<
+    InputHTMLAttributes<HTMLInputElement>,
+    'autoFocus' | 'inputMode' | 'value' | 'onChange' | 'onKeyDown'
+  >;
   /** Whether the value has a side to choose (see `isSigned`). */
   readonly signed: boolean;
   /** Whether the other side is chosen. */
@@ -91,22 +93,34 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
     [app, previewed],
   );
   const close = () => ui.setState({ dimension: null });
+  const commit = () => {
+    if (batch) {
+      applied.current = true;
+      void app.actions.editSketch(batch);
+      close();
+    }
+  };
   return {
     title: isSigned(draft) ? t('dimension.title.offset') : t(`dimension.title.${draft.unit}`),
-    text,
-    setText,
+    input: {
+      autoFocus: true,
+      inputMode: 'decimal',
+      value: text,
+      onChange: (event) => setText(event.target.value),
+      onKeyDown: (event) => {
+        if (event.key === 'Enter') {
+          commit();
+        } else if (event.key === 'Escape') {
+          close();
+        }
+      },
+    },
     signed: isSigned(draft),
     reversed,
     setReversed,
     batch,
     refused,
-    commit: () => {
-      if (batch) {
-        applied.current = true;
-        void app.actions.editSketch(batch);
-        close();
-      }
-    },
+    commit,
     close,
   };
 }
@@ -117,22 +131,7 @@ function Editor({ editing, x, y }: { readonly editing: DimensionEditing; readonl
   return (
     <div className="dim-editor" style={{ left: x, top: y }} role="dialog">
       <div className="dim-editor-title">{entry.title}</div>
-      <input
-        autoFocus
-        aria-label={entry.title}
-        className={entry.batch ? '' : 'invalid'}
-        inputMode="decimal"
-        value={entry.text}
-        onChange={(event) => entry.setText(event.target.value)}
-        onBlur={entry.commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            entry.commit();
-          } else if (event.key === 'Escape') {
-            entry.close();
-          }
-        }}
-      />
+      <input {...entry.input} aria-label={entry.title} className={entry.batch ? '' : 'invalid'} onBlur={entry.commit} />
       <button title={t('common.ok')} aria-label={t('common.ok')} disabled={!entry.batch} onClick={entry.commit}>
         <Icon name="ok" />
       </button>

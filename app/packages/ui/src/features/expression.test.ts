@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { displayValue, evaluateExpression, RADIANS_PER_DEGREE, wireValue } from './expression';
+import { displayValue, evaluateExpression, positiveWireValue, RADIANS_PER_DEGREE, wireValue } from './expression';
 
 describe('evaluateExpression', () => {
   it('reads numbers with a decimal comma or point, and the operations in their order', () => {
@@ -42,5 +42,19 @@ describe('the value on the wire', () => {
   it('is a length in millimetres as entered', () => {
     expect(wireValue('length', 12.5)).toBe(12.5);
     expect(displayValue('length', 12.5)).toBe(12.5);
+  });
+});
+
+describe('positiveWireValue', () => {
+  it('is the value on the wire of a positive expression', () => {
+    expect(positiveWireValue('2cm + 5mm', 'length')).toBeCloseTo(25);
+    expect(positiveWireValue('90', 'angle')).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('is none for zero, a negative value and what is no expression of the unit', () => {
+    expect(positiveWireValue('0', 'length')).toBeNull();
+    expect(positiveWireValue('-5', 'length')).toBeNull();
+    expect(positiveWireValue('abc', 'length')).toBeNull();
+    expect(positiveWireValue('3mm', 'angle')).toBeNull();
   });
 });

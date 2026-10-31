@@ -210,3 +210,16 @@ export function displayValue(unit: ExpressionUnit, value: number): number {
 export function wireValue(unit: ExpressionUnit, entered: number): number {
   return unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
 }
+
+/**
+ * The value on the wire of what the user typed, or none if the text is no expression of a positive value (see
+ * `evaluateExpression`). Whether a length may be zero or negative is the kernel's decision; this is what an input
+ * passes on.
+ *
+ * # Preconditions
+ * None.
+ */
+export function positiveWireValue(text: string, unit: ExpressionUnit): number | null {
+  const entered = evaluateExpression(text, unit);
+  return entered === null || entered <= 0 ? null : wireValue(unit, entered);
+}

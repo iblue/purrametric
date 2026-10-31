@@ -175,20 +175,7 @@ function ValuePage({ editing, command }: { readonly editing: DimensionEditing; r
         <label className="pm-row">
           <span className="pm-label">{entry.title}</span>
           <span className="pm-field">
-            <input
-              autoFocus
-              className={`pm-input${entry.batch ? '' : ' invalid'}`}
-              inputMode="decimal"
-              value={entry.text}
-              onChange={(event) => entry.setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  entry.commit();
-                } else if (event.key === 'Escape') {
-                  entry.close();
-                }
-              }}
-            />
+            <input {...entry.input} className={`pm-input${entry.batch ? '' : ' invalid'}`} />
           </span>
         </label>
         {entry.signed && <CheckField label="pm.reverse" checked={entry.reversed} change={entry.setReversed} />}

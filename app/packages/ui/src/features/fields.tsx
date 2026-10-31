@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useEffectEvent, useId, useState } from 'reac
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
-import { displayValue, evaluateExpression, type ExpressionUnit, wireValue } from './expression';
+import { displayValue, type ExpressionUnit, positiveWireValue } from './expression';
 import { itemName, type PickedItem, type SpecField } from './feature-module';
 import { stepped, WheelSteps } from './stepping';
 
@@ -51,12 +51,6 @@ export interface MeasureFieldProps {
 
 /** The unit shown in a field of each kind of value. */
 export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = { length: 'unit.mm', angle: 'unit.deg' };
-
-/** The value the user typed, on the wire: a number or an expression with units, as for a dimension. */
-function entered(text: string, unit: ExpressionUnit): number | null {
-  const value = evaluateExpression(text, unit);
-  return value === null ? null : wireValue(unit, value);
-}
 
 /**
  * Steps the value by the wheel turned over the input (see `WheelSteps` and `stepped`): a millimetre or a degree per
@@ -103,12 +97,11 @@ export function MeasureField({ label, unit, value, change, leading }: MeasureFie
   if (shown !== value) {
     // A value changed from outside (e.g. switching the extent) replaces what is shown, unless it is what was typed.
     setShown(value);
-    if (entered(text, unit) !== value) {
+    if (positiveWireValue(text, unit) !== value) {
       setText(formatNumber(locale, displayValue(unit, value)));
     }
   }
-  const parsed = entered(text, unit);
-  const valid = parsed !== null && parsed > 0;
+  const valid = positiveWireValue(text, unit) !== null;
   // Not a wrapping label: a click on the label would also press a button in front of the input.
   const id = useId();
   return (
@@ -127,8 +120,8 @@ export function MeasureField({ label, unit, value, change, leading }: MeasureFie
             value={text}
             onChange={(event) => {
               setText(event.target.value);
-              const next = entered(event.target.value, unit);
-              if (next !== null && next > 0) {
+              const next = positiveWireValue(event.target.value, unit);
+              if (next !== null) {
                 change(next);
               }
             }}
