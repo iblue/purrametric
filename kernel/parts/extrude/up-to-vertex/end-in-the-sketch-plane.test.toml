@@ -1,0 +1,11 @@
+description = "A box of 20 × 10 × 10, then a circle on Top extruded downwards up to a corner of the box in the plane of Top: the end lies in the plane of the sketch, so the extrusion has no length."
+
+[fails]
+feature = "Extrude 2"
+error = "Parameter.EndInSketchPlane"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+faces = 6
+volume = 2000.0
+centroid = [10.0, 5.0, 5.0]
