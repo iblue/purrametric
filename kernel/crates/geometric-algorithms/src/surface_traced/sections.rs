@@ -16,9 +16,9 @@
 //!
 //! X may be a blend surface itself, of constant radius, by the distance from the curve of the centres of its circles
 //! where its tube is proven not to overlap itself ([`Distance::BlendTube`]); of two blend surfaces the one with fewer
-//! spans is P, and two of one radius that share a ball take the general way (see `sections_side` and `tubes_touch` in
-//! the module above). A cell is then away first by |d| at its centre, a foot on the
-//! curve of centres, before the projection onto the arcs of X ([`Search::apart`]).
+//! spans is P, and two of one radius that share a ball take the general way unless the caller reports their touches
+//! (see `sections_side` and `tubes_touch` in the module above). A cell is then away first by |d| at its centre, a foot
+//! on the curve of centres, before the projection onto the arcs of X ([`Search::apart`]).
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};

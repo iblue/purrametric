@@ -280,16 +280,18 @@ const CORNER_TEST: &str = "bugs/crossed-revolved-arc-segments-intersected-three-
 const CORNER_FILLET: &str = "Fillet 20";
 
 /// The step of the fine sweep of the three rounds at the corner, in mm: coarser than [`CROSSED_STEP`], since a point
-/// takes up to 1.7 s in the release build there, and fine enough to show a radius that fails between built ones.
+/// takes up to 2.7 s in the release build there (the one that fails), and fine enough to show a radius that fails
+/// between built ones.
 const CORNER_STEP: f64 = 0.5;
 
 /// The step of the coarse sweep of the three rounds at the corner in the gate, in mm: a whole millimetre, at which the
 /// sweep stays within the time of the gate.
 const CORNER_GATE_STEP: f64 = 1.0;
 
-/// The largest radius of the sweeps of the three rounds at the corner: 17, the largest at which they build; from 17.5
-/// on the fillet fails.
-const CORNER_LARGEST: f64 = 17.0;
+/// The largest radius of the sweeps of the three rounds at the corner: 20, a few millimetres beyond
+/// [`CORNER_MERGING`], so that the sweeps show the rounds on both sides of it. They build further (checked at points up
+/// to 40); a larger range would only lengthen the sweeps.
+const CORNER_LARGEST: f64 = 20.0;
 
 /// The faces of the body with the three rounds: its five, the three rounds and the corner face where they meet.
 const CORNER_FACES: u32 = 8;
@@ -298,17 +300,30 @@ const CORNER_FACES: u32 = 8;
 /// the rounds: beyond it the rounds meet in one point, a vertex for the triangle, with one face less.
 const CORNER_FACE_GONE: f64 = 15.125;
 
-/// The first radius beyond [`CORNER_LARGEST`], at which the fillet fails, cleanly and not as a bug.
-const CORNER_BEYOND: f64 = 17.5;
+/// The radius of the steps of the sweeps at which the fillet fails, cleanly and not as a bug: 18, within a tenth of a
+/// millimetre of the radius at which two touches of two of the rounds merge. Their contact curves on the top face cross
+/// at the vertex where both end and again beyond the face, and both rounds touch each other at both crossings; with a
+/// growing radius the second crossing runs towards the first, at an angle that closes, 0.55 (as a sine) at r = 16, 0.30
+/// at 17.5, 0.05 at 18, 2.4 mm from the first, and between 18 and 18.2 both vanish together. Between two touches so near
+/// the rounds lie within a hair of each other over their cut, and its search runs out of pieces there.
+///
+/// Before the crossing beyond the face was given to the search as a touch, the fillet failed at every radius from 17.5
+/// to 18 (the search ran out of pieces about that touch); since, it builds from 17.5 to 17.9 (more slowly towards 18,
+/// 6 s at 17.9) and at 18.1, the same as before from there on.
+const CORNER_MERGING: f64 = 18.0;
 
-/// Sweeps the three rounds at the corner in steps of `step` up to [`CORNER_LARGEST`]: they build at every radius with
-/// a falling volume and [`CORNER_FACES`] faces up to [`CORNER_FACE_GONE`], one less beyond it, and fail cleanly, not as
-/// a bug, at [`CORNER_BEYOND`].
+/// Sweeps the three rounds at the corner in steps of `step` up to [`CORNER_LARGEST`]: they build at every radius but
+/// [`CORNER_MERGING`] with a falling volume and [`CORNER_FACES`] faces up to [`CORNER_FACE_GONE`], one less beyond it,
+/// and fail cleanly, not as a bug, at [`CORNER_MERGING`].
 fn sweep_corner(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(CORNER_TEST);
+    let building: Vec<f64> = radii(step, CORNER_LARGEST)
+        .into_iter()
+        .filter(|&r| r != CORNER_MERGING)
+        .collect();
     let points = runner
-        .sweep_fillet(&test, CORNER_FILLET, &radii(step, CORNER_LARGEST))
+        .sweep_fillet(&test, CORNER_FILLET, &building)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Falls);
     assert_faces(&points, |r| {
@@ -318,20 +333,20 @@ fn sweep_corner(step: f64) {
             CORNER_FACES - 1
         }
     });
-    let beyond = runner
-        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_BEYOND])
+    let merging = runner
+        .sweep_fillet(&test, CORNER_FILLET, &[CORNER_MERGING])
         .expect("the part has the fillet");
-    assert_fails_cleanly(&beyond, 1, CORNER_FILLET);
+    assert_fails_cleanly(&merging, 1, CORNER_FILLET);
 }
 
 #[test]
-fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_millimetre_up_to_seventeen() {
+fn the_rounds_at_a_corner_of_the_crossed_segments_build_at_every_millimetre_up_to_twenty_but_eighteen() {
     sweep_corner(CORNER_GATE_STEP);
 }
 
 #[test]
 #[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
-fn the_rounds_of_three_edges_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_seventeen() {
+fn the_rounds_at_a_corner_of_the_crossed_segments_build_at_every_half_millimetre_up_to_twenty_but_eighteen() {
     sweep_corner(CORNER_STEP);
 }
 

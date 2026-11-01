@@ -783,7 +783,7 @@ pub(crate) fn traced(
     hints: &Hints,
     tol: f64,
 ) -> Result<Geometry, IntersectionError> {
-    let Some(search) = Search::new(a, b, region, &hints.through, tol) else {
+    let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
     search.traced(hints)
@@ -806,7 +806,7 @@ pub(crate) fn traced_from(
     tol: f64,
     starts: &[Vec3],
 ) -> Result<Geometry, IntersectionError> {
-    let Some(search) = Search::new(a, b, region, &hints.through, tol) else {
+    let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
     let starts = starts.iter().map(|&p| search.through(p)).collect();
@@ -1343,17 +1343,18 @@ impl Search<'_> {
 }
 
 impl<'s> Search<'s> {
-    /// The search over `region` cut to the domains, with the points of the hints `through`; empty if a range is
-    /// empty there, or if the space of the region is below the minimum size (its diagonal at most
-    /// [`MIN_FEATURE_FACTOR`] times the tolerance): every curve in it is shorter than an edge may be, and its only
-    /// content is the points of the hints, which the caller has.
+    /// The search over `region` cut to the domains, with the points of the hints `through`, its way chosen with the
+    /// touches the hints report ([`sections_side`]); empty if a range is empty there, or if the space of the region is
+    /// below the minimum size (its diagonal at most [`MIN_FEATURE_FACTOR`] times the tolerance): every curve in it is
+    /// shorter than an edge may be, and its only content is the points of the hints, which the caller has.
     ///
     /// Decision: no search there. Two faces whose boxes meet only at a corner they share meet in the box of that
     /// corner grown by the tolerance, 4·10⁻⁵ across, in which surfaces tangent at the corner lie within the tolerance
     /// everywhere: a torus revolved from the round of a profile touching the plane of a side at the end of the round
     /// was taken for lying on it (`Coincident`), though its zone of touch, 0.03 mm, is that of an isolated point.
     /// Rejected: comparing the zone with the minimum size instead of the region, which a touch of that size passes.
-    fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, through: &[Vec3], tol: f64) -> Option<Search<'s>> {
+    fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Option<Search<'s>> {
+        let through = &hints.through;
         assert!(
             compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
             "a tolerance is positive, got {tol}"
@@ -1399,7 +1400,10 @@ impl<'s> Search<'s> {
             }
         }
         let implicit = implicit_side(a, b);
-        let way = match (sections_side(a, b, &cut, tol), implicit) {
+        // The caller reports touches: points of `through` at which it knows the surfaces touch, or tangential known
+        // branches.
+        let reported = !hints.touching.is_empty() || hints.known.iter().any(|k| k.contact == Contact::Tangential);
+        let way = match (sections_side(a, b, &cut, reported, tol), implicit) {
             (Some((blend, distance)), _) => Way::Sections(blend, distance),
             (None, Some(side)) => Way::Implicit(side),
             (None, None) => Way::General,
@@ -4416,9 +4420,9 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
 /// surface, the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer spans over its
 /// range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a tube that is
 /// not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where neither has one, or where both
-/// have one radius and share a ball ([`tubes_touch`]), no side. The tube of X is proven within the space of the region
-/// grown by twice the tolerance `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance
-/// of the cell.
+/// have one radius and share a ball ([`tubes_touch`]) while the caller reports no touch (`reported`, see
+/// [`Search::new`]), no side. The tube of X is proven within the space of the region grown by twice the tolerance
+/// `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance of the cell.
 ///
 /// Decision: the side with fewer spans as P. P is subdivided, starting from one cell per span and quarter of the turn,
 /// and its rims are searched along d; X is evaluated per cell and per sample of a rim through the tree of its spans,
@@ -4434,12 +4438,13 @@ fn sections_side<'s>(
     a: &'s Surface,
     b: &'s Surface,
     region: &SearchRegion,
+    reported: bool,
     tol: f64,
 ) -> Option<(Side, sections::Distance<'s>)> {
     let space = region.space.expanded(2.0 * tol);
     match (a, b) {
         (Surface::Blend(blend_a), Surface::Blend(blend_b)) => {
-            if tubes_touch(blend_a, blend_b, region, tol) {
+            if !reported && tubes_touch(blend_a, blend_b, region, tol) {
                 return None;
             }
             let spans = |s: &Surface, range: Box2| s.spans(range).0.len();
@@ -4472,21 +4477,26 @@ fn sections_side<'s>(
 /// of centres have a common perpendicular as long as the sum or the difference of the radii, which this rule does not
 /// seek; the way along the cross sections takes such a pair and resolves its touches by the zones found at the bottom.
 ///
-/// Decision: such a pair takes the general way, decided by this rule before the search. Where the surfaces touch, the
-/// distance d stays within the tolerance across a band about the touch whose width is the square root of the tolerance
-/// over the difference of their curvatures, which two tubes of one radius nearly share; every rim of the way along the
-/// cross sections that crosses that band is resolved by the isolation down to its leaves, each a tube distance, a
-/// search of the curve of centres that costs 25 to 50 evaluations of the fit (1.7 to 4.2 µs against 70 to 85 ns).
-/// The general way intersects such a rim with the other surface by its samples. Measured: the corner of three rounds
-/// r = 16 of crossed revolved arc segments, whose rounds touch along a whole circle at the vertex where they end, took
-/// 3.5 s along the cross sections against 1.2 s the general way, 546 rims with about 400 tube distances each; the mitre
-/// of two blend bands, which touch at a point, 8.9 ms against 3.4 ms. Whether the touch is a point or a circle, and
-/// how wide its band is, shows only in the search; pairs that share a ball and touch at a point only (the rims of the
-/// end face of a revolved lens, two edges of a slot through a cut spindle) were up to three times faster along the
-/// cross sections and take the general way all the same, so that the way is slower in no case. Rejected: a decline
-/// after a measured cost or a limit of cells, a trial that is given up; the zone of a touch found at the bottom, which
-/// the way has and which still leaves the rims across the band; a rule for the circles alone (parallel curves of
-/// centres where they meet), which left the mitre of the blend bands slower.
+/// Decision: such a pair takes the general way, decided by this rule before the search, unless the caller reports the
+/// touches. Where the surfaces touch, the distance d stays within the tolerance across a band about the touch whose
+/// width is the square root of the tolerance over the difference of their curvatures, which two tubes of one radius
+/// nearly share; every rim of the way along the cross sections that crosses that band is resolved by the isolation
+/// down to its leaves, each a tube distance, a search of the curve of centres that costs 25 to 50 evaluations of the
+/// fit (1.7 to 4.2 µs against 70 to 85 ns). The general way intersects such a rim with the other surface by its
+/// samples. Measured without reported touches: the mitre of two blend bands, which touch at a point, 8.9 ms along the
+/// cross sections against 3.4 ms the general way; the corner of three rounds r = 16 of crossed revolved arc segments
+/// 3.9 s against 1.3 s, where two of the rounds touch at a second point beyond the faces that nobody reported. A
+/// reported touch is a zone of the search ([`KnownTouch`]), in which a cell of the way along the cross sections is
+/// dropped before its rims are searched; with every touch of a pair reported the way is the faster one: the corner of
+/// the crossed segments 0.28 s against 0.48 s the general way with the same hints, the rims of the end face of a
+/// revolved lens 0.15 s against 0.4 s, five edges of a slot through a cut spindle 0.12 s against 0.18 s. A caller
+/// that reports touches reports all it knows of the pair (the cut of two blends: the corners where both touch a face,
+/// the crossings of their contact curves beyond the faces, the circles in which both end); one that reports only some
+/// leaves the way slower, not wrong. Rejected: a decline after a measured cost or a limit of cells, a trial that is
+/// given up; the zone of a touch found at the bottom, which the way has and which still leaves the rims across the
+/// band; a rule for the circles alone (parallel curves of centres where they meet), which left the mitre of the blend
+/// bands slower; and checking that the reported touches explain every ball the tubes share, which needs every place
+/// where their curves of centres meet, where the test of them stops at the first.
 ///
 /// # Cost
 /// The test of the curves of centres, a few pairs of parts per level about each place where they meet.
@@ -4808,7 +4818,7 @@ mod tests {
         hints: &Hints,
         tol: f64,
     ) -> Result<Geometry, IntersectionError> {
-        let Some(mut search) = Search::new(a, b, region, &hints.through, tol) else {
+        let Some(mut search) = Search::new(a, b, region, hints, tol) else {
             return Ok(Geometry::default());
         };
         search.way = Way::General;
@@ -4858,7 +4868,7 @@ mod tests {
         }
         // The zone reaches w₁ = √(2 · tol · 6) ≈ 0.011 along the equator, whose curvature is 1/6, and w₂ ≈ 0.0045
         // along the tube.
-        let search = Search::new(&torus, &plane, &region, &[], TOL).expect("a search");
+        let search = Search::new(&torus, &plane, &region, &Hints::default(), TOL).expect("a search");
         let at = GuidePoint {
             position: touch,
             uv_a: Vec2::ZERO,
@@ -5409,7 +5419,8 @@ mod tests {
         for (offset, from, to) in [(0.01, -0.04, 0.003), (0.005, -0.04, 0.001), (0.002, -0.01, 0.0005)] {
             let plane = Surface::Plane(Plane::new(frame(Vec3::new(-offset, 0.0, 0.0), Vec3::X)));
             let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
-            let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &[], TOL).expect("a search");
+            let search =
+                Search::new(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("a search");
             let (a, b) = (
                 node_by_the_pole(&plane, offset, from),
                 node_by_the_pole(&plane, offset, to),
@@ -5466,13 +5477,15 @@ mod tests {
             }
         };
         let across = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
-        let search = Search::new(&across, &sphere, &region(&across, &sphere), &[], TOL).expect("a search");
+        let search =
+            Search::new(&across, &sphere, &region(&across, &sphere), &Hints::default(), TOL).expect("a search");
         assert!(
             !search.may_be_singular(&point(&across, Vec3::new(10.0, 0.0, 0.0))),
             "they cross"
         );
         let touching = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 10.0), Vec3::Z)));
-        let search = Search::new(&touching, &sphere, &region(&touching, &sphere), &[], TOL).expect("a search");
+        let search =
+            Search::new(&touching, &sphere, &region(&touching, &sphere), &Hints::default(), TOL).expect("a search");
         assert!(
             search.may_be_singular(&point(&touching, Vec3::new(0.0, 0.0, 10.0))),
             "they touch"
@@ -5485,7 +5498,7 @@ mod tests {
         // pole itself, on the bound v = −π/2 of the sphere.
         let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::X)));
         let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
-        let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &[], TOL).expect("a search");
+        let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("a search");
         let from = node_by_the_pole(&plane, 0.0, -0.04);
         let to = node_by_the_pole(&plane, 0.0, 0.003);
         let (q, side, index) = search.exit(&from, &to).expect("no failure").expect("an exit");
@@ -5546,7 +5559,7 @@ mod tests {
             ] {
                 let x = traced(a, b, &whole, &Hints::default(), TOL).expect("a transversal loop");
                 let loop_ = &x.branches[0];
-                let search = Search::new(a, b, &short, &[], TOL).expect("the ranges overlap");
+                let search = Search::new(a, b, &short, &Hints::default(), TOL).expect("the ranges overlap");
                 let (uv_a, uv_b) = (loop_.pcurve_a.eval(loop_.t0), loop_.pcurve_b.eval(loop_.t0));
                 let start = GuidePoint {
                     position: loop_.curve.eval(loop_.t0),
@@ -5917,7 +5930,7 @@ mod tests {
     #[test]
     fn the_ball_about_a_crossing_reaches_beyond_its_zone_and_there_is_no_zone_about_a_touch_along_a_curve() {
         let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
-        let search = Search::new(&a, &b, &region, &[], TOL).expect("the ranges overlap");
+        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
         let hints = Hints {
             through: vec![Vec3::new(0.0, 0.0, 1e-3)],
             known: Vec::new(),
@@ -5947,7 +5960,7 @@ mod tests {
             uv_b: region.uv_a,
             space: region.space,
         };
-        let search = Search::new(&plane, &a, &region, &[], TOL).expect("the ranges overlap");
+        let search = Search::new(&plane, &a, &region, &Hints::default(), TOL).expect("the ranges overlap");
         assert!(search.point_zones(&hints).is_empty());
         // Nor a capsule where the caller gives the point as touching: the circle bends away from the null direction,
         // but the valley across it is the circle, along which the surfaces never part.
@@ -5992,7 +6005,7 @@ mod tests {
             known: Vec::new(),
             touching: vec![0],
         };
-        let search = Search::new(&torus, &cylinder, &region, &hints.through, TOL).expect("the ranges overlap");
+        let search = Search::new(&torus, &cylinder, &region, &hints, TOL).expect("the ranges overlap");
         let zones = search.point_zones(&hints);
         let [(_, KnownTouch::Capsule(capsule))] = zones.as_slice() else {
             panic!("a capsule: {zones:?}");
@@ -6141,7 +6154,7 @@ mod tests {
     /// the same singular points by kind and place (within the zone of their touch, a few hundredths at most), every
     /// branch of each on one of the other within the tolerance. Returns the result of the implicit way.
     fn same_ways(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Geometry {
-        let mut search = Search::new(a, b, region, &hints.through, tol).expect("the ranges overlap");
+        let mut search = Search::new(a, b, region, hints, tol).expect("the ranges overlap");
         let side = implicit_side(a, b).unwrap_or_else(|| panic!("a pair with an implicit side: {a} and {b}"));
         // A blend surface against an implicit one takes the way along the cross sections; here the implicit way.
         search.way = Way::Implicit(side);
@@ -6483,15 +6496,16 @@ mod tests {
     #[test]
     fn of_two_blends_the_one_with_fewer_spans_is_searched_and_the_other_enters_by_its_proven_tube() {
         use crate::surface_test_support::{channel_blend, crossing_blend, growing_blend, rim_blend};
-        let way = |a: &Surface, b: &Surface| {
+        let way_with = |a: &Surface, b: &Surface, hints: &Hints| {
             let region = test_region(a, b);
-            let search = Search::new(a, b, &region, &[], TOL).expect("the ranges overlap");
+            let search = Search::new(a, b, &region, hints, TOL).expect("the ranges overlap");
             match search.way {
                 Way::Sections(side, sections::Distance::BlendTube(..)) => Some(side),
                 Way::Sections(..) | Way::Implicit(_) => panic!("two blends have no other signed distance"),
                 Way::General => None,
             }
         };
+        let way = |a: &Surface, b: &Surface| way_with(a, b, &Hints::default());
         let spans = |s: &Surface| s.spans(test_region(s, s).uv_a).0.len();
         let (rim, crossing) = (rim_blend(), crossing_blend(2.5));
         // Both of constant radius and proven: the one with fewer spans is searched, whatever the order.
@@ -6521,6 +6535,26 @@ mod tests {
         let touching = crossing_blend(3.0);
         assert_eq!(way(&rim, &touching), None);
         assert_eq!(way(&touching, &rim), None);
+        // The same pair with its touch reported, the point of the top above the crossing of the curves of centres (the
+        // circle of radius 4 and the line x = 1 at height 2): the zone of the touch is known, and the way applies.
+        let reported = Hints {
+            through: vec![Vec3::new(1.0, sqrt(15.0), 3.0)],
+            known: Vec::new(),
+            touching: vec![0],
+        };
+        let fewer = if spans(&touching) < spans(&rim) {
+            Side::B
+        } else {
+            Side::A
+        };
+        assert_eq!(way_with(&rim, &touching, &reported), Some(fewer));
+        assert_eq!(way_with(&touching, &rim, &reported), Some(fewer.other()));
+        // A point of `through` that is not said to touch reports nothing.
+        let plain = Hints {
+            touching: Vec::new(),
+            ..reported
+        };
+        assert_eq!(way_with(&rim, &touching, &plain), None);
     }
 
     #[test]
@@ -6528,7 +6562,7 @@ mod tests {
         for (name, blend, other, branches, places) in pairs_of_the_sections() {
             for (a, b) in [(blend.clone(), other.clone()), (other.clone(), blend.clone())] {
                 let region = test_region(&a, &b);
-                let search = Search::new(&a, &b, &region, &[], TOL).expect("the ranges overlap");
+                let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
                 let Way::Sections(side, distance) = search.way else {
                     panic!("{name}: the way along the cross sections");
                 };
@@ -6569,7 +6603,7 @@ mod tests {
         let normal = (Vec3::new(-s, c, 0.0) + Vec3::Z * 0.3).normalized().expect("not zero");
         let plane = Surface::Plane(Plane::new(frame(near, normal)));
         let region = test_region(&blend, &plane);
-        let search = Search::new(&blend, &plane, &region, &[], TOL).expect("the ranges overlap");
+        let search = Search::new(&blend, &plane, &region, &Hints::default(), TOL).expect("the ranges overlap");
         let uv_b = surface_distance::project(&plane, near, region.uv_b).0;
         let fold = |du: f64, dv: f64| {
             search.fold_near(&GuidePoint {
