@@ -104,14 +104,14 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 86,
-        "CurveEvaluations": 35001,
-        "Fits": 54,
-        "NewtonSolves": 2257,
-        "NewtonSteps": 2797,
-        "Projections": 2621,
-        "RootSteps": 1415,
-        "SurfaceEvaluations": 64601
+        "Classifications": 76,
+        "CurveEvaluations": 27895,
+        "Fits": 42,
+        "NewtonSolves": 1627,
+        "NewtonSteps": 2082,
+        "Projections": 1967,
+        "RootSteps": 1139,
+        "SurfaceEvaluations": 56870
       }
     }
   ]

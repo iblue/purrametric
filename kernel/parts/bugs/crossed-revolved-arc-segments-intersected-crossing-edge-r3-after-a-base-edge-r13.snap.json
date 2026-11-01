@@ -115,20 +115,20 @@
     {
       "feature": "Fillet 11",
       "counters": {
-        "Classifications": 94,
-        "CurveEvaluations": 57523,
+        "Classifications": 82,
+        "CurveEvaluations": 53655,
         "CurveSurfaceIntersections": 44,
-        "Fits": 63,
+        "Fits": 49,
         "LeafCopies": 30,
         "MarchingSteps": 580,
-        "NewtonSolves": 3758,
-        "NewtonSteps": 3886,
+        "NewtonSolves": 3248,
+        "NewtonSteps": 3444,
         "NotConverged": 30,
-        "Projections": 3722,
+        "Projections": 3625,
         "QuadratureIntervals": 5488,
-        "RootSteps": 12969,
+        "RootSteps": 12897,
         "SubdivisionPairs": 766,
-        "SurfaceEvaluations": 108796,
+        "SurfaceEvaluations": 104857,
         "SurfaceIntersections": 11
       }
     }

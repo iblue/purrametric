@@ -639,7 +639,9 @@ pub trait GeometricAlgorithmsPCurve {
     /// [`GeometricAlgorithmsCurve::intersect_curve`] does in space: both curves are carried onto the plane z = 0, where
     /// (u, v) are (x, y), and intersected there; the positions of the result are (u, v, 0). `tol` is a distance in the
     /// parameter plane, converted by the caller. Lying in one plane, a line against a curve without a closed form is
-    /// intersected by the signed distance of the curve from the line, without projections onto the curve.
+    /// intersected by the signed distance of the curve from the line, without projections onto the curve. A pair
+    /// without a closed form is intersected over the hull of the spans of each curve that the other reaches within the
+    /// tolerance (a line by its segment), which finds the same within the tolerance as the whole ranges.
     ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsPCurve::on`] (a line has a direction of length 1) and for
@@ -647,6 +649,10 @@ pub trait GeometricAlgorithmsPCurve {
     ///
     /// # Errors
     /// As for [`GeometricAlgorithmsCurve::intersect_curve`].
+    ///
+    /// # Cost
+    /// Without a closed form the spans of both curves and a box per span, then the general way over the hulls; a long
+    /// curve that a short one meets in a few spans costs those spans, not its whole range.
     fn intersect_pcurve(
         &self,
         other: &PCurve,
@@ -869,9 +875,7 @@ impl GeometricAlgorithmsPCurve for PCurve {
         s1: f64,
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
-        let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
-        let (a, b) = (create::on(self, &plane), create::on(other, &plane));
-        curve_curve::intersect_curve_in_plane(&a, &b, (t0, t1), (s0, s1), tol, Vec3::Z)
+        curve_curve::intersect_pcurve(self, other, (t0, t1), (s0, s1), tol)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

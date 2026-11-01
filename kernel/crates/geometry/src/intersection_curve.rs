@@ -2724,10 +2724,16 @@ impl CurveEval for IntersectionCurve {
 
     /// The nodes of the pieces of the curve in [t0, t1] with t0 and t1: between two of them the curve is a
     /// polynomial, so that sampling, quadrature and the general ways meet it in smooth pieces.
+    ///
+    /// # Cost
+    /// The pieces over the range, a binary search per chunk and the nodes of the pieces over the range; the nodes of a
+    /// chunk outside the range, which cannot lie inside it, are not visited. One allocation.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let mut spans = vec![t0];
         for piece in self.branch.pieces(t0, t1) {
-            for &k in piece.spline.pieces.breaks() {
+            let breaks = piece.spline.pieces.breaks();
+            let over = piece.spline.pieces.pieces_over(piece.lo, piece.hi);
+            for &k in &breaks[*over.start()..=*over.end() + 1] {
                 let t = k + piece.offset;
                 // A node within the parameter resolution of an end of the range leaves a sliver to it and is no
                 // boundary: the end is the end.
@@ -2952,6 +2958,60 @@ impl PCurveEval for IntersectionPCurve {
 
     fn span_at(&self, t: f64) -> (f64, f64) {
         self.curve.span_at(t)
+    }
+
+    /// The boxes of [`PCurveEval::bounding_box`] per span, from one walk over the pieces of the range: each span lies
+    /// in one chunk, whose pieces it meets give its box; a span across the end of a chunk (where a node within the
+    /// parameter resolution of an end of the range fell away) takes the box of its own range.
+    ///
+    /// # Cost
+    /// The spans, the pieces of the range once and per span two binary searches in the nodes of its chunk; two
+    /// allocations.
+    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box2>) {
+        let spans = self.spans(t0, t1);
+        let curve = &self.curve;
+        let side = self.side.swapped_if(curve.swapped);
+        let winding = curve.winding(self.side);
+        let pieces = curve.branch.pieces(t0, t1);
+        let mut boxes = Vec::with_capacity(spans.len().saturating_sub(1));
+        let mut k = 0;
+        for w in spans.windows(2) {
+            // The ends of a chunk in the parameter of the curve against a span of it, of the same parameter.
+            let ends_before = |p: &Piece<'_>| {
+                compare_exact(
+                    p.hi + p.offset,
+                    w[0],
+                    "the end of a chunk against the start of a span, of the same parameter",
+                ) != Ordering::Greater
+            };
+            while k + 1 < pieces.len() && ends_before(&pieces[k]) {
+                k += 1;
+            }
+            let piece = &pieces[k];
+            let within = compare_exact(
+                w[1],
+                piece.hi + piece.offset,
+                "the end of a span against that of its chunk, of the same parameter",
+            ) != Ordering::Greater;
+            if !within {
+                boxes.push(self.bounding_box(w[0], w[1]));
+                continue;
+            }
+            let moved = self.shift + winding * piece.turns;
+            let b = piece
+                .spline
+                .boxes(w[0] - piece.offset, w[1] - piece.offset)
+                .iter()
+                .fold(Box2::empty(), |b, x| {
+                    let uv = match side {
+                        Side::A => x.a,
+                        Side::B => x.b,
+                    };
+                    b.union(&uv.translated(moved))
+                });
+            boxes.push(b);
+        }
+        (spans, boxes)
     }
 
     fn shifted(&self, d: Vec2) -> PCurve {

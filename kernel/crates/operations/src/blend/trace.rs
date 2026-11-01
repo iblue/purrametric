@@ -1394,7 +1394,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         &mut builder.bounded,
         options,
     )?;
-    let (crossed, overlapping) = builder.crossed(&traced)?;
+    let (crossed, overlapping) = builder.crossed(&traced, &ends)?;
     if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
         return Ok(Tracing::Overlap(traced[i].edge, traced[j].edge));
     }
@@ -1534,6 +1534,55 @@ fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Ove
         .chain(overlapping.iter().map(|&(i, j, _)| (i, j)))
         .filter(|&(i, j)| pieces[i].convex != pieces[j].convex)
         .min()
+}
+
+/// The range of the contact curve `other` (piece, side) to intersect with the contact curve `own` for B6
+/// ([`Builder::crossed`]): the range of its piece without [`MIN_FEATURE_FACTOR`] tolerances `tol` of its length at
+/// each end where the piece of `other` continues the chain into an end of the piece of `own` (`ends`) and both contact
+/// curves end there at the same point within `tol`, the joint. Empty where nothing remains.
+///
+/// The joint is a corner of both pieces, which share the cross curve there, and their contact curves continue each
+/// other tangentially: their intersection holds a touch at the ends of both ranges that the meetings of B6 leave out
+/// as such, and its contact is decided by following both curves until they lie apart, which takes dozens of
+/// projections for curves that part only to second order (a fifth of the second phase of the rounds over the tangent
+/// chains of a hollow torus, for the 88 pairs of 963 that met at a joint). Without the reach at the end of `other`,
+/// the end of `own` lies more than the tolerance from what remains of `other`, and no touch is found there. A crossing
+/// that lay within the reach would be a corner closer to the joint than the minimum size of a feature, which no edge
+/// between them could have: the joint itself. Rejected: dropping the pairs of pieces of one chain, whose strip can
+/// overlap itself (see [`Builder::crossed`]); dropping the points at the ends of both ranges after the intersection,
+/// which still pays for deciding their contact.
+///
+/// # Cost
+/// Per end of the piece of `other` a comparison of the ends; at a joint two evaluations and a derivative.
+fn beyond_joints(
+    pieces: &[TracedPiece],
+    ends: &[[PieceEnd; 2]],
+    (i, si): (usize, usize),
+    (j, sj): (usize, usize),
+    tol: f64,
+) -> Option<(f64, f64)> {
+    let (own, other) = (&pieces[i], &pieces[j]);
+    let at = |range: (f64, f64), k: usize| if k == 0 { range.0 } else { range.1 };
+    let joined = |k: usize| match ends[j][k] {
+        PieceEnd::Joint(p, l) if p == i => {
+            let (u, v) = (at(other.range, k), at(own.range, l));
+            other
+                .contact_point(sj, u)
+                .coincides(own.contact_point(si, v), tol)
+                .then_some(u)
+        }
+        PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => None,
+    };
+    let reach = |u: f64| other.contact(sj).curve.parameter_reach(u, MIN_FEATURE_FACTOR * tol);
+    let (mut s0, mut s1) = other.range;
+    if let Some(u) = joined(0) {
+        s0 = u + reach(u);
+    }
+    if let Some(u) = joined(1) {
+        s1 = u - reach(u);
+    }
+    // The ends as cut, of the same parameter: a range that the reaches use up holds nothing beyond the joints.
+    (compare_exact(s0, s1, "the ends of a range cut at its joints") == Ordering::Less).then_some((s0, s1))
 }
 
 /// B2, the changes of support: every piece whose contact curve crosses a smooth edge of its support inside its range,
@@ -3367,17 +3416,50 @@ impl<'w> Builder<'w> {
     }
 
     /// The crossings of the contact curves of different pieces on the same support inside it (B6), over the ranges
-    /// of the pieces as first traced.
+    /// of the pieces as first traced (`ends` what lies at their ends).
     ///
     /// With the pairs of pieces whose contact curves lie on each other on a support (a full round, see
     /// [`Builder::shared_contact`]), the smaller index first.
+    ///
+    /// Only pairs whose boxes, each grown by the tolerance of its curve, meet are intersected: a crossing lies within
+    /// the tolerance of both curves, so in both boxes. Two pieces joined at a joint meet there by construction (their
+    /// contact curves on the support they share end at the same cross section), which is a corner of both already;
+    /// their contact curves are intersected without it ([`beyond_joints`]).
+    ///
+    /// Deviation: B6 intersects the contact curves in (u, v) of the support. They are intersected in space, as
+    /// [`FaceAlgorithmsFaceRef::crossings`] intersects a contact curve with the edges of its support: the tolerance of
+    /// a contact curve is a length in space, and a conversion into the parameter plane needs bounds of the derivatives of
+    /// the support, which vanish at a pole and are no single number on a torus or a cylinder, where the scales of u and
+    /// v differ. Measured on the rounds over the tangent chains of a hollow torus, the curves in (u, v) with the
+    /// tolerance of space lost four of the seventy touches at the joints on the torus, and the pairs that do not meet
+    /// cost three times as much as in space, because the curves carried onto the plane have none of the boxes the
+    /// contact curves keep. Also B6 asks only for the curves of different chains; the pieces of
+    /// one chain are intersected as well, because the strip of one chain can overlap itself (the round of all edges of
+    /// a slot narrower than twice the radius: the contact curves of its two sides cross on the floor).
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`].
     ///
     /// # Cost
-    /// One intersection of curves per pair of contact curves on a common support.
-    fn crossed(&self, pieces: &[TracedPiece]) -> Result<(Vec<Crossed>, Vec<Overlap>), BlendError> {
+    /// The boxes of the spans of every contact curve with a partner on its support once; one intersection of curves
+    /// per pair of contact curves on a common support whose boxes meet.
+    fn crossed(
+        &self,
+        pieces: &[TracedPiece],
+        ends: &[[PieceEnd; 2]],
+    ) -> Result<(Vec<Crossed>, Vec<Overlap>), BlendError> {
+        // Per piece and side the box of its contact curve, the union of the boxes of its spans that the
+        // intersection prepares anyway (kept by the curve), grown by its tolerance; built on first use.
+        let mut boxes: Vec<[Option<Box3>; 2]> = vec![[None; 2]; pieces.len()];
+        let mut box_of = |p: usize, s: usize, c: &ContactCurve| {
+            *boxes[p][s].get_or_insert_with(|| {
+                let (_, spans) = c.curve.span_boxes(pieces[p].range.0, pieces[p].range.1);
+                spans
+                    .iter()
+                    .fold(Box3::empty(), |b, x| b.union(x))
+                    .expanded(c.tolerance())
+            })
+        };
         let mut out = Vec::new();
         let mut overlapping = Vec::new();
         for i in 0..pieces.len() {
@@ -3392,10 +3474,16 @@ impl<'w> Builder<'w> {
                         let (Some(ca), Some(cb)) = (&a.contacts[si], &b.contacts[sj]) else {
                             continue;
                         };
+                        if !box_of(i, si, ca).intersects(&box_of(j, sj, cb)) {
+                            continue;
+                        }
                         let tol = larger_tolerance(ca.tolerance(), cb.tolerance());
+                        let Some((s0, s1)) = beyond_joints(pieces, ends, (i, si), (j, sj), tol) else {
+                            continue;
+                        };
                         let x = ca
                             .curve
-                            .intersect_curve(&cb.curve, a.range.0, a.range.1, b.range.0, b.range.1, tol)
+                            .intersect_curve(&cb.curve, a.range.0, a.range.1, s0, s1, tol)
                             .map_err(|why| {
                                 BlendError::IntersectionFailed(
                                     BlendCell::Blend(a.edge),

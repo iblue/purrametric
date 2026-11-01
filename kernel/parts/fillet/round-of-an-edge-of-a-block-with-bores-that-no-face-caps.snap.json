@@ -144,13 +144,13 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 71,
-        "CurveEvaluations": 6680,
+        "Classifications": 63,
+        "CurveEvaluations": 6498,
         "NewtonSolves": 264,
         "NewtonSteps": 232,
-        "Projections": 1023,
+        "Projections": 935,
         "RootSteps": 305,
-        "SurfaceEvaluations": 4408
+        "SurfaceEvaluations": 4400
       }
     }
   ]

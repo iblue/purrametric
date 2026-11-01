@@ -71,12 +71,12 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 53,
-        "CurveEvaluations": 2245,
+        "Classifications": 45,
+        "CurveEvaluations": 2139,
         "LeafCopies": 14,
-        "Projections": 332,
+        "Projections": 278,
         "QuadratureIntervals": 48,
-        "SurfaceEvaluations": 1321
+        "SurfaceEvaluations": 1313
       }
     }
   ]

@@ -33,7 +33,7 @@
 //! does not depend on which curve comes first or how their sizes compare.
 //!
 //! A line and a curve known to lie in a common plane (curves of the parameter plane, see
-//! [`intersect_curve_in_plane`]) take, in place of the start values of the line, the roots and the extrema of the
+//! [`intersect_pcurve`]) take, in place of the start values of the line, the roots and the extrema of the
 //! signed distance of the curve from the line between the start values of the curve. The start values of a line lie
 //! far from the curve, each a projection onto the whole of it (e.g. a ray of a classification against a long
 //! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
@@ -43,14 +43,16 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Line, Wave, WaveZeros, clamp_periodic, periods_meeting, representative_in,
+    Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, periods_meeting,
+    representative_in,
 };
 use pm_numerics::{
-    Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
+    Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, parameter_resolution_at,
     same_parameter, smaller_exact, sqrt,
 };
 
+use crate::create;
 use crate::curve_distance::{
     Onto, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
@@ -82,21 +84,100 @@ pub(crate) fn intersect_curve(
     intersect(a, b, (t0, t1), (s0, s1), tol, None)
 }
 
-/// As [`intersect_curve`] for curves that lie in a common plane with the unit normal `normal` (e.g. curves of the
-/// parameter plane carried onto z = 0): a line against a curve without a closed form takes the signed distance (see
-/// the module).
+/// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: both curves carried onto the plane z = 0 and
+/// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
+/// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
+/// the tolerance of the other ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a`
+/// against what remains of `b`.
 ///
-/// # Preconditions
-/// As for [`intersect_curve`]; both curves lie in a plane with the unit normal `normal`.
-pub(crate) fn intersect_curve_in_plane(
-    a: &Curve,
-    b: &Curve,
+/// Decision: the ranges cut to what comes near the other curve before the curves are carried onto the plane. The
+/// general way prepares each curve over its whole range (the boxes of all its spans), and a curve without an image of
+/// its own on the plane (a side of an intersection curve) is carried as a curve on the plane, whose boxes are built
+/// anew per carried curve. A classification of a point in a face intersects a path with every lane whose box meets
+/// it, and a lane of an intersection curve over the rim of a face has dozens to hundreds of spans: the boxes of all of
+/// them were most of the time of a classification against such a face. A line, the path of a classification, reaches
+/// only the spans its segment passes, not every span in its box, which for a path across a face holds most of the
+/// face. The general way over the cut ranges finds the same within the tolerance (see [`near_hull`]). Rejected: an
+/// index of the spans kept with the lane, which the faces an operation rebuilds between its classifications (the loops
+/// of a sewing) would build per query; the cut in the general way itself, whose boxes of the spans are what costs.
+///
+/// # Cost
+/// Per curve without a closed form against the other its spans and the box of each in the parameter plane; then the
+/// intersection over the hulls.
+pub(crate) fn intersect_pcurve(
+    a: &PCurve,
+    b: &PCurve,
     (t0, t1): (f64, f64),
     (s0, s1): (f64, f64),
     tol: f64,
-    normal: Vec3,
 ) -> Result<CurveIntersection, IntersectionError> {
-    intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal))
+    let closed_form = |c: &PCurve| matches!(c, PCurve::Line2(_) | PCurve::Circle2(_));
+    let (ta, sb) = if closed_form(a) && closed_form(b) {
+        ((t0, t1), (s0, s1))
+    } else {
+        let Some(sb) = near_hull(b, (s0, s1), reach_of(a, (t0, t1), tol)) else {
+            return Ok(CurveIntersection::default());
+        };
+        let Some(ta) = near_hull(a, (t0, t1), reach_of(b, sb, tol)) else {
+            return Ok(CurveIntersection::default());
+        };
+        (ta, sb)
+    };
+    let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+    let (a, b) = (create::on(a, &plane), create::on(b, &plane));
+    intersect(&a, &b, ta, sb, tol, Some(Vec3::Z))
+}
+
+/// Whether a box of the parameter plane comes within `tol` of `curve` over [t0, t1], conservatively: for a line,
+/// whether its segment passes through the box grown by `tol`; otherwise whether the box grown by `tol` meets the box
+/// of the curve. A box within `tol` of the curve passes both; one that passes may still lie farther.
+///
+/// # Cost
+/// The box of the curve over the range once; per box O(1).
+fn reach_of(curve: &PCurve, (t0, t1): (f64, f64), tol: f64) -> impl Fn(Box2) -> bool {
+    let segment = match curve {
+        PCurve::Line2(line) => Some((line.origin(), line.direction())),
+        _ => None,
+    };
+    let whole = curve.bounding_box(t0, t1);
+    move |b: Box2| {
+        let grown = b.expanded(tol);
+        match segment {
+            Some((origin, direction)) => grown
+                .clip_line(origin, direction)
+                .is_some_and(|through| through.meet_exact(Range::new(t0, t1)).is_some()),
+            None => grown.intersects(&whole),
+        }
+    }
+}
+
+/// The hull of the spans of `curve` over `range` whose boxes in the parameter plane the other curve may reach
+/// (`reaches`, see [`reach_of`]), grown by one span at each end where the range goes on; empty where it reaches none.
+/// With a single span the whole range where it reaches its box.
+///
+/// Why the general way over the hull finds the same within the tolerance as over the whole range: every point of
+/// `curve` within the tolerance of the other curve lies in a span whose box that curve reaches, so in the hull;
+/// projected onto the hull, a point of the other curve within the tolerance of `curve` finds the same nearest point.
+/// The span added at each end keeps the new ends of the range out of reach: the other curve does not reach its box,
+/// so the new end lies farther than the tolerance from it. The general way takes an end of a range as a candidate only
+/// where it lies near the other curve and lets an overlap end only at the end of a range, so a new end adds neither.
+/// The probe of the contact at a point follows the curves beyond their ranges anyway.
+///
+/// # Cost
+/// The spans of the curve over the range and a box per span; one allocation for the spans.
+fn near_hull(curve: &PCurve, (lo, hi): (f64, f64), reaches: impl Fn(Box2) -> bool) -> Option<(f64, f64)> {
+    let (spans, boxes) = curve.span_boxes(lo, hi);
+    let count = boxes.len();
+    if count <= 1 {
+        return reaches(curve.bounding_box(lo, hi)).then_some((lo, hi));
+    }
+    let meets = |k: &usize| reaches(boxes[*k]);
+    let first = (0..count).find(meets)?;
+    let last = (first..count)
+        .rev()
+        .find(meets)
+        .expect("the span `first` is reached, so a last one is");
+    Some((spans[first.saturating_sub(1)], spans[(last + 2).min(count)]))
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::closest_approach`].
@@ -195,7 +276,7 @@ fn intersect(
         tol,
         plane,
     };
-    let swapped = || Ok(intersect(b, a, (s0, s1), (t0, t1), tol, plane)?.swapped());
+    let swapped = || Ok(pair.restated(intersect(b, a, (s0, s1), (t0, t1), tol, plane)?));
     match (a, b) {
         (Curve::Line(x), Curve::Line(y)) => Ok(pair.line_line(x, y)),
         (Curve::Line(x), Curve::Circle(y)) => Ok(pair.line_circle(x, y)),
@@ -460,8 +541,20 @@ impl Pair<'_> {
         self.overlap_with(ta, tb, sa, sb)
     }
 
-    /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which a projection cannot
-    /// tell where the section is a whole closed curve (both ends are the same point).
+    /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which the overlap keeps. The
+    /// section on `b` that the checks measure runs from `sa` in its direction (along `b` where the tangents agree at the
+    /// middle of the section, otherwise against it): on a closed `b` to the representative of `sb` it reaches first, a
+    /// whole turn where that is `sa` itself ([`CurveOverlap::second_range`], which reads the overlap so); otherwise
+    /// between `sa` and `sb`.
+    ///
+    /// Decision: the end on a closed `b` reached in the direction of the section, not the larger of the two
+    /// projections. Two closed curves that lie on each other over whole turns (a contact curve of a ring piece on the
+    /// ring edge of its support, two such contact curves of a full round) project both ends of the run onto one
+    /// point, and a section whose seam on `b` lies elsewhere than on `a` has its ends on either side of the seam of `b`:
+    /// the range between the projections was empty or the rest of the turn, the overlap failed its check, and every
+    /// start value within the tolerance became a candidate whose contact the probe decided, one tangential point after
+    /// up to 46 s. Rejected: splitting the run at the seam of `b`, which leaves two sections where the curves lie on
+    /// each other in one piece, as [`CurveOverlap::second_range`] explains.
     fn overlap_with(&self, ta: f64, tb: f64, sa: f64, sb: f64) -> Option<CurveOverlap> {
         // The ends as the run or the closed form gives them; their distance in space decides the length.
         let reversed = compare_exact(
@@ -472,10 +565,25 @@ impl Pair<'_> {
         if reversed || !is_longer_than(self.a, ta, tb, self.tol) {
             return None;
         }
-        let (lo, hi) = (
-            smaller_exact(sa, sb, "the ends of the section on the second curve, in either order"),
-            larger_exact(sa, sb, "the ends of the section on the second curve, in either order"),
-        );
+        let middle = (ta + tb) / 2.0;
+        let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+        let along = self.a.derivative(middle).dot(self.b.derivative(sm));
+        // The tangents of curves that lie on each other are parallel or opposite: the sign of their product is far
+        // from zero.
+        let same_direction = compare_exact(
+            along,
+            0.0,
+            "the product of the tangents of curves on each other, far from zero: its sign",
+        ) == Ordering::Greater;
+        let section = CurveOverlap {
+            t0: ta,
+            t1: tb,
+            s0: sa,
+            s1: sb,
+            same_direction,
+            deviation: 0.0,
+        };
+        let (lo, hi) = section.second_range(self.b.period());
         // The checks of the largest distance need a range on the second curve; how long it is in space they decide.
         if compare_exact(lo, hi, "the ordered ends on the second curve, equal ones no range") != Ordering::Less {
             return None;
@@ -490,26 +598,13 @@ impl Pair<'_> {
         let DistanceCheck::Within(back) = max_distance_between(self.b, &onto_a, lo, hi, limit) else {
             return None;
         };
-        let middle = (ta + tb) / 2.0;
-        let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
-        let along = self.a.derivative(middle).dot(self.b.derivative(sm));
         Some(CurveOverlap {
-            t0: ta,
-            t1: tb,
-            s0: sa,
-            s1: sb,
-            // The tangents of curves that lie on each other are parallel or opposite: the sign of their product is
-            // far from zero.
-            same_direction: compare_exact(
-                along,
-                0.0,
-                "the product of the tangents of curves on each other, far from zero: its sign",
-            ) == Ordering::Greater,
             deviation: larger_exact(
                 there,
                 back,
                 "the largest distances in both directions, the larger of which is the deviation; a tie changes nothing",
             ),
+            ..section
         })
     }
 
@@ -989,20 +1084,7 @@ impl Pair<'_> {
             |lo, hi| mapped.push((lo, hi)),
         )?;
         for (lo, hi) in mapped {
-            let (ta, _) = onto_a.project(self.b.eval(lo));
-            let (tb, _) = onto_a.project(self.b.eval(hi));
-            runs.push((
-                smaller_exact(
-                    ta,
-                    tb,
-                    "the ends of a run carried onto the first curve, in either order",
-                ),
-                larger_exact(
-                    ta,
-                    tb,
-                    "the ends of a run carried onto the first curve, in either order",
-                ),
-            ));
+            self.carry_run(onto_a, (lo, hi), &mut runs);
         }
         runs.sort_by(|x, y| {
             compare_exact(
@@ -1064,6 +1146,100 @@ impl Pair<'_> {
         }
         Ok(self.finish(self.join_shallow(points), overlaps))
     }
+    /// Carries the run [lo, hi] of `b` onto `a` (prepared as `onto_a`) and adds it to `runs`: between the feet of its
+    /// ends, ascending. On a closed `a` a run whose foot of its middle lies outside that interval passes the seam of
+    /// the range of `a` (or, on a range of less than a period, the part of `a` outside it): its parts from the later
+    /// foot to the end of the range and from the start of the range to the earlier foot. A run over a whole turn of
+    /// both curves has its ends on one foot and covers the range.
+    ///
+    /// Decision: the foot of the middle tells a run across the seam from the rest of the turn, which the two feet of
+    /// the ends alone do not: the rest of the turn joined the runs beside it to a section over the whole range that
+    /// claimed what `b` does not reach.
+    ///
+    /// # Cost
+    /// Two projections onto `a`, a third on a closed `a`.
+    fn carry_run(&self, onto_a: &Onto<'_>, (lo, hi): (f64, f64), runs: &mut Vec<(f64, f64)>) {
+        let (ta, _) = onto_a.project(self.b.eval(lo));
+        let (tb, _) = onto_a.project(self.b.eval(hi));
+        let (first, last) = (
+            smaller_exact(
+                ta,
+                tb,
+                "the ends of a run carried onto the first curve, in either order",
+            ),
+            larger_exact(
+                ta,
+                tb,
+                "the ends of a run carried onto the first curve, in either order",
+            ),
+        );
+        if self.a.period().is_some() {
+            let (middle, _) = onto_a.project(self.b.eval((lo + hi) / 2.0));
+            // Feet on one curve, compared exactly: the middle lies between the ends or it does not.
+            let inside = compare_exact(first, middle, "feet on one curve, of the same parameter") != Ordering::Greater
+                && compare_exact(middle, last, "feet on one curve, of the same parameter") != Ordering::Greater;
+            if !inside {
+                runs.push((last, self.t1));
+                runs.push((self.t0, first));
+                return;
+            }
+        }
+        runs.push((first, last));
+    }
+
+    /// The intersection `x` of `b` with `a` (the roles swapped) stated with `a` first ([`CurveIntersection::swapped`]),
+    /// its sections on a closed `a` by their range on `a` ([`CurveOverlap::second_range`] of `x`), which runs from the
+    /// end at the start of the section on `b` in its direction and is a whole turn where both ends are one point. A
+    /// section whose range leaves the range of `a` is moved by whole periods onto it and split at its ends
+    /// ([`periods_meeting`]), each part confirmed as an overlap of its own ([`Pair::overlap`]). The sections of the first
+    /// curve lie within its range, those of the second may run across its seam.
+    ///
+    /// Decision: the parts confirmed anew, not cut from the section: the parameter of `b` at a cut is known only by
+    /// projection, and the checks of the part are those of any section. Rejected: the sections as swapped, whose range
+    /// on `a` was a single point for a whole turn and ran backwards across the seam, while the callers read it as a
+    /// range of the edge or of the contact curve they asked for.
+    ///
+    /// # Cost
+    /// That of [`CurveIntersection::swapped`]; per section that leaves the range the checks of each part.
+    fn restated(&self, x: CurveIntersection) -> CurveIntersection {
+        let Some(period) = self.a.period() else {
+            return x.swapped();
+        };
+        if x.overlaps.is_empty() {
+            return x.swapped();
+        }
+        let own = Range::new(self.t0, self.t1);
+        let mut overlaps = Vec::with_capacity(x.overlaps.len());
+        for o in &x.overlaps {
+            let (lo, hi) = o.second_range(Some(period));
+            if own.holds(lo) != Placement::Before && own.holds(hi) != Placement::Beyond {
+                // The end of the section on `b` that meets `lo` on `a`: its start where both run the same way.
+                let (s0, s1) = if o.same_direction { (o.t0, o.t1) } else { (o.t1, o.t0) };
+                overlaps.push(CurveOverlap {
+                    t0: lo,
+                    t1: hi,
+                    s0,
+                    s1,
+                    ..*o
+                });
+                continue;
+            }
+            let section = Range::new(lo, hi);
+            for k in periods_meeting(section, own, Some(period)) {
+                let turn = period * k as f64;
+                let (lo, hi) = own.inner_ends(Range::new(section.lo() + turn, section.hi() + turn));
+                overlaps.extend(self.overlap(lo, hi));
+            }
+        }
+        let points = CurveIntersection {
+            points: x.points,
+            overlaps: Vec::new(),
+        }
+        .swapped()
+        .points;
+        self.finish(points, overlaps)
+    }
+
     /// True if an overlap of the general way may end at t on `a` (see the module): at an end of the range of `a`, or
     /// within the tolerance of an end of the range of `b` (the target of the root search that found the end added),
     /// where the curves lie on each other beyond the end. Elsewhere they part inside both ranges.
@@ -1934,7 +2110,9 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, Frame, KnotVector, Nurbs, ParameterAxis, Sphere, Surface, SurfaceEval};
+    use pm_geometry::{
+        Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve2, ParameterAxis, Sphere, Surface, SurfaceEval,
+    };
     use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
@@ -2527,6 +2705,205 @@ mod tests {
         Curve::Nurbs(Arc::new(
             Nurbs::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
         ))
+    }
+
+    /// The circle `c` over one turn as a periodic cubic NURBS fitted through its points, with the parameter of the
+    /// circle: the same closed curve without a closed form.
+    fn fitted_turn(c: &Curve) -> Curve {
+        let breaks: Vec<f64> = (0..=16).map(|k| TAU * k as f64 / 16.0).collect();
+        let (fit, _) = Nurbs::fit_closed(breaks, Vec3::ZERO, |t| Ok(c.eval(t)), |_, p: Vec3, q: Vec3| p.dist(q))
+            .expect("a circle fits");
+        Curve::Nurbs(Arc::new(fit))
+    }
+
+    /// The circle `circle(0, 0, 2)` turned by `start` about its axis and run in the direction of `sign` (±1).
+    fn seamed_circle(start: f64, sign: f64) -> Curve {
+        let f = frame();
+        let (c, s) = (cos(start), sin(start));
+        let x = f.x() * c + f.y() * s;
+        let y = (f.y() * c - f.x() * s) * sign;
+        Curve::Circle(Circle::new(Frame::from_axes(at(0.0, 0.0), x, y, f.z() * sign), 2.0))
+    }
+
+    /// One overlap over the whole range `ta` of the first curve, a whole turn on the closed second curve, no point.
+    fn whole_turn(x: &CurveIntersection, ta: (f64, f64), b: &Curve) {
+        assert!(x.points.is_empty() && x.overlaps.len() == 1, "{x:?}");
+        let o = x.overlaps[0];
+        assert_eq!((o.t0, o.t1), ta, "{o:?}");
+        let period = b.period().expect("closed");
+        let (lo, hi) = o.second_range(Some(period));
+        assert!(((hi - lo) - period).abs() < 1e-9, "{o:?}");
+    }
+
+    #[test]
+    fn two_closed_curves_on_each_other_over_whole_turns_overlap_once_wherever_their_seams_lie() {
+        let fitted = fitted_turn(&circle(0.0, 0.0, 2.0));
+        for (start, sign) in [(0.0, 1.0), (1.0, 1.0), (2.5, -1.0)] {
+            let c = seamed_circle(start, sign);
+            for ta in [(0.0, TAU), (1.0, 1.0 + TAU)] {
+                whole_turn(&intersect(&c, &fitted, ta, (0.0, TAU)), ta, &fitted);
+                whole_turn(&intersect(&fitted, &c, (0.0, TAU), ta), (0.0, TAU), &c);
+            }
+        }
+    }
+
+    #[test]
+    fn coincident_circles_with_their_seams_apart_overlap_in_the_general_way_as_in_the_closed_form() {
+        let a = circle(0.0, 0.0, 2.0);
+        for (start, sign) in [(1.0, 1.0), (2.5, -1.0)] {
+            let b = seamed_circle(start, sign);
+            let closed = intersect(&a, &b, (0.0, TAU), (0.0, TAU));
+            whole_turn(&closed, (0.0, TAU), &b);
+            let other = general(&a, &b, (0.0, TAU), (0.0, TAU));
+            same_within_tolerance(&a, &closed, &other);
+            whole_turn(&other, (0.0, TAU), &b);
+        }
+    }
+
+    #[test]
+    fn a_section_across_the_seam_of_the_first_curve_is_split_there_and_across_that_of_the_second_is_one() {
+        let c = circle(0.0, 0.0, 2.0);
+        let fitted = fitted_turn(&c);
+        // The circle over [5, 7.5] runs across the seam of the fitted turn at 2π.
+        let across_first = intersect(&fitted, &c, (0.0, TAU), (5.0, 7.5));
+        assert!(across_first.points.is_empty(), "{across_first:?}");
+        let parts: Vec<(f64, f64)> = across_first.overlaps.iter().map(|o| (o.t0, o.t1)).collect();
+        assert_eq!(parts.len(), 2, "{across_first:?}");
+        assert!(
+            parts[0].0 == 0.0 && (parts[0].1 - (7.5 - TAU)).abs() <= TOL,
+            "{parts:?}"
+        );
+        assert!((parts[1].0 - 5.0).abs() <= TOL && parts[1].1 == TAU, "{parts:?}");
+        let across_second = intersect(&c, &fitted, (5.0, 7.5), (0.0, TAU));
+        assert!(
+            across_second.points.is_empty() && across_second.overlaps.len() == 1,
+            "{across_second:?}"
+        );
+        let o = across_second.overlaps[0];
+        assert_eq!((o.t0, o.t1), (5.0, 7.5));
+        let (lo, hi) = o.second_range(fitted.period());
+        assert!((lo - 5.0).abs() <= TOL && (hi - 7.5).abs() <= TOL, "{o:?}");
+    }
+
+    #[test]
+    fn a_run_of_the_second_curve_across_the_seam_of_a_closed_first_one_is_carried_as_its_two_parts() {
+        // Both curves without a closed form, so that neither is swapped: the runs of the second are carried onto
+        // the first.
+        let fitted = fitted_turn(&circle(0.0, 0.0, 2.0));
+        let x = intersect(&fitted, &fitted, (0.0, TAU), (5.0, 7.5));
+        let parts: Vec<(f64, f64)> = x.overlaps.iter().map(|o| (o.t0, o.t1)).collect();
+        assert!(x.points.is_empty() && parts.len() == 2, "{x:?}");
+        assert!(
+            parts[0].0 == 0.0 && (parts[0].1 - (7.5 - TAU)).abs() <= TOL,
+            "{parts:?}"
+        );
+        assert!((parts[1].0 - 5.0).abs() <= TOL && parts[1].1 == TAU, "{parts:?}");
+    }
+
+    /// A cubic NURBS in the parameter plane with the control points `points`, as [`cubic_through`] in space.
+    fn cubic2_through(points: Vec<Vec2>) -> PCurve {
+        let last = (points.len() - 3) as f64;
+        let mut knots = vec![0.0; 4];
+        knots.extend((1..points.len() - 3).map(|k| k as f64));
+        knots.extend([last; 4]);
+        let knots = KnotVector::new(3, knots, false).expect("uniform clamped knots");
+        PCurve::Nurbs2(Arc::new(
+            NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
+        ))
+    }
+
+    /// A wave of 37 spans in the parameter plane along u from 0 to 37, between v ≈ −1 and v ≈ 1, two spans a period.
+    fn wave2() -> PCurve {
+        cubic2_through(
+            (0..40)
+                .map(|i| Vec2::new(i as f64, if i % 2 == 0 { 1.5 } else { -1.5 }))
+                .collect(),
+        )
+    }
+
+    /// The general way in the parameter plane over the whole ranges, of which the cut to the hulls of
+    /// [`intersect_pcurve`] is an optimization; with the first curve carried onto the plane.
+    fn uncut(a: &PCurve, b: &PCurve, ta: (f64, f64), sb: (f64, f64)) -> (Curve, CurveIntersection) {
+        let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+        let (ca, cb) = (create::on(a, &plane), create::on(b, &plane));
+        let x = super::intersect(&ca, &cb, ta, sb, TOL, Some(Vec3::Z)).expect("converges");
+        (ca, x)
+    }
+
+    /// [`intersect_pcurve`] and [`uncut`] agree within the tolerance; returns the first.
+    fn cut_agrees(a: &PCurve, b: &PCurve, ta: (f64, f64), sb: (f64, f64)) -> CurveIntersection {
+        let cut = intersect_pcurve(a, b, ta, sb, TOL).expect("converges");
+        let (ca, whole) = uncut(a, b, ta, sb);
+        same_within_tolerance(&ca, &cut, &whole);
+        cut
+    }
+
+    #[test]
+    fn a_path_across_a_long_curve_in_the_parameter_plane_finds_what_the_whole_ranges_find() {
+        let wave = wave2();
+        let across = |from: Vec2, to: Vec2| {
+            let d = to - from;
+            (PCurve::Line2(Line2::new(from, d * (1.0 / d.length()))), d.length())
+        };
+        // Short and steep through one span, long and flat through many, and one beside the wave that meets nothing.
+        for (from, to, crossings) in [
+            (Vec2::new(10.3, -3.0), Vec2::new(10.3, 3.0), 1),
+            (Vec2::new(2.2, -0.2), Vec2::new(30.7, 0.3), 29),
+            (Vec2::new(3.0, 2.0), Vec2::new(20.0, 2.5), 0),
+        ] {
+            let (path, length) = across(from, to);
+            let x = cut_agrees(&path, &wave, (0.0, length), (0.0, 37.0));
+            assert_eq!(x.points.len(), crossings, "{x:?}");
+            let swapped = cut_agrees(&wave, &path, (0.0, 37.0), (0.0, length));
+            assert_eq!(swapped.points.len(), crossings, "{swapped:?}");
+        }
+    }
+
+    #[test]
+    fn a_piece_of_a_long_curve_in_the_parameter_plane_overlaps_it_as_over_the_whole_ranges() {
+        let wave = wave2();
+        let x = cut_agrees(&wave, &wave, (0.0, 37.0), (12.4, 16.9));
+        assert_eq!(x.overlaps.len(), 1, "{x:?}");
+        let o = x.overlaps[0];
+        assert!((o.t0 - 12.4).abs() <= TOL && (o.t1 - 16.9).abs() <= TOL, "{o:?}");
+        assert!(o.same_direction);
+    }
+
+    #[test]
+    fn the_hull_holds_the_spans_a_path_reaches_and_one_beyond_at_each_end() {
+        let wave = wave2();
+        let path = PCurve::Line2(Line2::new(Vec2::new(10.3, -3.0), Vec2::Y));
+        let (lo, hi) = near_hull(&wave, (0.0, 37.0), reach_of(&path, (0.0, 6.0), TOL)).expect("the path crosses");
+        assert!(lo < 10.3 && 10.3 < hi && hi - lo < 37.0, "[{lo}, {hi}]");
+        assert_eq!((lo.fract(), hi.fract()), (0.0, 0.0), "bounds of spans");
+        let reaches = reach_of(&path, (0.0, 6.0), TOL);
+        assert!(!reaches(wave.bounding_box(lo, lo + 1.0)) && !reaches(wave.bounding_box(hi - 1.0, hi)));
+        let beside = PCurve::Line2(Line2::new(Vec2::new(3.0, 5.0), Vec2::X));
+        assert_eq!(near_hull(&wave, (0.0, 37.0), reach_of(&beside, (0.0, 20.0), TOL)), None);
+        // A single span: the whole range where it is reached.
+        assert_eq!(
+            near_hull(&path, (0.0, 6.0), reach_of(&wave, (0.0, 37.0), TOL)),
+            Some((0.0, 6.0))
+        );
+    }
+
+    #[test]
+    fn a_line_reaches_the_boxes_its_segment_passes_within_the_tolerance() {
+        let path = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.6, 0.8)));
+        let reaches = reach_of(&path, (0.0, 10.0), TOL);
+        let square = |x: f64, y: f64| Box2::new(Vec2::new(x, y), Vec2::new(x + 1.0, y + 1.0));
+        assert!(reaches(square(2.5, 3.5)), "on the segment");
+        assert!(!reaches(square(5.0, 0.0)), "in the box of the segment, beside it");
+        assert!(!reaches(square(6.5, 8.5)), "on the line beyond the end of the segment");
+        // A box that ends within the tolerance of the segment.
+        let below = 3.0 * 0.8 / 0.6 - 0.5 * TOL;
+        assert!(reaches(Box2::new(
+            Vec2::new(3.0 + 0.5 * TOL, below - 1.0),
+            Vec2::new(4.0, below)
+        )));
+        let wave = wave2();
+        let boxed = reach_of(&wave, (0.0, 37.0), TOL);
+        assert!(boxed(square(5.0, 0.0)) && !boxed(square(5.0, 2.0 + 2.0 * TOL)));
     }
 
     /// The x axis from 0 to 17 as a NURBS of 17 spans.

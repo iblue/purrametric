@@ -345,31 +345,31 @@
     {
       "feature": "Fillet 7",
       "counters": {
-        "Classifications": 183,
-        "CurveEvaluations": 26151,
+        "Classifications": 159,
+        "CurveEvaluations": 24405,
         "CurveSurfaceIntersections": 12,
         "Fits": 14,
         "LeafCopies": 59,
         "MarchingSteps": 120,
-        "NewtonSolves": 994,
-        "NewtonSteps": 668,
-        "Projections": 1535,
+        "NewtonSolves": 876,
+        "NewtonSteps": 632,
+        "Projections": 1099,
         "QuadratureIntervals": 1332,
-        "RootSteps": 1939,
+        "RootSteps": 1785,
         "SubdivisionPairs": 90,
-        "SurfaceEvaluations": 61008,
+        "SurfaceEvaluations": 59977,
         "SurfaceIntersections": 6
       }
     },
     {
       "feature": "Fillet 8",
       "counters": {
-        "Classifications": 251,
-        "CurveEvaluations": 23575,
+        "Classifications": 219,
+        "CurveEvaluations": 22989,
         "LeafCopies": 55,
-        "Projections": 1225,
+        "Projections": 1069,
         "QuadratureIntervals": 11072,
-        "SurfaceEvaluations": 42018
+        "SurfaceEvaluations": 41986
       }
     },
     {
