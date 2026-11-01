@@ -6,3 +6,8 @@ description = "Bug report 2026-10-30-004637: the spindle of two spheres on Right
 [fails]
 feature = "Fillet 20"
 error = "Operation.Blend.CannotExtend"
+
+[budget.time_ms]
+"Fillet 11" = 50
+"Fillet 19" = 160
+"Fillet 20" = 50

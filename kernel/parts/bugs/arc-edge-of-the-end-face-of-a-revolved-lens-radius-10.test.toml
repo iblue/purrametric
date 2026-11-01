@@ -2,3 +2,6 @@ description = "Bug report 2026-10-28-174724: a lens (the overlap of a circle of 
 
 # No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
 # validity and determinism are checked as for every test.
+
+[budget.time_ms]
+"Fillet 2" = 30

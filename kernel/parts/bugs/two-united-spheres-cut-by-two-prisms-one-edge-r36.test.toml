@@ -12,3 +12,6 @@ description = "Bug report 2026-10-30-010448: two overlapping spheres (circles of
 [fails]
 feature = "Fillet 29"
 error = "Operation.Blend.SplitsBody"
+
+[budget.time_ms]
+"Fillet 29" = 30

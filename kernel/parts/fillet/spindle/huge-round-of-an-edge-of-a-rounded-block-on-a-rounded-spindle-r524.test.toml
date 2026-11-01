@@ -6,3 +6,8 @@ description = "Bug report 2026-10-30-004805: the spindle of two spheres on Right
 [fails]
 feature = "Fillet 21"
 error = "Operation.Blend.TooBig"
+
+[budget.time_ms]
+"Fillet 11" = 50
+"Fillet 19" = 150
+"Fillet 21" = 30

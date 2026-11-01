@@ -3,3 +3,7 @@ description = "Bug report 2026-10-30-003819 at its radius r = 25: the spindle of
 [fails]
 feature = "Fillet 12"
 error = "Operation.Blend.TooBig"
+
+[budget.time_ms]
+"Fillet 11" = 50
+"Fillet 12" = 30

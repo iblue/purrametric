@@ -2,3 +2,7 @@ description = "Bug report 2026-10-28-185852: two circular segments revolved abou
 
 # No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
 # validity and determinism are checked as for every test.
+
+[budget.time_ms]
+"Fillet 10" = 30
+"Fillet 11" = 60

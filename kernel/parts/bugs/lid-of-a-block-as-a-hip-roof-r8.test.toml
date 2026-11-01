@@ -12,3 +12,6 @@ genus = 0
 volume = 414.047137726982
 area = 423.307820336024
 centroid = [10.0, 5.0, 1.5505578292924593]
+
+[budget.time_ms]
+"Fillet 1" = 30

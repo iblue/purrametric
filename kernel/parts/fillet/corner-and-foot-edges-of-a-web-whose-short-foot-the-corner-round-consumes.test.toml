@@ -16,3 +16,6 @@ edges = 24
 vertices = 16
 genus = 0
 volume = 280668.3060624032
+
+[budget.time_ms]
+"Fillet 2" = 30

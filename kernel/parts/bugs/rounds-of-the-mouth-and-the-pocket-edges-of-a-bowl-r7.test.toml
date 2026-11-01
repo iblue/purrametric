@@ -4,3 +4,6 @@ description = "Bug reports 2026-10-30-123308 and 123359: a bowl, a cushion profi
 # validity and determinism are checked as for every test. Plausible: the bowl without the rounds has 923440.4 mm³, the
 # convex round of the mouth alone takes 1362, the concave rounds of the pocket alone add 1504; together 923611.8, the
 # round of the mouth taken away and the concave rounds along the remaining edges added, every vertex at x >= 0.
+
+[budget.time_ms]
+"Fillet 2" = 120

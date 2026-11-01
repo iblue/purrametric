@@ -2,3 +2,9 @@ description = "Bug report 2026-10-28-151338: a block 105 × 31 × 62 with a blin
 
 # No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
 # validity and determinism are checked as for every test.
+
+[budget.time_ms]
+"Fillet 1" = 30
+"Fillet 3" = 30
+"Fillet 5" = 30
+"Fillet 6" = 150

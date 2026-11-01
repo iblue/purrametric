@@ -17,3 +17,7 @@ shells = 1
 faces = 14
 genus = 0
 volume = 32141911.439489614
+
+[budget.time_ms]
+"Fillet 2" = 30
+"Fillet 3" = 120

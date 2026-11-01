@@ -2,3 +2,7 @@ description = "Bug report 2026-10-30-003424 at r = 60.7 instead of 100: the part
 
 # No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
 # validity and determinism are checked as for every test.
+
+[budget.time_ms]
+"Fillet 9" = 110
+"Fillet 10" = 30

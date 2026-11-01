@@ -9,3 +9,6 @@ name = "Revolve 1 · Body()"
 shells = 1
 faces = 9
 genus = 0
+
+[budget.time_ms]
+"Fillet 8" = 50

@@ -6,3 +6,8 @@ description = "Bug report 2026-10-30-130238: a region revolved by 2.077 rad, thr
 [fails]
 feature = "Fillet 3"
 error = "Operation.Blend.Unsupported.RunOut"
+
+[budget.time_ms]
+"Fillet 1" = 440
+"Fillet 2" = 680
+"Fillet 3" = 50

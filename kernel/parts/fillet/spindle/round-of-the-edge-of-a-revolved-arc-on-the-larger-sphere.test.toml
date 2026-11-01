@@ -3,3 +3,6 @@ description = "Bug report 2026-10-29-230347: a spindle of two spheres on Right, 
 # No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
 # validity and determinism are checked as for every test. Checked for plausibility: V − E + F = 2 with genus 0, and
 # the volume against that without the fillet (see the description).
+
+[budget.time_ms]
+"Fillet 6" = 50

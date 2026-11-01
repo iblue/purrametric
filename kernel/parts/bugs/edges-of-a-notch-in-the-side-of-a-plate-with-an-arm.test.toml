@@ -2,3 +2,13 @@ description = "Bug report 2026-10-28-212355: a plate 90 × 60 × 10 with rounded
 
 # No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
 # validity and determinism are checked as for every test.
+
+[budget.time_ms]
+"Fillet 1" = 30
+"Fillet 2" = 30
+"Fillet 3" = 30
+"Fillet 4" = 30
+"Fillet 6" = 30
+"Fillet 7" = 30
+"Fillet 8" = 50
+"Fillet 9" = 30

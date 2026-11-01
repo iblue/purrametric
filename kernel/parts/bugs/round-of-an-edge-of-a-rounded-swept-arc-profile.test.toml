@@ -6,3 +6,7 @@ description = "Bug report 2026-10-30-011300: a profile of two arcs and two lines
 [fails]
 feature = "Fillet 4"
 error = "Operation.Blend.Overflow"
+
+[budget.time_ms]
+"Fillet 3" = 30
+"Fillet 4" = 30

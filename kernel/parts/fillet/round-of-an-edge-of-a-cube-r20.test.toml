@@ -3,3 +3,6 @@ description = "One edge of a cube of 10 rounded with r = 20, twice the width of 
 [fails]
 feature = "Fillet 1"
 error = "Operation.Blend.TooBig"
+
+[budget.time_ms]
+"Fillet 1" = 30
