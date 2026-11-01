@@ -95,17 +95,17 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 5,
-        "CurveEvaluations": 66619,
+        "Classifications": 7,
+        "CurveEvaluations": 67000,
         "Fits": 5,
         "LeafCopies": 10,
-        "NewtonSolves": 2140,
-        "NewtonSteps": 2859,
-        "Projections": 1780,
+        "NewtonSolves": 2166,
+        "NewtonSteps": 2867,
+        "Projections": 1860,
         "QuadratureIntervals": 2001,
-        "RootSteps": 215,
+        "RootSteps": 268,
         "SubdivisionPairs": 31,
-        "SurfaceEvaluations": 147192,
+        "SurfaceEvaluations": 147450,
         "SurfaceIntersections": 1
       }
     }

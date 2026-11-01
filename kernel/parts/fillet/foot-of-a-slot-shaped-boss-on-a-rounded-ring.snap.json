@@ -70,12 +70,12 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 24,
-        "CurveEvaluations": 985,
+        "Classifications": 32,
+        "CurveEvaluations": 1037,
         "CurveSurfaceIntersections": 4,
         "LeafCopies": 6,
-        "Projections": 77,
-        "SurfaceEvaluations": 728,
+        "Projections": 93,
+        "SurfaceEvaluations": 736,
         "SurfaceIntersections": 6
       }
     },

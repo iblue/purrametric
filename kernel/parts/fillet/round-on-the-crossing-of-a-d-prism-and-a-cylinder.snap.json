@@ -90,30 +90,30 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 8,
-        "CurveEvaluations": 2115,
+        "Classifications": 12,
+        "CurveEvaluations": 2132,
         "LeafCopies": 8,
-        "Projections": 27,
+        "Projections": 30,
         "QuadratureIntervals": 122,
         "SubdivisionPairs": 18,
-        "SurfaceEvaluations": 2085,
+        "SurfaceEvaluations": 2089,
         "SurfaceIntersections": 7
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 4,
-        "CurveEvaluations": 19716,
+        "Classifications": 6,
+        "CurveEvaluations": 19800,
         "Fits": 5,
         "LeafCopies": 7,
-        "NewtonSolves": 463,
+        "NewtonSolves": 469,
         "NewtonSteps": 457,
-        "Projections": 181,
+        "Projections": 199,
         "QuadratureIntervals": 1004,
-        "RootSteps": 148,
+        "RootSteps": 154,
         "SubdivisionPairs": 18,
-        "SurfaceEvaluations": 82443,
+        "SurfaceEvaluations": 82504,
         "SurfaceIntersections": 4
       }
     }

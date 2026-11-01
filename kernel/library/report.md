@@ -1,22 +1,22 @@
 # Library
 
-10000 parts, 4166 supported.
+10000 parts, 4167 supported.
 
 | Outcome | Parts |
 |---|---|
-| Built | 96 |
-| Correct | 3747 |
+| Built | 90 |
+| Correct | 3754 |
 | FeatureFailed | 102 |
 | ReferenceFailed | 10 |
 | TranslationFailed | 211 |
-| Unsupported | 5834 |
+| Unsupported | 5833 |
 
-Correct among the supported parts: 89.9 %.
+Correct among the supported parts: 90.1 %.
 
 ## Regressions
 
 
-0 regressions, 1 improvements.
+0 regressions, 7 improvements.
 
 ## Unsupported
 
@@ -59,19 +59,19 @@ Correct among the supported parts: 89.9 %.
 |---|---|---|
 | 18 | Fillet Operation.Blend.TooBig | 00010429 |
 | 12 | Fillet Operation.Blend.CannotExtend | 00027007 |
+| 10 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
 | 10 | Fillet Operation.Blend.Unclosed | 00040387 |
-| 9 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
 | 8 | Fillet Operation.Blend.Unsupported.Strip | 00353980 |
 | 6 | Fillet Operation.Blend.CornerFailed | 00240492 |
-| 6 | Fillet Operation.Blend.Unsupported.Overflow | 00009641 |
 | 5 | Fillet Operation.Blend.NoCap | 00204042 |
 | 4 | Fillet Operation.Blend.Breakthrough | 00206741 |
+| 4 | Fillet Operation.Blend.Unsupported.Overflow | 00009641 |
 | 4 | Fillet Operation.Blend.Unsupported.Ring | 00057004 |
 | 3 | Fillet Operation.Blend.ConsumesBody | 00289437 |
 | 3 | Fillet Operation.Blend.NotManifold | 00002062 |
 | 2 | Extrude Operation.Boolean.BelowMinimumSize | 00063226 |
+| 2 | Extrude Operation.Boolean.IntersectionFailed.NotConverged | 00228461 |
 | 2 | Extrude Operation.Boolean.NotManifold | 00189517 |
-| 2 | Extrude Sketch.BelowMinimumSize | 00193344 |
 
 ## ReferenceFailed
 
@@ -84,8 +84,8 @@ Correct among the supported parts: 89.9 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 53 | volume | 00008413 |
-| 33 | area | 00006870 |
+| 48 | volume | 00008413 |
+| 32 | area | 00006870 |
 | 2 | 2 bodies (2 solids) instead of 1 solids | 00551518 |
 | 1 | 1 bodies (1 solids) instead of 2 solids | 00863512 |
 | 1 | 1 bodies (1 solids) instead of 4 solids | 00481651 |
@@ -100,18 +100,18 @@ Correct among the supported parts: 89.9 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 6332 | Correct |
-| 00751904 | 5057 | Unsupported |
-| 00229646 | 2605 | Unsupported |
-| 00898553 | 2169 | Correct |
-| 00770925 | 2059 | Unsupported |
-| 00825783 | 1427 | Correct |
-| 00126918 | 1398 | Correct |
-| 00010215 | 1395 | Correct |
-| 00331860 | 1359 | Correct |
-| 00925893 | 1180 | Correct |
-| 00050722 | 1104 | Built |
-| 00645045 | 1010 | Built |
-| 00518456 | 952 | FeatureFailed |
-| 00709511 | 939 | Built |
-| 00100012 | 871 | Unsupported |
+| 00546993 | 6572 | Correct |
+| 00751904 | 5328 | Unsupported |
+| 00536217 | 3189 | Correct |
+| 00229646 | 2604 | Unsupported |
+| 00770925 | 2300 | Unsupported |
+| 00264791 | 2299 | FeatureFailed |
+| 00898553 | 2214 | Correct |
+| 00735373 | 1508 | Unsupported |
+| 00010215 | 1495 | Correct |
+| 00331860 | 1349 | Correct |
+| 00825783 | 1334 | Correct |
+| 00126918 | 1302 | Correct |
+| 00925893 | 1239 | Correct |
+| 00285381 | 1103 | Correct |
+| 00013974 | 1053 | Correct |

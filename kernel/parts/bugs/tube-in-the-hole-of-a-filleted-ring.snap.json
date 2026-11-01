@@ -90,11 +90,11 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 5,
-        "CurveEvaluations": 400,
+        "Classifications": 7,
+        "CurveEvaluations": 411,
         "LeafCopies": 4,
-        "Projections": 11,
-        "SurfaceEvaluations": 346,
+        "Projections": 14,
+        "SurfaceEvaluations": 348,
         "SurfaceIntersections": 1
       }
     },

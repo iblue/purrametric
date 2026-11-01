@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00074623: a tube of radii 5 and 4.43, 5 long, on a disc of radius 6 and height 1.5; the rim of the disc rounded with r = 6, keeping the edges it overflows. The ball touches the far face of the disc and rolls along the other rim all around: a ring on a cliff edge. Without it the blend ran on over the rim and the volume fell to 91.8. The reference holds 194.19114152, the ball with its centre 2.03 from the axis: (6 − √(36 − 4.5²))."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 194.19114084838787
+area = 534.3530897819346
+centroid = [0.00000000000009644717199486794, -0.73855278976514, 0.0000000000000009396849903263811]

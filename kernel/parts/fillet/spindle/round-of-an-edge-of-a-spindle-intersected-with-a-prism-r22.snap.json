@@ -81,16 +81,16 @@
     {
       "feature": "Fillet 11",
       "counters": {
-        "Classifications": 4,
-        "CurveEvaluations": 19747,
+        "Classifications": 6,
+        "CurveEvaluations": 20025,
         "Fits": 4,
         "LeafCopies": 5,
-        "NewtonSolves": 126,
-        "NewtonSteps": 44,
-        "Projections": 297,
+        "NewtonSolves": 162,
+        "NewtonSteps": 56,
+        "Projections": 343,
         "QuadratureIntervals": 904,
         "RootSteps": 229,
-        "SurfaceEvaluations": 61422
+        "SurfaceEvaluations": 61424
       }
     },
     {

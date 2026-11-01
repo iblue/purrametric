@@ -2359,9 +2359,14 @@ impl BlendSurface {
         let ((blend_curve, e1), (support_curve, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
             let breaks = self.knots(u0, u0 + period);
             let winding = self.chunk_at(u0).0.winding;
-            let on_support_winding = match side {
+            let winding_of_support = match side {
                 SupportSide::Left => winding.left,
                 SupportSide::Right => winding.right,
+            };
+            // On a curve the parameters are not those of the surface of its face.
+            let on_support_winding = match self.support_at(side.index()) {
+                BlendSupport::Surface(..) => winding_of_support,
+                BlendSupport::Curve(c) => c.on_surface(winding_of_support.x) - c.on_surface(0.0),
             };
             (
                 Nurbs::fit_closed(breaks.clone(), Vec2::new(period, 0.0), on_blend, on_blend_deviation)

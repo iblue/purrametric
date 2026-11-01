@@ -1589,6 +1589,9 @@ fn change_supports(
     let mut asked: BTreeMap<usize, Changes> = BTreeMap::new();
     while i < traced.len() {
         if matches!(ends[i][0], PieceEnd::Around) {
+            if let Some(rolled) = cliff_from_start(world, (options, chains), &traced[i])? {
+                traced[i] = rolled;
+            }
             i += 1;
             continue;
         }
@@ -2169,10 +2172,21 @@ fn cliff_from_start(
         }
         let curve = cliff_support(world, support, crossed);
         let centre = piece.blended.centre_at(u);
-        let (s, _) = edge.curve().project(centre, edge.t0(), edge.t1());
+        // Beside the blended edge at u: the centre may lie on an axis, as far from every point of a circle.
+        let (s, _) = edge.curve().project(e.curve().eval(u), edge.t0(), edge.t1());
         let mut seeds = [Vec2::ZERO; 2];
         seeds[side] = curve.place(s, centre);
-        seeds[1 - side] = support_place(world, piece, 1 - side, u);
+        let kept = 1 - side;
+        seeds[kept] = match piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]) {
+            // A ball that touched the other support in a pole leaves it now, towards the blended edge at u: halfway
+            // there for a start, the pole itself having no direction.
+            Some(pole) => {
+                let face = world.face(piece.supports[kept]);
+                let towards = (pole + e.curve().eval(u)) * 0.5;
+                face.surface().project(towards, face.uv_box()).0
+            }
+            None => support_place(world, piece, kept, u),
+        };
         let mut rolls_on = piece.rolls_on;
         rolls_on[side] = Some(crossed);
         let support_of = |k: usize| {
@@ -4231,7 +4245,9 @@ impl<'w> Builder<'w> {
             if meets.contains_key(&(index, side)) {
                 return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
             }
-            let used = if crossings.is_empty() {
+            let used = if let Some(edge) = piece.rolls_on[side] {
+                vec![self.ring_cliff_use(piece, side, edge)?]
+            } else if crossings.is_empty() {
                 let kind = match face.classify(contact.on_support.eval((a + b) / 2.0)) {
                     Containment::Outside => {
                         if let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
@@ -5382,6 +5398,55 @@ impl<'w> Builder<'w> {
             },
             pcurve,
         }
+    }
+
+    /// The use of the closed cliff edge `edge` the ball of the ring `piece` rolls along all the way around on `side`: the
+    /// edge whole, with the curve on the blend fitted in its parameter.
+    ///
+    /// # Errors
+    /// [`BlendError::CannotExtend`] if that curve cannot be fitted.
+    ///
+    /// # Cost
+    /// A fit, with a bisection of the contact curve per place.
+    fn ring_cliff_use(&mut self, piece: &TracedPiece, side: usize, edge: EdgeId) -> Result<SheetUse, BlendError> {
+        let contact = piece.contact(side);
+        let e = self.world.edge(edge);
+        let (a, b) = piece.range;
+        let (s0, s1) = (e.t0(), e.t1());
+        let failed = BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection);
+        // The ball goes around the edge once, in one sense, and the parameters of both differ by no more than that sense
+        // and a shift only about a common axis: the contact curve around it is the edge at a uniform rate.
+        let tol = e.tolerance() + contact.tolerance();
+        let (alpha, beta) = contact
+            .curve
+            .parameter_map(a, b, e.curve(), s0, s1, tol)
+            .ok_or(failed.clone())?;
+        let breaks: Vec<f64> = part_bounds(s0, s1, ON_EDGE_INTERVALS).collect();
+        let winding = contact.on_blend.eval(alpha * s1 + beta) - contact.on_blend.eval(alpha * s0 + beta);
+        let (pcurve, off) = piece
+            .blended
+            .surface
+            .fit_pcurve(breaks, Some(winding), |x| Ok(contact.on_blend.eval(alpha * x + beta)))
+            .map_err(|_| failed)?;
+        let tol = larger_tolerance(floored_tolerance(e.tolerance()), off + contact.tolerance());
+        self.curves.push(SheetCurve {
+            curve: e.curve().clone(),
+            t0: s0,
+            t1: s1,
+            start: None,
+            end: None,
+            tol,
+            kind: SheetCurveKind::OnEdge(edge),
+        });
+        Ok(SheetUse {
+            curve: self.curves.len() - 1,
+            direction: if is_along(alpha) {
+                Direction::Along
+            } else {
+                Direction::Against
+            },
+            pcurve,
+        })
     }
 
     /// The use of the cliff edge `edge` the ball of `piece` rolls along on `side`, over the segment `s`: the parameter of
