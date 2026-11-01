@@ -621,6 +621,23 @@ pub trait PCurveEval {
     /// boundary of two spans the one that begins there.
     fn span_at(&self, t: f64) -> (f64, f64);
 
+    /// The spans of [`PCurveEval::spans`] over [t0, t1] and a box per span, in their order: each holds the curve over
+    /// its span, as [`CurveEval::span_boxes`] in space; the box of a span cut by an end of the range may hold the curve
+    /// over the whole span it is cut from. E.g. to find the spans of a long curve that come near a short one before
+    /// intersecting them.
+    ///
+    /// # Preconditions
+    /// Those of [`PCurveEval::spans`]; the range is finite.
+    ///
+    /// # Cost
+    /// The spans and a box per span ([`PCurveEval::bounding_box`]); a type whose pieces carry their boxes reads them in
+    /// one walk. Two allocations.
+    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box2>) {
+        let spans = self.spans(t0, t1);
+        let boxes = spans.windows(2).map(|w| self.bounding_box(w[0], w[1])).collect();
+        (spans, boxes)
+    }
+
     /// The same curve moved by `d`. For aligning on periodic surfaces, where a curve has a representation per multiple
     /// of the period.
     fn shifted(&self, d: Vec2) -> PCurve;
@@ -734,6 +751,23 @@ mod tests {
         );
         assert_eq!(Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 1.0), 0.5);
         assert_eq!(Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_boxes_of_the_spans_of_a_curve_in_the_parameter_plane_hold_it_over_each_span() {
+        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, -2.0), Vec2::X, Vec2::Y), 3.0));
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.5, 0.5), Vec2::new(0.6, 0.8)));
+        for (curve, t0, t1) in [(circle, 0.3, 5.9), (line, -2.0, 7.0)] {
+            let (spans, boxes) = curve.span_boxes(t0, t1);
+            assert_eq!(spans, curve.spans(t0, t1));
+            assert_eq!(boxes.len() + 1, spans.len());
+            for (w, b) in spans.windows(2).zip(&boxes) {
+                for i in 0..=16 {
+                    let t = w[0] + (w[1] - w[0]) * i as f64 / 16.0;
+                    assert!(b.expanded(1e-12).contains(curve.eval(t)), "{t} beyond {b:?}");
+                }
+            }
+        }
     }
 
     #[test]

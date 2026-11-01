@@ -33,7 +33,7 @@
 //! does not depend on which curve comes first or how their sizes compare.
 //!
 //! A line and a curve known to lie in a common plane (curves of the parameter plane, see
-//! [`intersect_curve_in_plane`]) take, in place of the start values of the line, the roots and the extrema of the
+//! [`intersect_pcurve`]) take, in place of the start values of the line, the roots and the extrema of the
 //! signed distance of the curve from the line between the start values of the curve. The start values of a line lie
 //! far from the curve, each a projection onto the whole of it (e.g. a ray of a classification against a long
 //! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
@@ -43,14 +43,16 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Line, Wave, WaveZeros, clamp_periodic, periods_meeting, representative_in,
+    Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, periods_meeting,
+    representative_in,
 };
 use pm_numerics::{
-    Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
+    Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, parameter_resolution_at,
     same_parameter, smaller_exact, sqrt,
 };
 
+use crate::create;
 use crate::curve_distance::{
     Onto, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
@@ -82,21 +84,100 @@ pub(crate) fn intersect_curve(
     intersect(a, b, (t0, t1), (s0, s1), tol, None)
 }
 
-/// As [`intersect_curve`] for curves that lie in a common plane with the unit normal `normal` (e.g. curves of the
-/// parameter plane carried onto z = 0): a line against a curve without a closed form takes the signed distance (see
-/// the module).
+/// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: both curves carried onto the plane z = 0 and
+/// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
+/// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
+/// the tolerance of the other ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a`
+/// against what remains of `b`.
 ///
-/// # Preconditions
-/// As for [`intersect_curve`]; both curves lie in a plane with the unit normal `normal`.
-pub(crate) fn intersect_curve_in_plane(
-    a: &Curve,
-    b: &Curve,
+/// Decision: the ranges cut to what comes near the other curve before the curves are carried onto the plane. The
+/// general way prepares each curve over its whole range (the boxes of all its spans), and a curve without an image of
+/// its own on the plane (a side of an intersection curve) is carried as a curve on the plane, whose boxes are built
+/// anew per carried curve. A classification of a point in a face intersects a path with every lane whose box meets
+/// it, and a lane of an intersection curve over the rim of a face has dozens to hundreds of spans: the boxes of all of
+/// them were most of the time of a classification against such a face. A line, the path of a classification, reaches
+/// only the spans its segment passes, not every span in its box, which for a path across a face holds most of the
+/// face. The general way over the cut ranges finds the same within the tolerance (see [`near_hull`]). Rejected: an
+/// index of the spans kept with the lane, which the faces an operation rebuilds between its classifications (the loops
+/// of a sewing) would build per query; the cut in the general way itself, whose boxes of the spans are what costs.
+///
+/// # Cost
+/// Per curve without a closed form against the other its spans and the box of each in the parameter plane; then the
+/// intersection over the hulls.
+pub(crate) fn intersect_pcurve(
+    a: &PCurve,
+    b: &PCurve,
     (t0, t1): (f64, f64),
     (s0, s1): (f64, f64),
     tol: f64,
-    normal: Vec3,
 ) -> Result<CurveIntersection, IntersectionError> {
-    intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal))
+    let closed_form = |c: &PCurve| matches!(c, PCurve::Line2(_) | PCurve::Circle2(_));
+    let (ta, sb) = if closed_form(a) && closed_form(b) {
+        ((t0, t1), (s0, s1))
+    } else {
+        let Some(sb) = near_hull(b, (s0, s1), reach_of(a, (t0, t1), tol)) else {
+            return Ok(CurveIntersection::default());
+        };
+        let Some(ta) = near_hull(a, (t0, t1), reach_of(b, sb, tol)) else {
+            return Ok(CurveIntersection::default());
+        };
+        (ta, sb)
+    };
+    let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+    let (a, b) = (create::on(a, &plane), create::on(b, &plane));
+    intersect(&a, &b, ta, sb, tol, Some(Vec3::Z))
+}
+
+/// Whether a box of the parameter plane comes within `tol` of `curve` over [t0, t1], conservatively: for a line,
+/// whether its segment passes through the box grown by `tol`; otherwise whether the box grown by `tol` meets the box
+/// of the curve. A box within `tol` of the curve passes both; one that passes may still lie farther.
+///
+/// # Cost
+/// The box of the curve over the range once; per box O(1).
+fn reach_of(curve: &PCurve, (t0, t1): (f64, f64), tol: f64) -> impl Fn(Box2) -> bool {
+    let segment = match curve {
+        PCurve::Line2(line) => Some((line.origin(), line.direction())),
+        _ => None,
+    };
+    let whole = curve.bounding_box(t0, t1);
+    move |b: Box2| {
+        let grown = b.expanded(tol);
+        match segment {
+            Some((origin, direction)) => grown
+                .clip_line(origin, direction)
+                .is_some_and(|through| through.meet_exact(Range::new(t0, t1)).is_some()),
+            None => grown.intersects(&whole),
+        }
+    }
+}
+
+/// The hull of the spans of `curve` over `range` whose boxes in the parameter plane the other curve may reach
+/// (`reaches`, see [`reach_of`]), grown by one span at each end where the range goes on; empty where it reaches none.
+/// With a single span the whole range where it reaches its box.
+///
+/// Why the general way over the hull finds the same within the tolerance as over the whole range: every point of
+/// `curve` within the tolerance of the other curve lies in a span whose box that curve reaches, so in the hull;
+/// projected onto the hull, a point of the other curve within the tolerance of `curve` finds the same nearest point.
+/// The span added at each end keeps the new ends of the range out of reach: the other curve does not reach its box,
+/// so the new end lies farther than the tolerance from it. The general way takes an end of a range as a candidate only
+/// where it lies near the other curve and lets an overlap end only at the end of a range, so a new end adds neither.
+/// The probe of the contact at a point follows the curves beyond their ranges anyway.
+///
+/// # Cost
+/// The spans of the curve over the range and a box per span; one allocation for the spans.
+fn near_hull(curve: &PCurve, (lo, hi): (f64, f64), reaches: impl Fn(Box2) -> bool) -> Option<(f64, f64)> {
+    let (spans, boxes) = curve.span_boxes(lo, hi);
+    let count = boxes.len();
+    if count <= 1 {
+        return reaches(curve.bounding_box(lo, hi)).then_some((lo, hi));
+    }
+    let meets = |k: &usize| reaches(boxes[*k]);
+    let first = (0..count).find(meets)?;
+    let last = (first..count)
+        .rev()
+        .find(meets)
+        .expect("the span `first` is reached, so a last one is");
+    Some((spans[first.saturating_sub(1)], spans[(last + 2).min(count)]))
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::closest_approach`].
@@ -1934,7 +2015,9 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, Frame, KnotVector, Nurbs, ParameterAxis, Sphere, Surface, SurfaceEval};
+    use pm_geometry::{
+        Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve2, ParameterAxis, Sphere, Surface, SurfaceEval,
+    };
     use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
@@ -2527,6 +2610,112 @@ mod tests {
         Curve::Nurbs(Arc::new(
             Nurbs::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
         ))
+    }
+
+    /// A cubic NURBS in the parameter plane with the control points `points`, as [`cubic_through`] in space.
+    fn cubic2_through(points: Vec<Vec2>) -> PCurve {
+        let last = (points.len() - 3) as f64;
+        let mut knots = vec![0.0; 4];
+        knots.extend((1..points.len() - 3).map(|k| k as f64));
+        knots.extend([last; 4]);
+        let knots = KnotVector::new(3, knots, false).expect("uniform clamped knots");
+        PCurve::Nurbs2(Arc::new(
+            NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
+        ))
+    }
+
+    /// A wave of 37 spans in the parameter plane along u from 0 to 37, between v ≈ −1 and v ≈ 1, two spans a period.
+    fn wave2() -> PCurve {
+        cubic2_through(
+            (0..40)
+                .map(|i| Vec2::new(i as f64, if i % 2 == 0 { 1.5 } else { -1.5 }))
+                .collect(),
+        )
+    }
+
+    /// The general way in the parameter plane over the whole ranges, of which the cut to the hulls of
+    /// [`intersect_pcurve`] is an optimization; with the first curve carried onto the plane.
+    fn uncut(a: &PCurve, b: &PCurve, ta: (f64, f64), sb: (f64, f64)) -> (Curve, CurveIntersection) {
+        let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+        let (ca, cb) = (create::on(a, &plane), create::on(b, &plane));
+        let x = super::intersect(&ca, &cb, ta, sb, TOL, Some(Vec3::Z)).expect("converges");
+        (ca, x)
+    }
+
+    /// [`intersect_pcurve`] and [`uncut`] agree within the tolerance; returns the first.
+    fn cut_agrees(a: &PCurve, b: &PCurve, ta: (f64, f64), sb: (f64, f64)) -> CurveIntersection {
+        let cut = intersect_pcurve(a, b, ta, sb, TOL).expect("converges");
+        let (ca, whole) = uncut(a, b, ta, sb);
+        same_within_tolerance(&ca, &cut, &whole);
+        cut
+    }
+
+    #[test]
+    fn a_path_across_a_long_curve_in_the_parameter_plane_finds_what_the_whole_ranges_find() {
+        let wave = wave2();
+        let across = |from: Vec2, to: Vec2| {
+            let d = to - from;
+            (PCurve::Line2(Line2::new(from, d * (1.0 / d.length()))), d.length())
+        };
+        // Short and steep through one span, long and flat through many, and one beside the wave that meets nothing.
+        for (from, to, crossings) in [
+            (Vec2::new(10.3, -3.0), Vec2::new(10.3, 3.0), 1),
+            (Vec2::new(2.2, -0.2), Vec2::new(30.7, 0.3), 29),
+            (Vec2::new(3.0, 2.0), Vec2::new(20.0, 2.5), 0),
+        ] {
+            let (path, length) = across(from, to);
+            let x = cut_agrees(&path, &wave, (0.0, length), (0.0, 37.0));
+            assert_eq!(x.points.len(), crossings, "{x:?}");
+            let swapped = cut_agrees(&wave, &path, (0.0, 37.0), (0.0, length));
+            assert_eq!(swapped.points.len(), crossings, "{swapped:?}");
+        }
+    }
+
+    #[test]
+    fn a_piece_of_a_long_curve_in_the_parameter_plane_overlaps_it_as_over_the_whole_ranges() {
+        let wave = wave2();
+        let x = cut_agrees(&wave, &wave, (0.0, 37.0), (12.4, 16.9));
+        assert_eq!(x.overlaps.len(), 1, "{x:?}");
+        let o = x.overlaps[0];
+        assert!((o.t0 - 12.4).abs() <= TOL && (o.t1 - 16.9).abs() <= TOL, "{o:?}");
+        assert!(o.same_direction);
+    }
+
+    #[test]
+    fn the_hull_holds_the_spans_a_path_reaches_and_one_beyond_at_each_end() {
+        let wave = wave2();
+        let path = PCurve::Line2(Line2::new(Vec2::new(10.3, -3.0), Vec2::Y));
+        let (lo, hi) = near_hull(&wave, (0.0, 37.0), reach_of(&path, (0.0, 6.0), TOL)).expect("the path crosses");
+        assert!(lo < 10.3 && 10.3 < hi && hi - lo < 37.0, "[{lo}, {hi}]");
+        assert_eq!((lo.fract(), hi.fract()), (0.0, 0.0), "bounds of spans");
+        let reaches = reach_of(&path, (0.0, 6.0), TOL);
+        assert!(!reaches(wave.bounding_box(lo, lo + 1.0)) && !reaches(wave.bounding_box(hi - 1.0, hi)));
+        let beside = PCurve::Line2(Line2::new(Vec2::new(3.0, 5.0), Vec2::X));
+        assert_eq!(near_hull(&wave, (0.0, 37.0), reach_of(&beside, (0.0, 20.0), TOL)), None);
+        // A single span: the whole range where it is reached.
+        assert_eq!(
+            near_hull(&path, (0.0, 6.0), reach_of(&wave, (0.0, 37.0), TOL)),
+            Some((0.0, 6.0))
+        );
+    }
+
+    #[test]
+    fn a_line_reaches_the_boxes_its_segment_passes_within_the_tolerance() {
+        let path = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.6, 0.8)));
+        let reaches = reach_of(&path, (0.0, 10.0), TOL);
+        let square = |x: f64, y: f64| Box2::new(Vec2::new(x, y), Vec2::new(x + 1.0, y + 1.0));
+        assert!(reaches(square(2.5, 3.5)), "on the segment");
+        assert!(!reaches(square(5.0, 0.0)), "in the box of the segment, beside it");
+        assert!(!reaches(square(6.5, 8.5)), "on the line beyond the end of the segment");
+        // A box that ends within the tolerance of the segment.
+        let below = 3.0 * 0.8 / 0.6 - 0.5 * TOL;
+        assert!(reaches(Box2::new(
+            Vec2::new(3.0 + 0.5 * TOL, below - 1.0),
+            Vec2::new(4.0, below)
+        )));
+        let wave = wave2();
+        let boxed = reach_of(&wave, (0.0, 37.0), TOL);
+        assert!(boxed(square(5.0, 0.0)) && !boxed(square(5.0, 2.0 + 2.0 * TOL)));
     }
 
     /// The x axis from 0 to 17 as a NURBS of 17 spans.

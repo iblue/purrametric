@@ -5,7 +5,10 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box2, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt, tan};
+use pm_numerics::{
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt,
+    compare_parameters, sqrt, tan,
+};
 
 use crate::test_support::{
     check_curve_derivative_bound, check_curve_derivatives, check_pcurve_derivative_bound, motion, reflection,
@@ -568,6 +571,33 @@ fn boxes_cones_and_spans_hold_the_curve() {
         "the parameter is about the arc length"
     );
     assert!(curve.deviation(t0, t1) <= FIT_ACCURACY);
+}
+
+#[test]
+fn the_spans_of_a_part_are_the_nodes_of_the_whole_inside_it() {
+    // The special case: only the nodes of the pieces over the range are visited. The general one: every node of the
+    // spans of a range around it that lies strictly inside the part, with the ends of the part.
+    let (a, b) = crossed();
+    let curve = IntersectionCurve::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    );
+    let whole = curve.spans(-20.0, 35.0);
+    for (t0, t1) in [
+        (-3.3, 4.1),
+        (0.0, 2.0),
+        (whole[2], whole[5]),
+        (7.25, 7.5),
+        (-20.0, 35.0),
+    ] {
+        let mut expected = vec![t0];
+        expected.extend(whole.iter().copied().filter(|&k| {
+            compare_parameters(k, t0) == Comparison::Greater && compare_parameters(k, t1) == Comparison::Less
+        }));
+        expected.push(t1);
+        assert_eq!(curve.spans(t0, t1), expected, "over [{t0}, {t1}]");
+    }
 }
 
 #[test]

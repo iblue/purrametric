@@ -2724,10 +2724,16 @@ impl CurveEval for IntersectionCurve {
 
     /// The nodes of the pieces of the curve in [t0, t1] with t0 and t1: between two of them the curve is a
     /// polynomial, so that sampling, quadrature and the general ways meet it in smooth pieces.
+    ///
+    /// # Cost
+    /// The pieces over the range, a binary search per chunk and the nodes of the pieces over the range; the nodes of a
+    /// chunk outside the range, which cannot lie inside it, are not visited. One allocation.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let mut spans = vec![t0];
         for piece in self.branch.pieces(t0, t1) {
-            for &k in piece.spline.pieces.breaks() {
+            let breaks = piece.spline.pieces.breaks();
+            let over = piece.spline.pieces.pieces_over(piece.lo, piece.hi);
+            for &k in &breaks[*over.start()..=*over.end() + 1] {
                 let t = k + piece.offset;
                 // A node within the parameter resolution of an end of the range leaves a sliver to it and is no
                 // boundary: the end is the end.
