@@ -251,32 +251,29 @@ impl Builder<'_> {
             "skPoint" => EntityGeometry::Point(PointEntity {
                 point: sketch.point(point("position")?),
             }),
-            "skLineSegment" => {
-                let (start, end) = (point("start")?, point("end")?);
-                if Vec2::new(start.0, start.1).coincides(Vec2::new(end.0, end.1), LINEAR_RESOLUTION) {
-                    // A line not longer than the linear resolution bounds nothing and is no entity of the kernel; its
-                    // ends are one point, which the entities meeting there share.
-                    sketch.merge(start, end);
-                    return Ok(Ok(()));
-                }
-                EntityGeometry::Line(LineEntity {
-                    start: sketch.point(start),
-                    end: sketch.point(end),
-                })
-            }
+            "skLineSegment" => match sketch.line(point("start")?, point("end")?) {
+                Some(line) => line,
+                None => return Ok(Ok(())),
+            },
             "skCircle" => EntityGeometry::Circle(CircleEntity {
                 center: sketch.point(point("center")?),
                 radius: length("radius")?,
             }),
             "skArc" => {
                 let (start, through, end) = (point("start")?, point("mid")?, point("end")?);
-                let arc = arc(start, through, end).ok_or_else(|| unsupported("a degenerate arc"))?;
-                EntityGeometry::Arc(ArcEntity {
-                    center: sketch.point(arc.center),
-                    start: sketch.point(arc.start),
-                    mid: sketch.mid_point(arc.mid),
-                    end: sketch.point(arc.end),
-                })
+                match arc(start, through, end) {
+                    Some(arc) => EntityGeometry::Arc(ArcEntity {
+                        center: sketch.point(arc.center),
+                        start: sketch.point(arc.start),
+                        mid: sketch.mid_point(arc.mid),
+                        end: sketch.point(arc.end),
+                    }),
+                    // Its middle within the linear resolution of its chord: within that resolution it is the chord.
+                    None => match sketch.line(start, end) {
+                        Some(line) => line,
+                        None => return Ok(Ok(())),
+                    },
+                }
             }
             "skEllipse" => {
                 let center = point("center")?;
@@ -1734,6 +1731,19 @@ impl OpenSketch {
         }
     }
 
+    /// The line from `start` to `end`. Empty for a line not longer than the linear resolution, which bounds nothing and is
+    /// no entity of the kernel: its ends become one point, which the entities meeting there share.
+    fn line(&mut self, start: (f64, f64), end: (f64, f64)) -> Option<EntityGeometry<SketchRef>> {
+        if Vec2::new(start.0, start.1).coincides(Vec2::new(end.0, end.1), LINEAR_RESOLUTION) {
+            self.merge(start, end);
+            return None;
+        }
+        Some(EntityGeometry::Line(LineEntity {
+            start: self.point(start),
+            end: self.point(end),
+        }))
+    }
+
     /// A new point that no other entity shares: the middle of an arc.
     fn mid_point(&mut self, p: (f64, f64)) -> SketchRef {
         let edit = self.edits.len();
@@ -2629,6 +2639,23 @@ mod tests {
             let translation = translate(&program).unwrap_or_else(|e| panic!("from {from}: {e:?}"));
             assert_volumes(&translation, &[half]);
         }
+    }
+
+    #[test]
+    fn an_arc_with_its_middle_on_its_chord_is_that_chord() {
+        // A square of side 10 whose last side is an arc through a point of the side, off by 10⁻⁹: the same square.
+        let program = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm}});\n\
+             skLineSegment(sketch, \"E1\", {{\"start\": v(10, 0) * mm, \"end\": v(10, 10) * mm}});\n\
+             skLineSegment(sketch, \"E2\", {{\"start\": v(10, 10) * mm, \"end\": v(0, 10) * mm}});\n\
+             skArc(sketch, \"E3\", {{\"start\": v(0, 10) * mm, \"mid\": v(0.000000001, 5) * mm, \"end\": v(0, 0) * \
+             mm}});\nskSolve(sketch);\n{}",
+            extrude("F1", ALL_REGIONS, 1.0)
+        );
+        let translation = translate(&program).expect("translated");
+        assert_volumes(&translation, &[100.0]);
     }
 
     #[test]
