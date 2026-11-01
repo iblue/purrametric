@@ -8,15 +8,14 @@
 //! refines; the closed form is an optimization tested against it.
 //!
 //! A blend surface is a circle in v at every u: its projection is closed in v and searched in u only
-//! ([`BlendProjection`]), a special case of the general way tested against it.
+//! ([`pm_geometry::BlendSurface::nearest`]), a special case of the general way tested against it.
 
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    AnalyticSurface, BlendSurface, CurveEval, ExtrusionSurface, ParameterAxis, SectionCircle, Surface, SurfaceEval,
-    clamp_periodic, representative_in,
+    AnalyticSurface, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, BoxTree, Comparison, Newton, Vec2, Vec3, classify, compare_exact, larger_exact, smaller_exact,
@@ -40,7 +39,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
         Surface::Nurbs(_) => project_general(surface, point, uv),
-        Surface::Blend(b) => BlendProjection::new(surface, b, uv).project(surface, point, uv),
+        Surface::Blend(b) => b.nearest(point, uv, PROJECTION_TARGET),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
 }
@@ -559,191 +558,21 @@ impl NearestAreas {
     }
 }
 
-/// The projection onto a blend surface over a range, closed in v: the line of constant u is a circle
-/// ([`SectionCircle`]), whose point nearest to p over the range of v is the nearest place of the circle or, outside the
-/// range, the end of it nearer in angle. What is left is the distance g(u) from the circle at u, sampled at
-/// [`DISTANCE_SAMPLES`] start values per span of the fit in u (the ends included), a special case of the general way
-/// ([`General`]) with the grid in v replaced by the closed form. From every inner sample that is a local minimum of g
-/// (not larger than its inner neighbours, as the general way compares inner values), Newton refines: in two unknowns
-/// on the gradient of ½·|S − p|², bounded by the range, from the place on the circle; where that place is an end of
-/// the range of v, in one unknown along the side of the rim there ([`side_foot`]). A sample at an end of the range in u
-/// is exact on its circle, the side of the rim there. The samples are candidates, a start from which Newton does not
-/// converge contributes only itself, the smallest distance wins, on equal distances the smallest (u, v); the distance
-/// returned is measured on the surface at the winner.
-///
-/// The spans of u are visited by the distance of the box of the surface over them from the point, nearest first, and
-/// one farther than the best candidate so far is left out, as the general way leaves out its areas.
-///
-/// Decision: closed in v instead of the general way. The general way samples [`DISTANCE_SAMPLES`]² start values on
-/// each quarter of the turn of a span and starts Newton in two unknowns from the minima of the grid; on the rounds of
-/// revolved parts the projections onto the blend surface (the probes of the intersection of a curve with it) were
-/// two thirds of the time of the fillet. Closed in v the samples are a circle each, [`DISTANCE_SAMPLES`] per span, and
-/// Newton starts on the circle, the foot in v already found. The circles at the samples do not depend on the point and
-/// are kept for every later projection, per span allocated when the span is first touched, as the general way keeps
-/// its points.
-///
-/// Rejected: Newton in u alone on g. Off the closed form by the accuracy of the fit (whose X and Y are perpendicular
-/// and equally long only within it), it would need the same refinement on the surface at the end, and its derivative
-/// jumps where the place on the circle reaches an end of the range of v.
-///
-/// Invariant: `circles` holds a cell per span of u, each with a cell per start value the span owns
-/// ([`owned_starts`]); `areas` has a box per span of u, the union of the boxes of its areas over the range of v.
-/// Established by [`BlendProjection::new`].
-struct BlendProjection<'s> {
-    blend: &'s BlendSurface,
-    starts: Vec<f64>,
-    spans: usize,
-    areas: NearestAreas,
-    circles: Vec<OnceCell<Box<[OnceCell<SectionCircle>]>>>,
-}
-
-/// A sample of the projection onto a blend surface: its place v on the circle within the range of v, whether that is
-/// the nearest place of the circle (and not an end of the range nearer to it), and its distance from the point.
-#[derive(Clone, Copy)]
-struct CircleSample {
-    v: f64,
-    free: bool,
-    distance: f64,
-}
-
-impl<'s> BlendProjection<'s> {
-    /// The blend surface `blend` (which `surface` is) over `uv`, prepared for [`BlendProjection::project`].
-    ///
-    /// # Preconditions
-    /// `uv` is finite.
-    ///
-    /// # Cost
-    /// The spans, the boxes of the span areas ([`SurfaceEval::span_boxes`]) and the tree of a box per span of u; a
-    /// few allocations.
-    fn new(surface: &Surface, blend: &'s BlendSurface, uv: Box2) -> BlendProjection<'s> {
-        assert!(
-            uv.is_finite(),
-            "the projection onto a blend surface needs a finite range, got {uv:?}"
-        );
-        let (us, vs) = surface.spans(uv);
-        let (spans, spans_v) = ((us.len() - 1).max(1), (vs.len() - 1).max(1));
-        let boxes = surface.span_boxes(uv);
-        assert_eq!(
-            boxes.len(),
-            spans * spans_v,
-            "a surface has a box per span area of its spans"
-        );
-        let boxes = boxes
-            .chunks(spans_v)
-            .map(|row| row.iter().fold(Box3::empty(), |b, r| b.union(r)))
-            .collect();
-        let starts = distance_samples(&us);
-        let circles = (0..spans).map(|_| OnceCell::new()).collect();
-        BlendProjection {
-            blend,
-            starts,
-            spans,
-            areas: NearestAreas::new(boxes),
-            circles,
-        }
-    }
-
-    /// The circle at start value i, evaluated on first use.
-    fn circle(&self, i: usize) -> SectionCircle {
-        let k = (i / DISTANCE_SAMPLES).min(self.spans - 1);
-        let owned = owned_starts(self.starts.len(), self.spans, k);
-        let span = self.circles[k].get_or_init(|| (0..owned.len()).map(|_| OnceCell::new()).collect());
-        *span[i - owned.start].get_or_init(|| self.blend.circle(self.starts[i]))
-    }
-
-    /// The sample of `p` at start value i over the range [v0, v1] of v.
-    fn sample(&self, i: usize, p: Vec3, (v0, v1): (f64, f64)) -> CircleSample {
-        let circle = self.circle(i);
-        let nearest = circle.nearest_place(p);
-        let free = representative_in(nearest, v0, v1, Some(TAU));
-        let v = free.unwrap_or_else(|| clamp_periodic(nearest, v0, v1, Some(TAU)));
-        CircleSample {
-            v,
-            free: free.is_some(),
-            distance: p.dist(circle.at(v)),
-        }
-    }
-
-    /// The projection of `p` onto the blend surface `s` over `uv`, for which this was prepared: see the type.
-    ///
-    /// # Cost
-    /// Per span of u whose box comes within the best distance (usually a few): [`DISTANCE_SAMPLES`] samples and two
-    /// beside them (an arc tangent and a sine and cosine each), and a Newton solve per local minimum; the circles of a
-    /// span evaluated once for all projections. No allocation but the circles of a span touched first and the order
-    /// of the spans.
-    fn project(&self, s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
-        let n = self.starts.len();
-        let range_v = (uv.min.y, uv.max.y);
-        let rim = |i: usize| i == 0 || i + 1 == n;
-        let mut best = None;
-        for (reach, k) in self.areas.nearest_first(p) {
-            if best.is_some_and(|(_, d): (Vec2, f64)| farther_than_best(reach, d)) {
-                break;
-            }
-            let owned = owned_starts(n, self.spans, k);
-            // The samples the span owns and their neighbours on both sides, which decide its local minima.
-            let first = owned.start.saturating_sub(1);
-            let last = (owned.end + 1).min(n);
-            let mut samples = [CircleSample {
-                v: 0.0,
-                free: false,
-                distance: 0.0,
-            }; DISTANCE_SAMPLES + 3];
-            for i in first..last {
-                samples[i - first] = self.sample(i, p, range_v);
-            }
-            let at = |i: usize| samples[i - first];
-            for i in owned.clone() {
-                better(&mut best, Vec2::new(self.starts[i], at(i).v), at(i).distance);
-            }
-            for i in owned {
-                let neighbours = [i.checked_sub(1), (i + 1 < n).then_some(i + 1)];
-                let lowest = neighbours.into_iter().flatten().all(|j| {
-                    rim(j)
-                        || compare_exact(
-                            at(i).distance,
-                            at(j).distance,
-                            "distances of samples: a local minimum starts Newton, a tie from both",
-                        ) != Ordering::Greater
-                });
-                if rim(i) || !lowest {
-                    continue;
-                }
-                let start = Vec2::new(self.starts[i], at(i).v);
-                let foot = if at(i).free {
-                    s.foot(p, start, uv, PROJECTION_TARGET).ok()
-                } else {
-                    side_foot(s, p, ParameterAxis::U, start.y, start.x, (uv.min.x, uv.max.x))
-                };
-                if let Some(q) = foot {
-                    better(&mut best, q, p.dist(s.eval(q.x, q.y)));
-                }
-            }
-        }
-        let (at, _) = best.expect("a range has a span of u with its samples");
-        (at, p.dist(s.eval(at.x, at.y)))
-    }
-}
-
 /// A surface over a range prepared for many projections, as [`crate::curve_distance::Onto`] prepares a curve: for the
 /// general projection its start values and the boxes of its span areas, computed once, so that the many projections
 /// onto the same range (the probes of the intersection of a curve with the surface) do not compute them again; the
-/// other types need nothing.
+/// other types need nothing (a blend surface keeps the bounds of its spans with its fit,
+/// [`pm_geometry::BlendSurface::nearest`]).
+///
+/// Invariant: `general` holds the general projection for a NURBS surface and nothing for any other. Established by
+/// [`OntoSurface::new`].
 ///
 /// # Cost
-/// For a NURBS surface that of preparing the general projection, for a blend surface that of its projection
-/// ([`BlendProjection::new`]); nothing otherwise.
+/// For a NURBS surface that of preparing the general projection; nothing otherwise.
 pub(crate) struct OntoSurface<'s> {
     surface: &'s Surface,
     uv: Box2,
-    prepared: Prepared<'s>,
-}
-
-/// What [`OntoSurface`] prepared: the general projection, that onto a blend surface, or nothing.
-enum Prepared<'s> {
-    General(General),
-    Blend(BlendProjection<'s>),
-    Nothing,
+    general: Option<General>,
 }
 
 impl<'s> OntoSurface<'s> {
@@ -753,31 +582,27 @@ impl<'s> OntoSurface<'s> {
     /// Those of [`project`]; `uv` is finite for a NURBS or a blend surface.
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
-        let prepared = match surface {
-            Surface::Nurbs(_) => Prepared::General(General::new(surface, uv)),
-            Surface::Blend(b) => Prepared::Blend(BlendProjection::new(surface, b, uv)),
+        let general = match surface {
+            Surface::Nurbs(_) => Some(General::new(surface, uv)),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
-            | Surface::Extrusion(_) => Prepared::Nothing,
+            | Surface::Blend(_)
+            | Surface::Extrusion(_) => None,
         };
-        OntoSurface { surface, uv, prepared }
+        OntoSurface { surface, uv, general }
     }
 
     /// The projection of `point`, as [`project`] gives it.
     pub(crate) fn project(&self, point: Vec3) -> (Vec2, f64) {
-        match &self.prepared {
-            Prepared::General(general) => {
+        match &self.general {
+            Some(general) => {
                 Trace::count(Counter::Projections, 1);
                 general.project(self.surface, point, self.uv)
             }
-            Prepared::Blend(blend) => {
-                Trace::count(Counter::Projections, 1);
-                blend.project(self.surface, point, self.uv)
-            }
-            Prepared::Nothing => project(self.surface, point, self.uv),
+            None => project(self.surface, point, self.uv),
         }
     }
 }

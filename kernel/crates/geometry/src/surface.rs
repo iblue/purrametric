@@ -475,53 +475,7 @@ impl Surface {
     /// assert!((uv.x - 3.0).abs() < 1e-9 && (uv.y - 4.0).abs() < 1e-9);
     /// ```
     pub fn foot(&self, p: Vec3, start: Vec2, region: Box2, accuracy: f64) -> Result<Vec2, SolveError> {
-        assert!(
-            compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
-            "the accuracy of a foot is positive, got {accuracy}"
-        );
-        assert!(
-            !region.is_empty(),
-            "a foot is sought in a region that is not empty, got {region:?}"
-        );
-        let start = Vec2::new(
-            clamp_exact(
-                start.x,
-                region.min.x,
-                region.max.x,
-                "a start clamped into the region as given, the contract of the function",
-            ),
-            clamp_exact(
-                start.y,
-                region.min.y,
-                region.max.y,
-                "a start clamped into the region as given, the contract of the function",
-            ),
-        );
-        let first = self.derivatives(start.x, start.y, 1);
-        let scale = larger_exact(
-            first.at(1, 0).length(),
-            first.at(0, 1).length(),
-            "speeds along both directions, the larger of which measures along the surface; a tie changes nothing",
-        );
-        // A speed is a length per unit of parameter: without a scale of the parameters there is no tolerance derived
-        // for it. Only a scale of 0 measures nothing; on a small one that it cannot use, Newton fails cleanly.
-        if compare_exact(
-            scale,
-            0.0,
-            "a speed has no derived tolerance without a scale of the parameters: only 0 measures nothing, and Newton \
-             fails cleanly on a small one",
-        ) == Ordering::Equal
-        {
-            return Err(SolveError::Singular);
-        }
-        let x = Newton::solve(
-            |x: &[f64; 2]| self.derivatives(x[0], x[1], 2).squared_distance_derivatives(p),
-            [start.x, start.y],
-            [region.min.x, region.min.y],
-            [region.max.x, region.max.y],
-            accuracy * scale,
-        )?;
-        Ok(Vec2::new(x[0], x[1]))
+        foot(self, p, start, region, accuracy)
     }
 
     /// The surface as an analytic one whose signed distance is a distance near the whole surface
@@ -538,6 +492,74 @@ impl Surface {
         };
         implicit.is_implicit().then_some(implicit)
     }
+}
+
+/// [`Surface::foot`] on any surface: Newton on the gradient of ½·|S − p|² from `start` clamped into `region`, see
+/// there for the parameters, the errors and the cost. Generic, so that a type of surface that seeks its feet itself
+/// (the blend surface, [`BlendSurface::nearest`]) refines them by the same Newton.
+///
+/// # Preconditions
+/// `region` is not empty; `accuracy` > 0.
+///
+/// # Errors
+/// As for [`Surface::foot`].
+///
+/// # Cost
+/// As for [`Surface::foot`].
+pub(crate) fn foot<S: SurfaceEval + ?Sized>(
+    s: &S,
+    p: Vec3,
+    start: Vec2,
+    region: Box2,
+    accuracy: f64,
+) -> Result<Vec2, SolveError> {
+    assert!(
+        compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
+        "the accuracy of a foot is positive, got {accuracy}"
+    );
+    assert!(
+        !region.is_empty(),
+        "a foot is sought in a region that is not empty, got {region:?}"
+    );
+    let start = Vec2::new(
+        clamp_exact(
+            start.x,
+            region.min.x,
+            region.max.x,
+            "a start clamped into the region as given, the contract of the function",
+        ),
+        clamp_exact(
+            start.y,
+            region.min.y,
+            region.max.y,
+            "a start clamped into the region as given, the contract of the function",
+        ),
+    );
+    let first = s.derivatives(start.x, start.y, 1);
+    let scale = larger_exact(
+        first.at(1, 0).length(),
+        first.at(0, 1).length(),
+        "speeds along both directions, the larger of which measures along the surface; a tie changes nothing",
+    );
+    // A speed is a length per unit of parameter: without a scale of the parameters there is no tolerance derived
+    // for it. Only a scale of 0 measures nothing; on a small one that it cannot use, Newton fails cleanly.
+    if compare_exact(
+        scale,
+        0.0,
+        "a speed has no derived tolerance without a scale of the parameters: only 0 measures nothing, and Newton \
+         fails cleanly on a small one",
+    ) == Ordering::Equal
+    {
+        return Err(SolveError::Singular);
+    }
+    let x = Newton::solve(
+        |x: &[f64; 2]| s.derivatives(x[0], x[1], 2).squared_distance_derivatives(p),
+        [start.x, start.y],
+        [region.min.x, region.min.y],
+        [region.max.x, region.max.y],
+        accuracy * scale,
+    )?;
+    Ok(Vec2::new(x[0], x[1]))
 }
 
 /// An analytic surface with a signed distance, borrowed from a [`Surface`]: what tracing an intersection uses to let

@@ -40,7 +40,7 @@ use std::hash::Hasher;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
-use pm_cache::ChainCache;
+use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
     Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
@@ -65,11 +65,21 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
-use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
+use crate::periodic::{
+    ANGLE_SPAN, angle_spans, clamp_periodic, periods_between, periods_from, periods_up_to, representative_from,
+    representative_in,
+};
 use crate::pieces::{Join, PIECE_DEGREE, Pieces, SplineEnds};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
+
+mod nearest;
+mod tube;
+
+pub use nearest::BLEND_FOOT_HALVINGS;
+use nearest::SpanIndex;
+pub use tube::TUBE_CONE_HALVINGS;
 
 /// The divisor of the length L of [t0, t1] for the first chunk of the fit of a blend surface beyond each end: chunk
 /// k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end.
@@ -173,6 +183,25 @@ impl SectionPoint {
         let (xx, xy, yy) = (self.x.dot(self.x), self.x.dot(self.y), self.y.dot(self.y));
         SymmetricEigen2::new(xx, xy, yy).larger_root()
     }
+
+    /// The box of the points centre + cos v · x + sin v · y over all v (the circle of a cross section, an ellipse for
+    /// any x and y): per coordinate the centre ± the amplitude of that coordinate of cos v · x + sin v · y
+    /// ([`Wave::amplitude`]), where the wave reaches its extremes.
+    ///
+    /// # Cost
+    /// Three square roots.
+    pub fn circle_box(&self) -> Box3 {
+        let reach = |axis: usize| {
+            Wave::new(
+                self.centre.component(axis),
+                self.x.component(axis),
+                self.y.component(axis),
+            )
+            .amplitude()
+        };
+        let reach = Vec3::new(reach(0), reach(1), reach(2));
+        Box3::new(self.centre - reach, self.centre + reach)
+    }
 }
 
 impl SectionCircle {
@@ -199,6 +228,24 @@ impl SectionCircle {
     pub fn nearest_place(&self, p: Vec3) -> f64 {
         let d = p - self.centre;
         atan2(d.dot(self.y), d.dot(self.x))
+    }
+
+    /// The place of the point of the arc over [v0, v1] nearest to `p`, and whether it is the nearest place of the
+    /// whole circle ([`SectionCircle::nearest_place`]) rather than an end of the arc: the representative of the nearest
+    /// place in [v0, v1] where it lies on the arc, otherwise the end nearer to it in angle, at which the distance is
+    /// least along the arc because it falls monotonically towards the nearest place in both directions.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite.
+    ///
+    /// # Cost
+    /// O(1): an arc tangent.
+    pub fn nearest_in(&self, p: Vec3, v0: f64, v1: f64) -> (f64, bool) {
+        let nearest = self.nearest_place(p);
+        match representative_in(nearest, v0, v1, Some(TAU)) {
+            Some(v) => (v, true),
+            None => (clamp_periodic(nearest, v0, v1, Some(TAU)), false),
+        }
     }
 
     /// The circle through the fitted cross section, with the place v as its parameter: centre M, the frame of the
@@ -364,6 +411,8 @@ pub struct SectionFit {
     contact_error: [f64; 2],
     /// Why the range of u ends at the outer side of this chunk; empty if a further chunk may follow.
     limit: Option<DomainLimit>,
+    /// The spans of the spline with their bounds for the search of the nearest point, built on first use.
+    spans: Cache<SpanIndex>,
 }
 
 /// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
@@ -1637,6 +1686,7 @@ impl BlendSurface {
                     error: fitted.error,
                     contact_error: fitted.contact_error,
                     limit: None,
+                    spans: Cache::new(),
                 })
             }
             Err(_) => {
@@ -1786,6 +1836,7 @@ impl BlendSurface {
                 error: fitted.error,
                 contact_error: fitted.contact_error,
                 limit,
+                spans: Cache::new(),
             }),
             Err(_) => self.shortened(ahead, k, inner, outer, &marched, join),
         }
@@ -1854,6 +1905,7 @@ impl BlendSurface {
                     error: fitted.error,
                     contact_error: fitted.contact_error,
                     limit: Some(DomainLimit::Singular),
+                    spans: Cache::new(),
                 });
             }
         }
@@ -2081,11 +2133,25 @@ impl BlendSurface {
     /// # Cost
     /// One evaluation of the fit, its chunk built on first use.
     pub fn circle(&self, u: f64) -> SectionCircle {
+        let c = self.local_circle(u);
+        SectionCircle {
+            centre: self.placement.apply_point(c.centre),
+            x: self.placement.apply_vector(c.x),
+            y: self.placement.apply_vector(c.y),
+        }
+    }
+
+    /// The fitted cross section at u as a circle in the space of the definition, without the placement: what
+    /// [`BlendSurface::circle`] places.
+    ///
+    /// # Cost
+    /// One evaluation of the fit, its chunk built on first use.
+    fn local_circle(&self, u: f64) -> SectionCircle {
         let p = self.fitted(u, 0)[0];
         SectionCircle {
-            centre: self.placement.apply_point(p.centre),
-            x: self.placement.apply_vector(p.x),
-            y: self.placement.apply_vector(p.y),
+            centre: p.centre,
+            x: p.x,
+            y: p.y,
         }
     }
 
@@ -2537,6 +2603,36 @@ fn nearest_solution(known: &BTreeMap<i64, Solution>, u: f64) -> Solution {
         .expect("the nearest solution lies next to u")
 }
 
+/// The derivatives up to `order` at the place v of the surface whose cross section and its derivatives by u are
+/// `fitted` (as [`BlendSurface::fitted`] gives them): ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the point
+/// mapped by `point` and the derivatives by `vector` (the placement, or nothing in the space of the definition).
+///
+/// # Preconditions
+/// `order` ≤ [`crate::derivatives::MAX_DERIVATIVE_ORDER`], the derivatives `fitted` holds.
+///
+/// # Cost
+/// A sine and a cosine per order in v, O(order²) operations on vectors, no allocation.
+fn section_derivatives(
+    fitted: &[SectionPoint; 4],
+    v: f64,
+    order: usize,
+    point: impl Fn(Vec3) -> Vec3,
+    vector: impl Fn(Vec3) -> Vec3,
+) -> SurfaceDerivatives {
+    let mut d = SurfaceDerivatives::new(order);
+    for (i, pi) in fitted.iter().enumerate().take(order + 1) {
+        for j in 0..=order - i {
+            let (c, s) = cos_sin_derivative(v, j);
+            let mut value = pi.x * c + pi.y * s;
+            if j == 0 {
+                value = value + pi.centre;
+            }
+            d.set(i, j, if i + j == 0 { point(value) } else { vector(value) });
+        }
+    }
+    d
+}
+
 /// The pieces of v between neighbouring boundaries `vs` of [`angle_spans`]; for a range of one value (a line of
 /// constant v) the one piece of no width there, so that the line has its patches of no width in v, as a cross curve
 /// has them of no width in u. Without it the box of a line of constant v was empty, and every bound built on it
@@ -2555,29 +2651,16 @@ impl SurfaceEval for BlendSurface {
         self.placement.apply_point(p.centre + p.x * cos(v) + p.y * sin(v))
     }
 
-    /// ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the derivatives of the fit in u and of the circle in v.
+    /// ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the derivatives of the fit in u and of the circle in v
+    /// ([`section_derivatives`]), with the placement.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
-        let p = self.fitted(u, order);
-        let mut d = SurfaceDerivatives::new(order);
-        for (i, pi) in p.iter().enumerate().take(order + 1) {
-            for j in 0..=order - i {
-                let (c, s) = cos_sin_derivative(v, j);
-                let mut value = pi.x * c + pi.y * s;
-                if j == 0 {
-                    value = value + pi.centre;
-                }
-                d.set(
-                    i,
-                    j,
-                    if i + j == 0 {
-                        self.placement.apply_point(value)
-                    } else {
-                        self.placement.apply_vector(value)
-                    },
-                );
-            }
-        }
-        d
+        section_derivatives(
+            &self.fitted(u, order),
+            v,
+            order,
+            |p| self.placement.apply_point(p),
+            |d| self.placement.apply_vector(d),
+        )
     }
 
     /// (S_u × S_v) / |S_u × S_v| from the derivatives with the placement, which keeps the orientation of a mirror
@@ -2896,12 +2979,12 @@ mod tests {
     /// agree within its target, which near the axis of a torus moves the contact points by a few times that.
     const SECTION_MATCH: f64 = pm_numerics::LINEAR_RESOLUTION / pm_numerics::TARGET_DIVISOR;
 
-    fn circular(law: Law) -> Arc<BlendSection> {
+    pub(super) fn circular(law: Law) -> Arc<BlendSection> {
         Arc::new(BlendSection::Circular(law))
     }
 
     /// The parameters of edge(t0) on both supports, as the operation finds them on the curves of the edge.
-    fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
+    pub(super) fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
         let p = edge.eval(t0);
         [left, right].map(|s| s.uv_of(p, Vec2::ZERO).expect("an analytic support"))
     }
@@ -3590,7 +3673,7 @@ mod tests {
     }
 
     /// The blend of the box edge with the radius growing linearly from 1 to 3 over the edge of length 10.
-    fn growing() -> BlendSurface {
+    pub(super) fn growing() -> BlendSurface {
         let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
@@ -3609,7 +3692,7 @@ mod tests {
 
     /// The round of radius 1 of the rim of radius 5 of a cylinder over the first two radians, not folded: a fit of
     /// several knots in u.
-    fn rim_round() -> BlendSurface {
+    pub(super) fn rim_round() -> BlendSurface {
         let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
         let mantle = Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
@@ -3631,8 +3714,32 @@ mod tests {
         .expect("a cross section everywhere")
     }
 
+    /// The round of radius 1 of the rim of radius 5 of a cylinder over the whole turn: a closed edge, whose blend
+    /// repeats in u with the period 2π.
+    pub(super) fn closed_rim() -> BlendSurface {
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.0,
+            2.0 * PI,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+        )
+        .expect("a cross section everywhere")
+    }
+
     /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
-    fn box_round() -> BlendSurface {
+    pub(super) fn box_round() -> BlendSurface {
         let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
@@ -4030,7 +4137,7 @@ mod tests {
     /// The round of radius 1 inside a cylinder of radius 5 about z, above the plane z = 0, along the line y = 5 in
     /// that plane, which touches the cylinder at the origin, over [0, 1]: the centre runs on the circle of radius 4 at
     /// height 1, at x = u in the plane of the cross section, and folds at u = ±4, where that plane leaves the circle.
-    fn folding() -> BlendSurface {
+    pub(super) fn folding() -> BlendSurface {
         let mantle = Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
             5.0,
@@ -4177,6 +4284,53 @@ mod tests {
             .fold(0.0, f64::max);
         let radius = oblique.largest_radius();
         assert!(radius >= walk && radius - walk < 1e-7, "{radius} against {walk}");
+    }
+
+    #[test]
+    fn the_box_of_the_circle_of_a_section_point_is_that_of_a_dense_walk() {
+        // A circle and an oblique ellipse: every point of a dense walk in the box, and the box no larger than the walk.
+        for (x, y) in [
+            (Vec3::new(0.0, 3.0, 4.0), Vec3::new(5.0, 0.0, 0.0)),
+            (Vec3::new(1.0, 0.5, 0.0), Vec3::new(0.8, 1.0, -0.3)),
+        ] {
+            let p = SectionPoint {
+                centre: Vec3::new(1.0, 2.0, 3.0),
+                x,
+                y,
+                left: Vec2::ZERO,
+                right: Vec2::ZERO,
+            };
+            let bounds = p.circle_box();
+            let walk = Box3::from_points((0..20_000).map(|k| {
+                let (s, c) = sin_cos(TAU * k as f64 / 20_000.0);
+                p.centre + p.x * c + p.y * s
+            }));
+            assert!(bounds.expanded(1e-12).contains(walk.min) && bounds.expanded(1e-12).contains(walk.max));
+            assert!(walk.expanded(1e-7).contains(bounds.min) && walk.expanded(1e-7).contains(bounds.max));
+        }
+    }
+
+    #[test]
+    fn the_nearest_place_on_an_arc_is_that_of_a_dense_walk_over_it() {
+        // On the whole circle and on arcs that hold the nearest place, miss it, or wrap past a turn: the place is on
+        // the arc, free exactly where the nearest place of the circle lies on it, and no point of the walk is nearer.
+        let b = growing();
+        let circle = b.circle(3.7);
+        let on = b.eval(3.7, 0.7);
+        for offset in [Vec3::ZERO, Vec3::new(0.0, 4.0, -1.5), Vec3::new(1.0, -2.0, 5.0)] {
+            let p = on + offset;
+            let nearest = circle.nearest_place(p);
+            for (v0, v1) in [(-PI, PI), (-0.5, 1.5), (1.0, 2.5), (-3.0, -1.0), (2.0, 9.0)] {
+                let (v, free) = circle.nearest_in(p, v0, v1);
+                assert!(v0 <= v && v <= v1, "{v} on [{v0}, {v1}]");
+                assert_eq!(free, representative_in(nearest, v0, v1, Some(TAU)).is_some());
+                let walk = 20_000;
+                let least = (0..=walk)
+                    .map(|k| p.dist(circle.at(v0 + (v1 - v0) * k as f64 / walk as f64)))
+                    .fold(f64::INFINITY, f64::min);
+                assert!(p.dist(circle.at(v)) <= least + 1e-9, "{p:?} on [{v0}, {v1}]");
+            }
+        }
     }
 
     #[test]
