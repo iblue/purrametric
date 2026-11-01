@@ -4,12 +4,14 @@
 //! bisection and the steps, whose result is bounded by the target of the search, not decided by one comparison.
 
 use std::cmp::Ordering;
+use std::ops::{Add, Mul, Sub};
 
 use pm_trace::{Counter, Trace};
 
 use crate::accuracy::{PARAMETER_RESOLUTION, parameter_resolution_at, same_parameter};
 use crate::bernstein::{
-    BERNSTEIN_CAPACITY, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, power_to_bernstein,
+    BERNSTEIN_CAPACITY, bernstein_product, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
+    power_to_bernstein,
 };
 use crate::compare::compare_exact;
 use crate::linalg::max_abs;
@@ -252,6 +254,28 @@ impl Polynomial {
         self.b
     }
 
+    /// The roots in [a, b] at which the polynomial changes its sign (and exact zeros at the points of the subdivision),
+    /// ascending, as [`Polynomial::real_roots`] finds them but without the touching roots of even multiplicity, which
+    /// it finds among the roots of the derivative: where a function whose derivative this is turns.
+    ///
+    /// # Preconditions
+    /// The polynomial is not identically zero.
+    ///
+    /// # Cost
+    /// O(n² · (roots · depth)), without the roots of the derivatives; allocations per subdivision.
+    pub fn sign_changes(&self) -> Vec<f64> {
+        assert!(
+            self.coefficients.iter().any(|&c| c != 0.0),
+            "the roots of the zero polynomial are every point"
+        );
+        merge_close(
+            sign_change_roots(&self.coefficients, self.t_resolution())
+                .into_iter()
+                .map(|t| self.at(t))
+                .collect(),
+        )
+    }
+
     /// The value at x, by de Casteljau's algorithm. Outside [a, b] the same polynomial, extrapolated.
     ///
     /// # Cost
@@ -338,6 +362,135 @@ impl Polynomial {
             .into_iter()
             .map(|t| self.at(t))
             .collect()
+    }
+
+    /// True if every coefficient is exactly zero: the polynomial that vanishes everywhere, which has no roots of its
+    /// own ([`Polynomial::real_roots`]).
+    pub fn is_zero(&self) -> bool {
+        self.coefficients.iter().all(|&c| c == 0.0)
+    }
+
+    /// The polynomial times the scalar `factor`, over the same interval.
+    ///
+    /// # Cost
+    /// O(n), one allocation.
+    pub fn scaled(&self, factor: f64) -> Polynomial {
+        Polynomial {
+            coefficients: self.coefficients.iter().map(|&c| c * factor).collect(),
+            ..*self
+        }
+    }
+
+    /// The derivative in x over the same interval, of degree n − 1 (degree 0 stays the zero constant): the forward
+    /// differences of the Bernstein coefficients times n / (b − a).
+    ///
+    /// # Cost
+    /// O(n), one allocation.
+    pub fn derivative(&self) -> Polynomial {
+        let n = self.degree();
+        let coefficients = if n == 0 {
+            vec![0.0]
+        } else {
+            let factor = n as f64 / (self.b - self.a);
+            (0..n)
+                .map(|i| (self.coefficients[i + 1] - self.coefficients[i]) * factor)
+                .collect()
+        };
+        Polynomial { coefficients, ..*self }
+    }
+
+    /// The Bernstein coefficients of the same polynomial raised to the degree `degree`, by repeated elevation:
+    /// c′ᵢ = i / (n + 1) · cᵢ₋₁ + (1 − i / (n + 1)) · cᵢ.
+    ///
+    /// # Preconditions
+    /// `degree` ≥ the degree of the polynomial.
+    fn elevated(&self, degree: usize) -> Vec<f64> {
+        assert!(
+            degree >= self.degree(),
+            "a polynomial of degree {} is not lowered to {degree} by elevation",
+            self.degree()
+        );
+        let mut c = self.coefficients.clone();
+        while c.len() <= degree {
+            let n1 = c.len() as f64;
+            let mut next = Vec::with_capacity(c.len() + 1);
+            next.push(c[0]);
+            for i in 1..c.len() {
+                let w = i as f64 / n1;
+                next.push(c[i - 1] * w + c[i] * (1.0 - w));
+            }
+            next.push(c[c.len() - 1]);
+            c = next;
+        }
+        c
+    }
+
+    /// a + `sign` · b over their common interval, of the degree of the larger.
+    ///
+    /// # Preconditions
+    /// Both live on the same interval.
+    fn combined(&self, other: &Polynomial, sign: f64) -> Polynomial {
+        assert!(
+            self.a == other.a && self.b == other.b,
+            "polynomials in Bernstein form are added over the same interval, got [{}, {}] and [{}, {}]",
+            self.a,
+            self.b,
+            other.a,
+            other.b
+        );
+        let degree = self.degree().max(other.degree());
+        let (x, y) = (self.elevated(degree), other.elevated(degree));
+        Polynomial {
+            coefficients: x.iter().zip(&y).map(|(p, q)| p + sign * q).collect(),
+            ..*self
+        }
+    }
+}
+
+/// The sum over the common interval, of the degree of the larger: the Bernstein coefficients after raising the lower
+/// degree to the higher.
+///
+/// Preconditions: both live on the same interval. Cost: O(n²) for the elevation, a few allocations.
+impl Add for Polynomial {
+    type Output = Polynomial;
+
+    fn add(self, other: Polynomial) -> Polynomial {
+        self.combined(&other, 1.0)
+    }
+}
+
+/// The difference over the common interval, as for the sum.
+impl Sub for Polynomial {
+    type Output = Polynomial;
+
+    fn sub(self, other: Polynomial) -> Polynomial {
+        self.combined(&other, -1.0)
+    }
+}
+
+/// The product over the common interval, of degree m + n ([`bernstein_product`]).
+///
+/// Preconditions: both live on the same interval; m + n < [`BERNSTEIN_CAPACITY`]. Cost: O(m · n), one allocation.
+impl Mul for Polynomial {
+    type Output = Polynomial;
+
+    fn mul(self, other: Polynomial) -> Polynomial {
+        assert!(
+            self.a == other.a && self.b == other.b,
+            "polynomials in Bernstein form are multiplied over the same interval, got [{}, {}] and [{}, {}]",
+            self.a,
+            self.b,
+            other.a,
+            other.b
+        );
+        let degree = self.degree() + other.degree();
+        assert!(
+            degree < BERNSTEIN_CAPACITY,
+            "a product of degree {degree} has more than {BERNSTEIN_CAPACITY} coefficients"
+        );
+        let mut coefficients = vec![0.0; degree + 1];
+        bernstein_product(&self.coefficients, &other.coefficients, &mut coefficients);
+        Polynomial { coefficients, ..self }
     }
 }
 
@@ -636,6 +789,40 @@ mod tests {
         let p = Polynomial::new(&[0.25, -1.0, 1.0], -2.0, 3.0);
         assert_eq!(merge_close(p.quadratic_roots()), vec![0.5]);
         assert_eq!(merge_close(p.subdivision_roots()), vec![0.5]);
+    }
+
+    #[test]
+    fn sums_products_and_derivatives_agree_with_the_values() {
+        let p = Polynomial::new(&[0.5, -1.0, 2.0], -1.0, 3.0);
+        let q = Polynomial::new(&[1.0, 0.25, -0.5, 0.1], -1.0, 3.0);
+        let (sum, difference, product) = (p.clone() + q.clone(), p.clone() - q.clone(), p.clone() * q.clone());
+        let slope = q.derivative();
+        assert_eq!((sum.degree(), product.degree(), slope.degree()), (3, 5, 2));
+        for x in [-1.0, -0.2, 0.0, 1.3, 3.0] {
+            assert!((sum.eval(x) - (p.eval(x) + q.eval(x))).abs() < 1e-12);
+            assert!((difference.eval(x) - (p.eval(x) - q.eval(x))).abs() < 1e-12);
+            assert!((product.eval(x) - p.eval(x) * q.eval(x)).abs() < 1e-12);
+            assert!((slope.eval(x) - (0.25 - x + 0.3 * x * x)).abs() < 1e-12, "at {x}");
+            assert!((p.scaled(3.0).eval(x) - 3.0 * p.eval(x)).abs() < 1e-12);
+        }
+        let constant = Polynomial::new(&[2.0], -1.0, 3.0);
+        assert!(constant.derivative().is_zero() && !constant.is_zero());
+    }
+
+    #[test]
+    fn the_sign_changes_leave_out_the_touching_roots() {
+        // (x − 0.5)² (x − 0.25) on [0, 1]: the double root touches.
+        let p = Polynomial::new(&[-0.0625, 0.5, -1.25, 1.0], 0.0, 1.0);
+        assert_eq!(p.real_roots().len(), 2);
+        assert!(close(&p.sign_changes(), &[0.25], 1e-12), "{:?}", p.sign_changes());
+        let simple = Polynomial::new(&[0.0, 0.5, -1.5, 1.0], 0.0, 1.0);
+        assert_eq!(simple.sign_changes(), simple.real_roots());
+    }
+
+    #[test]
+    #[should_panic(expected = "same interval")]
+    fn a_sum_over_different_intervals_is_a_bug() {
+        let _ = Polynomial::new(&[1.0], 0.0, 1.0) + Polynomial::new(&[1.0], 0.0, 2.0);
     }
 
     #[test]

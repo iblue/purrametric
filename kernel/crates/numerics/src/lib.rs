@@ -1,5 +1,5 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! polynomials in Bernstein form, the isolation of zeros by a Lipschitz constant, boxes, disjoint sets, the bridges of
+//! polynomials in Bernstein form, trigonometric polynomials, the isolation of zeros by a Lipschitz constant, boxes, disjoint sets, the bridges of
 //! a graph, the hasher, the hash of bits, the division of ranges into equal parts, the global accuracy, the
 //! comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or sketches; what it
 //! computes it receives through callbacks.
@@ -56,6 +56,7 @@ mod sets;
 mod solve;
 mod traced;
 mod transform;
+mod trig;
 mod vector;
 
 pub use accuracy::{
@@ -97,4 +98,5 @@ pub use solve::{
 };
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
+pub use trig::TrigPolynomial;
 pub use vector::{Vec2, Vec3};
