@@ -137,7 +137,8 @@
 //! - **The way along the cross sections.** Where one side is a blend surface and the other enters by a signed distance
 //!   (an implicit surface, a spindle torus by the distance from its middle circle, or a blend surface of constant
 //!   radius by the distance from the curve of its centres where its tube is proven not to overlap itself within the
-//!   space of the region; of two blend surfaces the one with fewer spans is searched), the blend is searched as a
+//!   space of the region; of two blend surfaces the one with fewer spans is searched, and none where both have one
+//!   radius and share a ball, where their surfaces touch), the blend is searched as a
 //!   channel surface instead: a cell of its parameter plane over which ∂f/∂v keeps its sign is a sweep, over which
 //!   every branch runs on along u to a rim of the range, so only the rims of the range are searched there; where the
 //!   circles run along the other surface the cells take the tests of the implicit way, and below the minimum size
@@ -4412,11 +4413,12 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
 
 /// The side P of the blend surface where the way along the cross sections applies (see the module [`sections`]), with
 /// the signed distance of the other side X ([`sections::Distance::of`] over its range in `region`): one side a blend
-/// surface, the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer spans over
-/// its range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a tube
-/// that is not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where neither has one, no
-/// side. The tube of X is proven within the space of the region grown by twice the tolerance `tol`: a cell of P counts
-/// within the tolerance of the space, and X within the tolerance of the cell.
+/// surface, the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer spans over its
+/// range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a tube that is
+/// not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where neither has one, or where both
+/// have one radius and share a ball ([`tubes_touch`]), no side. The tube of X is proven within the space of the region
+/// grown by twice the tolerance `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance
+/// of the cell.
 ///
 /// Decision: the side with fewer spans as P. P is subdivided, starting from one cell per span and quarter of the turn,
 /// and its rims are searched along d; X is evaluated per cell and per sample of a rim through the tree of its spans,
@@ -4436,7 +4438,10 @@ fn sections_side<'s>(
 ) -> Option<(Side, sections::Distance<'s>)> {
     let space = region.space.expanded(2.0 * tol);
     match (a, b) {
-        (Surface::Blend(_), Surface::Blend(_)) => {
+        (Surface::Blend(blend_a), Surface::Blend(blend_b)) => {
+            if tubes_touch(blend_a, blend_b, region, tol) {
+                return None;
+            }
             let spans = |s: &Surface, range: Box2| s.spans(range).0.len();
             let order = if spans(b, region.uv_b) < spans(a, region.uv_a) {
                 [Side::B, Side::A]
@@ -4456,6 +4461,47 @@ fn sections_side<'s>(
         (other, Surface::Blend(_)) => sections::Distance::of(other, region.uv_a, &space).map(|d| (Side::B, d)),
         _ => None,
     }
+}
+
+/// True if the blend surfaces `a` and `b` have one constant radius, equal within the minimum size (with the tolerance
+/// `tol`), and their curves of centres over their ranges in `region` come within that minimum size plus the difference
+/// of the radii of each other ([`pm_geometry::BlendSurface::centres_within`]): they share a ball. Two blends of one
+/// radius that share a ball, at the corner of a mitre or at the joint of a chain, have that ball's sphere on both
+/// tubes; their surfaces touch where their circles of that ball cross, or along the whole circle where both are the
+/// same. False where a radius varies or the radii differ: two tubes of different radii touch only where their curves
+/// of centres have a common perpendicular as long as the sum or the difference of the radii, which this rule does not
+/// seek; the way along the cross sections takes such a pair and resolves its touches by the zones found at the bottom.
+///
+/// Decision: such a pair takes the general way, decided by this rule before the search. Where the surfaces touch, the
+/// distance d stays within the tolerance across a band about the touch whose width is the square root of the tolerance
+/// over the difference of their curvatures, which two tubes of one radius nearly share; every rim of the way along the
+/// cross sections that crosses that band is resolved by the isolation down to its leaves, each a tube distance, a
+/// search of the curve of centres that costs 25 to 50 evaluations of the fit (1.7 to 4.2 µs against 70 to 85 ns).
+/// The general way intersects such a rim with the other surface by its samples. Measured: the corner of three rounds
+/// r = 16 of crossed revolved arc segments, whose rounds touch along a whole circle at the vertex where they end, took
+/// 3.5 s along the cross sections against 1.2 s the general way, 546 rims with about 400 tube distances each; the mitre
+/// of two blend bands, which touch at a point, 8.9 ms against 3.4 ms. Whether the touch is a point or a circle, and
+/// how wide its band is, shows only in the search; pairs that share a ball and touch at a point only (the rims of the
+/// end face of a revolved lens, two edges of a slot through a cut spindle) were up to three times faster along the
+/// cross sections and take the general way all the same, so that the way is slower in no case. Rejected: a decline
+/// after a measured cost or a limit of cells, a trial that is given up; the zone of a touch found at the bottom, which
+/// the way has and which still leaves the rims across the band; a rule for the circles alone (parallel curves of
+/// centres where they meet), which left the mitre of the blend bands slower.
+///
+/// # Cost
+/// The test of the curves of centres, a few pairs of parts per level about each place where they meet.
+fn tubes_touch(a: &BlendSurface, b: &BlendSurface, region: &SearchRegion, tol: f64) -> bool {
+    let (Some(ra), Some(rb)) = (a.tube_radius(), b.tube_radius()) else {
+        return false;
+    };
+    let (difference, min_size) = ((ra - rb).abs(), MIN_FEATURE_FACTOR * tol);
+    // A difference of two radii against the minimum size: within it the tubes have one radius.
+    let one_radius = match classify(difference, min_size) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    let range = |uv: Box2| Range::new(uv.min.x, uv.max.x);
+    one_radius && a.centres_within(range(region.uv_a), b, range(region.uv_b), difference + min_size, tol)
 }
 
 /// How often the span of the fit is halved for the first step of the search for the u at which a fold place lies at a
@@ -6417,11 +6463,11 @@ mod tests {
                 0,
             ),
             (
-                "rim blend, straight round of the same top crossing its band, touching where both meet the top",
+                "rim blend, straight round below its top crossing its band",
                 rim.clone(),
-                crossing_blend(),
+                crossing_blend(2.5),
                 1,
-                1,
+                0,
             ),
             (
                 "growing blend, rim blend moved into its band",
@@ -6447,7 +6493,7 @@ mod tests {
             }
         };
         let spans = |s: &Surface| s.spans(test_region(s, s).uv_a).0.len();
-        let (rim, crossing) = (rim_blend(), crossing_blend());
+        let (rim, crossing) = (rim_blend(), crossing_blend(2.5));
         // Both of constant radius and proven: the one with fewer spans is searched, whatever the order.
         let fewer = if spans(&crossing) < spans(&rim) {
             Side::B
@@ -6470,6 +6516,11 @@ mod tests {
         assert_eq!(way(&channel, &rim), Some(Side::A));
         assert_eq!(way(&rim, &channel), Some(Side::B));
         assert_eq!(way(&channel, &growing), None);
+        // Two rounds of one radius of the same top: their tubes touch where their curves of centres cross, and the pair
+        // takes the general way, whichever proves its tube.
+        let touching = crossing_blend(3.0);
+        assert_eq!(way(&rim, &touching), None);
+        assert_eq!(way(&touching, &rim), None);
     }
 
     #[test]

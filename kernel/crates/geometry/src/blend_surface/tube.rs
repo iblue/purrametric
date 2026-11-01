@@ -85,6 +85,16 @@ struct ProofOf {
     space: Box3,
 }
 
+/// How many pairs of parts a level of the test whether two curves of centres come within a gap may hold at most
+/// ([`BlendSurface::centres_within`]): where two curves meet at a few points, a few pairs per meeting stay near each
+/// other on every level; 1024 pairs are a stretch of hundreds of parts that run alongside each other within about the
+/// gap, which counts as within it. Depends on how many places of meeting a test should resolve.
+pub const CENTRES_GAP_PAIRS: usize = 1024;
+
+/// A part of the fit of a blend surface with the box of the Bézier points of its centres in the world, for the test
+/// whether two curves of centres come within a gap ([`BlendSurface::centres_within`]).
+type CentresPiece = (Segment<SectionPoint>, Box3);
+
 /// The box a cone of gradients is asked over, in the space of the definition: its centre c, half its diagonal h, the
 /// reach d + 2h about c within which every nearest centre of a point of the box lies, the range of u over which the
 /// centres count in the parameter of the chunk, and σ.
@@ -585,6 +595,116 @@ impl BlendSurface {
         }
     }
 
+    /// True if the curve M of the centres of the circles of this blend over the range `us` and that of `other` over
+    /// `other_us` may come within `gap` of each other, in the world; false where they surely stay farther apart.
+    ///
+    /// The parts of both curves start as the spans of their fits over the ranges ([`BlendSurface::centre_spans`]), each
+    /// pair with the boxes of the Bézier points of its centres, kept only where its boxes lie no farther apart than
+    /// `gap`; level by level the curves are within the gap where the points at the middles of a pair are, and every
+    /// other pair is halved at the part with the larger box, its halves kept alike. A pair whose parts are both no
+    /// larger than `resolution` counts as within the gap, as does a level of more than [`CENTRES_GAP_PAIRS`] pairs: the
+    /// curves run alongside each other within about the gap there.
+    ///
+    /// # Preconditions
+    /// Both ranges are finite and not empty; `gap` ≥ 0; `resolution` > 0.
+    ///
+    /// # Cost
+    /// The spans of both fits over their ranges (an allocation each), then per level and pair two boxes of Bézier
+    /// points and two evaluations by de Casteljau; per level a few pairs about each place where the curves meet, about
+    /// log₂(span / resolution) levels.
+    pub fn centres_within(&self, us: Range, other: &BlendSurface, other_us: Range, gap: f64, resolution: f64) -> bool {
+        assert!(
+            compare_exact(resolution, 0.0, "a resolution as given, checked as the precondition") == Ordering::Greater,
+            "the resolution of the test of two curves of centres is positive, got {resolution}"
+        );
+        let parts = |blend: &BlendSurface, range: Range| -> Vec<CentresPiece> {
+            let (u0, u1) = range.ends();
+            blend
+                .centre_spans(u0, u1)
+                .into_iter()
+                .map(|(fit, _, a, b)| {
+                    let part = fit.spline.segment_over(a, b);
+                    let space = Box3::from_points(part.hull().map(|q| blend.placement.apply_point(q.centre)));
+                    (part, space)
+                })
+                .collect()
+        };
+        // A bound of the distance of the curves over a pair against the gap: beyond it they stay apart there.
+        let near = |sa: &Box3, sb: &Box3| {
+            compare_exact(
+                sa.distance_to_box(sb),
+                gap,
+                "a bound of a distance against the gap as given",
+            ) != Ordering::Greater
+        };
+        let (ours, theirs) = (parts(self, us), parts(other, other_us));
+        let mut pairs: Vec<(CentresPiece, CentresPiece)> = Vec::new();
+        for a in &ours {
+            for b in theirs.iter().filter(|b| near(&a.1, &b.1)) {
+                pairs.push((*a, *b));
+            }
+        }
+        let middle = |blend: &BlendSurface, part: &Segment<SectionPoint>| {
+            blend
+                .placement
+                .apply_point(part.value_and_derivative((part.t0 + part.t1) / 2.0).0.centre)
+        };
+        let small = |space: &Box3| {
+            compare_exact(
+                space.diagonal(),
+                resolution,
+                "the size of a part against the resolution of the test, both as computed",
+            ) != Ordering::Greater
+        };
+        while !pairs.is_empty() {
+            if pairs.len() > CENTRES_GAP_PAIRS {
+                return true;
+            }
+            let mut next = Vec::new();
+            for ((a, sa), (b, sb)) in pairs {
+                // A distance of two points of the curves against the gap: within it the curves come that near.
+                if compare_exact(
+                    middle(self, &a).dist(middle(other, &b)),
+                    gap,
+                    "a distance of two points of the curves against the gap as given",
+                ) != Ordering::Greater
+                    || (small(&sa) && small(&sb))
+                {
+                    return true;
+                }
+                let halve = |blend: &BlendSurface, part: &Segment<SectionPoint>| {
+                    let m = (part.t0 + part.t1) / 2.0;
+                    [part.subdivided(part.t0, m), part.subdivided(m, part.t1)].map(|half| {
+                        let space = Box3::from_points(half.hull().map(|q| blend.placement.apply_point(q.centre)));
+                        (half, space)
+                    })
+                };
+                let ours_larger = compare_exact(
+                    sa.diagonal(),
+                    sb.diagonal(),
+                    "sizes of the parts of a pair, the larger of which is halved; a tie halves ours",
+                ) != Ordering::Less;
+                if ours_larger {
+                    next.extend(
+                        halve(self, &a)
+                            .into_iter()
+                            .filter(|h| near(&h.1, &sb))
+                            .map(|h| (h, (b, sb))),
+                    );
+                } else {
+                    next.extend(
+                        halve(other, &b)
+                            .into_iter()
+                            .filter(|h| near(&sa, &h.1))
+                            .map(|h| ((a, sa), h)),
+                    );
+                }
+            }
+            pairs = next;
+        }
+        false
+    }
+
     /// σ of [`BlendSurface::tube_distance`]: +1 where the normal of the surface points away from the centres of the
     /// circles, −1 where it points towards them; the same everywhere, because the surface keeps its orientation along
     /// the band. Read at the shoulder of the cross section at the middle of [t0, t1], where a cross section exists and
@@ -705,6 +825,7 @@ mod tests {
     use super::*;
     use crate::surface::Surface;
     use crate::test_support::{motion, reflection};
+    use pm_numerics::Transform;
 
     /// How close the tube distance comes to zero on the surface and to the distance from the surface near it: the
     /// accuracy of the fit, twice for the error between the places of measurement.
@@ -948,6 +1069,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn two_curves_of_centres_come_within_a_gap_where_their_samples_do() {
+        // The rim round and a copy of it moved along its axis by 0.5 and across it, so that the curves of centres,
+        // circles of radius 4, cross where the copy dips through the plane of the first: the general case of a dense
+        // walk over both curves gives the least distance, against which the test is checked.
+        let a = rim_round();
+        let us = Range::new(0.0, 2.0);
+        let least = |b: &BlendSurface| {
+            let walk = 400;
+            let at =
+                |s: &BlendSurface, k: usize| s.circle(us.lo() + (us.hi() - us.lo()) * k as f64 / walk as f64).centre;
+            (0..=walk)
+                .flat_map(|i| (0..=walk).map(move |j| (i, j)))
+                .map(|(i, j)| at(&a, i).dist(at(b, j)))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let moved = |t: Transform| match a.transformed(&t) {
+            Surface::Blend(b) => (*b).clone(),
+            _ => unreachable!("a transformed blend stays a blend"),
+        };
+        let lifted = moved(Transform::from_translation(Vec3::new(0.0, 0.0, 0.5)));
+        let tilted = moved(Transform::from_rotation(
+            Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero"),
+            0.3,
+        ));
+        for b in [lifted, tilted] {
+            let d = least(&b);
+            // Within the spacing of the walk, a few hundredths, of its least distance.
+            let spacing = 0.05;
+            assert!(
+                a.centres_within(us, &b, us, d + spacing, 1e-5),
+                "within {d} + {spacing}"
+            );
+            if d > spacing {
+                assert!(
+                    !a.centres_within(us, &b, us, d - spacing, 1e-5),
+                    "beyond {d} − {spacing}"
+                );
+            }
+        }
+        // A curve meets itself.
+        assert!(a.centres_within(us, &a, us, 0.0, 1e-5));
     }
 
     #[test]
