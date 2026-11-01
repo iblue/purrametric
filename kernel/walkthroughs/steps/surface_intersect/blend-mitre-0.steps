@@ -42,12 +42,12 @@ num.newton | 4 unknowns, target 1.00e-8
 0: |r| = 3.741e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.755e-9, sin θ = 1.0000
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 15 nodes, step width 0.143 .. 0.379, ended by Boundary(-3.4077991050201124, None)
-ssi.branch | branch 0: intersection of blend along line and blend along line over [-3.4078, 0.0000], closed: false, seed 0.000000003754627810054276 from its start
-ssi.skip | start at [0.5857864294259476, 0.5857864376269051, 9.414213562373096] lies on a branch already traced
-ssi.skip | start at [1.2346331348419124, 1.2346331352698205, 9.847759065022572] lies on a branch already traced
-ssi.skip | start at [1.609819343460503, 1.6098193559677434, 9.96157056080646] lies on a branch already traced
-ssi.skip | start at [1.75, 1.7499999504510024, 9.984313477055855] lies on a branch already traced
-ssi.skip | start at [1.829411196079345, 1.8294111085778884, 9.992711584744999] lies on a branch already traced
+ssi.guide | behind: 15 nodes, step width 0.143 .. 0.379, ended by Boundary(-3.407799105020095, None)
+ssi.branch | branch 0: intersection of blend along line and blend along line over [-3.4078, 0.0000], closed: false, seed 0.000000003754508952244243 from its start
+ssi.skip | start at [0.5857864288347134, 0.5857864376269051, 9.414213562373096] lies on a branch already traced
+ssi.skip | start at [1.2346331283967555, 1.2346331352698205, 9.847759065022572] lies on a branch already traced
+ssi.skip | start at [1.609819316753012, 1.6098193559677434, 9.96157056080646] lies on a branch already traced
+ssi.skip | start at [1.75, 1.7499999876479198, 9.984313481742227] lies on a branch already traced
+ssi.skip | start at [1.829411196079345, 1.8294111960792427, 9.992711584744999] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]

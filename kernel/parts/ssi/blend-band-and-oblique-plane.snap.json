@@ -100,13 +100,13 @@
         "FaceIntersections": 1,
         "Fits": 1,
         "MarchingSteps": 128,
-        "NewtonSolves": 460,
-        "NewtonSteps": 406,
+        "NewtonSolves": 360,
+        "NewtonSteps": 301,
         "Projections": 121,
         "QuadratureIntervals": 8,
-        "RootSteps": 86,
+        "RootSteps": 296,
         "SubdivisionPairs": 4,
-        "SurfaceEvaluations": 3208,
+        "SurfaceEvaluations": 2683,
         "SurfaceIntersections": 1
       }
     }

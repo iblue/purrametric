@@ -101,12 +101,12 @@
         "Fits": 1,
         "MarchingSteps": 128,
         "NewtonSolves": 400,
-        "NewtonSteps": 269,
+        "NewtonSteps": 267,
         "Projections": 27,
         "QuadratureIntervals": 8,
-        "RootSteps": 6,
+        "RootSteps": 9,
         "SubdivisionPairs": 40,
-        "SurfaceEvaluations": 2843,
+        "SurfaceEvaluations": 2837,
         "SurfaceIntersections": 1
       }
     }
