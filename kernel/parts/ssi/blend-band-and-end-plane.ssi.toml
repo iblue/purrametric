@@ -48,6 +48,7 @@ points = 2
 [budget]
 fits = 1
 surface_evaluations = 2800
-subdivision_pairs = 1
+# Cells of the way along the cross sections: one per span of the fit and quarter of the turn to start with.
+subdivision_pairs = 8
 newton_solves = 420
 time_ms = 10.0

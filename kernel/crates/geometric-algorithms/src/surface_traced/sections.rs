@@ -1,0 +1,658 @@
+//! The search for start points of a pair in which one side P is a blend surface and the other side X enters by a
+//! signed distance d ([`Distance`]), the way along the cross sections (see the deviations of the module above). A blend
+//! surface is a channel surface: its line u = const is a circle, S(u, v) = M(u) + cos v · X(u) + sin v · Y(u). Where
+//! the circles cross X at an angle, the zeros of f = d ∘ S form curves v = h(u) that never turn back in u, and every
+//! such curve reaches the circles at the ends of the range of u, a rim of the range of v or a bound of the range of X,
+//! which are searched in one parameter each. Only where a circle runs along X (f and ∂f/∂v vanish together) or P may
+//! fold does the parameter plane need more: there the cells take the test of a leaf of the implicit way, whose rims are
+//! searched, and below that the minimum size, whose rims are searched too.
+//!
+//! The implicit way asks of every leaf that ∇f vanishes nowhere over it, the normal cone of P separated from the cone
+//! of the gradients of d, and searches the rims of every leaf; the normal cones of a blend surface come from the
+//! patches of its fit, per piece, and the rims are many. Here a cell first needs only that ∂f/∂v keeps its sign over
+//! it, which the cone of the gradients of d and a bound of the change of S_v decide in O(1), and its rims are searched
+//! only where they lie on the rim of the range; the normal cone of P is asked of such a cell near X only to rule out a
+//! fold there.
+
+use std::cmp::Ordering;
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+use pm_geometry::{GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval, Torus};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Vec2, Vec3, atan2, compare_exact,
+    compare_with_tolerance, smaller_exact, sqrt,
+};
+
+use super::implicit::{DISTANCE_LIPSCHITZ, Level};
+use super::{
+    Ball, Candidate, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size,
+    rims_on, swapped,
+};
+use crate::IntersectionError;
+use crate::surface_distance;
+use crate::surface_surface::Raw;
+
+/// What the way along the cross sections finds: the start points, the candidates for singular points and the touches
+/// along rims.
+pub(super) type Sections = (Vec<GuidePoint>, Vec<Candidate>, Vec<Raw>);
+
+/// The signed distance d by which the other side X enters the way along the cross sections ([`Level`]): its signed
+/// distance where it is implicit ([`Surface::implicit`]); for a spindle torus, which is not, the distance from the
+/// middle circle of its tube less its minor radius ([`Torus::tube_distance`]), which vanishes on the torus and is
+/// 1-Lipschitz too. The way needs no more: its zeros away from the range of X fall away by the distance from that range
+/// and by the test of every start point against it.
+///
+/// Addition: the implicit way keeps to [`Surface::implicit`], whose signed distance is a distance near the whole
+/// surface; a spindle torus enters it by its parametrization in the general way, whose subdivision and intersections
+/// of rims against a blend surface cost a hundred times this way on the rounds of a revolved part.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Distance<'s> {
+    Implicit(Implicit<'s>),
+    Tube(&'s Torus),
+}
+
+impl<'s> Distance<'s> {
+    /// The signed distance of `surface` for the way along the cross sections; empty where it has none.
+    pub(super) fn of(surface: &'s Surface) -> Option<Distance<'s>> {
+        match (surface.implicit(), surface) {
+            (Some(implicit), _) => Some(Distance::Implicit(implicit)),
+            (None, Surface::Torus(torus)) => Some(Distance::Tube(torus)),
+            (None, _) => None,
+        }
+    }
+}
+
+impl Level for Distance<'_> {
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        match self {
+            Distance::Implicit(implicit) => implicit.signed_distance(p),
+            Distance::Tube(torus) => torus.tube_distance(p),
+        }
+    }
+
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        match self {
+            Distance::Implicit(implicit) => implicit.gradient_cone(bounds),
+            Distance::Tube(torus) => torus.tube_gradient_cone(bounds),
+        }
+    }
+}
+
+/// Bounds of the derivatives of a blend surface over a range of u and the whole turn of v: `speed` bounds |S_u| (and
+/// so |S_uv|, see [`Search::section_start_points`]), `radius` bounds |S_v| and |S_vv|, the radius of the circles.
+///
+/// Invariant: both finite and ≥ 0. Established by [`turn_bounds`].
+#[derive(Clone, Copy, Debug)]
+struct TurnBounds {
+    speed: f64,
+    radius: f64,
+}
+
+/// A cell of the parameter plane of the blend surface, with the bounds of its range of u and its depth below the
+/// cells of the spans of the fit.
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    piece: Box2,
+    bounds: TurnBounds,
+    depth: u32,
+}
+
+/// What a cell is, see [`Search::section_start_points`].
+enum CellOutcome {
+    /// No point of P within the tolerance of X lies over it, or it lies in a zone.
+    Away,
+    /// ∂f/∂v keeps its sign over it and P is regular there, a sweep: with a box that holds S over the cell.
+    Sweep(Box3),
+    /// A leaf of the implicit way, the normal cone of P separated from the gradients of d: with the box of S over the
+    /// cell.
+    Leaf(Box3),
+    /// Below the minimum size without being a sweep or a leaf: with the box of S over the cell and the point of P at
+    /// its centre with its foot on X.
+    Bottom(Box3, GuidePoint),
+    /// To be halved.
+    Split,
+}
+
+impl Search<'_> {
+    /// The start points of the way along the cross sections with the blend surface on `side` (the other side X enters
+    /// by its signed distance d, see [`Distance`]), the candidates for singular points and the touches along rims;
+    /// empty where the way declines, and the caller takes the way the pair takes without it.
+    ///
+    /// The parameter plane of P starts as one cell per span of the fit in u and quarter of the turn in v; the cells
+    /// are taken from a stack, the first half of a halved cell first, so that the first cell at the bottom of a place
+    /// is reached before its neighbours are halved. Per cell K = [u₀, u₁] × [v₀, v₁] with the centre m, half widths
+    /// h_u and h_v, p = S(m) and t = S_v(m):
+    ///
+    /// - L bounds |S_u| over [u₀, u₁] and the whole turn ([`SurfaceEval::derivative_bounds`] over that range), R bounds
+    ///   |S_v| there, the radius of the circles. Then |S_vv| ≤ R, since S_vv = −(cos v · X + sin v · Y), and
+    ///   |S_uv| ≤ L, since S_uv(u, v) = −sin v · X′ + cos v · Y′ is half the difference of S_u at v + π/2 and at
+    ///   v + 3π/2. By the mean value theorem along the segments of the rectangle, every point of S(K) lies within
+    ///   r = L · h_u + R · h_v of p, and every S_v over K within r of t.
+    /// - It is away where that ball, grown by the tolerance, misses the space of the region, where p lies farther than
+    ///   r and the tolerance from X over its range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]: no point of
+    ///   S(K) comes within the tolerance of X), or where the ball lies in a zone `zones` (see [`KnownTouch`]) or in the
+    ///   zone of a touch found at the bottom (below).
+    /// - It is a sweep where ∂f/∂v = ∇d · S_v keeps its sign over K ([`keeps_sign`]): ∇d over a box that holds S(K)
+    ///   lies in the cone of the gradients of d over it ([`Level::gradient_cone`], axis g, half angle γ), S_v within
+    ///   the angle β = asin(r / |t|) of t, so the angle between them lies within γ + β of the angle θ between g and t,
+    ///   and θ + γ + β < π/2 or θ − γ − β > π/2 fixes the sign. And P must be regular over K, its normal cone
+    ///   ([`SurfaceEval::normal_cone`]) inside a half space ([`regular`]): no fold, where tracing stops. The box is
+    ///   first the ball, then, where that does not decide, the box of the patches over K ([`SurfaceEval::bounding_box`]).
+    /// - Otherwise the tests of a piece of the implicit way follow on the box of the patches: away by the distance from
+    ///   X over its range at its centre, by a zone, or by the first order of d along its gradients
+    ///   ([`Search::beyond_tolerance`]); a leaf where the normal cone of P is separated from the gradients of d (∇f
+    ///   vanishes nowhere over K, so every branch over it crosses its rim).
+    /// - It is at the bottom where the box is below the minimum size: its candidate as in the implicit way
+    ///   ([`Search::suspicious`]); where that is a point at which the surfaces may touch ([`Search::may_be_singular`]),
+    ///   the ball of radius w₂ about it ([`Search::reaches`], at most half the diagonal of the space of the region) is
+    ///   a zone in which no cell is halved further, since the surfaces lie within the tolerance of each other there by
+    ///   their second order and the classification of the candidate resolves what lies in it.
+    /// - Otherwise it is halved in the direction of the larger of L · h_u and R · h_v ([`halved`]); at most
+    ///   [`SUBDIVISION_MAX_PAIRS`] cells, beyond which the way declines.
+    ///
+    /// Then the rims of the leaves and of the cells at the bottom, and the rims of the sweeps that lie on the rim of
+    /// the range (the circles at both ends of a bounded range of u, the one at its start for a range over a period, the
+    /// lines at both ends of a bounded range of v), are searched per line as the implicit way searches the rims of its
+    /// leaves ([`Search::isolated_starts`]: the closed form of the circle against X where there is one, otherwise the
+    /// isolation by a Lipschitz constant), and the bounds of the range of X near those cells ([`Search::range_starts`]).
+    ///
+    /// The guarantee: let Γ be a piece of the intersection within the ranges that tracing follows from end to end (it
+    /// stops at singular points and at folds of P), and q a point of Γ where u is largest. If q lies on a circle at an
+    /// end of the range of u, on a rim of the range of v or on a bound of the range of X, that search finds Γ. Otherwise
+    /// q lies inside the range, and either ∂f/∂v vanishes there (an interior maximum of u on the regular curve f = 0 has
+    /// its tangent along v, perpendicular to ∇f, and a singular point has ∇f = 0) or q is an end of Γ on a fold. Either
+    /// way the cell that holds q is no sweep, and it is not away, so it is a leaf or lies at the bottom: Γ leaves it
+    /// across a rim, which is searched, or lies in it, which a leaf does not allow (Γ would be closed and enclose a
+    /// critical point of f) and a cell at the bottom allows only within the minimum size of its candidate. Only the
+    /// zones are not proven: a known touch by its samples (as in the other ways) and a touch found at the bottom by its
+    /// second order.
+    ///
+    /// Decision: the parameter plane of the blend alone, with the signed distance of the other side, as the implicit
+    /// way, not along u in slabs between sampled circles. A slab is free of a touch where no circle within it comes
+    /// near X; bounding how near the extrema of the distance along the circles come needs the second derivative of
+    /// their values by u, which the fit does not bound, and a pair of extrema born within a slab is seen at neither of
+    /// its circles. Rejected: the slabs with a measured bound of that second derivative and a margin (the first
+    /// prototype), which found the same branches on every part but proves nothing.
+    ///
+    /// Decision: a sweep needs only the sign of ∂f/∂v, not the separation of the normal cones of the implicit way. A
+    /// branch over sweeps cannot turn back in u, so it reaches a rim of the range, and the rims of the sweeps inside
+    /// the range need no search: where a branch crosses the band of a blend at an angle, the cells stay millimetres
+    /// wide, where the implicit way halves the pieces until the cone of each patch is narrower than the angle between
+    /// the surfaces, and searches their rims. Where the circles run along X (both surfaces nearly coincide, or a branch
+    /// follows a circle) the sign of ∂f/∂v is not decided, and the leaves of the implicit way take over: about as many
+    /// cells there as the implicit way has pieces. Rejected: the sign of ∂f/∂v alone, which along such a branch halves
+    /// down to the minimum size; the separation of the cones alone, the implicit way itself.
+    ///
+    /// # Errors
+    /// Those of the searches of the rims ([`Search::isolated_starts`], [`Search::range_starts`]).
+    ///
+    /// # Cost
+    /// Per cell an evaluation of the fit with its first derivatives, a projection onto X and its gradient cone, both in
+    /// closed form; per range of u the bounds of the derivatives (the patches of its spans over the turn); per sweep
+    /// near X the normal cone of its patch, and per cell those do not decide the box, the extent and the normal cone of
+    /// its patch, as a piece of the implicit way. About log₂(size / minimum size) levels only where a circle runs along
+    /// X or P folds near X; then per searched line of rims the closed form or the isolation of its intervals.
+    pub(super) fn section_start_points(
+        &self,
+        side: Side,
+        zones: &[KnownTouch],
+    ) -> Result<Option<Sections>, IntersectionError> {
+        let surface = self.pair.surface(side);
+        let x_side = side.other();
+        let Some(distance) = Distance::of(self.pair.surface(x_side)) else {
+            return Ok(None);
+        };
+        let range = self.uv(side);
+        let (us, vs) = surface.spans(range);
+        let mut stack: Vec<Cell> = Vec::new();
+        for w in us.windows(2).rev() {
+            let Some(bounds) = turn_bounds(surface, w[0], w[1]) else {
+                self.step_declined(|| "the derivatives of the blend surface have no finite bound".to_string());
+                return Ok(None);
+            };
+            for z in vs.windows(2).rev() {
+                stack.push(Cell {
+                    piece: Box2::new(Vec2::new(w[0], z[0]), Vec2::new(w[1], z[1])),
+                    bounds,
+                    depth: 0,
+                });
+            }
+        }
+        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        let half = self.region.space.diagonal() / 2.0;
+        let recording = pm_trace::Trace::records_steps();
+        let mut log: Vec<(u32, PieceOutcome, Box2)> = Vec::new();
+        let mut rims: Vec<Rim> = Vec::new();
+        // The leaves and the cells at the bottom with their boxes: where P comes near X.
+        let mut near: Vec<(Box2, Box3)> = Vec::new();
+        let mut candidates = Vec::new();
+        // The zones of the touches found at the bottom, in which no cell is halved further.
+        let mut found: Vec<Ball> = Vec::new();
+        let mut cells = 0usize;
+        while let Some(cell) = stack.pop() {
+            cells += 1;
+            pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
+            let outcome = self.cell(side, distance, &cell, zones, &found, min_size);
+            let mut note = |outcome: PieceOutcome| {
+                if recording {
+                    log.push((cell.depth, outcome, cell.piece));
+                }
+            };
+            match outcome {
+                CellOutcome::Away => note(PieceOutcome::Away),
+                CellOutcome::Sweep(space) => {
+                    note(PieceOutcome::Leaf);
+                    rims.extend(self.range_rims_of(side, cell.piece));
+                    near.push((cell.piece, space));
+                }
+                CellOutcome::Leaf(space) => {
+                    note(PieceOutcome::Leaf);
+                    rims.extend(rims_on(side, cell.piece, self.uv(x_side)));
+                    near.push((cell.piece, space));
+                }
+                CellOutcome::Bottom(space, start) => {
+                    note(PieceOutcome::Suspicious);
+                    rims.extend(rims_on(side, cell.piece, self.uv(x_side)));
+                    near.push((cell.piece, space));
+                    if let Some(c) = self.suspicious(start) {
+                        if self.may_be_singular(&c.point) {
+                            let (_, w2) = self.reaches(&c.point);
+                            found.push(Ball {
+                                centre: c.point.position,
+                                radius: smaller_exact(w2, half, "a reach capped at half the region; a tie the same"),
+                            });
+                        }
+                        candidates.push(c);
+                    }
+                }
+                CellOutcome::Split => {
+                    note(PieceOutcome::Split);
+                    if cells + stack.len() + 2 > SUBDIVISION_MAX_PAIRS {
+                        self.step_declined(|| "more cells than the limit of the subdivision".to_string());
+                        return Ok(None);
+                    }
+                    let Some((first, second)) = halved(surface, &cell) else {
+                        self.step_declined(|| "the derivatives of the blend surface have no finite bound".to_string());
+                        return Ok(None);
+                    };
+                    stack.push(second);
+                    stack.push(first);
+                }
+            }
+        }
+        if recording {
+            log.sort_by_key(|e| e.0);
+            self.trace_subdivision(side, &log, &[]);
+        }
+        rims.sort_by(|x, y| {
+            x.line.key().cmp(&y.line.key()).then(compare_exact(
+                x.t0,
+                y.t0,
+                "the starts of rims on one line, ends of cells of one subdivision, sorted exactly",
+            ))
+        });
+        let mut starts = Vec::new();
+        let mut touches = Vec::new();
+        for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
+            self.isolated_starts(distance, group, &mut starts, &mut touches)?;
+        }
+        self.range_starts(x_side, &near, &mut starts, &mut touches)?;
+        self.trace_rims(side, &rims, &starts);
+        Ok(Some((starts, candidates, touches)))
+    }
+
+    /// What the cell `cell` of the blend surface on `side` is against the signed distance `distance` of the other
+    /// side, see [`Search::section_start_points`].
+    ///
+    /// # Cost
+    /// An evaluation of the fit with its first derivatives, a projection onto the other side and its gradient cone;
+    /// for a cell the ball does not decide the box, the extent and the normal cone of the patches over it.
+    fn cell(
+        &self,
+        side: Side,
+        distance: Distance<'_>,
+        cell: &Cell,
+        zones: &[KnownTouch],
+        found: &[Ball],
+        min_size: f64,
+    ) -> CellOutcome {
+        let (surface, x_side) = (self.pair.surface(side), side.other());
+        let piece = cell.piece;
+        let m = piece.center();
+        let (hu, hv) = ((piece.max.x - piece.min.x) / 2.0, (piece.max.y - piece.min.y) / 2.0);
+        let d = surface.derivatives(m.x, m.y, 1);
+        let (p, tangent) = (d.at(0, 0), d.at(0, 1));
+        let reach = cell.bounds.speed * hu + cell.bounds.radius * hv;
+        let space = Box3::from_point(p).expanded(reach);
+        if !space.expanded(self.tol).intersects(&self.region.space) {
+            return CellOutcome::Away;
+        }
+        let apart = surface_distance::project(self.pair.surface(x_side), p, self.uv(x_side)).1;
+        if Lipschitz::excludes(apart, DISTANCE_LIPSCHITZ, reach, self.tol)
+            || zones.iter().any(|z| z.holds(&space))
+            || found.iter().any(|z| z.holds(&space))
+        {
+            return CellOutcome::Away;
+        }
+        let mut cone = None;
+        if keeps_sign(&distance.gradient_cone(&space), tangent, reach) {
+            let normals = *cone.get_or_insert_with(|| surface.normal_cone(piece));
+            if regular(&normals) {
+                return CellOutcome::Sweep(space);
+            }
+        }
+        // The tests of the implicit way on the box of the patches, which holds S(K) more tightly than the ball.
+        let boxed = surface.bounding_box(piece);
+        let centre = boxed.center();
+        let (foot, apart) = surface_distance::project(self.pair.surface(x_side), centre, self.uv(x_side));
+        if Lipschitz::excludes(apart, DISTANCE_LIPSCHITZ, boxed.diagonal() / 2.0, self.tol)
+            || zones.iter().any(|z| z.holds(&boxed))
+            || found.iter().any(|z| z.holds(&boxed))
+        {
+            return CellOutcome::Away;
+        }
+        let gradients = distance.gradient_cone(&boxed);
+        if keeps_sign(&gradients, tangent, reach) && regular(cone.get_or_insert_with(|| surface.normal_cone(piece))) {
+            return CellOutcome::Sweep(boxed);
+        }
+        if self.beyond_tolerance(surface, piece, &boxed, distance.signed_distance(centre).0, &gradients) {
+            return CellOutcome::Away;
+        }
+        if cone
+            .get_or_insert_with(|| surface.normal_cone(piece))
+            .is_separated(&gradients)
+        {
+            return CellOutcome::Leaf(boxed);
+        }
+        if below_minimum_size(boxed.diagonal(), min_size) {
+            let start = GuidePoint {
+                position: centre,
+                uv_a: m,
+                uv_b: foot,
+            };
+            return CellOutcome::Bottom(boxed, if side == Side::A { start } else { swapped(start) });
+        }
+        CellOutcome::Split
+    }
+
+    /// The rims of the cell `piece` of the blend surface on `side` that lie on the rim of its range and bound a branch
+    /// there: the circles at the ends of a bounded range of u, or at its start for a range over a period, through which
+    /// a branch that winds around the closed blend passes; the lines at the ends of a bounded range of v.
+    fn range_rims_of(&self, side: Side, piece: Box2) -> Vec<Rim> {
+        let i = if side == Side::A { 0 } else { 1 };
+        let (range, other) = (self.uv(side), self.uv(side.other()));
+        // The bounds of a cell halved from the range keep the bits of its bounds.
+        let on = |a: f64, b: f64| {
+            compare_exact(a, b, "a bound of a cell halved from the range, its bits kept") == Ordering::Equal
+        };
+        let mut out = Vec::new();
+        let circle = |at: f64| Rim {
+            line: RimLine {
+                side,
+                axis: ParameterAxis::V,
+                at,
+            },
+            t0: piece.min.y,
+            t1: piece.max.y,
+            other,
+        };
+        if on(piece.min.x, range.min.x) {
+            out.push(circle(range.min.x));
+        }
+        if self.bounded[i][0] && on(piece.max.x, range.max.x) {
+            out.push(circle(range.max.x));
+        }
+        if self.bounded[i][1] {
+            let line = |at: f64| Rim {
+                line: RimLine {
+                    side,
+                    axis: ParameterAxis::U,
+                    at,
+                },
+                t0: piece.min.x,
+                t1: piece.max.x,
+                other,
+            };
+            if on(piece.min.y, range.min.y) {
+                out.push(line(range.min.y));
+            }
+            if on(piece.max.y, range.max.y) {
+                out.push(line(range.max.y));
+            }
+        }
+        out
+    }
+
+    /// The step of a walkthrough where the way along the cross sections declines, with the reason `why`, built only
+    /// where the step is recorded.
+    pub(super) fn step_declined(&self, why: impl FnOnce() -> String) {
+        pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.sections-declined", || {
+            (
+                format!("the way along the cross sections declines: {}", why()),
+                Vec::new(),
+            )
+        });
+    }
+}
+
+/// The bounds of the derivatives of the blend surface `surface` over [u0, u1] and the whole turn of v, see
+/// [`TurnBounds`]; empty where they are not finite.
+///
+/// # Cost
+/// [`SurfaceEval::derivative_bounds`] over that range: the patches of its spans over the four quarters of the turn.
+fn turn_bounds(surface: &Surface, u0: f64, u1: f64) -> Option<TurnBounds> {
+    let b = surface.derivative_bounds(Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, TAU)))?;
+    (b.x.is_finite() && b.y.is_finite()).then_some(TurnBounds {
+        speed: b.x,
+        radius: b.y,
+    })
+}
+
+/// The halves of `cell`, the first one first: in u where L · (u₁ − u₀) is at least R · (v₁ − v₀), each with the
+/// bounds of its own range of u, otherwise in v with the bounds of the cell; empty where the bounds of a half are not
+/// finite.
+fn halved(surface: &Surface, cell: &Cell) -> Option<(Cell, Cell)> {
+    let piece = cell.piece;
+    let size = piece.max - piece.min;
+    let mid = piece.center();
+    let depth = cell.depth + 1;
+    // Bounds of the extents of the image along both directions, the larger of which is halved; a tie halves u.
+    let along_u = compare_exact(
+        cell.bounds.speed * size.x,
+        cell.bounds.radius * size.y,
+        "bounds of the extents of a cell, the larger of which is halved; a tie halves u",
+    ) != Ordering::Less;
+    if along_u {
+        let (lo, hi) = (
+            Box2::new(piece.min, Vec2::new(mid.x, piece.max.y)),
+            Box2::new(Vec2::new(mid.x, piece.min.y), piece.max),
+        );
+        return Some((
+            Cell {
+                piece: lo,
+                bounds: turn_bounds(surface, lo.min.x, lo.max.x)?,
+                depth,
+            },
+            Cell {
+                piece: hi,
+                bounds: turn_bounds(surface, hi.min.x, hi.max.x)?,
+                depth,
+            },
+        ));
+    }
+    let (lo, hi) = (
+        Box2::new(piece.min, Vec2::new(piece.max.x, mid.y)),
+        Box2::new(Vec2::new(piece.min.x, mid.y), piece.max),
+    );
+    Some((
+        Cell {
+            piece: lo,
+            depth,
+            ..*cell
+        },
+        Cell {
+            piece: hi,
+            depth,
+            ..*cell
+        },
+    ))
+}
+
+/// True if ∇d · S_v keeps its sign over a cell: ∇d over it lies in `gradients`, and S_v within `reach` of `tangent`,
+/// see [`Search::section_start_points`]. False where the cone makes no statement or the change of S_v reaches its
+/// length at the centre.
+fn keeps_sign(gradients: &NormalCone, tangent: Vec3, reach: f64) -> bool {
+    if gradients.is_all() {
+        return false;
+    }
+    let length = tangent.length();
+    // A bound of the change of S_v over the cell against its length at the centre: at or beyond it S_v may vanish,
+    // and the bound is the decision.
+    if compare_exact(
+        reach,
+        length,
+        "a bound of the change of a derivative against its length: the bound decides",
+    ) != Ordering::Less
+    {
+        return false;
+    }
+    let spread = gradients.half_angle() + atan2(reach, sqrt(length * length - reach * reach));
+    let angle = gradients.axis().angle(tangent);
+    // Angles against the right angle with the angular resolution: within it ∇d may stand perpendicular to S_v, and
+    // the cell is no leaf.
+    let below = match compare_with_tolerance(angle + spread, FRAC_PI_2, ANGULAR_RESOLUTION) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    };
+    let beyond = match compare_with_tolerance(angle - spread, FRAC_PI_2, ANGULAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Within | Comparison::Less => false,
+    };
+    below || beyond
+}
+
+/// True if the normal cone `cone` of a piece lies inside a half space, with the angular resolution to spare: the
+/// normal numerator S_u × S_v, a positive combination of directions in the cone, vanishes nowhere over the piece, and
+/// the surface does not fold there.
+fn regular(cone: &NormalCone) -> bool {
+    if cone.is_all() {
+        return false;
+    }
+    match compare_with_tolerance(cone.half_angle(), FRAC_PI_2, ANGULAR_RESOLUTION) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_numerics::sin_cos;
+
+    use super::*;
+    use crate::surface_test_support::{channel_blend, growing_blend, rim_blend};
+
+    /// Samples per direction of the checks of the bounds.
+    const SAMPLES: u32 = 12;
+
+    #[test]
+    fn the_bounds_of_a_range_of_u_hold_the_derivatives_over_the_whole_turn() {
+        for blend in [growing_blend(), rim_blend(), channel_blend()] {
+            let Surface::Blend(b) = &blend else {
+                panic!("a blend surface");
+            };
+            let (t0, t1) = b.range();
+            for (a, z) in [(t0, t1), (t0, (t0 + t1) / 2.0), (t1 - 0.1, t1)] {
+                let bounds = turn_bounds(&blend, a, z).expect("finite over the fit");
+                for i in 0..=SAMPLES {
+                    for j in 0..SAMPLES {
+                        let u = a + (z - a) * f64::from(i) / f64::from(SAMPLES);
+                        let v = TAU * f64::from(j) / f64::from(SAMPLES);
+                        let d = blend.derivatives(u, v, 2);
+                        let slack = 1.0 + 1e-9;
+                        assert!(d.at(1, 0).length() <= bounds.speed * slack, "S_u at ({u}, {v})");
+                        assert!(d.at(1, 1).length() <= bounds.speed * slack, "S_uv at ({u}, {v})");
+                        assert!(d.at(0, 1).length() <= bounds.radius * slack, "S_v at ({u}, {v})");
+                        assert!(d.at(0, 2).length() <= bounds.radius * slack, "S_vv at ({u}, {v})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cone_of_gradients_away_from_the_perpendicular_keeps_the_sign_of_the_slope_and_one_across_it_does_not() {
+        let tangent = Vec3::X * 2.0;
+        // The gradients about a direction at the angle θ from the tangent, within the half angle γ; S_v within the
+        // reach 0.2 of the tangent of length 2, so within asin(0.1) ≈ 0.1 of its direction.
+        let cone = |theta: f64, gamma: f64| {
+            let (s, c) = sin_cos(theta);
+            NormalCone::new(Vec3::new(c, s, 0.0), gamma)
+        };
+        assert!(keeps_sign(&cone(1.0, 0.3), tangent, 0.2));
+        assert!(keeps_sign(&cone(2.1, 0.3), tangent, 0.2));
+        assert!(
+            !keeps_sign(&cone(1.3, 0.3), tangent, 0.2),
+            "θ + γ + β beyond the right angle"
+        );
+        assert!(
+            !keeps_sign(&cone(FRAC_PI_2, 0.01), tangent, 0.0),
+            "the gradient may stand perpendicular"
+        );
+        assert!(
+            !keeps_sign(&cone(0.0, 0.1), tangent, 2.0),
+            "S_v may vanish over the cell"
+        );
+        assert!(
+            !keeps_sign(&NormalCone::all(), tangent, 0.0),
+            "no statement of the gradients"
+        );
+        // The special case against the general one: the slope at samples of the cone and the change of S_v has the
+        // sign the test says.
+        let (theta, gamma, reach) = (0.9, 0.3, 0.2);
+        assert!(keeps_sign(&cone(theta, gamma), tangent, reach));
+        for i in 0..=SAMPLES {
+            for j in 0..=SAMPLES {
+                let g = cone(theta - gamma + 2.0 * gamma * f64::from(i) / f64::from(SAMPLES), 0.0).axis();
+                let (s, c) = sin_cos(TAU * f64::from(j) / f64::from(SAMPLES));
+                let sv = tangent + Vec3::new(c, 0.0, s) * reach;
+                assert!(g.dot(sv) > 0.0, "{g:?} against {sv:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_normal_cone_inside_a_half_space_is_regular() {
+        assert!(regular(&NormalCone::new(Vec3::Z, 1.0)));
+        assert!(
+            !regular(&NormalCone::new(Vec3::Z, FRAC_PI_2)),
+            "a half space holds a normal and its opposite"
+        );
+        assert!(!regular(&NormalCone::new(Vec3::Z, 2.0)));
+        assert!(!regular(&NormalCone::all()));
+    }
+
+    #[test]
+    fn a_cell_is_halved_in_the_direction_of_its_larger_extent_and_keeps_its_area() {
+        let blend = growing_blend();
+        let bounds = turn_bounds(&blend, 2.0, 4.0).expect("finite");
+        let cell = |v1: f64| Cell {
+            piece: Box2::new(Vec2::new(2.0, 0.0), Vec2::new(4.0, v1)),
+            bounds,
+            depth: 3,
+        };
+        // Narrow in v: halved in u, each half with the bounds of its own range, no larger than those of the cell.
+        let (first, second) = halved(&blend, &cell(0.01)).expect("finite");
+        assert_eq!((first.piece.max.x, second.piece.min.x), (3.0, 3.0));
+        assert_eq!((first.depth, second.depth), (4, 4));
+        for half in [first, second] {
+            assert!(half.bounds.speed <= bounds.speed * (1.0 + 1e-12));
+            assert_eq!(half.piece.min.y, 0.0);
+            assert_eq!(half.piece.max.y, 0.01);
+        }
+        // Wide in v: halved in v with the bounds of the cell.
+        let (first, second) = halved(&blend, &cell(3.0)).expect("finite");
+        assert_eq!((first.piece.max.y, second.piece.min.y), (1.5, 1.5));
+        assert_eq!(first.bounds.speed, bounds.speed);
+        assert_eq!((first.piece.min.x, first.piece.max.x), (2.0, 4.0));
+    }
+}

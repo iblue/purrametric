@@ -134,6 +134,16 @@
 //!   the implicit side in closed form, and per merged interval of a rim the evaluations of the isolation, about
 //!   log₂(length / minimum size) per zero, where the general way intersected each line with a procedural surface by
 //!   sampling and projecting. See the module [`implicit`].
+//! - **The way along the cross sections.** Where one side is a blend surface and the other enters by a signed distance
+//!   (an implicit surface, or a spindle torus by the distance from its middle circle), the blend is searched as a
+//!   channel surface instead: a cell of its parameter plane over which ∂f/∂v keeps its sign is a sweep, over which
+//!   every branch runs on along u to a rim of the range, so only the rims of the range are searched there; where the
+//!   circles run along the other surface the cells take the tests of the implicit way, and below the minimum size
+//!   their rims are searched too. The special case of the implicit way, tested against the general way; where it
+//!   declines (more cells than [`SUBDIVISION_MAX_PAIRS`]) or a search of its rims fails, the pair takes the implicit or
+//!   the general way as without it. Cost: on a branch that crosses the band of a blend at an angle, cells millimetres
+//!   wide and a closed form or an isolation per circle at the ends of the range, where the implicit way halves the
+//!   pieces until their normal cones separate and searches every rim. See the module [`sections`].
 //! - A branch that leaves the ranges both ways within the minimum size of its seed falls away (step 4), not only one
 //!   that takes no step: a seed beside a bound where the surfaces meet at a small angle (a cone and a torus touching at
 //!   the rims of both faces) gave a branch 3·10⁻⁵ long between two points of the bound, which no edge can follow.
@@ -158,6 +168,7 @@ use pm_numerics::{
 };
 
 mod implicit;
+mod sections;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
 use crate::surface_distance;
@@ -180,7 +191,8 @@ pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
 /// of the zones (the radius of a [`Strip`], a [`Ball`] or a [`Capsule`], the reach of a [`ZoneOfTouch`], the radius
 /// of a crossing) are no measurements at their edge but bounds of their models with a margin, verified at samples
 /// [`MODEL_GROWTH`] apart or a multiple of the zone of the second order, and what lies beyond them is halved on or
-/// traced as anywhere else: the bound is the decision, and there is no third answer.
+/// traced as anywhere else: the bound is the decision, and there is no third answer. So is the zone of a junction on a
+/// fold ([`FOLD_ZONE_FACTOR`]), a bound of the march.
 fn within_bound(extent: f64, bound: f64) -> bool {
     compare_exact(
         extent,
@@ -188,6 +200,13 @@ fn within_bound(extent: f64, bound: f64) -> bool {
         "an extent against the bound of a zone, a bound of its model with a margin: the bound is the decision",
     ) != Ordering::Greater
 }
+
+/// The radius of the zone of a point `Junction` on a fold of a surface, in which the ends of branches that run into the
+/// fold are one with it (see [`Search::singular_points`]), as a multiple of the minimum size: two. Tracing gives up
+/// before a fold where a step of at least its smallest width fails, and it halves the step down to there, so the last
+/// step it tries is shorter than twice its smallest step ([`pm_geometry::MARCH_MIN_STEP`], the minimum size at the
+/// smallest tolerance) and the fold lies within that of its last node. Depends on the halving of the march.
+const FOLD_ZONE_FACTOR: f64 = 2.0;
 
 /// True if the box of a piece of the subdivision, with the diagonal `diagonal`, is below the minimum size `min_size`,
 /// where the subdivision stops halving it: compared exactly. The minimum size bounds the subdivision as the smallest
@@ -759,15 +778,18 @@ pub(crate) fn traced_from(
     search.trace(starts, Vec::new(), Vec::new(), hints, &[])
 }
 
-/// Which way the search for start points takes (see the module): the implicit way, with the side that enters by its
-/// signed distance, or the general way.
+/// Which way the search for start points takes (see the module): the way along the cross sections, with the side of
+/// the blend surface; the implicit way, with the side that enters by its signed distance; or the general way.
 ///
-/// Decision: a value of the search, chosen from the pair by [`Search::new`]; the tests set the general way for a pair
-/// with an implicit side, the general case against which the implicit way, a special case, is tested. Rejected: a
-/// parameter of [`traced`], which every caller would pass with the same value; choosing by the pair inside the
-/// subdivision, which leaves the tests no way to the general case.
+/// Decision: a value of the search, chosen from the pair by [`Search::new`]; the tests set the implicit or the general
+/// way for a pair that would take a special one, the general cases against which the special ways are tested.
+/// Rejected: a parameter of [`traced`], which every caller would pass with the same value; choosing by the pair inside
+/// the subdivision, which leaves the tests no way to the general case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Way {
+    /// The blend surface of this side is searched along its cross sections against the other side, which enters by
+    /// a signed distance (see the module [`sections`]); where that way declines, the implicit or the general way.
+    Sections(Side),
     /// Only the other side is subdivided, and its rims are searched along the signed distance of this side.
     Implicit(Side),
     /// Both sides are subdivided into pairs, and the rims are intersected with the other surface.
@@ -863,6 +885,7 @@ impl Search<'_> {
     /// The side whose parameter plane a walkthrough shows: the subdivided one.
     fn shown(&self) -> Side {
         match self.way {
+            Way::Sections(side) => side,
             Way::Implicit(side) => side.other(),
             Way::General => Side::A,
         }
@@ -873,6 +896,12 @@ impl Search<'_> {
         Trace::step(Module::GeometricAlgorithms, "ssi.region", || {
             let side = self.shown();
             let way = match self.way {
+                Way::Sections(Side::A) => {
+                    "along the cross sections of the blend surface a, b enters by its signed distance"
+                }
+                Way::Sections(Side::B) => {
+                    "along the cross sections of the blend surface b, a enters by its signed distance"
+                }
                 Way::Implicit(Side::A) => "implicit, a enters by its signed distance",
                 Way::Implicit(Side::B) => "implicit, b enters by its signed distance",
                 Way::General => "general, both sides are subdivided into pairs",
@@ -900,8 +929,11 @@ impl Search<'_> {
             surface: self.pair.surface(side).clone(),
             range: self.uv(side),
             against: match self.way {
+                Way::Sections(blend) if self.pair.surface(blend.other()).implicit().is_some() => {
+                    SideMeasure::Distance(self.pair.surface(blend.other()).clone())
+                }
                 Way::Implicit(implicit) => SideMeasure::Distance(self.pair.surface(implicit).clone()),
-                Way::General => SideMeasure::Foot {
+                Way::Sections(_) | Way::General => SideMeasure::Foot {
                     other: self.pair.surface(side.other()).clone(),
                     range: self.uv(side.other()),
                 },
@@ -1331,9 +1363,14 @@ impl<'s> Search<'s> {
             }
         }
         let implicit = implicit_side(a, b);
+        let way = match (sections_side(a, b), implicit) {
+            (Some(blend), _) => Way::Sections(blend),
+            (None, Some(side)) => Way::Implicit(side),
+            (None, None) => Way::General,
+        };
         let mut search = Search {
             pair: SurfacePair::new(a.clone(), b.clone(), implicit),
-            way: implicit.map_or(Way::General, Way::Implicit),
+            way,
             a,
             b,
             region: cut,
@@ -1548,7 +1585,13 @@ impl<'s> Search<'s> {
 
     /// The start points from the subdivision and the candidates for singular points from its suspicious leaves; the
     /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]). By the way of the search:
-    /// [`Search::implicit_start_points`] or [`Search::general_start_points`].
+    /// [`Search::section_start_points`], [`Search::implicit_start_points`] or [`Search::general_start_points`].
+    ///
+    /// Decision: where the way along the cross sections declines or fails, the implicit way searches the pair from the
+    /// start, as if the special case did not exist; what the special case found is dropped. Its failure is no failure
+    /// of the intersection: the implicit way needs neither its bound of the cells nor its searches of the circles.
+    /// Rejected: passing the failure on, which would make the special case fail an intersection the general case
+    /// finds.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the subdivision needs more than [`SUBDIVISION_MAX_PAIRS`] pairs or pieces;
@@ -1559,8 +1602,35 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         match self.way {
+            Way::Sections(side) => match self.section_start_points(side, zones) {
+                Ok(Some((starts, candidates, found))) => {
+                    touches.extend(found);
+                    Ok((starts, candidates))
+                }
+                Ok(None) => self.start_points_without_sections(zones, touches),
+                Err(e) => {
+                    self.step_declined(|| format!("a search of its rims failed: {e:?}"));
+                    self.start_points_without_sections(zones, touches)
+                }
+            },
             Way::Implicit(side) => self.implicit_start_points(side, zones, touches),
             Way::General => self.general_start_points(zones, touches),
+        }
+    }
+
+    /// The start points of the way the pair takes where the way along the cross sections declines: the implicit way
+    /// where a side is implicit, otherwise (a spindle torus) the general way.
+    ///
+    /// # Errors
+    /// Those of [`Search::implicit_start_points`] and [`Search::general_start_points`].
+    fn start_points_without_sections(
+        &self,
+        zones: &[KnownTouch],
+        touches: &mut Vec<Raw>,
+    ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
+        match implicit_side(self.a, self.b) {
+            Some(side) => self.implicit_start_points(side, zones, touches),
+            None => self.general_start_points(zones, touches),
         }
     }
 
@@ -3115,6 +3185,20 @@ impl<'s> Search<'s> {
     /// into it. Where two branches cross, the half branches without a traced branch are traced from a seed beside the
     /// crossing, and every branch that ends there or passes it ends in the point `Junction`, with a zone of touch at
     /// that end; new branches can bring new candidates, so the candidates form a queue.
+    ///
+    /// Decision: a candidate on a fold of a surface ([`SurfacePair::folds_at`]) is resolved before every other one, as
+    /// a point `Junction` at its own place, before its second order is asked: the branches that run into the fold end
+    /// there, and every candidate within [`FOLD_ZONE_FACTOR`] times the minimum size of it is one with it (its ends end
+    /// there too). On a fold the
+    /// surface has no normal and no second fundamental form, so Q there is noise: before, the fold was asked last, after
+    /// the classification by Q, and only for a candidate with ends. That made the result depend on the order of the
+    /// candidates, a fault the parts did not show only because the faces built from the results accepted both: on the
+    /// round r = 18 of a revolved part with a cut, the two mirrored intersections of the cylinder with the blend along
+    /// the cliff edge gave on one side a point `Junction` of three branch ends on the fold, on the other a point
+    /// `Touching` at the fold (its candidate from the search had no ends and came first) beside a branch end
+    /// 5.5 · 10⁻⁵ away; and at the second place where the cylinder crosses the fold both sides took a crossing by Q,
+    /// which traces half branches the fold does not have. Rejected: ordering only, which leaves the noise of Q on
+    /// the fold deciding; the zone of an isolated touch about the fold candidate, whose Q is that noise.
     fn singular_points(
         &self,
         candidates: Vec<Candidate>,
@@ -3124,14 +3208,19 @@ impl<'s> Search<'s> {
         zones: &[KnownTouch],
     ) -> Result<Vec<IntersectionPoint>, IntersectionError> {
         let mut rims_searched = false;
-        let mut queue: Vec<Candidate> = Vec::new();
+        let mut merged: Vec<Candidate> = Vec::new();
         for c in candidates {
-            merge(&mut queue, c, self.tol);
+            merge(&mut merged, c, self.tol);
         }
+        let (mut queue, elsewhere): (Vec<Candidate>, Vec<Candidate>) =
+            merged.into_iter().partition(|c| self.pair.folds_at(c.point));
+        queue.extend(elsewhere);
         let half = self.region.space.diagonal() / 2.0;
+        let fold_zone = FOLD_ZONE_FACTOR * MIN_FEATURE_FACTOR * self.tol;
         let capsules: Vec<&Capsule> = zones.iter().filter_map(KnownTouch::capsule).collect();
         let mut points: Vec<IntersectionPoint> = Vec::new();
-        // The crossings resolved: their point, the radius of their zone and the index of their point.
+        // The junctions resolved, crossings and junctions on a fold: their point, the radius of their zone and the
+        // index of their point.
         let mut crossings: Vec<(Vec3, f64, usize)> = Vec::new();
         // The branches that go, removed once every candidate is resolved: the candidates refer to branches by index.
         let mut dropped: Vec<usize> = Vec::new();
@@ -3185,6 +3274,35 @@ impl<'s> Search<'s> {
             let p = c.point;
             if !self.meets(&p) {
                 return Err(IntersectionError::NotConverged(p.position));
+            }
+            if self.pair.folds_at(p) {
+                // On a fold of a surface the branches end where the march loses their rate: the candidates within its
+                // zone are one junction here, whatever the second order says (see the decision above).
+                let mut j = next;
+                while j < queue.len() {
+                    if within_bound(queue[j].point.position.dist(p.position), fold_zone) {
+                        c.ends.extend(queue.remove(j).ends);
+                    } else {
+                        j += 1;
+                    }
+                }
+                if c.ends.is_empty() {
+                    self.step_classify(&p, "none", "on a fold of a surface, and no branch ends here");
+                    continue;
+                }
+                self.step_classify(&p, "Junction", "branches end on a fold of a surface");
+                for &(b, end) in &c.ends {
+                    branches[b].ends[end] = Some(points.len());
+                }
+                crossings.push((p.position, fold_zone, points.len()));
+                points.push(IntersectionPoint {
+                    position: p.position,
+                    uv_a: p.uv_a,
+                    uv_b: p.uv_b,
+                    kind: PointKind::Junction,
+                    hint: None,
+                });
+                continue;
             }
             // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second order
             // there says, and a candidate without a branch ending there falls away. Where a branch ends the candidate is
@@ -3342,22 +3460,6 @@ impl<'s> Search<'s> {
                 }
             }
             let p = c.point;
-            if !c.ends.is_empty() && self.pair.folds_at(p) {
-                // On a fold of a surface the branches end where the march loses their rate: the surfaces meet there,
-                // and the second order at the point says nothing of the branches through it.
-                self.step_classify(&p, "Junction", "branches end on a fold of a surface");
-                for &(b, end) in &c.ends {
-                    branches[b].ends[end] = Some(points.len());
-                }
-                points.push(IntersectionPoint {
-                    position: p.position,
-                    uv_a: p.uv_a,
-                    uv_b: p.uv_b,
-                    kind: PointKind::Junction,
-                    hint: None,
-                });
-                continue;
-            }
             if !c.ends.is_empty() {
                 self.step_classify(&p, "NotConverged", "Q definite, but a branch ends here");
                 return Err(IntersectionError::NotConverged(p.position));
@@ -4170,6 +4272,16 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
         (true, _) => Some(Side::A),
         (false, true) => Some(Side::B),
         (false, false) => None,
+    }
+}
+
+/// The side of the blend surface where the way along the cross sections applies (see the module [`sections`]): one
+/// side a blend surface, the other one with a signed distance for it ([`sections::Distance`]).
+fn sections_side(a: &Surface, b: &Surface) -> Option<Side> {
+    match (a, b) {
+        (Surface::Blend(_), other) if sections::Distance::of(other).is_some() => Some(Side::A),
+        (other, Surface::Blend(_)) if sections::Distance::of(other).is_some() => Some(Side::B),
+        _ => None,
     }
 }
 
@@ -5690,12 +5802,11 @@ mod tests {
     /// the same singular points by kind and place (within the zone of their touch, a few hundredths at most), every
     /// branch of each on one of the other within the tolerance. Returns the result of the implicit way.
     fn same_ways(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Geometry {
-        let search = Search::new(a, b, region, &hints.through, tol).expect("the ranges overlap");
-        assert!(
-            matches!(search.way, Way::Implicit(_)),
-            "a pair with an implicit side: {a} and {b}"
-        );
-        let implicit = traced(a, b, region, hints, tol).expect("the implicit way");
+        let mut search = Search::new(a, b, region, &hints.through, tol).expect("the ranges overlap");
+        let side = implicit_side(a, b).unwrap_or_else(|| panic!("a pair with an implicit side: {a} and {b}"));
+        // A blend surface against an implicit one takes the way along the cross sections; here the implicit way.
+        search.way = Way::Implicit(side);
+        let implicit = search.traced(hints).expect("the implicit way");
         let general = traced_generally(a, b, region, hints, tol).expect("the general way");
         same_results(&implicit, &general, tol, &format!("{a} and {b}"));
         implicit
@@ -5938,6 +6049,108 @@ mod tests {
                 hints.through
             );
             on_both(&blend, &plane, &x);
+        }
+    }
+
+    /// A sphere of radius `radius` outside the blend surface `blend`, its centre on the normal of the blend at
+    /// (u, v) at the distance `radius` + `gap` from that point: apart from the blend by `gap` where that is positive,
+    /// cutting it as deep as −`gap` where it is negative.
+    fn sphere_beside(blend: &Surface, (u, v): (f64, f64), radius: f64, gap: f64) -> Surface {
+        let centre = blend.eval(u, v) + blend.normal(u, v) * (radius + gap);
+        Surface::Sphere(Sphere::new(frame(centre, Vec3::Z), radius))
+    }
+
+    /// The pairs of the comparison of the way along the cross sections with the general way, each with the number of
+    /// branches and of places of singular points it is built for.
+    fn pairs_of_the_sections() -> Vec<(&'static str, Surface, Surface, usize, usize)> {
+        use crate::surface_test_support::{channel_blend, growing_blend, rim_blend};
+        let plane = |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(frame(origin, normal)));
+        let unit = |v: Vec3| v.normalized().expect("not zero");
+        let rim = rim_blend();
+        let channel = channel_blend();
+        // A plane across the band of the channel at a quarter of its edge, tilted out of the plane of the cross section
+        // there, which would hold the circle: it crosses both folds of the band, where tracing stops, so its curve
+        // comes in three pieces that end on the folds.
+        let (s, c) = sin_cos(PI / 4.0);
+        let across_the_folds = plane(channel.eval(PI / 4.0, 0.0), unit(Vec3::new(-s, c, 0.0) + Vec3::Z * 0.3));
+        let mut pairs = vec![(
+            "folding channel, plane across its folds",
+            channel,
+            across_the_folds,
+            3,
+            0,
+        )];
+        pairs.extend(
+            pairs_of_both_ways()
+                .into_iter()
+                .filter(|(_, a, _)| matches!(a, Surface::Blend(_)))
+                .zip([1, 1, 2, 2, 2, 1])
+                .map(|((name, a, b), branches)| (name, a, b, branches, 0)),
+        );
+        pairs.extend([
+            (
+                "rim blend, plane along",
+                rim.clone(),
+                plane(Vec3::new(0.0, 0.0, 2.5), Vec3::Z),
+                1,
+                0,
+            ),
+            (
+                "rim blend, sphere cutting a loop out of the band",
+                rim.clone(),
+                sphere_beside(&rim, (1.2, 0.3), 0.8, -0.2),
+                1,
+                0,
+            ),
+            (
+                "rim blend, sphere apart by three times the tolerance",
+                rim.clone(),
+                sphere_beside(&rim, (1.2, 0.3), 0.8, 3.0 * TOL),
+                0,
+                0,
+            ),
+            (
+                "rim blend, sphere cutting three times the tolerance deep",
+                rim.clone(),
+                sphere_beside(&rim, (1.2, 0.3), 0.8, -3.0 * TOL),
+                1,
+                0,
+            ),
+            (
+                "growing blend, spindle torus across",
+                growing_blend(),
+                Surface::Torus(Torus::new(frame(Vec3::new(5.0, -1.0, 9.0), Vec3::X), 1.0, 1.5)),
+                1,
+                0,
+            ),
+        ]);
+        pairs
+    }
+
+    #[test]
+    fn the_way_along_the_cross_sections_finds_what_the_general_way_finds() {
+        for (name, blend, other, branches, places) in pairs_of_the_sections() {
+            for (a, b) in [(blend.clone(), other.clone()), (other.clone(), blend.clone())] {
+                let region = test_region(&a, &b);
+                let search = Search::new(&a, &b, &region, &[], TOL).expect("the ranges overlap");
+                let Way::Sections(side) = search.way else {
+                    panic!("{name}: the way along the cross sections");
+                };
+                assert!(
+                    search.section_start_points(side, &[]).expect("the rims").is_some(),
+                    "{name}: the way does not decline"
+                );
+                let sections = search
+                    .traced(&Hints::default())
+                    .expect("the way along the cross sections");
+                let general = traced_generally(&a, &b, &region, &Hints::default(), TOL).expect("the general way");
+                same_results(&sections, &general, TOL, name);
+                assert_eq!(
+                    (sections.branches.len(), singular_places(&sections).len()),
+                    (branches, places),
+                    "{name}"
+                );
+            }
         }
     }
 }

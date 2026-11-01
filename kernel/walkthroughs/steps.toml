@@ -22,7 +22,7 @@ after = 5
 [[step]]
 key = "ssi.region"
 title = "Bound the region, choose the form"
-text = "The parameter ranges are cut to the domains of their surfaces. A surface with a signed distance d enters by it; if both have one, the one with the earlier variant of Surface. Only the other side P is subdivided: the start points are the zeros of f = d ∘ S_P in its parameter plane, drawn as the sign of f. Without a signed distance both sides are subdivided into pairs and the kernel has no f. The colour then shows the side of b at the foot of each point, measured for this picture only, and stays empty where a point has no foot on b."
+text = "The parameter ranges are cut to the domains of their surfaces. A surface with a signed distance d enters by it; if both have one, the one with the earlier variant of Surface. Only the other side P is subdivided: the start points are the zeros of f = d ∘ S_P in its parameter plane, drawn as the sign of f. Without a signed distance both sides are subdivided into pairs and the kernel has no f. The colour then shows the side of b at the foot of each point, measured for this picture only, and stays empty where a point has no foot on b. Where one side is a blend surface and the other enters by a signed distance, the blend is the side searched, along its cross sections."
 file = "geometric-algorithms/src/surface_traced.rs"
 anchor = "let implicit = implicit_side(a, b);"
 before = 3
@@ -36,6 +36,15 @@ file = "geometric-algorithms/src/surface_traced/implicit.rs"
 anchor = "if surface.normal_cone(piece).is_separated(&gradients) {"
 before = 6
 after = 17
+
+[[step]]
+key = "ssi.sections-declined"
+title = "The way along the cross sections declines"
+text = "Where one side is a blend surface, its parameter plane is searched along its cross sections: a cell over which ∂f/∂v keeps its sign is a sweep, over which every branch runs on along u to a rim of the range, so only those rims are searched; elsewhere the cells take the tests of the implicit way. Where that needs more cells than the limit of the subdivision, or the search of a rim fails, the way declines, and the pair takes the implicit or the general way as without it."
+file = "geometric-algorithms/src/surface_traced/sections.rs"
+anchor = "pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, \"ssi.sections-declined\", || {"
+before = 2
+after = 3
 
 [[step]]
 key = "ssi.subdivide.general"

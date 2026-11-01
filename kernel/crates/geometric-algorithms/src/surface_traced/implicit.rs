@@ -7,8 +7,8 @@ use pm_geometry::{Curve, CurveEval, GuidePoint, Implicit, NormalCone, Side, Surf
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Roots, SolveError, Vec2, classify,
-    compare_exact, larger_exact, parameter_resolution_at,
+    Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Roots, SolveError, Vec2, Vec3,
+    classify, compare_exact, larger_exact, parameter_resolution_at,
 };
 
 use super::{
@@ -22,7 +22,35 @@ use crate::{Contact, IntersectionError, PROJECTION_TARGET, surface_distance};
 /// A Lipschitz constant in space of the signed distance of an implicit side: a distance from a set changes by at most
 /// as much as the point moves (the triangle inequality), and the closed form of the cone, which is a distance only
 /// near its half, has a unit gradient wherever it is smooth. Mathematics; depends on nothing else.
-const DISTANCE_LIPSCHITZ: f64 = 1.0;
+pub(super) const DISTANCE_LIPSCHITZ: f64 = 1.0;
+
+/// A signed distance d by which a side enters the search for start points: a function of space that vanishes on the
+/// surface of the side and changes by at most [`DISTANCE_LIPSCHITZ`] times as much as the point moves, with its
+/// gradient and a cone of its gradients over a box. The signed distance of an implicit surface
+/// ([`Surface::implicit`]) is one; the way along the cross sections takes another (see the module [`super::sections`]).
+pub(super) trait Level: Copy {
+    /// d at `p` and its gradient there, a unit vector.
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3);
+
+    /// A cone that surely contains the gradient of d at every point of `bounds`; every direction where it makes no
+    /// statement.
+    ///
+    /// # Preconditions
+    /// `bounds` is finite and not empty.
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone;
+}
+
+impl Level for Implicit<'_> {
+    /// [`Implicit::signed_distance`].
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        Implicit::signed_distance(self, p)
+    }
+
+    /// [`Implicit::gradient_cone`].
+    fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
+        Implicit::gradient_cone(self, bounds)
+    }
+}
 
 impl Search<'_> {
     /// The start points of the implicit way with the side `implicit`, the candidates for singular points from its
@@ -185,7 +213,7 @@ impl Search<'_> {
     ///
     /// # Cost
     /// The extent of the piece along one direction, as much as its box.
-    fn beyond_tolerance(
+    pub(super) fn beyond_tolerance(
         &self,
         surface: &Surface,
         piece: Box2,
@@ -235,9 +263,9 @@ impl Search<'_> {
     /// # Cost
     /// Per interval the closed form, O(1), or the evaluations of the isolation, about log₂(length / minimum size) per
     /// zero; a projection onto the implicit side per start point.
-    fn isolated_starts(
+    pub(super) fn isolated_starts(
         &self,
-        distance: Implicit<'_>,
+        distance: impl Level,
         rims: &[Rim],
         starts: &mut Vec<GuidePoint>,
         touches: &mut Vec<Raw>,
@@ -364,7 +392,7 @@ impl Search<'_> {
     /// # Cost
     /// At most four general intersections of a line of the implicit side with P, each over the leaves near it only, so
     /// that it probes only near them.
-    fn range_starts(
+    pub(super) fn range_starts(
         &self,
         implicit: Side,
         near: &[(Box2, Box3)],
@@ -401,9 +429,9 @@ impl Search<'_> {
 /// f(t) = d(C(t)) along the curve `curve` C for the signed distance `distance` d, with its slope ∇d · C′; and its bend
 /// ∇d · C″, the slope of the slope without the curvature of d, which the refinements of an extremum need only
 /// approximately ([`Roots::find_in`] is safeguarded).
-fn distance_along<'c>(
+fn distance_along<'c, D: Level + 'c>(
     curve: &'c Curve,
-    distance: Implicit<'c>,
+    distance: D,
 ) -> (impl Fn(f64) -> (f64, f64) + 'c, impl Fn(f64) -> f64 + 'c) {
     let f = move |t: f64| {
         let d = curve.derivatives(t, 1);

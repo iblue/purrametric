@@ -6,10 +6,10 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, FIT_ACCURACY, Frame, Law,
-    Line, NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, FIT_ACCURACY,
+    Frame, Law, Line, NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
 };
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos};
 
 use crate::surface_traced::traced;
 use crate::{
@@ -147,4 +147,48 @@ pub(crate) fn rim_blend() -> Surface {
     let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
     let rim = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 5.0));
     blend(&mantle, &top, Law::Constant(1.0), &rim, (0.5, 2.0))
+}
+
+/// The angle by which the cones of [`channel_blend`] are tilted towards the axis: enough that the planes through the
+/// contact points are no planes, small enough that the cones keep a positive radius.
+const CHANNEL_TILT: f64 = 0.35;
+
+/// The procedural blend of radius 5 whose ball runs on the circle of radius 4.9 about z at z = 0 between two cones
+/// about z that touch it above and below, tilted by [`CHANNEL_TILT`] towards the axis, along a quarter of the circle of
+/// radius 2.45 inside it as its edge, u in [0, π/2]: the band runs from the upper cone over the side towards the axis
+/// to the lower one, and since the path of its centre is curved more tightly than its radius, it folds on that side,
+/// about v = ±0.2 from the shoulder.
+pub(crate) fn channel_blend() -> Surface {
+    let (path, radius) = (4.9, 5.0);
+    let (s, c) = sin_cos(CHANNEL_TILT);
+    let centre = Vec3::new(path, 0.0, 0.0);
+    // The cone through the contact point centre + r · d, perpendicular to d, about z.
+    let cone = |up: f64| {
+        let contact = centre + Vec3::new(-s, 0.0, up * c) * radius;
+        let surface = Surface::Cone(Cone::new(
+            frame(Vec3::new(0.0, 0.0, contact.z), Vec3::Z * up),
+            contact.x,
+            FRAC_PI_2 - CHANNEL_TILT,
+        ));
+        let uv = surface.uv_of(contact, Vec2::ZERO).expect("a cone has a closed form");
+        let side = if surface.normal(uv.x, uv.y).dot(centre - contact) > 0.0 {
+            NormalSide::Positive
+        } else {
+            NormalSide::Negative
+        };
+        (surface, side, uv)
+    };
+    let ((upper, upper_side, upper_uv), (lower, lower_side, lower_uv)) = (cone(1.0), cone(-1.0));
+    let edge = Curve::Circle(Circle::new(frame(Vec3::ZERO, Vec3::Z), path / 2.0));
+    let blend = BlendSurface::new(
+        BlendSupport::Surface(upper, upper_side),
+        BlendSupport::Surface(lower, lower_side),
+        Arc::new(BlendSection::Circular(Law::Constant(radius))),
+        edge,
+        0.0,
+        FRAC_PI_2,
+        BlendStart::Section(0.0, [upper_uv, lower_uv]),
+    )
+    .expect("the ball fits between the cones");
+    Surface::Blend(Arc::new(blend))
 }

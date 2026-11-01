@@ -88,7 +88,7 @@
         "QuadratureIntervals": 1092,
         "RootSteps": 5574,
         "SubdivisionPairs": 586,
-        "SurfaceEvaluations": 75070,
+        "SurfaceEvaluations": 75038,
         "SurfaceIntersections": 8
       }
     },
@@ -101,11 +101,11 @@
         "LeafCopies": 10,
         "NewtonSolves": 2166,
         "NewtonSteps": 2867,
-        "Projections": 1860,
+        "Projections": 2893,
         "QuadratureIntervals": 2001,
         "RootSteps": 268,
-        "SubdivisionPairs": 31,
-        "SurfaceEvaluations": 147450,
+        "SubdivisionPairs": 1064,
+        "SurfaceEvaluations": 148499,
         "SurfaceIntersections": 1
       }
     }
