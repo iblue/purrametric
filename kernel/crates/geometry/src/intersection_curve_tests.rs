@@ -601,6 +601,29 @@ fn the_spans_of_a_part_are_the_nodes_of_the_whole_inside_it() {
 }
 
 #[test]
+fn the_boxes_of_the_spans_in_a_parameter_plane_are_those_of_each_span() {
+    // The special case: one walk over the pieces. The general one: the box of each span on its own.
+    let (a, b) = crossed();
+    let curve = Arc::new(IntersectionCurve::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    ));
+    let period = curve.period().expect("closed");
+    for side in [Side::A, Side::B] {
+        let pcurve = curve.pcurve(side).shifted(Vec2::new(TAU, 0.0));
+        for (t0, t1) in [(-20.0, 35.0), (1.3, 2.9), (period - 3.0, period + 4.0)] {
+            let (spans, boxes) = pcurve.span_boxes(t0, t1);
+            assert_eq!(spans, pcurve.spans(t0, t1));
+            assert_eq!(boxes.len() + 1, spans.len());
+            for (w, b) in spans.windows(2).zip(&boxes) {
+                assert_eq!(*b, pcurve.bounding_box(w[0], w[1]), "over {w:?} on {side:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_span_from_node_to_node_has_the_box_and_the_bound_of_its_own_piece() {
     // Each span of the loop of `crossed`: its box and the bound of its speed are those of a range strictly inside it,
     // which meets its piece alone, the general case; neither reaches into the piece before or after it. A range of
