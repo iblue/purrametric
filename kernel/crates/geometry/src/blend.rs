@@ -22,6 +22,7 @@ use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, curve_line, lin
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::curve::Curve;
+use crate::curve_support::CurveSupport;
 use crate::cylinder::Cylinder;
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::frame::Frame;
@@ -337,6 +338,14 @@ pub struct SupportFoot {
 }
 
 impl BlendSupport {
+    /// The surface of the support: its own, or that of the face whose edge a curve is.
+    pub fn surface(&self) -> &Surface {
+        match self {
+            BlendSupport::Surface(surface, _) => surface,
+            BlendSupport::Curve(curve) => curve.surface(),
+        }
+    }
+
     /// The distance of `p` from the support, measured towards the side of the centre, with its foot: in closed form on
     /// a surface whose signed distance is a distance ([`Surface::implicit`]), otherwise from the foot by Newton
     /// ([`Surface::foot`]) from `near` within `region`, to [`CORRECTOR_TARGET`].
@@ -344,7 +353,7 @@ impl BlendSupport {
     /// Addition: the offset of a support, on which the centre of every ball that touches it lies.
     ///
     /// # Preconditions
-    /// `region` is not empty.
+    /// `region` is not empty; the support is a surface: a corner of balls has no cliff edge.
     ///
     /// # Errors
     /// Those of [`Surface::foot`].
@@ -352,7 +361,9 @@ impl BlendSupport {
     /// # Cost
     /// O(1) on an implicit surface; otherwise a few evaluations of the second derivatives.
     pub fn distance(&self, p: Vec3, near: Vec2, region: Box2) -> Result<SupportFoot, SolveError> {
-        let BlendSupport::Surface(surface, side) = self;
+        let BlendSupport::Surface(surface, side) = self else {
+            panic!("the distance from a support is asked of a surface, the precondition");
+        };
         let sign = side.sign();
         if let Some(implicit) = surface.implicit() {
             let (d, gradient) = implicit.signed_distance(p);
@@ -429,12 +440,15 @@ impl BlendSupport {
 /// Invariant: `centre` stays the same along the whole blend. Established by the operation, which splits an edge where
 /// its opening changes sign.
 ///
-/// Deviation: only the support by a surface; the support by a curve (a cliff edge) joins with the procedural blend
-/// surface.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendSupport {
     /// The cross section touches the surface tangentially, the centre on the side `centre` of its normal.
     Surface(Surface, NormalSide),
+    /// The cross section touches the curve: a cliff edge, along which the ball rolls.
+    ///
+    /// Deviation: no sense of turning of the centre about the curve. The parameters of a blend on this support start at
+    /// a cross section ([`BlendStart::Section`]), whose angle about the curve fixes the side, and the march keeps it.
+    Curve(Arc<CurveSupport>),
 }
 
 /// A motion that keeps the edge of a blend the same and carries the cross section at t to the one at t + dt.
@@ -887,7 +901,10 @@ impl Surface {
     ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
         let symmetry = Symmetry::of(edge).ok_or(NotFolded::EdgeWithoutSymmetry)?;
         let (BlendSupport::Surface(left_surface, left_side), BlendSupport::Surface(right_surface, right_side)) =
-            (left, right);
+            (left, right)
+        else {
+            return Err(NotFolded::EdgeNotOnSupports);
+        };
         let radius = section.constant_size().ok_or(NotFolded::CourseNotConstant)?;
         if !left_surface.invariant_under(&symmetry) || !right_surface.invariant_under(&symmetry) {
             return Err(NotFolded::SupportChangesShape);
@@ -1190,7 +1207,7 @@ impl Blended {
         let (t0, _) = surface.range();
         let c = surface.section_at(t0)?;
         let supports = [SupportSide::Left, SupportSide::Right].map(|side| {
-            let BlendSupport::Surface(s, _) = surface.support(side);
+            let s = surface.support(side).surface();
             s.clone()
         });
         let radius = (c.contacts[0].position - c.ball).length();

@@ -51,6 +51,7 @@ use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
 use crate::curve::Curve;
+use crate::curve_support::CurveSupport;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
@@ -527,6 +528,32 @@ impl SupportPoint {
         Some((point, sign, length))
     }
 
+    /// The support by a curve at (s, φ) with its second derivatives: S_φ and everything derived from it vanish.
+    ///
+    /// # Cost
+    /// The derivatives of the curve up to the third order.
+    fn on_curve(curve: &CurveSupport, s: f64, phi: f64) -> (SupportPoint, SupportBend) {
+        let p = curve.at(s, phi);
+        (
+            SupportPoint {
+                point: p.point,
+                normal: p.normal,
+                su: p.su,
+                sv: Vec3::ZERO,
+                nu: p.nu,
+                nv: p.nv,
+            },
+            SupportBend {
+                suu: p.suu,
+                suv: Vec3::ZERO,
+                svv: Vec3::ZERO,
+                nuu: p.nuu,
+                nuv: p.nuv,
+                nvv: p.nvv,
+            },
+        )
+    }
+
     /// The support at (u, v) with its second derivatives: of the point from the surface, of the normal by
     /// differentiating Weingarten's rule once more, n_ij = (P·N_ij − n_i (n·N_j) − n_j (n·N_i) − n (n_i·N_j)) / |N|
     /// with P = I − n·nᵀ and N_ij the second derivatives of S_u × S_v (third derivatives of the surface); empty at a
@@ -695,14 +722,63 @@ impl BlendSurface {
 
     /// The surface of a support, 0 left, 1 right.
     fn support_surface(&self, side: usize) -> &Surface {
-        let BlendSupport::Surface(s, _) = if side == 0 { &self.left } else { &self.right };
-        s
+        self.support_at(side).surface()
+    }
+
+    /// A support, 0 left, 1 right.
+    fn support_at(&self, side: usize) -> &BlendSupport {
+        if side == 0 { &self.left } else { &self.right }
+    }
+
+    /// The support `side` at its parameters.
+    fn support_point(&self, side: usize, u: f64, v: f64) -> Option<SupportPoint> {
+        match self.support_at(side) {
+            BlendSupport::Surface(s, _) => SupportPoint::at(s, u, v),
+            BlendSupport::Curve(c) => Some(SupportPoint::on_curve(c, u, v).0),
+        }
+    }
+
+    /// The support `side` at its parameters, with its second derivatives.
+    fn support_bent(&self, side: usize, u: f64, v: f64) -> Option<(SupportPoint, SupportBend)> {
+        match self.support_at(side) {
+            BlendSupport::Surface(s, _) => SupportPoint::bent(s, u, v),
+            BlendSupport::Curve(c) => Some(SupportPoint::on_curve(c, u, v)),
+        }
+    }
+
+    /// The point of the support `side` at its parameters `place`.
+    fn support_position(&self, side: usize, place: Vec2) -> Vec3 {
+        match self.support_at(side) {
+            BlendSupport::Surface(s, _) => s.eval(place.x, place.y),
+            BlendSupport::Curve(c) => c.curve().eval(place.x),
+        }
+    }
+
+    /// `place` as the representative next to `near`: on a periodic direction of a surface, and of the angle about a
+    /// curve.
+    fn support_unrolled(&self, side: usize, place: Vec2, near: Vec2) -> Vec2 {
+        match self.support_at(side) {
+            BlendSupport::Surface(s, _) => s.unrolled(place, near),
+            BlendSupport::Curve(_) => Vec2::new(place.x, crate::periodic::unroll(place.y, near.y, TAU)),
+        }
+    }
+
+    /// (u, v) on the surface of the support `side` of its parameters `place`, which on a curve are not those of the
+    /// surface of its face.
+    fn on_support_surface(&self, side: usize, place: Vec2) -> Vec2 {
+        match self.support_at(side) {
+            BlendSupport::Surface(..) => place,
+            BlendSupport::Curve(c) => c.on_surface(place.x),
+        }
     }
 
     /// σ of a support: 1 if the centre lies on the side of its normal, −1 otherwise.
     fn sigma(&self, side: usize) -> f64 {
-        let BlendSupport::Surface(_, c) = if side == 0 { &self.left } else { &self.right };
-        c.sign()
+        match self.support_at(side) {
+            BlendSupport::Surface(_, c) => c.sign(),
+            // The normal about a curve points at the centre.
+            BlendSupport::Curve(_) => 1.0,
+        }
     }
 
     /// The radius at u and its first two derivatives by u: the course at the fraction f = s(u) / L of the arc length
@@ -744,8 +820,8 @@ impl BlendSurface {
         reason = "the values, the Jacobian and the partial derivative of one evaluation of the system"
     )]
     fn system(&self, u: f64, x: &[f64; 4], r: [f64; 3]) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
-        let a = SupportPoint::at(self.support_surface(0), x[0], x[1])?;
-        let b = SupportPoint::at(self.support_surface(1), x[2], x[3])?;
+        let a = self.support_point(0, x[0], x[1])?;
+        let b = self.support_point(1, x[2], x[3])?;
         let (sa, sb) = (self.sigma(0) * r[0], self.sigma(1) * r[0]);
         let ca = a.point + a.normal * sa;
         let cb = b.point + b.normal * sb;
@@ -781,10 +857,14 @@ impl BlendSurface {
     /// itself a blend surface (a round over an earlier round) cost the fits of all its chunks up to the extent of the
     /// model.
     fn bounds(&self, x: &[f64; 4]) -> ([f64; 4], [f64; 4]) {
-        let near = |side: usize| {
-            let s = self.support_surface(side);
-            s.domain_around(s.search_window(Vec2::new(x[2 * side], x[2 * side + 1])))
-                .bounds()
+        let near = |side: usize| match self.support_at(side) {
+            BlendSupport::Surface(s, _) => s
+                .domain_around(s.search_window(Vec2::new(x[2 * side], x[2 * side + 1])))
+                .bounds(),
+            BlendSupport::Curve(_) => Box2::new(
+                Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+                Vec2::new(f64::INFINITY, f64::INFINITY),
+            ),
         };
         let (a, b) = (near(0), near(1));
         (
@@ -831,15 +911,14 @@ impl BlendSurface {
         )?;
         let on_sheet = |side: usize| {
             let near = Vec2::new(start[2 * side], start[2 * side + 1]);
-            self.support_surface(side)
-                .unrolled(Vec2::new(x[2 * side], x[2 * side + 1]), near)
+            self.support_unrolled(side, Vec2::new(x[2 * side], x[2 * side + 1]), near)
         };
         let (a, b) = (on_sheet(0), on_sheet(1));
         let x = [a.x, a.y, b.x, b.y];
         let (_, jacobian, partial, ball) = self.system(u, &x, r).ok_or(SolveError::Singular)?;
         let rate = solve_small(jacobian, partial.map(|p| -p)).ok_or(SolveError::Singular)?;
-        let a = SupportPoint::at(self.support_surface(0), x[0], x[1]).ok_or(SolveError::Singular)?;
-        let b = SupportPoint::at(self.support_surface(1), x[2], x[3]).ok_or(SolveError::Singular)?;
+        let a = self.support_point(0, x[0], x[1]).ok_or(SolveError::Singular)?;
+        let b = self.support_point(1, x[2], x[3]).ok_or(SolveError::Singular)?;
         let sa = self.sigma(0) * r[0];
         let ball_rate = (a.su + a.nu * sa) * rate[0] + (a.sv + a.nv * sa) * rate[1] + a.normal * (self.sigma(0) * r[1]);
         Ok(Solution {
@@ -911,7 +990,7 @@ impl BlendSurface {
             && (0..2).all(|side| {
                 let at = |x: &[f64; 4]| Vec2::new(x[2 * side], x[2 * side + 1]);
                 let (place, before) = (at(&to.x), at(&from.x));
-                let unrolled = self.support_surface(side).unrolled(place, before);
+                let unrolled = self.support_unrolled(side, place, before);
                 let same = |a: f64, b: f64| {
                     compare_exact(
                         a,
@@ -994,7 +1073,7 @@ impl BlendSurface {
         let along = || stations(self.t0, self.t1, DRAWN_CHORDS).map(|u| spline.eval(u));
         let carried = |p: &SectionPoint, side: usize| {
             let place = if side == 0 { p.left } else { p.right };
-            self.support_surface(side).eval(place.x, place.y)
+            self.support_position(side, place)
         };
         let mut values = vec![
             line("centre.path", along().map(|p| p.centre).collect()),
@@ -1036,7 +1115,8 @@ impl BlendSurface {
         let r = [s.radius, s.radius_rate, s.radius_accel];
         let (_, jacobian, _, _) = self.system(s.u, &s.x, r).ok_or(SolveError::Singular)?;
         let bend = |side: usize| -> Result<(SupportPoint, Vec3), SolveError> {
-            let (point, bend) = SupportPoint::bent(self.support_surface(side), s.x[2 * side], s.x[2 * side + 1])
+            let (point, bend) = self
+                .support_bent(side, s.x[2 * side], s.x[2 * side + 1])
                 .ok_or(SolveError::Singular)?;
             let w = Vec2::new(s.rate[2 * side], s.rate[2 * side + 1]);
             let sigma = self.sigma(side);
@@ -1453,7 +1533,7 @@ impl BlendSurface {
     /// An evaluation of the support and an arc tangent.
     fn carried_contact(&self, p: &SectionPoint, side: usize) -> (ContactPoint, Vec3) {
         let uv = if side == 0 { p.left } else { p.right };
-        let position = self.support_surface(side).eval(uv.x, uv.y);
+        let position = self.support_position(side, uv);
         let circle = SectionCircle {
             centre: p.centre,
             x: p.x,
@@ -2192,7 +2272,7 @@ impl BlendSurface {
             u1,
             |u| Ok(Vec2::new(u, carried(u).v)),
             |u, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(u, e.y)),
-            |u| Ok(carried(u).uv),
+            |u| Ok(self.on_support_surface(side.index(), carried(u).uv)),
         )?;
         Ok((
             on_blend,
@@ -2237,7 +2317,7 @@ impl BlendSurface {
                 let c = exact(u).map(|c| c.position).unwrap_or(Vec3::ZERO);
                 self.eval(f.x, f.y).dist(c)
             },
-            |u| exact(u).map(|c| c.uv),
+            |u| exact(u).map(|c| self.on_support_surface(side.index(), c.uv)),
         )?;
         let deviation = larger_exact(
             larger_exact(
@@ -2763,9 +2843,16 @@ impl BitHash for BlendSurface {
     /// The definition: supports, section, edge, range, start and placement.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         for support in [&self.left, &self.right] {
-            let BlendSupport::Surface(s, side) = support;
-            s.bit_hash(state);
-            side.sign().bit_hash(state);
+            match support {
+                BlendSupport::Surface(s, side) => {
+                    s.bit_hash(state);
+                    side.sign().bit_hash(state);
+                }
+                BlendSupport::Curve(c) => {
+                    c.curve().bit_hash(state);
+                    c.surface().bit_hash(state);
+                }
+            }
         }
         self.section.bit_hash(state);
         self.edge.bit_hash(state);
@@ -2883,7 +2970,7 @@ mod tests {
         for &u in us {
             let c = b.section_at(u).expect("a cross section");
             for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
-                let BlendSupport::Surface(s, _) = b.support(side);
+                let s = b.support(side).surface();
                 let uv = c.contacts[i].uv;
                 let n = s.normal(uv.x, uv.y);
                 let m = b.normal(u, c.contacts[i].v);
@@ -3428,7 +3515,7 @@ mod tests {
             assert_eq!(c.on_blend.repeat_shift(), Some(Vec2::new(period, 0.0)));
             let shift = c.on_support.repeat_shift().expect("periodic on the support");
             assert_eq!(c.on_support.repeat(), Some(period));
-            let BlendSupport::Surface(support, _) = b.support(side);
+            let support = b.support(side).surface();
             for t in [0.0, 1.3, 4.0, 6.0] {
                 let p = c.curve.eval(t);
                 assert!(
@@ -3666,7 +3753,7 @@ mod tests {
         for side in [SupportSide::Left, SupportSide::Right] {
             let (on_blend, on_support, deviation) = b.contact_pcurves(side, 0.0, 10.0).expect("fits");
             assert!(deviation <= 2.0 * crate::FIT_ACCURACY);
-            let BlendSupport::Surface(s, _) = b.support(side);
+            let s = b.support(side).surface();
             for k in 0..=10 {
                 let u = k as f64;
                 let exact = b.contact(u, side).expect("a contact").position;
@@ -3691,7 +3778,7 @@ mod tests {
         for side in [SupportSide::Left, SupportSide::Right] {
             // The chunks of the fit beyond the edge are built first, so that both counts are those of the contacts.
             b.contact_pcurves(side, -2.0, 12.0).expect("fits");
-            let BlendSupport::Surface(s, _) = b.support(side);
+            let s = b.support(side).surface();
             let alone = newton_solves(&|| {
                 Nurbs::fit(
                     b.knots(-2.0, 12.0),
@@ -3755,7 +3842,7 @@ mod tests {
         for (b, u0, u1) in &cases {
             let (u0, u1) = (*u0, *u1);
             for side in [SupportSide::Left, SupportSide::Right] {
-                let BlendSupport::Surface(s, _) = b.support(side);
+                let s = b.support(side).surface();
                 let (carried_blend, carried_support, carried) = b
                     .carried_contact_pcurves(side, u0, u1, b.carried_error(side, u0, u1))
                     .expect("fits");
@@ -4273,5 +4360,46 @@ mod tests {
                 "{worst:?} over [{t0}, {t1}]"
             );
         }
+    }
+
+    #[test]
+    fn a_ball_rolls_along_a_curve_as_the_tube_about_it_says() {
+        // A plane z = 0 and a line along x at height 1 above y = 0: a ball of radius 3 on the plane with the line on its
+        // surface has its centre at z = 3, at the distance 3 from the line, so y = √(9 − 4) = √5.
+        let plane = Surface::Plane(crate::Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        ));
+        let at = Vec3::new(0.0, 0.0, 1.0);
+        let line = Curve::Line(Line::new(at, Vec3::X));
+        let on_surface = PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::X));
+        let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0);
+        let centre = Vec3::new(0.0, 5.0_f64.sqrt(), 3.0);
+        let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X));
+        let blend = BlendSurface::new(
+            BlendSupport::Surface(plane, NormalSide::Positive),
+            BlendSupport::Curve(Arc::new(cliff)),
+            Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+            edge,
+            0.0,
+            10.0,
+            BlendStart::Section(0.0, seeds),
+        )
+        .expect("a blend");
+        for u in [0.0, 2.5, 7.0, 10.0] {
+            let c = blend.section_at(u).expect("a cross section");
+            assert!(
+                (c.ball - Vec3::new(u, centre.y, 3.0)).length() < 1e-9,
+                "at {u}: {:?}",
+                c.ball
+            );
+            assert!((c.contacts[1].position - Vec3::new(u, 0.0, 1.0)).length() < 1e-9);
+            assert!((c.contacts[0].position - Vec3::new(u, centre.y, 0.0)).length() < 1e-9);
+        }
+        let (_, on_support, deviation) = blend
+            .contact_pcurves(SupportSide::Right, 0.0, 10.0)
+            .expect("the contact");
+        assert!(deviation < crate::CARRIED_CONTACT_ACCURACY * 2.0, "{deviation}");
+        assert!((on_support.eval(4.0) - Vec2::new(4.0, 0.0)).length() < 1e-6);
     }
 }

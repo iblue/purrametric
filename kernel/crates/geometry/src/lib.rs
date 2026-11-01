@@ -54,6 +54,7 @@ mod circle;
 mod circle2;
 mod cone;
 mod curve;
+mod curve_support;
 mod cylinder;
 mod derivatives;
 mod domain;
@@ -103,6 +104,7 @@ pub use circle::Circle;
 pub use circle2::Circle2;
 pub use cone::Cone;
 pub use curve::Curve;
+pub use curve_support::CurveSupport;
 pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,

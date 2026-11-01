@@ -1,0 +1,224 @@
+//! The support of a blend by a curve: at a cliff edge the ball rolls along an edge instead of a face. Its contact point
+//! lies on the curve at the parameter s, and the direction from there to the centre of the ball is the normal of the
+//! support, at the angle φ about the curve. (s, φ) stand where the parameters of a surface stand for a support by a
+//! surface, so that the system of a cross section has the same form for both: S(s, φ) = C(s), with the unit normal
+//! n(s, φ) = cos φ · N(s) + sin φ · B(s) of a frame along the curve. The surface of that form is degenerate (S_φ = 0),
+//! but the centre S + r·n is the tube of radius r about the curve, which is regular.
+//!
+//! The curve is an edge of a face, so its contact points lie on the boundary of that face: a contact curve on this
+//! support has its curve on the surface of the face like one on a support by a surface, by the curve of the edge on it.
+
+use std::ops::Range;
+
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, sin_cos};
+
+use crate::curve::Curve;
+use crate::eval::{CurveEval, PCurveEval};
+use crate::pcurve::PCurve;
+use crate::surface::Surface;
+
+/// The value of a unit vector field and its first two derivatives.
+#[derive(Clone, Copy)]
+struct Moving {
+    value: Vec3,
+    first: Vec3,
+    second: Vec3,
+}
+
+impl Moving {
+    /// The unit vector along a(s) from a, a′ and a″: u = a / |a|, u′ = (a′ − u·p) / |a| with p = u · a′, and
+    /// u″ = (a″ − 2·u′·p − u·p′) / |a| with p′ = u′ · a′ + u · a″.
+    ///
+    /// # Preconditions
+    /// `a` is not zero.
+    fn unit(a: Vec3, a1: Vec3, a2: Vec3) -> Moving {
+        let length = a.length();
+        let value = a * (1.0 / length);
+        let p = value.dot(a1);
+        let first = (a1 - value * p) * (1.0 / length);
+        let p1 = first.dot(a1) + value.dot(a2);
+        let second = (a2 - first * (2.0 * p) - value * p1) * (1.0 / length);
+        Moving { value, first, second }
+    }
+}
+
+/// The curve a blend rolls on, with the frame the angle φ is measured in.
+///
+/// Invariant: `reference` is a unit vector, not parallel to the tangent of `curve` over the range of the blend; `pcurve`
+/// is `curve` on `surface`, in the parameter of `curve`. Established by [`CurveSupport::new`] from an edge of a face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveSupport {
+    curve: Curve,
+    surface: Surface,
+    pcurve: PCurve,
+    reference: Vec3,
+}
+
+/// A support by a curve at (s, φ): the point and the unit normal with their derivatives, in the form of a support by a
+/// surface. The point does not depend on φ.
+pub(crate) struct CurvePoint {
+    pub(crate) point: Vec3,
+    pub(crate) normal: Vec3,
+    pub(crate) su: Vec3,
+    pub(crate) nu: Vec3,
+    pub(crate) nv: Vec3,
+    pub(crate) suu: Vec3,
+    pub(crate) nuu: Vec3,
+    pub(crate) nuv: Vec3,
+    pub(crate) nvv: Vec3,
+}
+
+impl CurveSupport {
+    /// The support by `curve`, a piece of an edge of a face on `surface` with the curve `pcurve` on it, for a blend over
+    /// the parameters `range` of `curve`. The frame refers to the axis of a planar curve, which the tangent stands
+    /// across everywhere: the normal of the plane through the tangents at both ends of the range, or a direction across
+    /// the tangent where those are parallel.
+    ///
+    /// # Preconditions
+    /// The tangent of `curve` does not vanish on `range`.
+    pub fn new(curve: Curve, surface: Surface, pcurve: PCurve, range: Range<f64>) -> CurveSupport {
+        let tangent = |s: f64| {
+            curve
+                .derivative(s)
+                .normalized()
+                .expect("the tangent of a curve a blend rolls on does not vanish, the precondition")
+        };
+        let (start, end) = (tangent(range.start), tangent(range.end));
+        let across = start.cross(end);
+        let reference = match classify(across.length(), ANGULAR_RESOLUTION) {
+            Comparison::Greater => across,
+            Comparison::Less | Comparison::Within => start.any_perpendicular(),
+        };
+        CurveSupport {
+            reference: reference
+                .normalized()
+                .expect("a cross product beyond the resolution, or a perpendicular"),
+            curve,
+            surface,
+            pcurve,
+        }
+    }
+
+    /// The curve.
+    pub fn curve(&self) -> &Curve {
+        &self.curve
+    }
+
+    /// The surface of the face whose edge the curve is.
+    pub fn surface(&self) -> &Surface {
+        &self.surface
+    }
+
+    /// (u, v) on [`Self::surface`] of the point of the curve at s.
+    pub fn on_surface(&self, s: f64) -> Vec2 {
+        self.pcurve.eval(s)
+    }
+
+    /// (s, φ) of the contact point at s of a ball with the centre `centre`.
+    ///
+    /// # Preconditions
+    /// `centre` does not lie on the tangent line at s.
+    pub fn place(&self, s: f64, centre: Vec3) -> Vec2 {
+        let frame = self.at(s, 0.0);
+        let towards = centre - frame.point;
+        Vec2::new(s, atan2(towards.dot(frame.nv), towards.dot(frame.normal)))
+    }
+
+    /// The support at (s, φ).
+    ///
+    /// # Cost
+    /// The derivatives of the curve up to the third order.
+    pub(crate) fn at(&self, s: f64, phi: f64) -> CurvePoint {
+        let d = self.curve.derivatives(s, 3);
+        let (c1, c2, c3) = (d.at(1), d.at(2), d.at(3));
+        let t = Moving::unit(c1, c2, c3);
+        let r = self.reference;
+        let (q, q1, q2) = (t.value.dot(r), t.first.dot(r), t.second.dot(r));
+        let n = Moving::unit(
+            r - t.value * q,
+            (t.first * q + t.value * q1) * -1.0,
+            (t.second * q + t.first * (2.0 * q1) + t.value * q2) * -1.0,
+        );
+        let b = t.value.cross(n.value);
+        let b1 = t.first.cross(n.value) + t.value.cross(n.first);
+        let b2 = t.second.cross(n.value) + t.first.cross(n.first) * 2.0 + t.value.cross(n.second);
+        let (sin, cos) = sin_cos(phi);
+        let normal = n.value * cos + b * sin;
+        CurvePoint {
+            point: d.at(0),
+            normal,
+            su: c1,
+            nu: n.first * cos + b1 * sin,
+            nv: b * cos - n.value * sin,
+            suu: c2,
+            nuu: n.second * cos + b2 * sin,
+            nuv: b1 * cos - n.first * sin,
+            nvv: normal * -1.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    use super::*;
+    use crate::{Circle, Frame, Line2, Plane, SurfaceEval};
+
+    /// A circle of radius 2 about z on the plane z = 0, the curve of the frame.
+    fn circle() -> CurveSupport {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let curve = Curve::Circle(Circle::new(frame, 2.0));
+        let plane = Surface::Plane(Plane::new(frame));
+        let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        CurveSupport::new(curve, plane, pcurve, 0.0..1.0)
+    }
+
+    /// The change of `f` from φ or s by central differences of the step `h`.
+    fn slope(f: impl Fn(f64) -> Vec3, x: f64, h: f64) -> Vec3 {
+        (f(x + h) - f(x - h)) * (1.0 / (2.0 * h))
+    }
+
+    #[test]
+    fn the_normal_is_a_unit_vector_across_the_curve() {
+        let support = circle();
+        for (s, phi) in [(0.0, 0.0), (0.7, 1.0), (2.5, -2.0), (5.5, 3.0)] {
+            let p = support.at(s, phi);
+            assert!((p.normal.length() - 1.0).abs() < 1e-14);
+            assert!(p.normal.dot(p.su).abs() < 1e-13);
+        }
+    }
+
+    #[test]
+    fn the_derivatives_of_the_normal_are_those_of_its_values() {
+        let support = circle();
+        let (s, phi, h) = (0.7, 1.1, 1e-5);
+        let p = support.at(s, phi);
+        let close = |a: Vec3, b: Vec3, tol: f64| assert!((a - b).length() < tol, "{a:?} against {b:?}");
+        close(p.nu, slope(|x| support.at(x, phi).normal, s, h), 1e-9);
+        close(p.nv, slope(|x| support.at(s, x).normal, phi, h), 1e-9);
+        close(p.nuu, slope(|x| support.at(x, phi).nu, s, h), 1e-9);
+        close(p.nuv, slope(|x| support.at(x, phi).nv, s, h), 1e-9);
+        close(p.nvv, slope(|x| support.at(s, x).nv, phi, h), 1e-9);
+        close(p.suu, slope(|x| support.at(x, phi).su, s, h), 1e-9);
+    }
+
+    #[test]
+    fn the_place_of_a_centre_is_the_angle_its_normal_points_at_it() {
+        let support = circle();
+        for phi in [0.0, FRAC_PI_2, 2.0, -1.0, PI - 0.1] {
+            let p = support.at(0.4, phi);
+            let centre = p.point + p.normal * 3.0;
+            let place = support.place(0.4, centre);
+            let again = support.at(0.4, place.y);
+            assert!((again.normal - p.normal).length() < 1e-12, "at {phi}");
+        }
+    }
+
+    #[test]
+    fn the_curve_lies_on_the_surface_of_its_face_by_its_pcurve() {
+        let support = circle();
+        assert_eq!(support.on_surface(1.5), Vec2::new(1.5, 0.0));
+        assert_eq!(support.surface().eval(1.5, 0.0), Vec3::new(1.5, 0.0, 0.0));
+    }
+}
