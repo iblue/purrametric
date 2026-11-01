@@ -58,7 +58,7 @@ use crate::curve_support::CurveSupport;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
-use crate::fit::{FitPoint, Place, halved};
+use crate::fit::{FitPoint, Place, Progress, halved};
 use crate::frame::Frame;
 use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line2::Line2;
@@ -1449,15 +1449,25 @@ impl BlendSurface {
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
     /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
     ///
+    /// Addition: the end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
+    /// points) has not fallen over [`crate::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the accuracy
+    /// fails the fit at once ([`crate::fit::Progress`]): beside a fold of the path of the centre the exact cross sections
+    /// scatter by about [`crate::FIT_ACCURACY`] (the system is badly conditioned there), and the halving went on down to
+    /// spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about 7,500 exact cross
+    /// sections per fit. The fits that fail so are those beyond the end of an edge that [`Self::shortened`] moves back:
+    /// on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase B of the round; such a fit now
+    /// ends after 92 to 725. The fits that converge are the same: none of them stalls that long (see the constant).
+    ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`crate::FIT_MAX_SPANS`] spans would be needed or the halving brings
-    /// two nodes within the parameter resolution; the error of an exact cross section or of its derivatives where they
-    /// fail; [`SolveError::Singular`] where the system of the spline has no solution.
+    /// [`SolveError::NotConverged`] if more than [`crate::FIT_MAX_SPANS`] spans would be needed, the halving brings
+    /// two nodes within the parameter resolution or stalls at a span (see above); the error of an exact cross section
+    /// or of its derivatives where they fail; [`SolveError::Singular`] where the system of the spline has no solution.
     ///
     /// # Cost
     /// Per node an exact cross section with its second order (a third derivative of both supports), per span and round
     /// one more at its middle; per round the tridiagonal system of the spline over 13 coordinates, O(n). Then per exact
-    /// cross section an evaluation of the spline and of both supports.
+    /// cross section an evaluation of the spline and of both supports. A fit that does not converge ends within a few
+    /// rounds after its deviation stops falling.
     fn fit_over(
         &self,
         lo: f64,
@@ -1508,6 +1518,7 @@ impl BlendSurface {
             SplineEnds::Open([start_join.map(|j| j[2]), end_join.map(|j| j[2])])
         };
         let mut places: Vec<Place> = (0..breaks.len()).map(Place::start).collect();
+        let mut progress = Progress::new(breaks.len() - 1);
         loop {
             let n = places.len() - 1;
             if n > crate::FIT_MAX_SPANS {
@@ -1562,7 +1573,16 @@ impl BlendSurface {
                         "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
                     ) != Ordering::Greater
                 };
-                bad.push(!(meets(deviation) && meets(left) && meets(right)));
+                let failed = !(meets(deviation) && meets(left) && meets(right));
+                let worst = largest_exact(
+                    [left, right],
+                    deviation,
+                    "deviations of one span, the largest of which is its error; a tie changes nothing",
+                );
+                if progress.stalled(bad.len(), worst) && failed {
+                    return Err(SolveError::NotConverged);
+                }
+                bad.push(failed);
             }
             if bad.iter().all(|&b| !b) {
                 let contact_error = self.contact_error(&spline, &known.borrow());
@@ -1574,6 +1594,7 @@ impl BlendSurface {
                 });
             }
             places = halved(&places, |i| bad[i]);
+            progress.halved(&bad);
         }
     }
 
