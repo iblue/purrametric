@@ -1,23 +1,22 @@
 # Library
 
-10000 parts, 4166 supported.
+10000 parts, 4167 supported.
 
 | Outcome | Parts |
 |---|---|
 | Built | 96 |
-| Correct | 3745 |
+| Correct | 3746 |
 | FeatureFailed | 104 |
 | ReferenceFailed | 10 |
 | TranslationFailed | 211 |
-| Unsupported | 5834 |
+| Unsupported | 5833 |
 
 Correct among the supported parts: 89.9 %.
 
 ## Regressions
 
-- 00921937: a degenerate arc
 
-1 regressions, 34 improvements.
+0 regressions, 1 improvements.
 
 ## Unsupported
 
@@ -25,16 +24,16 @@ Correct among the supported parts: 89.9 %.
 |---|---|---|
 | 902 | revolve | 00000161 |
 | 520 | extrude endBound BoundingType.THROUGH_ALL | 00001406 |
-| 504 | skFitSpline | 00004129 |
+| 505 | skFitSpline | 00004129 |
 | 438 | cPlane | 00002526 |
-| 423 | chamfer | 00001183 |
+| 424 | chamfer | 00001183 |
 | 362 | a region closed by the face of the sketch | 00002289 |
 | 312 | hole | 00010527 |
 | 239 | skText | 00012224 |
 | 226 | shell | 00000316 |
-| 191 | face query makeQuery IMPRINT | 00003810 |
-| 140 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
-| 137 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
+| 192 | face query makeQuery IMPRINT | 00003810 |
+| 141 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
+| 138 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
 | 131 | assignVariable | 00033645 |
 | 117 | an imprint face that names several regions | 00008265 |
 | 114 | extrude surfaceEntities qUnion | 00002418 |
@@ -101,18 +100,18 @@ Correct among the supported parts: 89.9 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 6156 | Correct |
-| 00229646 | 2755 | Unsupported |
-| 00898553 | 2079 | Correct |
-| 00126918 | 1453 | Correct |
-| 00825783 | 1421 | Correct |
-| 00331860 | 1409 | Correct |
-| 00010215 | 1403 | Correct |
-| 00925893 | 1055 | Correct |
-| 00050722 | 980 | Built |
-| 00645045 | 951 | Built |
-| 00100012 | 862 | Unsupported |
-| 00502828 | 800 | Correct |
-| 00110042 | 789 | Built |
-| 00181296 | 780 | Built |
-| 00709511 | 766 | Built |
+| 00546993 | 6392 | Correct |
+| 00229646 | 3037 | Unsupported |
+| 00898553 | 2292 | Correct |
+| 00010215 | 1952 | Correct |
+| 00126918 | 1770 | Correct |
+| 00050722 | 1491 | Built |
+| 00825783 | 1383 | Correct |
+| 00331860 | 1303 | Correct |
+| 00100012 | 1161 | Unsupported |
+| 00925893 | 1144 | Correct |
+| 00110042 | 1017 | Built |
+| 00645045 | 974 | Built |
+| 00181296 | 973 | Built |
+| 00006870 | 934 | Built |
+| 00873203 | 883 | Built |
