@@ -13,7 +13,7 @@ use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
-    Frame2, Line, Line2, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface,
+    Frame2, Line, Line2, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface,
     SurfaceCurve, SurfaceEval, SurfaceSide, Torus, periods_between, representative_from,
 };
 use pm_numerics::{
@@ -951,18 +951,11 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
             ellipse.major(),
             ellipse.minor(),
         )),
-        PCurve::Nurbs2(n) => {
-            // The winding moves the curve per period by a vector of the plane.
-            let points = n.points().iter().map(|&p| plane.eval(p.x, p.y)).collect();
-            let image = NurbsCurve::wound(
-                Arc::clone(n.knots()),
-                points,
-                n.weights().to_vec(),
-                plane.frame().in_plane(n.winding()),
-            )
-            .expect("the image of a regular curve in the plane is regular");
-            Curve::Nurbs(Arc::new(image))
-        }
+        // The frame of a plane is orthonormal, so the map keeps lengths; the winding moves the curve per period by a
+        // vector of the plane.
+        PCurve::Nurbs2(n) => Curve::Nurbs(Arc::new(
+            n.embedded(|p| plane.eval(p.x, p.y), |v| plane.frame().in_plane(v)),
+        )),
         PCurve::Sinusoid2(_) | PCurve::Intersection(_) => {
             Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone())))
         }

@@ -410,6 +410,31 @@ impl<P: InnerProductSpace> Nurbs<P> {
         }
     }
 
+    /// The same curve carried into another space by an affine map that keeps lengths: points by `point`, the winding
+    /// and the derivatives in the extensions by its linear part `vector`, e.g. a curve of a parameter plane onto a
+    /// plane in space through its orthonormal frame. As for [`Nurbs::moved`], rational B-splines are invariant under
+    /// affine maps and a map that keeps lengths keeps every invariant, so nothing is checked again and the reach of the
+    /// extensions is kept.
+    ///
+    /// Addition: [`Nurbs::wound`] with the mapped points checked the regularity of every knot interval again, a third
+    /// of the classifications of points in faces whose lanes are fits in the parameter plane, which carry the lanes
+    /// onto a plane to intersect them.
+    ///
+    /// # Preconditions
+    /// `vector` keeps lengths (and so dot products); `point` is `vector` plus a constant.
+    ///
+    /// # Cost
+    /// O(n), one allocation for the points and one for the weights.
+    pub fn embedded<Q: InnerProductSpace>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> Nurbs<Q> {
+        Nurbs {
+            knots: Arc::clone(&self.knots),
+            points: self.points.iter().map(|&p| point(p)).collect(),
+            weights: self.weights.clone(),
+            winding: vector(self.winding),
+            ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
+        }
+    }
+
     /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
     fn extracted(&self, span: usize) -> Segment<P> {
         Segment::extracted(
@@ -816,6 +841,58 @@ mod tests {
         assert_eq!(held.points()[0], curve.points()[0]);
         assert_eq!(held.eval(0.5).x, curve.eval(0.5).x);
     }
+
+    #[test]
+    fn a_curve_embedded_by_a_map_that_keeps_lengths_is_the_checked_curve_of_the_mapped_points() {
+        // The special case without a check against the general one, which checks the mapped points again: the same
+        // points, also on the extensions beyond the knots and over the winding of a wound curve.
+        let frame =
+            crate::Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.3, -0.4, 1.0), Vec3::X).expect("not parallel");
+        let point = |p: Vec2| frame.global(Vec3::new(p.x, p.y, 0.0));
+        let vector = |v: Vec2| frame.in_plane(v);
+        let open = NurbsCurve2::new(
+            knots(),
+            [
+                (0.0, 0.0),
+                (1.0, 2.0),
+                (3.0, 2.5),
+                (4.0, 0.0),
+                (6.0, -1.0),
+                (7.0, 1.0),
+                (8.0, 0.0),
+            ]
+            .map(|(x, y)| Vec2::new(x, y))
+            .to_vec(),
+            vec![1.0, 0.8, 1.2, 1.0, 0.9, 1.1, 1.0],
+        )
+        .expect("a regular curve");
+        let periodic = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true).expect("valid knots"));
+        let wound = NurbsCurve2::wound(
+            periodic,
+            [(0.0, 0.0), (1.0, 0.5), (2.0, -0.5), (3.0, 0.3), (4.0, 0.0)]
+                .map(|(x, y)| Vec2::new(x, y))
+                .to_vec(),
+            Vec::new(),
+            Vec2::new(5.0, 0.0),
+        )
+        .expect("a regular wound curve");
+        for (curve, t0, t1) in [(&open, -2.0, 6.0), (&wound, -3.0, 12.0)] {
+            let embedded = curve.embedded(point, vector);
+            let checked = NurbsCurve::wound(
+                Arc::clone(curve.knots()),
+                curve.points().iter().map(|&p| point(p)).collect(),
+                curve.weights().to_vec(),
+                vector(curve.winding()),
+            )
+            .expect("the image of a regular curve is regular");
+            for i in 0..=64 {
+                let t = t0 + (t1 - t0) * i as f64 / 64.0;
+                assert!(embedded.eval(t).dist(checked.eval(t)) < 1e-12, "at {t}");
+                assert!(embedded.eval(t).dist(point(curve.eval(t))) < 1e-12, "at {t}");
+            }
+        }
+    }
+
     use crate::test_support::{
         check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform,
         check_pcurve_derivative_bound, motion,
