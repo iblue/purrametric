@@ -150,20 +150,20 @@
     {
       "feature": "Fillet 28",
       "counters": {
-        "Classifications": 89,
-        "CurveEvaluations": 119292,
+        "Classifications": 83,
+        "CurveEvaluations": 116013,
         "CurveSurfaceIntersections": 172,
-        "Fits": 56,
+        "Fits": 49,
         "LeafCopies": 18,
         "MarchingSteps": 1845,
-        "NewtonSolves": 11075,
-        "NewtonSteps": 8160,
+        "NewtonSolves": 10761,
+        "NewtonSteps": 8016,
         "NotConverged": 21,
-        "Projections": 23229,
+        "Projections": 22708,
         "QuadratureIntervals": 6262,
-        "RootSteps": 36064,
+        "RootSteps": 35787,
         "SubdivisionPairs": 7254,
-        "SurfaceEvaluations": 286937,
+        "SurfaceEvaluations": 284499,
         "SurfaceIntersections": 27
       }
     }

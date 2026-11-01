@@ -64,10 +64,10 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 51,
-        "CurveEvaluations": 794,
-        "Projections": 147,
-        "SurfaceEvaluations": 89
+        "Classifications": 49,
+        "CurveEvaluations": 786,
+        "Projections": 149,
+        "SurfaceEvaluations": 87
       }
     }
   ]
