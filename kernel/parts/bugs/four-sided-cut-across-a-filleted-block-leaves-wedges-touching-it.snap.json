@@ -128,14 +128,14 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 44,
-        "CurveEvaluations": 1490,
+        "CurveEvaluations": 1324,
         "CurveSurfaceIntersections": 30,
         "LeafCopies": 9,
         "NewtonSolves": 2,
-        "Projections": 292,
+        "Projections": 110,
         "QuadratureIntervals": 3,
-        "RootSteps": 95,
-        "SurfaceEvaluations": 940,
+        "RootSteps": 421,
+        "SurfaceEvaluations": 758,
         "SurfaceIntersections": 5
       }
     },

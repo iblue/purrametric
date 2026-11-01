@@ -8,7 +8,10 @@
 //! which keeps its distance from the surface; an ellipse that is an oblique plane section of a cylinder, which lies on
 //! it; and a line or a conic against a cone, a sphere or a torus when it lies
 //! in a plane through the axis: then it meets the surface where it meets the profiles of the surface in that plane,
-//! again curve × curve. The closed forms
+//! again curve × curve. Every other position of a line or a conic against a cylinder, a cone, a sphere or a torus with
+//! R > r by the monotone pieces of the signed distance along the curve, between the roots of a polynomial in its
+//! parameter (see [`monotone`]): the closed form of the general position, against which the special ones above are
+//! tested as well. The closed forms
 //! decide by depth as the closed forms of two curves: a curve that cuts the surface less deeply than the tolerance
 //! touches it once where it comes closest, deeper it pierces it. Every other pair by the general way: the signed distance of the curve from the surface at the start
 //! values of the curve, made denser where the normal at the foot turns ([`FOOT_TURN`]); a sign change is a piercing point (the root refined by the safeguarded root search); an
@@ -73,6 +76,8 @@ use crate::{
     GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
 };
 
+mod monotone;
+
 /// See [`crate::GeometricAlgorithmsCurve::intersect_surface`]: the closed form of the pair ([`Job::closed_form`]),
 /// otherwise the general way.
 pub(crate) fn intersect_surface(
@@ -93,6 +98,13 @@ pub(crate) fn intersect_surface(
 /// the signed distance of a surface along a parameter line of another isolated by a Lipschitz constant, which the
 /// closed form replaces where it exists.
 ///
+/// Decision: without the closed form of the general position, the monotone pieces ([`Job::monotone`]): where only it
+/// applies, empty. It costs about what the isolation along a rim costs, and its sections need a fit, which such a
+/// caller throws away: a cylinder along the tube of a torus took 1.7 ms with it against 1.5 ms with the isolation along
+/// the rims of the pieces of the torus, the same branches, and a bore along the wall it touches fitted 28 short arcs
+/// for nothing. Rejected: the monotone pieces for such a caller too, which changes its start points in the last bits
+/// and gains nothing.
+///
 /// # Preconditions
 /// As for [`intersect_surface`].
 ///
@@ -103,7 +115,11 @@ pub(crate) fn intersect_surface(
 /// That of the closed form; where there is none, the tests of the position that rule it out (at most the samples of a
 /// circle about an axis it does not keep its distance from).
 pub(crate) fn closed_form(curve: &Curve, surface: &Surface, t0: f64, t1: f64, uv: Box2, tol: f64) -> Closed {
-    let closed = Job::new(curve, surface, t0, t1, uv, tol).closed_form();
+    let job = Job {
+        general_position: false,
+        ..Job::new(curve, surface, t0, t1, uv, tol)
+    };
+    let closed = job.closed_form();
     if closed.is_some() {
         pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
     }
@@ -131,6 +147,9 @@ struct Job<'g> {
     uv: Box2,
     tol: f64,
     probing: OnceCell<OntoSurface<'g>>,
+    /// Whether the closed form of the general position, the monotone pieces, applies (the intersection), or the
+    /// position is left to the general way of the caller (see [`closed_form`]).
+    general_position: bool,
 }
 
 /// The signed distance of the curve at t from the surface (positive on the side of its normal) with its foot, and
@@ -176,6 +195,7 @@ impl<'g> Job<'g> {
             uv,
             tol,
             probing: OnceCell::new(),
+            general_position: true,
         }
     }
 
@@ -570,7 +590,7 @@ impl<'g> Job<'g> {
     /// An ellipse that is an oblique plane section of the cylinder (within the linear resolution, see
     /// [`crate::create::on_cylinder`]) lies on it: the whole range a section on its exact sinusoid. Every other conic
     /// in a plane perpendicular to the axis (rule for directions) against the circle the cylinder cuts out of that
-    /// plane, at the height v of the plane; otherwise the general way.
+    /// plane, at the height v of the plane; otherwise the monotone pieces ([`Job::monotone`]).
     ///
     /// Decision: the circle about the axis first, because the cross section is taken over the range of u of the face
     /// only (so that its points stay in the face): a circle of the cylinder outside that range, e.g. the rim of a
@@ -588,7 +608,7 @@ impl<'g> Job<'g> {
         if let Some(pcurve) = on_cylinder(self.curve, cylinder) {
             return Some(Ok(self.finish(Vec::new(), vec![self.whole(pcurve, LINEAR_RESOLUTION)])));
         }
-        self.cross_section(cylinder)
+        self.cross_section(cylinder).or_else(|| self.monotone())
     }
 
     /// A conic against a cylinder by the circle the cylinder cuts out of the plane of the conic, over the range of u
@@ -706,13 +726,14 @@ impl<'g> Job<'g> {
     }
 
     /// A line or a conic against a cone, a sphere or a torus, where it is a parameter line or lies in a plane through
-    /// the axis; every other position by the general way.
+    /// the axis; every other position by the monotone pieces ([`Job::monotone`]), on a spindle torus by the general
+    /// way.
     ///
     /// - **A circle about the axis** (its axis along that of the surface by the rule for directions, its centre on it
     ///   within the tolerance) keeps its distance from the surface: the whole range a section on the line of constant
     ///   v through the foot of its middle, u = φ + s · t, if it stays within the tolerance at its start values;
     ///   nothing if it stays beyond it; otherwise (a circle tilted or moved off the axis by about the tolerance) the
-    ///   general way.
+    ///   monotone pieces.
     /// - **A curve in a plane through the axis** (a conic whose normal is perpendicular to the axis by the rule for
     ///   directions and whose plane passes the origin of the surface within the tolerance; a line coplanar with the
     ///   axis within the tolerance, not on it): the nearest point of the surface to a point of that plane lies on the
@@ -738,7 +759,9 @@ impl<'g> Job<'g> {
         {
             return Some(Ok(found));
         }
-        self.meridian(frame).map(|u| self.meridians(u))
+        self.meridian(frame)
+            .map(|u| self.meridians(u))
+            .or_else(|| self.monotone())
     }
 
     /// A circle about the axis of the surface of revolution (a cylinder, a cone, a sphere or a torus) with the frame
@@ -1311,6 +1334,7 @@ mod tests {
             uv,
             tol: TOL,
             probing: OnceCell::new(),
+            general_position: true,
         }
         .general()
         .expect("converges")
@@ -1442,6 +1466,7 @@ mod tests {
             uv,
             tol: TOL,
             probing: OnceCell::new(),
+            general_position: true,
         }
     }
 
@@ -1681,12 +1706,21 @@ mod tests {
             let x = closed(&c, &s, uv).expect("a closed form").expect("converges");
             assert_eq!(x, intersect(&c, &s, (0.0, 10.0), uv), "{c:?} on {s:?}");
         }
-        // A circle tilted against the axis of a cylinder, and a line off every plane through the axis of a torus:
-        // none, the general way decides.
+        // A circle tilted against the axis of a cylinder, and a line off every plane through the axis of a torus: only
+        // the closed form of the general position (the monotone pieces), which this caller leaves to its own general
+        // way; the intersection takes it.
         let tilted = circle(Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0), 1.0);
         assert!(closed(&tilted, &cylinder(), around()).is_none());
         let skew = line(Vec3::new(-5.0, 0.5, 0.5), Vec3::X);
         assert!(closed(&skew, &torus, whole_torus).is_none());
+        let monotone = |c: &Curve, s: &Surface, uv: Box2| job(c, s, (0.0, 10.0), uv).closed_form();
+        for (c, s, uv) in [(&tilted, &cylinder(), around()), (&skew, &torus, whole_torus)] {
+            let x = monotone(c, s, uv).expect("a closed form").expect("converges");
+            assert_eq!(x, intersect(c, s, (0.0, 10.0), uv), "{c:?} on {s:?}");
+        }
+        // Against a spindle torus, which has no signed distance, not even that: the general way decides.
+        let apple = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 1.0, 2.0));
+        assert!(monotone(&tilted, &apple, whole_torus).is_none());
     }
 
     #[test]
@@ -1762,6 +1796,7 @@ mod tests {
             uv: around(),
             tol: TOL,
             probing: OnceCell::new(),
+            general_position: true,
         };
         let Surface::Cylinder(c) = &surface else {
             unreachable!("a cylinder")
@@ -2097,5 +2132,282 @@ mod tests {
                 assert_eq!(p.contact, q.contact);
             }
         }
+    }
+
+    /// The closed form of the monotone pieces alone ([`Job::monotone`]), the general closed form of a line or a conic
+    /// against a surface with a signed distance.
+    fn monotone(c: &Curve, s: &Surface, range: (f64, f64), uv: Box2) -> CurveSurfaceIntersection {
+        job(c, s, range, uv)
+            .monotone()
+            .expect("a line or a conic against a surface with a signed distance")
+            .expect("converges")
+    }
+
+    /// Two results give the same points with the same contact (crossings within the tolerance, touches within their
+    /// zone) and sections over the same ranges.
+    fn same_points(x: &CurveSurfaceIntersection, y: &CurveSurfaceIntersection) {
+        assert_eq!(x.points.len(), y.points.len(), "{x:?} against {y:?}");
+        for (p, q) in x.points.iter().zip(&y.points) {
+            let apart = match p.contact {
+                Contact::Transversal => 2.0 * TOL,
+                Contact::Tangential => TOUCH_ZONE,
+            };
+            assert!(
+                p.position.dist(q.position) <= apart && p.contact == q.contact,
+                "{p:?} against {q:?}"
+            );
+        }
+        assert_eq!(x.sections.len(), y.sections.len(), "{x:?} against {y:?}");
+        for (a, b) in x.sections.iter().zip(&y.sections) {
+            assert_eq!((a.t0, a.t1), (b.t0, b.t1));
+        }
+    }
+
+    /// The closed form of the monotone pieces gives what the special closed forms give where they apply: a line
+    /// across, along or beside a cylinder; a circle in a plane across a cylinder and about its axis; a line in a plane
+    /// through the axis of a torus; a circle about the axis of a sphere; a line and circles against a plane.
+    #[test]
+    fn the_monotone_pieces_give_what_the_special_closed_forms_give() {
+        let torus = Surface::Torus(ring());
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(1.0, 0.5, -1.0), Vec3::Z), 3.0));
+        let tilted = Vec3::new(0.3, 0.2, 1.0);
+        let cases = [
+            (
+                line(Vec3::new(-5.0, 1.0, 0.5), Vec3::new(1.0, 0.0, 0.2)),
+                cylinder(),
+                (0.0, 10.0),
+                around(),
+            ),
+            (
+                line(Vec3::new(-5.0, 2.0 - 0.5 * TOL, 0.5), Vec3::X),
+                cylinder(),
+                (0.0, 10.0),
+                around(),
+            ),
+            (
+                line(Vec3::new(-5.0, 2.0 + 3.0 * TOL, 0.5), Vec3::X),
+                cylinder(),
+                (0.0, 10.0),
+                around(),
+            ),
+            (
+                line(Vec3::new(0.0, -2.0, -1.0), Vec3::Z),
+                cylinder(),
+                (0.0, 3.0),
+                around(),
+            ),
+            (
+                circle(Vec3::new(2.0, 0.0, 1.0), Vec3::Z, 1.0),
+                cylinder(),
+                (0.0, TAU),
+                around(),
+            ),
+            (
+                circle(Vec3::new(0.0, 0.0, 1.5), Vec3::Z, 2.0),
+                cylinder(),
+                (0.0, TAU),
+                around(),
+            ),
+            (
+                line(Vec3::new(-10.0, 2.0, 3.5), Vec3::X),
+                torus.clone(),
+                (0.0, 20.0),
+                turn_around(),
+            ),
+            (
+                circle(Vec3::new(1.0, 2.0, 4.0), Vec3::Z, 5.0 + sqrt(3.0)),
+                torus,
+                (0.0, TAU),
+                turn_around(),
+            ),
+            (
+                circle(Vec3::new(1.0, 0.5, 0.5), Vec3::Z, sqrt(9.0 - 2.25)),
+                sphere,
+                (0.0, TAU),
+                turn_around(),
+            ),
+            (
+                line(Vec3::new(-5.0, 0.0, -1.0), Vec3::new(1.0, 0.0, 0.3)),
+                ground(),
+                (0.0, 10.0),
+                region(),
+            ),
+            (
+                circle(Vec3::new(0.0, 0.0, 0.5), tilted, 2.0),
+                ground(),
+                (0.0, TAU),
+                region(),
+            ),
+            (
+                circle(Vec3::new(0.0, 0.0, 2.0 + 0.5 * TOL), Vec3::X, 2.0),
+                ground(),
+                (0.0, TAU),
+                region(),
+            ),
+        ];
+        for (c, s, range, uv) in cases {
+            let special = job(&c, &s, range, uv)
+                .closed_form()
+                .expect("a special closed form")
+                .expect("converges");
+            same_points(&special, &monotone(&c, &s, range, uv));
+        }
+    }
+
+    #[test]
+    fn a_circle_tilted_against_a_cylinder_pierces_or_touches_it_as_the_general_way_finds_it() {
+        let tilted = circle(Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0), 1.0);
+        assert_eq!(agree(&tilted, &cylinder(), (0.0, TAU), around()).points.len(), 2);
+        // A circle upright beside the cylinder (from outside) and in it (from inside), its nearest point `gap` from
+        // the wall: a touch within the tolerance, a cut deeper than it two piercings, nothing beyond it. Over a range
+        // whose ends lie far from the wall, which the general way, bounded by the range, does not join across.
+        for (gap, expected) in [(0.5 * TOL, 1), (-0.5 * TOL, 1), (-3.0 * TOL, 2), (3.0 * TOL, 0)] {
+            for (centre, range) in [
+                (Vec3::new(3.0 + gap, 0.0, 0.5), (0.0, TAU)),
+                (Vec3::new(1.0 - gap, 0.0, 0.5), (-PI, PI)),
+            ] {
+                let upright = circle(centre, Vec3::Y, 1.0);
+                let x = agree(&upright, &cylinder(), range, around());
+                assert_eq!(x.points.len(), expected, "gap {gap} at {centre:?}: {x:?}");
+                let touch = if expected == 1 {
+                    Contact::Tangential
+                } else {
+                    Contact::Transversal
+                };
+                assert!(x.points.iter().all(|p| p.contact == touch), "{x:?}");
+            }
+        }
+        // An ellipse tilted against the axis.
+        let ellipse = Curve::Ellipse(Ellipse::new(
+            frame(Vec3::new(1.0, 0.5, 0.0), Vec3::new(0.2, 1.0, 0.4)),
+            2.5,
+            1.0,
+        ));
+        agree(&ellipse, &cylinder(), (0.0, TAU), around());
+    }
+
+    #[test]
+    fn a_line_skew_to_a_torus_pierces_it_up_to_four_times_or_touches_it_on_top_as_the_general_way_finds_it() {
+        let torus = Surface::Torus(ring());
+        let skew = line(Vec3::new(-10.0, 2.5, 3.7), Vec3::new(1.0, 0.1, 0.05));
+        assert_eq!(agree(&skew, &torus, (0.0, 25.0), turn_around()).points.len(), 4);
+        // Along x over the top of the tube (z = 5 at ρ = 5), 0.3 beside the axis: the line passes the top circle twice
+        // at the height `gap` above it.
+        for (gap, expected, contact) in [
+            (0.5 * TOL, 2, Contact::Tangential),
+            (-0.5 * TOL, 2, Contact::Tangential),
+            (-3.0 * TOL, 4, Contact::Transversal),
+            (3.0 * TOL, 0, Contact::Transversal),
+        ] {
+            let over = line(Vec3::new(-10.0, 2.3, 5.0 + gap), Vec3::X);
+            let x = agree(&over, &torus, (0.0, 22.0), turn_around());
+            assert_eq!(x.points.len(), expected, "gap {gap}: {x:?}");
+            assert!(x.points.iter().all(|p| p.contact == contact), "{x:?}");
+        }
+    }
+
+    #[test]
+    fn a_circle_against_a_torus_in_general_position_as_the_general_way_finds_it() {
+        let torus = Surface::Torus(ring());
+        let circles = [
+            circle(Vec3::new(4.0, 3.0, 3.5), Vec3::new(0.3, 1.0, 0.2), 2.5),
+            circle(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 0.2, 0.1), 6.0),
+            circle(Vec3::new(-2.0, 5.0, 2.0), Vec3::new(0.5, -0.5, 1.0), 4.0),
+        ];
+        for c in &circles {
+            agree(c, &torus, (0.0, TAU), turn_around());
+        }
+        // A circle through the centre of the torus, on its axis, where the signed distance is not smooth: in a plane
+        // through the centre whose normal is perpendicular to the offset of the circle's centre.
+        let centre = Vec3::new(4.0, 0.0, 1.0);
+        let normal = Vec3::new(-1.0, 0.3, 4.0);
+        let around_origin = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.0));
+        let through = circle(centre, normal, centre.length());
+        agree(&through, &around_origin, (0.0, TAU), turn_around());
+        // An ellipse.
+        let ellipse = Curve::Ellipse(Ellipse::new(
+            frame(Vec3::new(2.0, 2.0, 3.5), Vec3::new(0.1, 0.4, 1.0)),
+            6.0,
+            3.0,
+        ));
+        agree(&ellipse, &torus, (0.0, TAU), turn_around());
+    }
+
+    #[test]
+    fn a_villarceau_circle_lies_on_its_torus() {
+        // The circles of radius R about (0, ±r, 0) in the plane through the y-axis tilted by asin(r / R).
+        let (major, minor) = (3.0, 1.0);
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), major, minor));
+        let (sin, cos) = (minor / major, sqrt(1.0 - minor * minor / (major * major)));
+        let tilt = Vec3::new(cos, 0.0, sin);
+        let villarceau = Curve::Circle(Circle::new(
+            Frame::from_axes(Vec3::new(0.0, minor, 0.0), tilt, Vec3::Y, tilt.cross(Vec3::Y)),
+            major,
+        ));
+        let implicit = torus.implicit().expect("a ring torus");
+        for k in 0..8 {
+            let p = villarceau.eval(TAU * k as f64 / 8.0);
+            assert!(
+                implicit.signed_distance(p).0.abs() < 1e-12,
+                "the circle lies on the torus"
+            );
+        }
+        let section = sections_agree(&villarceau, &torus, (0.0, TAU), turn_around());
+        fitted_on_both(&villarceau, &torus, &section);
+    }
+
+    #[test]
+    fn a_line_pierces_touches_or_misses_a_sphere_as_the_general_way_finds_it() {
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(1.0, 0.5, -1.0), Vec3::Z), 3.0));
+        let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        // Along x, skew to the axis, at the distance 3 + `gap` from the centre.
+        let (sin, cos) = pm_numerics::sin_cos(0.6);
+        for (gap, expected, contact) in [
+            (-1.0, 2, Contact::Transversal),
+            (-3.0 * TOL, 2, Contact::Transversal),
+            (0.5 * TOL, 1, Contact::Tangential),
+            (-0.5 * TOL, 1, Contact::Tangential),
+            (3.0 * TOL, 0, Contact::Transversal),
+        ] {
+            let at = Vec3::new(-10.0, 0.5 + (3.0 + gap) * cos, -1.0 + (3.0 + gap) * sin);
+            let x = agree(&line(at, Vec3::X), &sphere, (0.0, 22.0), range);
+            assert_eq!(x.points.len(), expected, "gap {gap}: {x:?}");
+            assert!(x.points.iter().all(|p| p.contact == contact), "{x:?}");
+        }
+    }
+
+    #[test]
+    fn a_circle_off_the_axis_of_a_sphere_pierces_it_or_lies_on_it() {
+        let centre = Vec3::new(1.0, 0.5, -1.0);
+        let sphere = Surface::Sphere(Sphere::new(frame(centre, Vec3::Z), 3.0));
+        let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let oblique = circle(Vec3::new(1.0, 0.5, 1.0), Vec3::new(1.0, 2.0, 0.5), 2.5);
+        assert_eq!(agree(&oblique, &sphere, (0.0, TAU), range).points.len(), 2);
+        let ellipse = Curve::Ellipse(Ellipse::new(
+            frame(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.4, 1.0, 0.3)),
+            4.0,
+            1.5,
+        ));
+        agree(&ellipse, &sphere, (0.0, TAU), range);
+        // The section of the sphere by a tilted plane 1.2 from its centre.
+        let n = Vec3::new(0.3, 0.2, 1.0).normalized().expect("not zero");
+        let on = circle(centre + n * 1.2, n, sqrt(9.0 - 1.44));
+        let section = sections_agree(&on, &sphere, (0.0, TAU), range);
+        fitted_on_both(&on, &sphere, &section);
+    }
+
+    #[test]
+    fn a_line_and_a_circle_against_a_cone_in_general_position_as_the_general_way_finds_it() {
+        let cone = Surface::Cone(Cone::new(frame(Vec3::ZERO, Vec3::Z), 1.0, 0.4));
+        let Surface::Cone(k) = &cone else {
+            unreachable!("a cone")
+        };
+        let range = Box2::new(Vec2::new(0.0, k.apex_v()), Vec2::new(TAU, 20.0));
+        let skew = line(Vec3::new(-6.0, 0.7, 0.2), Vec3::new(1.0, 0.1, 0.4));
+        assert_eq!(agree(&skew, &cone, (0.0, 14.0), range).points.len(), 2);
+        let tilted = circle(Vec3::new(1.5, 0.0, 1.0), Vec3::new(1.0, 0.3, 0.5), 1.2);
+        assert_eq!(agree(&tilted, &cone, (0.0, TAU), range).points.len(), 2);
+        let upright = circle(Vec3::new(0.0, 0.5, 2.0), Vec3::new(0.0, 1.0, 0.1), 3.0);
+        agree(&upright, &cone, (0.0, TAU), range);
     }
 }

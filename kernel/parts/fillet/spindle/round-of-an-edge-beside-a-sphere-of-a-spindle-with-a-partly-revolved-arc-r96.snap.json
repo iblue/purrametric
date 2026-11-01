@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "a1d72397d1b23fd8",
+  "hash": "27e2a63f8f60f971",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 28,
       "vertices": 18,
       "genus": 0,
-      "volume": 5882924.043892719,
-      "area": 211449.7380136818,
+      "volume": 5882924.043892718,
+      "area": 211449.73801368175,
       "centroid": [
         -19.51234264873164,
-        -23.19581873293179,
-        53.136527563970006
+        -23.195818732931794,
+        53.13652756396997
       ],
       "min": [
         -101.77747703524295,
@@ -108,19 +108,19 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 59,
-        "CurveEvaluations": 99109,
+        "CurveEvaluations": 99004,
         "CurveSurfaceIntersections": 78,
         "Fits": 10,
         "LeafCopies": 15,
         "MarchingSteps": 1074,
-        "NewtonSolves": 4098,
-        "NewtonSteps": 3684,
+        "NewtonSolves": 4097,
+        "NewtonSteps": 3686,
         "NotConverged": 5,
-        "Projections": 4374,
+        "Projections": 3753,
         "QuadratureIntervals": 1989,
-        "RootSteps": 2461,
+        "RootSteps": 5384,
         "SubdivisionPairs": 391,
-        "SurfaceEvaluations": 345562,
+        "SurfaceEvaluations": 344966,
         "SurfaceIntersections": 11
       }
     },
@@ -128,7 +128,7 @@
       "feature": "Fillet 10",
       "counters": {
         "Classifications": 48,
-        "CurveEvaluations": 40115,
+        "CurveEvaluations": 40185,
         "CurveSurfaceIntersections": 81,
         "Fits": 20,
         "LeafCopies": 16,
@@ -136,11 +136,11 @@
         "NewtonSolves": 4720,
         "NewtonSteps": 5279,
         "NotConverged": 402,
-        "Projections": 6393,
+        "Projections": 6247,
         "QuadratureIntervals": 3226,
-        "RootSteps": 1592,
+        "RootSteps": 2576,
         "SubdivisionPairs": 813,
-        "SurfaceEvaluations": 94424,
+        "SurfaceEvaluations": 94287,
         "SurfaceIntersections": 11
       }
     }

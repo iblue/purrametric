@@ -714,7 +714,7 @@ ssi.guide | behind: 98 nodes, step width 0.000 .. 6.640, ended by Boundary(-253.
 ssi.branch | branch 0: intersection of torus R=207.0563463949262 r=28.3 and torus R=249.76314129215703 r=65.88792545139958 over [-253.9235, 10.6969], closed: false, seed 0.000000000000007160723346098895 from its start
 ssi.skip | start at [66.83275962651942, -33.17448783709254, 0.02428175336625671] lies on a branch already traced
 ssi.skip | start at [66.96462131473427, -31.980739315917702, 0.0] lies on a branch already traced
-ssi.skip | start at [59.06570738899828, -53.81680583678468, 12.117451799309094] lies on a branch already traced
+ssi.skip | start at [59.06570739421657, -53.816805838555155, 12.117451799309094] lies on a branch already traced
 ssi.skip | start at [66.64961321136852, -15.26271935765606, 4.815042846021524] lies on a branch already traced
 ssi.skip | start at [57.14005730529382, -0.2137262556062351, 22.5014006287864] lies on a branch already traced
 ssi.skip | start at [55.36344283748379, 0.6026098597825784, 24.6742758522804] lies on a branch already traced
@@ -732,7 +732,7 @@ ssi.skip | start at [-59.86668630772853, -26.0335060368216, 0.21843645953684643]
 ssi.skip | start at [-60.515896468262575, -29.89392954268652, 0.0] lies on a branch already traced
 ssi.skip | start at [-61.94454723988159, -39.736974728963666, 1.4526042033510613] lies on a branch already traced
 ssi.skip | start at [-62.241579727159376, -42.44533588688823, 2.4094474313941756] lies on a branch already traced
-ssi.skip | start at [-61.25366555865052, -54.57452842627768, 12.117451799309094] lies on a branch already traced
+ssi.skip | start at [-61.25366556167394, -54.57452842734611, 12.117451799309094] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 x plane: no closed form applies to this position

@@ -111,7 +111,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 41,
-        "CurveEvaluations": 22195,
+        "CurveEvaluations": 21958,
         "CurveSurfaceIntersections": 67,
         "Fits": 15,
         "LeafCopies": 18,
@@ -119,11 +119,11 @@
         "NewtonSolves": 1982,
         "NewtonSteps": 2298,
         "NotConverged": 105,
-        "Projections": 2550,
+        "Projections": 2180,
         "QuadratureIntervals": 701,
-        "RootSteps": 926,
+        "RootSteps": 3333,
         "SubdivisionPairs": 97,
-        "SurfaceEvaluations": 52520,
+        "SurfaceEvaluations": 52150,
         "SurfaceIntersections": 16
       }
     }

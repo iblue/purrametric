@@ -520,9 +520,9 @@ ssi.guide | behind: 21 nodes, step width 0.102 .. 0.345, ended by Boundary(-3.41
 ssi.branch | branch 0: intersection of cylinder r=2 and cylinder r=3.5 over [-3.4132, 2.2805], closed: false, seed 0 from its start
 ssi.skip | start at [10.5, 0.0, -9.793297907710347] lies on a branch already traced
 ssi.skip | start at [10.5, 0.0, -5.965039545297351] lies on a branch already traced
-ssi.skip | start at [10.354048409588147, -0.005332575777041715, -10.0] lies on a branch already traced
+ssi.skip | start at [10.354048399381634, -0.005332576523861432, -10.0] lies on a branch already traced
 ssi.skip | start at [10.044667345917823, -0.05252158570974652, -5.404294992350932] lies on a branch already traced
-ssi.skip | start at [9.559865833106128, -0.2347386175869688, -5.0] lies on a branch already traced
+ssi.skip | start at [9.559865838482597, -0.2347386147235957, -5.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | torus R=3 r=2 x cylinder r=3.5: no closed form applies to this position
@@ -964,13 +964,13 @@ ssi.rim-general | line intersected with cylinder r=3.5 as a curve against a surf
 ssi.roots | 16 rims of leaves, 4 zeros of the distance along them
 ssi.clean | 6 start points, 6 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.64e-9
-0: |r| = 6.994e-11
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.617e-10, sin θ = 0.9636
+0: |r| = 1.658e-10
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.204e-10, sin θ = 0.9636
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 26 nodes, step width 0.153 .. 0.350, ended by Boundary(-5.693752290610415, None)
-ssi.branch | branch 0: intersection of cylinder r=2 and cylinder r=3.5 over [-5.6938, 0.0000], closed: false, seed 0.00000000026168355727057473 from its start
+ssi.guide | behind: 26 nodes, step width 0.153 .. 0.350, ended by Boundary(-5.69375229000452, None)
+ssi.branch | branch 0: intersection of cylinder r=2 and cylinder r=3.5 over [-5.6938, 0.0000], closed: false, seed 0.000000000620373773364615 from its start
 ssi.skip | start at [-10.044667345917825, -0.05252158570974608, -5.404294992350933] lies on a branch already traced
-ssi.skip | start at [-10.354048409588147, -0.005332575777041715, -10.0] lies on a branch already traced
+ssi.skip | start at [-10.354048397553452, -0.005332576657631094, -10.0] lies on a branch already traced
 ssi.skip | start at [-10.5, 0.0, -9.793297907710347] lies on a branch already traced
 ssi.skip | start at [-10.5, 0.0, -5.965039545297351] lies on a branch already traced
 ssi.skip | start at [-11.069793611764908, -0.08288361334218841, -7.879168726503849] lies on a branch already traced

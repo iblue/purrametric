@@ -707,7 +707,7 @@ ssi.guide | behind: 99 nodes, step width 0.000 .. 6.534, ended by Boundary(-254.
 ssi.branch | branch 0: intersection of torus R=207.19951353072747 r=28.2 and torus R=249.76314129215703 r=65.88792545139958 over [-254.0069, 10.1645], closed: false, seed 0.000000000000014210854715202004 from its start
 ssi.skip | start at [66.79378024041901, -33.479257018233824, 0.04634909881132998] lies on a branch already traced
 ssi.skip | start at [66.97959529634142, -31.834561732065538, 0.0] lies on a branch already traced
-ssi.skip | start at [59.154539388513506, -53.57561046258945, 12.02918775861082] lies on a branch already traced
+ssi.skip | start at [59.15453939005446, -53.575610463112355, 12.02918775861082] lies on a branch already traced
 ssi.skip | start at [66.58803403874515, -14.776853345129728, 5.042710576901119] lies on a branch already traced
 ssi.skip | start at [57.02761368004772, -0.09171946037383684, 22.644775164128326] lies on a branch already traced
 ssi.skip | start at [56.408640902278634, 0.21106443380150383, 23.419202585811714] lies on a branch already traced
@@ -725,7 +725,7 @@ ssi.skip | start at [-59.85230027325892, -25.92233556637708, 0.21414627543923181
 ssi.skip | start at [-60.49037843821889, -29.73643972783742, 0.0] lies on a branch already traced
 ssi.skip | start at [-61.941635052779326, -39.862697285741746, 1.547672367876828] lies on a branch already traced
 ssi.skip | start at [-62.24888325527118, -42.810597223527594, 2.6402288851041154] lies on a branch already traced
-ssi.skip | start at [-61.21625181331137, -54.288835757549094, 12.02918775861082] lies on a branch already traced
+ssi.skip | start at [-61.216251817072376, -54.288835758875166, 12.02918775861082] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 x plane: no closed form applies to this position
@@ -2372,8 +2372,8 @@ ssi.skip | start at [-58.37919033616035, -40.48177348486403, 2.1877047674911783]
 ssi.skip | start at [-59.48981633482552, -37.63490758711435, 1.1122854299336158] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 8 cuts: piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 0 x Piece(1); 31 points
-blend.C3 | 31 points in 20 groups
+blend.C2 | 8 cuts: piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 0 x Piece(1); 30 points
+blend.C3 | 30 points in 20 groups
 blend.C4 | 5 strips: [FaceId(16), FaceId(24), FaceId(25), FaceId(26), FaceId(27)]
 blend.C5 | rerouted {FaceId(3), FaceId(12)}, lost {FaceId(16), FaceId(24), FaceId(25), FaceId(26), FaceId(27)}
 blend.C6 | 9 regions, 2 kept
