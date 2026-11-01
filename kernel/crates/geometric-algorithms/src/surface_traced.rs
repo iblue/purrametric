@@ -135,7 +135,9 @@
 //!   log₂(length / minimum size) per zero, where the general way intersected each line with a procedural surface by
 //!   sampling and projecting. See the module [`implicit`].
 //! - **The way along the cross sections.** Where one side is a blend surface and the other enters by a signed distance
-//!   (an implicit surface, or a spindle torus by the distance from its middle circle), the blend is searched as a
+//!   (an implicit surface, a spindle torus by the distance from its middle circle, or a blend surface of constant
+//!   radius by the distance from the curve of its centres where its tube is proven not to overlap itself within the
+//!   space of the region; of two blend surfaces the one with fewer spans is searched), the blend is searched as a
 //!   channel surface instead: a cell of its parameter plane over which ∂f/∂v keeps its sign is a sweep, over which
 //!   every branch runs on along u to a rim of the range, so only the rims of the range are searched there; where the
 //!   circles run along the other surface the cells take the tests of the implicit way, and below the minimum size
@@ -786,11 +788,12 @@ pub(crate) fn traced_from(
 /// way for a pair that would take a special one, the general cases against which the special ways are tested.
 /// Rejected: a parameter of [`traced`], which every caller would pass with the same value; choosing by the pair inside
 /// the subdivision, which leaves the tests no way to the general case.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
+#[derive(Clone, Copy, Debug)]
+enum Way<'s> {
     /// The blend surface of this side is searched along its cross sections against the other side, which enters by
-    /// a signed distance (see the module [`sections`]); where that way declines, the implicit or the general way.
-    Sections(Side),
+    /// the signed distance with it (see the module [`sections`]); where that way declines, the implicit or the general
+    /// way.
+    Sections(Side, sections::Distance<'s>),
     /// Only the other side is subdivided, and its rims are searched along the signed distance of this side.
     Implicit(Side),
     /// Both sides are subdivided into pairs, and the rims are intersected with the other surface.
@@ -816,7 +819,7 @@ enum ExitAt {
 struct Search<'s> {
     pair: SurfacePair,
     /// The way of the search for start points.
-    way: Way,
+    way: Way<'s>,
     a: &'s Surface,
     b: &'s Surface,
     region: SearchRegion,
@@ -886,7 +889,7 @@ impl Search<'_> {
     /// The side whose parameter plane a walkthrough shows: the subdivided one.
     fn shown(&self) -> Side {
         match self.way {
-            Way::Sections(side) => side,
+            Way::Sections(side, _) => side,
             Way::Implicit(side) => side.other(),
             Way::General => Side::A,
         }
@@ -897,10 +900,10 @@ impl Search<'_> {
         Trace::step(Module::GeometricAlgorithms, "ssi.region", || {
             let side = self.shown();
             let way = match self.way {
-                Way::Sections(Side::A) => {
+                Way::Sections(Side::A, _) => {
                     "along the cross sections of the blend surface a, b enters by its signed distance"
                 }
-                Way::Sections(Side::B) => {
+                Way::Sections(Side::B, _) => {
                     "along the cross sections of the blend surface b, a enters by its signed distance"
                 }
                 Way::Implicit(Side::A) => "implicit, a enters by its signed distance",
@@ -930,11 +933,11 @@ impl Search<'_> {
             surface: self.pair.surface(side).clone(),
             range: self.uv(side),
             against: match self.way {
-                Way::Sections(blend) if self.pair.surface(blend.other()).implicit().is_some() => {
+                Way::Sections(blend, _) if self.pair.surface(blend.other()).implicit().is_some() => {
                     SideMeasure::Distance(self.pair.surface(blend.other()).clone())
                 }
                 Way::Implicit(implicit) => SideMeasure::Distance(self.pair.surface(implicit).clone()),
-                Way::Sections(_) | Way::General => SideMeasure::Foot {
+                Way::Sections(..) | Way::General => SideMeasure::Foot {
                     other: self.pair.surface(side.other()).clone(),
                     range: self.uv(side.other()),
                 },
@@ -1364,8 +1367,8 @@ impl<'s> Search<'s> {
             }
         }
         let implicit = implicit_side(a, b);
-        let way = match (sections_side(a, b), implicit) {
-            (Some(blend), _) => Way::Sections(blend),
+        let way = match (sections_side(a, b, &cut, tol), implicit) {
+            (Some((blend, distance)), _) => Way::Sections(blend, distance),
             (None, Some(side)) => Way::Implicit(side),
             (None, None) => Way::General,
         };
@@ -1636,7 +1639,7 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         match self.way {
-            Way::Sections(side) => match self.section_start_points(side, zones) {
+            Way::Sections(side, distance) => match self.section_start_points(side, distance, zones) {
                 Ok(Some((starts, candidates, found))) => {
                     touches.extend(found);
                     Ok((starts, candidates))
@@ -4379,12 +4382,50 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
     }
 }
 
-/// The side of the blend surface where the way along the cross sections applies (see the module [`sections`]): one
-/// side a blend surface, the other one with a signed distance for it ([`sections::Distance`]).
-fn sections_side(a: &Surface, b: &Surface) -> Option<Side> {
+/// The side P of the blend surface where the way along the cross sections applies (see the module [`sections`]), with
+/// the signed distance of the other side X ([`sections::Distance::of`] over its range in `region`): one side a blend
+/// surface, the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer spans over
+/// its range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a tube
+/// that is not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where neither has one, no
+/// side. The tube of X is proven within the space of the region grown by twice the tolerance `tol`: a cell of P counts
+/// within the tolerance of the space, and X within the tolerance of the cell.
+///
+/// Decision: the side with fewer spans as P. P is subdivided, starting from one cell per span and quarter of the turn,
+/// and its rims are searched along d; X is evaluated per cell and per sample of a rim through the tree of its spans,
+/// whose cost grows with the logarithm of their number. On the rounds of a hollow torus over tangent chains the order
+/// by spans took 233 ms for the pairs of blends where the order of the pair took 307 ms. Rejected: the side without a
+/// fold as P, since a fold of X is declined by its proof anyway; the order of the pair, which would make the cost
+/// depend on it.
+///
+/// # Cost
+/// The spans of both blends over their ranges, and the proof of the tube of X ([`sections::Distance::of`]) for one or
+/// both.
+fn sections_side<'s>(
+    a: &'s Surface,
+    b: &'s Surface,
+    region: &SearchRegion,
+    tol: f64,
+) -> Option<(Side, sections::Distance<'s>)> {
+    let space = region.space.expanded(2.0 * tol);
     match (a, b) {
-        (Surface::Blend(_), other) if sections::Distance::of(other).is_some() => Some(Side::A),
-        (other, Surface::Blend(_)) if sections::Distance::of(other).is_some() => Some(Side::B),
+        (Surface::Blend(_), Surface::Blend(_)) => {
+            let spans = |s: &Surface, range: Box2| s.spans(range).0.len();
+            let order = if spans(b, region.uv_b) < spans(a, region.uv_a) {
+                [Side::B, Side::A]
+            } else {
+                [Side::A, Side::B]
+            };
+            order.into_iter().find_map(|p| {
+                let (x, range) = if p == Side::A {
+                    (b, region.uv_b)
+                } else {
+                    (a, region.uv_a)
+                };
+                sections::Distance::of(x, range, &space).map(|d| (p, d))
+            })
+        }
+        (Surface::Blend(_), other) => sections::Distance::of(other, region.uv_b, &space).map(|d| (Side::A, d)),
+        (other, Surface::Blend(_)) => sections::Distance::of(other, region.uv_a, &space).map(|d| (Side::B, d)),
         _ => None,
     }
 }
@@ -6231,7 +6272,7 @@ mod tests {
     /// The pairs of the comparison of the way along the cross sections with the general way, each with the number of
     /// branches and of places of singular points it is built for.
     fn pairs_of_the_sections() -> Vec<(&'static str, Surface, Surface, usize, usize)> {
-        use crate::surface_test_support::{channel_blend, growing_blend, rim_blend};
+        use crate::surface_test_support::{channel_blend, crossing_blend, growing_blend, rim_blend};
         let plane = |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(frame(origin, normal)));
         let unit = |v: Vec3| v.normalized().expect("not zero");
         let rim = rim_blend();
@@ -6291,8 +6332,60 @@ mod tests {
                 1,
                 0,
             ),
+            (
+                "rim blend, straight round of the same top crossing its band, touching where both meet the top",
+                rim.clone(),
+                crossing_blend(),
+                1,
+                1,
+            ),
+            (
+                "growing blend, rim blend moved into its band",
+                growing_blend(),
+                rim.transformed(&pm_numerics::Transform::from_translation(Vec3::new(5.0, -4.0, 6.5))),
+                1,
+                0,
+            ),
         ]);
         pairs
+    }
+
+    #[test]
+    fn of_two_blends_the_one_with_fewer_spans_is_searched_and_the_other_enters_by_its_proven_tube() {
+        use crate::surface_test_support::{channel_blend, crossing_blend, growing_blend, rim_blend};
+        let way = |a: &Surface, b: &Surface| {
+            let region = test_region(a, b);
+            let search = Search::new(a, b, &region, &[], TOL).expect("the ranges overlap");
+            match search.way {
+                Way::Sections(side, sections::Distance::BlendTube(..)) => Some(side),
+                Way::Sections(..) | Way::Implicit(_) => panic!("two blends have no other signed distance"),
+                Way::General => None,
+            }
+        };
+        let spans = |s: &Surface| s.spans(test_region(s, s).uv_a).0.len();
+        let (rim, crossing) = (rim_blend(), crossing_blend());
+        // Both of constant radius and proven: the one with fewer spans is searched, whatever the order.
+        let fewer = if spans(&crossing) < spans(&rim) {
+            Side::B
+        } else {
+            Side::A
+        };
+        assert_eq!(way(&rim, &crossing), Some(fewer));
+        assert_eq!(way(&crossing, &rim), Some(fewer.other()));
+        // A radius that varies has no tube: the round of constant radius enters by its tube, the other is searched.
+        let growing = growing_blend();
+        assert_eq!(way(&growing, &rim), Some(Side::A));
+        assert_eq!(way(&rim, &growing), Some(Side::B));
+        // The channel folds within its range, so its tube is not proven: the other one enters, and against a radius
+        // that varies neither does.
+        let channel = channel_blend();
+        let Surface::Blend(c) = &channel else {
+            panic!("a blend surface");
+        };
+        assert!(!c.on_its_tube(range_of(&channel), &test_region(&channel, &channel).space));
+        assert_eq!(way(&channel, &rim), Some(Side::A));
+        assert_eq!(way(&rim, &channel), Some(Side::B));
+        assert_eq!(way(&channel, &growing), None);
     }
 
     #[test]
@@ -6301,11 +6394,14 @@ mod tests {
             for (a, b) in [(blend.clone(), other.clone()), (other.clone(), blend.clone())] {
                 let region = test_region(&a, &b);
                 let search = Search::new(&a, &b, &region, &[], TOL).expect("the ranges overlap");
-                let Way::Sections(side) = search.way else {
+                let Way::Sections(side, distance) = search.way else {
                     panic!("{name}: the way along the cross sections");
                 };
                 assert!(
-                    search.section_start_points(side, &[]).expect("the rims").is_some(),
+                    search
+                        .section_start_points(side, distance, &[])
+                        .expect("the rims")
+                        .is_some(),
                     "{name}: the way does not decline"
                 );
                 let sections = search

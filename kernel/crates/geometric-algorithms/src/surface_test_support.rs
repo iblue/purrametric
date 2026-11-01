@@ -149,6 +149,15 @@ pub(crate) fn rim_blend() -> Surface {
     blend(&mantle, &top, Law::Constant(1.0), &rim, (0.5, 2.0))
 }
 
+/// The procedural blend surface of radius 1 between the plane x = 2 and the top plane at height 3 along their edge, y
+/// in [0, 6]: a straight round of the same top as [`rim_blend`], whose band it crosses at about y = 4.3.
+pub(crate) fn crossing_blend() -> Surface {
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let side = plane(Vec3::new(2.0, 0.0, 0.0), Vec3::X);
+    let edge = Curve::Line(Line::new(Vec3::new(2.0, 0.0, 3.0), Vec3::Y));
+    blend(&side, &top, Law::Constant(1.0), &edge, (0.0, 6.0))
+}
+
 /// The angle by which the cones of [`channel_blend`] are tilted towards the axis: enough that the planes through the
 /// contact points are no planes, small enough that the cones keep a positive radius.
 const CHANNEL_TILT: f64 = 0.35;

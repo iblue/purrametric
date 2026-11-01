@@ -76,11 +76,11 @@
         "NewtonSolves": 24369,
         "NewtonSteps": 26909,
         "NotConverged": 903,
-        "Projections": 237657,
+        "Projections": 213042,
         "QuadratureIntervals": 2798,
-        "RootSteps": 40930,
-        "SubdivisionPairs": 26264,
-        "SurfaceEvaluations": 758180,
+        "RootSteps": 46048,
+        "SubdivisionPairs": 26938,
+        "SurfaceEvaluations": 758852,
         "SurfaceIntersections": 135
       }
     }

@@ -98,7 +98,7 @@
         "MarchingSteps": 256,
         "NewtonSolves": 1504,
         "NewtonSteps": 1485,
-        "Projections": 3584,
+        "Projections": 3444,
         "QuadratureIntervals": 1468,
         "RootSteps": 1833,
         "SubdivisionPairs": 168,

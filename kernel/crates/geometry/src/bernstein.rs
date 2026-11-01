@@ -14,8 +14,8 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, Vec2, Vec3, VectorSpace,
-    bernstein_split_left, bernstein_split_right, binomial, compare_exact, compare_with_tolerance, larger_exact,
-    largest_exact, same_parameter, smallest_exact, sqrt,
+    bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact,
+    compare_with_tolerance, larger_exact, largest_exact, same_parameter, smallest_exact, sqrt,
 };
 
 use crate::domain::SurfaceSide;
@@ -317,6 +317,54 @@ impl<P: VectorSpace> Segment<P> {
             );
         }
         speed_bound(n, self.t0, self.t1, centred, weight_change, radius, lightest)
+    }
+
+    /// The derivative of a piece that is not rational, as a piece of degree − 1 over the same range (its hodograph):
+    /// the Bernstein coefficients degree / (t1 − t0) · (P_{k+1} − P_k). A piece of degree 0 has the zero piece of
+    /// degree 0. Its [`Segment::derivative_bound`] bounds the second derivative of this piece.
+    ///
+    /// # Preconditions
+    /// The piece is not rational; t0 < t1.
+    ///
+    /// # Cost
+    /// O(degree), no allocation.
+    pub fn hodograph(&self) -> Segment<P> {
+        assert!(!self.rational, "the hodograph is that of a piece that is not rational");
+        assert!(
+            compare_exact(
+                self.t0,
+                self.t1,
+                "the ends of a piece as given, checked as the precondition"
+            ) == Ordering::Less,
+            "a hodograph needs a piece of positive width, got [{}, {}]",
+            self.t0,
+            self.t1
+        );
+        let n = self.degree;
+        let mut s = Segment::empty(n.saturating_sub(1), self.t0, self.t1, false);
+        let scale = n as f64 / (self.t1 - self.t0);
+        for (slot, w) in s.points.iter_mut().zip(self.points[..=n].windows(2)) {
+            *slot = (w[1] - w[0]) * scale;
+        }
+        s
+    }
+
+    /// The point at t and the derivative there of a piece that is not rational, by de Casteljau
+    /// ([`bernstein_value_and_slope`] at the local parameter, its slope over the width).
+    ///
+    /// # Preconditions
+    /// The piece is not rational; t0 < t1.
+    ///
+    /// # Cost
+    /// O(degree²), no allocation.
+    pub fn value_and_derivative(&self, t: f64) -> (P, P) {
+        assert!(
+            !self.rational,
+            "the derivative by de Casteljau is that of a piece that is not rational"
+        );
+        let width = self.t1 - self.t0;
+        let (value, slope) = bernstein_value_and_slope(&self.points[..=self.degree], (t - self.t0) / width);
+        (value, slope * (1.0 / width))
     }
 
     /// The coefficients of a numerator of the derivative, without constant positive factors: not rational P_{k+1} −
@@ -855,6 +903,34 @@ mod tests {
         );
         let (d, n) = cusp.derivative_coefficients();
         assert_eq!(coefficient_cone(d[..n].iter().copied()), None);
+    }
+
+    #[test]
+    fn the_hodograph_is_the_derivative_and_its_bound_bounds_the_second_derivative() {
+        let s = cubic();
+        let d = s.hodograph();
+        assert_eq!((d.degree, d.t0, d.t1), (2, 0.0, 2.0));
+        let h = 1e-6;
+        let bend = d.derivative_bound(|p: Vec2| p.length());
+        for k in 1..10 {
+            let t = k as f64 * 0.2;
+            let central = (eval(&s, t + h) - eval(&s, t - h)) * (1.0 / (2.0 * h));
+            assert!((eval(&d, t) - central).length() < 1e-6, "the derivative at {t}");
+            let (value, derivative) = s.value_and_derivative(t);
+            assert!((value - eval(&s, t)).length() < 1e-14, "the point at {t}");
+            assert!(
+                (derivative - eval(&d, t)).length() < 1e-12,
+                "the derivative by de Casteljau at {t}"
+            );
+            let second = (eval(&s, t + h) - eval(&s, t) * 2.0 + eval(&s, t - h)) * (1.0 / (h * h));
+            assert!(
+                second.length() <= bend * (1.0 + 1e-3),
+                "{second:?} beyond {bend} at {t}"
+            );
+        }
+        // A constant piece has the zero derivative.
+        let point = Segment::polynomial(0.0, 1.0, &[Vec2::new(2.0, 3.0)]).hodograph();
+        assert_eq!((point.degree, eval(&point, 0.5)), (0, Vec2::ZERO));
     }
 
     #[test]

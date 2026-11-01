@@ -4,36 +4,95 @@
 //! torus does by the distance from the middle circle of its tube.
 //!
 //! For a constant radius r the balls of the cross sections have their centres on M (the offset of the circle from the
-//! ball vanishes with the rate of the radius) and the radius r, and the surface is the boundary of their union over the
-//! range: the distance from M less r is the signed distance from that union, 1-Lipschitz as every distance from a set
-//! less a constant, zero on the surface. On the fit, whose circles lie within [`crate::FIT_ACCURACY`] of the exact
-//! ones, it is zero on the surface within that accuracy.
+//! ball vanishes with the rate of the radius) and the radius r, and the surface is swept by their boundaries: the
+//! distance from M less r is the signed distance from their union, 1-Lipschitz as every distance from a set less a
+//! constant, zero on the surface where it lies on the boundary of that union. Where the tube overlaps itself (a fold of
+//! the band, two parts of M nearer than 2r) a part of the surface lies inside the union; the proof that it does not
+//! within a space is [`BlendSurface::on_its_tube`]. On the fit, whose circles lie within [`crate::FIT_ACCURACY`] of the
+//! exact ones, the distance is zero on the surface within that accuracy.
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Range, Vec3, asin, compare_exact, compare_with_tolerance};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, asin, classify,
+    compare_exact, compare_with_tolerance, larger_exact, largest_exact, sin_cos, smaller_exact, smallest_exact,
+};
 
 use super::nearest::SpanIndex;
-use super::{BlendSurface, SectionFit};
+use super::{BlendSurface, SectionFit, SectionPoint};
+use crate::bernstein::{SEGMENT_CAPACITY, Segment};
 use crate::blend::BlendSection;
 use crate::eval::SurfaceEval;
 use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::normal_cone::NormalCone;
+use crate::periodic::covers_period;
 
 /// How often the centres of a span are halved at most for the cone of the gradients of the tube distance
-/// ([`BlendSurface::tube_gradient_cone`]) while the box of their Bézier points reaches the box asked: six times, down to
-/// parts a 64th of a span long. The fit of a straight or gently curved edge has spans as long as several radii, whose
-/// box of centres reaches every box beside the tube; at a 64th the parts are short against the radius for every span
-/// of up to 64 radii, so that a box a radius off M has a statement. Depends on the length of the spans against the
-/// radius.
-pub const TUBE_CONE_HALVINGS: usize = 6;
+/// ([`BlendSurface::tube_gradient_cone`]): 24 times, down to parts 2⁻²⁴ of a span long, below a micrometre for spans of
+/// up to ten metres. A part is halved while it may hold the nearest centre of a point of the box asked and is wider
+/// than that box; the parts that may hold one are those whose normal planes reach the box, a few per level, so the
+/// depth is about log₂(span / box), and the bound stops the halving only for boxes below 2⁻²⁴ of a span, where the
+/// cone of the parts is as wide as the box against the radius anyway. Depends on the length of the spans against the
+/// smallest boxes asked.
+pub const TUBE_CONE_HALVINGS: usize = 24;
+
+/// How often the cells of the surface and the parts of the curve of its centres are halved at most in the proof that
+/// the surface lies on its tube ([`BlendSurface::on_its_tube`]): four times, down to cells a sixteenth of a span by a
+/// sixteenth of a quarter turn. The ball about a cell holds points nearer to the centres than the cell does, by about
+/// its radius; the parts of the centres that come within r of it span about 2 · √(2 · r · size / (1 − r · κ)) along
+/// the curve, over which the curve must not turn too far. At a sixteenth of a quarter turn (size about r / 10) that
+/// span stays below about 1.1 · r / √(1 − r · κ), enough for r · κ · cos θ up to about 0.7 on the arc; a tube that
+/// needs finer cells is that close to folding that the proof is declined. Depends on the curvature of the centres
+/// against the radius that the proof should accept.
+pub const TUBE_PROOF_HALVINGS: u32 = 4;
+
+/// A part of the fit for the proof that a surface lies on its tube ([`BlendSurface::on_its_tube`]), in the space of the
+/// definition: its chunk `fit` and its range [a, b] in the parameter of the chunk, [lo, hi] in that of the surface;
+/// the box of its centres M, the Bézier points of M′ (`rates`) and of M″ (`bends`), each the first `count` of its
+/// array; bounds over the part and every v of the speed |S_u| (`speed`), of |∂(S − M)/∂u| (`turn`) and of |S − M|
+/// and |S_v| (`radius`).
+///
+/// Invariant: a < b and lo < hi; the parts of one level ascend in u and share their ends; M over the part lies in
+/// `centres`, M′ in the convex hull of `rates[..count]`, M″ in that of `bends[..count - 1]` (all of `bends` zero for a
+/// part of degree below two); the bounds hold over the part. Established by [`centres_parts`] from the Bézier points
+/// of the fit and of its hodographs.
+///
+/// # Cost
+/// Two arrays of 22 vectors, the box and seven numbers, about 1.2 KB.
+#[derive(Clone, Copy, Debug)]
+struct CentresPart<'f> {
+    fit: &'f SectionFit,
+    a: f64,
+    b: f64,
+    lo: f64,
+    hi: f64,
+    centres: Box3,
+    rates: [Vec3; SEGMENT_CAPACITY],
+    bends: [Vec3; SEGMENT_CAPACITY],
+    count: usize,
+    speed: f64,
+    turn: f64,
+    radius: f64,
+}
+
+/// What a cell of the proof that a surface lies on its tube asks of the tube ([`BlendSurface::on_its_tube`]): its
+/// radius r, the period over which the parts go once around a closed blend, and the space, in that of the definition,
+/// beyond which the surface needs no proof.
+#[derive(Clone, Copy, Debug)]
+struct ProofOf {
+    r: f64,
+    period: Option<f64>,
+    space: Box3,
+}
 
 /// The box a cone of gradients is asked over, in the space of the definition: its centre c, half its diagonal h, the
-/// reach d + 2h about c within which every nearest centre of a point of the box lies, and σ.
+/// reach d + 2h about c within which every nearest centre of a point of the box lies, the range of u over which the
+/// centres count in the parameter of the chunk, and σ.
 struct Toward {
     c: Vec3,
     h: f64,
     reach: f64,
+    ends: (f64, f64),
     sigma: f64,
 }
 
@@ -47,10 +106,11 @@ impl BlendSurface {
     }
 
     /// σ·(|p − M(u*)| − r) and its gradient σ·(p − M(u*)) / |p − M(u*)|, a unit vector: the distance of `p` from the
-    /// curve M of the centres of the circles over the range `us` of u, less the radius r ([`BlendSurface::tube_radius`]),
-    /// with u* the place of the nearest centre ([`BlendSurface::spine_foot`], to the target of the corrector). σ = ±1
-    /// makes it positive on the side the normal of the surface points to ([`BlendSurface::tube_side`]). On M itself,
-    /// where the direction is not defined, the gradient is σ times the direction of the radius vector x at u*.
+    /// curve M of the centres of the circles over the range `us` of u, less the radius r
+    /// ([`BlendSurface::tube_radius`]), with u* the place of the nearest centre ([`BlendSurface::spine_foot`], to the
+    /// target of the corrector). σ = ±1 makes it positive on the side the normal of the surface points to
+    /// ([`BlendSurface::tube_side`]). On M itself, where the direction is not defined, the gradient is σ times the
+    /// direction of the radius vector x at u*.
     ///
     /// It is the signed distance from the union of the balls over `us` (see the module): it changes by at most as much
     /// as `p` moves, vanishes on the surface over `us` within the accuracy of the fit, and grows away from it on both
@@ -97,15 +157,29 @@ impl BlendSurface {
     }
 
     /// A cone that surely contains the gradient of [`BlendSurface::tube_distance`] over `us` at every point of
-    /// `bounds`: the directions from the centres M of the spans that may hold the foot on M of a point of the box to
-    /// the points of the box, times σ. With c the centre of the box (in the space of the definition), h half its
-    /// diagonal and d the distance of c from M, every point p of the box lies within d + h of M (the distance is
-    /// 1-Lipschitz), so its nearest centre lies within d + 2h of c: only the spans whose box of centres comes that near
-    /// c may hold it. The directions from such a box of centres (half diagonal a about its centre m) to the box lie
-    /// within asin((a + h) / |c − m|) of c − m; the union of these cones ([`NormalCone::merged`]), each grown by the
-    /// angular resolution for its rounding. A span whose box of centres reaches the box is halved, at most
-    /// [`TUBE_CONE_HALVINGS`] times, the centres of each half bounded by the Bézier points of the fit over it; no
-    /// statement where a part still reaches the box: a point of the box may lie on M.
+    /// `bounds`: the directions from the centres M that may hold the foot on M of a point of the box to the points of
+    /// the box, times σ. With c the centre of the box (in the space of the definition), h half its diagonal and d the
+    /// distance of c from M, every point p of the box lies within d + h of M (the distance is 1-Lipschitz), so its
+    /// nearest centre lies within d + 2h of c: only the spans whose box of centres comes that near c may hold it. A
+    /// foot M(u*) inside the range of u is a critical point of |p − M(u)|², where g(u, p) = (p − M(u)) · M′(u)
+    /// vanishes; over a part of the centres with its middle m, half width w, a bound V of |M′| and K of |M″| there (the
+    /// Bézier points of the fit and of its hodograph), g differs from g(m, c) by at most h · V + w · (V² + D · K), with
+    /// D = |c − M(m)| + V · w a bound of |c − M(u)| (the change of p along M′, and the derivative −|M′|² + (c − M) · M″
+    /// of g(·, c)); a part where |g(m, c)| exceeds that holds no foot, unless it holds an end of the range, where the
+    /// foot of a point beyond it lies. The directions from a box of centres (half diagonal a about its centre m) to the
+    /// box lie within asin((a + h) / |c − m|) of c − m; the union of these cones ([`NormalCone::merged`]), each grown
+    /// by the angular resolution for its rounding. A part that may hold a foot is halved while it is wider than the box
+    /// or reaches it, at most [`TUBE_CONE_HALVINGS`] times, the centres of each half bounded by the Bézier points of
+    /// the fit over it; no statement where a part still reaches the box: a point of the box may lie on M.
+    ///
+    /// Decision: the parts that hold no foot by the change of g fall away, not only those beyond the reach. Near the
+    /// surface the reach holds the centres along a stretch of M about √(8 · r · a) long for parts of half diagonal a,
+    /// since the distance from c grows only with the square of the step along M: at r = 16 and parts of a tenth of a
+    /// millimetre the directions from that stretch spread over a tenth of a radian, wider than the angle at which two
+    /// rounds at a corner of crossed revolved arc segments cross, and the cells along their cut never became leaves.
+    /// The change of g keeps the parts within about h / (1 − r · κ) of the foot along M, so that the cone shrinks with
+    /// the box. Rejected: the reach alone with finer parts, whose stretch shrinks only with the square root of their
+    /// size while their number grows.
     ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `bounds` is finite and not empty; `us` is
@@ -113,7 +187,9 @@ impl BlendSurface {
     ///
     /// # Cost
     /// A foot on M ([`BlendSurface::spine_foot`]), a query of the tree of the spans per chunk over `us` (an allocation
-    /// each), and an arc sine and a merge of cones per span found.
+    /// each); per part its point and derivative at the middle by de Casteljau and the bounds of its Bézier points, per
+    /// level a few parts and two cuts of each that may hold a foot, about log₂(span / h) levels; an arc sine and a
+    /// merge of cones per part kept.
     pub fn tube_gradient_cone(&self, bounds: &Box3, us: Range) -> NormalCone {
         assert!(
             bounds.is_finite() && !bounds.is_empty(),
@@ -132,6 +208,13 @@ impl BlendSurface {
         let mut cone: Option<NormalCone> = None;
         for (fit, shift) in self.chunks_over(u0, u1) {
             let index = fit.spans.get_or_build(|| SpanIndex::new(fit));
+            let toward = Toward {
+                c,
+                h,
+                reach,
+                ends: (u0 - shift, u1 - shift),
+                sigma,
+            };
             for k in index.tree.query(&local.expanded(reach)) {
                 let span = &index.spans[k];
                 // Ranges of the same parameter: a span that only touches the range adds a place the span beside it has.
@@ -145,11 +228,11 @@ impl BlendSurface {
                         u0,
                         "a span against the range of u, of the same parameter",
                     ) == Ordering::Greater;
-                if !meets {
+                if !meets || beyond_reach(&span.centres, &toward) {
                     continue;
                 }
-                let toward = Toward { c, h, reach, sigma };
-                match self.centres_cone(fit, (span.lo, span.hi), span.centres, &toward, TUBE_CONE_HALVINGS) {
+                let part = fit.spline.segment_over(span.lo, span.hi);
+                match self.centres_cone(&part, span.centres, &toward, TUBE_CONE_HALVINGS) {
                     Some(next) if next.is_all() => return next,
                     Some(next) => cone = Some(cone.map_or(next, |c| c.merged(&next))),
                     None => {}
@@ -159,65 +242,347 @@ impl BlendSurface {
         cone.unwrap_or_else(NormalCone::all)
     }
 
-    /// The cone of the directions from the centres M of `fit` over [lo, hi] (the parameter of the chunk), which lie in
-    /// `centres`, to the box of `toward`, times σ (see [`BlendSurface::tube_gradient_cone`]): empty where the box of the
-    /// centres lies beyond the reach; the cone from the box where it lies apart from the box of `toward`; otherwise the
-    /// union of the cones of both halves of [lo, hi], each with the box of the Bézier points of its centres, while
-    /// `halvings` remain; every direction where none remain.
+    /// The cone of the directions from the centres M of the part `part` of the fit (over [t0, t1] in the parameter of
+    /// the chunk, its centres in `centres`) that may hold a foot of a point of the box of `toward`, to that box, times
+    /// σ (see [`BlendSurface::tube_gradient_cone`]): empty where the part lies outside the range, beyond the reach, or
+    /// holds no foot by the change of g; the cone from the box of the centres where it lies apart from the box of
+    /// `toward` and is no wider; otherwise the union of the cones of both halves, while `halvings` remain; where none
+    /// remain, the cone of the part where it lies apart, every direction where it does not.
     ///
     /// # Cost
-    /// An arc sine per part, and per halving two cuts of a piece of the fit ([`crate::pieces::Pieces::segment_over`]).
+    /// An evaluation of the fit with its first derivative and an arc sine per part, and per halving two cuts of the
+    /// part ([`Segment::subdivided`]).
     fn centres_cone(
         &self,
-        fit: &SectionFit,
-        (lo, hi): (f64, f64),
+        part: &Segment<SectionPoint>,
         centres: Box3,
         toward: &Toward,
         halvings: usize,
     ) -> Option<NormalCone> {
-        // A bound of a distance against the reach that holds every nearest centre: only a farther box holds none.
-        if compare_exact(
-            centres.distance_to(toward.c),
-            toward.reach,
-            "a bound of a distance against the reach that holds every nearest centre",
-        ) == Ordering::Greater
-        {
+        let (lo, hi) = (part.t0, part.t1);
+        let (e0, e1) = toward.ends;
+        let order = |a: f64, b: f64| compare_exact(a, b, "a part against the range of u, of the same parameter");
+        if order(hi, e0) == Ordering::Less || order(lo, e1) == Ordering::Greater || beyond_reach(&centres, toward) {
+            return None;
+        }
+        let holds = |e: f64| order(lo, e) != Ordering::Greater && order(e, hi) != Ordering::Greater;
+        if !holds(e0) && !holds(e1) && holds_no_foot(part, toward) {
             return None;
         }
         let axis = toward.c - centres.center();
-        let (length, spread) = (axis.length(), centres.diagonal() / 2.0 + toward.h);
+        let half = centres.diagonal() / 2.0;
+        let (length, spread) = (axis.length(), half + toward.h);
         // Apart by more than the linear resolution: the directions between both boxes have a cone; within it a point of
         // the box may lie on M.
         let apart = match compare_with_tolerance(length, spread, LINEAR_RESOLUTION) {
             Comparison::Greater => true,
             Comparison::Less | Comparison::Within => false,
         };
-        if apart {
+        let cone = || {
             let direction = self.placement.apply_vector(axis * (1.0 / length)) * toward.sigma;
-            return Some(NormalCone::rounded(direction, asin(spread / length)));
+            NormalCone::rounded(direction, asin(spread / length))
+        };
+        let fine = compare_exact(
+            half,
+            toward.h,
+            "the size of a part of the centres against that of the box: halving further only narrows the cone",
+        ) != Ordering::Greater;
+        if apart && fine {
+            return Some(cone());
         }
         let m = (lo + hi) / 2.0;
         // A part so narrow that its middle rounds to an end has no halves.
-        let inside = compare_exact(lo, m, "the middle of a part against its ends, of the same parameter")
-            == Ordering::Less
-            && compare_exact(m, hi, "the middle of a part against its ends, of the same parameter") == Ordering::Less;
+        let inside = order(lo, m) == Ordering::Less && order(m, hi) == Ordering::Less;
         if halvings == 0 || !inside {
-            return Some(NormalCone::all());
+            return Some(if apart { cone() } else { NormalCone::all() });
         }
         let mut cone: Option<NormalCone> = None;
         for (a, b) in [(lo, m), (m, hi)] {
-            let half = fit
-                .spline
-                .segment_over(a, b)
+            let piece = part.subdivided(a, b);
+            let half = piece
                 .hull()
                 .fold(Box3::empty(), |bounds, p| bounds.union(&Box3::from_point(p.centre)));
-            match self.centres_cone(fit, (a, b), half, toward, halvings - 1) {
+            match self.centres_cone(&piece, half, toward, halvings - 1) {
                 Some(next) if next.is_all() => return Some(next),
                 Some(next) => cone = Some(cone.map_or(next, |c| c.merged(&next))),
                 None => {}
             }
         }
         cone
+    }
+
+    /// True if every point of the surface over `range` within `space` lies on the boundary of the union of the balls
+    /// over the range of u of `range`, so that [`BlendSurface::tube_distance`] over that range vanishes there (within
+    /// the accuracy of the fit); false where that is not proven. Where the tube overlaps itself, a part of the surface
+    /// lies inside the union, the tube distance is negative there, and a search by its zeros misses what cuts the
+    /// surface there.
+    ///
+    /// A point s = M(u) + r · e of the circle at u (e a unit vector across M′(u)) lies inside the ball about the centre
+    /// M(u′) only if |s − M(u′)| < r. The proof covers the surface over `range` with cells (the spans of the fit by the
+    /// quarters of the turn, [`SurfaceEval::spans`]) and the centres with parts (the spans of the fit), and per cell
+    /// with the ball about the point at its middle that holds the surface over it (radius L · h_u + R · h_v, with L a
+    /// bound of |S_u| and R of |S_v| over the part, h_u and h_v the half widths of the cell):
+    ///
+    /// - A cell whose ball misses `space` needs no proof.
+    /// - A part whose box of centres lies farther than r (and the linear resolution) from the ball holds no centre
+    ///   within r of a point of the cell.
+    /// - The other parts, and the cell itself, lie in an interval I of u. With a unit direction a (M′ at the middle of
+    ///   the cell), m₁ the least a · M′ over I (the Bézier points of M′) and K a bound of e · M″ over I and the radius
+    ///   vectors e of the cell (the Bézier points of M″ against the cone of those vectors,
+    ///   [`NormalCone::largest_dot`]): for u, u′ in I and t = u′ − u, Δ = M(u′) − M(u) has a · Δ ≥ |t| · m₁, so |Δ| ≥
+    ///   |t| · m₁, and e · Δ ≤ t² · K / 2, since e · M′(u) = 0 and the rest of Δ is the integral of (u′ − τ) · M″(τ).
+    ///   So |s − M(u′)|² = r² − 2r · e · Δ + |Δ|² ≥ r² + t² · (m₁² − r · K) ≥ r² where r · K < m₁², which holds for
+    ///   every K ≤ 0.
+    ///
+    /// Over a period of a closed blend the curve of the centres closes: the proof runs over one period, and the parts
+    /// count in their copy nearest to the cell. A cell for which the proof fails is quartered (halved in u and v) with
+    /// the parts of the centres halved alike, at most [`TUBE_PROOF_HALVINGS`] times; it declines once a level leaves
+    /// half of the quarters open, where the failure is no matter of the size of the balls. The condition r · K < m₁²
+    /// over an interval that holds the parts within the radius is the condition of a band without a fold
+    /// (r · κ · cos θ < 1 on the arc, θ between e and the normal of the curve) with the turn of the curve over I to
+    /// spare; the side of the curve away from its centre of curvature has K ≤ 0 and passes however tightly the curve
+    /// bends. Where the surface comes within r of a far part of the curve (the tube overlaps itself), that part stays
+    /// near the cells there however small they are, and I over both parts turns M′ against a, where m₁ fails.
+    ///
+    /// On the fit, e · M′(u) vanishes and |s − M(u)| equals r only within the accuracy of the fit; |s − M(u′)| then
+    /// falls below |s − M(u)| by at most the square of that defect over m₁² − r · K, far below the accuracy, which the
+    /// margin of the angular resolution in the comparison of r · K against m₁² keeps away from zero.
+    ///
+    /// Decision: a proof over balls and bounds of the fit, not the tube distance sampled on the surface. The tube
+    /// distance is zero on the surface where the proof holds and below zero where it does not, and a sample shows only
+    /// what it hits: two parts of the curve that come near each other over a millimetre overlap there only. Rejected:
+    /// the band of a fold alone ([`BlendSurface::band_folds`]), which sees the local fold but not two far parts of
+    /// the curve, and only at the knots.
+    ///
+    /// Decision: only the surface within `space`, the space a search covers; a search region of a blend may span its
+    /// whole domain, chunks beyond the edge that wind around the curve again and overlap the core, of which a search
+    /// within the space of the faces sees nothing. Rejected: the whole range, which declined such pairs for an overlap
+    /// far from the faces.
+    ///
+    /// # Preconditions
+    /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `range` is finite and not empty and lies in
+    /// the domain; `space` is not empty.
+    ///
+    /// # Cost
+    /// Per level the parts of the centres over the range (an allocation, a cut of a piece and its hodographs each, and
+    /// a tree of their boxes), and per open cell within `space` an evaluation of the fit with its first derivative, a
+    /// query of the tree and a pass over the parts; at most [`TUBE_PROOF_HALVINGS`] levels, each with four times the
+    /// cells left open, fewer than half of them.
+    pub fn on_its_tube(&self, range: Box2, space: &Box3) -> bool {
+        let r = self.tube_radius().unwrap_or_else(|| {
+            panic!(
+                "the proof of the tube needs a constant radius, the blend has {:?}",
+                self.section
+            )
+        });
+        assert!(
+            range.is_finite() && !range.is_empty() && !space.is_empty(),
+            "the proof of the tube is asked over a finite range and a space, got {range:?} and {space:?}"
+        );
+        // Over a period of a closed blend the curve of the centres closes, and the proof runs over one period with the
+        // parts taken around it; the rest of the range repeats it.
+        let period = self.periods().0.filter(|&p| covers_period(range.min.x, range.max.x, p));
+        let range = match period {
+            Some(p) => Box2::new(range.min, Vec2::new(range.min.x + p, range.max.y)),
+            None => range,
+        };
+        let of = ProofOf {
+            r,
+            period,
+            space: space.transformed(&self.placement.inverse()),
+        };
+        let spans = self.centre_spans(range.min.x, range.max.x);
+        let vs = self.spans(range).1;
+        // A cell: the index of its part of the centres at its level and its range of v.
+        let mut open: Vec<(usize, f64, f64)> = Vec::new();
+        for i in 0..spans.len() {
+            open.extend(vs.windows(2).map(|w| (i, w[0], w[1])));
+        }
+        for level in 0..=TUBE_PROOF_HALVINGS {
+            let parts = centres_parts(&spans, level);
+            let tree = BoxTree::new(parts.iter().map(|part| part.centres).collect());
+            let asked = open.len();
+            open.retain(|&cell| !self.cell_on_tube(cell, (&parts, &tree), &of));
+            if open.is_empty() {
+                return true;
+            }
+            // Cells of a level quartered from those left open: where half of them stay open, the size of their balls is
+            // not what fails, and the proof declines.
+            if level > 0 && 2 * open.len() >= asked {
+                return false;
+            }
+            open = open
+                .iter()
+                .flat_map(|&(i, v0, v1)| {
+                    let m = (v0 + v1) / 2.0;
+                    [(2 * i, v0, m), (2 * i, m, v1), (2 * i + 1, v0, m), (2 * i + 1, m, v1)]
+                })
+                .collect();
+        }
+        false
+    }
+
+    /// The spans of the fit over [u0, u1], cut to it: per span its chunk, the shift from the parameter of the chunk to
+    /// that of the surface, and its ends in the parameter of the chunk; the parts of the centres of the first level of
+    /// [`BlendSurface::on_its_tube`].
+    ///
+    /// # Cost
+    /// The chunks over the range and their spans, an allocation.
+    fn centre_spans(&self, u0: f64, u1: f64) -> Vec<(&SectionFit, f64, f64, f64)> {
+        let mut out = Vec::new();
+        for (fit, shift) in self.chunks_over(u0, u1) {
+            let (lo, hi) = fit.spline.range();
+            let a = larger_exact(
+                lo,
+                u0 - shift,
+                "the range of a chunk cut to the range asked, of the same parameter",
+            );
+            let b = smaller_exact(
+                hi,
+                u1 - shift,
+                "the range of a chunk cut to the range asked, of the same parameter",
+            );
+            if compare_exact(
+                a,
+                b,
+                "the range of a chunk cut to the range asked, of the same parameter",
+            ) != Ordering::Less
+            {
+                continue;
+            }
+            out.extend(fit.spline.spans(a, b).windows(2).map(|w| (fit, shift, w[0], w[1])));
+        }
+        // The spans of the chunks share their ends; ascending in u, so that the parts within a range of u are a run.
+        out.sort_by(|x, y| {
+            compare_exact(
+                x.2 + x.1,
+                y.2 + y.1,
+                "starts of the spans of one fit, ends of spans that do not overlap",
+            )
+        });
+        out
+    }
+
+    /// True if no point of the surface over the cell `cell` (the index of its part of the centres in `parts` and its
+    /// range of v) within the space of `of` lies within r of a centre over the range of `parts`, see
+    /// [`BlendSurface::on_its_tube`]; `tree` holds the boxes of the centres of `parts`.
+    ///
+    /// # Cost
+    /// An evaluation of the fit with its first derivative, a query of the tree (an allocation), and a pass over the
+    /// parts, three times around a period.
+    fn cell_on_tube(
+        &self,
+        (i, v0, v1): (usize, f64, f64),
+        (parts, tree): (&[CentresPart], &BoxTree),
+        of: &ProofOf,
+    ) -> bool {
+        let own = &parts[i];
+        let (hu, hv) = ((own.b - own.a) / 2.0, (v1 - v0) / 2.0);
+        let at = own.fit.spline.derivatives_at(own.a + hu, 1);
+        let (point, slope) = (at[0], at[1]);
+        let (s, c) = sin_cos(v0 + hv);
+        let offset = point.x * c + point.y * s;
+        let middle = point.centre + offset;
+        let reach = own.speed * hu + own.radius * hv;
+        // A distance of a point from a box against the reach of the cell: beyond it the cell lies outside the space.
+        if compare_exact(
+            of.space.distance_to(middle),
+            reach,
+            "a bound of a distance against the bound of the reach of the cell, both conservative",
+        ) == Ordering::Greater
+        {
+            return true;
+        }
+        let order = |a: f64, b: f64| compare_exact(a, b, "ranges of u of one subdivision, of the same parameter");
+        let shifts: &[f64] = match of.period {
+            Some(p) => &[-p, 0.0, p],
+            None => &[0.0],
+        };
+        let centre_u = own.lo + (own.hi - own.lo) / 2.0;
+        let (mut lo, mut hi) = (own.lo, own.hi);
+        let near_region = Box3::from_point(middle).expanded(reach + of.r + LINEAR_RESOLUTION);
+        for part in tree.query(&near_region).into_iter().map(|k| &parts[k]) {
+            // A distance against the radius with the linear resolution: within it a centre may lie within r of the
+            // cell, and the part counts as near.
+            let near = match compare_with_tolerance(part.centres.distance_to(middle) - reach, of.r, LINEAR_RESOLUTION) {
+                Comparison::Greater => false,
+                Comparison::Less | Comparison::Within => true,
+            };
+            if !near {
+                continue;
+            }
+            // The copy of the part nearest to the cell along the parameter; a tie the first.
+            let off = |shift: f64| ((part.lo + part.hi) / 2.0 + shift - centre_u).abs();
+            let shift = shifts
+                .iter()
+                .copied()
+                .reduce(|best, next| {
+                    match compare_exact(
+                        off(next),
+                        off(best),
+                        "offsets of copies of one part, the nearest of which",
+                    ) {
+                        Ordering::Less => next,
+                        Ordering::Equal | Ordering::Greater => best,
+                    }
+                })
+                .expect("a part has a copy");
+            lo = smaller_exact(
+                lo,
+                part.lo + shift,
+                "ends of parts of one subdivision, the outermost of which bounds them",
+            );
+            hi = larger_exact(
+                hi,
+                part.hi + shift,
+                "ends of parts of one subdivision, the outermost of which bounds them",
+            );
+        }
+        let (rate, length) = (slope.centre, offset.length());
+        let speed = rate.length();
+        let (Some(a), Some(e)) = (rate.normalized(), offset.normalized()) else {
+            return false;
+        };
+        // The radius vectors of the cell about that at its middle: they change by at most the bounds of the changes of
+        // S − M over the half widths, over its length; a chord of 2 or more makes no statement.
+        let chord = (own.turn * hu + own.radius * hv) / length;
+        let across = match compare_exact(chord, 2.0, "a bound of a chord against the diameter of the unit sphere") {
+            Ordering::Less => NormalCone::new(e, 2.0 * asin(chord / 2.0)),
+            Ordering::Equal | Ordering::Greater => NormalCone::all(),
+        };
+        // The least speed along a against the speed at the middle with the angular resolution: within it M′ may turn
+        // across a over the interval, and the bound fails.
+        let forward = |least: f64| match classify(least, ANGULAR_RESOLUTION * speed) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        // The parts ascend in u: those that reach into [lo, hi] are a run, per copy.
+        let within = || {
+            shifts.iter().flat_map(|&shift| {
+                let first = parts.partition_point(|part| order(part.hi + shift, lo) != Ordering::Greater);
+                parts[first..]
+                    .iter()
+                    .take_while(move |part| order(part.lo + shift, hi) == Ordering::Less)
+            })
+        };
+        let mut least = f64::INFINITY;
+        for part in within() {
+            least = smallest_exact(
+                part.rates[..part.count].iter().map(|q| a.dot(*q)),
+                least,
+                "bounds of one interval, the least of which bounds it; a tie changes nothing",
+            );
+            if !forward(least) {
+                return false;
+            }
+        }
+        let bend = across.largest_dot(within().flat_map(|part| part.bends[..part.count].iter().copied()));
+        // r · K against m₁², both squares of a speed, with the angular resolution relative to m₁²: within it the
+        // margin of the proof is lost to the accuracy of the fit.
+        match compare_with_tolerance(of.r * bend, least * least, ANGULAR_RESOLUTION * least * least) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        }
     }
 
     /// σ of [`BlendSurface::tube_distance`]: +1 where the normal of the surface points away from the centres of the
@@ -239,6 +604,95 @@ impl BlendSurface {
         };
         side.expect("the normal of a blend surface is radial at the shoulder of the middle of its range")
     }
+}
+
+/// True if the box of centres `centres` lies beyond the reach of `toward`, which holds every nearest centre of a point
+/// of its box (see [`BlendSurface::tube_gradient_cone`]).
+fn beyond_reach(centres: &Box3, toward: &Toward) -> bool {
+    // A bound of a distance against the reach that holds every nearest centre: only a farther box holds none.
+    compare_exact(
+        centres.distance_to(toward.c),
+        toward.reach,
+        "a bound of a distance against the reach that holds every nearest centre",
+    ) == Ordering::Greater
+}
+
+/// True if no point of the box of `toward` has its foot on M inside the part `part` of the fit: g(u, p) =
+/// (p − M(u)) · M′(u) keeps its sign there, |g(m, c)| beyond the bound of its change over the part and the box (see
+/// [`BlendSurface::tube_gradient_cone`]).
+///
+/// # Cost
+/// The point and the derivative of the part at its middle and the bounds of its Bézier points and of those of its
+/// hodograph, no allocation.
+fn holds_no_foot(part: &Segment<SectionPoint>, toward: &Toward) -> bool {
+    let w = (part.t1 - part.t0) / 2.0;
+    let (at, slope) = part.value_and_derivative(part.t0 + w);
+    let (centre, rate) = (at.centre, slope.centre);
+    let speed = part.derivative_bound(|q: SectionPoint| q.centre.length());
+    let bend = part.hodograph().derivative_bound(|q: SectionPoint| q.centre.length());
+    let off = toward.c - centre;
+    let far = off.length() + speed * w;
+    let change = toward.h * speed + w * (speed * speed + far * bend);
+    compare_exact(
+        off.dot(rate).abs(),
+        change,
+        "the slope of the distance at the middle against the bound of its change: beyond it no foot lies in the part",
+    ) == Ordering::Greater
+}
+
+/// The parts of the curve of the centres over the spans `spans` ([`BlendSurface::centre_spans`]) at the level `level`
+/// of [`BlendSurface::on_its_tube`]: each span halved `level` times at its middle (the halves of part i at index 2i and
+/// 2i + 1 of the next level), with the box of its centres, the Bézier points of M′ and M″, and the bounds of the
+/// speeds from the Bézier points of the fit over it ([`CentresPart`]), in the space of the definition.
+///
+/// # Cost
+/// Per part a cut of a piece of the fit, its hodograph and that of the hodograph; an allocation.
+fn centres_parts<'f>(spans: &[(&'f SectionFit, f64, f64, f64)], level: u32) -> Vec<CentresPart<'f>> {
+    let mut ranges = spans.to_vec();
+    for _ in 0..level {
+        ranges = ranges
+            .iter()
+            .flat_map(|&(fit, shift, a, b)| {
+                let m = (a + b) / 2.0;
+                [(fit, shift, a, m), (fit, shift, m, b)]
+            })
+            .collect();
+    }
+    ranges
+        .into_iter()
+        .map(|(fit, shift, a, b)| {
+            let part = fit.spline.segment_over(a, b);
+            let hodograph = part.hodograph();
+            let mut rates = [Vec3::ZERO; SEGMENT_CAPACITY];
+            let mut bends = [Vec3::ZERO; SEGMENT_CAPACITY];
+            let mut count = 0;
+            for (slot, q) in rates.iter_mut().zip(hodograph.hull()) {
+                *slot = q.centre;
+                count += 1;
+            }
+            for (slot, q) in bends.iter_mut().zip(hodograph.hodograph().hull()) {
+                *slot = q.centre;
+            }
+            CentresPart {
+                fit,
+                a,
+                b,
+                lo: a + shift,
+                hi: b + shift,
+                centres: Box3::from_points(part.hull().map(|q| q.centre)),
+                rates,
+                bends,
+                count,
+                speed: part.derivative_bound(|d: SectionPoint| d.centre.length() + d.largest_radius()),
+                turn: part.derivative_bound(|d: SectionPoint| d.largest_radius()),
+                radius: largest_exact(
+                    part.hull().map(|q| q.largest_radius()),
+                    0.0,
+                    "radii of the Bézier points of one part, the largest of which bounds them; a tie changes nothing",
+                ),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -268,6 +722,100 @@ mod tests {
             (closed_rim(), Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
             (folding(), Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
         ]
+    }
+
+    /// The round of radius `r` of the rim of radius 5 of a cylinder about z with its top plane at height 3, over the
+    /// whole turn: its centres run on the circle of radius 5 − r at height 3 − r, and for r beyond 2.5 the inner side
+    /// of its circles reaches past the axis, into the balls on the far side of the rim.
+    fn wide_rim(r: f64) -> BlendSurface {
+        use super::super::BlendStart;
+        use super::super::tests::{circular, seeds};
+        use crate::blend::{BlendSupport, Law, NormalSide};
+        use crate::circle::Circle;
+        use crate::curve::Curve;
+        use crate::cylinder::Cylinder;
+        use crate::frame::Frame;
+        use crate::plane::Plane;
+        let frame = |origin: Vec3| Frame::new(origin, Vec3::Z, Vec3::X).expect("a frame");
+        let top = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 3.0))));
+        let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO), 5.0));
+        let rim = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 3.0)), 5.0));
+        BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(r)),
+            rim.clone(),
+            0.0,
+            2.0 * PI,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+        )
+        .expect("a cross section everywhere")
+    }
+
+    /// A space that holds every surface of the tests.
+    fn everywhere() -> Box3 {
+        Box3::new(Vec3::new(-100.0, -100.0, -100.0), Vec3::new(100.0, 100.0, 100.0))
+    }
+
+    /// The arc of the circles of `s` between its contact points at the middle of `us`, a range of v.
+    fn arc(s: &BlendSurface, us: Range) -> (f64, f64) {
+        let section = s.section_at((us.lo() + us.hi()) / 2.0).expect("a cross section");
+        let (a, b) = (section.contacts[0].v, section.contacts[1].v);
+        (a.min(b), a.max(b))
+    }
+
+    /// The largest depth of the surface over `range` inside the balls of its tube over its range of u: the least tube
+    /// distance, times σ, at a grid of points, which is 0 on the boundary of the union and negative inside it.
+    fn deepest(s: &BlendSurface, range: Box2) -> f64 {
+        let us = Range::new(range.min.x, range.max.x);
+        let steps = 48;
+        let mut least = f64::INFINITY;
+        for i in 0..=steps {
+            for j in 0..=steps {
+                let u = range.min.x + (range.max.x - range.min.x) * f64::from(i) / f64::from(steps);
+                let v = range.min.y + (range.max.y - range.min.y) * f64::from(j) / f64::from(steps);
+                least = least.min(s.tube_distance(s.eval(u, v), us).0 * s.tube_side());
+            }
+        }
+        least
+    }
+
+    #[test]
+    fn a_surface_whose_tube_does_not_overlap_itself_lies_on_it_and_its_tube_distance_vanishes_there() {
+        // The general case against the special one: where the proof holds, the tube distance vanishes on a grid over
+        // the surface.
+        for (s, us, _) in tubes() {
+            let (v0, v1) = arc(&s, us);
+            for (lo, hi) in [(v0, v1), (-PI, PI)] {
+                let range = Box2::new(Vec2::new(us.lo(), lo), Vec2::new(us.hi(), hi));
+                assert!(s.on_its_tube(range, &everywhere()), "{us:?} over [{lo}, {hi}]");
+                assert!(deepest(&s, range) > -FIT_MATCH, "{us:?} over [{lo}, {hi}]");
+            }
+        }
+        // A round wider than half the rim: its centres curve more tightly than its radius, but its arc lies on the side
+        // away from their centre of curvature, where no ball reaches.
+        let wide = wide_rim(3.0);
+        let us = Range::new(0.0, 2.0 * PI);
+        let (v0, v1) = arc(&wide, us);
+        let range = Box2::new(Vec2::new(0.0, v0), Vec2::new(2.0 * PI, v1));
+        assert!(wide.on_its_tube(range, &everywhere()));
+        assert!(deepest(&wide, range) > -FIT_MATCH);
+    }
+
+    #[test]
+    fn a_surface_inside_the_balls_of_its_own_tube_is_not_proven() {
+        // The whole circles of the wide round: their inner side passes the axis, inside the balls of the far side.
+        let wide = wide_rim(3.0);
+        let range = Box2::new(Vec2::new(0.0, -PI), Vec2::new(2.0 * PI, PI));
+        assert!(deepest(&wide, range) < -0.5, "the tube overlaps itself");
+        assert!(!wide.on_its_tube(range, &everywhere()));
+        // Within a space beside the rim, which the inner sides of the circles do not reach, it is proven: the overlap
+        // lies beyond it.
+        let beside = Box3::new(Vec3::new(4.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+        assert!(wide.on_its_tube(range, &beside));
+        // A part of the turn far from the overlap is proven again.
+        let (v0, v1) = arc(&wide, Range::new(0.0, 1.0));
+        assert!(wide.on_its_tube(Box2::new(Vec2::new(0.0, v0), Vec2::new(1.0, v1)), &everywhere()));
     }
 
     #[test]

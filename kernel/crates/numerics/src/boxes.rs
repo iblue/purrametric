@@ -447,6 +447,25 @@ impl Box3 {
         .length()
     }
 
+    /// The distance between the boxes: 0 where they share a point, otherwise that between their nearest points, a
+    /// lower bound of the distance between any two points of them.
+    ///
+    /// # Preconditions
+    /// Neither box is empty.
+    pub fn distance_to_box(&self, other: &Box3) -> f64 {
+        assert!(
+            !self.is_empty() && !other.is_empty(),
+            "the empty box has no distance, got {self:?} and {other:?}"
+        );
+        let gap = |lo: f64, hi: f64, other_lo: f64, other_hi: f64| (lo - other_hi).max(other_lo - hi).max(0.0);
+        Vec3::new(
+            gap(self.min.x, self.max.x, other.min.x, other.max.x),
+            gap(self.min.y, self.max.y, other.min.y, other.max.y),
+            gap(self.min.z, self.max.z, other.min.z, other.max.z),
+        )
+        .length()
+    }
+
     /// The length of the space diagonal, a measure of size. 0 for the empty box.
     pub fn diagonal(&self) -> f64 {
         if self.is_empty() {
@@ -813,5 +832,19 @@ mod tests {
         );
         assert_eq!(a.distance_to(Vec3::new(1.0, 1.0, 1.0)), 0.0);
         assert_eq!(a.distance_to(Vec3::new(5.0, 1.0, 6.0)), 5.0);
+    }
+
+    #[test]
+    fn the_distance_between_boxes_is_that_of_their_nearest_corners_or_zero_where_they_meet() {
+        let a = Box3::new(Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+        let overlapping = Box3::new(Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 3.0, 3.0));
+        assert_eq!(a.distance_to_box(&overlapping), 0.0);
+        // Apart by 3 in x and 4 in z, overlapping in y: 5, from either side.
+        let apart = Box3::new(Vec3::new(5.0, 1.0, 6.0), Vec3::new(7.0, 3.0, 8.0));
+        assert_eq!(a.distance_to_box(&apart), 5.0);
+        assert_eq!(apart.distance_to_box(&a), 5.0);
+        // The special case of a box of one point: the distance of that point.
+        let p = Vec3::new(-3.0, 1.0, 6.0);
+        assert_eq!(a.distance_to_box(&Box3::from_point(p)), a.distance_to(p));
     }
 }

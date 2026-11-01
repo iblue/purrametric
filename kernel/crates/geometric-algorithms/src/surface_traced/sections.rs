@@ -13,13 +13,18 @@
 //! it, which the cone of the gradients of d and a bound of the change of S_v decide in O(1), and its rims are searched
 //! only where they lie on the rim of the range; the normal cone of P is asked of such a cell near X only to rule out a
 //! fold there.
+//!
+//! X may be a blend surface itself, of constant radius, by the distance from the curve of the centres of its circles
+//! where its tube is proven not to overlap itself ([`Distance::BlendTube`]); of two blend surfaces the one with fewer
+//! spans is P (see `sections_side` in the module above). A cell is then away first by |d| at its centre, a foot on the
+//! curve of centres, before the projection onto the arcs of X ([`Search::apart`]).
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval, Torus};
+use pm_geometry::{BlendSurface, GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval, Torus};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Vec2, Vec3, atan2, compare_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, atan2, compare_exact,
     compare_with_tolerance, smaller_exact, sqrt,
 };
 
@@ -39,24 +44,54 @@ pub(super) type Sections = (Vec<GuidePoint>, Vec<Candidate>, Vec<Raw>);
 /// The signed distance d by which the other side X enters the way along the cross sections ([`Level`]): its signed
 /// distance where it is implicit ([`Surface::implicit`]); for a spindle torus, which is not, the distance from the
 /// middle circle of its tube less its minor radius ([`Torus::tube_distance`]), which vanishes on the torus and is
-/// 1-Lipschitz too. The way needs no more: its zeros away from the range of X fall away by the distance from that range
-/// and by the test of every start point against it.
+/// 1-Lipschitz too; for a blend surface of constant radius, the distance from the curve of the centres of its circles
+/// over its range of u less the radius ([`BlendSurface::tube_distance`]), 1-Lipschitz as every distance from a set,
+/// which vanishes on the surface over its range within the space of the search where the surface lies on the boundary
+/// of the union of its balls ([`BlendSurface::on_its_tube`], proven before the variant is made). The way needs no more:
+/// its zeros away from the range of X (the rest of a cylinder, the caps and the far side of a tube) fall away by the
+/// distance from that range and by the test of every start point against it.
+///
+/// d need not be smooth away from X: the distance from the curve of centres has a kink where two centres are nearest
+/// to a point. The tests that ask for its gradient ask for a cone that holds the gradients from every foot
+/// ([`Level::gradient_cone`]), so the cone holds every limit of gradients and their convex hull, the generalized
+/// gradient of a Lipschitz function: where that cone keeps the sign of ∂f/∂v over a cell, f is monotone along v there,
+/// and where it is separated from the normal cone of P, f has no local extremum and no singular point over the cell, as
+/// for a smooth d. On X itself, where the proof holds, every point has one nearest centre at the distance r, and d is
+/// smooth about it.
 ///
 /// Addition: the implicit way keeps to [`Surface::implicit`], whose signed distance is a distance near the whole
 /// surface; a spindle torus enters it by its parametrization in the general way, whose subdivision and intersections
-/// of rims against a blend surface cost a hundred times this way on the rounds of a revolved part.
+/// of rims against a blend surface cost a hundred times this way on the rounds of a revolved part. Two blend surfaces
+/// took the general way, both subdivided into pairs, which cost up to a second per pair on the rounds of crossed
+/// revolved arc segments and of a boss with a rounded foot.
+///
+/// Decision: a blend surface whose tube the proof does not show (a fold of its band, two parts of its curve of centres
+/// within twice the radius of each other within the space, chunks beyond its edge that wind around the curve again, a
+/// radius that varies) has no signed distance, by a rule decided before the search, not by a search that is tried and
+/// given up: inside the union of its balls d is negative on the surface, and a branch there would not be found.
+/// Rejected: the distance from the curve of centres without the proof, which found every branch on the parts measured
+/// but proves nothing where the tube overlaps itself.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Distance<'s> {
     Implicit(Implicit<'s>),
     Tube(&'s Torus),
+    /// The blend surface with its range of u, over which it lies on its tube within the space of the search.
+    BlendTube(&'s BlendSurface, Range),
 }
 
 impl<'s> Distance<'s> {
-    /// The signed distance of `surface` for the way along the cross sections; empty where it has none.
-    pub(super) fn of(surface: &'s Surface) -> Option<Distance<'s>> {
+    /// The signed distance of `surface` over its range `range` for the way along the cross sections, which searches
+    /// within the space `space`; empty where it has none. A blend surface has one where its radius is constant and it
+    /// lies on its tube over the range within the space ([`BlendSurface::on_its_tube`]).
+    ///
+    /// # Cost
+    /// For a blend surface of constant radius the proof of its tube; O(1) otherwise.
+    pub(super) fn of(surface: &'s Surface, range: Box2, space: &Box3) -> Option<Distance<'s>> {
         match (surface.implicit(), surface) {
             (Some(implicit), _) => Some(Distance::Implicit(implicit)),
             (None, Surface::Torus(torus)) => Some(Distance::Tube(torus)),
+            (None, Surface::Blend(blend)) => (blend.tube_radius().is_some() && blend.on_its_tube(range, space))
+                .then(|| Distance::BlendTube(blend, Range::new(range.min.x, range.max.x))),
             (None, _) => None,
         }
     }
@@ -67,6 +102,7 @@ impl Level for Distance<'_> {
         match self {
             Distance::Implicit(implicit) => implicit.signed_distance(p),
             Distance::Tube(torus) => torus.tube_distance(p),
+            Distance::BlendTube(blend, us) => blend.tube_distance(p, *us),
         }
     }
 
@@ -74,6 +110,7 @@ impl Level for Distance<'_> {
         match self {
             Distance::Implicit(implicit) => implicit.gradient_cone(bounds),
             Distance::Tube(torus) => torus.tube_gradient_cone(bounds),
+            Distance::BlendTube(blend, us) => blend.tube_gradient_cone(bounds, *us),
         }
     }
 }
@@ -137,7 +174,8 @@ impl Search<'_> {
     ///   the angle β = asin(r / |t|) of t, so the angle between them lies within γ + β of the angle θ between g and t,
     ///   and θ + γ + β < π/2 or θ − γ − β > π/2 fixes the sign. And P must be regular over K, its normal cone
     ///   ([`SurfaceEval::normal_cone`]) inside a half space ([`regular`]): no fold, where tracing stops. The box is
-    ///   first the ball, then, where that does not decide, the box of the patches over K ([`SurfaceEval::bounding_box`]).
+    ///   first the ball, then, where that does not decide, the box of the patches over K
+    ///   ([`SurfaceEval::bounding_box`]).
     /// - Otherwise the tests of a piece of the implicit way follow on the box of the patches: away by the distance from
     ///   X over its range at its centre, by a zone, or by the first order of d along its gradients
     ///   ([`Search::beyond_tolerance`]); a leaf where the normal cone of P is separated from the gradients of d (∇f
@@ -154,18 +192,19 @@ impl Search<'_> {
     /// the range (the circles at both ends of a bounded range of u, the one at its start for a range over a period, the
     /// lines at both ends of a bounded range of v), are searched per line as the implicit way searches the rims of its
     /// leaves ([`Search::isolated_starts`]: the closed form of the circle against X where there is one, otherwise the
-    /// isolation by a Lipschitz constant), and the bounds of the range of X near those cells ([`Search::range_starts`]).
+    /// isolation by a Lipschitz constant), and the bounds of the range of X near those cells
+    /// ([`Search::range_starts`]).
     ///
     /// The guarantee: let Γ be a piece of the intersection within the ranges that tracing follows from end to end (it
     /// stops at singular points and at folds of P), and q a point of Γ where u is largest. If q lies on a circle at an
-    /// end of the range of u, on a rim of the range of v or on a bound of the range of X, that search finds Γ. Otherwise
-    /// q lies inside the range, and either ∂f/∂v vanishes there (an interior maximum of u on the regular curve f = 0 has
-    /// its tangent along v, perpendicular to ∇f, and a singular point has ∇f = 0) or q is an end of Γ on a fold. Either
-    /// way the cell that holds q is no sweep, and it is not away, so it is a leaf or lies at the bottom: Γ leaves it
-    /// across a rim, which is searched, or lies in it, which a leaf does not allow (Γ would be closed and enclose a
-    /// critical point of f) and a cell at the bottom allows only within the minimum size of its candidate. Only the
-    /// zones are not proven: a known touch by its samples (as in the other ways) and a touch found at the bottom by its
-    /// second order.
+    /// end of the range of u, on a rim of the range of v or on a bound of the range of X, that search finds Γ.
+    /// Otherwise q lies inside the range, and either ∂f/∂v vanishes there (an interior maximum of u on the regular
+    /// curve f = 0 has its tangent along v, perpendicular to ∇f, and a singular point has ∇f = 0) or q is an end of Γ
+    /// on a fold. Either way the cell that holds q is no sweep, and it is not away, so it is a leaf or lies at the
+    /// bottom: Γ leaves it across a rim, which is searched, or lies in it, which a leaf does not allow (Γ would be
+    /// closed and enclose a critical point of f) and a cell at the bottom allows only within the minimum size of its
+    /// candidate. Only the zones are not proven: a known touch by its samples (as in the other ways) and a touch found
+    /// at the bottom by its second order.
     ///
     /// Decision: the parameter plane of the blend alone, with the signed distance of the other side, as the implicit
     /// way, not along u in slabs between sampled circles. A slab is free of a touch where no circle within it comes
@@ -195,13 +234,11 @@ impl Search<'_> {
     pub(super) fn section_start_points(
         &self,
         side: Side,
+        distance: Distance<'_>,
         zones: &[KnownTouch],
     ) -> Result<Option<Sections>, IntersectionError> {
         let surface = self.pair.surface(side);
         let x_side = side.other();
-        let Some(distance) = Distance::of(self.pair.surface(x_side)) else {
-            return Ok(None);
-        };
         let range = self.uv(side);
         let (us, vs) = surface.spans(range);
         let mut stack: Vec<Cell> = Vec::new();
@@ -327,8 +364,7 @@ impl Search<'_> {
         if !space.expanded(self.tol).intersects(&self.region.space) {
             return CellOutcome::Away;
         }
-        let apart = surface_distance::project(self.pair.surface(x_side), p, self.uv(x_side)).1;
-        if Lipschitz::excludes(apart, DISTANCE_LIPSCHITZ, reach, self.tol)
+        if self.apart(x_side, distance.signed_distance(p).0, p, reach)
             || zones.iter().any(|z| z.holds(&space))
             || found.iter().any(|z| z.holds(&space))
         {
@@ -344,8 +380,8 @@ impl Search<'_> {
         // The tests of the implicit way on the box of the patches, which holds S(K) more tightly than the ball.
         let boxed = surface.bounding_box(piece);
         let centre = boxed.center();
-        let (foot, apart) = surface_distance::project(self.pair.surface(x_side), centre, self.uv(x_side));
-        if Lipschitz::excludes(apart, DISTANCE_LIPSCHITZ, boxed.diagonal() / 2.0, self.tol)
+        let at_centre = distance.signed_distance(centre).0;
+        if self.apart(x_side, at_centre, centre, boxed.diagonal() / 2.0)
             || zones.iter().any(|z| z.holds(&boxed))
             || found.iter().any(|z| z.holds(&boxed))
         {
@@ -355,7 +391,7 @@ impl Search<'_> {
         if keeps_sign(&gradients, tangent, reach) && regular(cone.get_or_insert_with(|| surface.normal_cone(piece))) {
             return CellOutcome::Sweep(boxed);
         }
-        if self.beyond_tolerance(surface, piece, &boxed, distance.signed_distance(centre).0, &gradients) {
+        if self.beyond_tolerance(surface, piece, &boxed, at_centre, &gradients) {
             return CellOutcome::Away;
         }
         if cone
@@ -365,6 +401,7 @@ impl Search<'_> {
             return CellOutcome::Leaf(boxed);
         }
         if below_minimum_size(boxed.diagonal(), min_size) {
+            let foot = surface_distance::project(self.pair.surface(x_side), centre, self.uv(x_side)).0;
             let start = GuidePoint {
                 position: centre,
                 uv_a: m,
@@ -373,6 +410,29 @@ impl Search<'_> {
             return CellOutcome::Bottom(boxed, if side == Side::A { start } else { swapped(start) });
         }
         CellOutcome::Split
+    }
+
+    /// True if every point within `reach` of `at` lies farther than the tolerance from the side `x_side`, X, over its
+    /// range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), with `value` the signed distance d at `at`: first
+    /// by |d|, since d vanishes on X over its range and changes no faster than the point moves, so |d| bounds the
+    /// distance from X from below; then, where that does not decide, by the distance from X over its range (its
+    /// projection), which also leaves out the zeros of d away from that range.
+    ///
+    /// Decision: the signed distance before the projection. Both decide the same where |d| decides, the projection the
+    /// stronger test; for a blend surface of constant radius as X, d is the foot on the curve of its centres while the
+    /// projection seeks the foot on its arcs, and most cells lie far from X. Rejected: the signed distance alone,
+    /// which keeps the cells near the zeros of d beyond the range of X (the rest of a cylinder, the caps of a tube).
+    ///
+    /// # Cost
+    /// For a cell that |d| does not decide a projection onto X.
+    fn apart(&self, x_side: Side, value: f64, at: Vec3, reach: f64) -> bool {
+        Lipschitz::excludes(value.abs(), DISTANCE_LIPSCHITZ, reach, self.tol)
+            || Lipschitz::excludes(
+                surface_distance::project(self.pair.surface(x_side), at, self.uv(x_side)).1,
+                DISTANCE_LIPSCHITZ,
+                reach,
+                self.tol,
+            )
     }
 
     /// The rims of the cell `piece` of the blend surface on `side` that lie on the rim of its range and bound a branch

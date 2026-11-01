@@ -6,10 +6,11 @@
 //! half angle. [`NormalCone::contains`] and [`NormalCone::is_separated`] then decide without a tolerance of their own.
 
 use std::cmp::Ordering;
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Vec3, asin, compare_exact, compare_with_tolerance, sin, sin_cos, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, Vec3, asin, compare_exact, compare_with_tolerance, larger_exact, largest_exact,
+    sin, sin_cos, smaller_exact,
 };
 
 /// A cone of directions around a unit axis.
@@ -109,6 +110,34 @@ impl NormalCone {
         beyond(gamma) && beyond(PI - gamma)
     }
 
+    /// A bound of the largest q · e over the unit directions e of the cone and the vectors q of `qs`: with q∥ the part
+    /// of q along the axis and q⊥ the part across it, e = cos ψ · axis + sin ψ · w for some ψ up to the half angle γ and
+    /// a unit w across the axis, so q · e ≤ max(q∥, q∥ · cos γ) + |q⊥| · sin(min(γ, π/2)). Exact for a cone of one
+    /// direction (q · axis) and for q outside the cone; at most |q| + |q∥| for every direction. −∞ for no vector.
+    ///
+    /// # Cost
+    /// A sine and a cosine, and O(1) per vector.
+    pub fn largest_dot(&self, qs: impl IntoIterator<Item = Vec3>) -> f64 {
+        let (_, c) = sin_cos(self.half_angle);
+        let s = sin(smaller_exact(
+            self.half_angle,
+            FRAC_PI_2,
+            "a stored half angle cut to the right angle, beyond which the sine of the turn across the axis is 1",
+        ));
+        largest_exact(
+            qs.into_iter().map(|q| {
+                let along = q.dot(self.axis);
+                larger_exact(
+                    along,
+                    along * c,
+                    "two bounds of the part along the axis, the larger of which bounds it; a tie changes nothing",
+                ) + q.perpendicular_to(self.axis).length() * s
+            }),
+            f64::NEG_INFINITY,
+            "bounds of the vectors, the largest of which bounds them; a tie changes nothing",
+        )
+    }
+
     /// The smallest cone containing both. With γ the angle between the axes: if `other` lies in `self` (γ +
     /// other.half_angle ≤ half_angle), `self`; conversely `other`. Otherwise the half angle is h = (γ + half_angle +
     /// other.half_angle) / 2, and the axis is turned from `axis` by h − half_angle in the plane of both axes towards
@@ -198,7 +227,7 @@ impl NormalCone {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f64::consts::{FRAC_PI_4, TAU};
 
     use pm_numerics::{cos, sqrt};
 
@@ -272,6 +301,47 @@ mod tests {
         let beyond = Vec3::new(s, 0.0, c);
         assert!(!exact.contains(beyond) && rounded.contains(beyond));
         assert_eq!(NormalCone::rounded(Vec3::Z, PI).half_angle(), PI);
+    }
+
+    #[test]
+    fn the_largest_scalar_product_over_a_cone_bounds_that_of_every_direction_in_it() {
+        let q = Vec3::new(0.3, -2.0, 0.8);
+        // The special case of a cone of one direction: the scalar product with the axis.
+        let axis = unit(0.2, 0.5, 1.0);
+        assert!((NormalCone::new(axis, 0.0).largest_dot([q]) - q.dot(axis)).abs() < 1e-15);
+        assert_eq!(NormalCone::new(axis, 0.3).largest_dot([]), f64::NEG_INFINITY);
+        let both = NormalCone::new(axis, 0.3).largest_dot([q, -q]);
+        assert_eq!(
+            both,
+            NormalCone::new(axis, 0.3)
+                .largest_dot([q])
+                .max(NormalCone::new(axis, 0.3).largest_dot([-q]))
+        );
+        // Every direction of a grid over the cone, narrow and wide, stays below the bound; the bound is reached by the
+        // direction of the cone nearest to q where q lies outside it.
+        for half in [0.1, 0.7, 1.4, 2.5, PI] {
+            let cone = NormalCone::new(axis, half);
+            let bound = cone.largest_dot([q]);
+            let mut best = f64::NEG_INFINITY;
+            for i in 0..=40 {
+                for j in 0..40 {
+                    let psi = half * f64::from(i) / 40.0;
+                    let phi = TAU * f64::from(j) / 40.0;
+                    let w = axis.any_perpendicular();
+                    let w = w * cos(phi) + axis.cross(w) * sin(phi);
+                    let e = axis * cos(psi) + w * sin(psi);
+                    assert!(e.dot(q) <= bound + 1e-12, "{e:?} beyond {bound} at {half}");
+                    best = best.max(e.dot(q));
+                }
+            }
+            if !cone.contains(q.normalized().expect("not zero")) {
+                assert!(
+                    bound - best < 0.02 * q.length(),
+                    "tight outside the cone: {bound} against {best} at {half}"
+                );
+            }
+            assert!(bound <= q.length() + q.dot(axis).abs() + 1e-12);
+        }
     }
 
     #[test]
