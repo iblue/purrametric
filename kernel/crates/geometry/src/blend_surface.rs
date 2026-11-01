@@ -75,9 +75,11 @@ use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
 
 mod nearest;
+mod tube;
 
 pub use nearest::BLEND_FOOT_HALVINGS;
 use nearest::SpanIndex;
+pub use tube::TUBE_CONE_HALVINGS;
 
 /// The divisor of the length L of [t0, t1] for the first chunk of the fit of a blend surface beyond each end: chunk
 /// k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end.
@@ -3712,8 +3714,32 @@ mod tests {
         .expect("a cross section everywhere")
     }
 
+    /// The round of radius 1 of the rim of radius 5 of a cylinder over the whole turn: a closed edge, whose blend
+    /// repeats in u with the period 2π.
+    pub(super) fn closed_rim() -> BlendSurface {
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.0,
+            2.0 * PI,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+        )
+        .expect("a cross section everywhere")
+    }
+
     /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
-    fn box_round() -> BlendSurface {
+    pub(super) fn box_round() -> BlendSurface {
         let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
