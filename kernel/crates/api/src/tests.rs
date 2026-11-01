@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, Overflow,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, RevolveExtent, ToolOperation,
 };
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
@@ -710,6 +710,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     let fillet = FeatureSpec::Fillet {
         sets: Vec::new(),
         propagate: false,
+        overflow: Overflow::KeepEdge,
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
@@ -763,6 +764,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
             radius,
         }],
         propagate: true,
+        overflow: Overflow::KeepEdge,
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: fillet(2.0) },
@@ -817,6 +819,62 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         quality: None,
     }));
     assert!(none.is_empty(), "an edit that changes no parameters has no locations");
+}
+
+#[test]
+fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_only_keeping_the_surface() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    let fillet = |overflow: Overflow| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }],
+        propagate: true,
+        overflow,
+    };
+    let (kept_edge, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: fillet(Overflow::KeepEdge),
+        },
+        quality: None,
+    }));
+    assert_eq!(kept_edge.features[2].spec, fillet(Overflow::KeepEdge));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(!content.contains("overflow"), "the default is not written: {content}");
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
+        panic!("a fillet: {:?}", opened.features[2].spec)
+    };
+    assert_eq!(overflow, Overflow::KeepEdge, "a file without the field keeps the edge");
+    // The round of 2 overflows no edge of the block of 10: both choices build the same lid.
+    let (kept_surface, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: kept_edge.features[2].name,
+            spec: fillet(Overflow::KeepSurface),
+        },
+        quality: None,
+    }));
+    assert_eq!(kept_surface.features[2].status, FeatureStatus::Ok);
+    assert_eq!(kept_surface.features[2].spec, fillet(Overflow::KeepSurface));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""overflow":"KeepSurface""#), "{content}");
+    let mut fresh = Ui::new();
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
+        panic!("a fillet: {:?}", opened.features[2].spec)
+    };
+    assert_eq!(overflow, Overflow::KeepSurface);
 }
 
 #[test]

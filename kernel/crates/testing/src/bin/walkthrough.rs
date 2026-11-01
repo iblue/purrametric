@@ -855,7 +855,14 @@ fn run_part(parts: &Path, part: &str, radius: Option<f64>) -> Stopped {
             let old = opened.features[at].clone();
             let Feature::Fillet(f) = &old else { unreachable!() };
             let sets = f.sets().iter().map(|s| FilletSet { radius, ..s.clone() }).collect();
-            let mut changed = Feature::Fillet(FilletFeature::new(f.header().name().clone(), sets, f.propagate()));
+            // Only the radius changes: the options of the fillet stay.
+            let fillet = FilletFeature::new(f.header().name().clone(), sets, f.propagate()).with_overflow(f.overflow());
+            let fillet = if f.keeps_edges() {
+                fillet.keeping_edges()
+            } else {
+                fillet
+            };
+            let mut changed = Feature::Fillet(fillet);
             changed.adopt_settings(&old);
             opened.features[at] = changed;
             opened.rollback = at + 1;

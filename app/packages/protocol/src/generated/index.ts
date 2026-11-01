@@ -51,6 +51,7 @@ export * from './ModelView';
 export * from './NameBody';
 export * from './NameId';
 export * from './NameNode';
+export * from './Overflow';
 export * from './ParameterGeometryView';
 export * from './ParameterView';
 export * from './PartTestReport';

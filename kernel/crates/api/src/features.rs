@@ -5,16 +5,16 @@ use pm_features::prelude::*;
 use pm_features::{
     BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
     ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet,
-    ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
-    PlaneFeature, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State,
-    SweepFeature, ToolOperation as KernelOperation,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, ReferenceError, RevolveExtent as KernelRevolveExtent,
+    RevolveFeature, SketchFeature, State, SweepFeature, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
     BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec,
-    FilletSet as WireFilletSet, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, RevolveExtent,
-    ToolOperation,
+    FilletSet as WireFilletSet, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition,
+    RevolveExtent, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -41,6 +41,22 @@ pub fn wire_plane(plane: KernelPlane) -> BasePlane {
         KernelPlane::Top => BasePlane::Top,
         KernelPlane::Front => BasePlane::Front,
         KernelPlane::Right => BasePlane::Right,
+    }
+}
+
+/// The kernel's choice of what a fillet does where a round overflows a sharp edge of the opposite convexity.
+pub fn kernel_overflow(overflow: Overflow) -> KernelOverflow {
+    match overflow {
+        Overflow::KeepEdge => KernelOverflow::KeepEdge,
+        Overflow::KeepSurface => KernelOverflow::KeepSurface,
+    }
+}
+
+/// The wire form of what a fillet does where a round overflows a sharp edge of the opposite convexity.
+pub fn wire_overflow(overflow: KernelOverflow) -> Overflow {
+    match overflow {
+        KernelOverflow::KeepEdge => Overflow::KeepEdge,
+        KernelOverflow::KeepSurface => Overflow::KeepSurface,
     }
 }
 
@@ -166,6 +182,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             propagate: f.propagate(),
+            overflow: wire_overflow(f.overflow()),
         },
         Feature::Plane(f) => FeatureSpec::Plane {
             definition: match f.definition() {
@@ -332,7 +349,11 @@ pub fn build_feature(
             };
             Ok(Feature::Boolean(BooleanFeature::new(name, spec)))
         }
-        FeatureSpec::Fillet { sets, propagate } => {
+        FeatureSpec::Fillet {
+            sets,
+            propagate,
+            overflow,
+        } => {
             if sets.is_empty() {
                 return Err(Refusal::BadRequest("a fillet has at least one set".to_string()));
             }
@@ -345,7 +366,9 @@ pub fn build_feature(
                     })
                 })
                 .collect::<Result<_, Refusal>>()?;
-            Ok(Feature::Fillet(FilletFeature::new(name, sets, *propagate)))
+            Ok(Feature::Fillet(
+                FilletFeature::new(name, sets, *propagate).with_overflow(kernel_overflow(*overflow)),
+            ))
         }
         FeatureSpec::Plane { definition, flip } => {
             let definition = match definition {

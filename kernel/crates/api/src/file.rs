@@ -31,8 +31,8 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_features::{
     BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FilletFeature, FilletSet, Part, PlaneChoice, PlaneDefinition, PlaneFeature, RevolveExtent, RevolveFeature,
-    SketchFeature, SweepFeature, ToolOperation,
+    FilletFeature, FilletSet, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, RevolveExtent,
+    RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -236,6 +236,8 @@ enum FeatureFile {
         propagate: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keeps_edges: bool,
+        #[serde(default, skip_serializing_if = "OverflowFile::is_default")]
+        overflow: OverflowFile,
     },
     Plane {
         name: NameIndex,
@@ -252,6 +254,22 @@ enum FeatureFile {
 struct FilletSetFile {
     targets: Vec<ReferenceFile>,
     radius: f64,
+}
+
+/// What a fillet does where a round overflows a sharp edge of the opposite convexity. The default is not written, so
+/// that files written before the choice existed read as they were, and files that keep the default stay as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum OverflowFile {
+    #[default]
+    KeepEdge,
+    KeepSurface,
+}
+
+impl OverflowFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        *self == OverflowFile::default()
+    }
 }
 
 /// What a boolean feature does with which bodies.
@@ -914,6 +932,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .collect(),
             propagate: f.propagate(),
             keeps_edges: f.keeps_edges(),
+            overflow: match f.overflow() {
+                Overflow::KeepEdge => OverflowFile::KeepEdge,
+                Overflow::KeepSurface => OverflowFile::KeepSurface,
+            },
         },
         Feature::Plane(f) => FeatureFile::Plane {
             name: table.name(f.header().name()),
@@ -1551,6 +1573,7 @@ impl NameReader<'_> {
                 sets,
                 propagate,
                 keeps_edges,
+                overflow,
                 ..
             } => {
                 if sets.is_empty() {
@@ -1566,7 +1589,10 @@ impl NameReader<'_> {
                         })
                     })
                     .collect::<Result<_, Refusal>>()?;
-                let fillet = FilletFeature::new(self.at(*name)?, sets, *propagate);
+                let fillet = FilletFeature::new(self.at(*name)?, sets, *propagate).with_overflow(match overflow {
+                    OverflowFile::KeepEdge => Overflow::KeepEdge,
+                    OverflowFile::KeepSurface => Overflow::KeepSurface,
+                });
                 Feature::Fillet(if *keeps_edges { fillet.keeping_edges() } else { fillet })
             }
             FeatureFile::Plane {

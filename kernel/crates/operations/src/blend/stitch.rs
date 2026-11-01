@@ -30,7 +30,9 @@
 //! a cut that ends inside a piece without reaching its rim (a touching point) splits nothing. The continuations of
 //! edges at the ends of chains (from phase B) are imprinted with the contact curves and join the paths of the faces
 //! beyond them; edges of the body that end in a strip are not extended up to the sheet (the edges between the walls
-//! of a boss in the strip): such a face finds no anchor and fails with [`BlendError::Unclosed`]. The end faces of
+//! of a boss in the strip; the edge between an end face and the face behind a notch whose contact curve lies beyond
+//! its support along the whole overflowed edge, e.g. a convex round of a wall lower than the radius, which ends at
+//! the foot of the wall): such a face finds no anchor and fails with [`BlendError::Unclosed`]. The end faces of
 //! the sheet (after the blends, where a blend ends at its cross section) are not cut: every rim of theirs is a curve
 //! of the sheet or an edge of the body. Their rims on the supports end the strips of the blends they close, and an end
 //! face that a face of the body grows over is merged into that face in C7.

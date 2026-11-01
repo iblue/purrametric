@@ -1,12 +1,13 @@
-// The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, and whether edges that
-// continue a chosen edge tangentially are taken along.
-import type { FilletSet, Revived } from '@purrametric/protocol';
+// The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, whether edges that
+// continue a chosen edge tangentially are taken along, and what a round does where it overflows a sharp edge of the
+// opposite convexity.
+import type { FilletSet, Overflow, Revived } from '@purrametric/protocol';
 import { type AppState, viewObjects } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
-import { CheckField, MeasureField, Section, SelectionBox } from './fields';
+import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -23,6 +24,14 @@ type RoundSet = Revived<FilletSet>;
 
 /** The radius of a new set in millimetres: a small round that shows on a part of usual size. */
 export const DEFAULT_FILLET_RADIUS = 1;
+
+/** The overflow of a new fillet: the overflowed edge stays, as the kernel's default. */
+export const DEFAULT_FILLET_OVERFLOW: Overflow = 'keepEdge';
+
+const OVERFLOW_OPTIONS: readonly ChoiceOption<Overflow>[] = [
+  { value: 'keepEdge', label: 'fillet.overflow.keepEdge' },
+  { value: 'keepSurface', label: 'fillet.overflow.keepSurface' },
+];
 
 /** The id of the selection field of a set. */
 function setFieldId(index: number): string {
@@ -62,8 +71,8 @@ function complete(spec: FilletSpec): boolean {
 }
 
 /**
- * The parameters of a new fillet: one set with the default radius, taking tangent edges along, that rounds `on` if it
- * is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
+ * The parameters of a new fillet: one set with the default radius, taking tangent edges along and keeping overflowed
+ * edges, that rounds `on` if it is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
  *
  * # Preconditions
  * None.
@@ -77,7 +86,12 @@ export function newFillet(state: AppState, on: PickedObject | null = null): Fill
           const kind = objects.get(name)?.kind;
           return kind === 'face' || kind === 'edge';
         });
-  return { type: 'fillet', sets: [{ targets, radius: DEFAULT_FILLET_RADIUS }], propagate: true };
+  return {
+    type: 'fillet',
+    sets: [{ targets, radius: DEFAULT_FILLET_RADIUS }],
+    propagate: true,
+    overflow: DEFAULT_FILLET_OVERFLOW,
+  };
 }
 
 function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
@@ -128,6 +142,12 @@ function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
           label="fillet.propagate"
           checked={spec.propagate}
           change={(propagate) => change({ ...spec, propagate })}
+        />
+        <ChoiceField
+          label="fillet.overflow"
+          value={spec.overflow}
+          options={OVERFLOW_OPTIONS}
+          change={(overflow) => change({ ...spec, overflow })}
         />
       </Section>
     </>

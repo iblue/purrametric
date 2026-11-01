@@ -1,0 +1,12 @@
+description = "The round of bugs/foot-of-a-round-boss-near-the-rim-of-a-block-r8 (the foot of a boss of radius 15 on a block 60 x 60 x 20, standing 5 from one rim, rounded with r = 8, 3 beyond that rim) with the overflow keeping the surface: the contact curve on the top crosses the convex rim, an edge of the opposite convexity, in the middle of the chain, and the notch continues the torus R = 23 r = 8 past the rim while the side of the block grows up and cuts it off."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 17
+vertices = 10
+genus = 0
+volume = 87579.9239933804
+area = 13595.914935812318
+centroid = [1.7775460086223074, -0.00000000000000006504553597161373, 13.42138365702468]

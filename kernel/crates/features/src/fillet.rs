@@ -32,6 +32,45 @@ pub struct FilletSet {
     pub radius: f64,
 }
 
+/// What a fillet does where a round overflows a sharp edge of the opposite convexity in the middle of its chain, e.g.
+/// the round of the foot of a boss standing nearer to the rim of the block than the radius, whose contact curve on the
+/// top runs past that rim.
+///
+/// Supplement to the fillet of the architecture, whose overflow stays on the defaults of the blend: the user chooses
+/// between the two resolutions there. Rejected: a flag, as the choice names two resolutions, neither of them the
+/// absence of the other; the whole policy of the blend, whose combinations the user has no words for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Overflow {
+    /// The ball rolls along the overflowed edge, which stays (a cliff edge); the default, as in the blend.
+    #[default]
+    KeepEdge,
+    /// The round runs on along the continuation of its support and is cut off by the face behind the edge, which
+    /// grows under it (a notch), e.g. the side of a block that grows up to the round of a boss standing near its rim.
+    /// It notches every overflowed edge, so [`FilletFeature::keeping_edges`] has no effect with it.
+    ///
+    /// Deviation: a notch whose contact curve lies beyond its support along the whole overflowed edge (a round of a
+    /// wall lower than the radius, whose contact line would lie below the plate) fails with
+    /// [`BlendError::Unclosed`]: the edges of the growing face at the ends of the overflowed edge are not continued up
+    /// to the sheet yet.
+    KeepSurface,
+}
+
+impl Overflow {
+    /// The policy of the blend for the choice: both resolutions allowed for [`Overflow::KeepEdge`], so that an edge of
+    /// the opposite convexity stays and one of the same convexity is notched; the notch alone for
+    /// [`Overflow::KeepSurface`]. Whether every overflowed edge stays ([`OverflowPolicy::keep`]) is not part of it.
+    pub fn policy(self) -> OverflowPolicy {
+        match self {
+            Overflow::KeepEdge => OverflowPolicy::default(),
+            Overflow::KeepSurface => OverflowPolicy {
+                cliff: false,
+                notch: true,
+                keep: false,
+            },
+        }
+    }
+}
+
 /// Edges rounded with a constant radius per set.
 ///
 /// Invariant: at least one set. Established by [`FilletFeature::new`].
@@ -41,6 +80,7 @@ pub struct FilletFeature {
     sets: Vec<FilletSet>,
     propagate: bool,
     keeps_edges: bool,
+    overflow: Overflow,
 }
 
 impl FilletFeature {
@@ -56,7 +96,22 @@ impl FilletFeature {
             sets,
             propagate,
             keeps_edges: false,
+            overflow: Overflow::default(),
         }
+    }
+
+    /// The fillet with `overflow` as what it does where a round overflows a sharp edge of the opposite convexity;
+    /// [`Overflow::KeepEdge`] by default.
+    #[must_use]
+    pub fn with_overflow(mut self, overflow: Overflow) -> FilletFeature {
+        self.overflow = overflow;
+        self
+    }
+
+    /// What the fillet does where a round overflows a sharp edge of the opposite convexity
+    /// ([`FilletFeature::with_overflow`]).
+    pub fn overflow(&self) -> Overflow {
+        self.overflow
     }
 
     /// The fillet that keeps every sharp edge a blend overflows: the ball rolls along it, whatever its convexity, instead
@@ -122,8 +177,9 @@ impl FilletFeature {
     /// 4. **By body:** the body of every edge through one of its faces; bodies and the edges in each by the order of
     ///    their names, so that the order of the chains does not depend on IDs.
     /// 5. **Per body** one blend, a chain per edge with its radius; edges taken along that cannot be rounded (smooth,
-    ///    open, slit) are passed over. A face of the blend is named `Blend` after its edge, a corner `Corner` after
-    ///    its vertex, both with the names in the world before the blend. Then the new faces are merged with their
+    ///    open, slit) are passed over. The overflow of the blend is the policy of [`FilletFeature::overflow`]
+    ///    ([`Overflow::policy`]). A face of the blend is named `Blend` after its edge, a corner `Corner` after its
+    ///    vertex, both with the names in the world before the blend. Then the new faces are merged with their
     ///    neighbours on one surface ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
     /// 6. **Effect:** no face from all blends together is an error.
     ///
@@ -166,11 +222,12 @@ impl FilletFeature {
         }
         let mut bodies: Vec<(Name, BodyId)> = by_body.keys().map(|&b| (world.body(b).name().clone(), b)).collect();
         bodies.sort();
+        let policy = self.overflow.policy();
         let options = BlendOptions {
             propagate: self.propagate,
             overflow: OverflowPolicy {
                 keep: self.keeps_edges,
-                ..OverflowPolicy::default()
+                ..policy
             },
             ..BlendOptions::default()
         };
@@ -205,15 +262,15 @@ impl FilletFeature {
                     _ => None,
                 },
             };
-            // Keeping edges is a wish: a blend the sheet cannot build with them notches as without it. The copy of the world
-            // costs nothing, its arenas are shared until written.
+            // Keeping edges is a wish: a blend the sheet cannot build with them notches as without it, under the same choice
+            // of the overflow. The copy of the world costs nothing, its arenas are shared until written.
             let result = ctx.operation(OperationKind::Blend, |world| {
                 let before = self.keeps_edges.then(|| world.clone());
                 match (world.blend(body, &chains, options.clone(), name), before) {
                     (Err(_), Some(before)) => {
                         *world = before;
                         let plain = BlendOptions {
-                            overflow: OverflowPolicy::default(),
+                            overflow: policy,
                             ..options.clone()
                         };
                         world.blend(body, &chains, plain, name)

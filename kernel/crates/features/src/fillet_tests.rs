@@ -11,8 +11,9 @@ use crate::prelude::*;
 use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
-    OperationError, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
+    OperationError, Overflow, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
 };
+use pm_operations::OverflowPolicy;
 
 /// The area (1 − π/4)·r² a blend of radius `r` takes from the cross section of a right-angled edge.
 fn spandrel(r: f64) -> f64 {
@@ -257,4 +258,47 @@ fn a_fillet_keeps_edges_only_when_asked() {
     let plain = FilletFeature::new(name, sets, true);
     assert!(!plain.keeps_edges());
     assert!(plain.keeping_edges().keeps_edges());
+}
+
+#[test]
+fn a_fillet_keeps_the_edge_unless_asked_to_keep_the_surface() {
+    let name = Part::new(std::sync::Arc::new(crate::tests::Collect::default())).new_feature_name(Token::Fillet);
+    let sets = vec![FilletSet {
+        targets: Vec::new(),
+        radius: 1.0,
+    }];
+    let plain = FilletFeature::new(name, sets, true);
+    assert_eq!(plain.overflow(), Overflow::KeepEdge);
+    let surface = plain.clone().with_overflow(Overflow::KeepSurface);
+    assert_eq!(surface.overflow(), Overflow::KeepSurface);
+    assert_eq!(surface.with_overflow(Overflow::KeepEdge), plain);
+}
+
+#[test]
+fn keeping_the_edge_allows_both_resolutions_and_keeping_the_surface_only_the_notch() {
+    assert_eq!(Overflow::KeepEdge.policy(), OverflowPolicy::default());
+    let surface = Overflow::KeepSurface.policy();
+    assert!(!surface.cliff && surface.notch && !surface.keep, "{surface:?}");
+}
+
+#[test]
+fn the_lid_of_the_block_is_the_same_whether_the_edge_or_the_surface_is_kept() {
+    // A round of 2 on the block of 20 × 10 × 5 overflows no edge: the choice changes nothing.
+    let volumes = [Overflow::KeepEdge, Overflow::KeepSurface].map(|overflow| {
+        let mut block = block();
+        let lid = face_reference(&block.part, 1, Token::End);
+        let name = block.part.new_feature_name(Token::Fillet);
+        let sets = vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }];
+        let fillet = FilletFeature::new(name, sets, true).with_overflow(overflow);
+        let at = block.part.insert(Feature::Fillet(fillet));
+        block.part.regenerate(at).expect("the fillet regenerates");
+        let faces = block.part.state_after(at).expect("computed").world().faces().live();
+        (faces, volume(&block.part, at))
+    });
+    assert_eq!(volumes[0].0, 10);
+    assert_eq!(volumes[1].0, volumes[0].0);
+    assert!((volumes[1].1 - volumes[0].1).abs() < LINEAR_RESOLUTION, "{volumes:?}");
 }

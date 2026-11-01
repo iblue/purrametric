@@ -3,6 +3,7 @@ import type { BooleanOperation } from "./BooleanOperation";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { FilletSet } from "./FilletSet";
 import type { NameId } from "./NameId";
+import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
 import type { RevolveExtent } from "./RevolveExtent";
@@ -80,7 +81,11 @@ sets: Array<FilletSet>,
 /**
  * Take along edges that continue a chosen edge tangentially.
  */
-propagate: boolean, } | { "type": "plane", 
+propagate: boolean, 
+/**
+ * What happens where a round overflows a sharp edge of the opposite convexity.
+ */
+overflow: Overflow, } | { "type": "plane", 
 /**
  * How the plane is made.
  */

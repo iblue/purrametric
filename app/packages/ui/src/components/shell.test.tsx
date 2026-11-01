@@ -785,7 +785,27 @@ describe('Viewport', () => {
       type: 'fillet',
       sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS }],
       propagate: true,
+      overflow: 'keepEdge',
     });
+  });
+
+  it('lets a fillet keep the surface instead of the edge where a round overflows, and back', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    fireEvent.click(menuItem('token.Fillet'));
+    const overflow = await screen.findByRole('combobox', { name: t('fillet.overflow') });
+    expect(overflow instanceof HTMLSelectElement && overflow.value).toBe('keepEdge');
+    const draftOverflow = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'fillet' ? mode.draft.spec.overflow : null;
+    };
+    fireEvent.change(overflow, { target: { value: 'keepSurface' } });
+    expect(draftOverflow()).toBe('keepSurface');
+    fireEvent.change(overflow, { target: { value: 'keepEdge' } });
+    expect(draftOverflow()).toBe('keepEdge');
   });
 
   it('offers a sketch on a base plane from its context menu', async () => {

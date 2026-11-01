@@ -67,6 +67,8 @@ pub enum FeatureSpec {
         sets: Vec<FilletSet>,
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
+        /// What happens where a round overflows a sharp edge of the opposite convexity.
+        overflow: Overflow,
     },
     /// A construction plane: a plane of its own with a name, on which sketches lie.
     Plane {
@@ -261,6 +263,20 @@ pub struct FilletSet {
     pub radius: f64,
 }
 
+/// What a fillet does where a round overflows a sharp edge of the opposite convexity in the middle of its chain, e.g.
+/// the round of the foot of a boss standing nearer to the rim of the block than the radius, whose contact curve on the
+/// top runs past that rim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Overflow {
+    /// The ball rolls along the overflowed edge, which stays; the default.
+    KeepEdge,
+    /// The round runs on along the continuation of its support and is cut off by the face behind the edge, which grows
+    /// up to it.
+    KeepSurface,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +307,28 @@ mod tests {
         assert!(json.contains(r#""axis":null"#), "{json}");
         assert!(json.contains(r#""extent":{"type":"symmetric","angle":1.0}"#), "{json}");
         assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+    }
+
+    #[test]
+    fn a_fillet_carries_its_overflow_on_the_wire() {
+        for (overflow, text) in [(Overflow::KeepEdge, "keepEdge"), (Overflow::KeepSurface, "keepSurface")] {
+            let spec = FeatureSpec::Fillet {
+                sets: vec![FilletSet {
+                    targets: vec![NameId(2)],
+                    radius: 1.5,
+                }],
+                propagate: true,
+                overflow,
+            };
+            let json = serde_json::to_string(&spec).expect("serializes");
+            assert_eq!(
+                json,
+                format!(
+                    r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5}}],"propagate":true,"overflow":"{text}"}}"#
+                )
+            );
+            assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+        }
     }
 
     #[test]

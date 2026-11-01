@@ -52,7 +52,7 @@ pub use error::{
 };
 pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
-pub use fillet::{FilletFeature, FilletSet};
+pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
