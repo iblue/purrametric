@@ -331,15 +331,45 @@ const MODEL_GROWTH: f64 = 2.0;
 /// (towards a point where a branch crosses the touch, λ₂ = 0) the strip narrows to nothing there, and the subdivision
 /// halves the pairs about that point as about a singular point.
 ///
+/// Decision: the points of the curve at the samples are kept with them, not evaluated per box. A box is asked of
+/// every cell of the subdivision, and a known touch along a long fitted curve has thousands of samples (3,985 along
+/// the contact curve of a ring round 141 mm long, four per span of its fit): evaluating the curve at all of them for
+/// every box cost 229 ms of the 257 ms of the search for the start points of the cut of that round with the cylinder it
+/// stands on, 0.4 ms per box. Rejected: only the samples near the foot by their parameters, which misses a sample whose
+/// point lies near the foot while its parameter lies far from it (a curve that comes back near itself), and a sample
+/// within half the diagonal of the foot narrows the strip there.
+///
 /// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
-/// the strip runs from the first to the last. Established by [`Search::strips`].
+/// the strip runs from the first to the last; `points` holds the point of the curve at each sample, in their order.
+/// Established by [`Strip::new`], with the samples from [`Search::strips`].
+///
+/// # Cost
+/// Per sample its parameter, its radius and its point: 40 bytes.
 #[derive(Clone, Debug)]
 struct Strip {
     curve: Curve,
     samples: Vec<(f64, f64)>,
+    points: Vec<Vec3>,
 }
 
 impl Strip {
+    /// The strip about `curve` with the radii `samples` (parameter, radius), with the points of the curve at them.
+    ///
+    /// # Preconditions
+    /// `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0.
+    ///
+    /// # Cost
+    /// An evaluation of the curve per sample, one allocation.
+    fn new(curve: Curve, samples: Vec<(f64, f64)>) -> Strip {
+        assert!(
+            samples.len() >= 2,
+            "a strip has at least two samples, got {}",
+            samples.len()
+        );
+        let points = samples.iter().map(|&(t, _)| curve.eval(t)).collect();
+        Strip { curve, samples, points }
+    }
+
     /// True if the box lies in the strip: its centre within the radius less half its diagonal of the curve, with its
     /// foot at least half the diagonal (along the curve) from the ends of the range. The radius there is the smallest
     /// of the samples on both sides of the foot and of those within half the diagonal of it.
@@ -377,15 +407,16 @@ impl Strip {
             .chain(
                 self.samples
                     .iter()
-                    .filter(|&&(s, _)| {
+                    .zip(&self.points)
+                    .filter(|&(_, point)| {
                         compare_exact(
-                            self.curve.eval(s).dist(foot),
+                            point.dist(foot),
                             half,
                             "a distance against the reach of the box, which gathers the radii that bound the strip: \
                              one at it is gathered, which can only narrow the strip",
                         ) != Ordering::Greater
                     })
-                    .map(|&(_, r)| r),
+                    .map(|(&(_, r), _)| r),
             );
         let radius = smallest_exact(
             radii,
@@ -1878,10 +1909,7 @@ impl<'s> Search<'s> {
                 let verified = samples.iter().any(|&(_, r)| {
                     compare_exact(r, 0.0, "a radius, zero exactly where the strip is not verified") == Ordering::Greater
                 });
-                verified.then(|| Strip {
-                    curve: k.curve.clone(),
-                    samples,
-                })
+                verified.then(|| Strip::new(k.curve.clone(), samples))
             })
             .collect()
     }
@@ -5659,10 +5687,10 @@ mod tests {
     #[test]
     fn a_strip_holds_boxes_within_its_radius_and_away_from_its_ends() {
         // The line along x over [0, 10], 1 wide on [0, 5] and 0.25 wide on [5, 10].
-        let strip = Strip {
-            curve: Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
-            samples: vec![(0.0, 1.0), (2.5, 1.0), (5.0, 1.0), (7.5, 0.25), (10.0, 0.25)],
-        };
+        let strip = Strip::new(
+            Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+            vec![(0.0, 1.0), (2.5, 1.0), (5.0, 1.0), (7.5, 0.25), (10.0, 0.25)],
+        );
         let cube = |x: f64, y: f64, half: f64| {
             Box3::new(
                 Vec3::new(x - half, y - half, -half),
@@ -5677,6 +5705,65 @@ mod tests {
         assert!(!strip.holds(&cube(8.0, 0.3, 0.1)), "where the strip is narrower");
         assert!(!strip.holds(&cube(5.1, 0.3, 0.1)), "between a wide and a narrow sample");
         assert!(!strip.holds(&cube(0.05, 0.0, 0.1)), "at the end of the range");
+    }
+
+    #[test]
+    fn a_strip_keeps_the_points_of_its_samples_and_holds_a_box_as_with_the_curve_evaluated_per_box() {
+        // A circle of radius 2 over most of a turn, with radii that change from sample to sample, so that the samples
+        // within half the diagonal of a foot narrow the strip there.
+        let circle = Curve::Circle(pm_geometry::Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            2.0,
+        ));
+        let samples: Vec<(f64, f64)> = (0..=24)
+            .map(|k| {
+                let t = 6.0 * f64::from(k) / 24.0;
+                (t, 0.2 + 0.15 * f64::from(k % 3))
+            })
+            .collect();
+        let strip = Strip::new(circle.clone(), samples.clone());
+        for (&(t, _), point) in samples.iter().zip(&strip.points) {
+            assert_eq!(*point, circle.eval(t));
+        }
+        // The general case: the radii gathered with the curve evaluated at every sample for the box.
+        let reference = |b: &Box3| {
+            let half = b.diagonal() / 2.0;
+            let (t0, t1) = (samples[0].0, samples[samples.len() - 1].0);
+            let (t, distance) = project(&circle, b.center(), t0, t1);
+            if !is_longer_than(&circle, t0.min(t), t0.max(t), half)
+                || !is_longer_than(&circle, t1.min(t), t1.max(t), half)
+            {
+                return false;
+            }
+            let foot = circle.eval(t);
+            let radius = samples
+                .windows(2)
+                .filter(|w| Range::new(w[0].0, w[1].0).holds(t) == Placement::Within)
+                .flat_map(|w| [w[0].1, w[1].1])
+                .chain(
+                    samples
+                        .iter()
+                        .filter(|&&(s, _)| circle.eval(s).dist(foot) <= half)
+                        .map(|&(_, r)| r),
+                )
+                .fold(f64::INFINITY, f64::min);
+            distance + half <= radius
+        };
+        let mut held = 0;
+        for i in 0..40 {
+            let (s, c) = sin_cos(TAU * f64::from(i) / 40.0);
+            for (radial, half) in [(1.9, 0.05), (2.1, 0.08), (2.0, 0.2), (2.3, 0.02), (1.6, 0.1)] {
+                let at = Vec3::new(c * radial, s * radial, 0.0);
+                let b = Box3::new(at - Vec3::new(half, half, half), at + Vec3::new(half, half, half));
+                assert_eq!(
+                    strip.holds(&b),
+                    reference(&b),
+                    "a box about {at:?} of half width {half}"
+                );
+                held += usize::from(strip.holds(&b));
+            }
+        }
+        assert!(held > 0, "some boxes lie in the strip");
     }
 
     /// The rounds of radius 1 of two edges on the floor z = 0 that meet at the origin at a kink of `angle`: a torus
@@ -5900,10 +5987,7 @@ mod tests {
             radius: 0.5,
         };
         let line = Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X));
-        let strip = Strip {
-            curve: line,
-            samples: vec![(-1.0, 0.5), (3.0, 0.5)],
-        };
+        let strip = Strip::new(line, vec![(-1.0, 0.5), (3.0, 0.5)]);
         for at in [
             Vec3::new(0.5, 0.0, 0.0),
             Vec3::new(2.5, 0.0, 0.0),
