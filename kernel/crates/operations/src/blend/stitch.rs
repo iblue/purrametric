@@ -1658,8 +1658,10 @@ fn wedged(
 }
 
 /// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve, intersected
-/// with the places where the rims of each meet the other (`events`, see [`rim_events`]) as hints; the parts inside
-/// both stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece, at which
+/// with the places where the rims of each meet the other (`events`, see [`rim_events`]) as hints, the corners and the
+/// crossings of their contact curves beyond the faces ([`contact_crossings`]) at which both touch one face as points
+/// that touch, and the circles in which both end ([`common_cross_sections`]) as known branches; the parts inside both
+/// stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece, at which
 /// [`split_cuts`] splits the cuts once C3 has grouped the points.
 ///
 /// # Errors
@@ -1795,14 +1797,27 @@ fn cut_pieces(
                     .filter_map(|&c| sheet.curves[c].kind.touched())
                     .collect()
             };
-            let touching: Vec<usize> = through
+            let mut touching: Vec<usize> = through
                 .iter()
                 .enumerate()
                 .filter(|&(_, &(_, k))| k < sheet.corners.len() && !touched_at(&ci, k).is_disjoint(&touched_at(&cj, k)))
                 .map(|(h, _)| h)
                 .collect();
+            // The crossings of their contact curves that are no hint yet, beyond the faces of their common supports,
+            // where both touch the surface of such a face at one point: the pieces touch each other there as at a
+            // corner of both. After the points of `through`; a branch that ends at one gets a point of its own.
+            let beyond: Vec<Vec3> = contact_crossings(traced, i, j, &ci, &cj)?
+                .into_iter()
+                .filter(|&(p, tol)| {
+                    !through
+                        .iter()
+                        .any(|&(q, k)| q.coincides(p, floored_tolerance(points[k].tol) + tol))
+                })
+                .map(|(p, _)| p)
+                .collect();
+            touching.extend(through.len()..through.len() + beyond.len());
             let hints = Hints {
-                through: through.iter().map(|&(p, _)| p).collect(),
+                through: through.iter().map(|&(p, _)| p).chain(beyond.iter().copied()).collect(),
                 known: common_cross_sections(traced, i, j),
                 touching,
             };
@@ -1830,8 +1845,10 @@ fn cut_pieces(
                     BranchEnds::Open(p, q) => Some([p, q].map(|k| {
                         let point = &x.points[k];
                         match point.hint {
-                            Some(h) => through[h].1,
-                            None => {
+                            Some(h) if h < through.len() => through[h].1,
+                            // An end at a point of no hint, or at a crossing of the contact curves beyond the faces,
+                            // which has no sewing point yet: a point of its own here.
+                            Some(_) | None => {
                                 points.push(SewPoint {
                                     position: point.position,
                                     tol,
@@ -2156,11 +2173,36 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 /// of the circle and ends on it, so the branch is known, and no branch of the sheet.
 ///
 /// The circle as a closed branch from the side of the first blend opposite its band, so that its parameters on both
-/// surfaces run on through the ranges of their bands. Procedural blends, whose cross sections are not related affinely,
-/// give none.
+/// surfaces run on through the ranges of their bands: the cross circle of each
+/// ([`pm_geometry::Blended::cross_circle`]), exact for a folded blend and the circle of the fitted cross section of a
+/// blend surface, which lies on its line u = const within the accuracy of the fit (a tenth of the linear resolution),
+/// so that a procedural blend gives the circle as well. The parameter v of both is the angle from the shoulder, and the
+/// circle of one maps onto that of the other affinely (a turn, perhaps reversed) wherever both lie on each other within
+/// the linear resolution, the deviation of the branch.
+///
+/// Which pieces share a ball, by their ends ([`PieceEnd`]), and why only joints give a circle: two blends of one radius
+/// touch along a whole circle only where they share a ball and their cross sections through its centre lie in one
+/// plane, so that both are the same great circle of its sphere; otherwise those two great circles cross in two
+/// antipodal points of the sphere, and the blends touch there only.
+/// - `Joint` at both: where the cross sections at both joints lie in one plane about one centre, as at the wall above;
+///   the map of the parameters checks that, it is not assumed.
+/// - `Open` at a common vertex: the ball at the radius from the faces there lies on the paths of the centres of both,
+///   but their cross sections through it lie in the planes normal to their edges, which meet at an angle (34° for two
+///   rounds of the top face of crossed revolved arc segments at r = 16). They touch where the ball touches their common
+///   support, the crossing of their contact curves at the vertex, a corner of the sheet and a point that touches
+///   already, and wherever else those contact curves cross ([`contact_crossings`]).
+/// - `Corner`: both end at great circles of the sphere of the corner face, which cross where it touches their common
+///   faces, their only touch there, which [`touch_only_at_a_corner`] leaves to the corners.
+/// - `Section` and `Around`: the end face, or the piece itself; no other blend there.
+///
+/// Rejected: the cross curve of a blend surface as the curve on it along the line u = const
+/// ([`pm_geometry::Blended::cross_curve`]), exactly on the surface but evaluated through it, whose projection in the
+/// map of the parameters takes the general way of a curve (start values per span and Newton); the circle of the fit is
+/// a circle in closed form, off the surface by the fit only, far within the deviation of the branch.
 ///
 /// # Cost
-/// Per pair of joints the map of the parameters of two circles: one projection and five evaluations.
+/// Per pair of joints the map of the parameters of two circles: one projection and five evaluations; a blend surface
+/// one evaluation of its fit per joint.
 fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<IntersectionBranch> {
     let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
     // The ends of a piece at a joint with the range of the circle there, half a turn on each side of its band.
@@ -2177,12 +2219,14 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
     };
     let mut known = Vec::new();
     for (ua, (t0, t1)) in sections(i, a) {
-        let circle = a.blended.cross_curve(ua);
+        let Some(circle) = a.blended.cross_circle(ua).map(Curve::Circle) else {
+            continue;
+        };
         for (ub, (s0, s1)) in sections(j, b) {
-            let Some((alpha, beta)) =
-                b.blended
-                    .cross_curve(ub)
-                    .parameter_map(s0, s1, &circle, t0, t1, LINEAR_RESOLUTION)
+            let Some((alpha, beta)) = b
+                .blended
+                .cross_circle(ub)
+                .and_then(|other| Curve::Circle(other).parameter_map(s0, s1, &circle, t0, t1, LINEAR_RESOLUTION))
             else {
                 continue;
             };
@@ -2201,6 +2245,76 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
         }
     }
     known
+}
+
+/// The crossings of the contact curves of the blends `i` and `j` (the curves of their rims `ci` and `cj`) beyond the
+/// faces they both touch: of every curve of `ci` with every curve of `cj` that runs on the surface of the same face
+/// outside it (`Off`), as far as the pieces reach beyond the ends of their chains, each crossing with the larger
+/// tolerance of the two curves. At such a crossing both blends touch the surface of that face in one point, tangent to
+/// it there, so they touch each other in that point: a singular point of their cut. Inside the face a crossing is a
+/// corner of both pieces already (B6), and so is one where both leave it. Not on a face along whose edge the ball of
+/// either rolls (a cliff edge), which it meets at an angle of its own; nor on a face along which the contact curves of
+/// both lie on each other (a full round, whose pieces share their contact curve there), whose extensions beyond it
+/// continue one line and cross nowhere.
+///
+/// Addition: the touches of two pieces beyond the faces, which the cut asks of the intersection as points that touch.
+/// The rounds of the three edges of the top face of crossed revolved arc segments end open at its vertices, two at each.
+/// The contact curves of two of them on the top face cross at the vertex where both end, a corner, and again 28 mm
+/// away beyond the face, below the base, where their extensions reach. There both share a ball again, and their
+/// surfaces touch; unknown to the search, the subdivision of the cut of both halved the pairs about that point down to
+/// the minimum size, nearly 16,384 pairs and 1.3 s at r = 16, beyond that limit at r = 17.5 and 18, where the round
+/// failed. Given as a point that touches, the search verifies a ball about it and drops the pairs in it: 0.5 s.
+///
+/// Rejected: the whole contact curves of both on every support they share, the question of B6 over the final ranges,
+/// which asked again for every crossing inside the faces that the sheet has as a corner, and confirmed the contact
+/// curves of the pieces of a full round as lying on each other: 10 to 55 % more projections in the cut of such rounds
+/// (the rims of a disc and of a cylinder, the teeth of a comb). Keeping these crossings in B6, which finds them and
+/// drops them as no corners of the sheet, over the ranges the pieces had then (before the extensions of the mitres).
+/// And the cross circle of the shared ball as a known branch, as at a joint ([`common_cross_sections`]): the cross
+/// sections of two blends through a shared centre cross in a point unless they lie in one plane.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if an intersection of two of the curves fails.
+///
+/// # Cost
+/// One intersection of two curves per pair of curves beyond a face both touch, a handful at most; nothing for a pair
+/// without such curves.
+fn contact_crossings(
+    traced: &Traced,
+    i: usize,
+    j: usize,
+    ci: &BTreeSet<usize>,
+    cj: &BTreeSet<usize>,
+) -> Result<Vec<(Vec3, f64)>, BlendError> {
+    let (sheet, a, b) = (&traced.sheet, &traced.pieces[i], &traced.pieces[j]);
+    let rolled = |piece: &TracedPiece, f: FaceId| (0..2).any(|s| piece.supports[s] == f && piece.rolls_on[s].is_some());
+    let shared: BTreeSet<FaceId> = ci
+        .intersection(cj)
+        .filter_map(|&c| sheet.curves[c].kind.touched())
+        .collect();
+    let off = |set: &BTreeSet<usize>| -> Vec<(usize, FaceId)> {
+        set.iter()
+            .filter_map(|&c| match sheet.curves[c].kind {
+                SheetCurveKind::Off(f, _) => Some((c, f)),
+                _ => None,
+            })
+            .filter(|&(_, f)| !shared.contains(&f) && !rolled(a, f) && !rolled(b, f))
+            .collect()
+    };
+    let theirs = off(cj);
+    let mut out = Vec::new();
+    for (c, f) in off(ci) {
+        for &(d, _) in theirs.iter().filter(|&&(_, g)| g == f) {
+            let (p, q) = (&sheet.curves[c], &sheet.curves[d]);
+            let tol = larger_tolerance(p.tol, q.tol);
+            let x = p
+                .curve
+                .intersect_curve(&q.curve, p.t0, p.t1, q.t0, q.t1, tol)
+                .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
+            out.extend(x.points.into_iter().map(|x| (x.position, tol)));
+        }
+    }
+    Ok(out)
 }
 
 /// The corners where curves of both sets end: the crossings of contact curves of two pieces (B6) and the corners of

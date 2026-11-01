@@ -1611,6 +1611,33 @@ impl Blended {
         if self.procedural().is_some() {
             return Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), self.cross(u))));
         }
+        Curve::Circle(self.folded_cross_circle(u))
+    }
+
+    /// The cross curve at u as a circle, with the place v as its parameter, as [`Blended::cross_curve`] turns it:
+    /// for a folded blend that very circle; for a blend surface the circle of its fitted cross section at u
+    /// ([`crate::SectionCircle::to_circle`]), which lies on the line u = const of the surface within the accuracy of
+    /// the fit. Empty where that circle contracts to a point.
+    ///
+    /// Addition: a cross curve whose parameter another circle maps onto affinely, for a caller that relates the cross
+    /// sections of two blends (two blends that end on one circle); the curve on a blend surface along the line
+    /// u = const runs exactly on that surface but evaluates through it, and its projection takes the general way.
+    ///
+    /// # Cost
+    /// Folded O(1); a blend surface one evaluation of its fit.
+    pub fn cross_circle(&self, u: f64) -> Option<Circle> {
+        match self.procedural() {
+            Some(b) => b.circle(u).to_circle(),
+            None => Some(self.folded_cross_circle(u)),
+        }
+    }
+
+    /// The circle about the centre at u of a folded blend through the shoulder point at v = 0, turning towards e × T,
+    /// with the place v as its parameter.
+    ///
+    /// # Preconditions
+    /// The blend is folded.
+    fn folded_cross_circle(&self, u: f64) -> Circle {
         let motion = self.folded().motion(u - self.t_ref);
         let centre = motion.apply_point(self.centre);
         let shoulder = motion.apply_vector(self.shoulder);
@@ -1622,10 +1649,10 @@ impl Blended {
             .cross(tangent)
             .normalized()
             .expect("the shoulder direction is perpendicular to the edge");
-        Curve::Circle(Circle::new(
+        Circle::new(
             Frame::from_axes(centre, shoulder, across, shoulder.cross(across)),
             self.radius,
-        ))
+        )
     }
 
     /// The line of constant place v on the blend, in the parameter u, in the parameters of the surface.
@@ -1663,6 +1690,7 @@ mod tests {
     use super::*;
     use crate::cone::Cone;
     use crate::eval::PCurveEval;
+    use crate::fit::FIT_ACCURACY;
     use crate::test_support::plane;
 
     const R: f64 = 2.0;
@@ -2399,6 +2427,43 @@ mod tests {
             let a = folded.section_through(p, 0.5).expect("folded in closed form");
             let b = procedural.section_through(p, 0.5).expect("Newton converges");
             assert!((a - p.x).abs() < 1e-12 && (b - p.x).abs() < 1e-12, "{p:?}: {a} and {b}");
+        }
+    }
+
+    #[test]
+    fn the_cross_circle_runs_along_the_cross_curve_of_a_folded_and_a_procedural_blend_alike() {
+        let top = plane(Vec3::ZERO, Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let blend = |on_supports: bool| {
+            Surface::blend(
+                &support(&front, NormalSide::Negative),
+                &support(&top, NormalSide::Negative),
+                &section(R),
+                &edge,
+                0.0,
+                1.0,
+                on_supports,
+                BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+            )
+            .expect("builds")
+        };
+        let (folded, procedural) = (blend(true), blend(false));
+        assert!(folded.symmetry.is_some() && procedural.symmetry.is_none());
+        let (vl, vr) = folded.contact_places();
+        for u in [0.0, 0.25, 0.7] {
+            let special = folded.cross_circle(u).expect("a circle");
+            let general = procedural.cross_circle(u).expect("a circle");
+            assert!((special.radius() - R).abs() < 1e-12 && (general.radius() - R).abs() < 1e-9);
+            for v in [vl, 0.0, 0.5, vr, 2.5] {
+                // The folded circle is its cross curve; the circle of the fit lies on the line u = const of its
+                // surface within the accuracy of the fit, at the same place v; both are one circle.
+                let p = special.eval(v);
+                assert!(folded.cross_curve(u).eval(v).dist(p) < 1e-12, "u = {u}, v = {v}");
+                let on = procedural.cross_curve(u).eval(v);
+                assert!(general.eval(v).dist(on) < FIT_ACCURACY, "u = {u}, v = {v}");
+                assert!(general.eval(v).dist(p) < 1e-9, "u = {u}, v = {v}");
+            }
         }
     }
 
