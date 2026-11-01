@@ -100,12 +100,12 @@
         "LeafCopies": 22,
         "MarchingSteps": 320,
         "NewtonSolves": 1907,
-        "NewtonSteps": 1904,
+        "NewtonSteps": 1882,
         "Projections": 2768,
         "QuadratureIntervals": 2287,
-        "RootSteps": 1496,
+        "RootSteps": 1679,
         "SubdivisionPairs": 31,
-        "SurfaceEvaluations": 85966,
+        "SurfaceEvaluations": 85889,
         "SurfaceIntersections": 1
       }
     }
