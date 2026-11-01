@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-30-214816: a stadium on Top (two lines of 50.3 and two arcs of radius 36.6) with a rectangle of 46.9 × 13.0 cut out of it, revolved by 357° about a line beside it: a ring short of a turn with a tunnel of rectangular section along it, open at both ends. An edge along a corner of the tunnel rounded with r = 2 (Fillet 3), a concave round. When reported, the fillet failed with Operation.Blend.CannotExtend; it builds."
+
+# Checked by hand by Pappus over 357.0° (6.230825): the stadium (radius 36.618, centres 50.258 apart) with its centroid
+# 74.239 from the axis, less the rectangle 46.925 × 13.035 at 70.560, gives 3382230.2524; the concave round adds (1 −
+# π/4) · r² with its centroid at 48.474 from the axis, 259.2669; together 3382489.5193, the kernel's within 10⁻⁸.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 1
+volume = 3382489.5193467895
+area = 219956.2326372852
+centroid = [35.979390040474115, 57.97192310505693, -0.018028209827102043]
+
+[budget.time_ms]
+"Fillet 3" = 30

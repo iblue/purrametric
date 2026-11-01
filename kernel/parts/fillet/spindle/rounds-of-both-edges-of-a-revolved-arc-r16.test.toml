@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-30-002549: a spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), cut by the region of the arc and the two lines revolved by 360° about one of its lines and removed, as in round-of-the-edge-of-a-revolved-arc-on-the-larger-sphere; both edges between the revolved arc and the spheres rounded with r = 16 (Fillet 6), the two blends meeting at the triple points of the revolved arc and both spheres. When reported, the tessellation aborted with a bug while the fillet was edited to this; the part tests do not tessellate. It builds in 0.8 s in the release build (measured 2026-11-01). Target: below 100 ms per fillet feature."
+
+# Not checked by hand: the values are the kernel's. Against the body before the fillet, the 3001023.433 of
+# boolean/spheres/revolved-arc-region-through-two-spheres-removed, the two convex rounds take 24263.32; V − E + F = 6 −
+# 9 + 5 = 2 with genus 0.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 2976760.109790129
+area = 118702.44538675237
+centroid = [0.00000000043270268063981475, -67.48002891680801, 16.061126133895183]
+
+[budget.time_ms]
+"Fillet 6" = 950

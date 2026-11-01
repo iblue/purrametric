@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-30-003114: a spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), intersected with an arc segment on Right (an arc of radius 398.089 closed by two lines) revolved by 164° about one of its lines; the four edges of both spheres with the revolved arc and with the start face of the revolve rounded with r = 15 (Fillet 9). When reported, the tessellation aborted with a bug while the fillet was being added; the part tests do not tessellate. It builds in 0.5 s in the release build (measured 2026-11-01). Target: below 100 ms per fillet feature."
+
+# Not checked by hand: the values are the kernel's. Against the body before the fillet, 559615.20, the four convex
+# rounds take 36736.46; V − E + F = 12 − 18 + 8 = 2 with genus 0.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 522878.74086824845
+area = 43396.53681866305
+centroid = [-23.591521139469577, -22.550659251356524, 44.045679936523925]
+
+[budget.time_ms]
+"Fillet 9" = 630

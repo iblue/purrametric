@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-29-020859: a triangle inscribed in a circle of radius 60.2 on Right, swept along a line of 160.9 and an arc of radius 114.3 on Front; all its edges rounded with r = 10 (Fillet 3); a cylinder of radius 36.2 on Right, extruded 447 and added, which crosses the bent part of the bar; the two edges where it meets the bar rounded with r = 9 (Fillet 4). When reported, Fillet 4 aborted with a bug (134: a branch of an intersection that comes back ahead was closed before it was walked behind); it builds."
+
+# Not checked by hand: the values are the kernel's. Against the body before Fillet 4, 4160838.69, the two concave rounds
+# add 9677.66.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 46
+edges = 96
+vertices = 52
+genus = 0
+volume = 4170516.3545838203
+area = 251057.03799374637
+centroid = [198.29263844218605, -1.12400002416994, -94.36059940095195]
+
+[budget.time_ms]
+"Fillet 3" = 60
+"Fillet 4" = 340

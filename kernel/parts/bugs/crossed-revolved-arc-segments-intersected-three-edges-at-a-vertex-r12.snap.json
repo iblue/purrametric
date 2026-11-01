@@ -1,0 +1,112 @@
+{
+  "test": "bugs/crossed-revolved-arc-segments-intersected-three-edges-at-a-vertex-r12",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "b470d3eaaf1c0111",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 18,
+      "vertices": 11,
+      "genus": 0,
+      "volume": 638472.6030293306,
+      "area": 52214.508354052945,
+      "centroid": [
+        -12.226922596780405,
+        -67.29287345648204,
+        19.831369231587466
+      ],
+      "min": [
+        -120.9790006020102,
+        -242.36197749976043,
+        -7.728297382183452
+      ],
+      "max": [
+        72.14889047420331,
+        9.693520801399274,
+        48.4696391509036
+      ],
+      "faceNames": [
+        "Fillet 16 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 1)) ‹Revolve 1: Twin, Rank 2›)",
+        "Fillet 16 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 2 · Side(Sketch 1 / Arc 1)) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)",
+        "Fillet 16 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›))",
+        "Fillet 16 · Corner(Vertex(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›) ‹Revolve 2: Twin, Around(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 2 · Side(Sketch 1 / Arc 1)) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›",
+        "Revolve 1 · Side(Sketch 2 / Line 1)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 271,
+        "Projections": 6,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 56,
+        "Classifications": 217,
+        "CurveEvaluations": 59791,
+        "CurveSurfaceIntersections": 79,
+        "FaceIntersections": 9,
+        "Fits": 8,
+        "LeafCopies": 11,
+        "MarchingSteps": 1024,
+        "NewtonSolves": 3273,
+        "NewtonSteps": 4015,
+        "Projections": 2628,
+        "QuadratureIntervals": 914,
+        "RootSteps": 5039,
+        "SubdivisionPairs": 179,
+        "SurfaceEvaluations": 49842,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "Fillet 16",
+      "counters": {
+        "Classifications": 52,
+        "CurveEvaluations": 39722,
+        "CurveSurfaceIntersections": 53,
+        "Fits": 10,
+        "LeafCopies": 22,
+        "MarchingSteps": 1499,
+        "NewtonSolves": 5666,
+        "NewtonSteps": 7113,
+        "NotConverged": 82,
+        "Projections": 6224,
+        "QuadratureIntervals": 2409,
+        "RootSteps": 12789,
+        "SubdivisionPairs": 611,
+        "SurfaceEvaluations": 92963,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}
