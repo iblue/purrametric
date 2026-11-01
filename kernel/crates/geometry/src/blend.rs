@@ -2,8 +2,8 @@
 //! analytic type where the edge and both supports keep the same shape under a motion along the edge, otherwise the
 //! procedural [`BlendSurface`], with its contact curves and cross curves.
 //!
-//! Deviation: the cross sections `Chamfer`, `Conic` and `Curvature`, the smooth course and the support `Curve` of a
-//! cliff edge join with the blends that need them.
+//! Deviation: the cross sections `Chamfer`, `Conic` and `Curvature` and the smooth course join with the blends that need
+//! them.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;

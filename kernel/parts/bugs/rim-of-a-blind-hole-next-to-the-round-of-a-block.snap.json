@@ -1,27 +1,24 @@
 {
   "test": "bugs/rim-of-a-blind-hole-next-to-the-round-of-a-block",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "Fillet 2",
-    "error": "Operation.Blend.Unsupported.Overflow"
+    "type": "built"
   },
-  "hash": "404c6f270a24724a",
+  "hash": "1f7aefe95173ca94",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 9,
-      "edges": 19,
-      "vertices": 12,
+      "faces": 15,
+      "edges": 35,
+      "vertices": 22,
       "genus": 0,
-      "volume": 196974.90980325197,
-      "area": 23449.091372561154,
+      "volume": 196711.29677969206,
+      "area": 23308.12889764078,
       "centroid": [
-        0.0359793549685667,
-        3.8186975959541734,
-        16.379297828979507
+        0.03940845395047439,
+        3.7626035287386843,
+        16.362244687183257
       ],
       "min": [
         -31.0,
@@ -31,7 +28,7 @@
       "max": [
         31.0,
         57.760147821335565,
-        32.402853094709236
+        33.36989535976097
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
@@ -42,7 +39,13 @@
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
         "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
         "Extrude 2 · Side(Sketch 2 / Circle 1)",
-        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))"
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Circle 1))) ‹Fillet 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1))›",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Circle 1))) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))), Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))), Rank 1›",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Circle 1))) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))), Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))), Rank 2›",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))) ‹Fillet 2: Twin, Around(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))) ‹Fillet 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Circle 1)))), Rank 1›",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))) ‹Fillet 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Circle 1)))), Rank 2›"
       ]
     }
   ],
@@ -84,7 +87,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 22,
-        "CurveEvaluations": 2917,
+        "CurveEvaluations": 2919,
         "CurveSurfaceIntersections": 44,
         "LeafCopies": 12,
         "MarchingSteps": 198,
@@ -101,14 +104,21 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 20,
-        "CurveEvaluations": 9406,
-        "Fits": 30,
-        "NewtonSolves": 745,
-        "NewtonSteps": 611,
-        "Projections": 943,
-        "RootSteps": 978,
-        "SurfaceEvaluations": 26774
+        "Classifications": 34,
+        "CurveEvaluations": 1884969,
+        "CurveSurfaceIntersections": 40,
+        "Fits": 66,
+        "LeafCopies": 18,
+        "MarchingSteps": 768,
+        "NewtonSolves": 101191,
+        "NewtonSteps": 11985,
+        "NotConverged": 612,
+        "Projections": 6060,
+        "QuadratureIntervals": 1421,
+        "RootSteps": 2067,
+        "SubdivisionPairs": 98,
+        "SurfaceEvaluations": 861316,
+        "SurfaceIntersections": 11
       }
     }
   ]

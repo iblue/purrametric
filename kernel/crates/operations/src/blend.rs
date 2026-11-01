@@ -33,8 +33,8 @@
 //!   needs the setback patch ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
 //! - **Support:** a contact curve that crosses a smooth edge changes its support there, on the edge or in the
 //!   extension beyond the end of the chain: the piece goes on on the face beyond; through a vertex of the support on
-//!   the face its continuation enters there, if every edge it crosses on the way is smooth. A cliff edge needs the
-//!   support by a curve ([`BlendUnsupported::Overflow`]). At a joint of tangential edges the support may change across the smooth edge
+//!   the face its continuation enters there, if every edge it crosses on the way is smooth. Over a sharp edge the table
+//!   of overflows may give a cliff edge: the ball rolls along that edge. At a joint of tangential edges the support may change across the smooth edge
 //!   through the vertex (the lines and arcs of a rounded rim): the contact curves meet on that edge.
 //! - **Continuation of an edge** (the anchor `Beyond`): built where a contact curve stays on its support beyond the
 //!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at
@@ -243,7 +243,8 @@ pub enum BlendUnsupported {
     /// support does not keep its shape along it.
     Surface(EdgeId),
     /// The contact curve of the blend along the edge leaves its support over the other edge before the chain ends, or
-    /// lies on it in a way the sheet does not resolve: a cliff edge, which needs the support by a curve.
+    /// lies on it in a way the sheet does not resolve: a cliff edge asked for at the end of a piece, or along a whole
+    /// edge, where the ball rolls along no stretch that begins on the support.
     Overflow(EdgeId, EdgeId),
     /// The contact curve of the blend along the edge crosses the other edge, which is smooth or joins the supports of
     /// two pieces of a chain: a change of support, which needs a new piece on the face beyond.

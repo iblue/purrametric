@@ -25,8 +25,11 @@
 //! definition and its predecessor: the same place has the same bits however far somebody evaluated before. In v the
 //! circle is exact.
 //!
-//! Deviation: the cross sections `Chamfer` and `Conic`, the support by a curve (a cliff edge) and the closed form at a
-//! runout (where the supports become tangent and the system is singular) join with the operations that need them.
+//! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact curve
+//! lies on the surface of the face whose edge the curve is.
+//!
+//! Deviation: the cross sections `Chamfer` and `Conic` and the closed form at a runout (where the supports become tangent
+//! and the system is singular) join with the operations that need them.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;

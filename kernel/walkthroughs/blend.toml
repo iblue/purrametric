@@ -207,7 +207,7 @@ stops = []
 id = "unsupported-overflow"
 title = "Cliff edge"
 group = "error"
-why = "The contact curve leaves its support over a sharp edge: a cliff edge needs a support by a curve."
+why = "The contact curve leaves its support over a sharp edge beside the end of a piece, where the ball rolls along no part of the edge: the table asks for a cliff edge the sheet does not build yet."
 part = "fillet/inner-edge-of-an-angle"
 stops = [[6.0, "Built"], [10.0, "Operation.Blend.Unsupported.Overflow"]]
 

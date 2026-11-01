@@ -1,8 +1,12 @@
-description = "Bug report 2026-10-28-150834: a block 105 × 31 × 62 with a blind hole of radius 9.6 and depth 10 in its top, next to the round r = 17 of an edge of the top (Fillet 1); the rim of the hole rounded with r = 3 (Fillet 2), which runs over the earlier round. When reported, Fillet 2 failed with Operation.Blend.Unsupported.Support; today it fails with Operation.Blend.Unsupported.Overflow. Expected: the fillet builds; the failure is the bug."
+description = "Bug report 2026-10-28-150834: a block 105 × 31 × 62 with a blind hole of radius 9.6 and depth 10 in its top, next to the round r = 17 of an edge of the top (Fillet 1); the rim of the hole rounded with r = 3 (Fillet 2), which runs over the earlier round. The wall of the hole is lower than the radius where the earlier round falls away, so the ball rolls along the edge of the floor of the hole (a cliff edge), and back onto the wall where it is high enough again. Not checked by hand: the volume follows the radius smoothly from 1 to 3.5, 196952.9 at r = 1 to 196592.6 at r = 3.5."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.Overflow"
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 35
+vertices = 22
+genus = 0
+volume = 196711.29677969206
+area = 23308.12889764078
+centroid = [0.03940845395047439, 3.7626035287386843, 16.362244687183257]
