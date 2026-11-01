@@ -96,8 +96,8 @@ pub use blend::{
     Symmetry,
 };
 pub use blend_surface::{
-    BLEND_FIRST_CHUNK_DIVISOR, BLEND_MARCH_HALVINGS, BLEND_MAX_CHUNKS, BlendStart, BlendSurface, BlendSurfaceError,
-    CARRIED_CONTACT_ACCURACY, CrossSection, SectionCircle, SectionFit, SectionPoint,
+    BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BLEND_MARCH_HALVINGS, BLEND_MAX_CHUNKS, BlendStart, BlendSurface,
+    BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CrossSection, SectionCircle, SectionFit, SectionPoint,
 };
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
