@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00503423: a rod of radius 1.5 and length 70 with a bar of 6.6 × 2.6 across it; four edges rounded with r = 2 (Fillet 1), wider than the side of the bar beside them, so the ball rolls along the far edge of that side from the start of the piece. The reference holds the same body."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 47
+vertices = 28
+genus = 0
+volume = 606.0241960374723
+area = 807.8854142590216
+centroid = [-0.0000000023896348970778303, -0.00000000007238699898629613, 42.065742162817756]

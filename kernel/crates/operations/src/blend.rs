@@ -181,6 +181,8 @@ pub struct OverflowPolicy {
     /// Notch allowed: the blend runs on along the continuation of its support, and the face behind the edge grows or
     /// shrinks up to it.
     pub notch: bool,
+    /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch.
+    pub keep: bool,
 }
 
 impl Default for OverflowPolicy {
@@ -189,6 +191,7 @@ impl Default for OverflowPolicy {
         OverflowPolicy {
             cliff: true,
             notch: true,
+            keep: false,
         }
     }
 }

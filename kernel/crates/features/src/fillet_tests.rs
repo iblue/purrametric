@@ -246,3 +246,15 @@ fn the_radius_of_a_set_lies_from_the_middle_of_its_first_edge_away_from_the_mate
         assert!(horizontal.dot(outwards) > 0.0, "away from the material");
     }
 }
+
+#[test]
+fn a_fillet_keeps_edges_only_when_asked() {
+    let name = Part::new(std::sync::Arc::new(crate::tests::Collect::default())).new_feature_name(Token::Fillet);
+    let sets = vec![FilletSet {
+        targets: Vec::new(),
+        radius: 1.0,
+    }];
+    let plain = FilletFeature::new(name, sets, true);
+    assert!(!plain.keeps_edges());
+    assert!(plain.keeping_edges().keeps_edges());
+}

@@ -1749,6 +1749,7 @@ fn an_overflow_without_an_allowed_resolution_fails() {
         overflow: OverflowPolicy {
             cliff: false,
             notch: false,
+            keep: false,
         },
         ..BlendOptions::default()
     };

@@ -309,7 +309,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         );
         let edge = match c.kind {
             SheetCurveKind::OnEdge(edge) => {
-                let piece = piece_between(world, &split_pieces, edge, start, end);
+                let piece = piece_between(world, &split_pieces, edge, start, end)
+                    .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(edge, edge)))?;
                 // Within the tolerances of edge and contact curve the edge may lie farther from the blend than its
                 // own tolerance.
                 if compare_exact(
@@ -1409,15 +1410,12 @@ fn piece_between(
     edge: EdgeId,
     start: Option<VertexId>,
     end: Option<VertexId>,
-) -> EdgeId {
-    pieces_of(splits, edge)
-        .into_iter()
-        .find(|&e| {
-            let x = world.edge(e);
-            let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
-            (s == start && t == end) || (s == end && t == start)
-        })
-        .expect("a contact curve on an edge lies between the corners its edge was split at")
+) -> Option<EdgeId> {
+    pieces_of(splits, edge).into_iter().find(|&e| {
+        let x = world.edge(e);
+        let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
+        (s == start && t == end) || (s == end && t == start)
+    })
 }
 
 /// The edge itself or the pieces it was split into, in the direction of its curve: the splits in the order they

@@ -5,5 +5,33 @@ fold.surface | cylinder r=10
 fold.facing | normal Vec3 { x: -0.7071067811865476, y: -0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: -0.7071067811865475, y: -0.7071067811865475, z: 0.0 }: reversed false
 blend.B1 | cylinder r=10: normal_reversed false, radius 10, width 10.0000
 blend.B4 | edge over [0.000, 10.000], piece over [-20.000, 30.000]
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(5.0, [Vec2 { x: 5.0, y: -0.3805063771123649 }, Vec2 { x: 10.0, y: 5.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(5.0, [Vec2 { x: 5.0, y: -0.3805063771123649 }, Vec2 { x: 10.0, y: 5.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(5.0, [Vec2 { x: 5.0, y: -0.3805063771123649 }, Vec2 { x: 10.0, y: 5.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(-20.0, [Vec2 { x: -20.0, y: -0.4115168460674881 }, Vec2 { x: 9.16515138991168, y: -20.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(-20.0, [Vec2 { x: -20.0, y: -0.4115168460674881 }, Vec2 { x: 9.16515138991168, y: -20.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(-20.0, [Vec2 { x: -20.0, y: -0.4115168460674881 }, Vec2 { x: 9.16515138991168, y: -20.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(-20.0, [Vec2 { x: -20.0, y: -0.4115168460674881 }, Vec2 { x: 9.16515138991168, y: -20.0 }]), radius 10
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 0.000e0, of the contact points 1.332e-15
 blend.B2 | piece 0 side 0 on FaceId(5): []; piece 0 side 1 on FaceId(6): []
-blend.failed | Unsupported(Overflow(EdgeId(21), EdgeId(20)))
+blend.failed | Unsupported(Overflow(EdgeId(21), EdgeId(22)))

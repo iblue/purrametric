@@ -9,7 +9,9 @@ use pm_geometry::{BlendSection, CurveEval, Law};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{ANGULAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, SewPartner};
+use pm_operations::{
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, OverflowPolicy, SewPartner,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, World};
 
@@ -38,6 +40,7 @@ pub struct FilletFeature {
     header: FeatureHeader,
     sets: Vec<FilletSet>,
     propagate: bool,
+    keeps_edges: bool,
 }
 
 impl FilletFeature {
@@ -52,7 +55,21 @@ impl FilletFeature {
             header: FeatureHeader::new(name),
             sets,
             propagate,
+            keeps_edges: false,
         }
+    }
+
+    /// The fillet that keeps every sharp edge a blend overflows: the ball rolls along it, whatever its convexity, instead
+    /// of the blend running on over it. Off by default.
+    #[must_use]
+    pub fn keeping_edges(mut self) -> FilletFeature {
+        self.keeps_edges = true;
+        self
+    }
+
+    /// Whether the fillet keeps every sharp edge a blend overflows ([`FilletFeature::keeping_edges`]).
+    pub fn keeps_edges(&self) -> bool {
+        self.keeps_edges
     }
 
     /// The name and whether the feature is suppressed.
@@ -151,6 +168,10 @@ impl FilletFeature {
         bodies.sort();
         let options = BlendOptions {
             propagate: self.propagate,
+            overflow: OverflowPolicy {
+                keep: self.keeps_edges,
+                ..OverflowPolicy::default()
+            },
             ..BlendOptions::default()
         };
         let feature = ctx.feature().clone();
@@ -184,8 +205,21 @@ impl FilletFeature {
                     _ => None,
                 },
             };
+            // Keeping edges is a wish: a blend the sheet cannot build with them notches as without it. The copy of the world
+            // costs nothing, its arenas are shared until written.
             let result = ctx.operation(OperationKind::Blend, |world| {
-                world.blend(body, &chains, options.clone(), name)
+                let before = self.keeps_edges.then(|| world.clone());
+                match (world.blend(body, &chains, options.clone(), name), before) {
+                    (Err(_), Some(before)) => {
+                        *world = before;
+                        let plain = BlendOptions {
+                            overflow: OverflowPolicy::default(),
+                            ..options.clone()
+                        };
+                        world.blend(body, &chains, plain, name)
+                    }
+                    (result, _) => result,
+                }
             });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
             faces += new.len();

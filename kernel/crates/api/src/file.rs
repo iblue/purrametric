@@ -234,6 +234,8 @@ enum FeatureFile {
         suppressed: bool,
         sets: Vec<FilletSetFile>,
         propagate: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keeps_edges: bool,
     },
     Plane {
         name: NameIndex,
@@ -911,6 +913,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             propagate: f.propagate(),
+            keeps_edges: f.keeps_edges(),
         },
         Feature::Plane(f) => FeatureFile::Plane {
             name: table.name(f.header().name()),
@@ -1544,7 +1547,11 @@ impl NameReader<'_> {
                 Feature::Boolean(BooleanFeature::new(self.at(*name)?, spec))
             }
             FeatureFile::Fillet {
-                name, sets, propagate, ..
+                name,
+                sets,
+                propagate,
+                keeps_edges,
+                ..
             } => {
                 if sets.is_empty() {
                     return Err(Refusal::BadRequest("a fillet without sets".to_string()));
@@ -1559,7 +1566,8 @@ impl NameReader<'_> {
                         })
                     })
                     .collect::<Result<_, Refusal>>()?;
-                Feature::Fillet(FilletFeature::new(self.at(*name)?, sets, *propagate))
+                let fillet = FilletFeature::new(self.at(*name)?, sets, *propagate);
+                Feature::Fillet(if *keeps_edges { fillet.keeping_edges() } else { fillet })
             }
             FeatureFile::Plane {
                 name,

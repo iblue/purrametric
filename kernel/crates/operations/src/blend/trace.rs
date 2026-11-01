@@ -1592,6 +1592,11 @@ fn change_supports(
             i += 1;
             continue;
         }
+        if !asked.contains_key(&i)
+            && let Some(rolled) = cliff_from_start(world, (options, chains), &traced[i])?
+        {
+            traced[i] = rolled;
+        }
         let Changes { changes, crossings } = match asked.remove(&i) {
             Some(known) => known,
             None => changes(world, (options, chains), &traced[i])?,
@@ -1902,14 +1907,17 @@ fn walk_beyond(
         } else {
             range_end
         };
-        // A ball on a cliff edge ends where it reaches the face beyond the edge, before anything past that counts.
-        if rolls_on[at.side].is_some()
-            && let Ok(blended) = blend(toward(if on_edge { piece_end } else { range_end }))
-        {
-            let reach = toward(if on_edge { piece_end } else { range_end });
-            let part = rolled_part(piece, blended, reach, supports, rolls_on)?;
-            let asked = changes(world, rules, &part)?;
-            if let Some(next) = next_change(&asked, at.t, leaving, ahead) {
+        // A ball on a cliff edge ends where it reaches the face beyond the edge, before anything past that counts, and
+        // the blend beyond that end may fold, where its fit is dear: the reach grows from the change in steps that
+        // double, each piece asked where the ball leaves the edge.
+        if rolls_on[at.side].is_some() {
+            let target = if on_edge { piece_end } else { range_end };
+            let found = reaches_towards(at.t, target, piece.width).find_map(|end| {
+                let part = rolled_part(piece, blend(toward(end)).ok()?, toward(end), supports, rolls_on).ok()?;
+                let asked = changes(world, rules, &part).ok()?;
+                next_change(&asked, at.t, leaving, ahead).map(|next| (part, next))
+            });
+            if let Some((part, next)) = found {
                 let rolled = rolled_piece(piece, part.blended, toward(next.t), supports, rolls_on)?;
                 kept_seed = support_place(world, &rolled, 1 - next.side, next.t);
                 out.push(rolled);
@@ -2088,6 +2096,136 @@ fn rolled_part(
 /// between two stations finds the place.
 const CLIFF_STATIONS: usize = 32;
 
+/// The edge of the support `side` of a piece that its strip crosses at u, see [`Builder::strip_crossing`].
+///
+/// # Preconditions
+/// As for [`Builder::strip_crossing`].
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if the crossings fail.
+fn strip_crossing(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Result<Option<EdgeId>, BlendError> {
+    let support = piece.supports[side];
+    let face = world.face(support);
+    let Some(lane) = world.edge(piece.edge).lane_in(support) else {
+        panic!(
+            "the strip crossing of edge {:?} is asked of its support {support:?}, which does not hold it",
+            piece.edge
+        );
+    };
+    let from = lane.pcurve().eval(u);
+    let to = face.surface().unrolled(piece.contact(side).on_support.eval(u), from);
+    let line = PCurve::Line2(Line2::new(from, to - from));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(face.surface().clone(), line.clone())));
+    let tol = piece.contact(side).tolerance();
+    let crossings = face.crossings(&curve, &line, 0.0, 1.0, tol).map_err(|why| {
+        BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
+    })?;
+    Ok(crossings
+        .iter()
+        .flat_map(|c| c.lanes.iter())
+        .map(|span| face.lane_at(span.lane).edge().id())
+        .find(|&e| e != piece.edge))
+}
+
+/// `piece` rolled along the edge of a support its strip overflows from the start: where the contact curve on a side lies
+/// beyond the support at the middle of the piece on the blended edge, and the table of overflows gives a cliff edge for
+/// the edge between (a round wider than the side it stands on). No crossing tells where the ball leaves the support,
+/// because it never stood on it; the piece starts there, from the ball of the blend on the continuation of the support,
+/// and leaves the edge where [`cliff_end`] says. Empty where nothing of this holds or no such ball exists.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if the crossings of the strip fail; those of [`rolled_part`].
+///
+/// # Cost
+/// The crossings of a line in a parameter plane, and the fit of a blend surface over the piece.
+fn cliff_from_start(
+    world: &World,
+    (options, chains): (&BlendOptions, &[Chain]),
+    piece: &TracedPiece,
+) -> Result<Option<TracedPiece>, BlendError> {
+    let e = world.edge(piece.edge);
+    let Some(over) = Range::new(piece.range.0, piece.range.1).overlap(Range::new(e.t0(), e.t1())) else {
+        return Ok(None);
+    };
+    let u = (over.lo() + over.hi()) / 2.0;
+    let chain = &chains[piece.chain];
+    for side in 0..2 {
+        let (Some(contact), None) = (&piece.contacts[side], piece.rolls_on[side]) else {
+            continue;
+        };
+        let support = piece.supports[side];
+        if e.lane_in(support).is_none() || on_support(world, (support, contact.on_support.eval(u))) {
+            continue;
+        }
+        let Some(crossed) = strip_crossing(world, piece, side, u)? else {
+            continue;
+        };
+        let edge = world.edge(crossed);
+        let ends = chain.end_vertices(world);
+        let at_chain_end = edge.vertices().any(|v| ends.contains(&v.id()));
+        let rounded = chains.iter().any(|c| c.edges.contains(&crossed));
+        if edge.is_smooth() || rounded || !rolls_along(overflowed(options, piece.convex, edge, at_chain_end)) {
+            continue;
+        }
+        let curve = cliff_support(world, support, crossed);
+        let centre = piece.blended.centre_at(u);
+        let (s, _) = edge.curve().project(centre, edge.t0(), edge.t1());
+        let mut seeds = [Vec2::ZERO; 2];
+        seeds[side] = curve.place(s, centre);
+        seeds[1 - side] = support_place(world, piece, 1 - side, u);
+        let mut rolls_on = piece.rolls_on;
+        rolls_on[side] = Some(crossed);
+        let support_of = |k: usize| {
+            if k == side {
+                return BlendSupport::Curve(Arc::new(curve.clone()));
+            }
+            let face = world.face(piece.supports[k]);
+            BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+        };
+        // A blend starts at a cross section at an end of its range: first from the middle back to the start of the piece.
+        let blend = |range: (f64, f64), at: f64, seeds: [Vec2; 2]| {
+            Surface::blend(
+                &support_of(0),
+                &support_of(1),
+                &chain.section,
+                e.curve(),
+                range.0,
+                range.1,
+                false,
+                BlendStart::Section(at, seeds),
+            )
+        };
+        // Backwards from the middle in steps that double: a blend that does not get there stops at the first step it
+        // fails, before its fit runs into what lies beyond.
+        let (a, b) = piece.range;
+        let back = reaches_towards(u, a, piece.width)
+            .try_fold(seeds, |_, end| blend((end, u), u, seeds).ok()?.start_places(end));
+        let whole = back.and_then(|start| {
+            reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
+        });
+        if let Some(Some(blended)) = whole {
+            return Ok(rolled_part(piece, blended, piece.range, piece.supports, rolls_on).ok());
+        }
+    }
+    Ok(None)
+}
+
+/// The places on the way from `from` to `target` at distances that double from `first`, and `target` last.
+fn reaches_towards(from: f64, target: f64, first: f64) -> impl Iterator<Item = f64> {
+    let span = (target - from).abs();
+    let doublings = std::iter::successors(Some(first), |d| Some(d * 2.0));
+    let reaches = doublings.take_while(move |&d| {
+        compare_exact(
+            d,
+            span,
+            "a distance doubled from a width against the way to go, the bound of the steps",
+        ) == Ordering::Less
+    });
+    reaches
+        .map(move |d| from + (target - from) * (d / span))
+        .chain(std::iter::once(target))
+}
+
 /// The change of `asked` nearest to the change at `from` on the side `ahead` of it, of the kind `leaving`.
 fn next_change(asked: &Changes, from: f64, leaving: Transition, ahead: Comparison) -> Option<Change> {
     asked
@@ -2146,15 +2284,26 @@ fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> CurveSupport {
 enum Overflowed {
     /// The ball rolls along the edge.
     Cliff,
+    /// The ball rolls along the edge where such a piece can be built; a notch otherwise.
+    Kept,
     /// The blend runs on along the continuation of its support.
     Notch,
     /// No resolution is allowed.
     Refused,
 }
 
+/// Whether the entry of the table has the ball roll along the edge.
+fn rolls_along(entry: Overflowed) -> bool {
+    matches!(entry, Overflowed::Cliff | Overflowed::Kept)
+}
+
 /// The entry of the table of overflows: at the end of a chain a notch, a cliff edge only if `crossed` is named one; in the
 /// middle of a chain, over an edge of the opposite convexity a cliff edge if the options allow it, else a notch if they
 /// allow it, else a cliff edge if the edge is named one.
+///
+/// Addition: the option `keep` asks for a cliff edge over an edge of the same convexity too, as far as one can be built.
+/// Where none can, the blend notches as without it. Measured on the library, whose programs say to keep edges: over 7
+/// parts the notch gives what their references hold, so such a program does not rule the notch out.
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
@@ -2170,6 +2319,8 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
     };
     if opposite && options.overflow.cliff {
         Overflowed::Cliff
+    } else if options.overflow.keep && options.overflow.cliff && options.overflow.notch {
+        Overflowed::Kept
     } else if options.overflow.notch {
         Overflowed::Notch
     } else if named {
@@ -2215,7 +2366,7 @@ fn cliff_at(
         || !on_blended_edge
         || at_chain_end
         || rounded
-        || overflowed(options, piece.convex, edge, false) != Overflowed::Cliff
+        || !rolls_along(overflowed(options, piece.convex, edge, false))
     {
         return None;
     }
@@ -2320,13 +2471,11 @@ fn cliff_exit(
             None => inside = middle,
         }
     }
-    // At the far end of the range the piece ends where the ball leaves the wedge: it was cut there.
+    // At an end of the range the piece was cut where the ball leaves the wedge, or starts where it entered it.
     let contact = piece.contact(side);
-    if contact
-        .curve
-        .eval(inside)
-        .coincides(contact.curve.eval(to), MIN_FEATURE_FACTOR * LINEAR_RESOLUTION)
-    {
+    let point = contact.curve.eval(inside);
+    let at_end = |u: f64| point.coincides(contact.curve.eval(u), MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
+    if at_end(from) || at_end(to) {
         return None;
     }
     let [s, ..] = place(inside)?;
@@ -3940,27 +4089,7 @@ impl<'w> Builder<'w> {
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the crossings fail.
     fn strip_crossing(&self, piece: &TracedPiece, side: usize, u: f64) -> Result<Option<EdgeId>, BlendError> {
-        let support = piece.supports[side];
-        let face = self.world.face(support);
-        let Some(lane) = self.world.edge(piece.edge).lane_in(support) else {
-            panic!(
-                "the strip crossing of edge {:?} is asked of its support {support:?}, which does not hold it",
-                piece.edge
-            );
-        };
-        let from = lane.pcurve().eval(u);
-        let to = face.surface().unrolled(piece.contact(side).on_support.eval(u), from);
-        let line = PCurve::Line2(Line2::new(from, to - from));
-        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(face.surface().clone(), line.clone())));
-        let tol = piece.contact(side).tolerance();
-        let crossings = face.crossings(&curve, &line, 0.0, 1.0, tol).map_err(|why| {
-            BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
-        })?;
-        Ok(crossings
-            .iter()
-            .flat_map(|c| c.lanes.iter())
-            .map(|span| face.lane_at(span.lane).edge().id())
-            .find(|&e| e != piece.edge))
+        strip_crossing(self.world, piece, side, u)
     }
 
     /// The piece of the blend that closes around the axis of the closed curve of its edge, where no face caps it at an
@@ -4929,7 +5058,7 @@ impl<'w> Builder<'w> {
         at_chain_end: bool,
     ) -> Result<(), BlendError> {
         match overflowed(self.options, chain.convex, crossed, at_chain_end) {
-            Overflowed::Notch => Ok(()),
+            Overflowed::Notch | Overflowed::Kept => Ok(()),
             Overflowed::Cliff => Err(BlendError::Unsupported(BlendUnsupported::Overflow(
                 piece.edge,
                 crossed.id(),
@@ -5222,37 +5351,18 @@ impl<'w> Builder<'w> {
         let at: [f64; ON_EDGE_INTERVALS + 1] = std::array::from_fn(|k| part_bound(t0, t1, ON_EDGE_INTERVALS, k));
         let (off, _) = e.curve().worst_on_surface(surface, &pcurve, &at);
         let tol = larger_tolerance(floored_tolerance(e.tolerance()), off);
-        SheetUse {
-            curve: self.curve_of_edge(edge, tol, (t0, t1), [start, end]),
-            direction: if is_along(alpha) {
-                Direction::Along
-            } else {
-                Direction::Against
-            },
-            pcurve,
-        }
-    }
-
-    /// The curve of the sheet on the edge `edge`, added once, with the tolerance `tol` at least.
-    fn curve_of_edge(
-        &mut self,
-        edge: EdgeId,
-        tol: f64,
-        (t0, t1): (f64, f64),
-        [start, end]: [Option<usize>; 2],
-    ) -> usize {
         let known = self
             .curves
             .iter()
             .position(|c| matches!(c.kind, SheetCurveKind::OnEdge(x) if x == edge));
-        match known {
+        let curve = match known {
             Some(i) => {
                 self.curves[i].tol = larger_tolerance(self.curves[i].tol, tol);
                 i
             }
             None => {
                 self.curves.push(SheetCurve {
-                    curve: self.world.edge(edge).curve().clone(),
+                    curve: e.curve().clone(),
                     t0,
                     t1,
                     start,
@@ -5262,6 +5372,15 @@ impl<'w> Builder<'w> {
                 });
                 self.curves.len() - 1
             }
+        };
+        SheetUse {
+            curve,
+            direction: if is_along(alpha) {
+                Direction::Along
+            } else {
+                Direction::Against
+            },
+            pcurve,
         }
     }
 
@@ -5317,8 +5436,19 @@ impl<'w> Builder<'w> {
             .fit_pcurve(breaks, None, place)
             .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection))?;
         let tol = larger_tolerance(floored_tolerance(e.tolerance()), off + contact.tolerance());
+        // A curve of its own: another piece may roll along another stretch of the same edge.
+        let [start, end] = ends.map(Some);
+        self.curves.push(SheetCurve {
+            curve: e.curve().clone(),
+            t0: range.0,
+            t1: range.1,
+            start,
+            end,
+            tol,
+            kind: SheetCurveKind::OnEdge(edge),
+        });
         Ok(SheetUse {
-            curve: self.curve_of_edge(edge, tol, range, ends.map(Some)),
+            curve: self.curves.len() - 1,
             direction: if along { Direction::Along } else { Direction::Against },
             pcurve,
         })

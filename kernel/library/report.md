@@ -1,15 +1,15 @@
 # Library
 
-10000 parts, 4167 supported.
+10000 parts, 4166 supported.
 
 | Outcome | Parts |
 |---|---|
 | Built | 96 |
-| Correct | 3746 |
-| FeatureFailed | 104 |
+| Correct | 3747 |
+| FeatureFailed | 102 |
 | ReferenceFailed | 10 |
 | TranslationFailed | 211 |
-| Unsupported | 5833 |
+| Unsupported | 5834 |
 
 Correct among the supported parts: 89.9 %.
 
@@ -31,7 +31,7 @@ Correct among the supported parts: 89.9 %.
 | 312 | hole | 00010527 |
 | 239 | skText | 00012224 |
 | 226 | shell | 00000316 |
-| 192 | face query makeQuery IMPRINT | 00003810 |
+| 193 | face query makeQuery IMPRINT | 00003810 |
 | 141 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
 | 138 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
 | 131 | assignVariable | 00033645 |
@@ -57,16 +57,16 @@ Correct among the supported parts: 89.9 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 21 | Fillet Operation.Blend.Unsupported.Overflow | 00009641 |
-| 14 | Fillet Operation.Blend.TooBig | 00010429 |
+| 18 | Fillet Operation.Blend.TooBig | 00010429 |
+| 12 | Fillet Operation.Blend.CannotExtend | 00027007 |
 | 10 | Fillet Operation.Blend.Unclosed | 00040387 |
 | 9 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
 | 8 | Fillet Operation.Blend.Unsupported.Strip | 00353980 |
 | 6 | Fillet Operation.Blend.CornerFailed | 00240492 |
+| 6 | Fillet Operation.Blend.Unsupported.Overflow | 00009641 |
 | 5 | Fillet Operation.Blend.NoCap | 00204042 |
 | 4 | Fillet Operation.Blend.Breakthrough | 00206741 |
 | 4 | Fillet Operation.Blend.Unsupported.Ring | 00057004 |
-| 3 | Fillet Operation.Blend.CannotExtend | 00693114 |
 | 3 | Fillet Operation.Blend.ConsumesBody | 00289437 |
 | 3 | Fillet Operation.Blend.NotManifold | 00002062 |
 | 2 | Extrude Operation.Boolean.BelowMinimumSize | 00063226 |
@@ -100,18 +100,18 @@ Correct among the supported parts: 89.9 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 6392 | Correct |
-| 00229646 | 3037 | Unsupported |
-| 00898553 | 2292 | Correct |
-| 00010215 | 1952 | Correct |
-| 00126918 | 1770 | Correct |
-| 00050722 | 1491 | Built |
-| 00825783 | 1383 | Correct |
-| 00331860 | 1303 | Correct |
-| 00100012 | 1161 | Unsupported |
-| 00925893 | 1144 | Correct |
-| 00110042 | 1017 | Built |
-| 00645045 | 974 | Built |
-| 00181296 | 973 | Built |
-| 00006870 | 934 | Built |
-| 00873203 | 883 | Built |
+| 00546993 | 6332 | Correct |
+| 00751904 | 5057 | Unsupported |
+| 00229646 | 2605 | Unsupported |
+| 00898553 | 2169 | Correct |
+| 00770925 | 2059 | Unsupported |
+| 00825783 | 1427 | Correct |
+| 00126918 | 1398 | Correct |
+| 00010215 | 1395 | Correct |
+| 00331860 | 1359 | Correct |
+| 00925893 | 1180 | Correct |
+| 00050722 | 1104 | Built |
+| 00645045 | 1010 | Built |
+| 00518456 | 952 | FeatureFailed |
+| 00709511 | 939 | Built |
+| 00100012 | 871 | Unsupported |

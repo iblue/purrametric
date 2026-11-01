@@ -467,14 +467,11 @@ impl Builder<'_> {
 
     /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
     ///
-    /// Deviation from Onshape: `allowEdgeOverflow` is read but not translated; the fillet overflows by the kernel's
-    /// default policy. Where a contact curve runs over a sharp edge of its support with the convexity of the blend,
-    /// the kernel notches (the blend runs on along the continuation of the support, and the face beyond shrinks to
-    /// it), while Onshape with `allowEdgeOverflow : false` keeps the edge and rolls the ball along it (a cliff edge).
-    /// Library part 00805167 shows it: four rounds of radius 3 overflowing a convex edge of 6.6° on an extrusion 7 deep
-    /// take 17.887 mm² per corner here, 16.695 mm² in Onshape, the volume 33.4 mm³ below Onshape's. Both are rolling
-    /// balls by their rule; the kernel's is correct by its own. Rejected for now: translating `false` to cliff edges,
-    /// which the kernel's blend does not build yet.
+    /// `allowEdgeOverflow : false` asks to keep the edges a blend overflows ([`FilletFeature::keeping_edges`]): the ball
+    /// rolls along such an edge where the blend can build that, and notches where not. Where a contact curve overflows a
+    /// whole rim (a round wider than the side it stands on, around a ring) no cliff edge is built yet, and the shape is
+    /// the notch's. Library part 00805167 shows the difference: four rounds of radius 3 overflowing a convex edge of 6.6°
+    /// on an extrusion 7 deep take 17.887 mm² per corner with the notch, 16.695 mm² in Onshape.
     ///
     /// A conic cross section, variable radii, a partial fillet and settings per vertex are unsupported, each with its
     /// own reason; chamfers are another operation.
@@ -543,7 +540,10 @@ impl Builder<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let name = self.part.new_feature_name(Token::Fillet);
         self.features.insert(id.to_string(), name.clone());
-        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate);
+        let mut feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate);
+        if map.get("allowEdgeOverflow") == Some(&Expr::Bool(false)) {
+            feature = feature.keeping_edges();
+        }
         let at = self.part.insert(Feature::Fillet(feature));
         Ok(self.part.regenerate(at))
     }

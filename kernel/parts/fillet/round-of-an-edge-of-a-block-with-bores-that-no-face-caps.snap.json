@@ -131,23 +131,26 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 84,
-        "CurveEvaluations": 3530,
+        "Classifications": 92,
+        "CurveEvaluations": 3557,
         "CurveSurfaceIntersections": 248,
         "LeafCopies": 17,
         "Projections": 356,
         "RootSteps": 86,
-        "SurfaceEvaluations": 2332,
+        "SurfaceEvaluations": 2340,
         "SurfaceIntersections": 40
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 45,
-        "CurveEvaluations": 1477,
-        "Projections": 428,
-        "SurfaceEvaluations": 49
+        "Classifications": 71,
+        "CurveEvaluations": 6680,
+        "NewtonSolves": 264,
+        "NewtonSteps": 232,
+        "Projections": 1023,
+        "RootSteps": 305,
+        "SurfaceEvaluations": 4408
       }
     }
   ]

@@ -68,11 +68,11 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 244,
-        "CurveEvaluations": 5768,
-        "Projections": 1652,
+        "Classifications": 284,
+        "CurveEvaluations": 6143,
+        "Projections": 1776,
         "RootSteps": 370,
-        "SurfaceEvaluations": 264
+        "SurfaceEvaluations": 304
       }
     }
   ]

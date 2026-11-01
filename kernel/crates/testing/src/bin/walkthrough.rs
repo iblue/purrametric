@@ -767,6 +767,7 @@ fn blend_model(parts: &Path, model: &str, r: f64) -> Option<(World, Vec<BlendCha
                 overflow: OverflowPolicy {
                     cliff: false,
                     notch: false,
+                    keep: false,
                 },
                 ..no_propagation
             };

@@ -1423,6 +1423,13 @@ impl Blended {
         }
     }
 
+    /// The parameters of both contact points of a blend that does not fold at u, from which another blend can start
+    /// ([`BlendStart::Section`]). Empty on a folded blend, or where there is no cross section.
+    pub fn start_places(&self, u: f64) -> Option<[Vec2; 2]> {
+        let c = self.procedural()?.section_at(u).ok()?;
+        Some(c.contacts.map(|contact| contact.uv))
+    }
+
     /// The contact point with the support `side` at u: of the exact cross section of a blend surface, or the contact
     /// point of the reference moved by the symmetry.
     ///
