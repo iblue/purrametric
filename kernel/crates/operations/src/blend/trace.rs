@@ -4236,36 +4236,46 @@ impl<'w> Builder<'w> {
                 }
                 continue;
             };
-            let tol = contact.tolerance();
-            let crossings = face
-                .crossings(&contact.curve, &contact.on_support, a, b, tol)
-                .map_err(|why| {
-                    BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
-                })?;
             if meets.contains_key(&(index, side)) {
                 return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
             }
+            // A ball on a cliff edge: its contact curve is that edge, which crosses nothing of the loop it belongs to
+            // (as for an open piece, see `changes`). Decision: no crossings asked for it. They lay on the edge along
+            // the whole period, and the general intersection of the two coincident curves took 199 ms of the 200 ms of
+            // phase B of the rim of a disc rounded beyond its height, to find a touch nobody used.
             let used = if let Some(edge) = piece.rolls_on[side] {
                 vec![self.ring_cliff_use(piece, side, edge)?]
-            } else if crossings.is_empty() {
-                let kind = match face.classify(contact.on_support.eval((a + b) / 2.0)) {
-                    Containment::Outside => {
-                        if let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
-                            self.overflow(piece, chain, self.world.edge(crossed), false)?;
-                        }
-                        SheetCurveKind::Off(support, contact.on_support.clone())
-                    }
-                    Containment::Inside | Containment::Boundary(..) => {
-                        SheetCurveKind::Contact(support, contact.on_support.clone())
-                    }
-                };
-                vec![self.contact_or_shared(contact, kind, (a, b), [None, None])]
-            } else if let Some(on_edge) = on_ring_edge(face, piece, contact, &crossings) {
-                let e = self.world.edge(on_edge.0);
-                let range = (e.t0(), e.t1());
-                vec![self.edge_use(&piece.blended.surface, contact, on_edge, range, [None, None])]
             } else {
-                self.ring_segments(piece, side, &crossings)?
+                let tol = contact.tolerance();
+                let crossings = face
+                    .crossings(&contact.curve, &contact.on_support, a, b, tol)
+                    .map_err(|why| {
+                        BlendError::IntersectionFailed(
+                            BlendCell::Blend(piece.edge),
+                            super::SewPartner::Face(support),
+                            why,
+                        )
+                    })?;
+                if crossings.is_empty() {
+                    let kind = match face.classify(contact.on_support.eval((a + b) / 2.0)) {
+                        Containment::Outside => {
+                            if let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
+                                self.overflow(piece, chain, self.world.edge(crossed), false)?;
+                            }
+                            SheetCurveKind::Off(support, contact.on_support.clone())
+                        }
+                        Containment::Inside | Containment::Boundary(..) => {
+                            SheetCurveKind::Contact(support, contact.on_support.clone())
+                        }
+                    };
+                    vec![self.contact_or_shared(contact, kind, (a, b), [None, None])]
+                } else if let Some(on_edge) = on_ring_edge(face, piece, contact, &crossings) {
+                    let e = self.world.edge(on_edge.0);
+                    let range = (e.t0(), e.t1());
+                    vec![self.edge_use(&piece.blended.surface, contact, on_edge, range, [None, None])]
+                } else {
+                    self.ring_segments(piece, side, &crossings)?
+                }
             };
             let split = used.len() > 1;
             let mut uses = if side == 0 { used } else { reversed(&used) };
