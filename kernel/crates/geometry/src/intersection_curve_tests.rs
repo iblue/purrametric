@@ -988,3 +988,18 @@ fn the_deviation_of_a_range_is_that_of_its_pieces_not_of_a_crossing_beyond_it() 
         "up to the crossing at {reach}: {through} against {before}"
     );
 }
+
+#[test]
+fn a_pair_of_surfaces_that_cut_across_does_not_fold_on_regular_surfaces() {
+    // Two planes at right angles: their rates are resolved everywhere, and two parallel ones have no tangent to resolve.
+    let plane = |normal: Vec3| {
+        Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, normal, normal.cross(Vec3::new(1.0, 2.0, 3.0))).expect("frame"),
+        ))
+    };
+    let pair = SurfacePair::new(plane(Vec3::Z), plane(Vec3::X), Some(Side::A));
+    let start = seed(&pair, Vec3::ZERO);
+    assert!(!pair.folds_at(start));
+    let parallel = SurfacePair::new(plane(Vec3::Z), plane(Vec3::Z), Some(Side::A));
+    assert!(!parallel.folds_at(start));
+}

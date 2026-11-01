@@ -410,6 +410,8 @@ enum Step {
     Bound(GuideNode, DomainLimit),
     /// The step fell below the smallest: the critical point of the distance near the node, if found.
     Singular(Option<GuideNode>),
+    /// The step fell below the smallest before a fold of a surface ([`SurfacePair::folds_at`]): the node is the last.
+    Fold,
 }
 
 impl SurfacePair {
@@ -778,6 +780,27 @@ impl SurfacePair {
         })
     }
 
+    /// True if the surfaces cut across at `p` but one of them does not resolve the rate of their common tangent: `p`
+    /// lies on a fold of that surface, as on the continuation of a blend surface, where no node exists
+    /// ([`SurfaceDerivatives::resolved_parameters_of`]) although the surfaces do not touch.
+    ///
+    /// # Cost
+    /// Both surfaces with their first derivatives.
+    pub fn folds_at(&self, p: GuidePoint) -> bool {
+        let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 1);
+        let db = self.b.derivatives(p.uv_b.x, p.uv_b.y, 1);
+        let (Some(na), Some(nb)) = (da.normal(), db.normal()) else {
+            return false;
+        };
+        let cross = na.cross(nb);
+        match classify(cross.length(), ANGULAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => false,
+            Comparison::Greater => cross.normalized().is_some_and(|tangent| {
+                da.resolved_parameters_of(tangent).is_none() || db.resolved_parameters_of(tangent).is_none()
+            }),
+        }
+    }
+
     /// The node at the point `p` of both surfaces with the parameter t: tangent, curvature vector and the rates of
     /// (u, v), see the module. Empty where the surfaces do not cut across: their normals are parallel within the
     /// angular resolution, or a surface has no normal there or does not resolve the rate of the tangent
@@ -924,6 +947,7 @@ impl SurfacePair {
         pm_trace::Trace::count(pm_trace::Counter::MarchingSteps, 1);
         let direction = node.tangent * sign;
         let mut h = h0;
+        let mut folded = false;
         // The bounds of a step (its smallest width, how far the corrector may move its end, how far its tangent may
         // turn) are bounds of the march with a margin, not measurements at their edge: the bound is the decision,
         // and a value at it is accepted.
@@ -987,8 +1011,9 @@ impl SurfacePair {
                 };
                 return Step::Bound(n.at_pole(node, side, axis), DomainLimit::Pole);
             }
-            if let Some((q, limit)) = next
-                && let Some(n) = self.node(q, node.t)
+            let at = next.map(|(q, limit)| (q, limit, self.node(q, node.t)));
+            folded = matches!(at, Some((q, _, None)) if self.folds_at(q));
+            if let Some((_, limit, Some(n))) = at
                 && compare_exact(
                     n.tangent.angle(node.tangent),
                     MARCH_MAX_ANGLE,
@@ -1008,6 +1033,9 @@ impl SurfacePair {
                 };
             }
             h /= 2.0;
+        }
+        if folded {
+            return Step::Fold;
         }
         Step::Singular(self.singular_end(node, sign, h0))
     }
@@ -1380,6 +1408,10 @@ impl TracedBranch {
                 Step::Bound(next, reason) => {
                     nodes.push(next);
                     limit = Some(reason);
+                    break;
+                }
+                Step::Fold => {
+                    limit = Some(DomainLimit::Folds);
                     break;
                 }
                 Step::Singular(next) => {

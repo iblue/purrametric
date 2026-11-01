@@ -32,7 +32,8 @@ pub enum DomainLimit {
     /// The surface contracts to a point: the apex of a cone, the poles of a sphere, the points of a spindle torus on
     /// its axis.
     Pole,
-    /// The extension of a NURBS beyond its range of knots is no longer surely regular there: it would fold.
+    /// The extension of a NURBS beyond its range of knots is no longer surely regular there: it would fold. A branch of
+    /// an intersection curve ends likewise at a fold of a surface, where its rate is lost to rounding.
     Folds,
     /// A branch of an intersection curve runs into a point where the surfaces touch or cross, or come so close to it
     /// that tracing cannot go on; or the fit of a blend surface does not converge towards a point beyond which its

@@ -1,4 +1,16 @@
 blend.A | chain of 3 edges, convex, cross section Some(1.0)
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 2.499999999999993, y: -72.4568837309472, z: 0.0 }, x: Vec3 { x: 3.552713678800501e-15, y: -1.0, z: 0.0 }, y: Vec3 { x: 1.0, y: 3.552713678800501e-15, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: plane, cylinder r=2; r = 1
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: 1.0 })
+fold.surface | torus R=1 r=1
+fold.facing | normal Vec3 { x: 2.5121479338940403e-15, y: -0.7071067811865476, z: -0.7071067811865475 }, away from the centre Vec3 { x: 2.51214793389404e-15, y: -0.7071067811865475, z: -0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 1
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: -1.0 })
+fold.surface | cylinder r=1
+fold.facing | normal Vec3 { x: 0.0, y: -0.7071067811865476, z: -0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: -0.7071067811865475, z: -0.7071067811865475 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -2.499999999999993, y: -72.4568837309472, z: 0.0 }, x: Vec3 { x: -3.5527136788004757e-15, y: 1.0, z: 0.0 }, y: Vec3 { x: -1.0, y: -3.5527136788004757e-15, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: plane, cylinder r=2.000000000000014; r = 1
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0000000000000142, y: 1.0 })
+fold.surface | torus R=1.0000000000000142 r=1
+fold.facing | normal Vec3 { x: -0.7062827159610126, y: 0.034128069601658775, z: -0.7071067811865476 }, away from the centre Vec3 { x: -0.7062827159610126, y: 0.034128069601657395, z: -0.7071067811865476 }: reversed false
 blend.B1 | torus R=1 r=1: normal_reversed false, radius 1, width 1.0000
 blend.B1 | cylinder r=1: normal_reversed false, radius 1, width 1.0000
 blend.B1 | torus R=1.0000000000000142 r=1: normal_reversed false, radius 1, width 1.0000

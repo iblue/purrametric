@@ -30,6 +30,14 @@ fn assert_order(order: usize) {
     );
 }
 
+/// How far the image of a change of the parameters may miss the unit tangent it stands for
+/// ([`SurfaceDerivatives::resolved_parameters_of`]): a hundred times the angular resolution. An image rounds by about the
+/// rate times the unit roundoff, so this bounds the rate near 5 · 10⁶ per length of the derivatives, at which the squared
+/// length of the image, which a normal curvature divides by, still holds to about 5 · 10⁻³. The angular resolution itself
+/// is too tight: it refuses rates near 10⁵, which regular surfaces reach beside a pole. Depends on
+/// [`ANGULAR_RESOLUTION`].
+pub const RATE_RESOLUTION: f64 = 100.0 * ANGULAR_RESOLUTION;
+
 /// A point of a surface and all partial derivatives up to `order`.
 ///
 /// Invariant: `order` ≤ [`MAX_DERIVATIVE_ORDER`]; slots above `order` are zero. Established by
@@ -141,7 +149,7 @@ impl SurfaceDerivatives {
     }
 
     /// [`Self::parameters_of`] for a unit vector `w` in the tangent plane, empty where the change of the parameters is
-    /// not resolved: its image S_u · du + S_v · dv misses `w` by more than the angular resolution. So it is where S_u and
+    /// not resolved: its image S_u · du + S_v · dv misses `w` by more than [`RATE_RESOLUTION`]. So it is where S_u and
     /// S_v are nearly parallel, as at a fold of a surface or on its continuation: the rate is then so large that the
     /// rounding of its image exceeds the direction it stands for, and the squared length of that image may even vanish
     /// or turn negative, so nothing derived from the rate means anything.
@@ -151,7 +159,7 @@ impl SurfaceDerivatives {
     pub fn resolved_parameters_of(&self, w: Vec3) -> Option<Vec2> {
         let rate = self.parameters_of(w)?;
         let image = self.at(1, 0) * rate.x + self.at(0, 1) * rate.y;
-        match classify((image - w).length(), ANGULAR_RESOLUTION) {
+        match classify((image - w).length(), RATE_RESOLUTION) {
             Comparison::Less | Comparison::Within => Some(rate),
             Comparison::Greater => None,
         }

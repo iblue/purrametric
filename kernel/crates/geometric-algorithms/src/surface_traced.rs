@@ -1423,6 +1423,12 @@ impl<'s> Search<'s> {
             {
                 continue;
             }
+            // On a fold of a surface no guide starts: the surfaces cut across there, but its rate along the tangent is
+            // lost to rounding. That is no touch, and a branch through the fold is traced from a seed on either side.
+            if self.pair.folds_at(seed) {
+                self.step_skipped("lies on a fold of a surface", &start);
+                continue;
+            }
             let (raw, singular) = self.branch(seed)?;
             self.step_branch(branches.len(), &start, &seed, &raw);
             if !raw.closed
@@ -3336,6 +3342,22 @@ impl<'s> Search<'s> {
                 }
             }
             let p = c.point;
+            if !c.ends.is_empty() && self.pair.folds_at(p) {
+                // On a fold of a surface the branches end where the march loses their rate: the surfaces meet there,
+                // and the second order at the point says nothing of the branches through it.
+                self.step_classify(&p, "Junction", "branches end on a fold of a surface");
+                for &(b, end) in &c.ends {
+                    branches[b].ends[end] = Some(points.len());
+                }
+                points.push(IntersectionPoint {
+                    position: p.position,
+                    uv_a: p.uv_a,
+                    uv_b: p.uv_b,
+                    kind: PointKind::Junction,
+                    hint: None,
+                });
+                continue;
+            }
             if !c.ends.is_empty() {
                 self.step_classify(&p, "NotConverged", "Q definite, but a branch ends here");
                 return Err(IntersectionError::NotConverged(p.position));

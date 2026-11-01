@@ -1,4 +1,84 @@
 blend.A | chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0); chain of 1 edges, convex, cross section Some(2.0)
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -22.60326303877384, y: -13.050000000000011, z: 0.0 }, x: Vec3 { x: 0.028066329653545097, y: 0.9996060629767001, z: 0.0 }, y: Vec3 { x: -0.9996060629767001, y: 0.028066329653545097, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: plane, cylinder r=15.052169146793542; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.05216914679354, y: 2.0 })
+fold.surface | torus R=13.05216914679354 r=2
+fold.facing | normal Vec3 { x: 0.019845892021038838, y: 0.7068282256460122, z: -0.7071067811865471 }, away from the centre Vec3 { x: 0.019845892021038314, y: 0.7068282256460122, z: -0.7071067811865471 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -22.60326303877384, y: -13.050000000000011, z: 7.0 }, x: Vec3 { x: 0.028066329653545097, y: 0.9996060629767001, z: 0.0 }, y: Vec3 { x: -0.9996060629767001, y: 0.028066329653545097, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: cylinder r=15.052169146793542, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.05216914679354, y: -2.0 })
+fold.surface | torus R=13.05216914679354 r=2
+fold.facing | normal Vec3 { x: 0.019845892021038838, y: 0.7068282256460122, z: 0.7071067811865471 }, away from the centre Vec3 { x: 0.019845892021038314, y: 0.7068282256460122, z: 0.7071067811865472 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 4.98773275126041e-7, y: -26.01352223387634, z: 0.0 }, x: Vec3 { x: 0.8498179264037806, y: 0.5270763625536421, z: 0.0 }, y: Vec3 { x: -0.5270763625536421, y: 0.8498179264037806, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: cylinder r=11.016006431132713, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.016006431132713, y: 2.0 })
+fold.surface | torus R=13.016006431132713 r=2
+fold.facing | normal Vec3 { x: 0.011402377497886617, y: -0.7070148412780284, z: -0.7071067811865476 }, away from the centre Vec3 { x: 0.011402377497886662, y: -0.7070148412780283, z: -0.7071067811865477 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 4.98773275126041e-7, y: -26.01352223387634, z: 7.0 }, x: Vec3 { x: 0.8498179264037806, y: 0.5270763625536421, z: 0.0 }, y: Vec3 { x: -0.5270763625536421, y: 0.8498179264037806, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: plane, cylinder r=11.016006431132713; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.016006431132713, y: -2.0 })
+fold.surface | torus R=13.016006431132713 r=2
+fold.facing | normal Vec3 { x: 0.011402377497886617, y: -0.7070148412780284, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.01140237749788666, y: -0.7070148412780282, z: 0.7071067811865477 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -3.8441472227646045e-14, y: -3.6552094684338954e-11, z: 0.0 }, x: Vec3 { x: -0.011842465146066438, y: -0.9999298755509128, z: 0.0 }, y: Vec3 { x: 0.9999298755509128, y: -0.011842465146066438, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 0.9999999999999998 }, mirrored: false }), both supports keep their shape: plane, cylinder r=14.999999999963451; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.99999999996345, y: 2.0 })
+fold.surface | torus R=12.99999999996345 r=2
+fold.facing | normal Vec3 { x: -0.008373887410748926, y: -0.7070571957130718, z: -0.7071067811865469 }, away from the centre Vec3 { x: -0.008373887410748918, y: -0.7070571957130717, z: -0.707106781186547 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -3.8441472227646045e-14, y: -3.6552094684338954e-11, z: 7.0 }, x: Vec3 { x: -0.011842465146066438, y: -0.9999298755509128, z: 0.0 }, y: Vec3 { x: 0.9999298755509128, y: -0.011842465146066438, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 0.9999999999999998 }, mirrored: false }), both supports keep their shape: cylinder r=14.999999999963451, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.99999999996345, y: -2.0 })
+fold.surface | torus R=12.99999999996345 r=2
+fold.facing | normal Vec3 { x: -0.008373887410748924, y: -0.7070571957130717, z: 0.707106781186547 }, away from the centre Vec3 { x: -0.008373887410748918, y: -0.7070571957130716, z: 0.707106781186547 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 4.98773275126041e-7, y: -26.01352223387634, z: 0.0 }, x: Vec3 { x: 0.8498179264037806, y: 0.5270763625536421, z: 0.0 }, y: Vec3 { x: -0.5270763625536421, y: 0.8498179264037806, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: cylinder r=11.016006431132713, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.01600643113271, y: 2.0 })
+fold.surface | torus R=13.01600643113271 r=2
+fold.facing | normal Vec3 { x: -0.6009120185340038, y: -0.37269927016481963, z: -0.7071067811865476 }, away from the centre Vec3 { x: -0.6009120185340036, y: -0.37269927016481924, z: -0.7071067811865477 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 4.98773275126041e-7, y: -26.01352223387634, z: 7.0 }, x: Vec3 { x: 0.8498179264037806, y: 0.5270763625536421, z: 0.0 }, y: Vec3 { x: -0.5270763625536421, y: 0.8498179264037806, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: plane, cylinder r=11.016006431132713; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.01600643113271, y: -2.0 })
+fold.surface | torus R=13.01600643113271 r=2
+fold.facing | normal Vec3 { x: -0.6009120185340034, y: -0.37269927016481946, z: 0.7071067811865479 }, away from the centre Vec3 { x: -0.6009120185340036, y: -0.37269927016481924, z: 0.7071067811865478 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 22.51666049839725, y: -13.00000000000107, z: 0.0 }, x: Vec3 { x: -0.8770040171378108, y: -0.4804830422857217, z: 0.0 }, y: Vec3 { x: 0.4804830422857217, y: -0.8770040171378108, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0000000000000002 }, mirrored: false }), both supports keep their shape: plane, cylinder r=15.000000000001103; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.000000000001105, y: 2.0 })
+fold.surface | torus R=13.000000000001105 r=2
+fold.facing | normal Vec3 { x: -0.6201354876459888, y: -0.3397528174453763, z: -0.7071067811865479 }, away from the centre Vec3 { x: -0.6201354876459887, y: -0.3397528174453762, z: -0.7071067811865479 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 22.51666049839725, y: -13.00000000000107, z: 7.0 }, x: Vec3 { x: -0.8770040171378108, y: -0.4804830422857217, z: 0.0 }, y: Vec3 { x: 0.4804830422857217, y: -0.8770040171378108, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0000000000000002 }, mirrored: false }), both supports keep their shape: cylinder r=15.000000000001103, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.000000000001105, y: -2.0 })
+fold.surface | torus R=13.000000000001105 r=2
+fold.facing | normal Vec3 { x: -0.6201354876459888, y: -0.3397528174453763, z: 0.7071067811865479 }, away from the centre Vec3 { x: -0.6201354876459887, y: -0.3397528174453763, z: 0.7071067811865479 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 22.541922045678305, y: 13.011477071373236, z: 0.0 }, x: Vec3 { x: -0.8781449575075103, y: 0.4783946421147846, z: 0.0 }, y: Vec3 { x: -0.4783946421147846, y: -0.8781449575075103, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=11.02115616866933, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.02115616866933, y: 2.0 })
+fold.surface | torus R=13.02115616866933 r=2
+fold.facing | normal Vec3 { x: 0.6209422543183332, y: -0.3382760955226757, z: -0.7071067811865476 }, away from the centre Vec3 { x: 0.6209422543183333, y: -0.33827609552267546, z: -0.7071067811865476 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 22.541922045678305, y: 13.011477071373236, z: 7.0 }, x: Vec3 { x: -0.8781449575075103, y: 0.4783946421147846, z: 0.0 }, y: Vec3 { x: -0.4783946421147846, y: -0.8781449575075103, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: plane, cylinder r=11.02115616866933; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.02115616866933, y: -2.0 })
+fold.surface | torus R=13.02115616866933 r=2
+fold.facing | normal Vec3 { x: 0.6209422543183332, y: -0.3382760955226757, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.6209422543183333, y: -0.33827609552267546, z: 0.7071067811865476 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -1.8333285572325053e-5, y: 26.099999999988793, z: 0.0 }, x: Vec3 { x: 0.8546131047060128, y: -0.5192652898709383, z: 0.0 }, y: Vec3 { x: 0.5192652898709383, y: 0.8546131047060128, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: plane, cylinder r=15.052153533228648; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.052153533228648, y: 2.0 })
+fold.surface | torus R=13.052153533228648 r=2
+fold.facing | normal Vec3 { x: 0.6043027216285106, y: -0.3671760077025387, z: -0.7071067811865476 }, away from the centre Vec3 { x: 0.6043027216285104, y: -0.36717600770253905, z: -0.7071067811865476 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -1.8333285572325053e-5, y: 26.099999999988793, z: 7.0 }, x: Vec3 { x: 0.8546131047060128, y: -0.5192652898709383, z: 0.0 }, y: Vec3 { x: 0.5192652898709383, y: 0.8546131047060128, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=15.052153533228648, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.052153533228648, y: -2.0 })
+fold.surface | torus R=13.052153533228648 r=2
+fold.facing | normal Vec3 { x: 0.6043027216285106, y: -0.3671760077025387, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.6043027216285104, y: -0.36717600770253905, z: 0.7071067811865476 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -22.530590821074, y: 13.008042675548388, z: 0.0 }, x: Vec3 { x: 0.8717363398147303, y: -0.4899752584023166, z: 0.0 }, y: Vec3 { x: 0.4899752584023166, y: 0.8717363398147303, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: cylinder r=11.017357177930103, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.017357177930101, y: 2.0 })
+fold.surface | torus R=13.017357177930101 r=2
+fold.facing | normal Vec3 { x: -0.6164106772897362, y: 0.34646482782990884, z: -0.7071067811865479 }, away from the centre Vec3 { x: -0.6164106772897361, y: 0.3464648278299089, z: -0.7071067811865478 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -22.530590821074, y: 13.008042675548388, z: 7.0 }, x: Vec3 { x: 0.8717363398147303, y: -0.4899752584023166, z: 0.0 }, y: Vec3 { x: 0.4899752584023166, y: 0.8717363398147303, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 0.9999999999999999 }, mirrored: false }), both supports keep their shape: plane, cylinder r=11.017357177930103; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.017357177930101, y: -2.0 })
+fold.surface | torus R=13.017357177930101 r=2
+fold.facing | normal Vec3 { x: -0.6164106772897362, y: 0.34646482782990884, z: 0.7071067811865479 }, away from the centre Vec3 { x: -0.616410677289736, y: 0.34646482782990884, z: 0.7071067811865478 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -3.631193123965204e-10, y: 2.0957457991244155e-10, z: 0.0 }, x: Vec3 { x: -0.8617573466901232, y: 0.5073206830256372, z: 0.0 }, y: Vec3 { x: -0.5073206830256372, y: -0.8617573466901232, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: plane, cylinder r=14.999999999580758; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.99999999958076, y: 2.0 })
+fold.surface | torus R=12.99999999958076 r=2
+fold.facing | normal Vec3 { x: -0.6093544635819125, y: 0.3587298952036189, z: -0.7071067811865478 }, away from the centre Vec3 { x: -0.6093544635819126, y: 0.3587298952036187, z: -0.7071067811865478 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -3.631193123965204e-10, y: 2.0957457991244155e-10, z: 7.0 }, x: Vec3 { x: -0.8617573466901232, y: 0.5073206830256372, z: 0.0 }, y: Vec3 { x: -0.5073206830256372, y: -0.8617573466901232, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=14.999999999580758, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.99999999958076, y: -2.0 })
+fold.surface | torus R=12.99999999958076 r=2
+fold.facing | normal Vec3 { x: -0.6093544635819125, y: 0.3587298952036189, z: 0.7071067811865478 }, away from the centre Vec3 { x: -0.6093544635819126, y: 0.3587298952036187, z: 0.7071067811865478 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -22.530590821074014, y: 13.00804267554841, z: 0.0 }, x: Vec3 { x: 0.03174871413588094, y: -0.9994958825081364, z: 0.0 }, y: Vec3 { x: 0.9994958825081364, y: 0.03174871413588094, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 1.0000000000000002 }, mirrored: false }), both supports keep their shape: cylinder r=11.017357177930126, plane; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.017357177930128, y: 2.0 })
+fold.surface | torus R=13.017357177930128 r=2
+fold.facing | normal Vec3 { x: -0.02244973105943462, y: 0.7067503162895362, z: -0.7071067811865472 }, away from the centre Vec3 { x: -0.02244973105943494, y: 0.7067503162895361, z: -0.7071067811865471 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -22.530590821074014, y: 13.00804267554841, z: 7.0 }, x: Vec3 { x: 0.03174871413588094, y: -0.9994958825081364, z: 0.0 }, y: Vec3 { x: 0.9994958825081364, y: 0.03174871413588094, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 1.0000000000000002 }, mirrored: false }), both supports keep their shape: plane, cylinder r=11.017357177930126; r = 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 13.017357177930128, y: -2.0 })
+fold.surface | torus R=13.017357177930128 r=2
+fold.facing | normal Vec3 { x: -0.02244973105943462, y: 0.7067503162895362, z: 0.7071067811865472 }, away from the centre Vec3 { x: -0.022449731059434947, y: 0.7067503162895363, z: 0.7071067811865472 }: reversed false
 blend.B1 | torus R=13.05216914679354 r=2: normal_reversed false, radius 2, width 2.0000
 blend.B1 | torus R=13.05216914679354 r=2: normal_reversed false, radius 2, width 2.0000
 blend.B1 | torus R=13.016006431132713 r=2: normal_reversed false, radius 2, width 2.0000

@@ -1,4 +1,12 @@
 blend.A | chain of 1 edges, convex, cross section Some(76.2); chain of 1 edges, convex, cross section Some(76.2)
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -112.68742382526398, y: 5.3689684718847275, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: plane, cylinder r=76.2; r = 76.2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -0.0, y: 76.2 })
+fold.surface | sphere r=76.2
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: -0.7071067811865475 }, away from the centre Vec3 { x: 0.7071067811865476, y: 0.0, z: -0.7071067811865476 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: -112.68742382526398, y: 5.3689684718847275, z: 152.4 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=76.2, plane; r = 76.2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 0.0, y: -76.2 })
+fold.surface | sphere r=76.2
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865475 }, away from the centre Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865476 }: reversed false
 blend.B1 | sphere r=76.2: normal_reversed false, radius 76.2, width 76.2000
 blend.B1 | sphere r=76.2: normal_reversed false, radius 76.2, width 76.2000
 blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
