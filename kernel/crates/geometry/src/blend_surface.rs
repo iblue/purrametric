@@ -4373,7 +4373,7 @@ mod tests {
         let line = Curve::Line(Line::new(at, Vec3::X));
         let on_surface = PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::X));
         let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0);
-        let centre = Vec3::new(0.0, 5.0_f64.sqrt(), 3.0);
+        let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
         let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X));
         let blend = BlendSurface::new(
