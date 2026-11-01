@@ -782,11 +782,16 @@ impl SurfacePair {
 
     /// True if the surfaces cut across at `p` but one of them does not resolve the rate of their common tangent: `p`
     /// lies on a fold of that surface, as on the continuation of a blend surface, where no node exists
-    /// ([`SurfaceDerivatives::resolved_parameters_of`]) although the surfaces do not touch.
+    /// ([`SurfaceDerivatives::resolved_parameters_of`]) although the surfaces do not touch. Only a surface whose type
+    /// can fold ([`Surface::can_fold`]) has a fold: a pair of two others has none, and is answered without evaluating.
     ///
     /// # Cost
-    /// Both surfaces with their first derivatives.
+    /// Nothing for a pair of surfaces that cannot fold; otherwise both surfaces with their first derivatives.
     pub fn folds_at(&self, p: GuidePoint) -> bool {
+        let (fold_a, fold_b) = (self.a.can_fold(), self.b.can_fold());
+        if !fold_a && !fold_b {
+            return false;
+        }
         let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 1);
         let db = self.b.derivatives(p.uv_b.x, p.uv_b.y, 1);
         let (Some(na), Some(nb)) = (da.normal(), db.normal()) else {
@@ -796,7 +801,8 @@ impl SurfacePair {
         match classify(cross.length(), ANGULAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => false,
             Comparison::Greater => cross.normalized().is_some_and(|tangent| {
-                da.resolved_parameters_of(tangent).is_none() || db.resolved_parameters_of(tangent).is_none()
+                (fold_a && da.resolved_parameters_of(tangent).is_none())
+                    || (fold_b && db.resolved_parameters_of(tangent).is_none())
             }),
         }
     }

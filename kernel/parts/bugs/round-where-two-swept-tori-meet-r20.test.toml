@@ -1,16 +1,15 @@
-description = "The part of fillet/round-where-two-swept-tori-meet with r = 20. It aborted: with the touch zones found at its ends a branch of the cut was built anew over the range of the walk, whose pieces in a zone did not reach that far (t lies beyond the reach of the intersection curve). The branch now reaches as far as its pieces. The cut of the sheet with the face fails to converge from there, so that the fillet fails cleanly, as at r = 25 and 30; r = 10, 15 and 40 build."
+description = "The part of fillet/round-where-two-swept-tori-meet with r = 20. It aborted: with the touch zones found at its ends a branch of the cut was built anew over the range of the walk, whose pieces in a zone did not reach that far (t lies beyond the reach of the intersection curve). The branch now reaches as far as its pieces. Then the cut of the sheet with the face failed to converge from there (NotConverged), so that the fillet failed cleanly: the plane cuts the blend where its band folds, and the candidates on the fold were classified by the second order there, which is noise, as a crossing whose half branches the fold does not have, and a branch end beside it as a touch. With the candidates on a fold resolved first as a junction on the fold, and the start points of the blend searched along its cross sections, the cut converges and the round builds, as at r = 10, 15 and 40. The fold of the band runs beside the face, and the check for folds left out the cells outside the face only since then: before, it ran for more than 25 minutes."
 
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.IntersectionFailed"
+# Not checked by hand: the values are the kernel's, of the same faces, edges and vertices as the round at r = 9 of the
+# part with the arcs the other way round.
 
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
-faces = 8
-edges = 18
-vertices = 12
+faces = 9
+edges = 21
+vertices = 14
 genus = 0
-volume = 1073362.5537297672
-area = 156104.09461141273
-centroid = [-336.29510297559375, -60.612715976455576, 9.63842429843213]
+volume = 1080664.5418602952
+area = 156515.6957504369
+centroid = [-337.25768672936965, -60.798741085286466, 9.622368004053051]

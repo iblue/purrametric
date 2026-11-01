@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "066219a312b2bddc",
+  "hash": "092f7bc6540cdf7c",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 65,
       "vertices": 42,
       "genus": 1,
-      "volume": 1873596.2861671965,
-      "area": 205424.9841507303,
+      "volume": 1873596.2861671592,
+      "area": 205424.98415072693,
       "centroid": [
-        124.68977409234586,
-        5.1879788808498475,
-        22.375772817904803
+        124.68977409234557,
+        5.187978880850356,
+        22.37577281790457
       ],
       "min": [
         0.0,
@@ -135,7 +135,7 @@
         "QuadratureIntervals": 75,
         "RootSteps": 1061,
         "SubdivisionPairs": 146,
-        "SurfaceEvaluations": 7657,
+        "SurfaceEvaluations": 7653,
         "SurfaceIntersections": 9
       }
     },
@@ -143,19 +143,19 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 69,
-        "CurveEvaluations": 81781,
-        "CurveSurfaceIntersections": 126,
+        "CurveEvaluations": 91289,
+        "CurveSurfaceIntersections": 174,
         "Fits": 74,
         "LeafCopies": 28,
-        "MarchingSteps": 677,
-        "NewtonSolves": 3460,
-        "NewtonSteps": 3396,
+        "MarchingSteps": 673,
+        "NewtonSolves": 3544,
+        "NewtonSteps": 3435,
         "NotConverged": 30,
-        "Projections": 17942,
-        "QuadratureIntervals": 1240,
-        "RootSteps": 10658,
-        "SubdivisionPairs": 362,
-        "SurfaceEvaluations": 96769,
+        "Projections": 19982,
+        "QuadratureIntervals": 1248,
+        "RootSteps": 11301,
+        "SubdivisionPairs": 2014,
+        "SurfaceEvaluations": 106424,
         "SurfaceIntersections": 24
       }
     }

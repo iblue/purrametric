@@ -241,29 +241,13 @@ impl AnalyticSurface for Torus {
         !self.is_spindle()
     }
 
-    /// σ·(√((ρ_p − R)² + h²) − r), the distance to the circle of the tube in the half plane of `p`, gradient the
-    /// direction from that circle. Not smooth on the middle circle of the tube and on the axis.
+    /// [`Torus::tube_distance`], which for R > r is the distance from the torus.
     ///
     /// # Preconditions
     /// R > r ([`AnalyticSurface::is_implicit`]).
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
         assert!(self.is_implicit(), "the signed distance of a torus needs R > r");
-        let l = self.frame.local(p);
-        let (rho, radial) = self.frame.radial_of(l);
-        let (a, h) = (rho - self.major, l.z);
-        let tube = Vec2::new(a, h).length();
-        let sigma = self.frame.sigma();
-        let gradient = if compare_exact(
-            tube,
-            0.0,
-            "a length as computed: only 0 has no direction, any other is the direction from the middle circle",
-        ) == Ordering::Greater
-        {
-            (radial * a + self.frame.z() * h) * (1.0 / tube)
-        } else {
-            radial
-        };
-        (sigma * (tube - self.minor), gradient * sigma)
+        self.tube_distance(p)
     }
 
     /// (atan2(b, a), atan2(h, ρ_p − R)): the nearest point lies in the half plane of `p`, on the circle of the tube in
@@ -299,14 +283,66 @@ impl AnalyticSurface for Torus {
         self.frame.local(p).azimuth()
     }
 
-    /// The directions σ·(cos v·r(u) + sin v·z) from the middle circle of the tube to the points of the box: u over the
-    /// angles about the axis within which the box lies ([`Frame::spread_of`]), and v over the angles under which the
-    /// rectangle of the box in the half plane of the profile, its distances from the axis less R by its heights,
-    /// appears from the middle circle (a rectangle that does not hold the circle lies within half a turn of the
-    /// direction to its centre, and its extreme angles lie at its corners); then the normal cone over that range of
-    /// (u, v). No statement where the box may reach the axis or the rectangle holds the middle circle.
+    /// [`Torus::tube_gradient_cone`].
+    ///
+    /// # Preconditions
+    /// R > r ([`AnalyticSurface::is_implicit`]); `bounds` is finite and not empty.
     fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
         assert!(self.is_implicit(), "the gradient cone of a torus needs R > r");
+        self.tube_gradient_cone(bounds)
+    }
+}
+
+impl Torus {
+    /// σ·(√((ρ_p − R)² + h²) − r) and its gradient, a unit vector: the distance of `p` from the point of the middle
+    /// circle in the half plane of `p` (for R < 0 the point of the circle of radius |R| opposite to it), less r, with
+    /// the gradient the direction from that point. For R > r it is the signed distance from the torus
+    /// ([`AnalyticSurface::signed_distance`]). For every torus it vanishes on the torus (the arc of the profile in the
+    /// half plane of each point is the circle of radius r about that point) and is 1-Lipschitz in space: the distance
+    /// from the nearest point of the middle circle (for R < 0 from the farthest one), a distance from a set or the
+    /// largest of the distances from its points, each of which changes by at most as much as the point moves. Not
+    /// smooth on the middle circle and on the axis.
+    ///
+    /// Addition: the signed distance of a spindle torus is not a distance near the whole surface (near the poles a
+    /// point lies nearer to a pole than to the circle of the tube in its half plane), but a search that needs only a
+    /// function of space that vanishes on the surface and changes no faster than a distance can take this one.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tube_distance(&self, p: Vec3) -> (f64, Vec3) {
+        let l = self.frame.local(p);
+        let (rho, radial) = self.frame.radial_of(l);
+        let (a, h) = (rho - self.major, l.z);
+        let tube = Vec2::new(a, h).length();
+        let sigma = self.frame.sigma();
+        let gradient = if compare_exact(
+            tube,
+            0.0,
+            "a length as computed: only 0 has no direction, any other is the direction from the middle circle",
+        ) == Ordering::Greater
+        {
+            (radial * a + self.frame.z() * h) * (1.0 / tube)
+        } else {
+            radial
+        };
+        (sigma * (tube - self.minor), gradient * sigma)
+    }
+
+    /// A cone that surely contains the gradient of [`Torus::tube_distance`] at every point of `bounds`, as
+    /// [`AnalyticSurface::gradient_cone`] has it for R > r: the directions σ·(cos v·r(u) + sin v·z) from the middle
+    /// circle of the tube to the points of the box: u over the angles about the axis within which the box lies
+    /// ([`Frame::spread_of`]), and v over the angles under which the rectangle of the box in the half plane of the
+    /// profile, its distances from the axis less R by its heights, appears from the middle circle (a rectangle that
+    /// does not hold the circle lies within half a turn of the direction to its centre, and its extreme angles lie at
+    /// its corners); then the normal cone over that range of (u, v). No statement where the box may reach the axis or
+    /// the rectangle holds the middle circle.
+    ///
+    /// # Preconditions
+    /// `bounds` is finite and not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tube_gradient_cone(&self, bounds: &Box3) -> NormalCone {
         let spread = self.frame.spread_of(bounds);
         let Some(half) = spread.half_angle() else {
             return NormalCone::all();
@@ -367,6 +403,82 @@ mod tests {
             Torus::new(frame(), 2.0, 8.0),
             Torus::new(frame(), -1.0, 2.0),
         ]
+    }
+
+    #[test]
+    fn the_tube_distance_vanishes_on_every_torus_and_is_its_signed_distance_on_a_ring() {
+        for t in tori() {
+            let (lo, hi) = if t.is_spindle() {
+                (-t.spindle_end(), t.spindle_end())
+            } else {
+                (-PI, PI)
+            };
+            for k in 0..=8 {
+                let (u, v) = (0.7 * f64::from(k), lo + (hi - lo) * f64::from(k) / 8.0);
+                let (d, gradient) = t.tube_distance(t.eval(u, v));
+                assert!(d.abs() < 1e-12, "{t:?} at ({u}, {v}): {d}");
+                if k % 8 != 0 || !t.is_spindle() {
+                    // Off the poles the gradient is the normal of the surface.
+                    assert!((gradient - t.normal(u, v)).length() < 1e-12, "{t:?} at ({u}, {v})");
+                }
+                let q = t.eval(u, v) + Vec3::new(0.3, -0.2, 0.1);
+                if !t.is_spindle() {
+                    assert_eq!(t.tube_distance(q), t.signed_distance(q));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_tube_distance_changes_no_faster_than_the_point_moves() {
+        // Pairs of points across the axis and the middle circle, where it is not smooth, and far from both.
+        let points = [
+            Vec3::new(0.1, 0.2, 0.3),
+            Vec3::new(-0.2, 0.1, -0.4),
+            Vec3::new(2.5, 1.0, -1.0),
+            Vec3::new(-3.0, 4.0, 2.0),
+            Vec3::new(0.5, 1.0, 5.0),
+        ];
+        for t in tori() {
+            for &p in &points {
+                for &q in &points {
+                    let (dp, dq) = (t.tube_distance(p).0, t.tube_distance(q).0);
+                    assert!(
+                        (dp - dq).abs() <= p.dist(q) * (1.0 + 1e-12),
+                        "{t:?} between {p:?} and {q:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_tube_gradient_cone_holds_the_gradient_at_every_point_of_the_box_on_a_spindle() {
+        // The special case against the general one: on a ring torus the cone of the signed distance.
+        let ring = tori()[0];
+        let probe = Box3::new(Vec3::new(3.0, 0.5, -0.5), Vec3::new(3.5, 1.0, 0.0));
+        assert_eq!(ring.tube_gradient_cone(&probe), ring.gradient_cone(&probe));
+        for t in [tori()[2], tori()[3]] {
+            for corner in [
+                Vec3::new(4.0, 1.0, 2.0),
+                Vec3::new(-6.0, 2.0, -3.0),
+                Vec3::new(1.0, 7.0, 6.0),
+            ] {
+                let b = Box3::new(corner, corner + Vec3::new(0.4, 0.3, 0.5));
+                let cone = t.tube_gradient_cone(&b);
+                assert!(
+                    !cone.is_all(),
+                    "{t:?} over {b:?}: a box away from the axis and the middle circle"
+                );
+                for i in 0..=4 {
+                    for j in 0..=4 {
+                        let s = (f64::from(i) / 4.0, f64::from(j) / 4.0);
+                        let p = b.min + Vec3::new(0.4 * s.0, 0.3 * s.1, 0.5 * (s.0 + s.1) / 2.0);
+                        assert!(cone.contains(t.tube_distance(p).1), "{t:?} at {p:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

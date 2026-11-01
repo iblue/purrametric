@@ -122,7 +122,7 @@
         "QuadratureIntervals": 3320,
         "RootSteps": 26374,
         "SubdivisionPairs": 1356,
-        "SurfaceEvaluations": 131295,
+        "SurfaceEvaluations": 131219,
         "SurfaceIntersections": 108
       }
     }

@@ -1,39 +1,37 @@
 {
   "test": "bugs/round-where-two-swept-tori-meet-r20",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "Fillet 2",
-    "error": "Operation.Blend.IntersectionFailed"
+    "type": "built"
   },
-  "hash": "5f59b3d09558bf38",
+  "hash": "7b516cb87e7a204e",
   "bodies": [
     {
       "name": "Sweep 2 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 18,
-      "vertices": 12,
+      "faces": 9,
+      "edges": 21,
+      "vertices": 14,
       "genus": 0,
-      "volume": 1073362.5537297672,
-      "area": 156104.09461141273,
+      "volume": 1080664.5418602952,
+      "area": 156515.6957504369,
       "centroid": [
-        -336.29510297559375,
-        -60.612715976455576,
-        9.63842429843213
+        -337.25768672936965,
+        -60.798741085286466,
+        9.622368004053051
       ],
       "min": [
         -668.5708832871834,
         -298.466922008071,
-        -0.30034068496467164
+        -4.988215512395943
       ],
       "max": [
         3.1497193901526504e-19,
         65.11821360505894,
-        25.109790139763394
+        40.05167779580963
       ],
       "faceNames": [
+        "Fillet 2 · Blend(Edge(Sweep 2 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2), Sweep 3 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 3) ‹Sweep 3: Twin, Around(Sweep 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›))›))",
         "Merged(Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2), Sweep 3 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 3))",
         "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
         "Sweep 2 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2)",
@@ -88,26 +86,27 @@
         "QuadratureIntervals": 982,
         "RootSteps": 2289,
         "SubdivisionPairs": 227,
-        "SurfaceEvaluations": 8344,
+        "SurfaceEvaluations": 8340,
         "SurfaceIntersections": 5
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 19,
-        "CurveEvaluations": 108772,
-        "CurveSurfaceIntersections": 37,
+        "Classifications": 21,
+        "CurveEvaluations": 116590,
+        "CurveSurfaceIntersections": 96,
         "Fits": 14,
-        "LeafCopies": 6,
-        "MarchingSteps": 638,
-        "NewtonSolves": 7208,
-        "NewtonSteps": 8926,
-        "NotConverged": 160,
-        "Projections": 13598,
-        "RootSteps": 1676,
-        "SubdivisionPairs": 1523,
-        "SurfaceEvaluations": 241842,
+        "LeafCopies": 22,
+        "MarchingSteps": 660,
+        "NewtonSolves": 6781,
+        "NewtonSteps": 8768,
+        "NotConverged": 210,
+        "Projections": 14905,
+        "QuadratureIntervals": 5202,
+        "RootSteps": 2079,
+        "SubdivisionPairs": 2296,
+        "SurfaceEvaluations": 295196,
         "SurfaceIntersections": 1
       }
     }

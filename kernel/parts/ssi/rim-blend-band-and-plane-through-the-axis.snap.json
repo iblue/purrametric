@@ -15,8 +15,8 @@
         "deviation": 0.00001,
         "samples": [
           [
-            1.576611801460327,
-            4.744923065129257,
+            1.5766118014603292,
+            4.744923065129256,
             2.0
           ],
           [
@@ -69,8 +69,8 @@
           "limit": null
         },
         "position": [
-          1.576611801460327,
-          4.744923065129257,
+          1.5766118014603292,
+          4.744923065129256,
           2.0
         ],
         "hint": null
@@ -89,24 +89,24 @@
       }
     ]
   },
-  "hash": "70dcf7d9ffa77514",
+  "hash": "be1b8ba55ebf8baa",
   "counters": [
     {
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 252,
+        "CurveEvaluations": 219,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 1,
         "Fits": 1,
         "MarchingSteps": 128,
-        "NewtonSolves": 399,
-        "NewtonSteps": 266,
-        "Projections": 7,
+        "NewtonSolves": 400,
+        "NewtonSteps": 269,
+        "Projections": 27,
         "QuadratureIntervals": 8,
-        "RootSteps": 7,
-        "SubdivisionPairs": 1,
-        "SurfaceEvaluations": 2836,
+        "RootSteps": 6,
+        "SubdivisionPairs": 40,
+        "SurfaceEvaluations": 2843,
         "SurfaceIntersections": 1
       }
     }

@@ -45,6 +45,7 @@ points = 2
 
 [budget]
 surface_evaluations = 3500
-subdivision_pairs = 53
+# Cells of the way along the cross sections.
+subdivision_pairs = 68
 newton_solves = 470
 time_ms = 10.0

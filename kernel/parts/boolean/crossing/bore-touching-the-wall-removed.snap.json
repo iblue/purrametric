@@ -71,12 +71,12 @@
         "FaceIntersections": 1,
         "LeafCopies": 2,
         "MarchingSteps": 770,
-        "NewtonSolves": 2852,
+        "NewtonSolves": 2860,
         "NewtonSteps": 2800,
-        "Projections": 642,
+        "Projections": 658,
         "RootSteps": 343,
         "SubdivisionPairs": 303,
-        "SurfaceEvaluations": 20163,
+        "SurfaceEvaluations": 20199,
         "SurfaceIntersections": 1
       }
     }

@@ -9,7 +9,7 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
     largest_exact, total_order_key,
@@ -224,7 +224,14 @@ pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// and its centre whose normals point apart (a negative product): across a fold S_u × S_v turns over, so that the
 /// normals of its two sides point apart by nearly a half turn at any distance, while on a regular surface a cell of
 /// that size turns its normal by far less. The cell is a fold of the face if its centre lies inside it. Cells that touch
-/// a pole are left out: around a pole the normals of a regular surface fan over every direction.
+/// a pole are left out: around a pole the normals of a regular surface fan over every direction. So is a cell that no
+/// curve of the loops crosses (it meets none of their boxes per span, [`boundary_boxes`]) and whose centre lies outside
+/// the face: it lies wholly outside, and so do its smaller cells.
+///
+/// Decision: cells outside the face are left out before they are halved, not only at the minimum size. A fold of the
+/// surface that runs outside the face through its range of (u, v) took the halving down to the minimum size along its
+/// whole length, a classification at each cell: on the round r = 20 where two swept tori meet, a fold beside the face,
+/// whose loop has a curve of 582 spans, kept the check busy for more than 25 minutes, and 0.23 s with this test.
 ///
 /// Decision: the cones, because they bound every normal of a cell and so see a fold however narrow, also between the
 /// points of a mesh; on a regular face a few levels of cells suffice, and along a fold the search goes down one chain
@@ -241,7 +248,8 @@ pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// # Cost
 /// Nothing on a surface that cannot fold; otherwise the layout of the face for its range, a normal cone and five
 /// normals per cell, a few cells on a regular face and about four per level of halving down to the minimum size along
-/// a fold, one classification per cell whose normals point apart there.
+/// a fold inside the face, one classification per cell whose normals point apart there; the boxes of the spans of the
+/// curves of the loops once, and a classification per cell with a wide cone that none of them meets.
 fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     let surface = face.surface();
     if !surface.can_fold() {
@@ -249,6 +257,7 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     }
     let minimum = MIN_FEATURE_FACTOR * face.largest_edge_tolerance();
     let pole_tol = face.largest_edge_tolerance();
+    let mut boundary: Option<Vec<Box2>> = None;
     let mut cells = vec![face.uv_box()];
     while let Some(cell) = cells.pop() {
         let narrow = compare_exact(
@@ -267,6 +276,15 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
             Vec2::new(cell.min.x, cell.max.y),
         ];
         if corners.iter().any(|&c| surface.is_pole(c, pole_tol)) {
+            continue;
+        }
+        // A cell that no curve of the loops crosses lies wholly inside the face or wholly outside it, as its centre
+        // does: outside it holds no fold of the face, and its smaller cells need no look.
+        let crossed = boundary
+            .get_or_insert_with(|| boundary_boxes(face))
+            .iter()
+            .any(|b| b.intersects(&cell));
+        if !crossed && face.classify(cell.center()) == Containment::Outside {
             continue;
         }
         let halve = compare_exact(
@@ -293,6 +311,21 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
         }
     }
     None
+}
+
+/// The boxes in the parameter plane of the curves of the loops of `face`, one per span of each curve over the range of
+/// its edge: a bound of the boundary of the face, so that a cell that meets none of them is crossed by no edge.
+///
+/// # Cost
+/// The box of every span of every curve of the loops, once per face.
+fn boundary_boxes(face: FaceRef<'_>) -> Vec<Box2> {
+    let mut boxes = Vec::new();
+    for lane in face.lanes() {
+        let (t0, t1) = (lane.edge().t0(), lane.edge().t1());
+        let pcurve = lane.pcurve();
+        boxes.extend(pcurve.spans(t0, t1).windows(2).map(|w| pcurve.bounding_box(w[0], w[1])));
+    }
+    boxes
 }
 
 /// The point of `face` at the centre of `cell` if the normals S_u × S_v at the `corners` of the cell and at its centre

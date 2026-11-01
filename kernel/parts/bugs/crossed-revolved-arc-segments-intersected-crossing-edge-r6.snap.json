@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "02799ec3825fd676",
+  "hash": "1f0a53d40bd5b5cb",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -28,7 +28,7 @@
       "max": [
         69.9436584223852,
         9.693520801399274,
-        48.17336950190038
+        48.173369501900396
       ],
       "faceNames": [
         "Fillet 10 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›))",
@@ -81,7 +81,7 @@
         "QuadratureIntervals": 914,
         "RootSteps": 5039,
         "SubdivisionPairs": 179,
-        "SurfaceEvaluations": 49858,
+        "SurfaceEvaluations": 49842,
         "SurfaceIntersections": 9
       }
     },
@@ -89,18 +89,18 @@
       "feature": "Fillet 10",
       "counters": {
         "Classifications": 20,
-        "CurveEvaluations": 23581,
-        "CurveSurfaceIntersections": 12,
+        "CurveEvaluations": 23696,
+        "CurveSurfaceIntersections": 20,
         "Fits": 7,
         "LeafCopies": 16,
         "MarchingSteps": 256,
-        "NewtonSolves": 1440,
-        "NewtonSteps": 1625,
-        "Projections": 1723,
+        "NewtonSolves": 1449,
+        "NewtonSteps": 1634,
+        "Projections": 1939,
         "QuadratureIntervals": 1704,
-        "RootSteps": 1316,
-        "SubdivisionPairs": 19,
-        "SurfaceEvaluations": 55956,
+        "RootSteps": 1323,
+        "SubdivisionPairs": 190,
+        "SurfaceEvaluations": 56174,
         "SurfaceIntersections": 1
       }
     }
