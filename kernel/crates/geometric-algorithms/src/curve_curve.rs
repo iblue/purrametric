@@ -276,7 +276,7 @@ fn intersect(
         tol,
         plane,
     };
-    let swapped = || Ok(intersect(b, a, (s0, s1), (t0, t1), tol, plane)?.swapped());
+    let swapped = || Ok(pair.restated(intersect(b, a, (s0, s1), (t0, t1), tol, plane)?));
     match (a, b) {
         (Curve::Line(x), Curve::Line(y)) => Ok(pair.line_line(x, y)),
         (Curve::Line(x), Curve::Circle(y)) => Ok(pair.line_circle(x, y)),
@@ -541,8 +541,20 @@ impl Pair<'_> {
         self.overlap_with(ta, tb, sa, sb)
     }
 
-    /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which a projection cannot
-    /// tell where the section is a whole closed curve (both ends are the same point).
+    /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which the overlap keeps. The
+    /// section on `b` that the checks measure runs from `sa` in its direction (along `b` where the tangents agree at the
+    /// middle of the section, otherwise against it): on a closed `b` to the representative of `sb` it reaches first, a
+    /// whole turn where that is `sa` itself ([`CurveOverlap::second_range`], which reads the overlap so); otherwise
+    /// between `sa` and `sb`.
+    ///
+    /// Decision: the end on a closed `b` reached in the direction of the section, not the larger of the two
+    /// projections. Two closed curves that lie on each other over whole turns (a contact curve of a ring piece on the
+    /// ring edge of its support, two such contact curves of a full round) project both ends of the run onto one
+    /// point, and a section whose seam on `b` lies elsewhere than on `a` has its ends on either side of the seam of `b`:
+    /// the range between the projections was empty or the rest of the turn, the overlap failed its check, and every
+    /// start value within the tolerance became a candidate whose contact the probe decided, one tangential point after
+    /// up to 46 s. Rejected: splitting the run at the seam of `b`, which leaves two sections where the curves lie on
+    /// each other in one piece, as [`CurveOverlap::second_range`] explains.
     fn overlap_with(&self, ta: f64, tb: f64, sa: f64, sb: f64) -> Option<CurveOverlap> {
         // The ends as the run or the closed form gives them; their distance in space decides the length.
         let reversed = compare_exact(
@@ -553,10 +565,25 @@ impl Pair<'_> {
         if reversed || !is_longer_than(self.a, ta, tb, self.tol) {
             return None;
         }
-        let (lo, hi) = (
-            smaller_exact(sa, sb, "the ends of the section on the second curve, in either order"),
-            larger_exact(sa, sb, "the ends of the section on the second curve, in either order"),
-        );
+        let middle = (ta + tb) / 2.0;
+        let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+        let along = self.a.derivative(middle).dot(self.b.derivative(sm));
+        // The tangents of curves that lie on each other are parallel or opposite: the sign of their product is far
+        // from zero.
+        let same_direction = compare_exact(
+            along,
+            0.0,
+            "the product of the tangents of curves on each other, far from zero: its sign",
+        ) == Ordering::Greater;
+        let section = CurveOverlap {
+            t0: ta,
+            t1: tb,
+            s0: sa,
+            s1: sb,
+            same_direction,
+            deviation: 0.0,
+        };
+        let (lo, hi) = section.second_range(self.b.period());
         // The checks of the largest distance need a range on the second curve; how long it is in space they decide.
         if compare_exact(lo, hi, "the ordered ends on the second curve, equal ones no range") != Ordering::Less {
             return None;
@@ -571,26 +598,13 @@ impl Pair<'_> {
         let DistanceCheck::Within(back) = max_distance_between(self.b, &onto_a, lo, hi, limit) else {
             return None;
         };
-        let middle = (ta + tb) / 2.0;
-        let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
-        let along = self.a.derivative(middle).dot(self.b.derivative(sm));
         Some(CurveOverlap {
-            t0: ta,
-            t1: tb,
-            s0: sa,
-            s1: sb,
-            // The tangents of curves that lie on each other are parallel or opposite: the sign of their product is
-            // far from zero.
-            same_direction: compare_exact(
-                along,
-                0.0,
-                "the product of the tangents of curves on each other, far from zero: its sign",
-            ) == Ordering::Greater,
             deviation: larger_exact(
                 there,
                 back,
                 "the largest distances in both directions, the larger of which is the deviation; a tie changes nothing",
             ),
+            ..section
         })
     }
 
@@ -1070,20 +1084,7 @@ impl Pair<'_> {
             |lo, hi| mapped.push((lo, hi)),
         )?;
         for (lo, hi) in mapped {
-            let (ta, _) = onto_a.project(self.b.eval(lo));
-            let (tb, _) = onto_a.project(self.b.eval(hi));
-            runs.push((
-                smaller_exact(
-                    ta,
-                    tb,
-                    "the ends of a run carried onto the first curve, in either order",
-                ),
-                larger_exact(
-                    ta,
-                    tb,
-                    "the ends of a run carried onto the first curve, in either order",
-                ),
-            ));
+            self.carry_run(onto_a, (lo, hi), &mut runs);
         }
         runs.sort_by(|x, y| {
             compare_exact(
@@ -1145,6 +1146,100 @@ impl Pair<'_> {
         }
         Ok(self.finish(self.join_shallow(points), overlaps))
     }
+    /// Carries the run [lo, hi] of `b` onto `a` (prepared as `onto_a`) and adds it to `runs`: between the feet of its
+    /// ends, ascending. On a closed `a` a run whose foot of its middle lies outside that interval passes the seam of
+    /// the range of `a` (or, on a range of less than a period, the part of `a` outside it): its parts from the later
+    /// foot to the end of the range and from the start of the range to the earlier foot. A run over a whole turn of
+    /// both curves has its ends on one foot and covers the range.
+    ///
+    /// Decision: the foot of the middle tells a run across the seam from the rest of the turn, which the two feet of
+    /// the ends alone do not: the rest of the turn joined the runs beside it to a section over the whole range that
+    /// claimed what `b` does not reach.
+    ///
+    /// # Cost
+    /// Two projections onto `a`, a third on a closed `a`.
+    fn carry_run(&self, onto_a: &Onto<'_>, (lo, hi): (f64, f64), runs: &mut Vec<(f64, f64)>) {
+        let (ta, _) = onto_a.project(self.b.eval(lo));
+        let (tb, _) = onto_a.project(self.b.eval(hi));
+        let (first, last) = (
+            smaller_exact(
+                ta,
+                tb,
+                "the ends of a run carried onto the first curve, in either order",
+            ),
+            larger_exact(
+                ta,
+                tb,
+                "the ends of a run carried onto the first curve, in either order",
+            ),
+        );
+        if self.a.period().is_some() {
+            let (middle, _) = onto_a.project(self.b.eval((lo + hi) / 2.0));
+            // Feet on one curve, compared exactly: the middle lies between the ends or it does not.
+            let inside = compare_exact(first, middle, "feet on one curve, of the same parameter") != Ordering::Greater
+                && compare_exact(middle, last, "feet on one curve, of the same parameter") != Ordering::Greater;
+            if !inside {
+                runs.push((last, self.t1));
+                runs.push((self.t0, first));
+                return;
+            }
+        }
+        runs.push((first, last));
+    }
+
+    /// The intersection `x` of `b` with `a` (the roles swapped) stated with `a` first ([`CurveIntersection::swapped`]),
+    /// its sections on a closed `a` by their range on `a` ([`CurveOverlap::second_range`] of `x`), which runs from the
+    /// end at the start of the section on `b` in its direction and is a whole turn where both ends are one point. A
+    /// section whose range leaves the range of `a` is moved by whole periods onto it and split at its ends
+    /// ([`periods_meeting`]), each part confirmed as an overlap of its own ([`Pair::overlap`]). The sections of the first
+    /// curve lie within its range, those of the second may run across its seam.
+    ///
+    /// Decision: the parts confirmed anew, not cut from the section: the parameter of `b` at a cut is known only by
+    /// projection, and the checks of the part are those of any section. Rejected: the sections as swapped, whose range
+    /// on `a` was a single point for a whole turn and ran backwards across the seam, while the callers read it as a
+    /// range of the edge or of the contact curve they asked for.
+    ///
+    /// # Cost
+    /// That of [`CurveIntersection::swapped`]; per section that leaves the range the checks of each part.
+    fn restated(&self, x: CurveIntersection) -> CurveIntersection {
+        let Some(period) = self.a.period() else {
+            return x.swapped();
+        };
+        if x.overlaps.is_empty() {
+            return x.swapped();
+        }
+        let own = Range::new(self.t0, self.t1);
+        let mut overlaps = Vec::with_capacity(x.overlaps.len());
+        for o in &x.overlaps {
+            let (lo, hi) = o.second_range(Some(period));
+            if own.holds(lo) != Placement::Before && own.holds(hi) != Placement::Beyond {
+                // The end of the section on `b` that meets `lo` on `a`: its start where both run the same way.
+                let (s0, s1) = if o.same_direction { (o.t0, o.t1) } else { (o.t1, o.t0) };
+                overlaps.push(CurveOverlap {
+                    t0: lo,
+                    t1: hi,
+                    s0,
+                    s1,
+                    ..*o
+                });
+                continue;
+            }
+            let section = Range::new(lo, hi);
+            for k in periods_meeting(section, own, Some(period)) {
+                let turn = period * k as f64;
+                let (lo, hi) = own.inner_ends(Range::new(section.lo() + turn, section.hi() + turn));
+                overlaps.extend(self.overlap(lo, hi));
+            }
+        }
+        let points = CurveIntersection {
+            points: x.points,
+            overlaps: Vec::new(),
+        }
+        .swapped()
+        .points;
+        self.finish(points, overlaps)
+    }
+
     /// True if an overlap of the general way may end at t on `a` (see the module): at an end of the range of `a`, or
     /// within the tolerance of an end of the range of `b` (the target of the root search that found the end added),
     /// where the curves lie on each other beyond the end. Elsewhere they part inside both ranges.
@@ -2610,6 +2705,99 @@ mod tests {
         Curve::Nurbs(Arc::new(
             Nurbs::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
         ))
+    }
+
+    /// The circle `c` over one turn as a periodic cubic NURBS fitted through its points, with the parameter of the
+    /// circle: the same closed curve without a closed form.
+    fn fitted_turn(c: &Curve) -> Curve {
+        let breaks: Vec<f64> = (0..=16).map(|k| TAU * k as f64 / 16.0).collect();
+        let (fit, _) = Nurbs::fit_closed(breaks, Vec3::ZERO, |t| Ok(c.eval(t)), |_, p: Vec3, q: Vec3| p.dist(q))
+            .expect("a circle fits");
+        Curve::Nurbs(Arc::new(fit))
+    }
+
+    /// The circle `circle(0, 0, 2)` turned by `start` about its axis and run in the direction of `sign` (±1).
+    fn seamed_circle(start: f64, sign: f64) -> Curve {
+        let f = frame();
+        let (c, s) = (cos(start), sin(start));
+        let x = f.x() * c + f.y() * s;
+        let y = (f.y() * c - f.x() * s) * sign;
+        Curve::Circle(Circle::new(Frame::from_axes(at(0.0, 0.0), x, y, f.z() * sign), 2.0))
+    }
+
+    /// One overlap over the whole range `ta` of the first curve, a whole turn on the closed second curve, no point.
+    fn whole_turn(x: &CurveIntersection, ta: (f64, f64), b: &Curve) {
+        assert!(x.points.is_empty() && x.overlaps.len() == 1, "{x:?}");
+        let o = x.overlaps[0];
+        assert_eq!((o.t0, o.t1), ta, "{o:?}");
+        let period = b.period().expect("closed");
+        let (lo, hi) = o.second_range(Some(period));
+        assert!(((hi - lo) - period).abs() < 1e-9, "{o:?}");
+    }
+
+    #[test]
+    fn two_closed_curves_on_each_other_over_whole_turns_overlap_once_wherever_their_seams_lie() {
+        let fitted = fitted_turn(&circle(0.0, 0.0, 2.0));
+        for (start, sign) in [(0.0, 1.0), (1.0, 1.0), (2.5, -1.0)] {
+            let c = seamed_circle(start, sign);
+            for ta in [(0.0, TAU), (1.0, 1.0 + TAU)] {
+                whole_turn(&intersect(&c, &fitted, ta, (0.0, TAU)), ta, &fitted);
+                whole_turn(&intersect(&fitted, &c, (0.0, TAU), ta), (0.0, TAU), &c);
+            }
+        }
+    }
+
+    #[test]
+    fn coincident_circles_with_their_seams_apart_overlap_in_the_general_way_as_in_the_closed_form() {
+        let a = circle(0.0, 0.0, 2.0);
+        for (start, sign) in [(1.0, 1.0), (2.5, -1.0)] {
+            let b = seamed_circle(start, sign);
+            let closed = intersect(&a, &b, (0.0, TAU), (0.0, TAU));
+            whole_turn(&closed, (0.0, TAU), &b);
+            let other = general(&a, &b, (0.0, TAU), (0.0, TAU));
+            same_within_tolerance(&a, &closed, &other);
+            whole_turn(&other, (0.0, TAU), &b);
+        }
+    }
+
+    #[test]
+    fn a_section_across_the_seam_of_the_first_curve_is_split_there_and_across_that_of_the_second_is_one() {
+        let c = circle(0.0, 0.0, 2.0);
+        let fitted = fitted_turn(&c);
+        // The circle over [5, 7.5] runs across the seam of the fitted turn at 2π.
+        let across_first = intersect(&fitted, &c, (0.0, TAU), (5.0, 7.5));
+        assert!(across_first.points.is_empty(), "{across_first:?}");
+        let parts: Vec<(f64, f64)> = across_first.overlaps.iter().map(|o| (o.t0, o.t1)).collect();
+        assert_eq!(parts.len(), 2, "{across_first:?}");
+        assert!(
+            parts[0].0 == 0.0 && (parts[0].1 - (7.5 - TAU)).abs() <= TOL,
+            "{parts:?}"
+        );
+        assert!((parts[1].0 - 5.0).abs() <= TOL && parts[1].1 == TAU, "{parts:?}");
+        let across_second = intersect(&c, &fitted, (5.0, 7.5), (0.0, TAU));
+        assert!(
+            across_second.points.is_empty() && across_second.overlaps.len() == 1,
+            "{across_second:?}"
+        );
+        let o = across_second.overlaps[0];
+        assert_eq!((o.t0, o.t1), (5.0, 7.5));
+        let (lo, hi) = o.second_range(fitted.period());
+        assert!((lo - 5.0).abs() <= TOL && (hi - 7.5).abs() <= TOL, "{o:?}");
+    }
+
+    #[test]
+    fn a_run_of_the_second_curve_across_the_seam_of_a_closed_first_one_is_carried_as_its_two_parts() {
+        // Both curves without a closed form, so that neither is swapped: the runs of the second are carried onto
+        // the first.
+        let fitted = fitted_turn(&circle(0.0, 0.0, 2.0));
+        let x = intersect(&fitted, &fitted, (0.0, TAU), (5.0, 7.5));
+        let parts: Vec<(f64, f64)> = x.overlaps.iter().map(|o| (o.t0, o.t1)).collect();
+        assert!(x.points.is_empty() && parts.len() == 2, "{x:?}");
+        assert!(
+            parts[0].0 == 0.0 && (parts[0].1 - (7.5 - TAU)).abs() <= TOL,
+            "{parts:?}"
+        );
+        assert!((parts[1].0 - 5.0).abs() <= TOL && parts[1].1 == TAU, "{parts:?}");
     }
 
     /// A cubic NURBS in the parameter plane with the control points `points`, as [`cubic_through`] in space.
