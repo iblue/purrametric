@@ -1,0 +1,17 @@
+# Checked: the body is the block with the boss, 60 x 60 x 20 + pi x 15^2 x 20 = 86137.167.
+description = "The boss of fillet/foot-of-a-round-boss-on-a-block-r4 (radius 15 on a block 60 x 60 x 20, standing 5 from one rim), the circular edge at its foot rounded with r = 8, which runs 3 beyond that rim: the contact curve on the top of the block crosses the convex rim, a crossing of the opposite convexity in the middle of the chain. The fillet fails with Unsupported.Overflow, with and without kept edges. The same holds for r = 12 (89294.094 and 89488.806)."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Overflow"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 86137.16694115414
+area = 13884.955592153874
+centroid = [1.6412389033890655, -0.00000000000000013402559130499971, 13.282477806778136]

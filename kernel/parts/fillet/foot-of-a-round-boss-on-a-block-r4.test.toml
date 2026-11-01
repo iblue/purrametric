@@ -1,0 +1,12 @@
+description = "A block 60 x 60 x 20 with a round boss of radius 15 and height 20 on its top, its axis 10 off the centre, so that the boss stands 5 from one rim of the block; the circular edge at the foot of the boss rounded with r = 4, which keeps within the top of the block."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 15
+vertices = 8
+genus = 0
+volume = 86480.05476229456
+area = 13730.266842402805
+centroid = [1.6743808502544821, 0.00000000000000004095844420133855, 13.312572347624418]
