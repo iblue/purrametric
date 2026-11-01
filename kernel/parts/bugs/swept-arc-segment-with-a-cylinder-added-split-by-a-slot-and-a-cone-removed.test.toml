@@ -1,0 +1,26 @@
+description = "Bug report 2026-10-28-014228: a circular segment on Top (chord 85.3, arc of radius 45.2) swept along an arc of radius 56.8 over 65° on Right; a cylinder of radius 16.2 on Right extruded symmetric 100 and added; a rectangle 26.4 × 61.8 on a face extruded 100 and removed; a triangle on a face revolved by 360° about one of its sides and removed; two bodies of about the same size on both sides of the slot. Then an empty sketch on a face (Sketch 6): the reporter found that converting the edges of that face into it did not work, a matter of the app; the part built. The test holds its build."
+
+# Not checked by hand: the values are the kernel's. The test pins that the part builds two valid bodies, each of eight
+# faces and genus 0, of 32379.0 and 32801.4.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 32378.987001305628
+area = 6741.245951357609
+centroid = [31.486090312744242, 16.640929452087654, 19.20243646767117]
+
+[[bodies]]
+name = "Sweep 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 2 · Side(Sketch 4 / Line 2), Extrude 1 · Side(Sketch 3 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 2 · Side(Sketch 4 / Line 2))›, Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 4 / Line 2))›, Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 4 / Line 2))›, Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 4 / Line 2))›, Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 4 / Line 2))›, Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1) ‹Extrude 1: Twin, Around(Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 4 / Line 2))›)›"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 32801.35908386911
+area = 6806.3589136566725
+centroid = [-31.25088833668983, 16.65329936904818, 19.141654029898216]

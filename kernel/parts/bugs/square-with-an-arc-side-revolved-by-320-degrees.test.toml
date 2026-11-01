@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-125450: a square of 64.9 on Right with one side replaced by an arc of radius 39.7 bulging out by 16.8, revolved by 320° about a line parallel to that side, 48.1 beyond it. The reporter found the build of the part above 100 ms and suspected the tessellation. The revolve builds in well below a millisecond; the part tests do not tessellate. The test holds the build."
+
+# Checked by hand by Pappus: the square of 64.936² with its centroid 80.578 from the axis and the segment of the circle
+# of radius 39.738 beyond its chord (half angle acos(22.911 / 39.738)), swept by 320° (5.585054): 2074112.6965. Four
+# side faces, the start and the end: V − E + F = 8 − 12 + 6 = 2.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2074112.6964779096
+area = 125145.13522185653
+centroid = [-3.4039824637281644, 32.19186574586325, 31.453919789147736]

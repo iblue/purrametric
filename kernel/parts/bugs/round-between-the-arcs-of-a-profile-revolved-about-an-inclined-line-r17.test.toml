@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-28-125818: a profile on Right of two lines, an arc of radius 39.7 bulging out and an arc of radius 32.8 sagging in, revolved by 360° about an inclined line beside it into a ring; the edge between the two arc faces rounded with r = 17 (Fillet 1). The reporter found the fillet slow, up to 1600 ms (previews of 500 to 700 ms in the report); target below 100 ms. It builds in well below a millisecond."
+
+# Not checked by hand: the values are the kernel's. Against the ring without the round, 1311189.29, the convex round
+# takes 58853.64; a ring of four faces and the round, V − E + F = 0 − 5 + 5 = 0 with genus 1.
+
+[[bodies]]
+name = "Revolve 2 · Body()"
+shells = 1
+faces = 5
+edges = 5
+vertices = 0
+genus = 1
+volume = 1252335.644888462
+area = 114351.1568253084
+centroid = [0.0000000000000013934093530404841, 3.275023974206383, -2.0028521204843885]
+
+[budget.time_ms]
+"Fillet 1" = 30

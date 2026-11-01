@@ -1,0 +1,71 @@
+{
+  "test": "bugs/round-between-the-arcs-of-a-profile-revolved-about-an-inclined-line-r17",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "39a940519df982d1",
+  "bodies": [
+    {
+      "name": "Revolve 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 5,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 1252335.644888462,
+      "area": 114351.1568253084,
+      "centroid": [
+        1.3934093530404841e-15,
+        3.275023974206383,
+        -2.0028521204843885
+      ],
+      "min": [
+        -110.92414180584449,
+        -96.31236488548454,
+        -63.95251047851231
+      ],
+      "max": [
+        110.92414180584449,
+        116.87631347844668,
+        64.03874091709181
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 2 · Side(Sketch 1 / Arc 2)))",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Side(Sketch 1 / Arc 2)",
+        "Revolve 2 · Side(Sketch 1 / Line 1)",
+        "Revolve 2 · Side(Sketch 1 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 51,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CurveEvaluations": 398,
+        "Projections": 12,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 437,
+        "CurveSurfaceIntersections": 1,
+        "LeafCopies": 5,
+        "Projections": 10,
+        "SurfaceEvaluations": 383,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}
