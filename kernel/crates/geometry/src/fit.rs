@@ -503,6 +503,90 @@ impl<P: FitPoint> Nurbs<P> {
     }
 }
 
+/// How often in a row the error of a span may fail to fall when the span is halved before a refinement by halving
+/// gives up there ([`Progress`]).
+///
+/// An interpolating fit whose pieces have degree p reduces the error at the middle of a halved span by 2^(p + 1) once
+/// the span resolves the function (64 for the quintic pieces of a blend surface); even before, where the span is still
+/// coarse, the error of a smooth function falls when its span shrinks. An error that does not fall over three halvings
+/// in a row, while the span shrank eightfold, is no error of the interpolation but the noise of the exact points, e.g.
+/// the cross sections of a blend beside a fold of its centre path, where the system is so badly conditioned that Newton
+/// leaves them scattered by about the accuracy of the fit: no refinement goes below it, and the fit only ended at
+/// [`FIT_MAX_SPANS`] after about 7,500 exact points.
+///
+/// Decision: 3, measured over the part tests: of 5,559 fits of cross sections that converged, 18 had one halving in a
+/// row whose error did not fall and none had two; each of the 10 that did not converge reached three after 92 to 725
+/// exact points and eight to eleven before it ended. Rejected: 2, which separates the measured fits as well but leaves
+/// no margin above them; a required fall by a factor (e.g. 2), which would also stop the slow but steady convergence
+/// at a singular end (the error of √(u* − u) falls by √2 per halving).
+pub const FIT_STALLED_HALVINGS: usize = 3;
+
+/// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
+/// both halves of a span that was halved, and how often in a row the error did not fall from one halving to the next.
+///
+/// Invariant: one entry per span of the refinement, in order; a span that was not halved starts afresh (no error
+/// before, no stall). Established by [`Progress::new`] and kept by [`Progress::halved`], called with every halving.
+pub(crate) struct Progress {
+    /// Per span the error measured before its last halving (∞ at the start) and the number of halvings in a row whose
+    /// error did not fall.
+    spans: Vec<(f64, usize)>,
+}
+
+impl Progress {
+    /// The progress at the start of a refinement over `spans` spans: nothing measured.
+    ///
+    /// # Cost
+    /// One allocation of `spans` entries.
+    pub(crate) fn new(spans: usize) -> Progress {
+        Progress {
+            spans: vec![(f64::INFINITY, 0); spans],
+        }
+    }
+
+    /// Records the error of span i measured in this round and whether the refinement has stalled there: the error did
+    /// not fall below the one of the span it was halved from in [`FIT_STALLED_HALVINGS`] halvings in a row. Asked once
+    /// per span and round, before [`Progress::halved`].
+    ///
+    /// # Preconditions
+    /// i is a span of the refinement.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn stalled(&mut self, i: usize, error: f64) -> bool {
+        let (before, stalls) = self.spans[i];
+        // Errors of one fit at places of the same refinement: a tie is no progress, which is what is counted.
+        let falls = compare_exact(
+            error,
+            before,
+            "errors of one refinement compared for its progress: a tie is no progress",
+        ) == Ordering::Less;
+        let stalls = if falls { 0 } else { stalls + 1 };
+        self.spans[i] = (error, stalls);
+        stalls >= FIT_STALLED_HALVINGS
+    }
+
+    /// Follows a halving ([`halved`]) in which the spans with `split` were halved: both halves inherit the error and
+    /// the count of their span, every other span starts afresh.
+    ///
+    /// # Preconditions
+    /// `split` has one entry per span.
+    ///
+    /// # Cost
+    /// One allocation of the new spans.
+    pub(crate) fn halved(&mut self, split: &[bool]) {
+        assert_eq!(split.len(), self.spans.len(), "one decision per span of the refinement");
+        let mut next = Vec::with_capacity(2 * self.spans.len());
+        for (&entry, &halved) in self.spans.iter().zip(split) {
+            if halved {
+                next.extend([entry, entry]);
+            } else {
+                next.push((f64::INFINITY, 0));
+            }
+        }
+        self.spans = next;
+    }
+}
+
 /// The places with every span for which `split` holds (asked once per span, in order) halved at its middle
 /// ([`Place::middle`]).
 pub(crate) fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> Vec<Place> {
@@ -604,6 +688,64 @@ mod tests {
         assert_eq!(b.middle(Place::start(2)).t(&breaks), 2.0);
         assert_eq!(halved(&[a, b], |_| true), vec![a, m, b]);
         assert_eq!(halved(&[a, b], |_| false), vec![a, b]);
+    }
+
+    #[test]
+    fn an_error_that_falls_with_every_halving_never_stalls() {
+        // The error of a quintic interpolation, falling by 64 per halving, and that of a singular end, by √2.
+        // Followed along the first half of every halving.
+        for factor in [64.0, std::f64::consts::SQRT_2] {
+            let mut progress = Progress::new(1);
+            let mut error = 1.0;
+            for round in 0..40 {
+                assert!(!progress.stalled(0, error), "factor {factor}, round {round}");
+                progress.halved(&[true]);
+                progress.spans.truncate(1);
+                error /= factor;
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_that_does_not_fall_stalls_after_the_halvings_in_a_row() {
+        // The first measurement has nothing before it; then each halving that leaves the error where it was counts.
+        let mut progress = Progress::new(1);
+        assert!(!progress.stalled(0, 2.0e-6));
+        for k in 1..FIT_STALLED_HALVINGS {
+            progress.halved(&[true]);
+            progress.spans.truncate(1);
+            assert!(!progress.stalled(0, 2.0e-6), "halving {k}");
+        }
+        progress.halved(&[true]);
+        assert_eq!(progress.spans.len(), 2);
+        assert!(progress.stalled(1, 3.0e-6), "the last halving without a fall stalls");
+        // A fall in between starts the count afresh.
+        let mut progress = Progress::new(1);
+        progress.stalled(0, 2.0e-6);
+        for error in [2.0e-6, 2.0e-6, 1.0e-6, 1.0e-6, 1.5e-6] {
+            progress.halved(&[true]);
+            progress.spans.truncate(1);
+            assert!(!progress.stalled(0, error), "at {error}");
+        }
+    }
+
+    #[test]
+    fn the_halves_of_a_span_inherit_its_progress_and_the_others_start_afresh() {
+        let mut progress = Progress::new(3);
+        for (i, error) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+            progress.stalled(i, error);
+        }
+        progress.halved(&[false, true, false]);
+        assert_eq!(
+            progress.spans,
+            vec![(f64::INFINITY, 0), (2.0, 0), (2.0, 0), (f64::INFINITY, 0)]
+        );
+        // The halves compare with the error of their span, the other spans with nothing.
+        assert!(!progress.stalled(0, 5.0));
+        progress.stalled(1, 2.0);
+        assert_eq!(progress.spans[1], (2.0, 1));
+        progress.stalled(2, 1.0);
+        assert_eq!(progress.spans[2], (1.0, 0));
     }
 
     #[test]
