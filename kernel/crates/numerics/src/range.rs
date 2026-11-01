@@ -215,6 +215,29 @@ impl Range {
         }
     }
 
+    /// The distance of `value` from the range: how far it lies before lo or beyond hi, 0 within it (its ends
+    /// included), as [`crate::Box3::distance_to`] measures a point against a box. A lower bound of |value − s| for every
+    /// s in the range.
+    ///
+    /// # Preconditions
+    /// `value` is not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn distance_to(self, value: f64) -> f64 {
+        larger_exact(
+            larger_exact(
+                self.lo - value,
+                value - self.hi,
+                "the excess of a value over both ends of a range, the larger of which is its distance; a tie changes \
+                 nothing",
+            ),
+            0.0,
+            "a distance is not negative: within the range it is 0; a tie changes nothing",
+        )
+    }
+
     /// The Minkowski sum, {a + b}.
     ///
     /// # Preconditions
@@ -364,6 +387,18 @@ fn backwards(lo: f64, hi: f64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_distance_of_a_value_from_a_range_is_its_excess_over_the_nearer_end() {
+        let r = Range::new(-1.0, 2.5);
+        assert_eq!(r.distance_to(-3.0), 2.0);
+        assert_eq!(r.distance_to(4.0), 1.5);
+        assert_eq!(r.distance_to(-1.0), 0.0);
+        assert_eq!(r.distance_to(2.5), 0.0);
+        assert_eq!(r.distance_to(0.3), 0.0);
+        assert_eq!(Range::point(1.0).distance_to(1.25), 0.25);
+        assert_eq!(Range::ALL.distance_to(1e300), 0.0);
+    }
 
     #[test]
     fn no_stops_give_no_pieces() {
