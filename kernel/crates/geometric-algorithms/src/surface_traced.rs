@@ -152,16 +152,17 @@
 //!   touch, left the corrector no exit at the bound.
 
 use std::cmp::Ordering;
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve,
-    Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
-    covers_period,
+    BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint,
+    IntersectionCurve, Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair,
+    TouchZone, WaveZeros, covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
-    Range, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
+    Range, Roots, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
     largest_exact, parameter_step, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt,
     touch_zone,
@@ -1409,6 +1410,18 @@ impl<'s> Search<'s> {
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then
     /// classifies the singular points: steps 4 to 6 of the module. The touches along rims (see
     /// [`Search::line_starts`]) are branches from the start, cut to the parameter ranges of the region.
+    ///
+    /// Decision: a start whose guide takes no step from its seed one way while it runs on the other way, and stops
+    /// there at a singular end whose critical point is no place of a singular point (the surfaces cross cleanly there,
+    /// [`Search::may_be_singular`], and no pole, [`Search::at_pole`]), is put back behind the other starts, and traced
+    /// only if no branch traced from them holds it. Its seed lies where the march cannot leave it that way, not at a
+    /// singular point (a seed at a crossing, a touch or a pole keeps its place and brings its candidate): on the rounds of
+    /// three edges at a corner of crossed revolved arc segments at r = 14, a seed 0.03 beside the bound of the face
+    /// of the cylinder, from which the march towards the bound failed at its first step, gave a branch ending at its
+    /// seed, whose critical point beside it the classification took for a touch where a branch ends; the branch
+    /// through that place, traced from another start, passes it. The order of the starts decided which came first.
+    /// Rejected: dropping such a start, whose branch may have no other start; taking the end for no end, which leaves
+    /// two branches over the same piece.
     fn trace(
         &self,
         starts: Vec<GuidePoint>,
@@ -1425,7 +1438,11 @@ impl<'s> Search<'s> {
         let mut branches: Vec<Raw> = Vec::new();
         self.touch_branches(&touches, &mut branches)?;
         let mut known: Vec<Known> = branches.iter().map(|r| Known::of(r, self.tol)).collect();
-        for start in starts {
+        let mut queue: Vec<(GuidePoint, bool)> = starts.into_iter().map(|s| (s, true)).collect();
+        let mut next = 0;
+        while next < queue.len() {
+            let (start, deferrable) = queue[next];
+            next += 1;
             let on_known =
                 |p: Vec3, branches: &[Raw]| branches.iter().zip(&known).any(|(r, k)| k.holds(r, p, self.tol));
             if on_known(start.position, &branches) {
@@ -1467,6 +1484,23 @@ impl<'s> Search<'s> {
                 continue;
             }
             let (raw, singular) = self.branch(seed)?;
+            // The seed lies at the parameter 0 of its guide: an end there with a singular point is a walk that took no
+            // step from it.
+            let stuck = |end: usize, t: f64| {
+                singular.iter().any(|&(e, p)| {
+                    let c = self.critical_near(p);
+                    e == end && !self.may_be_singular(&c) && !self.at_pole(&c)
+                }) && compare_exact(t, 0.0, "an end of a walk against the parameter of its seed, both exact")
+                    == Ordering::Equal
+            };
+            if deferrable && !raw.closed && (stuck(0, raw.t0) || stuck(1, raw.t1)) {
+                self.step_skipped(
+                    "its guide takes no step from its seed one way: traced after the others",
+                    &start,
+                );
+                queue.push((start, false));
+                continue;
+            }
             self.step_branch(branches.len(), &start, &seed, &raw);
             if !raw.closed
                 && singular.is_empty()
@@ -3180,25 +3214,79 @@ impl<'s> Search<'s> {
             .map(|(_, t)| t)
     }
 
+    /// The fold point near `p`: where a fold of a blend surface of the pair ([`BlendSurface::fold_places`]) passes the
+    /// place v of `p` on its circle, if that point lies within the zone of a junction on a fold ([`FOLD_ZONE_FACTOR`]
+    /// times the minimum size) of the position of `p`. v is the place on the circle at the parameter u of `p` nearest
+    /// to its position ([`pm_geometry::SectionCircle::nearest_place`]); the fold point is where a fold place equals v,
+    /// at the u* found from u by [`fold_crossing`], on the circle at u*, or a fold place at u itself (a fold that runs
+    /// along the circles, where v crosses no fold place), the one nearest to the position of `p`. Near a fold S_u vanishes, so the circles of
+    /// neighbouring u nearly coincide and the u of a candidate there is known only to a hundredth (it is what a
+    /// projection made of it), while the fold places move along the circle by tens of millimetres per unit of u: the
+    /// fold place at u itself lay 0.4 mm from a candidate on the round r = 20 where two swept tori meet once u was off
+    /// by 0.005, and 10⁻⁴ mm at its own u. The rule takes v from the position and u from the fold, so it depends
+    /// neither on where a projection put the parameters nor on whether the rate is resolved there. Empty where
+    /// neither surface is a blend, no fold place is found, or the fold point lies beyond the zone.
+    ///
+    /// # Cost
+    /// Per blend surface of the pair the circle at u, and the fold places at the u of [`fold_crossing`], three
+    /// evaluations of the fit each.
+    fn fold_near(&self, p: &GuidePoint) -> Option<Vec3> {
+        let zone = FOLD_ZONE_FACTOR * MIN_FEATURE_FACTOR * self.tol;
+        [Side::A, Side::B].into_iter().find_map(|side| {
+            let Surface::Blend(blend) = self.pair.surface(side) else {
+                return None;
+            };
+            let uv = p.uv(side);
+            let v = blend.circle(uv.x).nearest_place(p.position);
+            // The fold places at u itself, where a fold runs along the circles and no crossing of v is found, and at
+            // the u where a fold place crosses v.
+            let mut folds: Vec<Vec3> = match blend.fold_places(uv.x) {
+                WaveZeros::None => Vec::new(),
+                WaveZeros::Touch(t) => vec![blend.circle(uv.x).at(t)],
+                WaveZeros::Two(a, b) => vec![blend.circle(uv.x).at(a), blend.circle(uv.x).at(b)],
+            };
+            folds.extend(
+                fold_crossing(blend, uv.x, v, blend.span_widths(uv.x, uv.y).x).map(|at| blend.circle(at).at(v)),
+            );
+            folds
+                .into_iter()
+                .filter(|fold| within_bound(fold.dist(p.position), zone))
+                .min_by(|x, y| {
+                    compare_exact(
+                        x.dist(p.position),
+                        y.dist(p.position),
+                        "distances of fold points from a candidate, the nearest of which; a tie keeps the first",
+                    )
+                })
+        })
+    }
+
     /// The singular points of the candidates, see the module: points `Touching` and `Junction`, or the failure.
     /// Candidates nearer than the tolerance merge, and those in the zone of a crossing or of an isolated touch merge
     /// into it. Where two branches cross, the half branches without a traced branch are traced from a seed beside the
     /// crossing, and every branch that ends there or passes it ends in the point `Junction`, with a zone of touch at
     /// that end; new branches can bring new candidates, so the candidates form a queue.
     ///
-    /// Decision: a candidate on a fold of a surface ([`SurfacePair::folds_at`]) is resolved before every other one, as
-    /// a point `Junction` at its own place, before its second order is asked: the branches that run into the fold end
-    /// there, and every candidate within [`FOLD_ZONE_FACTOR`] times the minimum size of it is one with it (its ends end
-    /// there too). On a fold the
-    /// surface has no normal and no second fundamental form, so Q there is noise: before, the fold was asked last, after
-    /// the classification by Q, and only for a candidate with ends. That made the result depend on the order of the
-    /// candidates, a fault the parts did not show only because the faces built from the results accepted both: on the
-    /// round r = 18 of a revolved part with a cut, the two mirrored intersections of the cylinder with the blend along
-    /// the cliff edge gave on one side a point `Junction` of three branch ends on the fold, on the other a point
-    /// `Touching` at the fold (its candidate from the search had no ends and came first) beside a branch end
-    /// 5.5 · 10⁻⁵ away; and at the second place where the cylinder crosses the fold both sides took a crossing by Q,
-    /// which traces half branches the fold does not have. Rejected: ordering only, which leaves the noise of Q on
-    /// the fold deciding; the zone of an isolated touch about the fold candidate, whose Q is that noise.
+    /// Decision: a candidate on a fold of a surface ([`Search::fold_near`]: a fold of a blend surface passes within
+    /// [`FOLD_ZONE_FACTOR`] times the minimum size of its point) is resolved before every other one, as a point
+    /// `Junction`, before its second order is asked and before its parameters are: the branches that run into the fold
+    /// end there, and every candidate within the zone of the fold point is one with it (its ends end there too). The
+    /// point of the junction is the candidate nearest to the fold point, with its feet on both surfaces found anew
+    /// from its position: the fold point lies on the blend, but within the zone not surely on the other surface, while
+    /// the candidates lie on both. On a fold the surface has no normal and no second fundamental form, so Q there is
+    /// noise; the parameters of a candidate there are off by up to a hundredth along the fold (S_u vanishes, so the
+    /// projection that gave them does not tell u), and the critical point does not move in the flat valley.
+    ///
+    /// Before, the fold was asked last, after the classification by Q, only for a candidate with ends, and by whether
+    /// the rate of the tangent is resolved at its point ([`SurfacePair::folds_at`]), which flips between points
+    /// 10⁻⁶ apart beside the fold. The result depended on where and in which order the candidates came, a fault the
+    /// parts showed only in part: on the round r = 18 of a revolved part with a cut, the two mirrored intersections
+    /// of the cylinder with the blend along the cliff edge gave on one side a point `Junction` of three branch ends on
+    /// the fold, on the other a point `Touching` at the fold beside a branch end 5.5 · 10⁻⁵ away; at the second place
+    /// where the cylinder crosses the fold both sides took a crossing by Q, which traces half branches the fold does
+    /// not have; and the round r = 20 where two swept tori meet failed by such a crossing. Rejected: ordering only,
+    /// which leaves the noise of Q deciding; the zone of an isolated touch about the fold candidate, whose Q is that
+    /// noise; the resolved rate at the point of the candidate, which depends on where the projection put it.
     fn singular_points(
         &self,
         candidates: Vec<Candidate>,
@@ -3213,7 +3301,7 @@ impl<'s> Search<'s> {
             merge(&mut merged, c, self.tol);
         }
         let (mut queue, elsewhere): (Vec<Candidate>, Vec<Candidate>) =
-            merged.into_iter().partition(|c| self.pair.folds_at(c.point));
+            merged.into_iter().partition(|c| self.fold_near(&c.point).is_some());
         queue.extend(elsewhere);
         let half = self.region.space.diagonal() / 2.0;
         let fold_zone = FOLD_ZONE_FACTOR * MIN_FEATURE_FACTOR * self.tol;
@@ -3271,24 +3359,36 @@ impl<'s> Search<'s> {
                 });
                 continue;
             }
-            let p = c.point;
-            if !self.meets(&p) {
-                return Err(IntersectionError::NotConverged(p.position));
-            }
-            if self.pair.folds_at(p) {
-                // On a fold of a surface the branches end where the march loses their rate: the candidates within its
-                // zone are one junction here, whatever the second order says (see the decision above).
+            if let Some(fold) = self.fold_near(&c.point) {
+                // On a fold of a surface the branches end where the march loses their rate: the candidates within the
+                // zone of the fold point are one junction, whatever their second order and their parameters say (see
+                // the decision above).
+                let mut nearest = c.point.position;
                 let mut j = next;
                 while j < queue.len() {
-                    if within_bound(queue[j].point.position.dist(p.position), fold_zone) {
+                    let x = queue[j].point.position;
+                    if within_bound(x.dist(fold), fold_zone) {
+                        let nearer = compare_exact(
+                            x.dist(fold),
+                            nearest.dist(fold),
+                            "distances of candidates from a fold point, the nearest of which is the junction; a tie \
+                             keeps the first",
+                        ) == Ordering::Less;
+                        if nearer {
+                            nearest = x;
+                        }
                         c.ends.extend(queue.remove(j).ends);
                     } else {
                         j += 1;
                     }
                 }
+                let p = self.through(nearest);
                 if c.ends.is_empty() {
                     self.step_classify(&p, "none", "on a fold of a surface, and no branch ends here");
                     continue;
+                }
+                if !self.meets(&p) {
+                    return Err(IntersectionError::NotConverged(p.position));
                 }
                 self.step_classify(&p, "Junction", "branches end on a fold of a surface");
                 for &(b, end) in &c.ends {
@@ -3303,6 +3403,10 @@ impl<'s> Search<'s> {
                     hint: None,
                 });
                 continue;
+            }
+            let p = c.point;
+            if !self.meets(&p) {
+                return Err(IntersectionError::NotConverged(p.position));
             }
             // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second order
             // there says, and a candidate without a branch ending there falls away. Where a branch ends the candidate is
@@ -4283,6 +4387,70 @@ fn sections_side(a: &Surface, b: &Surface) -> Option<Side> {
         (other, Surface::Blend(_)) if sections::Distance::of(other).is_some() => Some(Side::B),
         _ => None,
     }
+}
+
+/// How often the span of the fit is halved for the first step of the search for the u at which a fold place lies at a
+/// place of the circle ([`fold_crossing`]): 2⁻²⁰ of a span, far below the hundredth of u by which a projection puts a
+/// candidate off along a fold, for spans of millimetres to metres; the steps double from there to the span, about 20
+/// evaluations of the fold places where no fold crosses. Depends on nothing else.
+const FOLD_SEARCH_HALVINGS: usize = 20;
+
+/// The u near `u` at which a fold place of `blend` ([`BlendSurface::fold_places`]) lies at the place `v` of the circle:
+/// the root of g(w), the fold place at w less v (unrolled next to v), on the branch of the fold places nearest to v at
+/// u. The bracket grows from u on both sides, the first step the span `span` of the fit at u over
+/// 2^[`FOLD_SEARCH_HALVINGS`], doubling up to the span; the root then by [`Roots::find_in`] to the parameter
+/// resolution, with the slope of the bracket as its rough derivative. Empty where the blend does not fold at u, no
+/// bracket is found within the span, or the fold places vanish inside it. A bracket across the place opposite to v,
+/// where g jumps by a turn, gives a u whose fold point lies far from the point at v; the caller compares the distance.
+///
+/// # Cost
+/// The fold places at u, at most 2 · [`FOLD_SEARCH_HALVINGS`] more for the bracket, and those of the refinement, three
+/// evaluations of the fit each.
+fn fold_crossing(blend: &BlendSurface, u: f64, v: f64, span: f64) -> Option<f64> {
+    let places = |w: f64| match blend.fold_places(w) {
+        WaveZeros::None => None,
+        WaveZeros::Touch(t) => Some([t, t]),
+        WaveZeros::Two(a, b) => Some([a, b]),
+    };
+    let offset = |t: f64| unroll(t, v, TAU) - v;
+    let at_u = places(u)?;
+    let branch = match compare_exact(
+        offset(at_u[0]).abs(),
+        offset(at_u[1]).abs(),
+        "angles of the fold places from a place, the nearer of which is the branch; a tie the first",
+    ) {
+        Ordering::Less | Ordering::Equal => 0,
+        Ordering::Greater => 1,
+    };
+    let g = |w: f64| places(w).map(|b| offset(b[branch]));
+    let g0 = g(u)?;
+    let mut step = span;
+    for _ in 0..FOLD_SEARCH_HALVINGS {
+        step /= 2.0;
+    }
+    while compare_exact(
+        step,
+        span,
+        "a step doubled up to the span it was halved from, the same bits",
+    ) != Ordering::Greater
+    {
+        for w in [u - step, u + step] {
+            let Some(gw) = g(w) else {
+                continue;
+            };
+            if Roots::brackets(g0, gw) {
+                let (lo, hi, glo, ghi) = if compare_exact(w, u, "two parameters, ordered") == Ordering::Less {
+                    (w, u, gw, g0)
+                } else {
+                    (u, w, g0, gw)
+                };
+                let slope = (ghi - glo) / (hi - lo);
+                return Roots::find_in(|t| (g(t).unwrap_or(f64::NAN), slope), lo, hi, 0.0).ok();
+            }
+        }
+        step *= 2.0;
+    }
+    None
 }
 
 /// A point with its parameters on a and b swapped.
@@ -6152,5 +6320,48 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn a_candidate_near_a_fold_finds_the_fold_point_whatever_its_parameters_say() {
+        use crate::surface_test_support::channel_blend;
+        let blend = channel_blend();
+        let Surface::Blend(b) = &blend else {
+            panic!("a blend surface");
+        };
+        let u = PI / 4.0;
+        let WaveZeros::Two(v, _) = b.fold_places(u) else {
+            panic!("the channel folds");
+        };
+        // A point of the band beside the fold, 10⁻⁵ along the circle, and a plane through it across the band.
+        let near = b.circle(u).at(v + 1e-5 / b.circle(u).x.length());
+        let (s, c) = sin_cos(u);
+        let normal = (Vec3::new(-s, c, 0.0) + Vec3::Z * 0.3).normalized().expect("not zero");
+        let plane = Surface::Plane(Plane::new(frame(near, normal)));
+        let region = test_region(&blend, &plane);
+        let search = Search::new(&blend, &plane, &region, &[], TOL).expect("the ranges overlap");
+        let uv_b = surface_distance::project(&plane, near, region.uv_b).0;
+        let fold = |du: f64, dv: f64| {
+            search.fold_near(&GuidePoint {
+                position: near,
+                uv_a: Vec2::new(u + du, v + dv),
+                uv_b,
+            })
+        };
+        let exact = fold(0.0, 0.0).expect("a fold within the zone");
+        let zone = FOLD_ZONE_FACTOR * MIN_FEATURE_FACTOR * TOL;
+        assert!(exact.dist(near) <= zone);
+        // Parameters off by ±10⁻⁵ in both, as a less or more accurate projection gives them: the same fold point.
+        for (du, dv) in [(1e-5, 1e-5), (-1e-5, 1e-5), (1e-5, -1e-5), (-1e-5, -1e-5)] {
+            let found = fold(du, dv).expect("a fold within the zone");
+            assert!(found.dist(exact) <= TOL, "({du}, {dv}): {found:?} against {exact:?}");
+        }
+        // A point of the band a quarter turn away lies on no fold.
+        let away = b.circle(u).at(v + FRAC_PI_2);
+        let off = GuidePoint {
+            position: away,
+            uv_a: Vec2::new(u, v + FRAC_PI_2),
+            uv_b: surface_distance::project(&plane, away, region.uv_b).0,
+        };
+        assert!(search.fold_near(&off).is_none());
     }
 }

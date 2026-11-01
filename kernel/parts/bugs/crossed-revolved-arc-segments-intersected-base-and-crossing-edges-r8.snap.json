@@ -95,14 +95,14 @@
         "Fits": 16,
         "LeafCopies": 17,
         "MarchingSteps": 1768,
-        "NewtonSolves": 8891,
-        "NewtonSteps": 12113,
+        "NewtonSolves": 8899,
+        "NewtonSteps": 12121,
         "NotConverged": 5,
-        "Projections": 8780,
+        "Projections": 8788,
         "QuadratureIntervals": 2326,
         "RootSteps": 4323,
         "SubdivisionPairs": 483,
-        "SurfaceEvaluations": 130174,
+        "SurfaceEvaluations": 130206,
         "SurfaceIntersections": 3
       }
     }

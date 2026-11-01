@@ -1084,9 +1084,15 @@ num.newton | 4 unknowns, target 9.44e-14
 12: |r| = 3.592e-12
 13: |r| = 8.171e-14
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
-ssi.classify | λ₁ = -0.49351, λ₂ = 0.49392, λ₁·λ₂ < 0, w₁ = 0.0064, w₂ = 0.0064, gap 1.04e-10: Junction, branches end on a fold of a surface
+ssi.classify | λ₁ = -0.49351, λ₂ = 0.49392, λ₁·λ₂ < 0, w₁ = 0.0064, w₂ = 0.0064, gap 1.04e-10: Junction, Q indefinite: two branches cross, four half directions
+ssi.guide | ahead: 4 nodes, step width 0.000 .. 0.003, ended by Singular(0.0045007178911304355, Vec3 { x: 1.741289804941553, y: 1.861826471724258, z: 25.558144949938082 })
+ssi.guide | behind: 15 nodes, step width 0.119 .. 0.381, ended by Boundary(-2.5134951839413953, None)
+ssi.guide | ahead: 4 nodes, step width 0.000 .. 0.003, ended by Singular(0.00450070496913702, Vec3 { x: 1.741289804941553, y: 1.861826471724258, z: 25.558144949938082 })
+ssi.guide | behind: 12 nodes, step width 0.139 .. 0.381, ended by Boundary(-2.0820836765793778, None)
+ssi.guide | ahead: 11 nodes, step width 0.140 .. 0.378, ended by Boundary(2.1105315261133426, None)
+ssi.guide | behind: 4 nodes, step width 0.000 .. 0.003, ended by Singular(-0.0045005346764925925, Vec3 { x: 1.741289804941553, y: 1.861826471724258, z: 25.558144949938082 })
 ssi.singular | 3 candidates, classified as [Junction]
-ssi.assemble | 2 branches, points [Junction, Junction, Boundary(None)]
+ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: -0.11363870418790137, y: -1.6084539442131738 }, max: Vec2 { x: 3.1135270382256075, y: 1.6011459928314635 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious

@@ -1167,7 +1167,6 @@ num.newton | 4 unknowns, target 9.37e-14
 30: |r| = 1.910e-8
 31: |r| = 1.910e-8
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
-ssi.classify | λ₁ = -0.99368, λ₂ = 0.99435, λ₁·λ₂ < 0, w₁ = 0.0045, w₂ = 0.0045, gap 1.88e-8: none, on a fold of a surface, and no branch ends here
 ssi.classify | λ₁ = -0.99368, λ₂ = 0.99435, λ₁·λ₂ < 0, w₁ = 0.0045, w₂ = 0.0045, gap 2.00e-8: Junction, Q indefinite: two branches cross, four half directions
 ssi.guide | ahead: 3 nodes, step width 0.001 .. 0.002, ended by Singular(0.003172380707965451, Vec3 { x: 0.8617281451044606, y: 0.922309283254273, z: 25.36923265409728 })
 ssi.guide | behind: 17 nodes, step width 0.056 .. 0.098, ended by Boundary(-1.2721676581924906, None)
@@ -1226,7 +1225,6 @@ ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.236e-11, sin θ =
 ssi.guide | ahead: 23 nodes, step width 0.000 .. 0.191, ended by Singular(1.8821634521953645, Vec3 { x: 59.0265319098742, y: 58.979588205700445, z: 25.10104247259792 })
 ssi.guide | behind: 11 nodes, step width 0.035 .. 0.109, ended by Boundary(-0.9134402321295035, None)
 ssi.branch | branch 0: intersection of blend along nurbs degree 3 with 6 points, rational and blend along nurbs degree 3 with 6 points, rational over [-0.9134, 1.8822], closed: false, seed 0.000000000022361696841469218 from its start
-ssi.classify | λ₁ = 0.99564, λ₂ = -1.00116, λ₁·λ₂ < 0, w₁ = 0.0045, w₂ = 0.0045, gap 1.76e-8: none, on a fold of a surface, and no branch ends here
 ssi.classify | λ₁ = 0.99564, λ₂ = -1.00116, λ₁·λ₂ < 0, w₁ = 0.0045, w₂ = 0.0045, gap 1.82e-8: Junction, Q indefinite: two branches cross, four half directions
 ssi.guide | ahead: 3 nodes, step width 0.001 .. 0.003, ended by Singular(0.003165857095735199, Vec3 { x: 59.02634329807319, y: 58.97932251609052, z: 25.101041964939697 })
 ssi.guide | behind: 14 nodes, step width 0.066 .. 0.100, ended by Boundary(-1.1137737413694744, None)
