@@ -1003,16 +1003,8 @@ ssi.skip | start at [1.0916295627477453, 59.99999999999934, 22.713434357429737] 
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -1.5200925297274874 }, max: Vec2 { x: 3.0578143909334488, y: 1.5232856933061114 } }
-ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 5: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 6: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 7: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 8: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -1.612004324096282 }, max: Vec2 { x: 3.0567987428641783, y: 1.608617440063563 } }
+ssi.subdivide | level 0: 448 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 2.13e-13
@@ -1065,12 +1057,8 @@ ssi.guide | behind: 4 nodes, step width 0.001 .. 0.002, ended by Singular(-0.003
 ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -1.5200925297274874 }, max: Vec2 { x: 3.0578143909334488, y: 1.5232856933061114 } }
-ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -1.5200925297274874 }, max: Vec2 { x: 3.0578143909334488, y: 1.5232856933061114 } }
+ssi.subdivide | level 0: 300 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 1.00e-8
@@ -1123,12 +1111,8 @@ ssi.guide | behind: 3 nodes, step width 0.001 .. 0.002, ended by Singular(-0.003
 ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -1.612004324096282 }, max: Vec2 { x: 3.0567987428641783, y: 1.608617440063563 } }
-ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -1.612004324096282 }, max: Vec2 { x: 3.0567987428641783, y: 1.608617440063563 } }
+ssi.subdivide | level 0: 448 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 2.13e-13
@@ -1181,16 +1165,8 @@ ssi.guide | behind: 3 nodes, step width 0.001 .. 0.003, ended by Singular(-0.003
 ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -1.7171361122731783 }, max: Vec2 { x: 3.0567895321612912, y: 1.7216966860064495 } }
-ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 5: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 6: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 7: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 8: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -1.7171361122731783 }, max: Vec2 { x: 3.0567895321612912, y: 1.7216966860064495 } }
+ssi.subdivide | level 0: 588 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 1.00e-8
