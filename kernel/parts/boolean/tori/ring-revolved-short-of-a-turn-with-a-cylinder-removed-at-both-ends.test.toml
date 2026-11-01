@@ -1,4 +1,4 @@
-description = "A ring of radii 57.475 and 77.98 about the origin in the ground plane, revolved by 5.69 rad about the line x = 194.06 parallel to y: a tube on a torus, open by 0.59 rad. A cylinder of radius 98.78 about the line y = 6.11 parallel to x, from x = 0 to 70, removed: it cuts through the tube at its start and, near its end, the inner torus in two lenses beside the inner rim."
+description = "Bug report 2026-10-30-011556 (the cut aborted with a bug): a ring of radii 57.475 and 77.98 about the origin in the ground plane, revolved by 5.69 rad about the line x = 194.06 parallel to y: a tube on a torus, open by 0.59 rad. A cylinder of radius 98.78 about the line y = 6.11 parallel to x, from x = 0 to 70, removed: it cuts through the tube at its start and, near its end, the inner torus in two lenses beside the inner rim."
 
 # Checked by a Monte Carlo integration (4·10⁸ points in the box of the cylinder, membership by the definitions of the
 # ring, its sweep and the cylinder): the cylinder removes 280 062 ± 41, so 5.69 · 194.06 · π · (77.98² − 57.475²) −

@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-29-021208: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; the three edges that meet in a vertex of the base of the first rounded together with r = 12 (Fillet 16): the edge between the base and the arc face of the first, the edge between the base and the arc face of the second and the edge where the arc faces cross, with a corner at the vertex. When reported, the fillet failed with Operation.Blend.IntersectionFailed; it builds."
+
+# Not checked by hand: the values are the kernel's. Against the body before the fillet, 658604.34 with five faces, the
+# three convex rounds and their corner take 20131.73 and add four faces.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+edges = 18
+vertices = 11
+genus = 0
+volume = 638472.6030293306
+area = 52214.508354052945
+centroid = [-12.226922596780405, -67.29287345648204, 19.831369231587466]
+
+[budget.time_ms]
+"Fillet 16" = 50

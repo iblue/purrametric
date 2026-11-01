@@ -1,0 +1,15 @@
+description = "Bug report 2026-10-29-230314: two spheres added (revolved by 360°, radii 71.8 and 78.1), then the region of boolean/spheres/arc-prism-through-two-spheres-removed (an arc of radius 374 and two lines) revolved by 360° about one of its lines, through (−150.969, 155.659) and (121.110, 63.684), and removed: the revolved arc cuts a cap off the union across the circle where the spheres meet. The reporter found the cut very slow (4 to 14 s); it builds in about 12 ms."
+
+# Checked by a Monte Carlo integration over the box of the spheres (3 000 000 points): 2 999 636 ± 2 109 against the
+# kernel's 3 001 023.4. Three faces: the two spheres and the revolved arc.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 3001023.43341742
+area = 121701.89375319536
+centroid = [-0.0000000006149527629491116, -66.97289871835193, 16.30810389727688]

@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-29-230026: a spindle of two spheres on Right, each a circle revolved by 360° about its vertical diameter and the two united: radius 71.801 about the origin and 78.127 about (−105.697, 36.516), cut by the arc prism of bug report 2026-10-29-225916 (extruded symmetric 179 and removed), which cuts the circle where the spheres meet; what is left of that circle, an arc ending at the cylinder of the prism, rounded with r = 9 (Fillet 4), a concave round. When reported, the fillet failed with Operation.Blend.NoCap at every radius; it builds."
+
+# Not checked by hand: the values are the kernel's. Against the body before the fillet, the 2858803.814 of
+# boolean/spheres/arc-prism-through-two-spheres-removed, the concave round adds 3714.33; V − E + F = 4 − 6 + 4 = 2 with
+# genus 0.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 2862518.140794274
+area = 115408.46952296086
+centroid = [0.0000000006239075469351771, -69.15775481348912, 14.609185636655752]
+
+[budget.time_ms]
+"Fillet 4" = 30

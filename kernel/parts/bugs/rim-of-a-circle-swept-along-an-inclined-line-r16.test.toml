@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-28-150507: a circle of radius 58.15 on Top swept along a line on Right from the origin to (40.72, 36.12), at 48° to the axis of the circle; the rim of the end face rounded with r = 16 (Fillet 1). The reporter found the fillet slow (previews of 1.7 to 2.1 s in the report); target below 100 ms."
+
+# Checked by hand without the round: the circle translated along the line, by Cavalieri π · 58.1506² · 36.1166 =
+# 383676.196, what the kernel computes before the fillet. The round is not checked by hand: it takes 42615.25 along a
+# rim at which the side meets the end face at angles from 42° to 138°.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 341060.9448789501
+area = 31954.941763929673
+centroid = [0.000000000020218869447896752, 14.757232108177998, 16.635365235131584]
+
+[budget.time_ms]
+"Fillet 1" = 40

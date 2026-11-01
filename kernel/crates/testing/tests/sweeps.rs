@@ -637,3 +637,145 @@ fn the_rounds_of_the_pocket_of_a_bowl_fail_cleanly_at_and_beyond_its_wall() {
         .expect("the part has the fillet");
     assert_fails_cleanly(&points, 1, "Fillet 2");
 }
+
+/// The test of bug report 2026-10-28-191302: the crossed revolved circular segments, the edge between the base of the
+/// first and the start face of the second rounded with r = 64, then the edge between the base and the arc face of the
+/// second with r = 2. The report saw the fillet fail at some radii without naming which; both are swept.
+const SECOND_BASE_TEST: &str =
+    "bugs/crossed-revolved-arc-segments-intersected-second-base-edge-r2-after-a-start-edge-r64";
+
+/// The round of the edge between the base and the arc face of the second segment in [`SECOND_BASE_TEST`], r = 2. Its
+/// chain continues by propagation onto the edge between the round of [`START_EDGE_FILLET`] and that arc face.
+const SECOND_BASE_FILLET: &str = "Fillet 13";
+
+/// The step of the fine sweep of [`SECOND_BASE_FILLET`], in mm: a tenth, fine enough to show a radius that fails
+/// between built ones.
+const SECOND_BASE_STEP: f64 = 0.1;
+
+/// The step of the coarse sweep of [`SECOND_BASE_FILLET`] in the gate, in mm: a whole millimetre, at which the sweep
+/// stays within a few seconds.
+const SECOND_BASE_GATE_STEP: f64 = 1.0;
+
+/// The largest radius of the sweeps of [`SECOND_BASE_FILLET`]: 21.2, the last multiple of the fine step before the
+/// fillet fails beyond what fits ([`SECOND_BASE_BEYOND`]). It builds up to 21.28.
+const SECOND_BASE_LARGEST: f64 = 21.2;
+
+/// Radii beyond the sweep of [`SECOND_BASE_FILLET`], where it fails from 21.29 on with Operation.Blend.TooBig, at the
+/// corner where the base, the round of [`START_EDGE_FILLET`] and the arc face of the second segment meet: the fillet
+/// fails cleanly there, never as a bug.
+const SECOND_BASE_BEYOND: [f64; 3] = [21.3, 22.0, 25.0];
+
+/// The faces of the body at every radius of the sweeps of [`SECOND_BASE_FILLET`]: the five of the body after
+/// [`START_EDGE_FILLET`] and three faces of the round.
+const SECOND_BASE_FACES: u32 = 8;
+
+/// Sweeps [`SECOND_BASE_FILLET`] in steps of `step` up to the last multiple at or below [`SECOND_BASE_LARGEST`]: it
+/// builds at every radius with a falling volume and [`SECOND_BASE_FACES`] faces, and fails cleanly at the radii of
+/// [`SECOND_BASE_BEYOND`].
+fn sweep_second_base(step: f64) {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(SECOND_BASE_TEST);
+    // Half a fine step beyond the largest radius, to which it is known, so that the rounding of k · step does not
+    // decide.
+    let swept: Vec<f64> = radii(step, SECOND_BASE_LARGEST)
+        .into_iter()
+        .filter(|&r| r < SECOND_BASE_LARGEST + SECOND_BASE_STEP / 2.0)
+        .collect();
+    let points = runner
+        .sweep_fillet(&test, SECOND_BASE_FILLET, &swept)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |_| SECOND_BASE_FACES);
+    let beyond = runner
+        .sweep_fillet(&test, SECOND_BASE_FILLET, &SECOND_BASE_BEYOND)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&beyond, 1, SECOND_BASE_FILLET);
+}
+
+#[test]
+fn the_round_of_the_second_base_edge_of_the_crossed_segments_builds_at_every_millimetre_up_to_where_it_fits() {
+    sweep_second_base(SECOND_BASE_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_round_of_the_second_base_edge_of_the_crossed_segments_builds_at_every_tenth_of_a_millimetre_up_to_where_it_fits()
+{
+    sweep_second_base(SECOND_BASE_STEP);
+}
+
+/// The round of the edge between the base of the first segment and the start face of the second in
+/// [`SECOND_BASE_TEST`], r = 64, before [`SECOND_BASE_FILLET`].
+const START_EDGE_FILLET: &str = "Fillet 12";
+
+/// The step of the fine sweep of [`START_EDGE_FILLET`], in mm: a quarter, to which the bounds of the radii at which
+/// [`SECOND_BASE_FILLET`] fails after it are known.
+const START_EDGE_STEP: f64 = 0.25;
+
+/// The step of the coarse sweep of [`START_EDGE_FILLET`] in the gate, in mm: two, at which the sweep stays within a
+/// few seconds.
+const START_EDGE_GATE_STEP: f64 = 2.0;
+
+/// The smallest radius of the sweeps of [`START_EDGE_FILLET`]: 3.5. Below it [`SECOND_BASE_FILLET`], of r = 2, fails on
+/// a round hardly larger than itself: with Operation.Blend.TooBig up to 2.5, with Operation.Blend.NotManifold from 2.75
+/// to 3.25.
+const START_EDGE_SMALLEST: f64 = 3.5;
+
+/// Radii below [`START_EDGE_SMALLEST`] at which [`SECOND_BASE_FILLET`] fails cleanly, not as a bug.
+const START_EDGE_BELOW: [f64; 3] = [1.0, 2.0, 3.0];
+
+/// The radii between the steps of the sweeps of [`START_EDGE_FILLET`] at which [`SECOND_BASE_FILLET`] fails after it:
+/// from 41 to 42.5, where the round is about to take the whole start face of the second segment. Below the gap a strip
+/// of the start face is left, along which the chain of [`SECOND_BASE_FILLET`] continues; above it the round has taken
+/// the face (see [`START_EDGE_FACES`]). In the gap [`SECOND_BASE_FILLET`] fails with Operation.Blend.Unsupported.Support
+/// up to 42.25 and with Operation.Blend.TooBig at 42.5.
+const START_EDGE_GAP: (f64, f64) = (41.0, 42.5);
+
+/// Radii in [`START_EDGE_GAP`] at which [`SECOND_BASE_FILLET`] fails cleanly, not as a bug.
+const START_EDGE_IN_GAP: [f64; 2] = [41.0, 42.0];
+
+/// The largest radius of the sweeps of [`START_EDGE_FILLET`]: 100, well beyond the 64 of the report. Both rounds build
+/// up to 142.
+const START_EDGE_LARGEST: f64 = 100.0;
+
+/// The faces of the body with both rounds below [`START_EDGE_GAP`], with the strip of the start face and the pieces of
+/// [`SECOND_BASE_FILLET`] along it, and above it, once the start face is gone.
+const START_EDGE_FACES: (u32, u32) = (11, 8);
+
+/// Sweeps [`START_EDGE_FILLET`] in steps of `step` from [`START_EDGE_SMALLEST`] up to [`START_EDGE_LARGEST`] but
+/// [`START_EDGE_GAP`], with [`SECOND_BASE_FILLET`] after it: both build at every radius with a falling volume and the
+/// faces of [`START_EDGE_FACES`], and [`SECOND_BASE_FILLET`] fails cleanly at the radii of [`START_EDGE_BELOW`] and
+/// [`START_EDGE_IN_GAP`].
+fn sweep_start_edge(step: f64) {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(SECOND_BASE_TEST);
+    let (gap_start, gap_end) = START_EDGE_GAP;
+    // Half a fine step beyond the bounds, to which they are known, so that the rounding of k · step does not decide.
+    let half = START_EDGE_STEP / 2.0;
+    let swept: Vec<f64> = radii(step, START_EDGE_LARGEST)
+        .into_iter()
+        .filter(|&r| r > START_EDGE_SMALLEST - half && (r < gap_start - half || r > gap_end + half))
+        .collect();
+    let points = runner
+        .sweep_fillet(&test, START_EDGE_FILLET, &swept)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    let (below, above) = START_EDGE_FACES;
+    assert_faces(&points, |r| if r < gap_start { below } else { above });
+    let failing: Vec<f64> = START_EDGE_BELOW.iter().chain(&START_EDGE_IN_GAP).copied().collect();
+    let failed = runner
+        .sweep_fillet(&test, START_EDGE_FILLET, &failing)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&failed, 1, SECOND_BASE_FILLET);
+}
+
+#[test]
+fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_two_millimetres_up_to_a_hundred_but_its_gap() {
+    sweep_start_edge(START_EDGE_GATE_STEP);
+}
+
+#[test]
+#[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
+fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_quarter_millimetre_up_to_a_hundred_but_its_gap() {
+    sweep_start_edge(START_EDGE_STEP);
+}

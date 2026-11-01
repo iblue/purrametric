@@ -1,0 +1,31 @@
+description = "Bug report 2026-10-28-211118: a plate 90 × 60 × 10 on Right with its corners rounded (r = 9) and four holes of radius 4.5; a rib 12 wide added along it, its edges rounded with r = 3 and 7; a tube of radii 8 and 11, 28 long, extruded from the side of the rib near its end as a new body (Extrude 4); then the circle of radius 8 extruded through the rib and removed from both bodies (Extrude 5). The reporter expected the bore through the rib and the inner face of the tube, which lie on the same cylinder and meet in the side face of the rib, to be one face. They belong to two bodies: the tube was made as a body of its own and touches the rib in an annulus without being united with it, and faces of two bodies are never merged. Within each body no two faces lie side by side on one surface (checked for every test). The test holds the two bodies."
+
+# Checked by hand: the tube, π · (11² − 8²) · 28 = 5013.982 (the inner radius 8.000000000024 as the sketch solves it),
+# four faces and genus 1. The plate with its rib is not checked by hand: genus 5, the four holes and the bore.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 58
+vertices = 32
+genus = 5
+volume = 107366.65507753745
+area = 25876.566131575084
+centroid = [28.39854899602616, 0.0000000002098423920214623, 0.000000005224536188084098]
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 5013.981875095742
+area = 3700.7961459305734
+centroid = [81.00000000095896, -19.999999999999996, 0.0000000047653710598381925]
+
+[budget.time_ms]
+"Fillet 1" = 30
+"Fillet 2" = 30
+"Fillet 3" = 30

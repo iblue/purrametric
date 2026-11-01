@@ -1,0 +1,77 @@
+{
+  "test": "bugs/rim-of-a-circle-swept-along-an-inclined-line-r16",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "6d0bbbf8e9360db2",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 341060.9448789501,
+      "area": 31954.941763929673,
+      "centroid": [
+        2.0218869447896752e-11,
+        14.757232108177998,
+        16.635365235131584
+      ],
+      "min": [
+        -61.89109628114964,
+        -58.15061367515821,
+        0.0
+      ],
+      "max": [
+        61.89109628121175,
+        94.32857222367544,
+        39.5561571682245
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 209,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 54310,
+        "Fits": 5,
+        "LeafCopies": 4,
+        "NewtonSolves": 471,
+        "NewtonSteps": 605,
+        "Projections": 479,
+        "QuadratureIntervals": 1163,
+        "RootSteps": 62,
+        "SubdivisionPairs": 864,
+        "SurfaceEvaluations": 108449,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

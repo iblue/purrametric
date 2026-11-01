@@ -1,0 +1,21 @@
+description = "Bug report 2026-10-29-022722: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; six edges rounded with r = 12 (Fillet 17); a half disc of radius 35.06 on a plane 14 off a face revolved into a ball and added, its foot rounded with r = 6 (Fillet 18); a slot on Top (lines of 49.5, ends of radius 11.35) extruded 97 and added, its foot rounded with r = 10 (Fillet 19); a quadrilateral on Front extruded 237 and intersected, which trims the body across the slot boss; an edge of the cut rounded with r = 5 (Fillet 20). When reported, Fillet 20 aborted with a bug (143: the empty box has no distance); the 15 features build in 1.6 s in the release build, 1.1 s of it Fillet 20 (measured 2026-11-01). Target: below 100 ms per fillet feature."
+
+# Not checked by hand: the values are the kernel's. Against the body before Fillet 20, 652257.97, the convex round takes
+# 1435.44.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 43
+edges = 102
+vertices = 62
+genus = 0
+volume = 650822.526711171
+area = 56413.22938800012
+centroid = [-15.15742493698015, -71.21907765833731, 21.349524864323463]
+
+[budget.time_ms]
+"Fillet 17" = 70
+"Fillet 18" = 160
+"Fillet 19" = 250
+"Fillet 20" = 1400
