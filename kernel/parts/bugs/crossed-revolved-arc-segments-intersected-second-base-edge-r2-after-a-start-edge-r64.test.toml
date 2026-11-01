@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-28-191302: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, intersected; the edge between the base of the first and the start face of the second rounded with r = 64 (Fillet 12), then the edge between the base and the arc face of the second rounded with r = 2 (Fillet 13), which runs into the round of Fillet 12. The reporter saw the fillet fail at some radii and asked for a sweep. Fillet 13 builds up to r = 21.28 and fails cleanly beyond, where it no longer fits; after Fillet 12 at r ≤ 3.25 and from 41 to 42.5, Fillet 13 fails cleanly too. The sweeps in sweeps.rs check both fillets."
+
+# Not checked by hand: the values are the kernel's. Against the body before Fillet 13, 629823.58, the convex round takes
+# 332.69; the sweeps check that the volume falls with the radius of either fillet.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 17
+vertices = 11
+genus = 0
+volume = 629490.8959159666
+area = 51874.35326789919
+centroid = [-9.642594497244719, -63.26613949461737, 19.83428778176922]
+
+[budget.time_ms]
+"Fillet 12" = 30
+"Fillet 13" = 30
