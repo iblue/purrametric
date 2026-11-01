@@ -1,0 +1,471 @@
+{
+ "format": "purrametric-part",
+ "version": 1,
+ "names": [
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 1,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 2
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 3
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 4
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 5
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 6
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 7
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 51,
+   "number": 8
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 1
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 2
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 3
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 4
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 5
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 6
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 7
+  },
+  {
+   "type": "numbered",
+   "owner": 0,
+   "kind": 25,
+   "number": 8
+  },
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 2,
+   "number": 1
+  },
+  {
+   "type": "created",
+   "creator": 0,
+   "role": 36,
+   "sources": []
+  },
+  {
+   "type": "linked",
+   "base": 18,
+   "link": {
+    "kind": "Twin",
+    "feature": 0,
+    "key": {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 9,
+        "side": "Left"
+       },
+       {
+        "entity": 10,
+        "side": "Left"
+       },
+       {
+        "entity": 11,
+        "side": "Left"
+       },
+       {
+        "entity": 12,
+        "side": "Left"
+       },
+       {
+        "entity": 13,
+        "side": "Left"
+       },
+       {
+        "entity": 14,
+        "side": "Left"
+       },
+       {
+        "entity": 15,
+        "side": "Left"
+       },
+       {
+        "entity": 16,
+        "side": "Left"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    },
+    "group": 0
+   }
+  },
+  {
+   "type": "numbered",
+   "owner": null,
+   "kind": 7,
+   "number": 1
+  },
+  {
+   "type": "created",
+   "creator": 17,
+   "role": 37,
+   "sources": [
+    13
+   ]
+  },
+  {
+   "type": "created",
+   "creator": 17,
+   "role": 37,
+   "sources": [
+    14
+   ]
+  },
+  {
+   "type": "edge",
+   "faces": [
+    21,
+    22
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "keys": [
+    {
+     "evidence": {
+      "type": "bounded",
+      "bounds": [
+       {
+        "entity": 9,
+        "side": "Left"
+       },
+       {
+        "entity": 10,
+        "side": "Left"
+       },
+       {
+        "entity": 11,
+        "side": "Left"
+       },
+       {
+        "entity": 12,
+        "side": "Left"
+       },
+       {
+        "entity": 13,
+        "side": "Left"
+       },
+       {
+        "entity": 14,
+        "side": "Left"
+       },
+       {
+        "entity": 15,
+        "side": "Left"
+       },
+       {
+        "entity": 16,
+        "side": "Left"
+       }
+      ]
+     },
+     "rank": 0,
+     "ambiguous": false
+    }
+   ],
+   "boxes": [
+    [
+     [
+      -30.0,
+      -6.0,
+      0.0
+     ],
+     [
+      30.0,
+      6.0,
+      0.0
+     ]
+    ]
+   ]
+  }
+ ],
+ "counters": [
+  {
+   "kind": 1,
+   "next": 2
+  },
+  {
+   "kind": 2,
+   "next": 2
+  },
+  {
+   "kind": 7,
+   "next": 2
+  }
+ ],
+ "features": [
+  {
+   "type": "sketch",
+   "name": 0,
+   "suppressed": false,
+   "hidden": false,
+   "placement": {
+    "type": "base",
+    "plane": "Front"
+   },
+   "flip": false,
+   "sketch": {
+    "counters": [
+     {
+      "kind": 25,
+      "next": 9
+     },
+     {
+      "kind": 51,
+      "next": 9
+     }
+    ],
+    "nextPiece": 1,
+    "points": [
+     {
+      "name": 1,
+      "position": [
+       -30.0,
+       -6.0
+      ]
+     },
+     {
+      "name": 2,
+      "position": [
+       30.0,
+       -6.0
+      ]
+     },
+     {
+      "name": 3,
+      "position": [
+       30.0,
+       0.0
+      ]
+     },
+     {
+      "name": 4,
+      "position": [
+       14.0,
+       0.0
+      ]
+     },
+     {
+      "name": 5,
+      "position": [
+       14.0,
+       6.0
+      ]
+     },
+     {
+      "name": 6,
+      "position": [
+       0.0,
+       6.0
+      ]
+     },
+     {
+      "name": 7,
+      "position": [
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "name": 8,
+      "position": [
+       -30.0,
+       0.0
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "name": 9,
+      "geometry": {
+       "type": "line",
+       "start": 1,
+       "end": 2
+      },
+      "construction": false
+     },
+     {
+      "name": 10,
+      "geometry": {
+       "type": "line",
+       "start": 2,
+       "end": 3
+      },
+      "construction": false
+     },
+     {
+      "name": 11,
+      "geometry": {
+       "type": "line",
+       "start": 3,
+       "end": 4
+      },
+      "construction": false
+     },
+     {
+      "name": 12,
+      "geometry": {
+       "type": "line",
+       "start": 4,
+       "end": 5
+      },
+      "construction": false
+     },
+     {
+      "name": 13,
+      "geometry": {
+       "type": "line",
+       "start": 5,
+       "end": 6
+      },
+      "construction": false
+     },
+     {
+      "name": 14,
+      "geometry": {
+       "type": "line",
+       "start": 6,
+       "end": 7
+      },
+      "construction": false
+     },
+     {
+      "name": 15,
+      "geometry": {
+       "type": "line",
+       "start": 7,
+       "end": 8
+      },
+      "construction": false
+     },
+     {
+      "name": 16,
+      "geometry": {
+       "type": "line",
+       "start": 8,
+       "end": 1
+      },
+      "construction": false
+     }
+    ],
+    "constraints": []
+   }
+  },
+  {
+   "type": "extrude",
+   "name": 17,
+   "suppressed": false,
+   "regions": [
+    {
+     "kind": "Region",
+     "name": 19
+    }
+   ],
+   "extent": {
+    "type": "oneSide",
+    "end": {
+     "type": "blind",
+     "length": 40.0
+    }
+   },
+   "flip": false,
+   "operation": "newBody"
+  },
+  {
+   "type": "fillet",
+   "name": 20,
+   "suppressed": false,
+   "sets": [
+    {
+     "targets": [
+      {
+       "kind": "Edge",
+       "name": 23
+      }
+     ],
+     "radius": 5.0
+    }
+   ],
+   "propagate": true
+  }
+ ],
+ "rollback": 3
+}

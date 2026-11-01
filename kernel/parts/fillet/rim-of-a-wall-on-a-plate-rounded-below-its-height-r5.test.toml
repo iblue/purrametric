@@ -1,0 +1,12 @@
+description = "A plate 60 x 40 x 6 with a wall 14 thick and 6 high along it (an L profile extruded 40), the top edge of the wall on the plate side rounded with r = 5, less than the wall is high: the round fits on the wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 17545.398163397447
+area = 6551.429173528852
+centroid = [1.3268621169787471, -20.0, -1.9474015266986486]

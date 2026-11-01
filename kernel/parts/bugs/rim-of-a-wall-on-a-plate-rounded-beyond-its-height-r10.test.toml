@@ -1,0 +1,17 @@
+# Checked: the body is the extrusion alone, 60 x 6 x 40 + 14 x 6 x 40 = 17760.
+description = "The wall of fillet/rim-of-a-wall-on-a-plate-rounded-below-its-height-r5 (14 thick, 6 high, 40 long on a plate 60 x 40 x 6), its top edge on the plate side rounded with r = 10, more than the wall is high: the contact line on the wall would lie 4 below the plate, so the round overflows the concave edge at the foot of the wall along its whole length. The kernel takes the cliff edge (the ball rolls along the foot edge), but cannot extend that piece beyond the ends of the chain to be capped by the end faces, and fails with CannotExtend; keeping edges changes nothing. A cliff at the end of a chain is the missing part. Up to r = 6, the height of the wall, it builds."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.CannotExtend"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 17759.999999999996
+area = 6648.000000000001
+centroid = [1.3243243243243237, -20.0, -1.8648648648648634]
