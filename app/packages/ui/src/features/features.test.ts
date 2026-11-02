@@ -53,6 +53,20 @@ describe('withExtentKind', () => {
   it('keeps the extent until a vertex is picked', () => {
     expect(withExtentKind(blind, 'upToVertex')).toBe(blind);
   });
+
+  it('goes through all on one side without a length, and a blind end after it takes the default length', () => {
+    const throughAll = withExtentKind(blind, 'throughAll');
+    expect(throughAll).toEqual({ type: 'oneSide', end: { type: 'throughAll' } });
+    expect(withExtentKind(throughAll, 'blind')).toEqual({
+      type: 'oneSide',
+      end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH },
+    });
+    expect(withExtentKind(throughAll, 'twoSides')).toEqual({
+      type: 'twoSides',
+      first: { type: 'throughAll' },
+      second: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH },
+    });
+  });
 });
 
 describe('withOperationKind', () => {
@@ -105,6 +119,17 @@ describe('the extent kind of the extrude page', () => {
     expect(directionShownAtLength({ type: 'twoSides', first: upToVertex.end, second: blind.end }, [])).toBe(false);
     expect(directionShownAtLength({ type: 'symmetric', length: 4 }, [])).toBe(false);
   });
+
+  it('is through all as the parameters have it, awaits nothing, and puts the button at the choice', () => {
+    const throughAll = { type: 'oneSide' as const, end: { type: 'throughAll' as const } };
+    const both = { type: 'twoSides' as const, first: throughAll.end, second: throughAll.end };
+    expect(extentKind(throughAll, [])).toBe('throughAll');
+    expect(extentKind(both, [])).toBe('twoSides');
+    expect(endKind(both, 'second', [])).toBe('throughAll');
+    expect(awaitedEnds(blind, 'throughAll')).toEqual([]);
+    expect(directionShownAtLength(throughAll, [])).toBe(false);
+    expect(directionShownAtLength(both, [])).toBe(false);
+  });
 });
 
 describe('the feature modules', () => {
@@ -122,6 +147,23 @@ describe('the feature modules', () => {
     expect(FEATURES.extrude.complete({ ...extrusion, regions: [1], operation: { type: 'remove', scope: [] } })).toBe(
       false,
     );
+  });
+
+  it('preview and complete an extrusion through all, which has no length to check', () => {
+    const cut = {
+      ...extrusion,
+      regions: [1],
+      extent: {
+        type: 'twoSides' as const,
+        first: { type: 'throughAll' as const },
+        second: { type: 'throughAll' as const },
+      },
+      operation: { type: 'remove' as const, scope: [2] },
+    };
+    expect(FEATURES.extrude.previewable(cut)).toBe(true);
+    expect(FEATURES.extrude.complete(cut)).toBe(true);
+    const zero = { type: 'blind' as const, length: 0 };
+    expect(FEATURES.extrude.complete({ ...cut, extent: { ...cut.extent, second: zero } })).toBe(false);
   });
 
   it('toggle a picked region in the regions field', () => {

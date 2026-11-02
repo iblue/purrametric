@@ -265,6 +265,35 @@ describe('Shell', () => {
     expect(length.classList).toContain('invalid');
   });
 
+  it('extrudes through all without a length field, previews it, and gives the second direction its own choice', async () => {
+    const { app, transport } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const extent = await screen.findByRole('combobox', { name: t('extent.label') });
+    const lengths = () => screen.queryAllByRole('textbox', { name: (name) => name.startsWith(t('extrude.length')) });
+    expect(lengths()).toHaveLength(1);
+    fireEvent.change(extent, { target: { value: 'throughAll' } });
+    expect(lengths()).toHaveLength(0);
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft : null;
+    };
+    expect(draft()?.spec).toMatchObject({ extent: { type: 'oneSide', end: { type: 'throughAll' } } });
+    await waitFor(() =>
+      expect(transport.requestsOf('preview').at(-1)).toMatchObject({
+        edit: { spec: { extent: { type: 'oneSide', end: { type: 'throughAll' } } } },
+      }),
+    );
+
+    fireEvent.change(extent, { target: { value: 'twoSides' } });
+    const second = screen.getByRole('combobox', { name: t('extrude.secondEnd') });
+    fireEvent.change(second, { target: { value: 'throughAll' } });
+    expect(draft()?.spec).toMatchObject({
+      extent: { type: 'twoSides', first: { type: 'throughAll' }, second: { type: 'throughAll' } },
+    });
+    expect(lengths()).toHaveLength(0);
+    expect(draft()?.awaiting).toEqual([]);
+  });
+
   it('opens a construction plane on its page, where its distance and its normal are changed', async () => {
     const { app } = renderShell();
     fireEvent.doubleClick(await row(feature('Plane', 1)));

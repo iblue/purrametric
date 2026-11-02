@@ -242,6 +242,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Grundebene (im Baum oder in der Ansicht), eine ebene Fläche oder eine Referenzebene wählen.',
   'extrude.extentSection': 'Richtung',
   'extrude.extent.upToVertex': 'Bis Eckpunkt',
+  'extrude.extent.throughAll': 'Durch alles',
   'extrude.firstEnd': 'Richtung 1',
   'extrude.secondEnd': 'Richtung 2',
   'extrude.length': 'Tiefe',
@@ -595,6 +596,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
   'error.Parameter.EndInSketchPlane':
     'Der Eckpunkt {o0} liegt in der Ebene der Skizze: Es gibt keine Länge zum Extrudieren.',
+  'error.Parameter.NoBodyToGoThrough':
+    'Es gibt keinen Körper, durch den extrudiert werden kann. Eine andere Endbedingung wählen.',
+  'error.Parameter.BodiesBehindSketch':
+    'Die Körper liegen hinter der Skizze oder in ihrer Ebene (Abstand {n0} mm): Es gibt nichts, durch das extrudiert werden kann. Die Richtung umkehren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.DistanceNegative': 'Der Abstand darf nicht negativ sein (er ist {n0} mm).',
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',

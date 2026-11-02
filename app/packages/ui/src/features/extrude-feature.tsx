@@ -1,6 +1,6 @@
 // The extrude feature: regions of a sketch extruded perpendicular to its plane, with how far (blind, up to a vertex,
-// symmetric, or two sides), the direction, and what happens to the bodies (a new body, added to, removed from or
-// intersected with bodies of a scope). Cutting is an extrusion that removes; there is no feature of its own, so that
+// through all, symmetric, or two sides), the direction, and what happens to the bodies (a new body, added to, removed
+// from or intersected with bodies of a scope). Cutting is an extrusion that removes; there is no feature of its own, so that
 // references to the extrusion's faces survive switching between adding and removing.
 import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
@@ -38,15 +38,19 @@ type End = Revived<EndCondition>;
  */
 export const DEFAULT_EXTRUDE_LENGTH = 10;
 
-/** How the extent is chosen on the page. */
-export type ExtentKind = 'blind' | 'upToVertex' | 'symmetric' | 'twoSides';
+/**
+ * How the extent is chosen on the page. Through all on both sides is chosen as two directions, each through all: the
+ * kernel has no symmetric extent through all, since the end of a side through all is no dimension of the design.
+ */
+export type ExtentKind = 'blind' | 'upToVertex' | 'throughAll' | 'symmetric' | 'twoSides';
 
 /** How one end of a two-sided extent is chosen. */
-export type EndKind = 'blind' | 'upToVertex';
+export type EndKind = 'blind' | 'upToVertex' | 'throughAll';
 
 const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
   { value: 'blind', label: 'extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
+  { value: 'throughAll', label: 'extrude.extent.throughAll' },
   { value: 'symmetric', label: 'extent.symmetric' },
   { value: 'twoSides', label: 'extent.twoSides' },
 ];
@@ -54,7 +58,11 @@ const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
 const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
   { value: 'blind', label: 'extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
+  { value: 'throughAll', label: 'extrude.extent.throughAll' },
 ];
+
+/** An end through all: the kernel derives its length from the bodies the extrusion acts on. */
+const THROUGH_ALL: End = { type: 'throughAll' };
 
 /** A length the extent has, to keep when its kind changes. */
 function lengthOf(extent: Extent): number {
@@ -83,6 +91,8 @@ export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
       return { type: 'oneSide', end: blind };
     case 'upToVertex':
       return extent.type === 'oneSide' ? extent : { type: 'oneSide', end: blind };
+    case 'throughAll':
+      return { type: 'oneSide', end: THROUGH_ALL };
     case 'symmetric':
       return { type: 'symmetric', length };
     case 'twoSides':
@@ -218,9 +228,12 @@ const END_VERTEX = vertexField('end', 'extrude.vertex');
 const FIRST_VERTEX = vertexField('first', 'extrude.firstVertex');
 const SECOND_VERTEX = vertexField('second', 'extrude.secondVertex');
 
-/** Whether an end is valid: up to a vertex always (it has its vertex), blind with a positive length. */
+/**
+ * Whether an end is valid: up to a vertex always (it has its vertex), through all always (the kernel derives its
+ * length), blind with a positive length.
+ */
 function positive(end: End): boolean {
-  return end.type === 'upToVertex' || end.length > 0;
+  return end.type !== 'blind' || end.length > 0;
 }
 
 /** Whether an extent's lengths are valid. */
@@ -267,8 +280,9 @@ interface EndEditorProps extends FeaturePageProps<'extrude'> {
 }
 
 /**
- * The editor of one end: blind with its length, or up to a vertex. Choosing a vertex, and removing the picked one,
- * makes the draft await the vertex's field; picking one ends that.
+ * The editor of one end: blind with its length, up to a vertex, or through all without a length. Choosing a vertex,
+ * and removing the picked one, makes the draft await the vertex's field; picking one, or choosing another kind, ends
+ * that.
  */
 function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEditorProps) {
   const { ui } = useUiContext();
@@ -287,6 +301,8 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
             if (next === 'blind') {
               const blind: End = { type: 'blind', length: lengthOf(spec.extent) };
               change({ ...spec, extent: withEnd(spec.extent, slot, blind) }, others);
+            } else if (next === 'throughAll') {
+              change({ ...spec, extent: withEnd(spec.extent, slot, THROUGH_ALL) }, others);
             } else {
               ui.setState({ activeField: slot });
               change(spec, end?.type === 'upToVertex' ? others : [...others, slot]);
