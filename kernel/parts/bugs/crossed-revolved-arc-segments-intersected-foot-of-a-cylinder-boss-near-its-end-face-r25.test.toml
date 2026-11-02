@@ -1,0 +1,22 @@
+description = "Bug report 2026-11-01-234524: the crossed revolved circular segments, intersected; a circle of radius 34.08 on Right extruded 94 and added; the foot of the cylinder boss on the dome rounded with r = 25 (Fillet 23). When reported, Fillet 23 aborted with a bug: t = -13603.1 lay beyond the reach of an intersection curve. The chain ends on the flat bottom 26.7 before the end face of the boss: from r = 24 on the ball there reaches over the rim of that end face and onto the ridge between the two domes, so that the bottom, the end face of the boss and the ridge together would cap the round, a corner of caps that phase B does not build. The round fails cleanly."
+
+# Not checked by hand: the body is the one before Fillet 23, the values are the kernel's. What counts is that the
+# fillet fails with an error of its own instead of aborting. It builds up to r = 23 (the volume grows smoothly, by
+# 5133 at r = 22 and 5573 at r = 23 over the body before); from r = 24 on (Overflow at 24, CannotExtend at 25 to 30)
+# the contact curve on the boss leaves it over the rim of its end face 1.3 beyond the end of the chain, and the one on
+# the dome rolls along the ridge as a cliff edge there.
+
+[fails]
+feature = "Fillet 23"
+error = "Operation.Blend.CannotExtend"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 872916.8078304224
+area = 67602.51883054181
+centroid = [4.407269611016979, -65.5522332588538, 16.415072539144976]

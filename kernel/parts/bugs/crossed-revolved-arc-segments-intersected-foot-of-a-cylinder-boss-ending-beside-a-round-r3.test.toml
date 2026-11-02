@@ -1,0 +1,23 @@
+description = "Bug report 2026-11-02-020115: the crossed revolved circular segments, intersected; a circle of radius 34.08 on Right extruded 123 and added; the edge between the dome and the flat bottom rounded with r = 23 (Fillet 23), then the foot of the cylinder boss on the dome, on that round and on the bottom rounded with r = 3 (Fillet 28). The boss ends on the bottom 0.57 beside the smooth edge of the round of r = 23: at the end of the chain the contact curve on that side lies on the round, and 0.22 beyond the end it comes back onto the bottom. The end face of the boss caps the round on the part of the extension on the round, but only the part beyond, on the bottom, was asked for a cap, and the continuation of the edge between the bottom and the end face, a line on the bottom, misses the contact curve on the round: the fillet failed with NoCap. The cap is now sought on the parts of the extension from the end of the chain outwards, and the continuation of that edge crosses the smooth edge onto the round as the cut of the end face with it."
+
+# Checked: the round adds 120.9 to the volume. Along the chain (the foot on the dome 84 long at an angle of 1.11
+# between the normals, on the round of r = 23 79 long at 1.24) a concave round of r takes (tan(θ/2) − θ/2)·r² per unit
+# length, 0.066·r² and 0.094·r²: 12.9·r², 116 at r = 3; the area shrinks by (2·tan(θ/2) − θ)·r per unit length, 77
+# at r = 3, the kernel gives 74.4. Over r = 0.5, 1, 2, 2.5, 3, 4, 5, 6 the volume added divided by r² falls smoothly from
+# 13.8 to 13.0 (13.8, 13.8, 13.6, 13.5, 13.4, 13.3, 13.2, 13.0), also across r = 2.5, from where the contact curve
+# lies on the round at the end of the chain (below it ends on the bottom, one face more); r = 8 fails with NoCap.
+# The same with the overflow kept (Keep edge, as in the report). The end face of the boss grows down to the bottom
+# and onto the round of r = 23 at the end. Not wanted: the edge between the faces of the round at the joint of its
+# edges on the bottom and on the round of r = 23 is split where the bottom plane cuts it beyond the bottom face, a
+# vertex between the same two faces (19 vertices where 18 would do).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 953458.0215494384
+area = 71985.01760271167
+centroid = [15.330973163726224, -63.875447210900745, 15.862540521741014]
