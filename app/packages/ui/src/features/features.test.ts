@@ -147,7 +147,7 @@ describe('the feature modules', () => {
         { targets: [2], radius: 2 },
       ],
       propagate: true,
-      overflow: 'keepEdge' as const,
+      overflow: 'byConvexity' as const,
     };
     expect(FEATURES.fillet.fields(fillet).map((field) => field.id)).toEqual(['set:0', 'set:1']);
     expect(FEATURES.fillet.complete(fillet)).toBe(false);
@@ -429,7 +429,7 @@ describe('newFillet', () => {
       type: 'fillet',
       sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS }],
       propagate: true,
-      overflow: 'keepEdge',
+      overflow: 'byConvexity',
     });
   });
 
@@ -637,7 +637,7 @@ describe('SPEC_NAMES', () => {
         { targets: [2, 3], radius: 2 },
       ],
       propagate: true,
-      overflow: 'keepEdge',
+      overflow: 'byConvexity',
     } as const;
     expect(SPEC_NAMES.names(spec)).toEqual([1, 2, 3]);
     expect(SPEC_NAMES.renamed(spec, plus)).toEqual({

@@ -263,17 +263,19 @@ pub struct FilletSet {
     pub radius: f64,
 }
 
-/// What a fillet does where a round overflows a sharp edge of the opposite convexity in the middle of its chain, e.g.
-/// the round of the foot of a boss standing nearer to the rim of the block than the radius, whose contact curve on the
-/// top runs past that rim.
+/// What a fillet does where a round overflows a sharp edge of its support, e.g. the round of the foot of a boss
+/// standing nearer to the rim of the block than the radius, whose contact curve on the top runs past that rim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum Overflow {
-    /// The ball rolls along the overflowed edge, which stays; the default.
+    /// By the convexity of the overflowed edge: it stays where it has the opposite convexity in the middle of the
+    /// chain, otherwise the round runs on over it; the default.
+    ByConvexity,
+    /// The ball rolls along every overflowed edge, which stays.
     KeepEdge,
-    /// The round runs on along the continuation of its support and is cut off by the face behind the edge, which grows
-    /// up to it.
+    /// The round runs on along the continuation of its support over every overflowed edge and is cut off by the face
+    /// behind the edge, which grows or shrinks up to it.
     KeepSurface,
 }
 
@@ -311,7 +313,11 @@ mod tests {
 
     #[test]
     fn a_fillet_carries_its_overflow_on_the_wire() {
-        for (overflow, text) in [(Overflow::KeepEdge, "keepEdge"), (Overflow::KeepSurface, "keepSurface")] {
+        for (overflow, text) in [
+            (Overflow::ByConvexity, "byConvexity"),
+            (Overflow::KeepEdge, "keepEdge"),
+            (Overflow::KeepSurface, "keepSurface"),
+        ] {
             let spec = FeatureSpec::Fillet {
                 sets: vec![FilletSet {
                     targets: vec![NameId(2)],

@@ -75,7 +75,7 @@ describe('the radii of a fillet', () => {
         { targets: [2], radius: 2 },
       ],
       propagate: true,
-      overflow: 'keepEdge',
+      overflow: 'byConvexity',
     };
     expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 1 })).toBe(2);
     expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 2 })).toBeNull();

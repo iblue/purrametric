@@ -270,6 +270,7 @@ export const en = {
   'fillet.addSet': 'Add a set with another radius',
   'fillet.propagate': 'Include tangent edges',
   'fillet.overflow': 'Overflow',
+  'fillet.overflow.byConvexity': 'Default',
   'fillet.overflow.keepEdge': 'Keep edge',
   'fillet.overflow.keepSurface': 'Keep surface',
   'plane.offsetSection': 'Offset',

@@ -32,36 +32,52 @@ pub struct FilletSet {
     pub radius: f64,
 }
 
-/// What a fillet does where a round overflows a sharp edge of the opposite convexity in the middle of its chain, e.g.
-/// the round of the foot of a boss standing nearer to the rim of the block than the radius, whose contact curve on the
-/// top runs past that rim.
+/// What a fillet does where a round overflows a sharp edge of its support, e.g. the round of the foot of a boss
+/// standing nearer to the rim of the block than the radius, whose contact curve on the top runs past that rim, or the
+/// round of the rim of a wall lower than the radius, whose contact line on the wall would lie below its foot.
 ///
 /// Supplement to the fillet of the architecture, whose overflow stays on the defaults of the blend: the user chooses
-/// between the two resolutions there. Rejected: a flag, as the choice names two resolutions, neither of them the
-/// absence of the other; the whole policy of the blend, whose combinations the user has no words for.
+/// between those defaults and one resolution for every overflowed edge, the choices systems on the market offer (e.g.
+/// Default, Keep edge and Keep surface). Rejected: a flag, as the choice names resolutions, neither of them the absence
+/// of the other; the whole policy of the blend, whose combinations the user has no words for; a flag that keeps every
+/// overflowed edge beside a choice between the defaults and the notch, which named the cliff edge twice.
+///
+/// Decision: the defaults of the blend stay the default of the fillet, and keeping the edge is a choice of its own,
+/// not the default. Keeping every overflowed edge by default changed the result of 21 of the 297 part tests, rounds
+/// over edges of the same convexity that the defaults notch (the lids of blocks rounded as hip roofs, rounds wider
+/// than the face beside them), and failed on several of them; the programs of the library leave the overflow to the
+/// defaults of their system unless they ask to keep the edges. Where the overflowed edge has the opposite convexity
+/// in the middle of its chain both choices keep the edge, as systems on the market do by default and keeping the edge
+/// (measured 2026-11-01 on the round of the foot of a boss beside the rim of a block and the round of the rim of a
+/// wall lower than the radius).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overflow {
-    /// The ball rolls along the overflowed edge, which stays (a cliff edge); the default, as in the blend.
+    /// The defaults of the blend, by the convexity of the overflowed edge: a cliff edge over one of the opposite
+    /// convexity in the middle of the chain, a notch otherwise; the default.
     #[default]
+    ByConvexity,
+    /// The ball rolls along every overflowed sharp edge, which stays (a cliff edge), whatever its convexity. Where no
+    /// cliff edge can be built over an edge of the same convexity (the ball would leave the edge at once, or its blend
+    /// has no cross section), the blend notches there as with [`Overflow::KeepSurface`].
     KeepEdge,
-    /// The round runs on along the continuation of its support and is cut off by the face behind the edge, which
-    /// grows under it (a notch), e.g. the side of a block that grows up to the round of a boss standing near its rim.
-    /// It notches every overflowed edge, so [`FilletFeature::keeping_edges`] has no effect with it.
-    ///
-    /// Deviation: a notch whose contact curve lies beyond its support along the whole overflowed edge (a round of a
-    /// wall lower than the radius, whose contact line would lie below the plate) fails with
-    /// [`BlendError::Unclosed`]: the edges of the growing face at the ends of the overflowed edge are not continued up
-    /// to the sheet yet.
+    /// The round runs on along the continuation of its support and is cut off by the face behind every overflowed
+    /// edge, which grows or shrinks up to it (a notch), e.g. the side of a block that grows up to the round of a boss
+    /// standing near its rim.
     KeepSurface,
 }
 
 impl Overflow {
-    /// The policy of the blend for the choice: both resolutions allowed for [`Overflow::KeepEdge`], so that an edge of
-    /// the opposite convexity stays and one of the same convexity is notched; the notch alone for
-    /// [`Overflow::KeepSurface`]. Whether every overflowed edge stays ([`OverflowPolicy::keep`]) is not part of it.
+    /// The policy of the blend for the choice: its defaults for [`Overflow::ByConvexity`]; the cliff edge over every
+    /// overflowed edge ([`OverflowPolicy::keep`]) for [`Overflow::KeepEdge`], with the notch where none can be built;
+    /// the notch alone for [`Overflow::KeepSurface`].
     pub fn policy(self) -> OverflowPolicy {
         match self {
-            Overflow::KeepEdge => OverflowPolicy::default(),
+            Overflow::ByConvexity => OverflowPolicy::default(),
+            Overflow::KeepEdge => OverflowPolicy {
+                cliff: true,
+                notch: true,
+                keep: true,
+            },
             Overflow::KeepSurface => OverflowPolicy {
                 cliff: false,
                 notch: true,
@@ -79,7 +95,6 @@ pub struct FilletFeature {
     header: FeatureHeader,
     sets: Vec<FilletSet>,
     propagate: bool,
-    keeps_edges: bool,
     overflow: Overflow,
 }
 
@@ -95,36 +110,33 @@ impl FilletFeature {
             header: FeatureHeader::new(name),
             sets,
             propagate,
-            keeps_edges: false,
             overflow: Overflow::default(),
         }
     }
 
-    /// The fillet with `overflow` as what it does where a round overflows a sharp edge of the opposite convexity;
-    /// [`Overflow::KeepEdge`] by default.
+    /// The fillet with `overflow` as what it does where a round overflows a sharp edge; [`Overflow::ByConvexity`] by
+    /// default.
     #[must_use]
     pub fn with_overflow(mut self, overflow: Overflow) -> FilletFeature {
         self.overflow = overflow;
         self
     }
 
-    /// What the fillet does where a round overflows a sharp edge of the opposite convexity
-    /// ([`FilletFeature::with_overflow`]).
+    /// What the fillet does where a round overflows a sharp edge ([`FilletFeature::with_overflow`]).
     pub fn overflow(&self) -> Overflow {
         self.overflow
     }
 
-    /// The fillet that keeps every sharp edge a blend overflows: the ball rolls along it, whatever its convexity, instead
-    /// of the blend running on over it. Off by default.
+    /// The fillet with every set rounded with `radius` and everything else kept (its name, targets, propagation,
+    /// overflow and whether it is suppressed), e.g. for a sweep of the radius. Fills a gap: the architecture changes a
+    /// radius only by editing the parameters of the feature.
     #[must_use]
-    pub fn keeping_edges(mut self) -> FilletFeature {
-        self.keeps_edges = true;
-        self
-    }
-
-    /// Whether the fillet keeps every sharp edge a blend overflows ([`FilletFeature::keeping_edges`]).
-    pub fn keeps_edges(&self) -> bool {
-        self.keeps_edges
+    pub fn with_radius(&self, radius: f64) -> FilletFeature {
+        let mut changed = self.clone();
+        for set in &mut changed.sets {
+            set.radius = radius;
+        }
+        changed
     }
 
     /// The name and whether the feature is suppressed.
@@ -222,13 +234,9 @@ impl FilletFeature {
         }
         let mut bodies: Vec<(Name, BodyId)> = by_body.keys().map(|&b| (world.body(b).name().clone(), b)).collect();
         bodies.sort();
-        let policy = self.overflow.policy();
         let options = BlendOptions {
             propagate: self.propagate,
-            overflow: OverflowPolicy {
-                keep: self.keeps_edges,
-                ..policy
-            },
+            overflow: self.overflow.policy(),
             ..BlendOptions::default()
         };
         let feature = ctx.feature().clone();
@@ -262,21 +270,8 @@ impl FilletFeature {
                     _ => None,
                 },
             };
-            // Keeping edges is a wish: a blend the sheet cannot build with them notches as without it, under the same choice
-            // of the overflow. The copy of the world costs nothing, its arenas are shared until written.
             let result = ctx.operation(OperationKind::Blend, |world| {
-                let before = self.keeps_edges.then(|| world.clone());
-                match (world.blend(body, &chains, options.clone(), name), before) {
-                    (Err(_), Some(before)) => {
-                        *world = before;
-                        let plain = BlendOptions {
-                            overflow: policy,
-                            ..options.clone()
-                        };
-                        world.blend(body, &chains, plain, name)
-                    }
-                    (result, _) => result,
-                }
+                world.blend(body, &chains, options.clone(), name)
             });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
             faces += new.len();

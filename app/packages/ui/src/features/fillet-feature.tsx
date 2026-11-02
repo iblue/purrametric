@@ -1,6 +1,5 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, whether edges that
-// continue a chosen edge tangentially are taken along, and what a round does where it overflows a sharp edge of the
-// opposite convexity.
+// continue a chosen edge tangentially are taken along, and what a round does where it overflows a sharp edge.
 import type { FilletSet, Overflow, Revived } from '@purrametric/protocol';
 import { type AppState, viewObjects } from '@purrametric/store';
 
@@ -25,10 +24,11 @@ type RoundSet = Revived<FilletSet>;
 /** The radius of a new set in millimetres: a small round that shows on a part of usual size. */
 export const DEFAULT_FILLET_RADIUS = 1;
 
-/** The overflow of a new fillet: the overflowed edge stays, as the kernel's default. */
-export const DEFAULT_FILLET_OVERFLOW: Overflow = 'keepEdge';
+/** The overflow of a new fillet: by the convexity of the overflowed edge, as the kernel's default. */
+export const DEFAULT_FILLET_OVERFLOW: Overflow = 'byConvexity';
 
 const OVERFLOW_OPTIONS: readonly ChoiceOption<Overflow>[] = [
+  { value: 'byConvexity', label: 'fillet.overflow.byConvexity' },
   { value: 'keepEdge', label: 'fillet.overflow.keepEdge' },
   { value: 'keepSurface', label: 'fillet.overflow.keepSurface' },
 ];
@@ -71,8 +71,8 @@ function complete(spec: FilletSpec): boolean {
 }
 
 /**
- * The parameters of a new fillet: one set with the default radius, taking tangent edges along and keeping overflowed
- * edges, that rounds `on` if it is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
+ * The parameters of a new fillet: one set with the default radius, taking tangent edges along and overflowing by
+ * convexity, that rounds `on` if it is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
  *
  * # Preconditions
  * None.

@@ -52,7 +52,8 @@ use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
-    FilletFeature, FilletSet, ParameterError, Part, PlaneChoice, SketchEntry, SketchFeature, State, ToolOperation,
+    FilletFeature, FilletSet, Overflow, ParameterError, Part, PlaneChoice, SketchEntry, SketchFeature, State,
+    ToolOperation,
 };
 use pm_geometry::{CurveEval, Frame};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
@@ -467,11 +468,13 @@ impl Builder<'_> {
 
     /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
     ///
-    /// `allowEdgeOverflow : false` asks to keep the edges a blend overflows ([`FilletFeature::keeping_edges`]): the ball
-    /// rolls along such an edge where the blend can build that, and notches where not. Where a contact curve overflows a
-    /// whole rim (a round wider than the side it stands on, around a ring) no cliff edge is built yet, and the shape is
-    /// the notch's. Library part 00805167 shows the difference: four rounds of radius 3 overflowing a convex edge of 6.6°
-    /// on an extrusion 7 deep take 17.887 mm² per corner with the notch, 16.695 mm² in Onshape.
+    /// `allowEdgeOverflow : false` asks to keep the edges a blend overflows, [`Overflow::KeepEdge`]: the ball rolls along
+    /// such an edge where the blend can build that, and notches where not. Where a contact curve overflows a whole rim
+    /// (a round wider than the side it stands on, around a ring) no cliff edge is built yet, and the shape is the
+    /// notch's. Library part 00805167 shows the difference: four rounds of radius 3 overflowing a convex edge of 6.6° on
+    /// an extrusion 7 deep take 17.887 mm² per corner with the notch, 16.695 mm² in Onshape. Without it, or with
+    /// `true`, the program leaves the overflow to the defaults of its system, which resolve it by the convexity of the
+    /// overflowed edge as the blend does, [`Overflow::ByConvexity`].
     ///
     /// A conic cross section, variable radii, a partial fillet and settings per vertex are unsupported, each with its
     /// own reason; chamfers are another operation.
@@ -540,10 +543,12 @@ impl Builder<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let name = self.part.new_feature_name(Token::Fillet);
         self.features.insert(id.to_string(), name.clone());
-        let mut feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate);
-        if map.get("allowEdgeOverflow") == Some(&Expr::Bool(false)) {
-            feature = feature.keeping_edges();
-        }
+        let overflow = if map.get("allowEdgeOverflow") == Some(&Expr::Bool(false)) {
+            Overflow::KeepEdge
+        } else {
+            Overflow::ByConvexity
+        };
+        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate).with_overflow(overflow);
         let at = self.part.insert(Feature::Fillet(feature));
         Ok(self.part.regenerate(at))
     }
@@ -2878,6 +2883,27 @@ mod tests {
             assert!(translation.result.is_ok(), "{:?}", translation.result.err());
             assert_eq!(translation.part.features().len(), 3);
             assert_volumes(&translation, &[volume]);
+        }
+    }
+
+    #[test]
+    fn a_fillet_that_does_not_allow_the_edges_to_overflow_keeps_them_and_one_that_does_overflows_by_convexity() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let kept = format!("{base}\n{}", fillet(std::slice::from_ref(&cap), 1.0, ""));
+        let allowed = kept.replace("\"allowEdgeOverflow\" : false", "\"allowEdgeOverflow\" : true");
+        let left = kept.replace(", \"allowEdgeOverflow\" : false", "");
+        for (program, overflow) in [
+            (kept, Overflow::KeepEdge),
+            (allowed, Overflow::ByConvexity),
+            (left, Overflow::ByConvexity),
+        ] {
+            let translation = translate(&program).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+                panic!("the third feature is the fillet");
+            };
+            assert_eq!(fillet.overflow(), overflow, "{program}");
         }
     }
 

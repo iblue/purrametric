@@ -249,42 +249,50 @@ fn the_radius_of_a_set_lies_from_the_middle_of_its_first_edge_away_from_the_mate
 }
 
 #[test]
-fn a_fillet_keeps_edges_only_when_asked() {
+fn a_fillet_with_another_radius_keeps_everything_else() {
+    let name = Part::new(std::sync::Arc::new(crate::tests::Collect::default())).new_feature_name(Token::Fillet);
+    let set = |radius: f64| FilletSet {
+        targets: Vec::new(),
+        radius,
+    };
+    let fillet = FilletFeature::new(name.clone(), vec![set(1.0), set(2.0)], false).with_overflow(Overflow::KeepSurface);
+    let changed = fillet.with_radius(3.0);
+    assert_eq!(
+        changed,
+        FilletFeature::new(name, vec![set(3.0), set(3.0)], false).with_overflow(Overflow::KeepSurface)
+    );
+    assert_eq!(changed.with_radius(1.0).sets()[1].radius, 1.0);
+}
+
+#[test]
+fn a_fillet_overflows_by_convexity_unless_asked_to_keep_the_edge_or_the_surface() {
     let name = Part::new(std::sync::Arc::new(crate::tests::Collect::default())).new_feature_name(Token::Fillet);
     let sets = vec![FilletSet {
         targets: Vec::new(),
         radius: 1.0,
     }];
     let plain = FilletFeature::new(name, sets, true);
-    assert!(!plain.keeps_edges());
-    assert!(plain.keeping_edges().keeps_edges());
+    assert_eq!(plain.overflow(), Overflow::ByConvexity);
+    for overflow in [Overflow::KeepEdge, Overflow::KeepSurface] {
+        let chosen = plain.clone().with_overflow(overflow);
+        assert_eq!(chosen.overflow(), overflow);
+        assert_eq!(chosen.with_overflow(Overflow::ByConvexity), plain);
+    }
 }
 
 #[test]
-fn a_fillet_keeps_the_edge_unless_asked_to_keep_the_surface() {
-    let name = Part::new(std::sync::Arc::new(crate::tests::Collect::default())).new_feature_name(Token::Fillet);
-    let sets = vec![FilletSet {
-        targets: Vec::new(),
-        radius: 1.0,
-    }];
-    let plain = FilletFeature::new(name, sets, true);
-    assert_eq!(plain.overflow(), Overflow::KeepEdge);
-    let surface = plain.clone().with_overflow(Overflow::KeepSurface);
-    assert_eq!(surface.overflow(), Overflow::KeepSurface);
-    assert_eq!(surface.with_overflow(Overflow::KeepEdge), plain);
-}
-
-#[test]
-fn keeping_the_edge_allows_both_resolutions_and_keeping_the_surface_only_the_notch() {
-    assert_eq!(Overflow::KeepEdge.policy(), OverflowPolicy::default());
+fn the_overflow_by_convexity_is_the_default_of_the_blend_and_the_others_resolve_every_edge_alike() {
+    assert_eq!(Overflow::ByConvexity.policy(), OverflowPolicy::default());
+    let edge = Overflow::KeepEdge.policy();
+    assert!(edge.cliff && edge.notch && edge.keep, "{edge:?}");
     let surface = Overflow::KeepSurface.policy();
     assert!(!surface.cliff && surface.notch && !surface.keep, "{surface:?}");
 }
 
 #[test]
-fn the_lid_of_the_block_is_the_same_whether_the_edge_or_the_surface_is_kept() {
+fn the_lid_of_the_block_is_the_same_whatever_the_overflow() {
     // A round of 2 on the block of 20 × 10 × 5 overflows no edge: the choice changes nothing.
-    let volumes = [Overflow::KeepEdge, Overflow::KeepSurface].map(|overflow| {
+    let volumes = [Overflow::ByConvexity, Overflow::KeepEdge, Overflow::KeepSurface].map(|overflow| {
         let mut block = block();
         let lid = face_reference(&block.part, 1, Token::End);
         let name = block.part.new_feature_name(Token::Fillet);
@@ -299,6 +307,8 @@ fn the_lid_of_the_block_is_the_same_whether_the_edge_or_the_surface_is_kept() {
         (faces, volume(&block.part, at))
     });
     assert_eq!(volumes[0].0, 10);
-    assert_eq!(volumes[1].0, volumes[0].0);
-    assert!((volumes[1].1 - volumes[0].1).abs() < LINEAR_RESOLUTION, "{volumes:?}");
+    for other in &volumes[1..] {
+        assert_eq!(other.0, volumes[0].0);
+        assert!((other.1 - volumes[0].1).abs() < LINEAR_RESOLUTION, "{volumes:?}");
+    }
 }

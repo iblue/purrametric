@@ -70,7 +70,7 @@ describe('viewObjects', () => {
 describe('activeView', () => {
   const draft: FeatureDraft = {
     target: null,
-    spec: { type: 'fillet', sets: [], propagate: true, overflow: 'keepEdge' },
+    spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity' },
     awaiting: [],
     preview: { status: 'none' },
   };

@@ -44,17 +44,19 @@ pub fn wire_plane(plane: KernelPlane) -> BasePlane {
     }
 }
 
-/// The kernel's choice of what a fillet does where a round overflows a sharp edge of the opposite convexity.
+/// The kernel's choice of what a fillet does where a round overflows a sharp edge.
 pub fn kernel_overflow(overflow: Overflow) -> KernelOverflow {
     match overflow {
+        Overflow::ByConvexity => KernelOverflow::ByConvexity,
         Overflow::KeepEdge => KernelOverflow::KeepEdge,
         Overflow::KeepSurface => KernelOverflow::KeepSurface,
     }
 }
 
-/// The wire form of what a fillet does where a round overflows a sharp edge of the opposite convexity.
+/// The wire form of what a fillet does where a round overflows a sharp edge.
 pub fn wire_overflow(overflow: KernelOverflow) -> Overflow {
     match overflow {
+        KernelOverflow::ByConvexity => Overflow::ByConvexity,
         KernelOverflow::KeepEdge => Overflow::KeepEdge,
         KernelOverflow::KeepSurface => Overflow::KeepSurface,
     }

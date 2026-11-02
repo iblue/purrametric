@@ -21,7 +21,7 @@ use pm_api::file::{OpenedPart, read_part, write_bug};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
-use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Part, State};
+use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
@@ -373,10 +373,7 @@ impl TestRunner {
             let Feature::Fillet(f) = old else {
                 unreachable!("the feature at {at} is the fillet found in the same file");
             };
-            let sets = f.sets().iter().map(|s| FilletSet { radius, ..s.clone() }).collect();
-            let mut changed = Feature::Fillet(FilletFeature::new(f.header().name().clone(), sets, f.propagate()));
-            changed.adopt_settings(old);
-            opened.features[at] = changed;
+            opened.features[at] = Feature::Fillet(f.with_radius(radius));
             let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off);
             let (bodies, failures) = checked_bodies(regenerated.part.current());
             points.push(SweepPoint {

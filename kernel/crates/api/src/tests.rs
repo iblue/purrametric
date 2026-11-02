@@ -710,7 +710,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     let fillet = FeatureSpec::Fillet {
         sets: Vec::new(),
         propagate: false,
-        overflow: Overflow::KeepEdge,
+        overflow: Overflow::ByConvexity,
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
@@ -764,7 +764,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
             radius,
         }],
         propagate: true,
-        overflow: Overflow::KeepEdge,
+        overflow: Overflow::ByConvexity,
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: fillet(2.0) },
@@ -822,7 +822,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
 }
 
 #[test]
-fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_only_keeping_the_surface() {
+fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_the_default() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
     let lid = views[0]
@@ -839,13 +839,13 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_only_keep
         propagate: true,
         overflow,
     };
-    let (kept_edge, _) = part(ui.send(RequestBody::Edit {
+    let (by_convexity, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
-            spec: fillet(Overflow::KeepEdge),
+            spec: fillet(Overflow::ByConvexity),
         },
         quality: None,
     }));
-    assert_eq!(kept_edge.features[2].spec, fillet(Overflow::KeepEdge));
+    assert_eq!(by_convexity.features[2].spec, fillet(Overflow::ByConvexity));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
@@ -854,27 +854,89 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_only_keep
     let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
         panic!("a fillet: {:?}", opened.features[2].spec)
     };
-    assert_eq!(overflow, Overflow::KeepEdge, "a file without the field keeps the edge");
-    // The round of 2 overflows no edge of the block of 10: both choices build the same lid.
-    let (kept_surface, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Replace {
-            feature: kept_edge.features[2].name,
-            spec: fillet(Overflow::KeepSurface),
+    assert_eq!(
+        overflow,
+        Overflow::ByConvexity,
+        "a file without the field overflows by convexity"
+    );
+    // The round of 2 overflows no edge of the block of 10: every choice builds the same lid.
+    for (choice, text) in [(Overflow::KeepEdge, "KeepEdge"), (Overflow::KeepSurface, "KeepSurface")] {
+        let (kept, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Replace {
+                feature: by_convexity.features[2].name,
+                spec: fillet(choice),
+            },
+            quality: None,
+        }));
+        assert_eq!(kept.features[2].status, FeatureStatus::Ok);
+        assert_eq!(kept.features[2].spec, fillet(choice));
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(&format!(r#""overflow":"{text}""#)), "{content}");
+        let mut fresh = Ui::new();
+        let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+        let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
+            panic!("a fillet: {:?}", opened.features[2].spec)
+        };
+        assert_eq!(overflow, choice);
+    }
+}
+
+#[test]
+fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is_written_without_the_flag() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    let fillet = |overflow: Overflow| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }],
+        propagate: true,
+        overflow,
+    };
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: fillet(Overflow::ByConvexity),
         },
         quality: None,
     }));
-    assert_eq!(kept_surface.features[2].status, FeatureStatus::Ok);
-    assert_eq!(kept_surface.features[2].spec, fillet(Overflow::KeepSurface));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(content.contains(r#""overflow":"KeepSurface""#), "{content}");
-    let mut fresh = Ui::new();
-    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
-    let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
-        panic!("a fillet: {:?}", opened.features[2].spec)
+    let opened_with = |flag: &str, overflow: &str| {
+        let old = content.replace(
+            r#""propagate":true"#,
+            &format!(r#""propagate":true,"keepsEdges":{flag}{overflow}"#),
+        );
+        assert_ne!(old, content, "the fillet is written with its propagation: {content}");
+        let mut fresh = Ui::new();
+        let (opened, _) = part(fresh.send(RequestBody::OpenPart {
+            content: old,
+            quality: None,
+        }));
+        let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
+            panic!("a fillet: {:?}", opened.features[2].spec)
+        };
+        let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(!again.contains("keepsEdges"), "the flag is not written: {again}");
+        overflow
     };
-    assert_eq!(overflow, Overflow::KeepSurface);
+    assert_eq!(opened_with("true", ""), Overflow::KeepEdge);
+    assert_eq!(opened_with("false", ""), Overflow::ByConvexity);
+    assert_eq!(
+        opened_with("true", r#","overflow":"KeepSurface""#),
+        Overflow::KeepSurface,
+        "the flag had no effect with the notch"
+    );
 }
 
 #[test]

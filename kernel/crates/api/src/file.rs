@@ -234,7 +234,10 @@ enum FeatureFile {
         suppressed: bool,
         sets: Vec<FilletSetFile>,
         propagate: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        /// Read from files written while keeping every overflowed edge was a flag beside the overflow, never written:
+        /// with the defaults of the blend it is [`Overflow::KeepEdge`], with [`Overflow::KeepSurface`] it had no
+        /// effect.
+        #[serde(default, skip_serializing)]
         keeps_edges: bool,
         #[serde(default, skip_serializing_if = "OverflowFile::is_default")]
         overflow: OverflowFile,
@@ -256,11 +259,12 @@ struct FilletSetFile {
     radius: f64,
 }
 
-/// What a fillet does where a round overflows a sharp edge of the opposite convexity. The default is not written, so
+/// What a fillet does where a round overflows a sharp edge. The default is not written, so
 /// that files written before the choice existed read as they were, and files that keep the default stay as they were.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum OverflowFile {
     #[default]
+    ByConvexity,
     KeepEdge,
     KeepSurface,
 }
@@ -931,8 +935,9 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             propagate: f.propagate(),
-            keeps_edges: f.keeps_edges(),
+            keeps_edges: false,
             overflow: match f.overflow() {
+                Overflow::ByConvexity => OverflowFile::ByConvexity,
                 Overflow::KeepEdge => OverflowFile::KeepEdge,
                 Overflow::KeepSurface => OverflowFile::KeepSurface,
             },
@@ -1589,11 +1594,14 @@ impl NameReader<'_> {
                         })
                     })
                     .collect::<Result<_, Refusal>>()?;
-                let fillet = FilletFeature::new(self.at(*name)?, sets, *propagate).with_overflow(match overflow {
-                    OverflowFile::KeepEdge => Overflow::KeepEdge,
-                    OverflowFile::KeepSurface => Overflow::KeepSurface,
-                });
-                Feature::Fillet(if *keeps_edges { fillet.keeping_edges() } else { fillet })
+                Feature::Fillet(
+                    FilletFeature::new(self.at(*name)?, sets, *propagate).with_overflow(match overflow {
+                        OverflowFile::ByConvexity if *keeps_edges => Overflow::KeepEdge,
+                        OverflowFile::ByConvexity => Overflow::ByConvexity,
+                        OverflowFile::KeepEdge => Overflow::KeepEdge,
+                        OverflowFile::KeepSurface => Overflow::KeepSurface,
+                    }),
+                )
             }
             FeatureFile::Plane {
                 name,

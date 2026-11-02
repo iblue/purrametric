@@ -276,6 +276,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'fillet.addSet': 'Satz mit anderem Radius hinzufügen',
   'fillet.propagate': 'Tangentiale Kanten mitnehmen',
   'fillet.overflow': 'Überlauf',
+  'fillet.overflow.byConvexity': 'Standard',
   'fillet.overflow.keepEdge': 'Kante behalten',
   'fillet.overflow.keepSurface': 'Fläche behalten',
   'plane.offsetSection': 'Versatz',
