@@ -58,7 +58,8 @@ pub enum Overflow {
     ByConvexity,
     /// The ball rolls along every overflowed sharp edge, which stays (a cliff edge), whatever its convexity. Where no
     /// cliff edge can be built over an edge of the same convexity (the ball would leave the edge at once, or its blend
-    /// has no cross section), the blend notches there as with [`Overflow::KeepSurface`].
+    /// has no cross section), the blend notches there as with [`Overflow::KeepSurface`]; where the blend fails with
+    /// the edges kept, the fillet overflows by convexity ([`FilletFeature::regenerate`]).
     KeepEdge,
     /// The round runs on along the continuation of its support and is cut off by the face behind every overflowed
     /// edge, which grows or shrinks up to it (a notch), e.g. the side of a block that grows up to the round of a boss
@@ -190,7 +191,10 @@ impl FilletFeature {
     ///    their names, so that the order of the chains does not depend on IDs.
     /// 5. **Per body** one blend, a chain per edge with its radius; edges taken along that cannot be rounded (smooth,
     ///    open, slit) are passed over. The overflow of the blend is the policy of [`FilletFeature::overflow`]
-    ///    ([`Overflow::policy`]). A face of the blend is named `Blend` after its edge, a corner `Corner` after its
+    ///    ([`Overflow::policy`]); keeping the edges is a wish, and a blend that fails with them is built again by
+    ///    convexity. Measured on the library, whose programs ask to keep the edges: 5 of 10,000 parts build what their
+    ///    references hold only so (the ball cannot roll along an edge of the same convexity there, or the sheet with
+    ///    it cannot be sewn), and keeping the edges costs nothing where it builds. A face of the blend is named `Blend` after its edge, a corner `Corner` after its
     ///    vertex, both with the names in the world before the blend. Then the new faces are merged with their
     ///    neighbours on one surface ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
     /// 6. **Effect:** no face from all blends together is an error.
@@ -270,8 +274,21 @@ impl FilletFeature {
                     _ => None,
                 },
             };
+            // Keeping every edge is a wish: a blend the sheet cannot build with them overflows by convexity, the
+            // defaults of the blend. The copy of the world costs nothing, its arenas are shared until written.
             let result = ctx.operation(OperationKind::Blend, |world| {
-                world.blend(body, &chains, options.clone(), name)
+                let before = (self.overflow == Overflow::KeepEdge).then(|| world.clone());
+                match (world.blend(body, &chains, options.clone(), name), before) {
+                    (Err(_), Some(before)) => {
+                        *world = before;
+                        let by_convexity = BlendOptions {
+                            overflow: Overflow::ByConvexity.policy(),
+                            ..options.clone()
+                        };
+                        world.blend(body, &chains, by_convexity, name)
+                    }
+                    (result, _) => result,
+                }
             });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
             faces += new.len();

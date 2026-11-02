@@ -1,0 +1,16 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00005580: an extruded profile of lines, an arc and four holes, four of its edges rounded with r = 3, the program asking to keep the edges (allowEdgeOverflow false). Kept over every overflowed edge, the blend of one edge has no cross section (TooBig); keeping the edges is a wish, and the fillet overflows by convexity instead, which builds what the reference holds (the library finds the part correct)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 52
+vertices = 32
+genus = 4
+volume = 24018.56519262644
+area = 6821.799456667999
+centroid = [0.7182849012144945, -8.35, -2.8321470443861756]
+
+[budget.time_ms]
+"Fillet 1" = 30
