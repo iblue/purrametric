@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-01-tube-united-with-a-bored-rib: the part of bug report 2026-10-28-211118 (a plate 90 × 60 × 10 on Right with rounded corners and four holes, a rib 12 wide added along it and rounded; a tube of radii 8 and 11, 28 long, extruded from the side of the rib near its end, then the circle of radius 8 extruded through the rib and removed) with the tube added to the plate instead of made a body of its own (Extrude 4). The outer circle of the tube touches the end edge of the side face of the rib, tangent to it; the sketch solved it 2.4e-10 beyond the edge. When reported, the circle crossed that edge without a vertex: the check failed (the face bounds no region, its loops cross at a chord of 3.4e-5) and the tessellation aborted. Now the circle and the edge meet at a vertex at the touch. The part file of the report rolled back before the bore (Extrude 5); the test runs it to the end, as the test of report 211118 does."
+
+# Checked by hand: the volume is that of the plate with its bored rib and of the tube of the test
+# tube-as-a-body-of-its-own-on-the-side-of-a-bored-rib, 107366.655 + 5013.982 = 112380.637; genus 5, the four holes
+# and the bore, which runs on through the tube; 25 faces, the 23 of the plate and the 4 of the tube less the foot of
+# the tube, which lies on the side of the rib, and its inner face, which lies on the cylinder of the bore.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 61
+vertices = 33
+genus = 5
+volume = 112380.63695263313
+area = 29219.220714998824
+centroid = [30.745418786892696, -0.8923213126265819, 0.000000005204051301907539]

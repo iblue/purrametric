@@ -1676,3 +1676,40 @@ fn a_ring_edge_on_a_curve_closed_only_over_its_range_fails_where_it_is_cut() {
     let tool = block(&mut world, 2, Vec3::new(3.0, -1.0, 8.0), Vec3::new(8.0, 1.0, 12.0));
     assert!(world.boolean(column, &[tool], BoolOp::Subtract).is_ok());
 }
+
+#[test]
+fn a_tube_on_a_face_touching_its_edge_meets_it_at_a_vertex() {
+    // A rib 92 × 12 × 60 and a tube of radii 11 and 8, 28 long, standing on its side face y = −6 about (81, −6, 0):
+    // the outer circle of the tube touches the end edge x = 92 of that face at (92, −6, 0). United, the circle lies on
+    // the face, and its loop meets the boundary of the face at the touch: both edges get a vertex there. Without it,
+    // the circle moved by a rounding of 2.4e-10 towards the edge (as the sketch of bug report
+    // 2026-11-01-tube-united-with-a-bored-rib solved it) crossed the edge, and the face bounded no region. The exact
+    // touch and the circle that stays a rounding short of the edge give the same body. The volume is the rib and the
+    // tube, 92 · 12 · 60 + π · (11² − 8²) · 28.
+    let touch = Vec3::new(92.0, -6.0, 0.0);
+    for shift in [0.0, 2.4e-10, -2.4e-10] {
+        let mut world = World::new();
+        let rib = block(&mut world, 1, Vec3::new(0.0, -6.0, -30.0), Vec3::new(92.0, 6.0, 30.0));
+        let foot = Frame::new(Vec3::new(81.0 + shift, -6.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+        let tube = pipe_on(&mut world, 2, foot, 11.0, 8.0, 28.0);
+        let result = run(
+            &mut world,
+            rib,
+            &[tube],
+            BoolOp::Unite,
+            &[92.0 * 12.0 * 60.0 + PI * (121.0 - 64.0) * 28.0],
+        );
+        let body = world.body(result.bodies[0]);
+        let at_touch = |v: Option<pm_topology::VertexRef<'_>>| v.is_some_and(|v| v.point().dist(touch) < 1e-9);
+        let circle = body
+            .edges()
+            .find(|e| matches!(e.curve(), Curve::Circle(c) if (c.radius() - 11.0).abs() < 1e-9) && at_touch(e.start()))
+            .unwrap_or_else(|| panic!("the circle on the face starts at the touch, shifted by {shift}"));
+        assert!(at_touch(circle.end()), "a ring from the touch around to it");
+        let lines = body
+            .edges()
+            .filter(|e| matches!(e.curve(), Curve::Line(_)) && (at_touch(e.start()) || at_touch(e.end())))
+            .count();
+        assert_eq!(lines, 2, "the end edge is split at the touch, shifted by {shift}");
+    }
+}
