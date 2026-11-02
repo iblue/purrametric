@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-02-020647: a plate with a boss of radius 40.39, its foot rounded with r = 54 (keeping the surface), the edges of the plate with r = 7, then a hole as wide as the boss through boss and plate. The hole takes the whole boss and leaves the round of its foot as a ring whose top is a blade, where the round meets the wall of the hole tangentially with opposite normals; Fillet 3 rounds that blade with r = 10. The part built, but the radius had no handle when the fillet was edited: the sum of the normals of the faces gave no direction at a blade."
+
+# Checked: the hole removes π · 40.393² · 190 = 973,925 of the plate (100) and the boss (90), as the kernel's 973,925
+# between Fillet 2 and Extrude 3. Fillet 3 cuts the blade of the ring of the round off down to where it is 20 wide,
+# about 46 below its tip (width ≈ d² / (2 · 54)), about 310 mm² of section less the round, over a circumference of 254:
+# the kernel's 51,855 lie within that estimate.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 40
+edges = 91
+vertices = 52
+genus = 1
+volume = 1958571.9261342345
+area = 126517.3556556781
+centroid = [-0.00000002123080125959182, -0.0000000005712769374014561, -45.822234772653175]

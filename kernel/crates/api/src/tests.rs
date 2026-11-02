@@ -2996,3 +2996,42 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
     };
     assert_eq!(again, content, "written again in the new form");
 }
+
+#[test]
+fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
+    // The part test of a ring whose top is a blade: the wall of a hole meets the round of the foot of the boss the
+    // hole took, tangentially with opposite normals, on the circle of radius 40.39 at z = 54. The last feature rounds
+    // that blade; the material lies below it, between the wall and the round.
+    let content =
+        include_str!("../../../parts/bugs/blade-where-a-hole-meets-the-round-of-its-boss-rounded-r10.part.json");
+    let mut ui = Ui::new();
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    let fillet = opened.features.last().expect("the part has features");
+    let (_, _, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: fillet.name,
+            spec: fillet.spec.clone(),
+        },
+        quality: None,
+    }));
+    assert_eq!(
+        parameters.len(),
+        1,
+        "the radius of the blade has a handle: {parameters:?}"
+    );
+    assert_eq!(parameters[0].parameter, FeatureParameter::Radius { set: 0 });
+    let ParameterGeometryView::Linear { frame, rate } = parameters[0].geometry else {
+        panic!("a radius lies on a line")
+    };
+    assert_eq!(rate, 1.0);
+    let [x, y, z] = frame.origin;
+    assert!(
+        (x.hypot(y) - 40.393454990532064).abs() < 1e-9,
+        "on the blade: {frame:?}"
+    );
+    assert!((z - 54.0).abs() < 1e-9, "on the blade: {frame:?}");
+    assert!((frame.x[2] - 1.0).abs() < 1e-9, "up, out of the blade: {frame:?}");
+}

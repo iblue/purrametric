@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-01-233801: a segment of a circle on Front revolved by 179° about a vertical line, intersected with a segment of a circle on Right revolved by 99° about a line of its own, a slot of two lines and two arcs on Top extruded by 106 and added, and one edge where the slot meets the dome rounded with r = 27. The faces meet there at a small angle. Failed for r = 27 although r = 26 and r = 28 built."
+
+# Checked: the edge is nearly smooth, so the round adds little; it grows with r² as a round of a small angle does:
+# 4.9 at r = 20, 8.3 at r = 27 (8.3 / 4.9 = 1.7 against (27 / 20)² = 1.8). The base without the round is the
+# kernel's 1,272,391, the round adds 8.3.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 13
+edges = 33
+vertices = 22
+genus = 0
+volume = 1272399.3279940705
+area = 88022.29005042478
+centroid = [-37.885419119500696, -67.56078230774946, 40.307686549496495]

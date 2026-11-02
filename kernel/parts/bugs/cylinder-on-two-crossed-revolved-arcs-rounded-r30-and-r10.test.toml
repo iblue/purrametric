@@ -1,0 +1,15 @@
+description = "Bug report 2026-11-01-234848: the two crossed revolved segments of bugs/arc-slot-on-two-crossed-revolved-arcs-rounded-r27 with a cylinder of radius 34.08 on Right extruded by 123 and added, one convex edge rounded with r = 30 and four with r = 10. The reporter found it a good case worth keeping."
+
+# Checked: the cylinder adds 320,107 to the 658,604 of the crossed segments; the round of r = 30 takes 12,202, the
+# four rounds of r = 10 another 1,375, both of the order (1 − π/4) · r² per length of a convex edge.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 20
+edges = 46
+vertices = 28
+genus = 0
+volume = 965134.9160754909
+area = 71941.42462670556
+centroid = [15.674331999355442, -65.01645777433265, 16.20280937220757]

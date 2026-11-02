@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-02-021354: a rectangle of 148.47 × 103.67 on Right swept along a line on Top to (72.97, 47.28), a cylinder of radius 19.65 on Front extruded by 123 and added, the edge where they meet rounded with r = 20 (keeping the surface), then one edge with r = 16. The reporter found it a good case worth keeping."
+
+# Checked: the sweep is the area of the rectangle times the extent of the path normal to Right, 15,391.75 · 72.97 =
+# 1,123,131, the kernel's 1,123,131; the cylinder adds 89,613, the round of the concave edge between them 19,161, and
+# the round of r = 16 takes 12,696.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 14
+edges = 30
+vertices = 18
+genus = 0
+volume = 1219209.2203674496
+area = 76337.85180445822
+centroid = [36.82681370991291, 15.106029759342775, 0.11403258984722262]

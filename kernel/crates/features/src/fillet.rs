@@ -304,9 +304,11 @@ impl FilletFeature {
     /// target as [`FeatureParameter::Radius`], on the line from the middle of the edge of the set's first target (the
     /// first hit; for a face the edge of its first lane) along the sum of the normals of its faces there, normalized:
     /// between the faces, away from the material, where the round lies seen from the edge, on a convex edge as on a
-    /// concave one. The radius grows as the point moves away from the edge. A set without targets has no location, nor
-    /// one whose edge has faces with opposite normals at its middle (within the angular resolution), where the sum
-    /// gives no direction.
+    /// concave one. Where the normals of the faces are opposite at the middle (within the angular resolution), the
+    /// edge is the blade of a wedge of material without angle and the sum gives no direction; the line then leaves the
+    /// blade against the directions into its faces, the limit of the sum of the normals as the wedge closes. The
+    /// radius grows as the point moves away from the edge. A set without targets has no location, nor one where both
+    /// sums cancel, which no valid body has.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the first target of a set.
@@ -407,11 +409,20 @@ fn radius_geometry(world: &World, hit: Located) -> Option<ParameterGeometry> {
     };
     let t = (edge.t0() + edge.t1()) / 2.0;
     let normals = edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.normal(t));
-    // The normals of the faces cancel: they meet back to back, and the edge has no side to measure the radius on.
-    if normals.coincides(Vec3::ZERO, ANGULAR_RESOLUTION) {
+    // The normals of the faces cancel where they meet back to back: the faces fold onto each other at the blade of a
+    // wedge without angle. As the wedge closes, the sum of the normals turns towards the tip of the wedge, out of the
+    // material along the faces, which is against the directions into both faces.
+    let direction = if normals.coincides(Vec3::ZERO, ANGULAR_RESOLUTION) {
+        -edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.inward(t))
+    } else {
+        normals
+    };
+    // Both sums cancel only where faces with opposite normals continue each other across the edge, which no valid
+    // body has: then there is no side to measure the radius on.
+    if direction.coincides(Vec3::ZERO, ANGULAR_RESOLUTION) {
         return None;
     }
-    Some(ParameterGeometry::linear(edge.point(t), normals.normalized()?, 1.0))
+    Some(ParameterGeometry::linear(edge.point(t), direction.normalized()?, 1.0))
 }
 
 /// How an edge was chosen: its radius, whether explicitly, and the first set it came from.
