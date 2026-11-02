@@ -15,8 +15,8 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact, larger_tolerance,
-    same_parameter,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact,
+    compare_parameters, larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
@@ -272,7 +272,10 @@ pub(crate) fn coincidence(
         })
     };
     let (on_a, on_b): (RingCurve, RingCurve) = (|branch| &branch.pcurve_a, |branch| &branch.pcurve_b);
-    let (ring_a, ring_b) = (ring_box(on_a), ring_box(on_b));
+    let (ring_a, ring_b) = (
+        region_box(a, indices[0], ring_box(on_a), tol),
+        region_box(b, indices[1], ring_box(on_b), tol),
+    );
     if encloses_nothing(ring_a) || encloses_nothing(ring_b) {
         return None;
     }
@@ -315,6 +318,64 @@ pub(crate) fn coincidence(
 
 /// The curve of a branch of a ring on one of the two faces (`pcurve_a` or `pcurve_b`).
 type RingCurve = fn(&IntersectionBranch) -> &PCurve;
+
+/// The box in the parameter plane of `face` that holds the common region of two faces whose ring has the box `ring`
+/// there: the box of the ring, and where the ring goes around a whole period of the surface, also across the ring to
+/// every side of the range of the face that is a pole.
+///
+/// A ring that goes around a period bounds no region on its own in the parameter plane but separates the surface: on
+/// a sphere or a cone the region on either side reaches a pole, which is a side of the face without an edge. Two
+/// hemispheres of one sphere that meet the equator share only the ring edge there, whose box is the line of the
+/// equator; the region they have in common is the cap up to the pole. Without the cap the ring enclosed nothing, the
+/// faces did not lie on each other, and their pieces had no class. A ring around a cylinder or a torus, which have
+/// no pole, keeps its box: the face beyond it is bounded by further edges, which belong to the ring if the faces lie
+/// on each other there.
+///
+/// # Parameters
+/// - `face`: the face whose parameter plane the boxes are in.
+/// - `index`: the index over the lanes of `face`, for its range without computing it again; empty, then from the
+///   face.
+/// - `ring`: the box of the curves of the branches of the ring on `face`.
+/// - `tol`: the distance within which a side of the range of the face is a pole (its parameter line contracts to a
+///   point), in model units.
+///
+/// # Returns
+/// `ring`, grown in the direction across a period it spans to the sides of the range of `face` that are poles.
+///
+/// # Cost
+/// O(1) for a ring that spans no period; otherwise the range of the face (from `index` without cost) and two
+/// evaluations of the surface per side.
+fn region_box(face: FaceRef<'_>, index: Option<&LaneIndex>, ring: Box2, tol: f64) -> Box2 {
+    let surface = face.surface();
+    let (pu, pv) = surface.periods();
+    let spans = |width: f64, period: Option<f64>| {
+        period.is_some_and(|p| match compare_parameters(width, p) {
+            Comparison::Within | Comparison::Greater => true,
+            Comparison::Less => false,
+        })
+    };
+    let (around_u, around_v) = (spans(ring.max.x - ring.min.x, pu), spans(ring.max.y - ring.min.y, pv));
+    if !around_u && !around_v {
+        return ring;
+    }
+    let range = uv_box(face, index);
+    let mut region = ring;
+    if around_u {
+        for v in [range.min.y, range.max.y] {
+            if surface.is_pole(Vec2::new(ring.min.x, v), tol) {
+                region = region.union(&Box2::new(Vec2::new(ring.min.x, v), Vec2::new(ring.max.x, v)));
+            }
+        }
+    }
+    if around_v {
+        for u in [range.min.x, range.max.x] {
+            if surface.is_pole(Vec2::new(u, ring.min.y), tol) {
+                region = region.union(&Box2::new(Vec2::new(u, ring.min.y), Vec2::new(u, ring.max.y)));
+            }
+        }
+    }
+    region
+}
 
 /// Points next to the ring of two faces in the parameter plane of `face`, whose curves of the branches are `curve`:
 /// from the middle of every branch, to either side along the normal of its curve in the parameter plane, the middle

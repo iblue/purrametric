@@ -372,13 +372,14 @@ pub trait FaceAlgorithmsFaceRef {
 
     /// Whether this face and `other` lie on each other in their common region, which the branches of `ring` bound:
     /// the largest distance of the surface of the smaller face from that of the other, over the points inside it whose
-    /// projection lies inside the other, sampled over the box of the curves of `ring` on it, within the tolerance of
-    /// the largest edge of both faces (from the other face if the samples of the smaller find no common point; if
+    /// projection lies inside the other, sampled over the box of the curves of `ring` on it (grown to the poles the
+    /// region reaches beyond a ring around a period), within the tolerance of the largest edge of both faces (from the other face if the samples of the smaller find no common point; if
     /// neither finds one, over the points next to the ring, the middles of the ways from the middle of each branch
     /// along its normal to the next crossing with the ring, which find a common region of any width).
     /// `Same` if their normals point the same way at the first such point, otherwise `Opposite`; empty if the
     /// distance exceeds the tolerance, if the ring encloses nothing (its curves on either face lie on one line of
-    /// constant parameter) or if the faces have no common point. `ring`: the pieces of the edges of either
+    /// constant parameter, unless it goes around a period of a surface whose face reaches a pole beyond it: the
+    /// region is then the cap up to the pole) or if the faces have no common point. `ring`: the pieces of the edges of either
     /// face lying on the other, with their curves on this face (`pcurve_a`) and on `other` (`pcurve_b`), as the
     /// known branches of [`FaceAlgorithmsFaceRef::intersect`]. `indices`: of this face and of `other`, built before,
     /// for classifying the samples; empty, then without. The measure cannot fail on the surfaces there are; where a

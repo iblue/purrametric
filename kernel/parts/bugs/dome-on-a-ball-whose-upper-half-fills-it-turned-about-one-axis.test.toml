@@ -1,0 +1,16 @@
+description = "Library part 00549639: a quarter annulus between the radii 32.724 and 39.696 turned a full turn about the axis it touches, a dome, and united with a ball turned about the same axis whose upper half is the inside of the dome (the same arc) and whose lower half a slightly larger sphere about a point 0.249 below. The inside of the dome and the upper half of the ball are hemispheres of one sphere bounded only by their ring edge on the equator; the box of that ring is a line of constant latitude, so the ring was taken to enclose nothing, the faces not to lie on each other, and the region of the inside of the dome had no class (Internal.Inconsistent)."
+
+# Checked against the reference STEP of the library: one shell of 3 faces (the outside of the dome, the ring at its
+# foot and the lower half of the ball; the reference has a vertex at each pole, the kernel none), volume
+# 205 242.482354355, area 18 266.864263744, centroid (0, 0, 5.023324823); the kernel agrees to 10⁻¹² relative.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 205242.48235435504
+area = 18266.864263743697
+centroid = [0.000000000000003042170441581813, -0.0000000000000032006168187475324, 5.0233248233506025]

@@ -7,7 +7,7 @@ use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, IntersectionError, Orientation, PointKind};
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus,
+    Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
@@ -899,6 +899,67 @@ fn a_ring_enclosing_nothing_on_one_face_bounds_no_common_region_as_the_samples_f
             lying_on((from, None, samples), (onto, None), tol),
             Lying::NoCommonPoint
         ));
+    }
+}
+
+/// A hemisphere of the sphere of radius 2 about the origin, bounded by its own ring edge on the equator: the upper
+/// one (`upper`) reaching the pole z = 2, otherwise the lower one, facing `facing`, in a body of its own.
+fn hemisphere(world: &mut World, upper: bool, facing: Facing) -> FaceId {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = world.add_body(BodyKind::Solid, name(7));
+    let shell = world.add_shell(body);
+    let equator = world.add_edge(Curve::Circle(Circle::new(frame, 2.0)), 0.0, TAU, None, None, None, None);
+    // Along u at v = 0 the region of an outward face lies on the left, towards +v: the upper hemisphere.
+    let direction = if upper == (facing == Facing::Outward) {
+        Direction::Along
+    } else {
+        Direction::Against
+    };
+    world.add_face(
+        shell,
+        Surface::Sphere(Sphere::new(frame, 2.0)),
+        facing,
+        name(54),
+        None,
+        vec![LoopSpec {
+            lanes: vec![LaneSpec {
+                edge: equator,
+                direction,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            }],
+        }],
+    )
+}
+
+#[test]
+fn hemispheres_of_one_sphere_lie_on_each_other_in_the_cap_their_ring_on_the_equator_bounds() {
+    // The ring is the equator, a line of constant v on both faces; the region the faces have in common is the cap up
+    // to the pole, which no edge bounds. Hemispheres on the same side lie on each other, a lower and an upper one only
+    // meet.
+    let mut world = World::new();
+    let up = hemisphere(&mut world, true, Facing::Outward);
+    let cavity = hemisphere(&mut world, true, Facing::Inward);
+    let down = hemisphere(&mut world, false, Facing::Outward);
+    let also_down = hemisphere(&mut world, false, Facing::Outward);
+    for (a, b, expected) in [
+        (up, cavity, Some(Orientation::Opposite)),
+        (cavity, up, Some(Orientation::Opposite)),
+        (down, also_down, Some(Orientation::Same)),
+        (up, down, None),
+        (down, cavity, None),
+    ] {
+        let around = ring(&world, a, b);
+        assert_eq!(around.len(), 2, "the equator of each");
+        let line = around[0].pcurve_a.bounding_box(around[0].t0, around[0].t1);
+        assert!(
+            encloses_nothing(line),
+            "the box of the ring alone is the line of the equator"
+        );
+        assert_eq!(
+            world.face(a).coincidence(world.face(b), &around, [None, None]),
+            expected,
+            "{a:?} on {b:?}"
+        );
     }
 }
 
