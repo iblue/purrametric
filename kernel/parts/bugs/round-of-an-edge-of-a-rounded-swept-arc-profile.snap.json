@@ -86,7 +86,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 122,
-        "CurveEvaluations": 83463,
+        "CurveEvaluations": 83479,
         "CurveSurfaceIntersections": 322,
         "LeafCopies": 18,
         "MarchingSteps": 2432,
@@ -105,7 +105,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 76,
-        "CurveEvaluations": 26862,
+        "CurveEvaluations": 26863,
         "Fits": 30,
         "NewtonSolves": 1514,
         "NewtonSteps": 2051,

@@ -93,7 +93,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 21,
-        "CurveEvaluations": 3470,
+        "CurveEvaluations": 3474,
         "CurveSurfaceIntersections": 42,
         "LeafCopies": 12,
         "MarchingSteps": 256,
@@ -111,7 +111,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 31,
-        "CurveEvaluations": 3738,
+        "CurveEvaluations": 3742,
         "CurveSurfaceIntersections": 32,
         "LeafCopies": 18,
         "MarchingSteps": 128,
@@ -152,7 +152,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 82,
-        "CurveEvaluations": 18902,
+        "CurveEvaluations": 18926,
         "CurveSurfaceIntersections": 116,
         "LeafCopies": 10,
         "MarchingSteps": 1202,

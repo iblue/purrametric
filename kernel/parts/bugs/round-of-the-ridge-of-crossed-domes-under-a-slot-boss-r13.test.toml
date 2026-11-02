@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-01-233457: two revolved arcs intersected into a dome with a ridge, a slot boss 106 high standing across the ridge, and the ridge rounded with r = 13 under the boss. The contact curve on one dome face leaves it across the foot edge of the round end of the slot; the vertex at the foot of the smooth vertical edge between that end and the flat wall lies in the strip, and both faces grow down along the continuation of that edge to the round. The removed volume grows smoothly from 8.5 r^2 to 9.3 r^2 over the radius, 543.8, 874.1, 1073.1, 1296.2, 1544.3 and 1818.7 for r = 8, 10, 11, 12, 13 and 14 from 1224370.94: volume 1222826.66."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 15
+edges = 39
+vertices = 26
+genus = 0
+volume = 1222826.6601679898
+area = 82942.34372692532
+centroid = [-4.34838114587987, -60.64915488053579, 42.94938423584401]
