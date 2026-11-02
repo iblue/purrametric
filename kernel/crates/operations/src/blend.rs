@@ -70,7 +70,7 @@ use std::sync::Arc;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometry::CurveEval;
-use pm_geometry::{BlendSection, DomainLimit};
+use pm_geometry::{BlendSection, DomainLimit, Surface};
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, VertexId, World};
@@ -560,16 +560,61 @@ fn single_convexity(tracing: Tracing) -> Traced {
 /// and a test of the boxes in space instead of the parameter ranges, which the piece passes, since its box meets that
 /// of the sheet.
 ///
+/// Decision: a face also lies on the surface of a support where both are pieces of one tube of an earlier blend,
+/// joined across smooth edges: a support whose surface is a blend surface of constant radius, and the faces reached
+/// from it across smooth edges whose blend surfaces roll the same ball between the same supports
+/// ([`pm_geometry::BlendSurface::rolls_same_ball`]). The rounds of the edges of one chain whose support changes across
+/// a smooth edge are blends along different edges between the same two surfaces, so their surfaces differ while their
+/// point sets are one tube; across the smooth edge between two of them they share their cross section, so their
+/// centres lie on one branch, and the faces reached that way are pieces of one tube about it. Before this rule, the
+/// round of r = 4 of the foot of a cylinder on a round of r = 16 that changes from the side of a block to the round of
+/// r = 20 of a crossing cylinder (bug report 2026-11-02-021814) intersected its sheet with the neighbour of its
+/// support on the round of r = 16: the contact curve lay on the surface of that face within 2·10⁻⁸ along all of it, a
+/// touch along a whole curve, and the intersection gave up after 2 s with `NotConverged`. Rejected: every face beyond
+/// a smooth edge of a support, which continues the support to the first order only: a ball may cut it, and a touch of
+/// the second order beside the edge is a point the sewing hints to the intersection; the contact curve sampled against
+/// the surface of the face, a measurement with a tolerance where the definitions decide; and the same ball without the
+/// topology, which also takes a round between the same surfaces at another place (the other foot of a cylinder that
+/// passes through a tube) for the surface of the support.
+///
 /// # Preconditions
 /// `face` and every face of `supports` are faces of `world`.
 ///
 /// # Cost
 /// Per support a comparison of the surfaces: O(1) for an analytic surface, O(data) for a fitted one of the same kind.
+/// For a face on a blend surface of constant radius, per face of its tube joined to it per smooth edge one
+/// comparison of the definitions of two blend surfaces; a face of any other surface, or with no such neighbour, ends
+/// there.
 pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) -> bool {
-    let surface = world.face(face).surface();
-    supports
-        .iter()
-        .any(|&s| s == face || world.face(s).surface() == surface)
+    let on_support = |f: FaceId| {
+        let surface = world.face(f).surface();
+        supports.iter().any(|&s| s == f || world.face(s).surface() == surface)
+    };
+    if on_support(face) {
+        return true;
+    }
+    let Surface::Blend(blend) = world.face(face).surface() else {
+        return false;
+    };
+    // The faces of the tube of `face` joined to it across smooth edges, found breadth first.
+    let mut tube = vec![face];
+    let mut next = 0;
+    while let Some(&f) = tube.get(next) {
+        next += 1;
+        for edge in world.face(f).edges().filter(|e| e.is_smooth()) {
+            for g in edge.faces().map(|g| g.id()) {
+                let same_ball = matches!(world.face(g).surface(), Surface::Blend(b) if blend.rolls_same_ball(b));
+                if !same_ball || tube.contains(&g) {
+                    continue;
+                }
+                if on_support(g) {
+                    return true;
+                }
+                tube.push(g);
+            }
+        }
+    }
+    false
 }
 
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and
