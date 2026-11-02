@@ -1,0 +1,12 @@
+description = "A rectangle 240.7 x 173.3 in the plane x = 0 swept obliquely along (72.97, 47.28) in the xy plane, a cylinder of radius 19.65 added across it, the edge between the cylinder and a side of the sweep rounded r = 20 and the edge between that round and the end face x = 0 rounded r = 16; a box 211.24 x 173.35, 37 long, added outwards on the end face, its corner taken from the vertex where the contact curve of the round r = 16 on the end face ends. Near that vertex the contact curve runs along the side of the box within the tolerance and leaves it with the second order. The box lies on the end face and outside the sweep: it adds 211.2438 x 173.3466 x 37 = 1354880.27 to 3200552.98, volume 4555433.25, and its four sides, 2 x 37 x (211.2438 + 173.3466) = 28459.69, to the area."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 17
+edges = 37
+vertices = 22
+genus = 0
+volume = 4555433.245002251
+area = 188835.07989295377
+centroid = [20.351243097365845, 14.508621137459109, 0.0498780239979921]
