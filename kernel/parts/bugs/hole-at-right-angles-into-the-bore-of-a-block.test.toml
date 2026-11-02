@@ -1,0 +1,15 @@
+description = "Library part 00997523: a block 70 by 48 by 25 with a bore of r = 28 along its depth, counterbored with r = 30 and 9 deep, a hole of r = 4.25 at right angles into the bore, a rectangular cut and two arched cuts. The intersection of the hole with the bore, traced from its lowest point on the hole, left a node a little more than the step width from its seed but less along its tangent; the next step passed the seed and the branch closed only on its second lap, so that the ring edge and its loops went twice around (winding (2, 0) on the hole) and the mass properties found the loops crossing."
+
+# Checked against the reference STEP of the library: volume 37 354.140823053, area 10 817.910492645, centroid
+# (12.133833204, 1.774568991, −4.756702365), 21 faces; the kernel agrees to 10⁻¹² relative.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 56
+vertices = 36
+genus = 1
+volume = 37354.14082306788
+area = 10817.910492638757
+centroid = [12.133833203750848, 1.7745689914133185, -4.756702365453453]
