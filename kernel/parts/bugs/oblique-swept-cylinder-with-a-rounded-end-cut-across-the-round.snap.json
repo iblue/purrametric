@@ -87,19 +87,19 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 33,
-        "CurveEvaluations": 177954,
+        "CurveEvaluations": 106686,
         "CurveSurfaceIntersections": 54,
         "FaceIntersections": 6,
         "LeafCopies": 7,
         "MarchingSteps": 760,
-        "NewtonSolves": 6137,
-        "NewtonSteps": 8704,
-        "NotConverged": 483,
-        "Projections": 17678,
+        "NewtonSolves": 4427,
+        "NewtonSteps": 5646,
+        "NotConverged": 159,
+        "Projections": 3140,
         "QuadratureIntervals": 1150,
-        "RootSteps": 14185,
+        "RootSteps": 10066,
         "SubdivisionPairs": 1499,
-        "SurfaceEvaluations": 223169,
+        "SurfaceEvaluations": 138441,
         "SurfaceIntersections": 6
       }
     }

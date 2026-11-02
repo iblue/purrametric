@@ -1,9 +1,12 @@
-description = "Bug report 2026-11-01-233701: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 22.4, 127.9 apart) extruded 106 and added; the edge between a round end of the slot boss and the arc face of the first segment rounded with r = 92 (Fillet 19). The reporter saw the round get slower with its radius, above the target of 100 ms. It builds in about 230 ms."
+description = "Bug report 2026-11-01-233701: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 22.4, 127.9 apart) extruded 106 and added; the edge between a round end of the slot boss and the arc face of the first segment rounded with r = 92 (Fillet 19). The reporter saw the round get slower with its radius, above the target of 100 ms. It took about 230 ms when reported and about 100 ms now."
 
 # Not checked by hand: the values are the kernel's. Against the body before Fillet 19, 1272391.01 (held by the test
 # crossed-revolved-arc-segments-intersected-foot-edge-of-a-slot-boss-r95), the concave round adds 1603.17. The budget
-# holds the time when reported; the target is 100 ms. Most of it are the cuts of the round with the planes and the
-# torus beside it and the cuts of its rims with them, by projections onto the blend surface.
+# holds about 100 ms with room for a busy machine; the target is 100 ms. It fell from about 230 ms when the general way
+# of a curve against a surface left out the spans of the rims far from the faces beside the round and sought no point
+# where a parameter line of those faces provably stays away from the blend surface. What remains grows with the radius
+# by the spans of the fit of the cross sections: the cells of the start points of the cuts of the round, one per span
+# and quarter of the turn to start with, and the steps of tracing the cuts, at least two per span.
 
 [[bodies]]
 name = "Revolve 1 · Body()"
@@ -17,4 +20,4 @@ area = 88109.47821344507
 centroid = [-37.85844624537677, -67.46582033017509, 40.29336642413161]
 
 [budget.time_ms]
-"Fillet 19" = 300
+"Fillet 19" = 120

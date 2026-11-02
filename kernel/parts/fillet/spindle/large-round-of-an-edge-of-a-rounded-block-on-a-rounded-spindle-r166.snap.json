@@ -149,7 +149,7 @@
       "feature": "Fillet 19",
       "counters": {
         "Classifications": 157,
-        "CurveEvaluations": 107902,
+        "CurveEvaluations": 105308,
         "CurveSurfaceIntersections": 250,
         "Fits": 38,
         "LeafCopies": 22,
@@ -157,11 +157,11 @@
         "NewtonSolves": 15507,
         "NewtonSteps": 18999,
         "NotConverged": 50,
-        "Projections": 11917,
+        "Projections": 9323,
         "QuadratureIntervals": 1785,
-        "RootSteps": 41857,
+        "RootSteps": 41459,
         "SubdivisionPairs": 1215,
-        "SurfaceEvaluations": 225216,
+        "SurfaceEvaluations": 221110,
         "SurfaceIntersections": 45
       }
     },
