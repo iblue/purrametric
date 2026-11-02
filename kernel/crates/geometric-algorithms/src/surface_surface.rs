@@ -33,7 +33,7 @@ use pm_geometry::{
 use pm_numerics::{Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, larger_exact};
 
 use crate::curve_distance::{is_longer_than, project};
-use crate::surface_axial::{about, axial, common_axis};
+use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
 use crate::surface_distance;
 use crate::surface_special::special;
 use crate::surface_straight::{line_range, parallel};
@@ -138,15 +138,24 @@ pub(crate) fn lies_on(
             Planes::Apart | Planes::Crossing => None,
         });
     }
+    if !has_closed_form_with(a, b) {
+        return Ok(None);
+    }
     let Some(axis) = common_axis(a, b, &space, tol) else {
         return Ok(None);
     };
     let [uv_a, uv_b] = ranges();
-    match about(a, b, &axis, &SearchRegion { uv_a, uv_b, space }, tol) {
-        Ok(geometry) => Ok(geometry.regions.first().map(|r| r.orientation)),
+    match lying_about(a, b, &axis, &SearchRegion { uv_a, uv_b, space }, tol) {
+        Ok(orientation) => Ok(orientation),
         Err(Unclosed::Traced) => Ok(None),
         Err(Unclosed::Failed(e)) => Err(e),
     }
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::has_closed_form_with`]: both are planes or surfaces of revolution, the only
+/// surfaces with a closed form of [`lies_on`].
+pub(crate) fn has_closed_form_with(a: &Surface, b: &Surface) -> bool {
+    is_of_revolution(a) && is_of_revolution(b)
 }
 
 /// Why a closed form gives no result.
@@ -913,6 +922,25 @@ mod tests {
         let b = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::X), 1.0));
         let r = crate::surface_test_support::region(&a, &b);
         assert_eq!(a.lies_on(&b, r.space, || [r.uv_a, r.uv_b], TOL), Ok(None));
+    }
+
+    #[test]
+    fn a_pair_without_a_closed_form_answers_empty_whatever_the_space() {
+        let blend = crate::surface_test_support::growing_blend();
+        let round = cylinder(Vec3::ZERO, 2.0);
+        for (a, b, closed) in [
+            (&round, &round, true),
+            (&round, &plane(Vec3::ZERO, Vec3::Z), true),
+            (&round, &blend, false),
+            (&blend, &round, false),
+            (&blend, &blend, false),
+        ] {
+            assert_eq!(a.has_closed_form_with(b), closed, "{a:?} with {b:?}");
+            if !closed {
+                let r = crate::surface_test_support::region(a, b);
+                assert_eq!(a.lies_on(b, r.space, || [r.uv_a, r.uv_b], TOL), Ok(None));
+            }
+        }
     }
 
     #[test]

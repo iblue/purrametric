@@ -60,8 +60,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 219,
-        "Projections": 1,
+        "CurveEvaluations": 218,
         "SurfaceEvaluations": 198
       }
     },
@@ -76,11 +75,11 @@
       "counters": {
         "CandidatePairs": 11,
         "Classifications": 170,
-        "CurveEvaluations": 1788,
+        "CurveEvaluations": 1786,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 4,
         "LeafCopies": 6,
-        "Projections": 475,
+        "Projections": 473,
         "RootSteps": 6,
         "SurfaceEvaluations": 885,
         "SurfaceIntersections": 4

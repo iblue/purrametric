@@ -73,9 +73,9 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 1183,
+        "CurveEvaluations": 1179,
         "FaceIntersections": 7,
-        "Projections": 122,
+        "Projections": 118,
         "QuadratureIntervals": 76,
         "SubdivisionPairs": 96,
         "SurfaceEvaluations": 1110,

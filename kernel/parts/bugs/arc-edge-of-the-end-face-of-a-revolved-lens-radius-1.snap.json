@@ -69,10 +69,10 @@
         "NewtonSteps": 834,
         "NotConverged": 2,
         "Projections": 1169,
-        "QuadratureIntervals": 734,
+        "QuadratureIntervals": 316,
         "RootSteps": 963,
         "SubdivisionPairs": 144,
-        "SurfaceEvaluations": 27383,
+        "SurfaceEvaluations": 27335,
         "SurfaceIntersections": 1
       }
     }

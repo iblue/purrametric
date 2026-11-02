@@ -52,8 +52,7 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 464,
-        "Projections": 4,
+        "CurveEvaluations": 460,
         "SurfaceEvaluations": 392
       }
     },
@@ -61,13 +60,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 23,
-        "CurveEvaluations": 5245,
+        "CurveEvaluations": 5244,
         "CurveSurfaceIntersections": 25,
         "LeafCopies": 9,
         "MarchingSteps": 256,
         "NewtonSolves": 875,
         "NewtonSteps": 690,
-        "Projections": 480,
+        "Projections": 479,
         "QuadratureIntervals": 29,
         "RootSteps": 780,
         "SubdivisionPairs": 86,

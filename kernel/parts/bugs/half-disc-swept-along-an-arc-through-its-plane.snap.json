@@ -92,8 +92,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 199,
-        "Projections": 6,
+        "CurveEvaluations": 197,
+        "Projections": 4,
         "SurfaceEvaluations": 164
       }
     },
@@ -104,8 +104,8 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 273,
-        "Projections": 6,
+        "CurveEvaluations": 271,
+        "Projections": 4,
         "QuadratureIntervals": 12,
         "SurfaceEvaluations": 228
       }

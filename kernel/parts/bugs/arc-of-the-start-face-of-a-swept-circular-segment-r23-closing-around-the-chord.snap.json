@@ -59,8 +59,8 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 485,
-        "Projections": 9,
+        "CurveEvaluations": 484,
+        "Projections": 8,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 428
       }
@@ -69,13 +69,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 19,
-        "CurveEvaluations": 3373,
+        "CurveEvaluations": 3372,
         "CurveSurfaceIntersections": 21,
         "LeafCopies": 9,
         "MarchingSteps": 128,
         "NewtonSolves": 407,
         "NewtonSteps": 506,
-        "Projections": 184,
+        "Projections": 183,
         "QuadratureIntervals": 84,
         "RootSteps": 504,
         "SubdivisionPairs": 51,

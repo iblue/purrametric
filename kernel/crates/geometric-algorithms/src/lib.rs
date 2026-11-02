@@ -608,10 +608,12 @@ pub trait GeometricAlgorithmsSurface {
     /// the parts of the surfaces that lie in `space`.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the intersection of the profiles fails.
+    /// [`IntersectionError::NotConverged`] if the intersection of the profiles fails, or the curve of a circle beside
+    /// a section of them that lies on each other: the answer of a pair does not depend on how cheaply it is asked.
     ///
     /// # Cost
-    /// O(1): the closed form of two planes or of a common axis, and `ranges` once for a common axis.
+    /// O(1): the closed form of two planes or of a common axis, and `ranges` once for a common axis. No curve in a
+    /// parameter plane, except for a circle beside a section of the profiles that lie on each other.
     fn lies_on(
         &self,
         other: &Surface,
@@ -619,6 +621,33 @@ pub trait GeometricAlgorithmsSurface {
         ranges: impl FnOnce() -> [Box2; 2],
         tol: f64,
     ) -> Result<Option<Orientation>, IntersectionError>;
+
+    /// True if [`GeometricAlgorithmsSurface::lies_on`] has a closed form for this pair: both surfaces are planes or
+    /// surfaces of revolution. Without one its answer is empty over every space, so a caller whose space or ranges
+    /// cost something can skip them.
+    ///
+    /// # Parameters
+    /// - `other`: the second surface of the pair; the question is symmetric.
+    ///
+    /// # Returns
+    /// False only if `lies_on` is empty for every space. True says nothing about the position of the surfaces.
+    ///
+    /// # Cost
+    /// O(1), a look at the kinds of both surfaces.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::GeometricAlgorithmsSurface;
+    /// use pm_geometry::{Frame, Plane, Sphere, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("z and x are not parallel");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    /// // A plane and a sphere have a common axis, so the closed form can decide them, wherever they lie.
+    /// assert!(plane.has_closed_form_with(&sphere));
+    /// ```
+    fn has_closed_form_with(&self, other: &Surface) -> bool;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -858,6 +887,10 @@ impl GeometricAlgorithmsSurface for Surface {
         tol: f64,
     ) -> Result<Option<Orientation>, IntersectionError> {
         surface_surface::lies_on(self, other, space, ranges, tol)
+    }
+
+    fn has_closed_form_with(&self, other: &Surface) -> bool {
+        surface_surface::has_closed_form_with(self, other)
     }
 }
 

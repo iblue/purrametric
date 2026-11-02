@@ -63,8 +63,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 648,
-        "Projections": 16,
+        "CurveEvaluations": 640,
+        "Projections": 8,
         "SurfaceEvaluations": 528
       }
     },
@@ -72,9 +72,9 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 45,
-        "CurveEvaluations": 2139,
+        "CurveEvaluations": 2135,
         "LeafCopies": 14,
-        "Projections": 278,
+        "Projections": 274,
         "QuadratureIntervals": 48,
         "SurfaceEvaluations": 1313
       }
