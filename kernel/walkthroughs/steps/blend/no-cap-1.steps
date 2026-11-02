@@ -1,49 +1,9 @@
-blend.A | chain of 9 edges, convex, cross section Some(4.0)
-fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -4.0, y: 4.0 })
-fold.surface | cylinder r=4
-fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865476, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: 0.7071067811865475, z: 0.7071067811865475 }: reversed false
-fold.symmetry | Rotation(Frame { origin: Vec3 { x: 7.5, y: 0.0, z: -5.0 }, x: Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, y: Vec3 { x: 0.7071067811865476, y: 0.0, z: -0.7071067811865476 }, z: Vec3 { x: -0.0, y: 1.0000000000000002, z: 0.0 }, mirrored: false }), both supports keep their shape: cylinder r=5, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0000000000000009, y: -4.0 })
-fold.surface | torus R=1.0000000000000009 r=4
-fold.facing | normal Vec3 { x: -1.570092458683775e-16, y: 0.7071067811865476, z: 0.7071067811865475 }, away from the centre Vec3 { x: -1.570092458683775e-16, y: 0.7071067811865476, z: 0.7071067811865475 }: reversed false
-fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.0, z: -1.0 }), both supports keep their shape: plane, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 4.0, y: 4.0 })
-fold.surface | cylinder r=4
-fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.7071067811865475, z: 0.0 }: reversed false
-fold.symmetry | Rotation(Frame { origin: Vec3 { x: 7.5, y: 0.0, z: -10.0 }, x: Vec3 { x: 0.7071067811865476, y: 0.0, z: -0.7071067811865476 }, y: Vec3 { x: -0.7071067811865476, y: 0.0, z: -0.7071067811865476 }, z: Vec3 { x: 0.0, y: 1.0000000000000002, z: 0.0 }, mirrored: false }), both supports keep their shape: cylinder r=5, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: -4.0 })
-fold.surface | torus R=1 r=4
-fold.facing | normal Vec3 { x: 0.7071067811865475, y: 0.7071067811865476, z: 1.570092458683775e-16 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.7071067811865476, z: 3.14018491736755e-16 }: reversed false
-fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 4.0, y: 4.0 })
-fold.surface | cylinder r=4
-fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865476, z: -0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: 0.7071067811865475, z: -0.7071067811865475 }: reversed false
-fold.symmetry | Rotation(Frame { origin: Vec3 { x: -7.5, y: 0.0, z: -10.0 }, x: Vec3 { x: -0.7071067811865476, y: 0.0, z: -0.7071067811865476 }, y: Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, z: Vec3 { x: 0.0, y: 1.0000000000000002, z: 0.0 }, mirrored: false }), both supports keep their shape: cylinder r=5, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: -4.0 })
-fold.surface | torus R=1 r=4
-fold.facing | normal Vec3 { x: 1.570092458683775e-16, y: 0.7071067811865476, z: -0.7071067811865475 }, away from the centre Vec3 { x: 1.570092458683775e-16, y: 0.7071067811865476, z: -0.7071067811865475 }: reversed false
-fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.0, z: -1.0 }), both supports keep their shape: plane, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 4.0, y: -4.0 })
-fold.surface | cylinder r=4
-fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: -0.7071067811865475, y: 0.7071067811865475, z: 0.0 }: reversed false
-fold.symmetry | Rotation(Frame { origin: Vec3 { x: -7.5, y: 0.0, z: -5.0 }, x: Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, y: Vec3 { x: 0.7071067811865476, y: -0.0, z: 0.7071067811865476 }, z: Vec3 { x: 0.0, y: 1.0000000000000002, z: 0.0 }, mirrored: false }), both supports keep their shape: cylinder r=5, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: -4.0 })
-fold.surface | torus R=1 r=4
-fold.facing | normal Vec3 { x: -0.7071067811865475, y: 0.7071067811865476, z: -1.570092458683775e-16 }, away from the centre Vec3 { x: -0.7071067811865475, y: 0.7071067811865476, z: -1.570092458683775e-16 }: reversed false
-fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 4
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -4.0, y: 4.0 })
-fold.surface | cylinder r=4
-fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865476, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: 0.7071067811865475, z: 0.7071067811865475 }: reversed false
-blend.B1 | cylinder r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | torus R=1.0000000000000009 r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | cylinder r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | torus R=1 r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | cylinder r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | torus R=1 r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | cylinder r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | torus R=1 r=4: normal_reversed false, radius 4, width 4.0000
-blend.B1 | cylinder r=4: normal_reversed false, radius 4, width 4.0000
-blend.B4 | edge over [14.592, 20.000], piece over [6.592, 20.000]; edge over [5.498, 7.069], piece over [5.498, 7.069]; edge over [5.000, 10.000], piece over [5.000, 10.000]; edge over [5.498, 7.069], piece over [5.498, 7.069]; edge over [5.000, 20.000], piece over [5.000, 20.000]; edge over [5.498, 7.069], piece over [5.498, 7.069]; edge over [5.000, 10.000], piece over [5.000, 10.000]; edge over [5.498, 7.069], piece over [5.498, 7.069]; edge over [5.000, 10.408], piece over [5.000, 18.408]
-blend.B2 | piece 0 side 0 on FaceId(55): [Leaving, Entering]; piece 0 side 1 on FaceId(41): [Leaving, Entering]; piece 1 side 0 on FaceId(58): []; piece 1 side 1 on FaceId(41): [Leaving]; piece 2 side 0 on FaceId(51): []; piece 2 side 1 on FaceId(41): []; piece 3 side 0 on FaceId(57): []; piece 3 side 1 on FaceId(41): []; piece 4 side 0 on FaceId(41): [Entering, Leaving]; piece 4 side 1 on FaceId(49): []; piece 5 side 0 on FaceId(56): []; piece 5 side 1 on FaceId(41): []; piece 6 side 0 on FaceId(41): []; piece 6 side 1 on FaceId(52): []; piece 7 side 0 on FaceId(59): []; piece 7 side 1 on FaceId(41): [Entering]; piece 8 side 0 on FaceId(55): [Leaving, Entering]; piece 8 side 1 on FaceId(41): [Leaving, Entering]
-blend.failed | NoCap(VertexId(17))
+blend.A | chain of 1 edges, convex, cross section Some(12.0)
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 12
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.0, y: -12.0 })
+fold.surface | cylinder r=12
+fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }: reversed false
+blend.B1 | cylinder r=12: normal_reversed false, radius 12, width 12.0000
+blend.B4 | edge over [0.000, 25.000], piece over [-24.000, 49.000]
+blend.B2 | piece 0 side 0 on FaceId(9): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering]
+blend.failed | NoCap(VertexId(21))
