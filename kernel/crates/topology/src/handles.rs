@@ -938,18 +938,21 @@ impl<'w> EdgeRef<'w> {
         self.data().is_ring()
     }
 
-    /// True if the curve repeats after the length of the range, t1 − t0 ([`CurveEval::repeat`]): then it runs on
-    /// beyond either end without a seam, as a ring edge must, so that it can be cut at any parameter and closed over
-    /// [t, t + (t1 − t0)] ([`World::split_edge`]). False for a curve that is closed only over its range, e.g. a curve
-    /// on a surface whose curve in the parameter plane is a clamped NURBS, which beyond its range runs on along the
-    /// tangent of its end: its ring has a seam at t0.
+    /// True if the curve and the curve of every lane in the parameter plane repeat after the length of the range,
+    /// t1 − t0 ([`CurveEval::repeat`], [`PCurve::repeats_over`]): then they run on beyond either end without a seam,
+    /// as a ring edge must, so that it can be cut at any parameter and closed over [t, t + (t1 − t0)]
+    /// ([`World::split_edge`]). False for a curve that is closed only over its range, e.g. a curve on a surface whose
+    /// curve in the parameter plane is a clamped NURBS, which beyond its range runs on along the tangent of its end:
+    /// its ring has a seam at t0. Decision (the curve in space alone was asked): a circle through the pole of a
+    /// sphere repeats, but its curve on the sphere, fitted from the pole round to the pole, does not, and a split of
+    /// its ring put a piece across the pole, 2.45 mm off the circle.
     ///
     /// # Cost
-    /// Constant: a property of the stored curve, no evaluation.
+    /// O(lanes): a property of the stored curves, no evaluation.
     pub fn repeats_over_range(self) -> bool {
-        self.curve()
-            .repeat()
-            .is_some_and(|p| same_parameter(p, self.t1() - self.t0()))
+        let length = self.t1() - self.t0();
+        self.curve().repeat().is_some_and(|p| same_parameter(p, length))
+            && self.lanes().all(|l| l.pcurve().repeats_over(length))
     }
 
     /// True for a slit: an edge whose two lanes lie in the same loop, which runs along one side of the edge and back

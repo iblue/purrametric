@@ -2960,3 +2960,24 @@ fn a_loop_runs_along_a_pole_with_its_face_on_its_side_and_so_does_not_wind_aroun
         }
     }
 }
+
+#[test]
+fn a_ring_whose_curve_on_a_face_does_not_repeat_has_a_seam() {
+    // The rim of the cylinder over a full turn of its circle, its curve on the mantle the line along u: both repeat.
+    // The same curve on the mantle as a clamped NURBS from u = 0 to 2π runs on along its tangent beyond its knots,
+    // which a split of the ring across 2π would use: the ring has a seam at the start of its range.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world.body(body).faces().next().expect("the mantle");
+    let lane = mantle.lanes().next().expect("a lane");
+    let (lane, ring) = (lane.id(), lane.edge().id());
+    assert!(world.edge(ring).repeats_over_range());
+    let start = world.lane(lane).pcurve().eval(0.0);
+    let knots = pm_geometry::KnotVector::new(1, vec![0.0, 0.0, TAU, TAU], false).expect("clamped knots");
+    let clamped = pm_geometry::Nurbs::new(Arc::new(knots), vec![start, start + Vec2::new(TAU, 0.0)], Vec::new())
+        .expect("a clamped line");
+    world.lane_mut(lane).set_pcurve(PCurve::Nurbs2(Arc::new(clamped)));
+    assert!(!world.edge(ring).repeats_over_range());
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(errors.contains(&CheckError::SeamedRing { edge: ring }), "{errors:?}");
+}
