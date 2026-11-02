@@ -179,7 +179,7 @@ impl Newton {
     ///
     /// // The root of x² − 2 from x = 2, whose value and slope are known: f is called only at the later iterates.
     /// let f = |x: &[f64; 1]| ([x[0] * x[0] - 2.0], [[2.0 * x[0]]]);
-    /// let x = Newton::solve_from(f, ([2.0], [[4.0]]), [2.0], [0.0], [4.0], 1e-12).expect("the slope is positive here");
+    /// let x = Newton::solve_from(f, ([2.0], [[4.0]]), [2.0], [0.0], [4.0], 1e-12).expect("the slope is positive");
     /// assert!((x[0] - 1.414_213_562).abs() < 1e-8);
     /// ```
     pub fn solve_from<const N: usize>(

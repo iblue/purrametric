@@ -7,8 +7,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Newton, SolveError, Transform, Vec2, Vec3, clamp_exact, compare_exact, larger_exact,
-    parameter_step, smaller_exact,
+    BitHash, Box2, Box3, Newton, SolveError, Transform, Vec2, Vec3, compare_exact, larger_exact, parameter_step,
+    smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -436,16 +436,29 @@ impl Surface {
         })
     }
 
-    /// (u, v) of a foot of `p` on the surface near `start` (clamped into `region`), within `region`: Newton on the
-    /// gradient of ½·|S − p|² ([`SurfaceDerivatives::squared_distance_derivatives`]), until the gradient is below
-    /// `accuracy` times the larger of |S_u| and |S_v| at the start, so `accuracy` is a distance along the surface. A
-    /// foot of the nearest kind, not surely the nearest point: a projection seeks it from several starts.
+    /// (u, v) of a foot of `p` on the surface, within `region`.
+    ///
+    /// On an analytic surface the foot is in closed form ([`Surface::uv_of`]): the nearest point of the whole surface,
+    /// periodic directions unrolled to lie nearest to `start`, where an end of the surface (the apex of a cone, the end
+    /// of the arc of a spindle) can be that nearest point. Where it lies outside `region`, and on every other surface,
+    /// the foot is sought by Newton on the gradient of ½·|S − p|² from `start` clamped into `region`
+    /// ([`SurfaceDerivatives::squared_distance_derivatives`]), until the gradient is below `accuracy` times the larger
+    /// of |S_u| and |S_v| at the start, so `accuracy` is a distance along the surface. Newton finds a foot of the
+    /// nearest kind, not surely the nearest point: a projection seeks it from several starts.
+    ///
+    /// Decision: the closed form is the special case of Newton and keeps its contract, up to which foot it is: from a
+    /// `start` near a foot both agree within `accuracy`; from a far one Newton may end at a farther stationary point
+    /// (on another sheet of a torus, at the far side of a cylinder) or fail, where the closed form gives the nearest
+    /// point. Rejected: moving the feet on the rim of a region here from the projections, which would pull the search
+    /// of the rim down into the geometry for no caller that needs it; a foot beyond the region stays with Newton.
     ///
     /// # Parameters
     /// - `p`: the point in space.
-    /// - `start`: the (u, v) Newton starts at; a start far off finds another foot or none.
+    /// - `start`: the (u, v) near which periodic directions are unrolled, and Newton starts; a start far off finds
+    ///   another foot or none where Newton runs.
     /// - `region`: the parameter range the foot stays in. A foot beyond it comes back on its rim.
-    /// - `accuracy`: the distance along the surface that counts as there, in model units.
+    /// - `accuracy`: the distance along the surface that counts as there for Newton, in model units; the closed form
+    ///   is exact.
     ///
     /// # Returns
     /// The (u, v) of the foot.
@@ -454,12 +467,13 @@ impl Surface {
     /// `region` is not empty; `accuracy` > 0.
     ///
     /// # Errors
-    /// [`SolveError::Singular`] where both derivatives vanish at the start (no scale to measure along) or the Hessian
-    /// is singular; [`SolveError::NotConverged`] if Newton does not converge.
+    /// Only where Newton runs: [`SolveError::Singular`] where both derivatives vanish at the start (no scale to measure
+    /// along) or the Hessian is singular; [`SolveError::NotConverged`] if Newton does not converge.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives per step of Newton and one at the start, which also gives the scale;
-    /// no allocation.
+    /// On an analytic surface one closed form (an arc tangent or two, no evaluation of the surface). Where Newton runs,
+    /// one evaluation of the second derivatives per step and one at the start, which also gives the scale. No
+    /// allocation.
     ///
     /// # Examples
     /// ```
@@ -476,7 +490,11 @@ impl Surface {
     /// assert!((uv.x - 3.0).abs() < 1e-9 && (uv.y - 4.0).abs() < 1e-9);
     /// ```
     pub fn foot(&self, p: Vec3, start: Vec2, region: Box2, accuracy: f64) -> Result<Vec2, SolveError> {
-        foot(self, p, start, region, accuracy)
+        assert_foot_is_asked_well(region, accuracy);
+        match self.uv_of(p, region.held(start)) {
+            Some(uv) if region.contains(uv) => Ok(uv),
+            Some(_) | None => foot(self, p, start, region, accuracy),
+        }
     }
 
     /// The surface as an analytic one whose signed distance is a distance near the whole surface
@@ -495,25 +513,8 @@ impl Surface {
     }
 }
 
-/// [`Surface::foot`] on any surface: Newton on the gradient of ½·|S − p|² from `start` clamped into `region`, see
-/// there for the parameters, the errors and the cost. Generic, so that a type of surface that seeks its feet itself
-/// (the blend surface, [`BlendSurface::nearest`]) refines them by the same Newton.
-///
-/// # Preconditions
-/// `region` is not empty; `accuracy` > 0.
-///
-/// # Errors
-/// As for [`Surface::foot`].
-///
-/// # Cost
-/// As for [`Surface::foot`].
-pub(crate) fn foot<S: SurfaceEval + ?Sized>(
-    s: &S,
-    p: Vec3,
-    start: Vec2,
-    region: Box2,
-    accuracy: f64,
-) -> Result<Vec2, SolveError> {
+/// Asserts the preconditions of a foot.
+fn assert_foot_is_asked_well(region: Box2, accuracy: f64) {
     assert!(
         compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
         "the accuracy of a foot is positive, got {accuracy}"
@@ -522,20 +523,29 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
         !region.is_empty(),
         "a foot is sought in a region that is not empty, got {region:?}"
     );
-    let start = Vec2::new(
-        clamp_exact(
-            start.x,
-            region.min.x,
-            region.max.x,
-            "a start clamped into the region as given, the contract of the function",
-        ),
-        clamp_exact(
-            start.y,
-            region.min.y,
-            region.max.y,
-            "a start clamped into the region as given, the contract of the function",
-        ),
-    );
+}
+
+/// The Newton of [`Surface::foot`] on any surface: on the gradient of ½·|S − p|² from `start` clamped into `region`,
+/// see there for the parameters, the errors and the cost. Generic, so that a type of surface that seeks its feet
+/// itself (the blend surface, [`BlendSurface::nearest`]) refines them by the same Newton.
+///
+/// # Preconditions
+/// `region` is not empty; `accuracy` > 0.
+///
+/// # Errors
+/// As for [`Surface::foot`].
+///
+/// # Cost
+/// As for [`Surface::foot`] where Newton runs.
+pub(crate) fn foot<S: SurfaceEval + ?Sized>(
+    s: &S,
+    p: Vec3,
+    start: Vec2,
+    region: Box2,
+    accuracy: f64,
+) -> Result<Vec2, SolveError> {
+    assert_foot_is_asked_well(region, accuracy);
+    let start = region.held(start);
     let first = s.derivatives(start.x, start.y, 2);
     let scale = larger_exact(
         first.at(1, 0).length(),
@@ -644,6 +654,10 @@ impl BitHash for Surface {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::{PI, TAU};
+
+    use pm_numerics::cos;
+
     use super::*;
     use crate::frame::Frame;
 
@@ -990,22 +1004,134 @@ mod tests {
     }
 
     #[test]
-    fn the_foot_is_where_the_distance_is_stationary() {
-        // The general case (Newton) against the special one (the closed form of an analytic surface).
+    fn newton_ends_at_the_nearest_point_from_near_it() {
         let frame = Frame::new(Vec3::new(0.5, -1.0, 2.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("not parallel");
         let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
         let p = Vec3::new(3.5, 1.0, 2.5);
         let near = torus.uv_of(p, Vec2::new(0.5, 0.0)).expect("analytic");
         let region = Box2::new(near - Vec2::new(1.0, 1.0), near + Vec2::new(1.0, 1.0));
-        let uv = torus
-            .foot(p, near + Vec2::new(0.2, -0.1), region, 1e-12)
-            .expect("Newton converges");
+        let uv = foot(&torus, p, near + Vec2::new(0.2, -0.1), region, 1e-12).expect("Newton converges");
         assert!((uv - near).length() < 1e-9, "{uv:?} against {near:?}");
         // A start outside the region is clamped into it.
-        let clamped = torus
-            .foot(p, near + Vec2::new(0.3, 7.0), region, 1e-12)
-            .expect("Newton converges");
+        let clamped = foot(&torus, p, near + Vec2::new(0.3, 7.0), region, 1e-12).expect("Newton converges");
         assert!((clamped - near).length() < 1e-9, "{clamped:?} against {near:?}");
+    }
+
+    /// One surface of each analytic type, in a general position.
+    fn analytic_surfaces() -> [Surface; 5] {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("not parallel");
+        [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 3.0)),
+            Surface::Cone(Cone::new(frame, 2.0, 0.5)),
+            Surface::Sphere(Sphere::new(frame, 4.0)),
+            Surface::Torus(Torus::new(frame, 6.0, 1.5)),
+        ]
+    }
+
+    #[test]
+    fn the_closed_foot_is_the_foot_of_newton_from_a_near_start() {
+        const ACCURACY: f64 = 1e-10;
+        for surface in analytic_surfaces() {
+            for (i, height) in [-0.3, 0.0, 0.2, 0.8].into_iter().enumerate() {
+                // Points around the surface, off it along the normal; periodic directions in several turns.
+                let u = 0.4 + 1.1 * i as f64 + TAU * (i as f64 - 1.0);
+                let on = Vec2::new(u, 0.3 + 0.1 * i as f64);
+                let p = surface.eval(on.x, on.y) + SurfaceEval::normal(&surface, on.x, on.y) * height;
+                let start = on + Vec2::new(0.05, -0.04);
+                let region = Box2::new(on - Vec2::new(1.0, 1.0), on + Vec2::new(1.0, 1.0));
+                let closed = surface.foot(p, start, region, ACCURACY).expect("the closed form");
+                let newton = foot(&surface, p, start, region, ACCURACY).expect("Newton converges");
+                assert!(
+                    (closed - on).length() < 1e-9,
+                    "{closed:?} against {on:?} on {surface:?}"
+                );
+                assert!(
+                    (closed - newton).length() < 1e-7,
+                    "{closed:?} against {newton:?} on {surface:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_closed_foot_lies_in_the_turn_of_the_start() {
+        for surface in analytic_surfaces() {
+            if !matches!(surface, Surface::Plane(_)) {
+                let on = Vec2::new(0.7, 0.2);
+                let p = surface.eval(on.x, on.y);
+                let start = on + Vec2::new(2.0 * TAU, 0.0);
+                let uv = surface
+                    .foot(p, start, Box2::unbounded(), 1e-10)
+                    .expect("the closed form");
+                assert!((uv - start).length() < 1e-9, "{uv:?} near {start:?} on {surface:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_foot_outside_the_region_is_left_to_newton() {
+        const ACCURACY: f64 = 1e-10;
+        for surface in analytic_surfaces() {
+            let on = Vec2::new(0.7, 0.2);
+            let p = surface.eval(on.x, on.y);
+            // The foot lies beyond the region in both directions, so that it comes back at a corner of the rim.
+            let region = Box2::new(on + Vec2::new(0.2, 0.2), on + Vec2::new(0.5, 0.5));
+            let start = on + Vec2::new(0.3, 0.3);
+            let rim = surface.foot(p, start, region, ACCURACY);
+            assert_eq!(rim, foot(&surface, p, start, region, ACCURACY), "on {surface:?}");
+            if let Ok(uv) = rim {
+                assert!(region.contains(uv), "{uv:?} in {region:?} on {surface:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_closed_foot_is_nearer_than_newton_from_the_far_side() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 3.0));
+        let p = Vec3::new(2.5, 0.0, 1.0);
+        // From the opposite side Newton on the gradient stays at the stationary point there, the farthest one.
+        let start = Vec2::new(PI, 1.0);
+        let newton = foot(&cylinder, p, start, Box2::unbounded(), 1e-10).expect("the start is stationary");
+        let closed = cylinder
+            .foot(p, start, Box2::unbounded(), 1e-10)
+            .expect("the closed form");
+        assert!((cylinder.eval(newton.x, newton.y).dist(p) - 5.5).abs() < 1e-9);
+        assert!((cylinder.eval(closed.x, closed.y).dist(p) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_closed_foot_stops_at_the_ends_of_a_surface() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cone = Cone::new(frame, 2.0, 0.5);
+        let below = Vec3::new(0.0, 0.0, cone.apex_v() * cos(0.5) - 5.0);
+        let uv = Surface::Cone(cone)
+            .foot(below, Vec2::ZERO, Box2::unbounded(), 1e-10)
+            .expect("the closed form");
+        assert_eq!(uv.y, cone.apex_v());
+    }
+
+    #[test]
+    fn a_surface_without_a_closed_form_keeps_newton() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        let p = Vec3::new(3.5, 0.5, 2.0);
+        let region = Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 4.0));
+        let start = Vec2::new(0.2, 1.5);
+        assert_eq!(
+            extrusion.foot(p, start, region, 1e-10),
+            foot(&extrusion, p, start, region, 1e-10)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the accuracy of a foot is positive")]
+    fn the_accuracy_of_a_closed_foot_is_checked_as_that_of_newton() {
+        analytic_surfaces()[0]
+            .foot(Vec3::ZERO, Vec2::ZERO, Box2::unbounded(), 0.0)
+            .expect("no result");
     }
 
     #[test]

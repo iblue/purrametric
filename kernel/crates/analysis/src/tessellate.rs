@@ -2075,9 +2075,11 @@ fn foot_accuracy(quality: MeshQuality) -> f64 {
 /// tube, and seem finer than it is: a side of 310 mm along the seam of the inside of a torus, 59 mm from its parameter
 /// line, found the far side of the tube 7.9 mm away (bug report 2026-10-30-012138). The triangle is still refined by
 /// its other sides and the centre of its circle, so that only a triangle all of whose measures find other sheets would
-/// stay coarse. Rejected: the foot within the box in (u, v) of the triangle, which finds that sag but measures a side
-/// along a parallel near a pole against its parallel instead of the cap beyond it, and crowds the pole of a sphere
-/// again (167 points within three steps of it where at most 125 belong).
+/// stay coarse. On an analytic surface the foot is the nearest point of the whole surface ([`Surface::foot`]), so that
+/// a sheet nearer than the own one always counts, and Newton's local feet on the way there no longer do. Rejected: the
+/// foot within the box in (u, v) of the triangle, which finds that sag but measures a side along a parallel near a
+/// pole against its parallel instead of the cap beyond it, and crowds the pole of a sphere again (167 points within
+/// three steps of it where at most 125 belong).
 ///
 /// # Parameters
 /// - `face`: the face or surface the mesh approximates.
@@ -2118,9 +2120,9 @@ fn foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> Measu
 /// surface within the accuracy of a foot, as nearly always; otherwise at the foot, sought now.
 ///
 /// Decision: the coarse bound spares the foot of the deviation, not that of the normal. A place within the chord of
-/// `p` can still lie beside it, and there its normal is another one: taken at the middle in (u, v) throughout, the angle
-/// at the centre of a triangle let triangles pass that the normal at the foot refines (2 of 382 meshes, 30 triangles
-/// fewer). The test costs a scalar product, because the normal is there and the place is usually over `p`.
+/// `p` can still lie beside it, and there its normal is another one: taken at the middle in (u, v) throughout, the
+/// angle at the centre of a triangle let triangles pass that the normal at the foot refines (2 of 382 meshes, 30
+/// triangles fewer). The test costs a scalar product, because the normal is there and the place is usually over `p`.
 ///
 /// # Cost
 /// One evaluation of the normal. Where the place lies beside `p` also a foot and the normal there.
