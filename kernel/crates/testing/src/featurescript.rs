@@ -4,6 +4,9 @@
 //! in which variables hold queries. A variable is replaced by its value where it is used, so that every operation
 //! carries its queries as whole expressions. What the operations mean is the business of the translator.
 
+/// One degree in radians, the unit `degree` of the programs: a half turn of π is 180 degrees.
+pub const DEGREE: f64 = std::f64::consts::PI / 180.0;
+
 /// An expression of the program.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -46,14 +49,29 @@ impl Expr {
     /// `millimeter`), which counts as 1. Empty for anything else, e.g. another unit or a variable of the part, which
     /// the library's programs only use with features the translator does not support.
     pub fn number(&self) -> Option<f64> {
+        self.value(&|unit| (unit == "mm" || unit == "millimeter").then_some(1.0))
+    }
+
+    /// The value of an angle in radians: the arithmetic of numbers and the units `degree` ([`DEGREE`]) and `radian`
+    /// (1). Empty for anything else, e.g. a length or a variable of the part.
+    pub fn angle(&self) -> Option<f64> {
+        self.value(&|unit| match unit {
+            "degree" => Some(DEGREE),
+            "radian" => Some(1.0),
+            _ => None,
+        })
+    }
+
+    /// The value of the arithmetic of numbers and of the names `unit` gives a value, e.g. the units of a quantity.
+    fn value(&self, unit: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
         match self {
             Expr::Number(n) => Some(*n),
-            Expr::Name(unit) if unit == "mm" || unit == "millimeter" => Some(1.0),
-            Expr::Neg(a) => a.number().map(|n| -n),
-            Expr::Add(a, b) => Some(a.number()? + b.number()?),
-            Expr::Sub(a, b) => Some(a.number()? - b.number()?),
-            Expr::Mul(a, b) => Some(a.number()? * b.number()?),
-            Expr::Div(a, b) => Some(a.number()? / b.number()?),
+            Expr::Name(name) => unit(name),
+            Expr::Neg(a) => a.value(unit).map(|n| -n),
+            Expr::Add(a, b) => Some(a.value(unit)? + b.value(unit)?),
+            Expr::Sub(a, b) => Some(a.value(unit)? - b.value(unit)?),
+            Expr::Mul(a, b) => Some(a.value(unit)? * b.value(unit)?),
+            Expr::Div(a, b) => Some(a.value(unit)? / b.value(unit)?),
             _ => None,
         }
     }
@@ -532,5 +550,19 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         let p = Expr::Call("v".into(), vec![Expr::Number(1.0), Expr::Number(2.0)]);
         assert_eq!(p.point(), None);
         assert_eq!(p.vector(), Some((1.0, 2.0)));
+    }
+
+    #[test]
+    fn an_angle_is_read_in_radians_from_degrees_or_radians_and_a_length_is_none() {
+        let times = |n: f64, unit: &str| Expr::Mul(Box::new(Expr::Number(n)), Box::new(Expr::Name(unit.into())));
+        assert_eq!(times(180.0, "degree").angle(), Some(std::f64::consts::PI));
+        assert_eq!(times(2.0, "radian").angle(), Some(2.0));
+        assert_eq!(
+            Expr::Neg(Box::new(times(90.0, "degree"))).angle(),
+            Some(-std::f64::consts::FRAC_PI_2)
+        );
+        assert_eq!(times(2.0, "mm").angle(), None);
+        assert_eq!(times(2.0, "degree").number(), None);
+        assert_eq!(Expr::Number(0.5).angle(), Some(0.5));
     }
 }
