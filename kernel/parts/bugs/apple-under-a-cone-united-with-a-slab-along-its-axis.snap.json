@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "2e82c5ffc961ad1a",
+  "hash": "d74412c2fb2e6d57",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 21,
       "vertices": 14,
       "genus": 0,
-      "volume": 642915.6753547825,
+      "volume": 642915.6753547823,
       "area": 44240.930421666664,
       "centroid": [
-        1.5058635366959037,
-        -0.17845387966231419,
-        31.84846352757887
+        1.5058635366958986,
+        -0.17845387966231394,
+        31.848463527578865
       ],
       "min": [
         -67.75695859933323,
@@ -79,10 +79,10 @@
         "NewtonSolves": 939,
         "NewtonSteps": 540,
         "Projections": 241,
-        "QuadratureIntervals": 56,
+        "QuadratureIntervals": 132,
         "RootSteps": 102,
         "SubdivisionPairs": 15,
-        "SurfaceEvaluations": 7986,
+        "SurfaceEvaluations": 8136,
         "SurfaceIntersections": 6
       }
     }
