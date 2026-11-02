@@ -1,0 +1,101 @@
+{
+  "test": "bugs/hollow-sphere-from-a-half-annulus-pierced-by-a-bore",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "41fa47ad7931b19c",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 14070.044545984732,
+      "area": 10649.133918747162,
+      "centroid": [
+        3.108619831346129e-16,
+        4.577744860446984e-12,
+        1.6791688949150596e-14
+      ],
+      "min": [
+        -22.130426019430164,
+        -22.130426019430164,
+        -22.13042601943016
+      ],
+      "max": [
+        22.130426019430164,
+        22.130426019430164,
+        22.130426019430168
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Arc 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 73,
+        "Projections": 16
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 197,
+        "CurveSurfaceIntersections": 2,
+        "Projections": 20,
+        "RootSteps": 100,
+        "SurfaceEvaluations": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 6,
+        "Classifications": 5,
+        "CurveEvaluations": 3300,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 4,
+        "Fits": 2,
+        "LeafCopies": 3,
+        "Projections": 24,
+        "QuadratureIntervals": 256,
+        "SurfaceEvaluations": 3079,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 6,
+        "Classifications": 7,
+        "CurveEvaluations": 5098,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 4,
+        "Fits": 2,
+        "LeafCopies": 5,
+        "NewtonSolves": 37,
+        "Projections": 133,
+        "QuadratureIntervals": 1280,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 4175,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

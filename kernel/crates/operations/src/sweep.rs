@@ -20,6 +20,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
+use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Extruded, Revolved};
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurve, Surface, SurfaceEval};
@@ -926,7 +928,51 @@ fn product(
             }
         }
     }
+    if sweep.plan.closed {
+        arrange_shells(world, result);
+    }
     Ok(result)
+}
+
+/// Splits the one shell a closed sweep is built in into its connected pieces and makes the one that points outwards
+/// the outer shell; the others are cavities.
+///
+/// A closed path has no caps, which in an open one connect the side faces of all loops of the profile and of all
+/// pieces of a loop between the edges it has on the axis of a turn. Without them every inner loop sweeps a shell of
+/// its own (e.g. a tube around a ring-shaped cavity), and so does every piece of a loop between two contacts with the
+/// axis of a full turn (e.g. a half annulus about its diameter: an outer sphere around a spherical cavity). The
+/// profile is one face, so the swept volume is connected: exactly one of the pieces bounds it from outside.
+///
+/// Decision: the outer shell is the one that points outwards, as the geometry decides it for the shells of a
+/// boolean. Rejected: deciding from the profile which loop or piece is outermost, which needs the same geometric
+/// questions per path and would be a second implementation of them.
+///
+/// # Cost
+/// O(faces of the world + lanes of the body) for regrouping; only with more than one piece a box tree and a decision
+/// of the point in body per piece.
+fn arrange_shells(world: &mut World, body: BodyId) {
+    let shells = world.regroup_shells(body);
+    if shells.len() == 1 {
+        return;
+    }
+    let outer: Vec<ShellId> = shells
+        .iter()
+        .copied()
+        .filter(|&s| world.shell(s).points_outward(None))
+        .collect();
+    match outer[..] {
+        [shell] => world.set_outer_shell(shell),
+        _ => Bug::raise(
+            BugKind::Inconsistent,
+            Module::Operations,
+            vec![world.body(body).name().clone()],
+            format!(
+                "of the {} shells of a closed sweep of one face, {} point outwards instead of one",
+                shells.len(),
+                outer.len()
+            ),
+        ),
+    }
 }
 
 impl Sweep {

@@ -191,9 +191,11 @@ pub trait OperationsWorld {
     /// turn, axis × x for the direction x from the axis to the profile, in place of the vector. An object of the
     /// profile on the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at
     /// both ends, a line there gives no side face and is one edge between the caps. A full turn has no caps and no
-    /// copies; its side edges are ring edges. A turn that leaves its ends closer than the minimum size at the point of
-    /// the profile farthest from the axis is a full turn. A profile on one side of the axis turned by at most a full
-    /// turn does not intersect itself; the result is valid if the profile is.
+    /// copies; its side edges are ring edges. Without caps, every inner loop of the profile and every piece of a loop
+    /// between two of its edges on the axis sweeps a shell of its own: the one that points outwards is the outer
+    /// shell, the others are cavities. A turn that leaves its ends closer than the minimum size at the point of the
+    /// profile farthest from the axis is a full turn. A profile on one side of the axis turned by at most a full turn
+    /// does not intersect itself; the result is valid if the profile is.
     ///
     /// Deviation: a function of its own on the product of the extrusion, as the documentation leaves open; the cells
     /// carry the segment of the path (always 0 here).

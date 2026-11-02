@@ -5,6 +5,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
@@ -156,6 +157,82 @@ fn a_half_disc_becomes_a_sphere_or_a_wedge_with_vertices_at_the_poles() {
         assert_eq!(spheres, 1);
         assert_eq!(world.vertices().live(), if angle == TAU { 0 } else { 2 });
     }
+}
+
+/// The half annulus between the radii `inner` < `outer` about the origin on the side x ≥ 0: the outer arc
+/// counterclockwise from (0, −outer) to (0, outer), down the axis, the inner arc clockwise back to (0, −inner), down
+/// the axis. Its loop touches the axis in two edges with a piece on either side.
+fn half_annulus(inner: f64, outer: f64) -> ProfileLoop {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let at = |y: f64| Vec3::new(0.0, y, 0.0);
+    let arc = |r: f64, direction: Direction, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(frame, r)),
+        t0: -FRAC_PI_2,
+        t1: FRAC_PI_2,
+        direction,
+        name: entity(n),
+    };
+    ProfileLoop {
+        segments: vec![
+            arc(outer, Direction::Along, 1),
+            segment(at(outer), at(inner), 2),
+            arc(inner, Direction::Against, 3),
+            segment(at(-inner), at(-outer), 4),
+        ],
+        corners: vec![at(-outer), at(outer), at(inner), at(-inner)],
+    }
+}
+
+/// Revolves `profile` about the y axis by `angle` and returns the checked result's volume and per shell, outer
+/// first, the number of its faces.
+fn revolved_shells(profile: &[ProfileLoop], angle: f64) -> (f64, Vec<usize>) {
+    let mut world = World::new();
+    let sheet = sheet(&mut world, profile);
+    let solid = world
+        .revolve(sheet, &y_axis(), angle, name(Token::Body, 2), by_cell)
+        .expect("a solid of revolution");
+    let (volume, _) = checked(&mut world, sheet, solid);
+    let body = world.body(solid);
+    for (i, shell) in body.shells().enumerate() {
+        assert_eq!(shell.closedness(), Closedness::Closed);
+        assert_eq!(
+            shell.points_outward(None),
+            i == 0,
+            "only the outer shell points outwards"
+        );
+    }
+    (volume, body.shells().map(|s| s.faces().count()).collect())
+}
+
+#[test]
+fn a_half_annulus_turned_about_its_diameter_becomes_a_sphere_around_a_spherical_cavity() {
+    let shell = 4.0 / 3.0 * PI * (27.0 - 8.0);
+    let (volume, shells) = revolved_shells(&[half_annulus(2.0, 3.0)], TAU);
+    assert_volume(volume, shell);
+    assert_eq!(shells, vec![1, 1], "the outer sphere, then the cavity");
+    // A part of a turn: the caps join both spheres into one shell.
+    let (volume, shells) = revolved_shells(&[half_annulus(2.0, 3.0)], PI);
+    assert_volume(volume, shell / 2.0);
+    assert_eq!(shells, vec![4]);
+}
+
+#[test]
+fn a_full_turn_of_a_rectangle_with_a_hole_has_a_ring_shaped_cavity() {
+    let rectangle = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(4.0, 3.0, 0.0),
+        Vec3::new(1.0, 3.0, 0.0),
+    ]);
+    let hole = circle(Vec3::new(2.5, 1.5, 0.0), 0.5, Direction::Against);
+    let tube = PI * (16.0 - 1.0) * 3.0;
+    let torus = 2.0 * PI * PI * 2.5 * 0.25;
+    let (volume, shells) = revolved_shells(&[rectangle.clone(), hole.clone()], TAU);
+    assert_volume(volume, tube - torus);
+    assert_eq!(shells, vec![4, 1], "two cylinders and two rings around a torus");
+    let (volume, shells) = revolved_shells(&[rectangle, hole], 2.0);
+    assert_volume(volume, (tube - torus) * 2.0 / TAU);
+    assert_eq!(shells, vec![7]);
 }
 
 #[test]

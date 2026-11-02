@@ -1,0 +1,16 @@
+description = "Library part 00489974: a half annulus between the radii 19.426 and 22.130, closed by two lines on its diameter, turned a full turn about the diameter, and a bore of r = 5.985 cut through it along x from both sides. The outer loop of the profile touches the axis in two edges, so the full turn without caps sweeps two closed pieces, the outer sphere and the spherical cavity, but they were built in one shell, whose Euler characteristic was 4 (Internal.Check)."
+
+# Checked against the reference STEP of the library: one shell of 4 faces (the two spheres and the bore through
+# both walls, which joins the cavity to the outside: genus 1), volume 14 070.044545842, area 10 649.133919051, centroid
+# at the origin; the kernel agrees to 10⁻¹¹ relative.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 14070.044545984732
+area = 10649.133918747162
+centroid = [0.0000000000000003108619831346129, 0.000000000004577744860446984, 0.000000000000016791688949150596]
