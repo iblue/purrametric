@@ -458,7 +458,8 @@ impl Surface {
     /// is singular; [`SolveError::NotConverged`] if Newton does not converge.
     ///
     /// # Cost
-    /// A few evaluations of the second derivatives, no allocation.
+    /// One evaluation of the second derivatives per step of Newton and one at the start, which also gives the scale;
+    /// no allocation.
     ///
     /// # Examples
     /// ```
@@ -535,7 +536,7 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
             "a start clamped into the region as given, the contract of the function",
         ),
     );
-    let first = s.derivatives(start.x, start.y, 1);
+    let first = s.derivatives(start.x, start.y, 2);
     let scale = larger_exact(
         first.at(1, 0).length(),
         first.at(0, 1).length(),
@@ -552,8 +553,9 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
     {
         return Err(SolveError::Singular);
     }
-    let x = Newton::solve(
+    let x = Newton::solve_from(
         |x: &[f64; 2]| s.derivatives(x[0], x[1], 2).squared_distance_derivatives(p),
+        first.squared_distance_derivatives(p),
         [start.x, start.y],
         [region.min.x, region.min.y],
         [region.max.x, region.max.y],

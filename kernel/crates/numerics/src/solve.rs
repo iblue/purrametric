@@ -138,22 +138,81 @@ impl Newton {
     /// assert!((x[0] - 1.414_213_562).abs() < 1e-8 && (x[1] - 1.414_213_562).abs() < 1e-8);
     /// ```
     pub fn solve<const N: usize>(
+        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        start: [f64; N],
+        lower: [f64; N],
+        upper: [f64; N],
+        target: f64,
+    ) -> Result<[f64; N], SolveError> {
+        Self::solve_traced(f, None, start, lower, upper, target)
+    }
+
+    /// [`Newton::solve`] for a caller that already holds the system at `start`, because it needed the same evaluation
+    /// for something else (e.g. the scale of the target): the same iterates, one call of `f` fewer.
+    ///
+    /// Decision: the value is a parameter, not state in the closure of the caller, so that no closure has to tell its
+    /// first call from the others.
+    ///
+    /// # Parameters
+    /// - `f`: the system, as for [`Newton::solve`]. It is not called at `start`.
+    /// - `first`: what `f` returns at `start`.
+    /// - `start`: the first iterate, as for [`Newton::solve`].
+    /// - `lower`: the lower bounds of the box, per unknown. May be −∞.
+    /// - `upper`: the upper bounds of the box, per unknown. May be +∞.
+    /// - `target`: the size of the largest |fᵢ| that counts as zero, in the unit of the values.
+    ///
+    /// # Returns
+    /// As for [`Newton::solve`].
+    ///
+    /// # Preconditions
+    /// As for [`Newton::solve`]; `first` is the value and the Jacobian of `f` at `start`.
+    ///
+    /// # Errors
+    /// As for [`Newton::solve`].
+    ///
+    /// # Cost
+    /// As for [`Newton::solve`], without the evaluation at `start`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Newton;
+    ///
+    /// // The root of x² − 2 from x = 2, whose value and slope are known: f is called only at the later iterates.
+    /// let f = |x: &[f64; 1]| ([x[0] * x[0] - 2.0], [[2.0 * x[0]]]);
+    /// let x = Newton::solve_from(f, ([2.0], [[4.0]]), [2.0], [0.0], [4.0], 1e-12).expect("the slope is positive here");
+    /// assert!((x[0] - 1.414_213_562).abs() < 1e-8);
+    /// ```
+    pub fn solve_from<const N: usize>(
+        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        first: ([f64; N], [[f64; N]; N]),
+        start: [f64; N],
+        lower: [f64; N],
+        upper: [f64; N],
+        target: f64,
+    ) -> Result<[f64; N], SolveError> {
+        Self::solve_traced(f, Some(first), start, lower, upper, target)
+    }
+
+    /// The iteration with the step of the trace around it, from the system at `start` if it is known.
+    fn solve_traced<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        first: Option<([f64; N], [[f64; N]; N])>,
         start: [f64; N],
         lower: [f64; N],
         upper: [f64; N],
         target: f64,
     ) -> Result<[f64; N], SolveError> {
         if !Trace::in_detail() {
-            return Self::solve_quietly(f, start, lower, upper, target);
+            return Self::solve_quietly(f, first, start, lower, upper, target);
         }
-        let mut log: Vec<f64> = Vec::new();
+        let mut log: Vec<f64> = first.iter().map(|given| max_abs(&given.0)).collect();
         let result = Self::solve_quietly(
             |x| {
                 let r = f(x);
                 log.push(max_abs(&r.0));
                 r
             },
+            first,
             start,
             lower,
             upper,
@@ -181,9 +240,10 @@ impl Newton {
         result
     }
 
-    /// [`Newton::solve`] without a step.
+    /// [`Newton::solve_traced`] without a step.
     fn solve_quietly<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        first: Option<([f64; N], [[f64; N]; N])>,
         start: [f64; N],
         lower: [f64; N],
         upper: [f64; N],
@@ -202,7 +262,7 @@ impl Newton {
         );
         Trace::count(Counter::NewtonSolves, 1);
         let mut x = start;
-        let (mut value, mut jacobian) = f(&x);
+        let (mut value, mut jacobian) = first.unwrap_or_else(|| f(&x));
         let mut norm = max_abs(&value);
         for _ in 0..NEWTON_MAX_STEPS {
             if norm < target {
@@ -691,6 +751,58 @@ mod tests {
         let counters = record.expect("recorded").counters;
         assert_eq!(counters.get(Counter::NewtonSolves), 1);
         assert_eq!(counters.get(Counter::NewtonSteps), 1);
+    }
+
+    #[test]
+    fn newton_from_a_known_start_runs_as_from_the_start_with_one_call_fewer() {
+        let system = |x: &[f64; 2]| {
+            let values = [x[0] * x[0] + x[1] * x[1] - 4.0, x[0] - x[1]];
+            (values, [[2.0 * x[0], 2.0 * x[1]], [1.0, -1.0]])
+        };
+        let start = [1.0, 1.5];
+        let (lower, upper) = ([0.0, 0.0], [4.0, 4.0]);
+        let (mut general, mut special) = (Vec::new(), Vec::new());
+        let plain = Newton::solve(
+            |x: &[f64; 2]| {
+                general.push(*x);
+                system(x)
+            },
+            start,
+            lower,
+            upper,
+            1e-12,
+        );
+        let given = Newton::solve_from(
+            |x: &[f64; 2]| {
+                special.push(*x);
+                system(x)
+            },
+            system(&start),
+            start,
+            lower,
+            upper,
+            1e-12,
+        );
+        assert_eq!(plain, given);
+        assert_eq!(general[0], start);
+        assert_eq!(
+            general[1..],
+            special[..],
+            "the same iterates, without the call at the start"
+        );
+    }
+
+    #[test]
+    fn newton_from_a_start_that_is_a_solution_never_calls_the_system() {
+        let x = Newton::solve_from(
+            |_: &[f64; 1]| -> ([f64; 1], [[f64; 1]; 1]) { panic!("the start is converged") },
+            ([0.0], [[1.0]]),
+            [3.0],
+            [0.0],
+            [4.0],
+            1e-12,
+        );
+        assert_eq!(x, Ok([3.0]));
     }
 
     #[test]
