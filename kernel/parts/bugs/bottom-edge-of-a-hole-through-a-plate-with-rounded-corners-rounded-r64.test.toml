@@ -1,0 +1,20 @@
+description = "Bug report 2026-11-02-020743: the part of bug report 2026-11-02-020647 (a plate 167.4 × 139.2 × 100 with a boss of radius 40.39, its foot rounded with r = 54 keeping the surface, the edges of the top and the vertical corners of the plate with r = 7, a hole as wide as the boss through boss and plate, the blade of the ring left of the round of the foot rounded with r = 10), then the edge of the hole at the bottom of the plate rounded with r = 64 (Fillet 4). The contact circle of radius 104.39 on the bottom leaves the plate across its sides and enters again only at the corners: at each corner it crosses a side wall and the rounded corner beside it. When reported, Fillet 4 failed with Operation.Blend.Unclosed (from r = 63.2 to 64.1), and the reporter expected it to build as it does with r = 65; it builds."
+
+# Checked: the round takes 1,958,571.93 − 1,674,971.02 = 283,600.9 of the body before it. Numerically, the depth of
+# the round below the bottom, 64 − √(64² − (104.393 − ρ)²) for 40.393 ≤ ρ ≤ 104.393, integrated over the rounded
+# rectangle of the plate (1500² cells) gives 283,545, within 0.02 % (302,039 over the whole disc, as Pappus gives for
+# the spandrel of (1 − π/4) · 64² with its centroid 54.69 from the axis, less 18,494 beyond the sides of the plate).
+# Over the radii the volume and the area follow a smooth trend through r = 64: from r = 63 over 63.5, 64, 64.5 to 65 the
+# volume falls by 4,393.9, 4,419.2, 4,444.2, 4,468.8 and the area by 107.17, 108.62, 110.06, 111.51 per 0.5, with
+# r = 63 and 65 built before the fix. The faces: the 40 before it, the bottom split into its 4 corners, and the round.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 44
+edges = 103
+vertices = 60
+genus = 1
+volume = 1674971.022661233
+area = 119049.38218222774
+centroid = [-0.00000002172223322859295, -0.0000000008626576923251636, -38.92389344775222]

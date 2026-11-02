@@ -437,6 +437,39 @@ impl TracedPiece {
         }
     }
 
+    /// The direction of length 1 on the blend at the point `x` of the contact curve of `side` (at the parameters `uv`
+    /// of its surface) across that curve into the band of the piece: in the tangent plane of the blend, perpendicular
+    /// to the contact curve, towards the contact point of the other side at the same place along the edge. None where
+    /// the tangent of the contact curve lies along the normal there or the other contact point lies along the contact
+    /// curve within its tolerance, which a band between two contact curves has nowhere.
+    ///
+    /// # Preconditions
+    /// The side has a contact curve; `x` lies on it within its tolerance, at `uv` on the surface of the blend.
+    ///
+    /// # Cost
+    /// The tangent of the contact curve, the normal of the blend and the other contact point, one evaluation each.
+    pub fn across_into_band(&self, side: usize, uv: Vec2, x: Vec3) -> Option<Vec3> {
+        let (a, b) = self.range;
+        let u = clamp_exact(
+            self.blended.place_of(uv, (a + b) / 2.0).x,
+            a,
+            b,
+            "a place on the blend clamped to the range of the piece, whose ends are those of its curves",
+        );
+        let contact = self.contact(side);
+        let across = self
+            .blended
+            .surface
+            .normal(uv.x, uv.y)
+            .cross(contact.curve.derivative(u))
+            .normalized()?;
+        match classify(across.dot(self.contact_point(1 - side, u) - x), contact.tolerance()) {
+            Comparison::Greater => Some(across),
+            Comparison::Less => Some(-across),
+            Comparison::Within => None,
+        }
+    }
+
     /// Whether the piece is a ring, closed on itself along its edge: its range covers a period of its blend along
     /// the edge ([`covers_period`]), and it has no cross curves.
     pub fn is_ring(&self) -> bool {
@@ -6572,6 +6605,7 @@ mod tests {
     use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
     use pm_face_algorithms::Transition;
     use pm_face_algorithms::prelude::*;
+    use pm_geometric_algorithms::prelude::*;
 
     /// The radius of the round of the edge of the cube.
     const RADIUS: f64 = 2.0;
@@ -6658,6 +6692,40 @@ mod tests {
                 PiecePlace::Outside,
                 "side {side}, outside beyond the tolerances"
             );
+        }
+    }
+
+    #[test]
+    fn the_direction_across_a_contact_curve_into_the_band_points_to_the_places_inside_it() {
+        // On the quarter cylinder the band runs from the left contact place up to the right one: a small step from a
+        // contact point along the direction lands inside the piece, a step against it outside, and the direction is
+        // perpendicular to the contact curve and to the normal of the blend.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let u = (a + b) / 2.0;
+        let (left, right) = piece.blended.contact_places();
+        let step = 10.0 * (TOL + LINEAR_RESOLUTION);
+        for (side, v) in [(0, left), (1, right)] {
+            let (uv, x) = at(piece, u, v);
+            let across = piece
+                .across_into_band(side, uv, x)
+                .expect("a band has a direction across its rim");
+            assert!((across.length() - 1.0).abs() < 1e-12, "side {side}");
+            assert!(
+                across.dot(piece.contact(side).curve.derivative(u)).abs() < 1e-9,
+                "side {side}"
+            );
+            assert!(
+                across.dot(piece.blended.surface.normal(uv.x, uv.y)).abs() < 1e-12,
+                "side {side}"
+            );
+            for (sign, place) in [(1.0, PiecePlace::Inside), (-1.0, PiecePlace::Outside)] {
+                let target = x + across * (sign * step);
+                let (to_uv, _) = piece.blended.surface.project(target, piece.band());
+                let on = piece.blended.surface.eval(to_uv.x, to_uv.y);
+                assert_eq!(piece.locate(to_uv, on, TOL), place, "side {side}, step {sign}");
+            }
         }
     }
 
