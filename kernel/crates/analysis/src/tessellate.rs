@@ -564,14 +564,33 @@ pub(crate) struct PlaneRegion<'w> {
 /// closes, with the sample of every winding loop on that line. Every face of an edge samples it with the finest chord
 /// its faces ask for and with all their samples on seams, so that the meshes meet at the edge.
 ///
-/// Invariant: `on_seam` has one entry per winding loop of the face, in the order of its loops: a lane of that loop
-/// and the parameter on the curve of its edge where the loop crosses the seam; empty without `seam`, which is
-/// (direction, coordinate, period) as in [`seam_position`]. Established by [`PlaneRegion::own`].
+/// Invariant: `on_seam` has one entry per winding loop of the face, in the order of its loops: where the loop
+/// crosses the seam ([`SeamCrossing`]); empty without `seam`, which is (direction, coordinate, period) as in
+/// [`seam_position`]. Established by [`PlaneRegion::own`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BoundaryRequest {
     chord: f64,
     seam: Option<SeamLine>,
-    on_seam: Vec<(LaneId, f64)>,
+    on_seam: Vec<SeamCrossing>,
+}
+
+/// Where a winding loop of a face crosses the seam of its strip, as the request of the face records it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SeamCrossing {
+    /// At the parameter on the curve of the edge of the lane: a sample of the lane, which every face of the edge takes.
+    Lane(LaneId, f64),
+    /// On the side along a pole after the lane, from its end to the start of the next lane, where no lane of the loop
+    /// crosses the seam: at the pole, a point of no edge.
+    Pole(LaneId),
+}
+
+/// Where a winding loop meets the seam, by the indices into the lanes of the face ([`SeamCrossing`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OnSeam {
+    /// The sample of the lane (the lane, the index of the parameter in its samples).
+    Sample(usize, usize),
+    /// The side along a pole after the lane.
+    Pole(usize),
 }
 
 impl BoundaryRequest {
@@ -582,10 +601,10 @@ impl BoundaryRequest {
 
     /// The parameters on the curve of `edge` where the seam of the face crosses it, in the order of its loops.
     pub(crate) fn seam_samples(&self, world: &World, edge: EdgeId) -> impl Iterator<Item = f64> {
-        self.on_seam
-            .iter()
-            .filter(move |(lane, _)| world.lane(*lane).edge().id() == edge)
-            .map(|&(_, t)| t)
+        self.on_seam.iter().filter_map(move |c| match *c {
+            SeamCrossing::Lane(lane, t) if world.lane(lane).edge().id() == edge => Some(t),
+            SeamCrossing::Lane(..) | SeamCrossing::Pole(_) => None,
+        })
     }
 }
 
@@ -789,24 +808,26 @@ impl<'w> PlaneRegion<'w> {
                 .filter(|(_, w)| **w != (0, 0))
                 .map(|(l, _)| l)
         };
-        // Per winding loop its sample on the seam, as the lane (an index into `lanes`) and the index of the
-        // parameter in its samples.
-        let (seam, on_seam): (Option<SeamLine>, Vec<(usize, usize)>) = match sampling {
+        // Per winding loop where it meets the seam.
+        let (seam, on_seam): (Option<SeamLine>, Vec<OnSeam>) = match sampling {
             Sampling::Own(..) => {
                 // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy
                 // of the periodic parameter plane), and runs along no lane.
                 let polylines: Vec<LoopLine> = loops
                     .iter()
                     .zip(&windings)
-                    .map(|(l, w)| {
-                        let lines = l
+                    .map(|(l, w)| LoopLine {
+                        lanes: l
                             .iter()
                             .map(|&i| {
                                 let lane = &lanes[i];
                                 lane.ts.iter().map(|&t| lane.lane.pcurve().eval(t)).collect()
                             })
-                            .collect();
-                        (lines, *w != (0, 0))
+                            .collect(),
+                        winding: *w != (0, 0),
+                        poles: (0..l.len())
+                            .map(|k| k + 1 < l.len() && passes_pole(&lanes[l[k]], &lanes[l[k + 1]]))
+                            .collect(),
                     })
                     .collect();
                 let seam = strip.map(|d| {
@@ -836,11 +857,17 @@ impl<'w> PlaneRegion<'w> {
                 );
                 let on_seam = winding_loops()
                     .zip(&request.on_seam)
-                    .map(|(l, &(lane, t))| {
+                    .map(|(l, crossing)| {
+                        let lane = match *crossing {
+                            SeamCrossing::Lane(lane, _) | SeamCrossing::Pole(lane) => lane,
+                        };
                         let i = *l
                             .iter()
                             .find(|&&i| lanes[i].lane.id() == lane)
-                            .expect("the sample on the seam lies on a lane of its loop");
+                            .expect("the crossing of the seam lies on a lane of its loop or after it");
+                        let SeamCrossing::Lane(_, t) = *crossing else {
+                            return OnSeam::Pole(i);
+                        };
                         let j = lanes[i]
                             .ts
                             .iter()
@@ -853,7 +880,7 @@ impl<'w> PlaneRegion<'w> {
                                 ) == Ordering::Equal
                             })
                             .expect("the shared samples hold the samples on the seams");
-                        (i, j)
+                        OnSeam::Sample(i, j)
                     })
                     .collect();
                 (request.seam, on_seam)
@@ -865,7 +892,10 @@ impl<'w> PlaneRegion<'w> {
                 seam,
                 on_seam: on_seam
                     .iter()
-                    .map(|&(i, j)| (lanes[i].lane.id(), lanes[i].ts[j]))
+                    .map(|&on| match on {
+                        OnSeam::Sample(i, j) => SeamCrossing::Lane(lanes[i].lane.id(), lanes[i].ts[j]),
+                        OnSeam::Pole(i) => SeamCrossing::Pole(lanes[i].lane.id()),
+                    })
                     .collect(),
             },
             Sampling::Shared(_, request) => request.clone(),
@@ -1177,12 +1207,20 @@ fn on_line(t: f64) -> bool {
     ) == Ordering::Equal
 }
 
-/// The polyline of a loop in the parameter plane, as the polylines of its lanes in its order, and whether it winds.
-type LoopLine = (Vec<Vec<Vec2>>, bool);
+/// The polyline of a loop in the parameter plane.
+struct LoopLine {
+    /// The polylines of its lanes in its order.
+    lanes: Vec<Vec<Vec2>>,
+    /// Whether it winds.
+    winding: bool,
+    /// Per lane whether the loop passes a pole from its end to the start of the next lane ([`passes_pole`]), where
+    /// a side along the pole lies between their polylines; false after the last lane.
+    poles: Vec<bool>,
+}
 
 /// Where the seam of a strip goes, the line where the coordinate `d` is a (modulo the period `p`): one that crosses
 /// every winding polyline among `polylines` exactly once, on one of its lanes (so that a lane has a point on the
-/// seam), no closed one, and runs along none. `preferred` if it does; otherwise the middle of the widest gap between
+/// seam) or on a side along a pole (where the seam begins at the pole), no closed one, and runs along none. `preferred` if it does; otherwise the middle of the widest gap between
 /// the coordinates of the points that does, the first on equal gaps. Only if no line does, one that may run along a
 /// lane, the first of the same order or else through the first point that serves.
 ///
@@ -1192,45 +1230,42 @@ type LoopLine = (Vec<Vec<Vec2>>, bool);
 /// pole, where no lane is to take a point on the seam, and its seam runs along a meridian from pole to pole, a side of
 /// the lune.
 ///
+/// Decision (a winding loop was crossed on a lane only): a band of a sphere between two circles that each run through
+/// a pole has winding loops whose lanes cover opposite halves of the turn, the rest of each along a pole; no line
+/// across the strip met both on a lane. A crossing on a side along a pole puts the point on the seam at the pole,
+/// which every value of the coordinate there is.
+///
 /// # Preconditions
 /// Such a line exists, as for every face whose loops do not run back and forth across the whole period.
 fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f64 {
     let points = |lanes: &[Vec<Vec2>]| -> Vec<Vec2> { lanes.iter().flatten().copied().collect() };
-    let joined: Vec<(Vec<Vec2>, bool)> = polylines.iter().map(|(lanes, w)| (points(lanes), *w)).collect();
-    // Whether some lane of the loop reaches the line: a chord of it from one side to the other or onto it.
-    let on_lane = |lanes: &[Vec<Vec2>], a: f64| {
-        lanes.iter().any(|lane| {
-            lane.windows(2).any(|w| {
-                let (x, y) = (w[0].component(d), w[1].component(d));
-                let line = representative_from(
-                    a,
-                    smaller_exact(
-                        x,
-                        y,
-                        "coordinates of the polylines as built, which the triangulation takes exactly",
-                    ),
-                    p,
-                );
-                compare_exact(
-                    line,
-                    larger_exact(
-                        x,
-                        y,
-                        "coordinates of the polylines as built, which the triangulation takes exactly",
-                    ),
-                    "coordinates of the polylines as built, which the triangulation takes exactly",
-                ) != Ordering::Greater
+    let joined: Vec<Vec<Vec2>> = polylines.iter().map(|l| points(&l.lanes)).collect();
+    // Whether some lane of the loop reaches the line, a chord of it from one side to the other or onto it, or a side
+    // along a pole between two lanes does.
+    let on_lane = |line: &LoopLine, a: f64| {
+        let lanes = &line.lanes;
+        lanes
+            .iter()
+            .any(|lane| lane.windows(2).any(|w| reaches(w[0], w[1], d, a, p)))
+            || (0..lanes.len()).any(|k| {
+                line.poles[k]
+                    && reaches(
+                        *lanes[k].last().expect("a polyline has points"),
+                        lanes[k + 1][0],
+                        d,
+                        a,
+                        p,
+                    )
             })
-        })
     };
     let valid = |a: f64, along: bool| {
-        joined.iter().zip(polylines).all(|((points, winding), (lanes, _))| {
-            crossings(points, d, a, p, along) == Some(usize::from(*winding)) && (!*winding || on_lane(lanes, a))
+        joined.iter().zip(polylines).all(|(points, line)| {
+            crossings(points, d, a, p, along) == Some(usize::from(line.winding)) && (!line.winding || on_lane(line, a))
         })
     };
     let mut xs: Vec<f64> = joined
         .iter()
-        .flat_map(|(points, _)| points.iter().map(|q| representative_from(q.component(d), preferred, p)))
+        .flat_map(|points| points.iter().map(|q| representative_from(q.component(d), preferred, p)))
         .collect();
     xs.sort_by(|x, y| {
         compare_exact(
@@ -1315,7 +1350,11 @@ fn place_chains(
                 };
                 let polylines: Vec<LoopLine> = closed
                     .iter()
-                    .map(|c| (vec![c.points.iter().map(|q| q.uv).collect()], false))
+                    .map(|c| LoopLine {
+                        lanes: vec![c.points.iter().map(|q| q.uv).collect()],
+                        winding: false,
+                        poles: vec![false],
+                    })
                     .collect();
                 seam_position(lowest(first, d), &polylines, d, p)
             }
@@ -1329,18 +1368,19 @@ fn place_chains(
 
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter
 /// where its polyline crosses the seam is found on the curve of its lane and inserted there. Returns that sample, as
-/// the lane (an index into `lanes`) and the index of the parameter in its samples, so that the chain begins there.
+/// the lane (an index into `lanes`) and the index of the parameter in its samples, so that the chain begins there;
+/// where no lane crosses the seam, the side along a pole that does ([`seam_position`]), after its lane.
 ///
 /// Decided here once, not again from the coordinates: the parameter found is on the seam within the resolution of the
 /// parameter of the lane, which on a long curve (e.g. an intersection curve parametrized by its length) is coarser than
 /// the resolution of the coordinate of the seam. A sample within that resolution of the parameter found is taken
 /// instead, so that no two samples of a lane lie closer than the resolution.
-fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, a: f64, p: f64) -> (usize, usize) {
+fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, a: f64, p: f64) -> OnSeam {
     let on_seam = |uv: Vec2| same_parameter(unroll(uv.component(d), a, p), a);
     for &i in indices {
         let lp = &lanes[i];
         if let Some(j) = lp.ts.iter().position(|&t| on_seam(lp.lane.pcurve().eval(t))) {
-            return (i, j);
+            return OnSeam::Sample(i, j);
         }
     }
     for &i in indices {
@@ -1389,16 +1429,57 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
             };
             let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
             if same_parameter(t, ts[j]) {
-                return (i, j);
+                return OnSeam::Sample(i, j);
             }
             if same_parameter(t, ts[j + 1]) {
-                return (i, j + 1);
+                return OnSeam::Sample(i, j + 1);
             }
             lanes[i].ts.insert(j + 1, t);
-            return (i, j + 1);
+            return OnSeam::Sample(i, j + 1);
+        }
+    }
+    for k in 0..indices.len() - 1 {
+        let (from, to) = (&lanes[indices[k]], &lanes[indices[k + 1]]);
+        let end = from.lane.pcurve().eval(*from.ts.last().expect("a polyline has points"));
+        let start = to.lane.pcurve().eval(to.ts[0]);
+        if passes_pole(from, to) && reaches(end, start, d, a, p) {
+            return OnSeam::Pole(indices[k]);
         }
     }
     unreachable!("a winding loop crosses every line across the strip");
+}
+
+/// True if the chord from `x` to `y` reaches the line where the coordinate `d` is a (modulo `p`): from one side to
+/// the other or onto it.
+fn reaches(x: Vec2, y: Vec2, d: usize, a: f64, p: f64) -> bool {
+    let (x, y) = (x.component(d), y.component(d));
+    let line = representative_from(
+        a,
+        smaller_exact(
+            x,
+            y,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ),
+        p,
+    );
+    compare_exact(
+        line,
+        larger_exact(
+            x,
+            y,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ),
+        "coordinates of the polylines as built, which the triangulation takes exactly",
+    ) != Ordering::Greater
+}
+
+/// True if a loop passes a pole from the end of the lane `from` to the start of `to`: they lie apart in the parameter
+/// plane, on a pole of the surface within the linear resolution.
+fn passes_pole(from: &LanePoints<'_>, to: &LanePoints<'_>) -> bool {
+    let end = from.lane.pcurve().eval(*from.ts.last().expect("a polyline has points"));
+    let start = to.lane.pcurve().eval(to.ts[0]);
+    !(same_parameter(end.x, start.x) && same_parameter(end.y, start.y))
+        && from.lane.face().surface().is_pole(end, LINEAR_RESOLUTION)
 }
 
 /// The chain of the loop: every lane contributes its points except the last, which is the first of the next lane;
@@ -1410,13 +1491,8 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
 /// start of the next lane runs along the pole (see [`ChainPoint::pole_side`]). At the end of a closed loop that side
 /// leads back to the first point, which is then repeated at the end for the polygon to drop.
 fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
-    let first_uv = |lp: &LanePoints<'_>| lp.lane.pcurve().eval(lp.ts[0]);
     let last_uv = |lp: &LanePoints<'_>| lp.lane.pcurve().eval(*lp.ts.last().expect("a polyline has points"));
-    let along_pole = |from: &LanePoints<'_>, to: &LanePoints<'_>| {
-        let (end, start) = (last_uv(from), first_uv(to));
-        !(same_parameter(end.x, start.x) && same_parameter(end.y, start.y))
-            && from.lane.face().surface().is_pole(end, LINEAR_RESOLUTION)
-    };
+
     let mut points = Vec::new();
     let mut starts = Vec::new();
     let mut own_ends = Vec::new();
@@ -1429,7 +1505,7 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
                 pole_side: false,
             });
         }
-        let own = k + 1 < indices.len() && along_pole(lp, &lanes[indices[k + 1]]);
+        let own = k + 1 < indices.len() && passes_pole(lp, &lanes[indices[k + 1]]);
         own_ends.push(own.then_some(points.len()));
         if own {
             points.push(ChainPoint {
@@ -1439,7 +1515,7 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
         }
     }
     let last = &lanes[indices[indices.len() - 1]];
-    let closing = winding == 0 && along_pole(last, &lanes[indices[0]]);
+    let closing = winding == 0 && passes_pole(last, &lanes[indices[0]]);
     points.push(ChainPoint {
         uv: last_uv(last),
         pole_side: closing,
@@ -1516,19 +1592,49 @@ fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], periods:
 
 /// Rotates a winding chain so that it begins at its point on the seam, the sample `on_seam` of [`put_point_on_seam`],
 /// and shifts it by periods so that it begins at a. The point on the seam then occurs twice, at the start and at the
-/// end.
+/// end. On a side along a pole the point on the seam is put into the chain first: at the pole, between the end of the
+/// lane and the start of the next, both sides from it along the pole.
 ///
 /// # Preconditions
-/// `on_seam` is a sample of a lane of the chain.
-fn rotate_to_seam(c: &mut Chain, on_seam: (usize, usize), d: usize, a: f64, p: f64) {
+/// `on_seam` is a sample of a lane of the chain, or follows a lane whose side to the next lies along a pole.
+fn rotate_to_seam(c: &mut Chain, on_seam: OnSeam, d: usize, a: f64, p: f64) {
+    let point_of = |c: &Chain, lane: usize, sample: Option<usize>| {
+        c.places
+            .iter()
+            .find(|(i, _)| *i == lane)
+            .map(|(_, params)| params[sample.unwrap_or(params.len() - 1)][0])
+            .expect("the place on the seam belongs to a lane of the chain")
+    };
+    let index = match on_seam {
+        OnSeam::Sample(lane, sample) => point_of(c, lane, Some(sample)),
+        OnSeam::Pole(lane) => {
+            let end = point_of(c, lane, None);
+            assert!(c.points[end].pole_side, "the side after the lane lies along a pole");
+            let (from, to) = (c.points[end].uv, c.points[end + 1].uv);
+            let low = smaller_exact(
+                from.component(d),
+                to.component(d),
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            );
+            let at = from.with_component(d, representative_from(a, low, p));
+            c.points.insert(
+                end + 1,
+                ChainPoint {
+                    uv: at,
+                    pole_side: true,
+                },
+            );
+            for (_, params) in &mut c.places {
+                for list in params.iter_mut() {
+                    for q in list.iter_mut().filter(|q| **q > end) {
+                        *q += 1;
+                    }
+                }
+            }
+            end + 1
+        }
+    };
     let m = c.points.len() - 1;
-    let (lane, sample) = on_seam;
-    let index = c
-        .places
-        .iter()
-        .find(|(i, _)| *i == lane)
-        .map(|(_, params)| params[sample][0])
-        .expect("the sample on the seam belongs to a lane of the chain");
     // The last point of a winding chain is its first one a period on.
     let r = if index == m { 0 } else { index };
     let shift = f64::from(c.winding) * p;
@@ -2606,7 +2712,7 @@ mod tests {
         let hole: Vec<Vec2> = [(4.0, 1.0), (4.5, 1.0), (4.5, 2.0), (4.0, 2.0), (4.0, 1.0)]
             .map(|(u, v)| Vec2::new(u, v))
             .to_vec();
-        let polylines: [LoopLine; 2] = [(vec![notched()], true), (vec![hole], false)];
+        let polylines: [LoopLine; 2] = [line(vec![notched()], true), line(vec![hole], false)];
         assert_eq!(
             seam_position(1.0, &polylines, 0, TAU),
             1.0,
@@ -2616,7 +2722,7 @@ mod tests {
         assert!(
             polylines
                 .iter()
-                .all(|(p, w)| crossings(&p[0], 0, a, TAU, false) == Some(usize::from(*w))),
+                .all(|l| crossings(&l.lanes[0], 0, a, TAU, false) == Some(usize::from(l.winding))),
             "{a}"
         );
         assert!(!(2.0..=3.0).contains(&a) && !(4.0..=4.5).contains(&a));
@@ -2624,18 +2730,63 @@ mod tests {
 
     #[test]
     fn a_lune_crossed_only_along_its_poles_has_its_seam_along_a_meridian() {
-        // Down the meridian u = 0 and up u = 4, joined along the poles: every line between crosses it only along a
-        // pole, where no lane is.
+        // Down the meridian u = 0 and up u = 4, joined along the poles, where the polylines do not say that a side
+        // between them lies on a pole: every line between crosses it only where no lane is.
         let half = std::f64::consts::FRAC_PI_2;
         let down = vec![Vec2::new(0.0, half), Vec2::new(0.0, 0.0), Vec2::new(0.0, -half)];
         let up = vec![Vec2::new(4.0, -half), Vec2::new(4.0, 0.0), Vec2::new(4.0, half)];
-        let polylines: [LoopLine; 1] = [(vec![down, up], true)];
+        let polylines: [LoopLine; 1] = [line(vec![down, up], true)];
         let a = seam_position(2.0, &polylines, 0, TAU);
         let line = a.rem_euclid(TAU);
         assert!(
             same_parameter(line, 0.0) || same_parameter(line, TAU) || line == 4.0,
             "{a}"
         );
+    }
+
+    #[test]
+    fn a_band_between_two_loops_through_the_poles_has_its_seam_across_a_side_along_a_pole() {
+        // The band of a sphere between a loop through the south pole, whose lanes cover u in [1, 4] and which runs
+        // along the pole from 4 on to 1 + 2π, and one through the north pole, whose lanes cover [4, 1 + 2π]: no line
+        // meets both on a lane, the line at 5 meets the lower one on its side along the south pole.
+        let half = std::f64::consts::FRAC_PI_2;
+        let lower = LoopLine {
+            lanes: vec![
+                vec![Vec2::new(1.0, -0.4), Vec2::new(2.5, -1.0), Vec2::new(4.0, -half)],
+                vec![Vec2::new(1.0 + TAU, -half), Vec2::new(1.0 + TAU, -0.4)],
+            ],
+            winding: true,
+            poles: vec![true, false],
+        };
+        let upper = LoopLine {
+            lanes: vec![
+                vec![Vec2::new(1.0 + TAU, 0.4), Vec2::new(5.0, 1.0), Vec2::new(4.0, half)],
+                vec![Vec2::new(1.0, half), Vec2::new(1.0, 0.4)],
+            ],
+            winding: true,
+            poles: vec![true, false],
+        };
+        let polylines = [lower, upper];
+        let a = seam_position(5.0, &polylines, 0, TAU);
+        assert_eq!(
+            a, 5.0,
+            "the preferred line crosses the lower loop along the pole, the upper on a lane"
+        );
+        let without: [LoopLine; 2] = polylines.map(|l| LoopLine {
+            poles: vec![false, false],
+            ..l
+        });
+        let along = seam_position(5.0, &without, 0, TAU).rem_euclid(TAU);
+        assert!(
+            same_parameter(along, 1.0) || same_parameter(along, 4.0),
+            "only through a pole: {along}"
+        );
+    }
+
+    /// The polyline of a loop of the polylines of `lanes`, winding or not, that runs along no pole.
+    fn line(lanes: Vec<Vec<Vec2>>, winding: bool) -> LoopLine {
+        let poles = vec![false; lanes.len()];
+        LoopLine { lanes, winding, poles }
     }
 
     /// A chain winding once along the direction `d` at the coordinate `at` across it.

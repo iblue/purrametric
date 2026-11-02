@@ -1,0 +1,18 @@
+description = "Library part 00110676: a ball of radius 12.7 cut through all by two circular segments whose chords run from its poles, and by two slanted quadrilaterals. The circle a segment cuts runs through a pole; its curve on the sphere was fitted from the pole round to the pole, and merging its edge with itself made a ring, whose split by the slots then put a piece across the pole, where that curve does not repeat (2.45 mm off, Internal.Check). The face between the two circles through the poles is a band whose loops run partly along the poles, and no line across the band met both on a lane (a line across the strip crosses every winding loop once and no closed loop)."
+
+# Checked by hand (the reference STEP of the library cannot be imported: a fit of its face 0 at the pole does not
+# converge): every cut runs through all along the normal of the sketch, so the ball loses ∫∫ 2·√(12.7² − r²) over
+# the union of the segments and the quadrilaterals inside its circle, along rays from the centre, which meets each of
+# these convex pieces in one interval, integrated in closed form, and over the angle with 8·10⁵ midpoints:
+# 8 580.246646 − 899.755894 = 7 680.490752; the kernel agrees to 10⁻⁹ relative.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 8
+vertices = 6
+genus = 0
+volume = 7680.490750849948
+area = 1937.6831710093447
+centroid = [0.00000000007470503153940472, 0.00000000000000016288168149004, -0.000000000009339599691917127]
