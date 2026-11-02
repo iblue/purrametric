@@ -109,6 +109,7 @@ pub(crate) fn intersect(
         match piece_class(a, b, branch) {
             Some(true) => pieces.push(piece(None)),
             Some(false) => {}
+            None if ends_at_hint(branch, &x.points) => {}
             None => {
                 let middle = (branch.t0 + branch.t1) / 2.0;
                 return Err(IntersectionError::NotConverged(branch.curve.eval(middle)));
@@ -116,6 +117,28 @@ pub(crate) fn intersect(
         }
     }
     Ok(in_both((a, b), pieces, x.points, tol))
+}
+
+/// True if the piece `branch` ends at a point of the hints among `points`, the points of the intersection its ends
+/// index: an event of the caller, where an edge of one face meets the other face.
+///
+/// Decision: a piece along the boundary of a face ([`piece_class`] empty) that ends at a point of the hints is no piece
+/// of the faces; it lies in the zone of the touch the edges found there. Along the boundary of a face the edges answer
+/// (the face algorithms deliver only what lies in the interior of both faces), and an edge lies on the other face
+/// over its whole range, which makes it a known branch, or touches it where it comes closest, an event and a point
+/// of the hints; a piece that is neither runs along the edge within the tolerance next to that event. The case: a
+/// round whose contact curve on its support ends at a vertex V, and a face of another body through V whose edge runs
+/// along the contact curve there, which leaves it with the second order (a cut whose sketch takes V as a corner):
+/// the surfaces meet in a curve within the tolerance of both boundaries for a few hundredths of a millimetre from V,
+/// while each edge touches the other face at V only. Rejected: taking every piece along a boundary as outside,
+/// which also drops a piece of a curve along an edge the edges did not find at all (two answers that contradict each
+/// other, a failure); and measuring the piece against the zone of the touch at V, which needs the curvatures of the
+/// edge and of the other face there, a second answer to the question the edges answered already.
+fn ends_at_hint(branch: &IntersectionBranch, points: &[IntersectionPoint]) -> bool {
+    match branch.ends {
+        BranchEnds::Open(s, e) => points[s].hint.is_some() || points[e].hint.is_some(),
+        BranchEnds::Closed => false,
+    }
 }
 
 /// The intersection of the faces `a` and `b` from the pieces `pieces` that lie in both and the points `points` of the

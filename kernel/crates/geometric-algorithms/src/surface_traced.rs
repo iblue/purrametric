@@ -160,8 +160,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint,
-    IntersectionCurve, Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair,
-    TouchZone, WaveZeros, covers_period, unroll,
+    IntersectionCurve, Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, SupportSide, Surface, SurfaceCurve,
+    SurfaceEval, SurfacePair, TouchZone, WaveZeros, covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
@@ -178,7 +178,10 @@ use crate::curve_distance::{is_longer_than, project, project_from, samples};
 use crate::surface_distance;
 use crate::surface_lift::{Lift, Lifted, Pair, emit};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
-use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind, SearchRegion};
+use crate::{
+    Contact, CurveSurfaceSection, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind,
+    SearchRegion,
+};
 
 /// The most pairs of pieces the search for start points lays out for a pair of surfaces. Guards against endless
 /// subdivision where the normal cones overlap down to the minimum size, e.g. along a touch nobody knows. Sized by
@@ -1856,21 +1859,94 @@ impl<'s> Search<'s> {
             })
     }
 
-    /// The touches along the rims of the region itself (see [`Search::line_starts`]): the subdivision never makes
-    /// them rims of a leaf (the normal cones of pieces on both sides of a touch never separate), while a touch along a
-    /// rim of the region is the common case, the edge where two faces touch or the contact curve of a blend. Looked
-    /// for only when a singular point needs a touch to explain it (see [`Search::singular_points`]), so that a pair
-    /// without one pays nothing for them.
+    /// The touches along the rims of the region itself (see [`Search::line_starts`]) and along the contact curves of a
+    /// blend surface ([`Search::contact_touches`]): the subdivision never makes them rims of a leaf (the normal cones
+    /// of pieces on both sides of a touch never separate), while a touch along a rim of the region is the common case,
+    /// the edge where two faces touch or the contact curve of a blend whose cross section spans the same angle along
+    /// it. Looked for only when a singular point needs a touch to explain it (see [`Search::singular_points`]), so
+    /// that a pair without one pays nothing for them.
     ///
     /// # Errors
     /// As for [`GeometricAlgorithmsCurve::intersect_surface`], see [`Search::line_starts`].
     ///
     /// # Cost
-    /// One intersection of a parameter line with the other surface per bounded rim, at most eight.
+    /// One intersection of a parameter line with the other surface per bounded rim, at most eight; for a blend
+    /// surface those of [`Search::contact_touches`].
     fn region_touches(&self, touches: &mut Vec<Raw>) -> Result<(), IntersectionError> {
         for side in [Side::A, Side::B] {
             for line in self.range_rims(side) {
                 self.line_starts(line, &[], self.uv(side.other()), &mut Vec::new(), touches)?;
+            }
+            self.contact_touches(side, touches)?;
+        }
+        Ok(())
+    }
+
+    /// The touches along the contact curves of the surface of `side` with its supports, where it is a blend surface:
+    /// each contact curve over the range of u of the region within the range of the edge of the blend (where it has
+    /// its cross sections; the range of a face may exceed it by roundings) intersected with the other surface over its
+    /// range, and of the sections those along which the surfaces touch ([`Search::touches_over`]) added as for a rim
+    /// ([`Search::add_touch`]). A blend touches each support along its contact curve, so where the other surface lies
+    /// on a support (the plane of a face beside a round, in which a face of another body lies) the surfaces touch
+    /// along that curve. A section along which they cross is a branch, which tracing finds from the start points.
+    ///
+    /// Decision: the contact curves besides the rims. Where the cross section of a blend spans a different angle along
+    /// the edge (a round between a torus and a plane), its contact curve is no line of constant parameter, and no rim
+    /// of the range of the face carries it: the parameter line through the end of the contact curve of a round of
+    /// 7 mm between a torus and a plane lay 9·10⁻⁴ off the plane at its other end, and the touch of the round with a
+    /// face of a cut lying in the plane failed as `Tangential`. Whether the surfaces touch along a section is asked of
+    /// the zone of touch ([`Search::touches_over`]), not of the normals against the angular resolution as on a rim:
+    /// the normals of the fitted round and of its plane were 2·10⁻⁹ apart along the contact curve. Rejected: the
+    /// curves of the edges of the faces, which the search does not know (it gets the parameter ranges of the faces,
+    /// not their loops).
+    ///
+    /// A contact curve without a cross section over the range, or one that the intersection of a curve and a surface
+    /// cannot represent on the other surface (on an extrusion, see [`GeometricAlgorithmsCurve::intersect_surface`]),
+    /// explains nothing: the singular point then needs another explanation.
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsCurve::intersect_surface`].
+    ///
+    /// # Cost
+    /// Per support the fits of the contact curve ([`BlendSurface::contact_pcurves`]), one intersection of a curve
+    /// with a surface and per section [`Search::touches_over`].
+    fn contact_touches(&self, side: Side, touches: &mut Vec<Raw>) -> Result<(), IntersectionError> {
+        let surface = self.pair.surface(side);
+        let Surface::Blend(blend) = surface else {
+            return Ok(());
+        };
+        let (t0, t1) = blend.range();
+        let u0 = larger_exact(
+            self.uv(side).min.x,
+            t0,
+            "the starts of two ranges, the later of which bounds both",
+        );
+        let u1 = smaller_exact(
+            self.uv(side).max.x,
+            t1,
+            "the ends of two ranges, the earlier of which bounds both",
+        );
+        if compare_exact(u0, u1, "the ends of the common range of two ranges") != Ordering::Less {
+            return Ok(());
+        }
+        let other = self.pair.surface(side.other());
+        for support in [SupportSide::Left, SupportSide::Right] {
+            let Ok((on_blend, _, _)) = blend.contact_pcurves(support, u0, u1) else {
+                continue;
+            };
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_blend.clone())));
+            let x = match curve.intersect_surface(other, u0, u1, self.uv(side.other()), self.tol) {
+                Err(IntersectionError::Unsupported(_)) => continue,
+                x => x?,
+            };
+            for s in &x.sections {
+                let pcurves = match side {
+                    Side::A => [&on_blend, &s.pcurve],
+                    Side::B => [&s.pcurve, &on_blend],
+                };
+                if self.touches_over(&curve, pcurves, s.t0, s.t1) {
+                    self.add_touch(side, &curve, &on_blend, s, touches);
+                }
             }
         }
         Ok(())
@@ -1928,21 +2004,34 @@ impl<'s> Search<'s> {
             .collect()
     }
 
-    /// True if the surfaces touch along the known branch `k`: it says so, or at its ends and its middle a singular point
-    /// may lie ([`Search::may_be_singular`]). The contact of a known branch says only how its normals lie at its middle
-    /// against the angular resolution, and the contact curve of a fitted blend on its support lies a fit off it there.
+    /// True if the surfaces touch along the known branch `k`: it says so, or they touch along its curve
+    /// ([`Search::touches_over`]). The contact of a known branch says only how its normals lie at its middle against
+    /// the angular resolution, and the contact curve of a fitted blend on its support lies a fit off it there.
+    ///
+    /// # Cost
+    /// That of [`Search::touches_over`] where the branch is not tangential.
+    fn touches_along(&self, k: &crate::IntersectionBranch) -> bool {
+        k.contact == Contact::Tangential || self.touches_over(&k.curve, [&k.pcurve_a, &k.pcurve_b], k.t0, k.t1)
+    }
+
+    /// True if the surfaces touch along the curve `curve` over [t0, t1], which lies on both with the curves `pcurves`
+    /// in their parameter planes (a, b): at its ends and its middle a singular point may lie
+    /// ([`Search::may_be_singular`]). Not the normals against the angular resolution, which a fitted surface misses
+    /// along the curve where it touches another by construction (the contact curve of a fitted blend on its support).
+    ///
+    /// # Preconditions
+    /// The curves in the parameter planes lie on both surfaces over [t0, t1], within the tolerance of `curve`.
     ///
     /// # Cost
     /// Three evaluations of the curves in the parameter planes and of the second order of both surfaces.
-    fn touches_along(&self, k: &crate::IntersectionBranch) -> bool {
-        k.contact == Contact::Tangential
-            || [k.t0, (k.t0 + k.t1) / 2.0, k.t1].into_iter().all(|t| {
-                self.may_be_singular(&GuidePoint {
-                    position: k.curve.eval(t),
-                    uv_a: k.pcurve_a.eval(t),
-                    uv_b: k.pcurve_b.eval(t),
-                })
+    fn touches_over(&self, curve: &Curve, pcurves: [&PCurve; 2], t0: f64, t1: f64) -> bool {
+        [t0, (t0 + t1) / 2.0, t1].into_iter().all(|t| {
+            self.may_be_singular(&GuidePoint {
+                position: curve.eval(t),
+                uv_a: pcurves[0].eval(t),
+                uv_b: pcurves[1].eval(t),
             })
+        })
     }
 
     /// How far, up to `limit`, from the point `p` of a curve along which the surfaces touch (with the tangent
@@ -2534,6 +2623,7 @@ impl<'s> Search<'s> {
         for point in &x.points {
             push(point.t, point.position, point.uv);
         }
+        let own_line = PCurve::Line2(Line2::new(uv_at(0.0), Vec2::ZERO.with_component(axis, 1.0)));
         for s in &x.sections {
             let t = (s.t0 + s.t1) / 2.0;
             let (own_uv, other_uv) = (uv_at(t), s.pcurve.eval(t));
@@ -2544,33 +2634,44 @@ impl<'s> Search<'s> {
                 .cross(other.normal(other_uv.x, other_uv.y))
                 .length();
             let parallel = classify(sine, ANGULAR_RESOLUTION) == Comparison::Within;
-            if !parallel {
+            if parallel {
+                self.add_touch(side, &curve, &own_line, s, touches);
+            } else {
                 push(t, curve.eval(t), other_uv);
-                continue;
             }
-            let held = |r: &Raw| [s.t0, t, s.t1].iter().all(|&x| on_raw(r, curve.eval(x), self.tol));
-            if touches.iter().any(held) {
-                continue;
-            }
-            let own_line = PCurve::Line2(Line2::new(uv_at(0.0), Vec2::ZERO.with_component(axis, 1.0)));
-            let (pcurve_a, pcurve_b) = match side {
-                Side::A => (own_line, s.pcurve.clone()),
-                Side::B => (s.pcurve.clone(), own_line),
-            };
-            let closed = curve.period().is_some_and(|p| same_parameter(s.t1 - s.t0, p));
-            touches.push(Raw {
-                deviation: s.deviation,
-                ..Raw::exact(
-                    curve.clone(),
-                    pcurve_a,
-                    pcurve_b,
-                    (s.t0, s.t1),
-                    closed,
-                    Contact::Tangential,
-                )
-            });
         }
         Ok(())
+    }
+
+    /// Adds the section `s` of the curve `curve` on the surface of `side`, whose curve in the parameter plane of that
+    /// surface is `own`, on the other surface to `touches` as a touch along the curve, with `own` and the curve of the
+    /// section on the other surface, unless a touch found before holds its ends and its middle (the same curve seen
+    /// from both surfaces).
+    ///
+    /// # Preconditions
+    /// `curve` is the image of `own` on the surface of `side` over the section, and the surfaces touch along it.
+    fn add_touch(&self, side: Side, curve: &Curve, own: &PCurve, s: &CurveSurfaceSection, touches: &mut Vec<Raw>) {
+        let t = (s.t0 + s.t1) / 2.0;
+        let held = |r: &Raw| [s.t0, t, s.t1].iter().all(|&x| on_raw(r, curve.eval(x), self.tol));
+        if touches.iter().any(held) {
+            return;
+        }
+        let (pcurve_a, pcurve_b) = match side {
+            Side::A => (own.clone(), s.pcurve.clone()),
+            Side::B => (s.pcurve.clone(), own.clone()),
+        };
+        let closed = curve.period().is_some_and(|p| same_parameter(s.t1 - s.t0, p));
+        touches.push(Raw {
+            deviation: s.deviation,
+            ..Raw::exact(
+                curve.clone(),
+                pcurve_a,
+                pcurve_b,
+                (s.t0, s.t1),
+                closed,
+                Contact::Tangential,
+            )
+        });
     }
 
     /// A point of the hints `through` as a start point, with its projections onto both surfaces.
@@ -3644,7 +3745,8 @@ impl<'s> Search<'s> {
     /// region). The reach, because the critical point of the distance of two surfaces touching along a curve lies
     /// anywhere in the band around it in which they stay within the tolerance; the extent, because a touch along a rim
     /// ends where the range of its own surface ends, while the surfaces touch on along the line, and a singular point
-    /// found by the subdivision there lies up to the minimum size beyond that end.
+    /// found by the subdivision there lies up to the minimum size beyond that end. The grown range stays within the
+    /// domain of the curve: the contact curve of a blend surface ends where the blend has no cross section.
     fn on_touch(&self, p: Vec3, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
         let grow = self.region.space.diagonal();
         // Within the reach (a bound of the zone) or within the tolerance and the deviation of the curve (the sum of
@@ -3662,7 +3764,12 @@ impl<'s> Search<'s> {
                     Some(period) => (r.t0, r.t0 + period),
                     None => {
                         let along = grow / r.curve.derivative(r.t0).length();
-                        (r.t0 - along, r.t1 + along)
+                        let grown = r
+                            .curve
+                            .domain(r.t0 - along, r.t1 + along)
+                            .range
+                            .expect("the range of the touch lies in the domain of its curve");
+                        (grown.lo(), grown.hi())
                     }
                 };
                 near(project(&r.curve, p, t0, t1).1, r.deviation)
@@ -5740,6 +5847,50 @@ mod tests {
             x.branches.iter().all(|br| br.contact == Contact::Tangential),
             "{:?}",
             x.branches
+        );
+    }
+
+    #[test]
+    fn a_blend_touching_its_support_along_a_contact_curve_off_its_rims_touches_there_only() {
+        // The round between the front plane y = 0 and the top plane z = 10, its radius growing from 1 to 3 along x in
+        // [0, 10], touches the front plane along x ↦ (x, 0, 9 − x / 5) at v = −v_c. A face of the front plane up to
+        // z = 7 meets the round on that contact curve only at x = 10, the corner of both ranges.
+        use crate::surface_test_support::{growing_blend, plane};
+        let (blend, front) = (growing_blend(), plane(Vec3::ZERO, -Vec3::Y));
+        let Surface::Blend(b) = &blend else {
+            unreachable!("a blend surface")
+        };
+        let (contact, _, _) = b.contact_pcurves(SupportSide::Left, 0.0, 10.0).expect("cross sections");
+        let v_c = -contact.eval(5.0).y;
+        let intersect = |v0: f64| {
+            let uv_a = Box2::new(Vec2::new(0.0, v0), Vec2::new(10.0, v_c));
+            let uv_b = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(10.0, 7.0));
+            let space = blend
+                .bounding_box(uv_a)
+                .intersection(&front.bounding_box(uv_b))
+                .expanded(TOL);
+            blend.intersect(&front, &SearchRegion { uv_a, uv_b, space }, &Hints::default(), TOL)
+        };
+        // The special case: the range of the round ends at the contact curve, a rim of the region carries the touch.
+        let on_rim = intersect(-v_c).expect("the touch along the rim explains the corner");
+        // The general case: the range of the round reaches beyond the contact curve, as the box of a face of a round
+        // whose cross section spans a different angle along the edge does; no rim carries the touch, its contact
+        // curve does. Before, the corner failed as `Tangential`, and the touch about its end looked beyond the domain
+        // of the contact curve.
+        let beyond = intersect(-v_c - 0.2).expect("the touch along the contact curve explains the corner");
+        assert_eq!(
+            on_rim.branches.len(),
+            beyond.branches.len(),
+            "{on_rim:?} against {beyond:?}"
+        );
+        assert!(
+            beyond.branches.iter().all(|br| br.contact == Contact::Tangential),
+            "{beyond:?}"
+        );
+        assert_eq!(
+            on_rim.points.len(),
+            beyond.points.len(),
+            "{on_rim:?} against {beyond:?}"
         );
     }
 
