@@ -13,7 +13,7 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, IntersectionPoint, Orientation, PointKind};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
     compare_parameters, larger_tolerance, largest_tolerance, same_parameter,
@@ -747,6 +747,9 @@ impl Table {
                 used[groups.group_of[b]] = true;
             }
         }
+        for i in self.rim_touches(world) {
+            used[groups.group_of[i]] = true;
+        }
         for p in self.pieces.iter().filter(|p| p.imprinted) {
             if let Some((a, b)) = p.ends {
                 for g in [groups.group_of[a], groups.group_of[b]] {
@@ -779,6 +782,51 @@ impl Table {
         self.groups = groups;
         self.used = used;
         Ok(())
+    }
+
+    /// The events at which the edge of a section on a face runs through the boundary of that face within the range of
+    /// the section: the other carrier of the event is an edge or a vertex of the face. E.g. a circle of the tool lying
+    /// on a face of the target and touching an edge of that face from inside. Ascending.
+    ///
+    /// Addition: such a place becomes a vertex of both edges, although no section ends there. The section is imprinted
+    /// on the face, and its loop meets the boundary of the face at the place: without a common vertex the two loops
+    /// only touch within their tolerances, and a rounding lets them cross. The tube of bug report
+    /// 2026-11-01-tube-united-with-a-bored-rib, of radius 11 and united with the side face of a rib whose end edge its
+    /// circle touches, crossed that edge by 2.4e-10: the face bounded no region, and its tessellation aborted. With
+    /// the vertex the loop of the face passes through the place twice, once along the edge and once around the
+    /// circle. Rejected: leaving the touch to the face, whose region between two crossing curves has no side; moving
+    /// the circle off the edge, which would change geometry that exists; a vertex at every touch of two edges, which
+    /// is a mere touch where the edges do not bound a common face.
+    ///
+    /// # Cost
+    /// O(sections · log sections) for the index of the sections by edge, then per event the sections on its edges and
+    /// the faces at its carriers.
+    fn rim_touches(&self, world: &World) -> Vec<usize> {
+        let mut on_face: BTreeMap<EdgeId, Vec<(FaceId, f64, f64)>> = BTreeMap::new();
+        for s in &self.sections {
+            if let SectionPartner::OnFace { face, .. } = s.partner {
+                on_face.entry(s.edge).or_default().push((face, s.t0, s.t1));
+            }
+        }
+        let bounds = |carrier: Carrier, face: FaceId| match carrier {
+            Carrier::OnEdge(e, _) => world.edge(e).faces().any(|f| f.id() == face),
+            Carrier::OnVertex(v) => world.vertex(v).faces().any(|f| f.id() == face),
+            Carrier::OnFace(..) => false,
+        };
+        let runs_through = |ev: &Event, k: usize| {
+            let Carrier::OnEdge(e, t) = ev.on[k] else {
+                return false;
+            };
+            let period = world.edge(e).curve().period();
+            on_face.get(&e).is_some_and(|sections| {
+                sections
+                    .iter()
+                    .any(|&(face, t0, t1)| bounds(ev.on[1 - k], face) && representative_in(t, t0, t1, period).is_some())
+            })
+        };
+        (0..self.events.len())
+            .filter(|&i| runs_through(&self.events[i], 0) || runs_through(&self.events[i], 1))
+            .collect()
     }
 }
 

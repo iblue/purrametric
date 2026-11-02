@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-01-233828: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 22.4, 127.9 apart) extruded 106 and added; an edge of the foot of the slot boss rounded with r = 95 (Fillet 21). When reported, Fillet 21 aborted with a bug: measuring how far the contact curves run beyond the end of the edge, an intersection curve, it asked for the cross section at u = −202, beyond the end of that curve. The round is too big and now fails cleanly."
+
+# Not checked by hand: the body is the one before Fillet 21, the values are the kernel's. What counts is that the
+# fillet fails with an error of its own instead of aborting.
+
+[fails]
+feature = "Fillet 21"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 1272391.0070836118
+area = 88019.98937850399
+centroid = [-37.88519871469882, -67.56027552009427, 40.30793808372714]

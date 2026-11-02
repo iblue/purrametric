@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-01-233327: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 28.6, 98.3 apart) extruded 106 and added; five edges of the foot of the slot boss rounded with r = 9 (Fillet 17). When reported, Fillet 17 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = −520 on that curve, far beyond its end (the Newton of the cross section left the curve). The reporter was unsure whether the round should build; it now fails cleanly."
+
+# Not checked by hand: the body is the one before Fillet 17, the values are the kernel's. What counts is that the
+# fillet fails with an error of its own instead of aborting.
+
+[fails]
+feature = "Fillet 17"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 1224370.9368182416
+area = 83213.18427040092
+centroid = [-4.283996907540562, -60.572852175126684, 42.927096010756145]

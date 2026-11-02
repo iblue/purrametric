@@ -1,0 +1,144 @@
+{
+  "test": "bugs/crossed-revolved-arc-segments-intersected-edges-of-a-broad-slot-boss-r16",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "Fillet 22",
+    "error": "Operation.Blend.NoCap"
+  },
+  "hash": "96390023f6bf03cd",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 27,
+      "vertices": 17,
+      "genus": 0,
+      "volume": 3311418.0180625184,
+      "area": 134158.4185941275,
+      "centroid": [
+        -44.54848471264269,
+        -87.30735805958936,
+        52.78640934109593
+      ],
+      "min": [
+        -154.93518727435662,
+        -197.20102896310334,
+        -2.4630228170850366
+      ],
+      "max": [
+        70.27511115323051,
+        22.28318335216153,
+        106.0
+      ],
+      "faceNames": [
+        "Extrude 2 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Arc 1 Right, Sketch 5 / Arc 2 Right)›)",
+        "Extrude 2 · Side(Sketch 5 / Arc 1)",
+        "Extrude 2 · Side(Sketch 5 / Arc 2)",
+        "Extrude 2 · Side(Sketch 5 / Line 1)",
+        "Extrude 2 · Side(Sketch 5 / Line 2)",
+        "Merged(Extrude 2 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Arc 1 Right, Sketch 5 / Arc 2 Right)›), Revolve 1 · Side(Sketch 2 / Line 1))",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece› ‹Extrude 2: Twin›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 1), Merged(Extrude 2 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Arc 1 Right, Sketch 5 / Arc 2 Right)›), Revolve 1 · Side(Sketch 2 / Line 1)), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›)›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 271,
+        "Projections": 6,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 56,
+        "Classifications": 217,
+        "CurveEvaluations": 59791,
+        "CurveSurfaceIntersections": 79,
+        "FaceIntersections": 9,
+        "Fits": 8,
+        "LeafCopies": 11,
+        "MarchingSteps": 1024,
+        "NewtonSolves": 3273,
+        "NewtonSteps": 4015,
+        "Projections": 2628,
+        "QuadratureIntervals": 914,
+        "RootSteps": 5039,
+        "SubdivisionPairs": 179,
+        "SurfaceEvaluations": 49842,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 50,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 3,
+        "Projections": 10
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 111,
+        "Classifications": 264,
+        "CurveEvaluations": 37627,
+        "CurveSurfaceIntersections": 113,
+        "FaceIntersections": 17,
+        "Fits": 3,
+        "LeafCopies": 25,
+        "MarchingSteps": 1664,
+        "NewtonSolves": 5667,
+        "NewtonSteps": 6590,
+        "Projections": 8539,
+        "QuadratureIntervals": 3381,
+        "RootSteps": 8931,
+        "SubdivisionPairs": 123,
+        "SurfaceEvaluations": 48003,
+        "SurfaceIntersections": 17
+      }
+    },
+    {
+      "feature": "Fillet 22",
+      "counters": {
+        "Classifications": 45,
+        "CurveEvaluations": 165011,
+        "Fits": 19,
+        "MarchingSteps": 58,
+        "NewtonSolves": 2021,
+        "NewtonSteps": 5937,
+        "NotConverged": 297,
+        "Projections": 3159,
+        "QuadratureIntervals": 29,
+        "RootSteps": 2389,
+        "SurfaceEvaluations": 92786
+      }
+    }
+  ]
+}
