@@ -1672,6 +1672,30 @@ impl Ord for Queued {
     }
 }
 
+/// One look of the refinement at a triangle, with the state of the mesh it saw.
+///
+/// An insertion can write the same number twice (a flip reuses the numbers it frees), and the triangle then stands in
+/// the queue twice with its current version, equal in everything. A look is a function of the triangle and the mesh, and
+/// the mesh only ever changes by a new point, so a second look with the same triangle and as many points comes to the
+/// same end: nothing, or it would have added a point. It is left out, and spares the measures.
+///
+/// Decision: left out at the look, not in the queue. Where the first look added a point and the triangle is still
+/// there, the second one comes after what that point queued, and it decides anew; dropping the copy from the queue
+/// changed 11 of 384 meshes.
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    triangle: u32,
+    version: u32,
+    points: usize,
+}
+
+impl Look {
+    /// True if this look is the same as `last`, which it then replaces.
+    fn repeats(self, last: &mut Option<Look>) -> bool {
+        last.replace(self) == Some(self)
+    }
+}
+
 /// The square of the largest ratio of the radius of the circle of a triangle to its shortest side that the refinement
 /// leaves: √2, the bound of Delaunay refinement (Ruppert), for which it ends and every triangle it makes has angles of
 /// at least arcsin(1 / (2√2)) ≈ 20.7°. A smaller bound gives better angles but may not end. Depends on nothing else.
@@ -1964,6 +1988,7 @@ fn refine<S: Meshed>(
         queue,
         cavity: Vec::new(),
     };
+    let mut last_look = None;
     while let Some(Queued {
         triangle: Reverse(t),
         version,
@@ -1971,6 +1996,14 @@ fn refine<S: Meshed>(
     }) = r.queue.pop()
     {
         if !r.tri.contains(t) || r.tri.version(t) != version {
+            continue;
+        }
+        let look = Look {
+            triangle: t,
+            version,
+            points: r.points.len(),
+        };
+        if look.repeats(&mut last_look) {
             continue;
         }
         let measured = r.measure(t);
@@ -2380,6 +2413,27 @@ mod tests {
                     assert!(deviation <= quality.chord(), "{deviation} at {p:?} on {surface:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_look_repeats_only_with_the_same_triangle_version_and_points() {
+        let first = Look {
+            triangle: 4,
+            version: 2,
+            points: 10,
+        };
+        let mut last = None;
+        assert!(!first.repeats(&mut last), "the first look is new");
+        assert!(first.repeats(&mut last), "nothing changed since");
+        let others = [
+            Look { triangle: 5, ..first },
+            Look { version: 3, ..first },
+            Look { points: 11, ..first },
+        ];
+        for other in others {
+            assert!(!other.repeats(&mut last), "{} points", other.points);
+            assert!(!first.repeats(&mut last), "the last look is the one that counts");
         }
     }
 
