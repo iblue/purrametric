@@ -1,34 +1,30 @@
-description = "Bug report 2026-10-28-144926: a quadrilateral on Right with the corners (−17.923, 62.026), (−83.333, −15.945), (93.937, −19.263), (51.516, 62.263) extruded 167, its long edges rounded with radius 20, a slab added across its end and a tilted hole of radius 37.071 through the top and the bottom; an edge of the rim of the start face, propagated around the whole rim over the four arcs of the rounds, rounded with radius 27. Along an arc the ball would have to touch the round of radius 20 from inside, which a ball of radius 27 cannot: the round does not exist, and the fillet fails with Operation.Blend.TooBig."
+description = "Bug report 2026-10-28-144926: a quadrilateral on Right with the corners (−17.923, 62.026), (−83.333, −15.945), (93.937, −19.263), (51.516, 62.263) extruded 167, its long edges rounded with radius 20, a slab added across its end and a tilted hole of radius 37.071 through the top and the bottom; an edge of the rim of the start face, propagated around the whole rim over the four arcs of the rounds, rounded with radius 27. Along an arc the ball cannot touch the round of radius 20 from inside: the band of its lemon torus folds beyond the axis of the arc. It is trimmed at its apex, and the blends of the sides beside it meet in a sharp edge from the apex down to the crossing of their contact curves on the start face. Failed with Operation.Blend.TooBig before the trim."
 
-# Checked by hand, independently of the kernel. The failure: the rim of the start face x = 0 is one tangential chain of
-# the four sides and the four arcs where the rounds of radius 20 meet the start face, all convex. Along an arc the ball
-# of radius 27 lies inside the body and touches the plane x = 0 and the cylinder of the round from inside: its centre
-# lies at x = 27 and, in the plane x = 27, at 20 − 27 from the axis of the cylinder.
-#
-# The body is the one before the round, as in fillet/round-of-the-rim-of-a-hole-rolling-onto-a-side-and-back:
-# volume 1872584.323126, area 205854.172487, centroid (124.67018971, 5.18258636, 22.35425859), by quadrature over its
-# pieces. The rounded prism has 10 faces, 24 edges and 16 vertices. The slab adds 6 faces, 12 edges and 8 vertices;
-# its left side meets the top and both upper rounds in a chain of three edges and the end face in one edge, which
-# replace the edge between the top and the end face, and the four ends of these edges replace the two ends of that
-# edge: 16, 39, 26. The hole adds its wall and cuts the top in two; at the top its rim, on both upper rounds and twice
-# on the top, splits the two smooth edges beside the top (six edges, four vertices); at the bottom its rim runs on the
-# bottom face and on the end face and splits the edge between them (three edges, two vertices): 18 faces, 48 edges,
-# 32 vertices. Genus 1, the hole.
-
-[fails]
-feature = "Fillet 4"
-error = "Operation.Blend.TooBig"
+# Checked: the rim of the start face x = 0 is one tangential chain of the four sides and the four arcs where the
+# rounds of radius 20 meet the start face, all convex. Along an arc the centre of the ball of radius 27 lies 7 beyond
+# the axis of the round, so the blend is a lemon torus (R = −7, r = 27) whose contact curve on the start face runs
+# backwards; its band from the round up to the axis stays, the rest of the swallowtail goes, and the blends of the two
+# sides cut each other below the apex. Each slice of the result parallel to the start face is the rim inset by the depth
+# of the round there, with sharp corners where the inset passes 20, so the volume runs on continuously through the
+# radius of the arcs, where the tori become spheres with a pole: 1855633.48 at r = 15, 1845822.55 at 19, 1843051.87 at
+# 20, 1840157.62 at 21, 1827391.27 at 25, 1820334.27 at 27 and 1808974.73 at 30, the rate of loss growing smoothly
+# with the radius (−2771 per unit from 19 to 20, −2894 from 20 to 21). The straight parts of the rim, 246.5 long,
+# lose the spandrel (1 − π/4)·27² = 156.4 each per unit, 38557; the corners, where the sides meet in mitres, the rest
+# of the 52250 the round removes from the body before it (1872584.32). The faces of the result: the 18 of the body,
+# each without its strip, and the eight blends, 26 up to r = 20; from r = 21 on the round reaches into the hole, whose
+# wall grows up to it, and the piece of the side of line 4 between the hole and the start face falls into two, one
+# beside each round of radius 20 at its ends, 27 up to r = 27 (at r = 30 the round takes one of the two again).
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 18
-edges = 48
-vertices = 32
+faces = 27
+edges = 67
+vertices = 42
 genus = 1
-volume = 1872584.323126
-area = 205854.172487
-centroid = [124.67018971, 5.18258636, 22.35425859]
+volume = 1820334.2726009167
+area = 201209.95888942084
+centroid = [128.06758996198488, 5.010132741267543, 22.50629184701399]
 
 [budget.time_ms]
 "Fillet 1" = 30

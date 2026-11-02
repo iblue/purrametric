@@ -53,6 +53,12 @@
 //!   contact curves stay inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** ([`BlendUnsupported::RunOut`]): the closed form of the cross section where the supports become
 //!   tangent.
+//! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
+//!   lemon torus or a sphere between two joints of its chain (an arc more tightly curved than the radius): the band
+//!   ends at its apex on the axis and the blends beside it meet each other below it (`trace::trimmed_folds`). Where
+//!   those blends do not meet, fold themselves or change their support on the side of the fold,
+//!   [`BlendUnsupported::Fold`]; a fold at the end of a chain or around a ring edge, where no blend takes over, and
+//!   every fold of a procedural blend surface stay [`BlendError::TooBig`].
 //! - **Options:** propagation, the style of corners, the order of rounds, the policy of overflows and the cliff
 //!   edges; setbacks join with the setback patch.
 //! - **Errors of the second round** name the edges and vertices of the call where the second round works on their
@@ -262,6 +268,12 @@ pub enum BlendUnsupported {
     /// Something lies in the strip the blend removes from the face: a hole, a boss, an edge of another feature, or
     /// the strip of another blend, which meets or overlaps this one and would consume the face.
     Strip(FaceId),
+    /// The band of the blend along the edge folds beyond the axis it crosses (an arc of the chain more tightly curved
+    /// than the radius) in a way the sheet does not trim: the blends beside it in its chain are one blend or fold
+    /// themselves, touch another support on the side of the fold, or their contact curves on that support do not
+    /// cross; or the contact curve of the trimmed band changes its support. Where none of this holds, the band is
+    /// trimmed at its apex and the blends beside it meet each other.
+    Fold(EdgeId),
 }
 
 /// Why a blend failed. All are failures, not bugs: they depend on the model.
@@ -283,7 +295,8 @@ pub enum BlendError {
     /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
     Consumed(EdgeId),
     /// No ball of the radius fits at t: the edge is more tightly curved than the radius, or the radius does not fit
-    /// between the faces.
+    /// between the faces. Not where the band of a folded blend folds beyond its axis between two joints of its chain:
+    /// it is trimmed there, and the blends beside it take over.
     TooBig(EdgeId, f64),
     /// The contact curve does not reach the rim of its support near the vertex, where the face that caps the blend
     /// would cut it.
@@ -380,9 +393,10 @@ fn step_failed(world: &World, e: &BlendError) {
             BlendError::NotManifold(at) => points.extend(at.iter().copied()),
             BlendError::IntersectionFailed(_, _, why) => points.push(why.near()),
             BlendError::Unsupported(u) => match u {
-                BlendUnsupported::RunOut(x) | BlendUnsupported::Surface(x) | BlendUnsupported::Ring(x) => {
-                    edges.push(*x)
-                }
+                BlendUnsupported::RunOut(x)
+                | BlendUnsupported::Surface(x)
+                | BlendUnsupported::Ring(x)
+                | BlendUnsupported::Fold(x) => edges.push(*x),
                 BlendUnsupported::Overflow(a, b) | BlendUnsupported::Support(a, b) => edges.extend([*a, *b]),
                 BlendUnsupported::Vertex(v) => vertices.push(*v),
                 BlendUnsupported::Strip(f) => faces.push(*f),
@@ -849,6 +863,7 @@ impl Lineage {
                 BlendUnsupported::RunOut(x) => BlendUnsupported::RunOut(e(x)),
                 BlendUnsupported::Surface(x) => BlendUnsupported::Surface(e(x)),
                 BlendUnsupported::Ring(x) => BlendUnsupported::Ring(e(x)),
+                BlendUnsupported::Fold(x) => BlendUnsupported::Fold(e(x)),
                 BlendUnsupported::Overflow(x, y) => BlendUnsupported::Overflow(e(x), e(y)),
                 BlendUnsupported::Support(x, y) => BlendUnsupported::Support(e(x), e(y)),
                 BlendUnsupported::Vertex(x) => BlendUnsupported::Vertex(v(x)),

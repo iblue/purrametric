@@ -97,8 +97,10 @@ pub(super) enum SheetCurveKind {
     /// which holds the contact curve it ends. Per face its curve there: the face beyond the smooth edge first, then
     /// the face that grows.
     ExtensionAcross(EdgeId, [(FaceId, PCurve); 2]),
-    /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, and the piece of a contact
-    /// curve beyond the place where the mitre of its blend begins. A piece at such a rim never stays.
+    /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, the piece of a contact
+    /// curve beyond the place where the mitre of its blend begins, and beside a piece trimmed at its apex the piece of
+    /// the contact curve beyond the cut with the blend across it and the part of the cross curve below the apex. A
+    /// piece at such a rim never stays.
     Free,
     /// The piece of a contact curve where it has left its support: on the surface of that face, outside the face, with
     /// its curve there. It borders no face of the body, unless that face grows over it as a crossing face of another

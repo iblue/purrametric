@@ -11,9 +11,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, largest_exact, sin, smaller_exact,
-    smallest_exact,
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, SolveError, Transform, Vec2, Vec3, atan2,
+    clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, largest_exact, sin,
+    smaller_exact, smallest_exact,
 };
 use pm_trace::{Module, Trace, TraceValue};
 
@@ -35,7 +35,7 @@ use crate::sphere::Sphere;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
-use crate::wave::Wave;
+use crate::wave::{Wave, WaveZeros};
 
 /// How near the axis of a folded blend the centre of its ball or a contact point lies on it: half the linear
 /// resolution. On the axis the torus is taken for a sphere and its circle of contact for a pole, one object for what
@@ -520,6 +520,25 @@ pub struct ContactPoint {
     pub v: f64,
 }
 
+/// Where the band of a blend folded about an axis crosses that axis once ([`Blended::apex`]): every cross section
+/// meets the axis there, in the pole of the spindle torus (or of the sphere) the blend folds to, and beyond it, towards
+/// the contact point of `side`, the band lies on the far side of the axis and folds over itself.
+///
+/// Invariant: `v` lies strictly between the contact places of the blend; `position` lies on the axis, the point of the
+/// surface at `v` for every u. Established by [`Blended::apex`].
+///
+/// # Cost
+/// 40 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BandApex {
+    /// The side whose contact point lies beyond the axis.
+    pub side: SupportSide,
+    /// The place on the cross section where the band meets the axis.
+    pub v: f64,
+    /// The point on the axis.
+    pub position: Vec3,
+}
+
 /// The curve along which a blend touches a support, with its curves on both surfaces, all in the parameter of the
 /// edge.
 #[derive(Clone, Debug, PartialEq)]
@@ -755,9 +774,10 @@ impl Surface {
     ///    foot of M on its support.
     /// 3. **Surface:** for a translation the cylinder about the path of M with radius r, for a rotation the torus
     ///    about the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where M lies on the
-    ///    axis within the linear resolution (then taken onto it). A rotation with a contact point on the far side of
-    ///    the axis does not fold, nor one with a contact point on the axis unless the surface is the sphere: such a
-    ///    blend is procedural. The frames are chosen so that u is the parameter of the edge and the contact and cross
+    ///    axis within the linear resolution (then taken onto it); where M lies beyond the axis by less than r, the
+    ///    lemon torus with ρ(M) < 0, whose band folds beyond the axis ([`Blended::apex`]). A rotation with a contact
+    ///    point on the far side of the axis does not fold unless M lies there too, nor one with a contact point on the
+    ///    axis unless the surface is the sphere: such a blend is procedural. The frames are chosen so that u is the parameter of the edge and the contact and cross
     ///    curves are lines of constant parameter: the cylinder with the frame (M − t0·d, −d, e) and the parameters
     ///    (v, −u), the torus and the sphere with the frame (o + h(M)·z, z, x) and (u, v + β), β the angle of e in the
     ///    half plane.
@@ -786,8 +806,10 @@ impl Surface {
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] with the place that has no cross section. Folded this is always t0: no ball of
-    /// the radius touches both supports on their sides, or its centre lies beyond the axis of the edge (the edge is
-    /// more tightly curved than the radius). Otherwise it is the first t without a cross section.
+    /// the radius touches both supports on their sides, or its centre lies beyond the axis of the edge by the radius or
+    /// more, where its tube no longer crosses the axis, or a contact point of the lemon lies beyond the axis by no more
+    /// than the minimum size, where its swallowtail is a detail below it. Otherwise it is the first t without a cross
+    /// section.
     ///
     /// # Cost
     /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; one
@@ -977,14 +999,25 @@ impl Surface {
         };
         // About an axis, a centre within `ON_AXIS` of it lies on it: the edge is a circle of the radius of the blend (a
         // designer rounds an arc of radius r with r), and the torus would be a sphere within the resolution, with a
-        // major radius of rounding noise and parameters that degenerate. A centre beyond the axis by more has no
-        // section: the edge is more tightly curved than the radius.
-        let on_axis = match symmetry {
-            Symmetry::Translation(_) => false,
+        // major radius of rounding noise and parameters that degenerate. A centre beyond the axis lies there because
+        // the edge is more tightly curved than the radius: within the radius of the axis the tube of the ball still
+        // crosses the axis, a lemon torus whose band folds beyond the axis ([`Blended::band_folds`], trimmed there by
+        // the operation, [`Blended::apex`]); farther off, or with the axis on its rim, the tube does not reach across,
+        // and there is no section.
+        //
+        // Decision: the lemon folds, instead of failing here. Its band from the contact point on the near side up to
+        // the axis is the round of the support there, and the operation decides about the fold, as about every fold
+        // of a band. Rejected: the procedural blend surface, whose cross sections run backwards along the same
+        // circle.
+        let (on_axis, beyond_axis) = match symmetry {
+            Symmetry::Translation(_) => (false, false),
             Symmetry::Rotation(_) => match classify(m2.x, ON_AXIS) {
-                Comparison::Less => return no_section,
-                Comparison::Within => true,
-                Comparison::Greater => false,
+                Comparison::Less => match compare_with_tolerance(-m2.x, radius, LINEAR_RESOLUTION) {
+                    Comparison::Less => (false, true),
+                    Comparison::Within | Comparison::Greater => return no_section,
+                },
+                Comparison::Within => (true, false),
+                Comparison::Greater => (false, false),
             },
         };
         let m2 = if on_axis { Vec2::new(0.0, m2.y) } else { m2 };
@@ -1023,16 +1056,30 @@ impl Surface {
             Symmetry::Rotation(frame) => {
                 let (rho, h) = (m2.x, m2.y);
                 // A contact point on the axis is a pole of the sphere (the rim of a rod rounded with its own radius),
-                // otherwise it lies off the axis on the side of the edge.
+                // otherwise it lies off the axis on the side of the edge, or beyond it on a lemon.
                 // Within `ON_AXIS` of the axis a contact point lies on it, a pole only of the sphere; about the circle
-                // of a torus it would be a pole of a torus that touches its axis, which does not fold.
+                // of a torus it would be a pole of a torus that touches its axis, which does not fold. Beyond the axis
+                // only on a lemon, whose contact curve there runs backwards: its band folds.
                 let off_axis = |p: Vec3| match classify(plane.direction(p - frame.origin()).x, ON_AXIS) {
                     Comparison::Greater => true,
                     Comparison::Within => on_axis,
-                    Comparison::Less => false,
+                    Comparison::Less => beyond_axis,
                 };
                 if !off_axis(left_point) || !off_axis(right_point) {
                     return Err(NotFolded::ContactOffItsSide);
+                }
+                // On a lemon a contact point beyond the axis by no more than the minimum size runs backwards on a
+                // circle below it: the swallowtail of the band, from its apex to where the blends beside it cross,
+                // lies within that circle, a detail below the minimum size that no trim resolves (the corners of the
+                // trim fall into one). No section, as for every centre beyond the axis before the lemon folded.
+                let barely_beyond = |p: Vec3| {
+                    classify(
+                        plane.direction(p - frame.origin()).x,
+                        MIN_FEATURE_FACTOR * LINEAR_RESOLUTION,
+                    ) == Comparison::Within
+                };
+                if beyond_axis && (barely_beyond(left_point) || barely_beyond(right_point)) {
+                    return no_section;
                 }
                 let s2 = plane.direction(shoulder);
                 let beta = atan2(s2.y, s2.x);
@@ -1337,6 +1384,68 @@ impl Blended {
             Comparison::Less => Some(u0),
             Comparison::Within | Comparison::Greater => None,
         }
+    }
+
+    /// Where the band of a blend folded about an axis crosses the axis once, between a contact point on the near side
+    /// of the axis and one on the far side: the round of a convex arc of radius ρ with a ball of radius r > ρ, whose
+    /// centre lies r − ρ beyond the axis, so that the contact curve on the support across the arc runs backwards (a
+    /// lemon torus about the axis, or a sphere about a point on it). The band from the near contact point up to the
+    /// axis is the part that does not fold; there every cross section meets the axis in one point, the pole of the
+    /// surface, which bounds its domain. Empty where the band does not cross the axis, touches it only in a pole
+    /// ([`Blended::pole`]), or lies beyond it at both contact points.
+    ///
+    /// Addition: the place where the operation trims a band that folds ([`Blended::band_folds`]) so that the blends
+    /// beside it in its chain meet each other.
+    ///
+    /// # Returns
+    /// The side beyond the axis, the place v of the crossing and the point on the axis.
+    ///
+    /// # Cost
+    /// O(1): two evaluations of the radius along the cross section and one arc cosine.
+    pub fn apex(&self) -> Option<BandApex> {
+        let (major, minor) = match (&self.surface, self.symmetry) {
+            (Surface::Torus(t), Some(Symmetry::Rotation(_))) => (t.major(), t.minor()),
+            (Surface::Sphere(s), Some(Symmetry::Rotation(_))) => (0.0, s.radius()),
+            _ => return None,
+        };
+        // The distance from the axis along the cross section, signed: negative beyond it.
+        let radial = Wave::new(major, minor, 0.0);
+        let (v_left, v_right) = self.contact_places();
+        let beyond = [v_left, v_right].map(|v| classify(radial.at(v + self.beta), LINEAR_RESOLUTION));
+        let side = match beyond {
+            [Comparison::Less, Comparison::Greater] => SupportSide::Left,
+            [Comparison::Greater, Comparison::Less] => SupportSide::Right,
+            _ => return None,
+        };
+        // One contact place beyond the linear resolution on either side of the axis: the radius crosses zero twice per
+        // turn, once inside the band, whose arc is shorter than a turn.
+        let WaveZeros::Two(first, second) = radial.zeros(LINEAR_RESOLUTION) else {
+            return None;
+        };
+        let middle = (v_left + v_right) / 2.0;
+        let v = [first, second]
+            .map(|w| unroll(w - self.beta, middle, TAU))
+            .into_iter()
+            .find(|&v| {
+                compare_exact(
+                    v_left,
+                    v,
+                    "a zero of the radius against the contact places, which lie off the axis by more than the linear \
+                     resolution",
+                ) == Ordering::Less
+                    && compare_exact(
+                        v,
+                        v_right,
+                        "a zero of the radius against the contact places, which lie off the axis by more than the \
+                         linear resolution",
+                    ) == Ordering::Less
+            })?;
+        let s = self.on_surface(self.t_ref, v);
+        Some(BandApex {
+            side,
+            v,
+            position: self.surface.eval(s.x, s.y),
+        })
     }
 
     /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
@@ -2013,6 +2122,71 @@ mod tests {
         assert!((wall.curve.eval(1.0).z - (height - radius)).abs() < 1e-12);
     }
 
+    #[test]
+    fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
+        let (radius, height) = (5.0, 3.0);
+        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
+        let blend = |r: f64| {
+            Surface::blend(
+                &support(&mantle, NormalSide::Negative),
+                &support(&top, NormalSide::Negative),
+                &section(r),
+                &rim,
+                0.0,
+                2.0 * PI,
+                true,
+                SEEDS,
+            )
+        };
+        let with = |r: f64| blend(r).expect("folds");
+        // r = 6: the centre lies 1 beyond the axis, 6 below the top; the circle of the tube meets the axis √35 above
+        // the centre, and the contact on the top runs backwards beyond it.
+        let lemon = with(6.0);
+        assert!(lemon.band_folds(0.0, 1.0).is_some(), "the band folds");
+        let apex = lemon.apex().expect("the band crosses the axis once");
+        assert_eq!(
+            apex.side,
+            SupportSide::Right,
+            "the contact on the top lies beyond the axis"
+        );
+        let want = Vec3::new(0.0, 0.0, height - 6.0 + sqrt(35.0));
+        assert!(apex.position.dist(want) < 1e-12, "{:?}", apex.position);
+        let (v_left, v_right) = lemon.contact_places();
+        assert!(
+            v_left < apex.v && apex.v < v_right,
+            "{} in ({v_left}, {v_right})",
+            apex.v
+        );
+        for u in [0.0, 1.0, 4.0] {
+            let s = lemon.on_surface(u, apex.v);
+            assert!(
+                lemon.surface.eval(s.x, s.y).dist(want) < 1e-12,
+                "every cross section meets the axis at {u}"
+            );
+            assert!(
+                lemon.surface.is_pole(s, LINEAR_RESOLUTION),
+                "the apex is the pole of the lemon at {u}"
+            );
+        }
+        // A band that does not fold has none, nor one that touches the axis in a pole.
+        assert_eq!(with(4.0).apex(), None);
+        let ball = with(radius);
+        assert!(ball.pole(SupportSide::Right).is_some() && ball.apex().is_none());
+        // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
+        // section, while just beyond it the lemon folds.
+        let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+        assert_eq!(blend(radius + 0.5 * minimum), Err(BlendSurfaceError::NoSection(0.0)));
+        assert!(with(radius + 2.0 * minimum).apex().is_some());
+    }
+
     /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
     /// with its apex at z = 10 + `mantle`: a pencil.
     fn pencil(mantle: f64, radius: f64) -> (Blended, [Surface; 2]) {
@@ -2291,7 +2465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_radius_too_large_for_the_edge_has_no_section() {
+    fn a_radius_too_large_for_the_edge_folds_its_band_beyond_the_axis() {
         let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
         let mantle = Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
@@ -2310,8 +2484,22 @@ mod tests {
             2.0 * PI,
             true,
             SEEDS,
+        )
+        .expect("the tube of the ball crosses the axis");
+        // The centre lies 1 beyond the axis: a lemon, whose contact on the top runs backwards, so its band folds over
+        // its whole length; it crosses the axis at the apex.
+        let Surface::Torus(t) = result.surface else {
+            panic!("a torus, got {:?}", result.surface)
+        };
+        assert!((t.major() + 1.0).abs() < 1e-14 && t.minor() == 3.0, "{t:?}");
+        assert_eq!(result.band_folds(0.0, 1.0), Some(0.0));
+        let apex = result.apex().expect("the band crosses the axis once");
+        assert_eq!(apex.side, SupportSide::Right);
+        assert!(
+            apex.position.dist(Vec3::new(0.0, 0.0, sqrt(8.0))) < 1e-12,
+            "{:?}",
+            apex.position
         );
-        assert_eq!(result, Err(BlendSurfaceError::NoSection(0.0)));
     }
 
     #[test]

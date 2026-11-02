@@ -1,0 +1,24 @@
+description = "Bug report 2026-11-02-020852: the part of bug report 2026-11-02-020743, a block 167.4 by 139.2 by 100 under a cylinder of radius 40.4 whose foot is rounded with r = 54, edges of the block among them the four vertical ones rounded with r = 7, a cut and a round with r = 10; then its bottom rim rounded with r = 8 (Fillet 5), propagated over the four arcs of the corner rounds of radius 7. Along an arc the ball cannot touch the round of radius 7 from inside: its centre lies 1 beyond the axis of the arc, and the band of its lemon torus folds beyond the axis. Failed with Operation.Blend.TooBig. The band is trimmed at its apex, and the blends of the sides beside it meet in a sharp edge from the apex down to the crossing of their contact curves on the bottom."
+
+# Checked: within 8 of the bottom the block is the rectangle of 167.427 by 139.220 with corners of radius 7, nothing of
+# the cylinder, the cut or the other rounds reaches down there, and the bottom rim is one convex chain of four lines
+# and four arcs. Each slice of the result parallel to the bottom at the height σ below the plane of the centres of the
+# balls is that rectangle inset by d = r − √(r² − σ²), its corners of radius 7 − d turning sharp where d passes 7: the
+# round of the lines, the tori of the arcs, and beyond r = 7 the tori trimmed at their apices with the blends of the
+# lines meeting below them. Integrated in closed form, the round removes A·r − ∫ (167.427 − 2d)(139.220 − 2d) −
+# (4 − π)(7 − d)² dσ, A the area of the rounded rectangle; from the body before it (1958571.926, as where Fillet 5
+# failed) the kernel removes the same within 10⁻⁸ at r = 6, 7, 7.01, 7.1, 7.5, 8, 8.5, 9 and 10: 4580.20, 6219.40,
+# 6237.04, 6396.85, 7131.15, 8104.02, 9137.77, 10232.14 and 12601.72, continuous through the sphere with a pole at
+# r = 7. The topology is that below r = 7 (48 faces, the eight blends among them), with the contact arc of each torus
+# on the bottom replaced by the sharp edge from the apex to the crossing of the contact lines.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 48
+edges = 107
+vertices = 60
+genus = 1
+volume = 1950467.9065958953
+area = 124424.32676587955
+centroid = [-0.000000021319036707916357, -0.0000000005736351905948532, -45.60461417401406]
