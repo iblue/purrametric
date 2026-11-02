@@ -37,6 +37,24 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// Calls `visit` with this expression and every expression in it, depth first, each before its parts.
+    ///
+    /// # Cost
+    /// O(nodes of the expression), no allocation.
+    pub fn walk(&self, visit: &mut impl FnMut(&Expr)) {
+        visit(self);
+        match self {
+            Expr::Number(_) | Expr::String(_) | Expr::Bool(_) | Expr::Name(_) => {}
+            Expr::Call(_, parts) | Expr::List(parts) => parts.iter().for_each(|p| p.walk(visit)),
+            Expr::Map(entries) => entries.iter().for_each(|(_, v)| v.walk(visit)),
+            Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) => {
+                a.walk(visit);
+                b.walk(visit);
+            }
+            Expr::Neg(a) => a.walk(visit),
+        }
+    }
+
     /// The value of `key` if the expression is a map that has it.
     pub fn get(&self, key: &str) -> Option<&Expr> {
         match self {
@@ -450,6 +468,33 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         }
     });
 "#;
+
+    #[test]
+    fn a_walk_visits_every_expression_before_its_parts() {
+        let expr = Expr::Call(
+            "f".to_string(),
+            vec![
+                Expr::Add(
+                    Box::new(Expr::Name("id".to_string())),
+                    Box::new(Expr::String("F0".to_string())),
+                ),
+                Expr::Map(vec![("k".to_string(), Expr::Neg(Box::new(Expr::Number(2.0))))]),
+            ],
+        );
+        let mut seen = Vec::new();
+        expr.walk(&mut |e| {
+            seen.push(match e {
+                Expr::Call(f, _) => f.clone(),
+                Expr::Add(..) => "+".to_string(),
+                Expr::Name(n) | Expr::String(n) => n.clone(),
+                Expr::Map(_) => "{}".to_string(),
+                Expr::Neg(_) => "-".to_string(),
+                Expr::Number(x) => x.to_string(),
+                _ => "?".to_string(),
+            })
+        });
+        assert_eq!(seen, ["f", "+", "id", "F0", "{}", "-", "2"]);
+    }
 
     #[test]
     fn the_calls_come_in_order_with_their_variables_replaced() {
