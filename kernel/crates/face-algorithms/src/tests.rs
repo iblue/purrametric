@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
+use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, IntersectionError, Orientation, PointKind};
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus,
 };
@@ -1144,6 +1144,60 @@ fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_othe
     let x = world
         .face(strip)
         .intersect(world.face(apart), &[], &[])
+        .expect("nothing to find");
+    assert!(x.pieces.is_empty());
+}
+
+#[test]
+fn a_piece_along_the_boundary_of_a_face_from_a_point_of_the_hints_is_the_touch_there() {
+    // A strip of a cylinder of radius 10 about z, 0.0015 wide in u, crosses the plane z = 0 in an arc from (10, 0, 0)
+    // 0.015 long. A face on the plane outside the cylinder has its side x = 10 along the tangent at that end of the
+    // arc: the arc leaves the side with the second order, 10 · (1 − cos 0.0015) ≈ 1.1·10⁻⁵ at its other end, within the
+    // tolerance of the side all along. A tab of the face reaching to x = 9 above the arc puts the arc into the range of
+    // the face in its parameter plane, so that the side is no rim of that range. The edge of the strip at u = 0
+    // touches the face at (10, 0, 0), an event of the caller: the piece lies in the zone of that touch and is no piece
+    // of the faces, the point stays.
+    let mut world = World::new();
+    let strip = mantle_strip(&mut world, 10.0, 0.0015, (-0.5, 1.0), false);
+    let face = polygon_sheet(
+        &mut world,
+        &[&[
+            (10.0, -1.0),
+            (12.0, -1.0),
+            (12.0, 3.0),
+            (9.0, 3.0),
+            (9.0, 2.0),
+            (10.0, 2.0),
+        ]],
+    );
+    let touch = Vec3::new(10.0, 0.0, 0.0);
+    let x = world
+        .face(strip)
+        .intersect(world.face(face), &[touch], &[])
+        .expect("the piece lies in the zone of the touch");
+    assert!(x.pieces.is_empty(), "{:?}", x.pieces);
+    assert!(x.points.iter().any(|p| p.hint == Some(0)), "{:?}", x.points);
+    // Without the point of the hints the edges found nothing there, and a piece along the boundary contradicts them.
+    let unexplained = world.face(strip).intersect(world.face(face), &[], &[]);
+    assert!(
+        matches!(unexplained, Err(IntersectionError::NotConverged(_))),
+        "{unexplained:?}"
+    );
+    // The general case: the face moved a millimetre off the cylinder, no tolerance involved, nothing in both faces.
+    let apart = polygon_sheet(
+        &mut world,
+        &[&[
+            (11.0, -1.0),
+            (13.0, -1.0),
+            (13.0, 3.0),
+            (10.0, 3.0),
+            (10.0, 2.0),
+            (11.0, 2.0),
+        ]],
+    );
+    let x = world
+        .face(strip)
+        .intersect(world.face(apart), &[touch], &[])
         .expect("nothing to find");
     assert!(x.pieces.is_empty());
 }

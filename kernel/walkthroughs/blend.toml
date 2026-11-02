@@ -240,8 +240,8 @@ id = "no-cap"
 title = "No face caps the end of a round"
 group = "error"
 why = "The contact curve stays on its support beyond the vertex where the chain ends, and neither a face nor the continuation of an edge ends it there."
-part = "fillet/round-of-an-edge-of-a-block-with-bores-that-no-face-caps"
-stops = [[2.0, "Built"], [4.0, "Operation.Blend.NoCap"]]
+part = "bugs/round-ending-at-a-wall-lower-than-its-radius"
+stops = [[9.0, "Built"], [12.0, "Operation.Blend.NoCap"]]
 
 [[case]]
 id = "breakthrough"

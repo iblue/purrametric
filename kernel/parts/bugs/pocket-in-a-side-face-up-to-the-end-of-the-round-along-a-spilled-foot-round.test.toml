@@ -1,0 +1,12 @@
+description = "A box 167.4 x 139.2 x 100 with a cylinder of radius 40.39 standing 90 on it, its foot rounded r = 54 keeping the surface, so that the torus spills over the long sides, and every edge of the top rounded r = 7; a rectangular pocket 27.20 x 14.29, 43 deep, cut into a long side, its upper corner at the vertex where the round between the torus and the side meets the round between the top and the side. The contact curve of the round on the torus is no line of constant parameter and touches the upper edge of the pocket tangentially at that vertex. The pocket lies wholly in the box: it removes 27.2020 x 14.2948 x 43 = 16720.42 from 2984351.59, volume 2967631.17, and adds its four walls, 2 x 43 x (27.2020 + 14.2948) = 3568.72, to the area."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 45
+edges = 102
+vertices = 59
+genus = 0
+volume = 2967631.16766015
+area = 127992.64964745779
+centroid = [-0.3555934530242736, -0.27106331676762846, -31.369903890293063]

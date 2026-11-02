@@ -1,0 +1,20 @@
+description = "A block 25 x 15 x 25 with a blind bore of radius 3 that cuts an edge of its front and two counterbored cross holes, four edges rounded with r = 5, then the cut edge with r = 4, which takes the edges along the rounds with it. From r = 2.8 the contact curve on the front leaves it into the bore before each end of the chain and comes back onto it beyond, over the other piece of the cut edge; it failed with NoCap there, since its end was sought on that far stretch. The bore caps the round at each end, as up to r = 2."
+
+# Checked: the volume falls by the round of the chain, which grows with r² as a round of a fixed length does: 54.7 at
+# r = 2, 118.7 at 3, 202.6 at 4, about (1 − π/4) · r² times 64 to 59 of chain, the ends at the bore shortening it. The
+# topology is that of r = 2, which built before: 26 faces.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 59
+vertices = 34
+genus = 1
+volume = 6544.631528210815
+area = 3463.634792204168
+centroid = [-0.04087909132064739, -13.588812375989246, -7.794857021096063]
+
+[budget.time_ms]
+"Fillet 1" = 30
+"Fillet 2" = 30

@@ -3998,11 +3998,15 @@ impl<'w> Builder<'w> {
         }
         // Per extended end that is no mitre and no cap by a continuation, where the contact curve has left its support
         // for good: at the first crossing at or beyond the end of the chain that leaves it, or at the end if it lies off
-        // the support there. The face beyond that crossing caps the blend; farther out the contact curve may run over
-        // the same support again (two arms of a plate side by side whose ends lie on one line, the round of the end of
-        // one reaching over the other), but no ball of this blend touches anything there, and its segments stay one.
+        // the support there, also where it comes back onto the support only farther out. The face beyond that crossing
+        // caps the blend; farther out the contact curve may run over the same support again (two arms of a plate side
+        // by side whose ends lie on one line, the round of the end of one reaching over the other), but no ball of this
+        // blend touches anything there, and its segments stay one.
         let left: [Option<f64>; 2] = std::array::from_fn(|k| {
-            if !matches!(piece_ends[k], PieceEnd::Open(_)) || mitres[k].is_some() || capped[k].is_some() {
+            let PieceEnd::Open(v) = piece_ends[k] else {
+                return None;
+            };
+            if mitres[k].is_some() || capped[k].is_some() {
                 return None;
             }
             let end = if k == 0 { t0 } else { t1 };
@@ -4018,8 +4022,37 @@ impl<'w> Builder<'w> {
                 .filter(|c| crosses_within(c, (a, b)))
                 .filter(|c| compare_parameters(if k == 0 { c.t0 } else { c.t1 }, end) != inwards)
                 .collect();
-            // With one place at most, nothing lies farther out to leave aside.
-            if places.len() < 2 {
+            // With one place, its transition tells the side at the end without a classification. Where the curve,
+            // followed outwards, comes onto the support there (strictly beyond the end; within the parameter
+            // resolution of the end, the end lies on the boundary), it left the support before the end of the chain.
+            // If it left across an edge through the vertex (an edge that leans back from the vertex, the rim of a bore
+            // that cuts the chain there), the face beyond that edge caps the blend at the vertex, and the place lies
+            // farther out (bug report 2026-11-02-001013). Otherwise nothing lies farther out to leave aside; where it
+            // left across an edge away from the vertex, the end is decided on the last segment below.
+            if let [single] = places[..] {
+                let (onto, at, outwards) = if k == 0 {
+                    (Transition::Leaving, single.t1, Comparison::Less)
+                } else {
+                    (Transition::Entering, single.t0, Comparison::Greater)
+                };
+                if single.kind != onto || compare_parameters(at, end) != outwards {
+                    return None;
+                }
+                // The crossings ascend along the curve: the nearest one inside the end is the first beyond it for the
+                // start of the chain, the last before it for its end.
+                let mut before = crossings
+                    .iter()
+                    .filter(|c| crosses_within(c, (a, b)))
+                    .filter(|c| compare_parameters(if k == 0 { c.t0 } else { c.t1 }, end) == inwards);
+                let last = if k == 0 { before.next() } else { before.next_back() };
+                let through_v = last.is_some_and(|c| {
+                    self.crossed_edge(support, contact, c, piece.width)
+                        .vertices()
+                        .any(|w| w.id() == v)
+                });
+                return through_v.then_some(end);
+            }
+            if places.is_empty() {
                 return None;
             }
             if face.classify(contact.on_support.eval(end)) == Containment::Outside {
@@ -4087,8 +4120,11 @@ impl<'w> Builder<'w> {
             let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id())) || beyond_edge;
             // No ball reaches beyond such an edge either, whatever its convexity. A touch of the boundary is no
             // overflow: the contact curve stays on its support, and the touch is a corner of it on the edge it touches.
+            // Behind an overflowed edge of the opposite convexity the face grows, also along the edges leaving its
+            // vertices in the strip.
             if !along && crossing.kind != Transition::Touching {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
+                self.grow_beyond((index, piece), side, crossed)?;
             }
             let first = self.crossing_corner(support, contact, crossing, false);
             let last = if along {
@@ -4738,6 +4774,15 @@ impl<'w> Builder<'w> {
     /// band, or one found already, adds nothing. Rejected: asking every edge at a vertex in the strip, as the
     /// architecture does; the face behind the overflowed edge is the one that grows, and the cross section through a
     /// vertex on a procedural blend is dear (a chunk of a traced branch for a vertex whose edges cannot grow).
+    ///
+    /// Asked for both kinds of overflow: where the contact curve lies beyond the edge without crossing it, and where
+    /// it crosses the edge and runs on off its support. Decision (only the first before): the strip grows over the
+    /// vertices of a crossed edge alike. The ridge of two crossed revolved domes, rounded with r = 13 under a slot
+    /// boss standing on it, leaves one dome across the foot edge of the round end of the boss; the vertex at the foot
+    /// of the smooth vertical edge between that end and the flat wall of the boss lies in the strip, and both faces
+    /// must grow down along the continuation of that edge to the round (bug report 2026-11-01-233457, from r = 11 on).
+    /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
+    /// (`Unclosed`).
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.

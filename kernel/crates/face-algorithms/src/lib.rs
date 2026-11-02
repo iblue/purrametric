@@ -349,8 +349,10 @@ pub trait FaceAlgorithmsFaceRef {
     /// the surfaces within the ranges of both faces and the meet of their boxes grown by the tolerance, with the
     /// tolerance of the largest edge of both faces, split at the points `through` and with the branches `known`
     /// taken over; every piece that is not known kept if it lies inside both faces, by its middle or, where that lies
-    /// on the boundary of a face, by the first of a few more points along it that does not; of the points those at the
-    /// ends of the pieces, those of `through` and the points `Touching` in both faces ([`FaceIntersection::points`]).
+    /// on the boundary of a face, by the first of a few more points along it that does not; a piece on the boundary of
+    /// a face at all of those points that ends at a point of `through` dropped, it lies in the zone of the touch an
+    /// edge found there; of the points those at the ends of the pieces, those of `through` and the points `Touching` in
+    /// both faces ([`FaceIntersection::points`]).
     ///
     /// # Preconditions
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsSurface::intersect`]: the ends of an open known branch are
@@ -358,8 +360,9 @@ pub trait FaceAlgorithmsFaceRef {
     ///
     /// # Errors
     /// The errors of the intersection of the surfaces; [`IntersectionError::NotConverged`] at the middle of a piece
-    /// that is no known branch but lies on the boundary of a face at all of those points (an edge the questions of
-    /// lower dimension did not find on the other face, so that two answers contradict each other).
+    /// that is no known branch, lies on the boundary of a face at all of those points and ends at no point of
+    /// `through` (an edge the questions of lower dimension did not find on the other face, so that two answers
+    /// contradict each other).
     fn intersect(
         self,
         other: FaceRef<'_>,
