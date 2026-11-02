@@ -63,7 +63,7 @@ use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneSpec, 
 use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
-use super::trace::{PieceEnd, PiecePlace, Traced, TracedPiece, in_strip, mitre_ends};
+use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
 use crate::imprint::{
@@ -654,7 +654,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let places = cut_pieces(world, traced, &events, &mut points, &mut cuts)?;
+    let mut places = contact_crossings_of_cuts(traced, &cuts, &curve_edges, &mut points)?;
+    let leaving: BTreeSet<usize> = places.iter().map(|p| p.cut).collect();
+    places.extend(cut_pieces(world, traced, &events, &mut points, &mut cuts)?);
 
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C2", || {
         let mut values: Vec<std::sync::Arc<dyn pm_trace::TraceValue>> = cuts
@@ -733,7 +735,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             )],
         )
     });
-    let mut cuts = split_cuts(cuts, &places, &groups);
+    // Of a cut that crosses a contact curve of its piece the parts inside the piece stay.
+    let mut cuts = split_cuts(cuts, &places, &groups, |k, piece| {
+        !leaving.contains(&k) || !outside_its_piece(traced, piece)
+    });
 
     // C4: edges split at the groups on them, supports imprinted, strips.
     let mut late_splits: Vec<EdgeSplit> = points
@@ -2054,8 +2059,148 @@ fn triple_points(
     Ok(())
 }
 
-/// A place at which a cut is split: where a cut of one piece with a face meets another piece (C2, stage 2), at the
-/// parameter `t` of the cut, the point `point` of the table.
+/// The places where a cut of a piece with a face (`cuts`, every one of them so far) that leaves an end on a contact
+/// curve of its piece outwards ([`leaves_its_piece_at_an_end`]) crosses a contact curve of its piece on a support
+/// inside its range, away from its ends: there the cut crosses the rim of its piece, and [`split_cuts`] splits it
+/// once C3 has grouped the points and drops what lies outside the piece. Each crossing is a point of the table on the
+/// edge of the contact curve (of `curve_edges`), its tolerance the sum of those of the two curves.
+///
+/// Why: the branches of a cut end at the hints of their intersection, and a branch whose middle lies inside the piece
+/// is taken whole. A cut meets a contact curve on a support where the face meets that support, at a corner on an edge
+/// of the face, which is a hint; but the surface of the face continued beyond the face may cross the support as well,
+/// and there the branch crosses the contact curve without a hint and runs on outside the piece up to the next hint.
+/// Example (bug report 2026-11-02-020743): a plate with rounded vertical corners (r = 7), its bottom edge at a hole
+/// rounded with r = 64. The contact circle on the bottom crosses the bottom edge of a corner round, and again its
+/// cylinder, continued inside the plate, 0.004 mm beside the edge of the next side wall. The cut of the round with
+/// the corner round ran from the edge of the other side wall around the cylinder, outside the round from that second
+/// crossing on, back to the first, and gave the corner round two paths between the anchors of its gap (C5, Unclosed,
+/// from r = 63.2 to 64.1, where the contact circle crosses a side wall on one side of a corner and the corner round on
+/// the other).
+///
+/// Decision: only a cut that leaves one of its ends on a contact curve outwards (or along the curve) is asked, and
+/// only about crossings away from its ends. Such a cut lies outside the piece next to that end, so it crosses the rim
+/// of the piece between there and its middle, which lies inside; a cut that enters the piece at both ends, the cut of
+/// nearly every face, is not asked. The crossings at the ends of a cut are its ends, whose points the table holds: as
+/// points of their own they raised the tolerances of the vertices there. Rejected: the contact curves as rims asked
+/// against the surface of every face near the piece before the cuts are traced, as the free rims are, and the
+/// crossings of every cut with them: both meet nearly every face and cut at a corner, raised the intersections and
+/// projections beyond their budgets in most tests of rounds, and the points at the corners changed the results.
+/// Not covered: a cut that leaves the piece and enters it again between two ends inside it.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if an intersection of a contact curve with a cut fails.
+///
+/// # Cost
+/// Per cut with a face the places of its ends on the piece and, at an end on a contact curve, the direction across
+/// it; for a cut that leaves an end outwards one intersection of two curves per contact curve of its piece whose box
+/// meets the cut.
+fn contact_crossings_of_cuts(
+    traced: &Traced,
+    cuts: &[SewCut],
+    curve_edges: &[EdgeId],
+    points: &mut Vec<SewPoint>,
+) -> Result<Vec<CutPlace>, BlendError> {
+    let sheet = &traced.sheet;
+    let mut places = Vec::new();
+    for (k, cut) in cuts.iter().enumerate() {
+        let SewOther::Face(f) = cut.other else {
+            continue;
+        };
+        let Some(ends) = cut.ends else {
+            continue;
+        };
+        if !leaves_its_piece_at_an_end(traced, cut, points) {
+            continue;
+        }
+        let along = cut.curve.bounding_box(cut.t0, cut.t1).expanded(cut.deviation);
+        let contacts: BTreeSet<usize> = sheet.pieces[cut.piece]
+            .loops
+            .iter()
+            .flatten()
+            .map(|u| u.curve)
+            .filter(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Contact(..)))
+            .collect();
+        for c in contacts {
+            let contact = &sheet.curves[c];
+            if !contact
+                .curve
+                .bounding_box(contact.t0, contact.t1)
+                .expanded(contact.tol)
+                .intersects(&along)
+            {
+                continue;
+            }
+            let tol = contact.tol + cut.deviation;
+            let x = contact
+                .curve
+                .intersect_curve(&cut.curve, contact.t0, contact.t1, cut.t0, cut.t1, tol)
+                .map_err(|why| failed(traced.pieces[cut.piece].edge, SewPartner::Face(f), why))?;
+            for p in x.points {
+                match p.contact {
+                    Contact::Transversal => {}
+                    // A cut that touches the contact curve stays on its side of it.
+                    Contact::Tangential => continue,
+                }
+                let at_end = ends
+                    .iter()
+                    .any(|&e| points[e].position.coincides(p.position, points[e].tol + tol));
+                if at_end {
+                    continue;
+                }
+                points.push(SewPoint {
+                    position: p.position,
+                    tol,
+                    vertex: None,
+                    on_edge: Some((curve_edges[c], p.t)),
+                    hint: false,
+                });
+                places.push(CutPlace {
+                    cut: k,
+                    t: p.s,
+                    point: points.len() - 1,
+                });
+            }
+        }
+    }
+    Ok(places)
+}
+
+/// Whether the open cut `cut` leaves one of its ends (points of `points`) that lies on a contact curve of its piece
+/// away from the piece, or along the curve: its tangent there, into the cut, points out of the band or along its rim
+/// ([`TracedPiece::across_into_band`]), within the deviation of the cut over the width of the strip.
+///
+/// # Preconditions
+/// The cut is open.
+///
+/// # Cost
+/// Per end the place on the piece and, on a contact curve, the tangent of the cut and the direction across the curve.
+fn leaves_its_piece_at_an_end(traced: &Traced, cut: &SewCut, points: &[SewPoint]) -> bool {
+    let piece = &traced.pieces[cut.piece];
+    let ends = cut.ends.expect("an open cut has ends");
+    [(cut.t0, ends[0], 1.0), (cut.t1, ends[1], -1.0)]
+        .into_iter()
+        .any(|(t, point, inwards)| {
+            let uv = cut.on_piece.eval(t);
+            let PiecePlace::OnRim(PieceRim::Contact(side)) = piece.locate(uv, points[point].position, cut.deviation)
+            else {
+                return false;
+            };
+            let Some(into) = (cut.curve.derivative(t) * inwards).normalized() else {
+                return true;
+            };
+            match piece.across_into_band(side, uv, cut.curve.eval(t)) {
+                Some(across) => match into.side_within(across, piece.width, cut.deviation) {
+                    Comparison::Greater => false,
+                    Comparison::Less | Comparison::Within => true,
+                },
+                None => true,
+            }
+        })
+}
+
+/// A place at which a cut is split: where a cut of one piece with a face meets another piece (C2, stage 2) or leaves
+/// its piece across a contact curve ([`contact_crossings_of_cuts`]), at the parameter `t` of the cut, the point
+/// `point` of the table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CutPlace {
     cut: usize,
@@ -2072,6 +2217,10 @@ struct CutPlace {
 ///   split at its places the same way, around its period.
 /// - A cut whose two ends are one group is a loop at that group's vertex: it stays if it is at least
 ///   `MIN_FEATURE_FACTOR` times the tolerance of the group long, and is dropped otherwise, a stretch within the place.
+/// - Of a cut split at its places, the pieces for which `stays(k, piece)` (k the index of the cut) is false go: the
+///   parts of a cut that crosses a contact curve of its piece outside the piece ([`contact_crossings_of_cuts`]). The
+///   pieces of a cut split where it meets another piece stay: such a cut goes on beyond the place into the wedge of
+///   that piece, and C5 and C6 decide about that part.
 ///
 /// Decision: the cuts are split after the grouping, by the IDs of the groups, not before it by their parameters. A
 /// place a micrometre inside the range of a cut is the place of its end once C3 has grouped the two, and the split
@@ -2082,8 +2231,14 @@ struct CutPlace {
 /// question of C3 a second time, with other partners.
 ///
 /// # Cost
-/// O(places log places + cuts); the length of a cut whose ends are one group by its curve.
-fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> Vec<SewCut> {
+/// O(places log places + cuts); the length of a cut whose ends are one group by its curve; per piece of a split cut
+/// what `stays` costs.
+fn split_cuts(
+    cuts: Vec<SewCut>,
+    places: &[CutPlace],
+    groups: &PointGroups,
+    stays: impl Fn(usize, &SewCut) -> bool,
+) -> Vec<SewCut> {
     let group = |point: usize| groups.group_of[point];
     let mut sorted = places.to_vec();
     sorted.sort_by(|p, q| {
@@ -2127,6 +2282,7 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
                     ends: Some([a, b]),
                     ..cut.clone()
                 })
+                .filter(|c| stays(k, c))
                 .collect()
         };
         out.extend(pieces.into_iter().filter(|c| match c.ends {
@@ -2146,6 +2302,17 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
         }));
     }
     out
+}
+
+/// Whether the middle of `cut` lies outside its piece by more than the deviation of the cut
+/// ([`TracedPiece::locate`]).
+///
+/// # Cost
+/// One evaluation of the cut and of its curve on the piece; one place on the piece.
+fn outside_its_piece(traced: &Traced, cut: &SewCut) -> bool {
+    let middle = (cut.t0 + cut.t1) / 2.0;
+    traced.pieces[cut.piece].locate(cut.on_piece.eval(middle), cut.curve.eval(middle), cut.deviation)
+        == PiecePlace::Outside
 }
 
 /// Whether the blends `i` and `j` are joined closely in their chain: they share a cross curve, or they are joined
@@ -4254,18 +4421,50 @@ mod tests {
     fn a_place_within_the_tolerances_of_an_end_of_a_cut_splits_nothing() {
         // Half the tolerance before the end: the place is the end, and no cut shorter than the tolerance arises.
         let near = LENGTH - 0.5 * TOL;
-        let out = split_cuts(vec![line_cut()], &places(&[near]), &groups(&[0.0, LENGTH, near], TOL));
+        let out = split_cuts(
+            vec![line_cut()],
+            &places(&[near]),
+            &groups(&[0.0, LENGTH, near], TOL),
+            |_, _| true,
+        );
         assert_eq!(pieces(&out), vec![(0.0, LENGTH, Some([0, 1]))]);
         let near = 0.5 * TOL;
-        let out = split_cuts(vec![line_cut()], &places(&[near]), &groups(&[0.0, LENGTH, near], TOL));
+        let out = split_cuts(
+            vec![line_cut()],
+            &places(&[near]),
+            &groups(&[0.0, LENGTH, near], TOL),
+            |_, _| true,
+        );
         assert_eq!(pieces(&out), vec![(0.0, LENGTH, Some([0, 1]))], "at the start");
     }
 
     #[test]
     fn a_place_beyond_the_tolerances_of_both_ends_splits_the_cut_there() {
         let at = 2.5 * TOL;
-        let out = split_cuts(vec![line_cut()], &places(&[at]), &groups(&[0.0, LENGTH, at], TOL));
+        let out = split_cuts(
+            vec![line_cut()],
+            &places(&[at]),
+            &groups(&[0.0, LENGTH, at], TOL),
+            |_, _| true,
+        );
         assert_eq!(pieces(&out), vec![(0.0, at, Some([0, 2])), (at, LENGTH, Some([2, 1]))]);
+    }
+
+    #[test]
+    fn the_pieces_of_a_split_cut_that_do_not_stay_go() {
+        // The cut leaves its piece at the place: the part beyond it goes, the part before it stays as the cut the
+        // split without the rule gives there.
+        let at = 2.5 * TOL;
+        let g = groups(&[0.0, LENGTH, at], TOL);
+        let all = split_cuts(vec![line_cut()], &places(&[at]), &g, |_, _| true);
+        let out = split_cuts(vec![line_cut()], &places(&[at]), &g, |k, piece| {
+            assert_eq!(k, 0, "the index of the cut that was split");
+            piece.t1 <= at
+        });
+        assert_eq!(pieces(&out), pieces(&all[..1]));
+        // An unsplit cut is asked nothing.
+        let whole = split_cuts(vec![line_cut()], &[], &g, |_, _| false);
+        assert_eq!(pieces(&whole), vec![(0.0, LENGTH, Some([0, 1]))]);
     }
 
     #[test]
@@ -4280,7 +4479,7 @@ mod tests {
         let mut backward = forward.clone();
         backward.reverse();
         for order in [forward, backward] {
-            let out = split_cuts(vec![line_cut()], &order, &g);
+            let out = split_cuts(vec![line_cut()], &order, &g, |_, _| true);
             assert_eq!(
                 pieces(&out),
                 vec![(0.0, 5.0, Some([0, 2])), (5.0, LENGTH, Some([2, 1]))]
@@ -4292,7 +4491,9 @@ mod tests {
     fn places_of_two_groups_apart_by_more_than_their_tolerances_split_a_cut_twice() {
         // 1.5 tolerances apart with half the tolerance each: two groups.
         let xs = [0.0, LENGTH, 5.0, 5.0 + 1.5 * TOL];
-        let out = split_cuts(vec![line_cut()], &places(&xs[2..]), &groups(&xs, 0.5 * TOL));
+        let out = split_cuts(vec![line_cut()], &places(&xs[2..]), &groups(&xs, 0.5 * TOL), |_, _| {
+            true
+        });
         assert_eq!(
             pieces(&out),
             vec![
@@ -4312,7 +4513,7 @@ mod tests {
             0.5 * TOL,
             Some([0, 1]),
         );
-        assert!(split_cuts(vec![short], &[], &groups(&[0.0, 0.5 * TOL], TOL)).is_empty());
+        assert!(split_cuts(vec![short], &[], &groups(&[0.0, 0.5 * TOL], TOL), |_, _| true).is_empty());
         // A whole circle of radius 1 from the point at its seam back to it: a loop at one vertex, far longer than
         // MIN_FEATURE_FACTOR times the tolerance.
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
@@ -4324,6 +4525,7 @@ mod tests {
             vec![cut(circle.clone(), 0.0, end, Some([0, 1]))],
             &[],
             &groups_at(&ends, TOL),
+            |_, _| true,
         );
         assert_eq!(pieces(&out), vec![(0.0, end, Some([0, 1]))]);
     }
@@ -4343,6 +4545,7 @@ mod tests {
             vec![cut(circle.clone(), 0.0, TAU, None)],
             &places(&ts),
             &groups_at(&positions, TOL),
+            |_, _| true,
         );
         assert_eq!(
             pieces(&out),
