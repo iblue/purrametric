@@ -300,6 +300,27 @@ impl Triangulation {
         }
     }
 
+    /// The triangle of the region across side `i` of `triangle` and the index of that side in it; empty on the rim of
+    /// the region, where no triangle of it lies across. The side runs the other way in the triangle across.
+    ///
+    /// # Preconditions
+    /// The triangle lies in the region; `i` < 3.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn across(&self, triangle: u32, i: usize) -> Option<(u32, usize)> {
+        assert!(self.contains(triangle), "triangle {triangle} lies in the region");
+        let n = self.neighbours[triangle as usize][i];
+        if n == NONE || !self.inside[n as usize] {
+            return None;
+        }
+        let (x, y) = Triangulation::side_ends(self.corners[triangle as usize], i);
+        let j = self
+            .side_index(n, y, x)
+            .expect("the triangle across a side has it, the other way round");
+        Some((n, j))
+    }
+
     /// Inserts `point` into `triangle` and restores the Delaunay property by flips; returns its vertex. Empty if the
     /// point does not lie strictly inside the triangle (on a side or outside), which leaves the triangulation
     /// unchanged.
@@ -1039,6 +1060,36 @@ mod tests {
             assert!(orient(a, b, c) == Ordering::Greater);
         }
         assert_eq!(t.points().len(), 4);
+    }
+
+    #[test]
+    fn across_a_side_lies_the_triangle_with_it_except_on_the_rim() {
+        let outer = polygon(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], false);
+        let hole = polygon(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], false);
+        let t = Triangulation::new(&[outer, hole]).expect("a ring");
+        let (mut inner, mut rim) = (0, 0);
+        for k in t.triangles() {
+            for i in 0..3 {
+                let (x, y) = Triangulation::side_ends(t.corners(k), i);
+                match t.across(k, i) {
+                    Some((n, j)) => {
+                        assert_eq!(Triangulation::side_ends(t.corners(n), j), (y, x));
+                        assert_eq!(t.across(n, j), Some((k, i)));
+                        inner += 1;
+                    }
+                    None => {
+                        assert_ne!(
+                            t.side(k, i),
+                            Side::Interior,
+                            "only a side of a polygon bounds the region"
+                        );
+                        rim += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(rim, 8, "the four sides of the square and of the hole");
+        assert_eq!(inner % 2, 0, "every inner side seen from both triangles");
     }
 
     #[test]

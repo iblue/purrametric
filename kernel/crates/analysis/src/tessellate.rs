@@ -1139,14 +1139,18 @@ impl<'w> PlaneRegion<'w> {
             ),
         };
         let vertex_of = |chain: usize, index: usize| vertex_of(&tri, places, chain, index);
+        let middles = side_middle_normals(&face, &tri, &uvs);
         let mut triangles = Vec::new();
         let mut side_normals = Vec::new();
-        for t in tri.triangles() {
-            let [a, b, c] = tri.corners(t);
-            let corners = if mirrored { [a, c, b] } else { [a, b, c] };
+        for (t, middle) in tri.triangles().zip(&middles) {
+            let c = tri.corners(t);
+            let [a, b, d] = c;
+            let corners = if mirrored { [a, d, b] } else { [a, b, d] };
             for i in 0..3 {
-                let (x, y) = (corners[i], corners[(i + 1) % 3]);
-                side_normals.push(face.normal((uvs[x as usize] + uvs[y as usize]) * 0.5));
+                // The side from corners[i] to the next lies opposite the third corner.
+                let third = corners[(i + 2) % 3];
+                let opposite = c.iter().position(|&v| v == third).expect("a corner of the triangle");
+                side_normals.push(middle[opposite]);
             }
             triangles.extend_from_slice(&corners);
         }
@@ -1196,6 +1200,33 @@ impl<'w> PlaneRegion<'w> {
             complete,
         }
     }
+}
+
+/// The normal of `face` at the middle (in (u, v)) of every side of every triangle of `tri`, in the order of
+/// [`Triangulation::triangles`] and per triangle in the order of its sides (side i opposite corner i): each inner side
+/// once, its triangles sharing the normal, which is the same from both since the middle is.
+///
+/// # Cost
+/// One normal per side, about one and a half per triangle instead of three; an index per triangle number.
+fn side_middle_normals<S: Meshed>(face: &S, tri: &Triangulation, uvs: &[Vec2]) -> Vec<[Vec3; 3]> {
+    let order: Vec<u32> = tri.triangles().collect();
+    let mut position: Vec<Option<usize>> = vec![None; order.last().map_or(0, |&t| t as usize + 1)];
+    let mut middles: Vec<[Vec3; 3]> = Vec::with_capacity(order.len());
+    for (k, &t) in order.iter().enumerate() {
+        let c = tri.corners(t);
+        let normals = [0, 1, 2].map(|i| {
+            let seen = tri
+                .across(t, i)
+                .and_then(|(n, j)| position[n as usize].map(|p| middles[p][j]));
+            seen.unwrap_or_else(|| {
+                let (x, y) = Triangulation::side_ends(c, i);
+                face.normal((uvs[x as usize] + uvs[y as usize]) * 0.5)
+            })
+        });
+        position[t as usize] = Some(k);
+        middles.push(normals);
+    }
+    middles
 }
 
 /// Raises [`BugKind::Inconsistent`] for a face whose loops do not bound a region in the parameter plane of its

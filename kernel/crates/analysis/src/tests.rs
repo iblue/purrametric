@@ -2282,3 +2282,27 @@ fn the_samples_decided_ahead_are_those_of_the_edge_at_their_chord() {
         }
     }
 }
+
+#[test]
+fn the_normal_at_the_middle_of_a_side_is_that_of_the_face_there_from_both_triangles() {
+    // The special case (one normal per inner side, shared) against the general one (the normal at the middle of every
+    // side of every triangle), exactly: the middle is the same from both triangles. On a torus band and on a notched
+    // cylinder mantle, both with inner sides.
+    use pm_oriented_geometry::OrientedFaceRef;
+    let mut world = World::new();
+    let band = band_across_two_pi(&mut world, 3.0, 1.0, 5.5, 0.8);
+    let mut other = World::new();
+    let notched = notched_mantle(&mut other);
+    name_all(&mut other);
+    for (world, face) in [(&world, band), (&other, notched)] {
+        let mesh = Tessellation::new(world, quality()).face(face).expect("a mesh").clone();
+        assert!(mesh.triangles.len() > 3 * 4);
+        for (k, t) in mesh.triangles.chunks(3).enumerate() {
+            for i in 0..3 {
+                let (x, y) = (t[i] as usize, t[(i + 1) % 3] as usize);
+                let direct = OrientedFaceRef::normal(world.face(face), (mesh.uvs[x] + mesh.uvs[y]) * 0.5);
+                assert_eq!(mesh.side_normals[3 * k + i], direct, "triangle {k}, side {i}");
+            }
+        }
+    }
+}
