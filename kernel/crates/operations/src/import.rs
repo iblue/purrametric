@@ -223,7 +223,7 @@ pub(crate) fn import_solids(
                                 })
                                 .collect();
                             LoopSpec {
-                                lanes: aligned(&face.surface, pieces, None),
+                                lanes: aligned(world, &face.surface, pieces, None, face.facing),
                             }
                         })
                         .collect();

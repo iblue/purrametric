@@ -1,0 +1,147 @@
+{
+  "test": "bugs/half-ball-with-two-arches-hollowed-whose-sphere-runs-through-its-poles",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "9f545597e05471db",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 30,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 20897.494537546972,
+      "area": 20204.220159995046,
+      "centroid": [
+        -0.0270600227442413,
+        18.486626319285694,
+        3.1028755626451456
+      ],
+      "min": [
+        -40.0,
+        -1.6565814025527077e-10,
+        -40.0
+      ],
+      "max": [
+        40.0,
+        40.0,
+        40.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Right, Sketch 2 / Arc 1 Left)›)",
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 4 Left, Sketch 2 / Line 5 Right, Sketch 2 / Line 6 Left, Sketch 2 / Arc 2 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Arc 1)",
+        "Extrude 1 · Side(Sketch 2 / Arc 2)",
+        "Extrude 1 · Side(Sketch 2 / Line 2)",
+        "Extrude 1 · Side(Sketch 2 / Line 3)",
+        "Extrude 1 · Side(Sketch 2 / Line 5)",
+        "Extrude 1 · Side(Sketch 2 / Line 6)",
+        "Extrude 2 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 4 / Circle 1)",
+        "Merged(Extrude 1 · Side(Sketch 2 / Line 1), Extrude 1 · Side(Sketch 2 / Line 4), Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left)›), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left)›))",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Side(Sketch 3 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 1677,
+        "CurveSurfaceIntersections": 5,
+        "Projections": 765,
+        "QuadratureIntervals": 8,
+        "RootSteps": 533,
+        "SurfaceEvaluations": 167
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 72
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 120,
+        "Classifications": 382,
+        "CurveEvaluations": 22118,
+        "CurveSurfaceIntersections": 78,
+        "FaceIntersections": 20,
+        "Fits": 4,
+        "LeafCopies": 11,
+        "MarchingSteps": 248,
+        "NewtonSolves": 542,
+        "NewtonSteps": 524,
+        "Projections": 2192,
+        "QuadratureIntervals": 841,
+        "RootSteps": 876,
+        "SubdivisionPairs": 138,
+        "SurfaceEvaluations": 38052,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 23,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 34,
+        "Classifications": 9,
+        "CurveEvaluations": 4785,
+        "CurveSurfaceIntersections": 41,
+        "FaceIntersections": 8,
+        "LeafCopies": 3,
+        "MarchingSteps": 248,
+        "NewtonSolves": 531,
+        "NewtonSteps": 511,
+        "Projections": 831,
+        "QuadratureIntervals": 504,
+        "RootSteps": 748,
+        "SubdivisionPairs": 86,
+        "SurfaceEvaluations": 6434,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 16,
+        "Classifications": 136,
+        "CurveEvaluations": 3574,
+        "CurveSurfaceIntersections": 7,
+        "FaceIntersections": 7,
+        "LeafCopies": 3,
+        "Projections": 514,
+        "QuadratureIntervals": 1362,
+        "RootSteps": 164,
+        "SubdivisionPairs": 9,
+        "SurfaceEvaluations": 3331,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}

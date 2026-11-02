@@ -56,10 +56,10 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, orient, part_bound, second_order_reach,
+    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
@@ -3107,7 +3107,7 @@ fn reroute(
             Direction::Against => e.t1(),
         });
         let surface = world.face(c).surface().clone();
-        let lanes = align(&surface, &lanes, world, Some(anchor));
+        let lanes = align(&surface, &lanes, world, Some(anchor), world.face(c).facing());
         // A continuation of an edge on a support borders the strip there until the strips go in C7; the strip goes
         // now, since a path may hold only edges with at most one lane.
         for l in &lanes {
@@ -3404,7 +3404,7 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         // around the band.
         let mut holes = r.loops[1..].to_vec();
         for loop_lanes in [first, second] {
-            let aligned = align(surface, &loop_lanes, world, None);
+            let aligned = align(surface, &loop_lanes, world, None, traced.sheet.pieces[piece].facing);
             let mut loops = vec![aligned];
             if is_around(surface, loop_drift(world, &loops[0])) {
                 loops.append(&mut holes);
@@ -3490,7 +3490,8 @@ fn split_at_ring_around(
     let piece = regions[0].piece;
     let band = traced.pieces[piece].band();
     let centre = (band.min + band.max) * 0.5;
-    let aligned = align(surface, std::slice::from_ref(&ring), world, Some(centre));
+    let facing = traced.sheet.pieces[piece].facing;
+    let aligned = align(surface, std::slice::from_ref(&ring), world, Some(centre), facing);
     let ring = aligned.into_iter().next().expect("one lane in, one lane out");
     let drift = loop_drift(world, std::slice::from_ref(&ring));
     // Across the band: the parameter in which the ring does not run around.
@@ -3691,8 +3692,15 @@ fn holds(world: &World, surface: &Surface, lanes: &[PlannedLane], probe: Vec2) -
 }
 
 /// The lanes of a loop or a path with their curves in the parameter plane moved by whole periods so that they form a
-/// chain, starting at `anchor` (up to whole periods) or where the first lane starts.
-fn align(surface: &Surface, lanes: &[PlannedLane], world: &World, anchor: Option<Vec2>) -> Vec<PlannedLane> {
+/// chain, starting at `anchor` (up to whole periods) or where the first lane starts, and running along every pole
+/// with the face facing `facing` on its side ([`GeometricAlgorithmsSurface::align_loop`]).
+fn align(
+    surface: &Surface,
+    lanes: &[PlannedLane],
+    world: &World,
+    anchor: Option<Vec2>,
+    facing: Facing,
+) -> Vec<PlannedLane> {
     let pieces: Vec<pm_geometric_algorithms::LoopPiece> = lanes
         .iter()
         .map(|l| {
@@ -3707,8 +3715,9 @@ fn align(surface: &Surface, lanes: &[PlannedLane], world: &World, anchor: Option
         .collect();
     let first = &pieces[0];
     let anchor = anchor.unwrap_or_else(|| first.pcurve.eval(if first.reversed { first.t1 } else { first.t0 }));
+    let tol = largest_tolerance(lanes.iter().map(|l| world.edge(l.edge).largest_vertex_tolerance()));
     surface
-        .align_loop(&pieces, Some(anchor))
+        .align_loop(&pieces, Some(anchor), facing == Facing::Outward, tol)
         .into_iter()
         .zip(lanes)
         .map(|(pcurve, l)| PlannedLane { pcurve, ..l.clone() })

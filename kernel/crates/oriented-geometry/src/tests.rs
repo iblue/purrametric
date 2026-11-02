@@ -586,60 +586,68 @@ fn a_band_around_a_torus_across_two_pi_reaches_from_its_lower_circle_over_the_pe
 }
 
 #[test]
-fn a_hemisphere_between_two_meridians_whose_chain_jumps_at_the_poles_covers_the_half_turn_beyond_them() {
-    // Up the meridian at u = 3π/2, half a turn along the north pole, down the meridian at u = 5π/2 or π/2, as a cut
-    // through both poles leaves it. The chain jumps half a turn at each pole and winds once, ±1 by the side of the
-    // jump: a band between the chain and the poles, which is the hemisphere u ∈ [π/2, 3π/2] (left of the meridian up
-    // at 3π/2). The range covers it over the whole period from the first meridian, not only the box of the two.
-    let up = 3.0 * FRAC_PI_2;
-    for down in [up + PI, up - PI] {
-        let mut world = World::new();
-        let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
-        let (south, north) = (sphere.eval(0.0, -FRAC_PI_2), sphere.eval(0.0, FRAC_PI_2));
-        let (vs, vn) = (world.add_vertex(south, None, None), world.add_vertex(north, None, None));
-        let mut meridian = |u: f64| {
-            let out = sphere.eval(u, 0.0);
-            let plane = Frame::new(Vec3::ZERO, out.cross(Vec3::Z), out).expect("not parallel");
-            let edge = world.add_edge(
-                Curve::Circle(Circle::new(plane, 1.0)),
-                -FRAC_PI_2,
-                FRAC_PI_2,
-                Some(vs),
-                Some(vn),
-                None,
-                None,
-            );
-            (edge, PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))))
-        };
-        let ((a, pa), (b, pb)) = (meridian(up), meridian(down));
-        let lanes = vec![
-            LaneSpec {
-                edge: a,
-                direction: Direction::Along,
-                pcurve: pa,
-            },
-            LaneSpec {
-                edge: b,
-                direction: Direction::Against,
-                pcurve: pb,
-            },
-        ];
-        let face = sheet_face(&mut world, sphere, vec![LoopSpec { lanes }]);
-        let l = world.face(face).loops().next().expect("a loop");
-        assert!(l.is_aligned(), "the jumps lie at the poles");
-        assert_eq!(l.winding().1, 0);
-        assert_eq!(l.winding().0.abs(), 1, "{down}: half a turn at the jump counts as one");
-        let b = world.face(face).uv_box();
-        assert!(
-            (b.max.x - b.min.x - TAU).abs() < EPS
-                && (b.min.y + FRAC_PI_2).abs() < EPS
-                && (b.max.y - FRAC_PI_2).abs() < EPS,
-            "{down}: {b:?}"
+fn a_band_whose_loop_runs_along_a_pole_covers_a_whole_period() {
+    // Up the meridian at u = 1 from the south pole to the latitude 0.5, along it half a turn, down the meridian at
+    // 1 + π to the south pole, and along the pole with the face above on the left, on to 1 + 2π: once around, the
+    // face above the loop a band up to the north pole. Its curves cover half a turn; the range covers the whole.
+    let mut world = World::new();
+    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+    let (a, v0) = (1.0, 0.5);
+    let south = world.add_vertex(sphere.eval(0.0, -FRAC_PI_2), None, None);
+    let corners = [a, a + PI].map(|u| world.add_vertex(sphere.eval(u, v0), None, None));
+    let mut meridian = |u: f64, top: pm_topology::VertexId| {
+        let out = sphere.eval(u, 0.0);
+        let plane = Frame::new(Vec3::ZERO, out.cross(Vec3::Z), out).expect("not parallel");
+        let edge = world.add_edge(
+            Curve::Circle(Circle::new(plane, 1.0)),
+            -FRAC_PI_2,
+            v0,
+            Some(south),
+            Some(top),
+            None,
+            None,
         );
-        // The middle of the hemisphere, u = π, lies in the range in some copy.
-        let middle = b.min.x + (PI - b.min.x).rem_euclid(TAU);
-        assert!(middle <= b.max.x, "{down}: {b:?}");
-    }
+        (edge, PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))))
+    };
+    let ((up, p_up), (down, p_down)) = (meridian(a, corners[0]), meridian(a + PI, corners[1]));
+    let latitude = world.add_edge(
+        Curve::Circle(Circle::new(frame(sin(v0)), cos(v0))),
+        a,
+        a + PI,
+        Some(corners[0]),
+        Some(corners[1]),
+        None,
+        None,
+    );
+    let lanes = vec![
+        LaneSpec {
+            edge: up,
+            direction: Direction::Along,
+            pcurve: p_up,
+        },
+        LaneSpec {
+            edge: latitude,
+            direction: Direction::Along,
+            pcurve: rim(v0),
+        },
+        LaneSpec {
+            edge: down,
+            direction: Direction::Against,
+            pcurve: p_down,
+        },
+    ];
+    let face = sheet_face(&mut world, sphere, vec![LoopSpec { lanes }]);
+    let l = world.face(face).loops().next().expect("a loop");
+    assert!(l.is_aligned());
+    assert_eq!(l.winding(), (1, 0), "once around by the move along the south pole");
+    let b = world.face(face).uv_box();
+    assert!(
+        (b.min.x - a).abs() < EPS
+            && (b.max.x - a - TAU).abs() < EPS
+            && (b.min.y + FRAC_PI_2).abs() < EPS
+            && (b.max.y - FRAC_PI_2).abs() < EPS,
+        "{b:?}"
+    );
 }
 
 #[test]

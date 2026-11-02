@@ -20,7 +20,7 @@ use pm_numerics::{
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopRef, LoopSpec, VertexId, World,
+    Direction, EdgeId, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec, LoopId, LoopRef, LoopSpec, VertexId, World,
 };
 use pm_trace::Module;
 
@@ -295,7 +295,13 @@ fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> 
         })
         .collect();
     Chain {
-        lanes: aligned(world.face(face).surface(), lanes, Some(anchor)),
+        lanes: aligned(
+            world,
+            world.face(face).surface(),
+            lanes,
+            Some(anchor),
+            world.face(face).facing(),
+        ),
         closed: chain.closed,
     }
 }
@@ -341,7 +347,10 @@ fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
         })
         .collect();
     let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
-    for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, anchor)) {
+    let r#loop = world.r#loop(l);
+    let left = r#loop.face().facing() == Facing::Outward;
+    let tol = largest_tolerance(r#loop.lanes().map(|lane| lane.edge().largest_vertex_tolerance()));
+    for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, anchor, left, tol)) {
         if aligned != piece.pcurve {
             world.lane_mut(id).set_pcurve(aligned);
         }
@@ -838,7 +847,7 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
     let ring = LoopSpec {
         lanes: planned.to_vec(),
     };
-    let winding = ring.winding(world, surface);
+    let winding = ring.winding(world, surface, face.facing());
     if matches!(surface.periods(), (Some(_), Some(_))) && winding != (0, 0) {
         return loops_inside_band(face, ring, winding, except);
     }
@@ -1871,7 +1880,8 @@ mod tests {
             let region = [LoopSpec {
                 lanes: planned.to_vec(),
             }];
-            assert_eq!(region[0].winding(&world, world.face(mantle).surface()), (turns, 0));
+            let face = world.face(mantle);
+            assert_eq!(region[0].winding(&world, face.surface(), face.facing()), (turns, 0));
             let inside = loops_inside(&world, mantle, &planned, None);
             assert_eq!(inside, classified(&world, mantle, &region));
             assert_eq!(inside.len(), 1, "one of the two ends lies on the left");
@@ -1906,7 +1916,7 @@ mod tests {
             let region = [LoopSpec {
                 lanes: planned.to_vec(),
             }];
-            assert_eq!(region[0].winding(&world, &surface), (0, 0));
+            assert_eq!(region[0].winding(&world, &surface, world.face(mantle).facing()), (0, 0));
             let inside = loops_inside(&world, mantle, &planned, None);
             assert_eq!(inside, classified(&world, mantle, &region));
             assert_eq!(inside.len(), expected);

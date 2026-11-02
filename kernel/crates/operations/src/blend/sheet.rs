@@ -10,7 +10,7 @@
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
-use pm_numerics::{Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_parameters};
+use pm_numerics::{Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_parameters, largest_tolerance};
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
@@ -326,8 +326,9 @@ pub(super) fn reversed(uses: &[SheetUse]) -> Vec<SheetUse> {
 }
 
 /// The curves of the uses of a loop on `surface` moved by whole periods so that they form a chain, the first left as
-/// it is.
-pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCurve]) -> Vec<SheetUse> {
+/// it is, running along every pole with the face facing `facing` on its side
+/// ([`GeometricAlgorithmsSurface::align_loop`]; a junction lies on a pole within the largest tolerance of the curves).
+pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCurve], facing: Facing) -> Vec<SheetUse> {
     let pieces: Vec<LoopPiece> = uses
         .iter()
         .map(|u| LoopPiece {
@@ -339,8 +340,9 @@ pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCu
         .collect();
     let first = &pieces[0];
     let anchor = first.pcurve.eval(if first.reversed { first.t1 } else { first.t0 });
+    let tol = largest_tolerance(uses.iter().map(|u| curves[u.curve].tol));
     surface
-        .align_loop(&pieces, Some(anchor))
+        .align_loop(&pieces, Some(anchor), facing == Facing::Outward, tol)
         .into_iter()
         .zip(uses)
         .map(|(pcurve, u)| SheetUse { pcurve, ..u.clone() })

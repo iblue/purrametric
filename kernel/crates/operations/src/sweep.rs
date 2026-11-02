@@ -1094,7 +1094,7 @@ impl Sweep {
             .into_iter()
             .map(|pieces| LoopSpec {
                 lanes: match swept {
-                    Swept::Extruded(_) => aligned(&surface, pieces, None),
+                    Swept::Extruded(_) => aligned(world, &surface, pieces, None, facing),
                     Swept::Revolved(_) => pieces.into_iter().map(|(spec, _, _)| spec).collect(),
                 },
             })

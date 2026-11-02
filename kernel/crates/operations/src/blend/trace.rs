@@ -5170,7 +5170,12 @@ impl<'w> Builder<'w> {
             if !chain.convex {
                 uses = reversed(&uses);
             }
-            let aligned = align_uses(&piece.blended.surface, &uses, &self.curves);
+            let facing = if chain.convex != piece.blended.normal_reversed {
+                Facing::Outward
+            } else {
+                Facing::Inward
+            };
+            let aligned = align_uses(&piece.blended.surface, &uses, &self.curves, facing);
             if split {
                 loops.insert(0, aligned);
             } else {
@@ -6178,7 +6183,7 @@ impl<'w> Builder<'w> {
         }
         Ok(SheetPiece {
             cell: BlendCell::End(piece.edge, v),
-            loops: vec![align_uses(&surface, &uses, &self.curves)],
+            loops: vec![align_uses(&surface, &uses, &self.curves, section.facing)],
             surface,
             facing: section.facing,
             blend: BlendKind::End,
@@ -6260,11 +6265,12 @@ impl<'w> Builder<'w> {
         if ends_of(&uses[uses.len() - 1]).1 != first {
             return Err(BlendError::CornerFailed(v));
         }
+        let facing = if corner.convex { Facing::Outward } else { Facing::Inward };
         Ok(SheetPiece {
             cell: BlendCell::Corner(v),
-            loops: vec![align_uses(&sphere, &uses, &self.curves)],
+            loops: vec![align_uses(&sphere, &uses, &self.curves, facing)],
             surface: sphere,
-            facing: if corner.convex { Facing::Outward } else { Facing::Inward },
+            facing,
             blend: BlendKind::Corner,
         })
     }
@@ -6484,16 +6490,17 @@ impl<'w> Builder<'w> {
         if !chain.convex {
             uses = reversed(&uses);
         }
+        let facing = if chain.convex != piece.blended.normal_reversed {
+            Facing::Outward
+        } else {
+            Facing::Inward
+        };
         Ok(SheetPiece {
             cell: BlendCell::Blend(piece.edge),
             surface: piece.blended.surface.clone(),
-            facing: if chain.convex != piece.blended.normal_reversed {
-                Facing::Outward
-            } else {
-                Facing::Inward
-            },
+            facing,
             blend: BlendKind::Section(chain.section_of(self.world, piece.edge)),
-            loops: vec![align_uses(&piece.blended.surface, &uses, &self.curves)],
+            loops: vec![align_uses(&piece.blended.surface, &uses, &self.curves, facing)],
         })
     }
     /// The use of a segment of a contact curve in the loop of its piece, forwards, adding its curve: the contact curve

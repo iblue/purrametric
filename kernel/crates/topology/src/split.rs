@@ -533,7 +533,7 @@ impl World {
         if !f.surface.is_doubly_periodic() || self.face(face).loops().any(|l| l.winding() != (0, 0)) {
             return true;
         }
-        ring.winding(self, &f.surface) == (0, 0)
+        ring.winding(self, &f.surface, f.facing) == (0, 0)
     }
 
     /// A new face without loops with the shell, surface, facing, name and blend of `face`.

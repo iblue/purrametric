@@ -601,11 +601,25 @@ pub trait GeometricAlgorithmsSurface {
     /// piece lies at `anchor` up to whole periods (where a path attaches), or without an anchor in [0, P), which
     /// makes the representation of a loop unique. Without a periodic direction the curves come back unchanged.
     ///
+    /// Where two pieces meet at a pole, any copy of the next one meets the previous, and the chain runs along the pole
+    /// between them: the next piece is moved so that it runs there the way that keeps the region of the loop on its
+    /// side, by less than a period ([`Surface::pole_move`]), so that the chain with its moves along the poles is the
+    /// boundary of the region in the parameter plane. Decision (the nearest copy was taken there too): two meridians
+    /// of a sphere half a turn apart are as near one way as the other, and a hemisphere was read as a band around
+    /// the sphere, or as the rest of the sphere, by the rounding of half a turn.
+    ///
+    /// # Parameters
+    /// - `pieces`: the pieces in the direction of travel.
+    /// - `anchor`: where the start of the first piece is to lie up to whole periods; empty for [0, P).
+    /// - `left`: the region of the loop lies left of the pieces in the parameter plane (a face facing outwards).
+    /// - `tol`: the distance within which a junction lies on a pole, the largest tolerance of the vertices of the
+    ///   loop, in model units.
+    ///
     /// # Preconditions
-    /// Consecutive pieces meet up to a multiple of the period within the tolerance of their vertices (otherwise the
-    /// caller made an error that `check_geometry` finds); the start of the first piece lies within the parameter
-    /// resolution of `anchor` up to a multiple of the period.
-    fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve>;
+    /// Consecutive pieces meet up to a multiple of the period within the tolerance of their vertices, or at a pole
+    /// (otherwise the caller made an error that `check_geometry` finds); the start of the first piece lies within the
+    /// parameter resolution of `anchor` up to a multiple of the period.
+    fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>, left: bool, tol: f64) -> Vec<PCurve>;
 
     /// Whether the unbounded surfaces self (a) and `other` (b) lie on each other within the search region of the
     /// space `space` and the parameter ranges `ranges` (on a, on b), by the closed forms of
@@ -905,8 +919,8 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_distance::max_distance(self, other, uv, other_uv, inside, tol)
     }
 
-    fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve> {
-        align::align_loop(self, pieces, anchor)
+    fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>, left: bool, tol: f64) -> Vec<PCurve> {
+        align::align_loop(self, pieces, anchor, left, tol)
     }
 
     fn lies_on(
@@ -1034,7 +1048,7 @@ mod tests {
                 reversed: true,
             },
         ];
-        let aligned = e.surface.align_loop(&pieces, None);
+        let aligned = e.surface.align_loop(&pieces, None, true, LINEAR_RESOLUTION);
         let start = aligned[0].eval(TAU);
         assert!((0.0..TAU).contains(&start.x));
         let plane = Plane::new(ground());

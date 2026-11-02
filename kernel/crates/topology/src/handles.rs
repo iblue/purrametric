@@ -393,20 +393,33 @@ impl<'w> LoopRef<'w> {
         self.data().lanes.iter().map(move |l| LaneRef::new(world, l))
     }
 
-    /// The winding number per periodic direction of the surface: the end of the chain of the curves in the parameter
-    /// plane minus its start, divided by the period, rounded to an integer. 0 for a loop closed in (u, v), ±1 for the
-    /// circles of a cylinder mantle, 0 in directions that are not periodic. Read from the ends of the curves, without
-    /// evaluating a surface; not stored.
+    /// The winding number per periodic direction of the surface: the moves of the chain of the curves in the
+    /// parameter plane with its moves along the poles it runs through ([`chain_winding`]), divided by the period,
+    /// rounded to an integer. 0 for a loop closed in (u, v), ±1 for the circles of a cylinder mantle, 0 in directions
+    /// that are not periodic. On a surface without poles ([`Surface::can_have_poles`]) the end of the chain minus its
+    /// start, read from the ends of two curves without evaluating the surface; not stored.
     ///
     /// # Preconditions
     /// The loop is aligned ([`LoopRef::is_aligned`]); otherwise the answer is off by the periods between its lanes.
     ///
     /// # Cost
-    /// Two evaluations of curves in the parameter plane.
+    /// Two evaluations of curves in the parameter plane; on a surface that can have poles two per lane, and at a
+    /// junction whose lanes lie apart by other than whole periods the test for a pole and the derivatives of the
+    /// surface at the middle of the lane before.
     pub fn winding(self) -> (i32, i32) {
-        let first = self.lanes().next().expect("a loop has a lane, kept by every method");
-        let last = self.lanes().last().expect("a loop has a lane, kept by every method");
-        winding(self.face().surface(), first.start_uv(), last.end_uv())
+        let face = self.face();
+        let surface = face.surface();
+        if !surface.can_have_poles() {
+            let first = self.lanes().next().expect("a loop has a lane, kept by every method");
+            let last = self.lanes().last().expect("a loop has a lane, kept by every method");
+            return winding(surface, first.start_uv(), last.end_uv());
+        }
+        let lanes = self.lanes().map(|lane| ChainLane {
+            pcurve: lane.pcurve(),
+            range: lane.range(),
+            end_tol: lane.end_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance()),
+        });
+        chain_winding(surface, face.facing(), lanes)
     }
 
     /// True if the curves of the lanes in the parameter plane form a chain: every lane begins where the one before it
@@ -416,36 +429,46 @@ impl<'w> LoopRef<'w> {
     /// periods as turns. Nearest whole periods, because a lane may begin up to the tolerance of its vertex away from
     /// where the one before ends, far less than half a period.
     ///
-    /// A lane that begins at a pole of the surface (within the tolerance of its vertex, [`Surface::is_pole`]) may
-    /// begin anywhere along the coordinate that contracts there: every value of it is the same point, e.g. the two
-    /// sides of a triangle on a cone that meet at its apex, half a turn apart. Such a junction says nothing about
-    /// the chain and is not tested.
+    /// A lane that begins at a pole of the surface (within the tolerance of its vertex) may begin anywhere along the
+    /// coordinate that contracts there, every value of it being the same point, e.g. the two sides of a triangle on a
+    /// cone that meet at its apex, half a turn apart; but where it begins says which way the loop runs along the
+    /// pole. The chain runs there the way that keeps the face on its side, by less than a period
+    /// ([`Surface::pole_move`]), so that with its moves along the poles it is the boundary of the face in the
+    /// parameter plane. Decision (any place along the pole was aligned): two meridians of a sphere half a turn apart
+    /// bound a hemisphere either way round, and the face was read as a band or as the rest of the sphere by the
+    /// rounding of half a turn.
     ///
     /// The last lane is not compared with the first: a loop around the surface closes there by its winding, a whole
-    /// period.
+    /// period, and a loop that closes at a pole by its move along it.
     ///
     /// # Cost
     /// O(1) on a surface without periods, else two evaluations of curves in the parameter plane per lane, and at a
-    /// junction whose ends lie periods apart the test for a pole.
+    /// junction whose ends lie apart by other than whole periods the test for a pole.
     pub fn is_aligned(self) -> bool {
-        let surface = self.face().surface();
+        let face = self.face();
+        let surface = face.surface();
         if !surface.is_periodic() {
             return true;
         }
+        let left = face.facing() == Facing::Outward;
         let mut lanes = self.lanes();
         let Some(first) = lanes.next() else {
             return true;
         };
-        let mut end = first.end_uv();
+        let mut before = first;
         for lane in lanes {
-            let start = lane.start_uv();
-            if winding(surface, end, start) != (0, 0) {
-                let tol = lane.start_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
-                if !surface.is_pole(start, tol) {
-                    return false;
-                }
+            let (end, start) = (before.end_uv(), lane.start_uv());
+            let tol = before.end_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
+            let (t0, t1) = before.range();
+            let middle = before.pcurve().eval((t0 + t1) / 2.0);
+            let chained = match surface.pole_move(end, start, middle, tol, left) {
+                Some((k, step)) => same_parameter(start.component(k) - end.component(k), step),
+                None => winding(surface, end, start) == (0, 0),
+            };
+            if !chained {
+                return false;
             }
-            end = lane.end_uv();
+            before = lane;
         }
         true
     }
@@ -508,23 +531,29 @@ impl LaneSpec {
 }
 
 impl LoopSpec {
-    /// The winding number per periodic direction of `surface` of the planned loop, as [`LoopRef::winding`] gives it
-    /// for a created one: the sum of the moves of its lanes in the parameter plane, from the start to the end of
-    /// each in the direction of travel. A sum of moves, because the curves of planned lanes are not yet shifted to
-    /// form a chain (each may lie whole periods off), which a created loop guarantees.
+    /// The winding number per periodic direction of `surface` of the planned loop on a face facing `facing`, as
+    /// [`LoopRef::winding`] gives it for a created one ([`chain_winding`]): the sum of the moves of its lanes in the
+    /// parameter plane, from the start to the end of each in the direction of travel, and of the moves along the
+    /// poles it runs through. A sum of moves, because the curves of planned lanes are not yet shifted to form a chain
+    /// (each may lie whole periods off), which a created loop guarantees.
     ///
     /// # Preconditions
-    /// The loop has a lane; its edges exist in `world`.
+    /// The loop has a lane; its edges and vertices exist in `world`.
     ///
     /// # Cost
-    /// Two evaluations of curves in the parameter plane per lane.
-    pub fn winding(&self, world: &World, surface: &Surface) -> (i32, i32) {
+    /// Two evaluations of curves in the parameter plane per lane; on a surface that can have poles, at a junction
+    /// whose lanes lie apart by other than whole periods, the test for a pole and the derivatives of the surface at
+    /// the middle of the lane before.
+    pub fn winding(&self, world: &World, surface: &Surface, facing: Facing) -> (i32, i32) {
         assert!(!self.lanes.is_empty(), "a planned loop has a lane");
-        let moved = self.lanes.iter().fold(Vec2::ZERO, |sum, lane| {
-            let (a, b) = lane.range(world);
-            sum + (lane.pcurve.eval(b) - lane.pcurve.eval(a))
+        let lanes = self.lanes.iter().map(|lane| ChainLane {
+            pcurve: &lane.pcurve,
+            range: lane.range(world),
+            end_tol: lane
+                .end_vertex(world)
+                .map_or(LINEAR_RESOLUTION, |v| world.vertex(v).tolerance()),
         });
-        winding(surface, Vec2::ZERO, moved)
+        chain_winding(surface, facing, lanes)
     }
 
     /// The planned loop run the other way ([`LaneSpec::backwards`]), as reversing a shell reverses its loops.
@@ -533,6 +562,75 @@ impl LoopSpec {
             lanes: LaneSpec::backwards(&self.lanes).collect(),
         }
     }
+}
+
+/// A lane of a closed chain as [`chain_winding`] reads it.
+struct ChainLane<'a> {
+    /// The curve in the parameter plane.
+    pcurve: &'a PCurve,
+    /// Its parameters at the start and the end in the direction of travel.
+    range: (f64, f64),
+    /// The tolerance of the vertex at the end, within which the end lies on a pole: the linear resolution for a ring
+    /// edge.
+    end_tol: f64,
+}
+
+impl ChainLane<'_> {
+    /// The point of the curve at the parameter `t`.
+    fn at(&self, t: f64) -> Vec2 {
+        self.pcurve.eval(t)
+    }
+}
+
+/// The winding number per periodic direction of `surface` of the closed chain of `lanes`, the loop of a face facing
+/// `facing`: the moves of the lanes in the parameter plane, from the start to the end of each in the direction of
+/// travel, and at every junction (the last lane with the first too) the move along the pole it lies on with the face
+/// on its side ([`Surface::pole_move`]), divided by the period and rounded; 0 in a direction that is not periodic.
+/// A junction off a pole moves nothing: its lanes meet up to whole periods. Shared by created and planned loops.
+///
+/// Decision (the end of the chain minus its start was the winding of a created loop, the moves of the lanes alone
+/// that of a planned one): the junction that closes the chain is not in the difference of its ends, and where it lies
+/// on a pole the loop runs along it by up to a period. A hemisphere between two meridians half a turn apart, whose
+/// chain jumps half a turn at each pole, was half a turn around by its ends, which rounding made one turn.
+///
+/// # Parameters
+/// - `surface`: the surface of the face, which gives the periods and the poles.
+/// - `facing`: the facing of the face, which says on which side of its lanes it lies in the parameter plane.
+/// - `lanes`: the lanes in the direction of travel; the last joins the first.
+///
+/// # Returns
+/// The turns of the loop in u and in v.
+///
+/// # Preconditions
+/// At least one lane.
+///
+/// # Cost
+/// Two evaluations of curves in the parameter plane per lane; at a junction whose lanes lie apart by other than whole
+/// periods, the test for a pole and the derivatives of the surface at the middle of the lane before.
+fn chain_winding<'a>(surface: &Surface, facing: Facing, mut lanes: impl Iterator<Item = ChainLane<'a>>) -> (i32, i32) {
+    let left = facing == Facing::Outward;
+    let first = lanes.next().expect("a loop has a lane, kept by every method");
+    let start = first.at(first.range.0);
+    let mut moved = Vec2::ZERO;
+    let mut before = first;
+    let mut next = lanes.next();
+    loop {
+        let (a, b) = before.range;
+        let end = before.at(b);
+        moved = moved + (end - before.at(a));
+        let following = next.as_ref().map_or(start, |lane| lane.at(lane.range.0));
+        if let Some((k, step)) = surface.pole_move(end, following, before.at((a + b) / 2.0), before.end_tol, left) {
+            moved = moved + Vec2::ZERO.with_component(k, step);
+        }
+        match next {
+            Some(lane) => {
+                before = lane;
+                next = lanes.next();
+            }
+            None => break,
+        }
+    }
+    winding(surface, Vec2::ZERO, moved)
 }
 
 /// The winding number per periodic direction of `surface` of a chain of curves in its parameter plane from `start` to

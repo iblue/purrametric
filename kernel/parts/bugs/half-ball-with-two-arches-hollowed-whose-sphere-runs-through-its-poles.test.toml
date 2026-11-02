@@ -1,0 +1,18 @@
+description = "Library part 00843916: a half disc of radius 40 turned half a turn about its diameter, a half ball whose sphere is a lune between two meridians half a turn apart; two arches 10 wide extruded 40 up through it, a ball of radius 38 removed and a hole of r = 3 and 1 deep cut into the top of an arch. The chain of the lune jumps half a turn at each pole, as near one way as the other: aligned the nearest way it was read as one turn around, a band, and once the arches cut its meridians no line across that band met it on a lane (Invalid: a line across the strip crosses every winding loop once and no closed loop)."
+
+# Checked by hand (the reference STEP of the library cannot be imported: a fit of its face 0 at the pole does not
+# converge): the half ball 2/3·π·40³ and per arch its prism 40·(100 + 25π/2) less the part inside the ball,
+# ∫∫ √(40² − x² − y²) over its profile = 4 666.731139 (Gauss–Legendre, 200 nodes per direction), give 135 849.416929;
+# the ball of 38 takes its half 2/3·π·38³, the arches lying on its side of the plane of the half ball, and the hole
+# 9π: 20 897.494537; the kernel agrees to 10⁻¹⁰ relative.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 20897.494537546972
+area = 20204.220159995046
+centroid = [-0.0270600227442413, 18.486626319285694, 3.1028755626451456]

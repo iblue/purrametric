@@ -7,8 +7,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Lipschitz, Newton, SolveError, Transform, Vec2, Vec3, compare_exact, larger_exact,
-    parameter_step, smaller_exact,
+    BitHash, Box2, Box3, Comparison, Lipschitz, Newton, SolveError, Transform, Vec2, Vec3, classify, compare_exact,
+    compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -25,7 +25,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
 use crate::pcurve::PCurve;
-use crate::periodic::covers_period;
+use crate::periodic::{covers_period, periods_between, representative_from};
 use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::torus::Torus;
@@ -357,6 +357,128 @@ impl Surface {
     /// Addition: the check of the faces for folds asks only where the type allows one.
     pub fn can_fold(&self) -> bool {
         matches!(self, Surface::Blend(_))
+    }
+
+    /// True if the surface may have a pole ([`Surface::pole_axis`]) somewhere in its domain: the apex of a cone, the
+    /// poles of a sphere and of a spindle torus, a side of a NURBS surface that is one point, the end of a blend
+    /// surface whose ball runs out at a point. A plane, a cylinder and an extrusion have none by their definition (an
+    /// extrusion by the precondition on its profile, P′ × d ≠ 0), so a question about poles has its answer there
+    /// without evaluating the surface.
+    ///
+    /// Addition: whoever asks about poles at many places (the junctions of the loops of a face) asks only where the
+    /// type allows one.
+    ///
+    /// # Returns
+    /// False only if no `uv` lies on a pole for any tolerance below the minimum size.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, Sphere, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// // A sphere contracts its circles of latitude to its poles, a cylinder never.
+    /// assert!(Surface::Sphere(Sphere::new(frame, 2.0)).can_have_poles());
+    /// assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).can_have_poles());
+    /// ```
+    pub fn can_have_poles(&self) -> bool {
+        match self {
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_) => false,
+            Surface::Nurbs(n) => n.poles().iter().any(|&p| p),
+            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Blend(_) => true,
+        }
+    }
+
+    /// The move along a pole by which the boundary of a region in the parameter plane runs from `end`, where one of
+    /// its curves ends, to `next`, where the next begins: along the coordinate that contracts at the pole, less than a
+    /// period, the way that keeps the region on its left (`left`) or on its right.
+    ///
+    /// At a pole every value of the coordinate that contracts there is the same point, so two curves of a loop that
+    /// meet there may lie apart along it by any amount, and the curves alone do not say which way the loop runs
+    /// between them. The region lies on the side of the pole line on which the curve before it lies: below the north
+    /// pole of a sphere, so its boundary runs back in u along it (left of +u is +v), forward along the south pole.
+    /// Two curves whose gap along the pole is whole periods within the tolerance at the lever of the curve before
+    /// (the distance its angle opens there) meet without a move: a gap that small leaves a region thinner than the
+    /// tolerance between them.
+    ///
+    /// # Parameters
+    /// - `end`: the end of a curve of the loop, in the parameter plane.
+    /// - `next`: the start of the next curve, in any copy of the parameter plane.
+    /// - `inside`: a point of the curve that ends at `end` away from its ends, e.g. its middle: the side of the pole
+    ///   line it lies on is the side of the region, and the speed of the contracting coordinate there the lever.
+    /// - `tol`: the distance within which `end` lies on a pole (the tolerance of the vertex there), and within which
+    ///   a gap at the lever counts as none, in model units.
+    /// - `left`: the region lies left of the curves in the parameter plane (a face facing outwards).
+    ///
+    /// # Returns
+    /// The contracting coordinate (0 for u, 1 for v) and the move along it, in [0, P) or (−P, 0]; empty where `end`
+    /// lies on no pole within `tol` along a periodic coordinate, where the gap counts as none, and where `inside`
+    /// lies on the pole line itself (a curve along it, which has no side).
+    ///
+    /// # Cost
+    /// O(1) where the type has no poles or the gap is whole periods exactly; otherwise the test for a pole, and the
+    /// first derivatives at `inside`.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, PI};
+    ///
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 1.0));
+    /// // Up the meridian at u = 3π/2 to the north pole, on down the one at u = 5π/2 = π/2: the hemisphere on the left
+    /// // lies at u < 3π/2, so the loop runs back half a turn along the pole, not forward.
+    /// let (end, next, inside) = (Vec2::new(1.5 * PI, FRAC_PI_2), Vec2::new(2.5 * PI, FRAC_PI_2), Vec2::new(1.5 * PI, 0.0));
+    /// let (axis, step) = sphere.pole_move(end, next, inside, 1e-5, true).expect("a jump at a pole");
+    /// assert_eq!(axis, 0);
+    /// assert!((step + PI).abs() < 1e-12);
+    /// ```
+    pub fn pole_move(&self, end: Vec2, next: Vec2, inside: Vec2, tol: f64, left: bool) -> Option<(usize, f64)> {
+        if !self.can_have_poles() {
+            return None;
+        }
+        let gap = next - end;
+        // Whole periods within the parameter resolution in every periodic coordinate: a junction off a pole, or one
+        // without a move along it, decided without evaluating the surface (the gap at any lever stays far below a
+        // tolerance).
+        let (pu, pv) = self.periods();
+        let whole = |g: f64, p: Option<f64>| p.is_none_or(|p| same_parameter(g, p * periods_between(0.0, g, p)));
+        if whole(gap.x, pu) && whole(gap.y, pv) {
+            return None;
+        }
+        let axis = self.pole_axis(end, tol)?;
+        let (k, across) = (axis.index(), axis.other().index());
+        let period = match (k, (pu, pv)) {
+            (0, (Some(p), _)) | (1, (_, Some(p))) => p,
+            _ => return None,
+        };
+        let g = gap.component(k);
+        let frac = g - period * periods_between(0.0, g, period);
+        let d = self.derivatives(inside.x, inside.y, 1);
+        let lever = if k == 0 { d.at(1, 0) } else { d.at(0, 1) }.length();
+        // The gap opens at the lever of the curve before as an angle does: within the tolerance it is none.
+        match classify(frac.abs() * lever, tol) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
+        }
+        // The side of the pole line the curve before lies on, the side of the region there; on the line it has none.
+        let beyond = match compare_parameters(inside.component(across), end.component(across)) {
+            Comparison::Greater => true,
+            Comparison::Less => false,
+            Comparison::Within => return None,
+        };
+        // Left of +u is +v, left of +v is −u.
+        let forward = (beyond == (k == 0)) == left;
+        let step = if forward {
+            representative_from(g, 0.0, period)
+        } else {
+            -representative_from(-g, 0.0, period)
+        };
+        Some((k, step))
     }
 
     /// True if `uv` lies on a pole within `tol` ([`Surface::pole_axis`]). There every value of the coordinate along the
@@ -832,6 +954,78 @@ mod tests {
         ];
         let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("a patch with a pole");
         Surface::Nurbs(Arc::new(patch))
+    }
+
+    #[test]
+    fn a_surface_that_cannot_have_poles_has_none_where_one_that_can_has_them() {
+        // The special case against the general one: no point of a grid over a period of a plane or a cylinder is a
+        // pole; the poles of a sphere, the apex of a cone and the point side of a patch are.
+        let plane = Surface::Plane(Plane::new(axes()));
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
+        for surface in [&plane, &cylinder] {
+            assert!(!surface.can_have_poles());
+            for i in 0..=8 {
+                for j in -4..=4 {
+                    let uv = Vec2::new(TAU * i as f64 / 8.0, j as f64);
+                    assert_eq!(surface.pole_axis(uv, 1e-5), None, "{surface:?} at {uv:?}");
+                }
+            }
+        }
+        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
+        for (surface, pole) in [
+            (&sphere, Vec2::new(1.0, FRAC_PI_2)),
+            (&pointed_cone(), Vec2::new(1.0, 0.0)),
+            (&patch_with_a_pole(), Vec2::new(0.0, 0.5)),
+        ] {
+            assert!(surface.can_have_poles());
+            assert!(surface.is_pole(pole, 1e-5), "{surface:?} at {pole:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_runs_along_a_pole_with_its_region_on_its_side() {
+        // At the north pole of a sphere the region lies below: on the left the loop runs back in u, on the right
+        // forward, by less than a period whatever copy the next curve lies in; at the south pole the other way. Off a
+        // pole, and where the gap is whole periods within the tolerance at the lever, there is no move.
+        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
+        let (north, south) = (Vec2::new(1.0, FRAC_PI_2), Vec2::new(1.0, -FRAC_PI_2));
+        let below = Vec2::new(1.0, 0.5);
+        let step = |end: Vec2, next: Vec2, inside: Vec2, left: bool| {
+            sphere.pole_move(end, next, inside, 1e-5, left).map(|(k, m)| {
+                assert_eq!(k, 0, "u contracts at a pole of a sphere");
+                m
+            })
+        };
+        for shift in [0.0, TAU, -2.0 * TAU] {
+            let next = Vec2::new(3.0 + shift, FRAC_PI_2);
+            let back = step(north, next, below, true).expect("a jump at the north pole");
+            assert!((back - (2.0 - TAU)).abs() < 1e-12, "{back}");
+            let on = step(north, next, below, false).expect("a jump at the north pole");
+            assert!((on - 2.0).abs() < 1e-12, "{on}");
+            let up = Vec2::new(1.0, -0.5);
+            let forward = step(south, Vec2::new(3.0 + shift, -FRAC_PI_2), up, true).expect("a jump at the south pole");
+            assert!((forward - 2.0).abs() < 1e-12, "{forward}");
+        }
+        assert_eq!(
+            step(Vec2::new(1.0, 0.0), Vec2::new(3.0, 0.0), below, true),
+            None,
+            "off a pole"
+        );
+        assert_eq!(
+            step(north, Vec2::new(1.0 + 1e-9, FRAC_PI_2), below, true),
+            None,
+            "within the tolerance"
+        );
+        assert_eq!(
+            step(north, Vec2::new(1.0 + TAU, FRAC_PI_2), below, true),
+            None,
+            "whole periods"
+        );
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
+        assert_eq!(
+            cylinder.pole_move(north, Vec2::new(3.0, FRAC_PI_2), below, 1e-5, true),
+            None
+        );
     }
 
     #[test]

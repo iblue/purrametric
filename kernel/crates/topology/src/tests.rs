@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{
-    Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
-    SurfaceCurve, SurfaceEval, Torus,
+    Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Sphere,
+    Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
@@ -432,7 +432,7 @@ fn a_planned_loop_has_the_range_and_winding_of_the_created_one() {
             for (lane, planned) in l.lanes().zip(&spec.lanes) {
                 assert_eq!(planned.range(&world), lane.range());
             }
-            assert_eq!(spec.winding(&world, mantle.surface()), l.winding());
+            assert_eq!(spec.winding(&world, mantle.surface(), mantle.facing()), l.winding());
         }
     }
 }
@@ -2794,9 +2794,11 @@ fn an_edge_leaves_each_of_its_vertices_along_its_curve_away_from_it() {
 
 /// A cone (radius 1 at v = 0, half angle π/4) as a face with one loop: the arc of the circle at v = 0 from u = 0 to
 /// π, the generator at u = π down to the apex, and the generator at u = 0 back up, so that the third lane begins half
-/// a turn from where the second ends, at the apex. `shift` moves the curve of the second lane in the parameter plane.
+/// a turn from where the second ends, at the apex. The loop runs clockwise in the parameter plane, so the face is the
+/// triangle facing inwards (the apex passed back from π to 0) and the rest of the cone, around the apex, facing
+/// outwards (the apex passed on from π to 2π). `shift` moves the curve of the second lane in the parameter plane.
 /// Returns the face.
-fn cone_triangle(world: &mut World, shift: Vec2) -> FaceId {
+fn cone_triangle(world: &mut World, shift: Vec2, facing: Facing) -> FaceId {
     let body = world.add_body(BodyKind::Solid, name(1));
     let shell = world.add_shell(body);
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
@@ -2847,16 +2849,29 @@ fn cone_triangle(world: &mut World, shift: Vec2) -> FaceId {
             pcurve: generator(0.0, apex_v, 1.0),
         },
     ];
-    world.add_face(shell, surface, Facing::Outward, name(2), None, vec![LoopSpec { lanes }])
+    world.add_face(shell, surface, facing, name(2), None, vec![LoopSpec { lanes }])
 }
 
 #[test]
 fn a_loop_is_aligned_where_its_curves_form_a_chain_and_anywhere_along_a_pole() {
     let mut world = World::new();
-    let triangle = cone_triangle(&mut world, Vec2::ZERO);
+    let triangle = cone_triangle(&mut world, Vec2::ZERO, Facing::Inward);
     let at_apex = world.face(triangle).loops().next().expect("a loop");
-    assert!(at_apex.is_aligned(), "the jump of half a turn lies at the apex");
+    assert!(at_apex.is_aligned(), "the jump of half a turn back lies at the apex");
     assert_eq!(at_apex.winding(), (0, 0));
+    // The rest of the cone lies on the other side of the same curves: around the apex, the jump runs the other way.
+    let rest = cone_triangle(&mut world, Vec2::ZERO, Facing::Outward);
+    let around = world.face(rest).loops().next().expect("a loop");
+    assert!(
+        !around.is_aligned(),
+        "the jump back at the apex leaves the rest of the cone on the right"
+    );
+    // The winding takes the move along the apex with the face on its side, on over the other half turn: once around.
+    assert_eq!(
+        around.winding(),
+        (1, 0),
+        "a band around the apex in the parameter plane"
+    );
     world.check_aligned(triangle);
     let body = cube(&mut world, 3);
     let top = face_at_height(&world, body, 1.0);
@@ -2869,7 +2884,7 @@ fn a_loop_is_aligned_where_its_curves_form_a_chain_and_anywhere_along_a_pole() {
 #[test]
 fn a_loop_whose_lane_lies_a_period_off_is_not_aligned_and_a_bug_to_check() {
     let mut world = World::new();
-    let triangle = cone_triangle(&mut world, Vec2::new(TAU, 0.0));
+    let triangle = cone_triangle(&mut world, Vec2::new(TAU, 0.0), Facing::Inward);
     let shifted = world.face(triangle).loops().next().expect("a loop");
     assert!(
         !shifted.is_aligned(),
@@ -2878,8 +2893,70 @@ fn a_loop_whose_lane_lies_a_period_off_is_not_aligned_and_a_bug_to_check() {
     assert_eq!(
         shifted.winding(),
         (0, 0),
-        "read from its ends the loop does not show it"
+        "from the moves of its lanes and along the apex the loop does not show it"
     );
     let payload = Bug::guard(move || world.check_aligned(triangle)).expect_err("a lane a period off");
     assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
+/// A sphere of radius 1 about the origin as a face with one loop of two meridians between its poles, as a cut through
+/// its axis leaves it: up the meridian at u = `up` from the south pole to the north pole, then down the one at
+/// u = `down`. Returns the face, facing `facing`.
+fn sphere_between_meridians(world: &mut World, up: f64, down: f64, facing: Facing) -> FaceId {
+    let body = world.add_body(BodyKind::Solid, name(1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let surface = Surface::Sphere(Sphere::new(frame, 1.0));
+    let (south, north) = (surface.eval(0.0, -PI / 2.0), surface.eval(0.0, PI / 2.0));
+    let [vs, vn] = [south, north].map(|p| world.add_vertex(p, None, None));
+    let mut meridian = |u: f64| {
+        let out = surface.eval(u, 0.0);
+        let plane = Frame::new(Vec3::ZERO, out.cross(Vec3::Z), out).expect("not parallel");
+        world.add_edge(
+            Curve::Circle(Circle::new(plane, 1.0)),
+            -PI / 2.0,
+            PI / 2.0,
+            Some(vs),
+            Some(vn),
+            None,
+            None,
+        )
+    };
+    let (a, b) = (meridian(up), meridian(down));
+    let lanes = vec![
+        LaneSpec {
+            edge: a,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(Vec2::new(up, 0.0), Vec2::new(0.0, 1.0))),
+        },
+        LaneSpec {
+            edge: b,
+            direction: Direction::Against,
+            pcurve: PCurve::Line2(Line2::new(Vec2::new(down, 0.0), Vec2::new(0.0, 1.0))),
+        },
+    ];
+    world.add_face(shell, surface, facing, name(2), None, vec![LoopSpec { lanes }])
+}
+
+#[test]
+fn a_loop_runs_along_a_pole_with_its_face_on_its_side_and_so_does_not_wind_around_it() {
+    // Two meridians half a turn apart bound a hemisphere. Facing outwards, the face lies left of the meridian up at
+    // 3π/2, at u < 3π/2: the loop runs back along the north pole to the meridian down at π/2, aligned so, and
+    // forward along the south pole back to the start, which closes the chain without a turn. The difference of the
+    // ends of the chain was half a turn, which rounding made one. The same curves facing inwards bound the other
+    // hemisphere and run along the poles the other way, down at 5π/2. Planned loops give the same windings.
+    let up = 1.5 * PI;
+    for (facing, aligned, other) in [(Facing::Outward, up - PI, up + PI), (Facing::Inward, up + PI, up - PI)] {
+        let mut world = World::new();
+        for (down, is_aligned) in [(aligned, true), (other, false), (aligned + 2.0 * TAU, false)] {
+            let face = sphere_between_meridians(&mut world, up, down, facing);
+            let l = world.face(face).loops().next().expect("a loop");
+            assert_eq!(l.is_aligned(), is_aligned, "{facing:?} down at {down}");
+            assert_eq!(l.winding(), (0, 0), "{facing:?} down at {down}");
+            let spec = LoopSpec {
+                lanes: l.lanes().map(|lane| lane.spec()).collect(),
+            };
+            assert_eq!(spec.winding(&world, world.face(face).surface(), facing), (0, 0));
+        }
+    }
 }

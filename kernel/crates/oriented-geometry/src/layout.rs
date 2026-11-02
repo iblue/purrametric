@@ -12,12 +12,12 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_between, periods_from};
+use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2, classify, compare_exact,
     larger_exact, same_parameter,
 };
-use pm_topology::{FaceRef, LaneRef, LoopRef};
+use pm_topology::{FaceRef, Facing, LaneRef, LoopRef};
 
 use crate::sign;
 use crate::{OrientedFaceRef, OrientedLoopRef};
@@ -228,24 +228,26 @@ pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
     })
 }
 
-/// True if the chain of the curves of `l` in the parameter plane jumps along a pole somewhere: at a junction (the
-/// last lane with the first too) whose lanes lie apart by other than whole periods in a periodic direction, at a pole
-/// within the tolerance of the vertex there ([`Surface::is_pole`]). Every value of the coordinate that contracts at
-/// a pole is the same point, so the chain may continue anywhere along it ([`LoopRef::is_aligned`]).
+/// True if the chain of the curves of `l` in the parameter plane runs along a pole somewhere: at a junction (the last
+/// lane with the first too) where the loop moves along a pole with its face on its side ([`Surface::pole_move`]).
+/// Every value of the coordinate that contracts at a pole is the same point, so no curve covers that move.
 ///
 /// # Cost
-/// Two evaluations of curves in the parameter plane per lane; the test for a pole at every junction whose lanes lie
-/// apart by other than whole periods.
+/// Two evaluations of curves in the parameter plane per lane; at a junction whose lanes lie apart by other than whole
+/// periods the test for a pole and the derivatives of the surface at the middle of the lane before.
 fn jumps_along_a_pole(l: LoopRef<'_>) -> bool {
-    let surface = l.face().surface();
-    let (pu, pv) = surface.periods();
-    let whole = |g: f64, p: Option<f64>| p.is_none_or(|p| same_parameter(g, p * periods_between(0.0, g, p)));
+    let face = l.face();
+    let surface = face.surface();
+    let left = face.facing() == Facing::Outward;
     let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
     lanes.iter().enumerate().any(|(k, lane)| {
         let next = lanes[(k + 1) % lanes.len()];
-        let (end, gap) = (lane.end_uv(), next.start_uv() - lane.end_uv());
         let tol = lane.end_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
-        !(whole(gap.x, pu) && whole(gap.y, pv)) && surface.is_pole(end, tol)
+        let (t0, t1) = lane.range();
+        let middle = lane.pcurve().eval((t0 + t1) / 2.0);
+        surface
+            .pole_move(lane.end_uv(), next.start_uv(), middle, tol, left)
+            .is_some()
     })
 }
 

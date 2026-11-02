@@ -39,6 +39,11 @@ impl LoopPiece {
     fn end(&self) -> Vec2 {
         self.pcurve.eval(if self.reversed { self.t0 } else { self.t1 })
     }
+
+    /// The point at the middle of the range, the side of a pole line the piece lies on.
+    fn middle(&self) -> Vec2 {
+        self.pcurve.eval((self.t0 + self.t1) / 2.0)
+    }
 }
 
 /// See [`crate::GeometricAlgorithmsSurface::align_loop`]. Every curve is moved once, by the sum of the shift that
@@ -46,8 +51,15 @@ impl LoopPiece {
 /// only.
 ///
 /// # Cost
-/// O(pieces): two evaluations per piece, one allocation for the result.
-pub(crate) fn align_loop(surface: &Surface, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve> {
+/// O(pieces): two evaluations per piece, one allocation for the result; at a junction that jumps along a pole the
+/// test for the pole and the first derivatives at the middle of the piece before.
+pub(crate) fn align_loop(
+    surface: &Surface,
+    pieces: &[LoopPiece],
+    anchor: Option<Vec2>,
+    left: bool,
+    tol: f64,
+) -> Vec<PCurve> {
     let (pu, pv) = surface.periods();
     if (pu.is_none() && pv.is_none()) || pieces.is_empty() {
         return pieces.iter().map(|p| p.pcurve.clone()).collect();
@@ -68,15 +80,27 @@ pub(crate) fn align_loop(surface: &Surface, pieces: &[LoopPiece], anchor: Option
     let mut counts = Vec::with_capacity(pieces.len());
     counts.push((0.0, 0.0));
     let mut previous_end = pieces[0].end();
+    let mut previous_middle = pieces[0].middle();
     for piece in &pieces[1..] {
         let start = piece.start();
-        let count = (
+        let mut count = (
             pu.map_or(0.0, |p| periods_between(start.x, previous_end.x, p)),
             pv.map_or(0.0, |p| periods_between(start.y, previous_end.y, p)),
         );
+        // At a pole the next piece follows the move along it that keeps the region on its side, not the nearest copy.
+        if let Some((k, step)) = surface.pole_move(previous_end, start, previous_middle, tol, left) {
+            let p = period.component(k);
+            let whole = periods_between(start.component(k), previous_end.component(k) + step, p);
+            if k == 0 {
+                count.0 = whole;
+            } else {
+                count.1 = whole;
+            }
+        }
         counts.push(count);
-        let end = piece.end();
-        previous_end = Vec2::new(end.x + count.0 * period.x, end.y + count.1 * period.y);
+        let shift = Vec2::new(count.0 * period.x, count.1 * period.y);
+        previous_end = piece.end() + shift;
+        previous_middle = piece.middle() + shift;
     }
     let first = pieces[0].start();
     let shift = |from: f64, period: Option<f64>, to: Option<f64>| {
@@ -110,8 +134,8 @@ pub(crate) fn align_loop(surface: &Surface, pieces: &[LoopPiece], anchor: Option
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use pm_geometry::{Cylinder, Frame, Line2, Plane};
-    use pm_numerics::Vec3;
+    use pm_geometry::{Cylinder, Frame, Line2, Plane, Sphere};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
     use super::*;
 
@@ -156,7 +180,7 @@ mod tests {
                 reversed: true,
             },
         ];
-        let aligned = align_loop(&cylinder(), &pieces, None);
+        let aligned = align_loop(&cylinder(), &pieces, None, true, LINEAR_RESOLUTION);
         let travelled: Vec<LoopPiece> = pieces
             .iter()
             .zip(&aligned)
@@ -181,7 +205,7 @@ mod tests {
             t1: 0.5 + TAU,
             reversed: false,
         }];
-        let aligned = align_loop(&cylinder(), &pieces, None);
+        let aligned = align_loop(&cylinder(), &pieces, None, true, LINEAR_RESOLUTION);
         assert!((aligned[0].eval(0.5) - Vec2::new(0.5, 2.0)).length() < 1e-12);
     }
 
@@ -203,8 +227,8 @@ mod tests {
             },
         ];
         let anchor = Vec2::new(1.0 - 2.0 * TAU, 0.0);
-        let anchored = align_loop(&cylinder(), &pieces, Some(anchor));
-        let free = align_loop(&cylinder(), &pieces, None);
+        let anchored = align_loop(&cylinder(), &pieces, Some(anchor), true, LINEAR_RESOLUTION);
+        let free = align_loop(&cylinder(), &pieces, None, true, LINEAR_RESOLUTION);
         assert!((anchored[0].eval(0.0) - anchor).length() < 1e-12);
         assert!((anchored[0].eval(1.0) - anchored[1].eval(0.0)).length() < 1e-12);
         for (a, f) in anchored.iter().zip(&free) {
@@ -212,7 +236,10 @@ mod tests {
             assert!((d.x + 2.0 * TAU).abs() < 1e-12 && d.y.abs() < 1e-12, "{d:?}");
         }
         // Anchored where the chain lies without one: the same chain.
-        assert_eq!(align_loop(&cylinder(), &pieces, Some(free[0].eval(0.0))), free);
+        assert_eq!(
+            align_loop(&cylinder(), &pieces, Some(free[0].eval(0.0)), true, LINEAR_RESOLUTION),
+            free
+        );
     }
 
     #[test]
@@ -226,11 +253,42 @@ mod tests {
             t1: 1.0,
             reversed: false,
         }];
-        assert_eq!(align_loop(&plane, &pieces, None), vec![pieces[0].pcurve.clone()]);
         assert_eq!(
-            align_loop(&plane, &pieces, Some(Vec2::new(5.0, 5.0))),
+            align_loop(&plane, &pieces, None, true, LINEAR_RESOLUTION),
             vec![pieces[0].pcurve.clone()]
         );
-        assert!(align_loop(&cylinder(), &[], None).is_empty());
+        assert_eq!(
+            align_loop(&plane, &pieces, Some(Vec2::new(5.0, 5.0)), true, LINEAR_RESOLUTION),
+            vec![pieces[0].pcurve.clone()]
+        );
+        assert!(align_loop(&cylinder(), &[], None, true, LINEAR_RESOLUTION).is_empty());
+    }
+
+    #[test]
+    fn a_loop_through_the_poles_runs_along_them_with_its_region_on_its_side() {
+        // Up the meridian at 3π/2, down the one delivered at 5π/2: half a turn either way at the north pole. With the
+        // region on the left (u < 3π/2) the loop runs back along the pole, and the meridian down moves to π/2; with
+        // the region on the right it stays at 5π/2.
+        let sphere = Surface::Sphere(Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        let up = 3.0 * FRAC_PI_2;
+        let meridian = |u: f64, reversed: bool| LoopPiece {
+            pcurve: line(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)),
+            t0: -FRAC_PI_2,
+            t1: FRAC_PI_2,
+            reversed,
+        };
+        let pieces = [meridian(up, false), meridian(up + PI, true)];
+        for (left, down) in [(true, up - PI), (false, up + PI)] {
+            let aligned = align_loop(&sphere, &pieces, None, left, LINEAR_RESOLUTION);
+            assert_eq!(aligned[0], pieces[0].pcurve, "the first piece lies in [0, 2π) already");
+            assert!(
+                (aligned[1].eval(0.0).x - down).abs() < 1e-12,
+                "{left}: {:?}",
+                aligned[1].eval(0.0)
+            );
+        }
     }
 }
