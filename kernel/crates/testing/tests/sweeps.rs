@@ -779,3 +779,60 @@ fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_two_millimetres
 fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_quarter_millimetre_up_to_a_hundred_but_its_gap() {
     sweep_start_edge(START_EDGE_STEP);
 }
+
+/// The round of the rim of a wall lower than the radius, by default: the ball rolls along the foot of the wall.
+const WALL_TEST: &str = "fillet/rim-of-a-wall-on-a-plate-rounded-beyond-its-height-r10";
+
+/// The same round keeping every overflowed edge.
+const WALL_KEEPING_THE_EDGE_TEST: &str =
+    "fillet/rim-of-a-wall-on-a-plate-rounded-beyond-its-height-r10-keeping-the-edge";
+
+/// The step of the sweeps of the round of the rim of the wall, in mm: half a millimetre, fine enough to see a decision
+/// that tips between neighbouring radii, and the 28 radii of a sweep stay within a second.
+const WALL_STEP: f64 = 0.5;
+
+/// The smallest radius of the sweeps of the round of the rim of the wall: half a step above the height of the wall, 6,
+/// up to which the round fits on the wall and overflows nothing.
+const WALL_SMALLEST: f64 = 6.5;
+
+/// The largest radius of the sweeps of the round of the rim of the wall: 20, three times the height of the wall and
+/// beyond the radius at which the round takes the whole top of the wall ([`WALL_TOP_GONE`]).
+const WALL_LARGEST: f64 = 20.0;
+
+/// The radius from which the round of the rim of the wall takes its whole top: its contact line on the top lies at
+/// x = √(r² − (r − h)²) from the face of the wall, h = 6 the height, and reaches the far side of the wall, 14, at
+/// r = (14² + 6²) / 12 = 19.33. Beyond it the face behind the far rim of the top cuts the round, and the top is gone.
+const WALL_TOP_GONE: f64 = 232.0 / 12.0;
+
+/// The faces of the body with the round of the rim of the wall while the top stays, and once the round takes it.
+const WALL_FACES: (u32, u32) = (10, 9);
+
+/// The radii of the sweeps of the round of the rim of the wall, from [`WALL_SMALLEST`] to [`WALL_LARGEST`] in steps of
+/// [`WALL_STEP`].
+fn wall_radii() -> Vec<f64> {
+    radii(WALL_STEP, WALL_LARGEST)
+        .into_iter()
+        .filter(|&r| r > WALL_SMALLEST - WALL_STEP / 2.0)
+        .collect()
+}
+
+/// Sweeps the round of the rim of the wall of the test `test` over [`wall_radii`]: it builds at every radius with a
+/// falling volume and the faces of [`WALL_FACES`].
+fn sweep_wall(test: &str) {
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(test), "Fillet 1", &wall_radii())
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    let (kept, gone) = WALL_FACES;
+    assert_faces(&points, |r| if r < WALL_TOP_GONE { kept } else { gone });
+}
+
+#[test]
+fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_rolls_along_its_foot_at_every_radius() {
+    sweep_wall(WALL_TEST);
+}
+
+#[test]
+fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_keeping_the_edges_rolls_along_its_foot_at_every_radius() {
+    sweep_wall(WALL_KEEPING_THE_EDGE_TEST);
+}

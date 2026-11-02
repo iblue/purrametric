@@ -1,0 +1,15 @@
+description = "The wall of fillet/rim-of-a-wall-on-a-plate-rounded-below-its-height-r5 (14 thick, 6 high, 40 long on a plate 60 x 40 x 6), its top edge on the plate side rounded with r = 10, more than the wall is high: the contact line on the wall would lie 4 below the plate, so the round overflows the concave edge at the foot of the wall, an edge of the opposite convexity, along its whole length. The ball rolls along the foot edge (a cliff edge), which stays, from end to end of the chain, and the end faces cut the round beyond the ends of the foot edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 17145.710516682848
+area = 6474.391262528615
+centroid = [1.2953644508671374, -20.0, -2.0877132394282443]
+
+[budget.time_ms]
+"Fillet 1" = 30

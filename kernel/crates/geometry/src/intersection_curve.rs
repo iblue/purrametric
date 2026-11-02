@@ -1412,7 +1412,11 @@ impl TracedBranch {
             let next = match self.step(&node, direction, sign) {
                 Step::Node(next) => next,
                 Step::Bound(next, reason) => {
-                    nodes.push(next);
+                    // A step onto the bound shorter than the linear resolution (the node lies at the bound already)
+                    // ends the branch at the node: a second node there would bound a piece of no length.
+                    if !next.position.coincides(node.position, LINEAR_RESOLUTION) {
+                        nodes.push(next);
+                    }
                     limit = Some(reason);
                     break;
                 }

@@ -1,0 +1,16 @@
+# Checked: the same body as fillet/rim-of-a-wall-on-a-plate-rounded-beyond-its-height-r10, 17145.711.
+description = "The round of fillet/rim-of-a-wall-on-a-plate-rounded-beyond-its-height-r10 (the top edge of a wall 14 thick and 6 high on a plate, r = 10) keeping every overflowed edge: the foot edge it overflows has the opposite convexity, which the defaults keep as well, so the ball rolls along it as there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 17145.710516682848
+area = 6474.391262528615
+centroid = [1.2953644508671374, -20.0, -2.0877132394282443]
+
+[budget.time_ms]
+"Fillet 1" = 30

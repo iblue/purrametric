@@ -16,7 +16,9 @@
 //!
 //! A contact curve that leaves its support over a sharp edge the table of overflows gives as a cliff edge turns into a
 //! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball reaches the face beyond the edge or
-//! rolls back onto the support ([`cliff_end`]); the contact curve of that piece is the edge itself.
+//! rolls back onto the support ([`cliff_end`]); the contact curve of that piece is the edge itself, and free beyond a
+//! vertex of the edge, where a piece that rolls along the edge over the whole chain reaches beyond the ends of the
+//! chain for the faces there to cut it ([`Builder::cliff_segments`]).
 //!
 //! Deviation: a corner where no sphere fits (the setback patch), a cliff edge at the end of a piece and a ring edge whose contact curve
 //! runs along the boundary of its support, crosses a smooth edge of it or meets the contact curve of another piece fail
@@ -3706,30 +3708,7 @@ impl<'w> Builder<'w> {
             }]);
         }
         if let Some(edge) = piece.rolls_on[side] {
-            for (u, corner) in [(a, ends[0]), (b, ends[1])] {
-                let e = self.world.edge(edge);
-                let (at, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-                let on = match vertex_at(e, at) {
-                    Some(v) => CornerOn::Vertex(v),
-                    None => CornerOn::Edge(edge, at),
-                };
-                let c = &mut self.corners.corners[corner];
-                if matches!(c.on, CornerOn::Nothing) {
-                    c.on = on;
-                }
-                // The edge splits here, and the contact curve of the piece beyond ends here: the corner holds both.
-                let tol = contact.tolerance();
-                self.corners.enclose(corner, e.curve().eval(at), tol);
-                self.corners.enclose(corner, contact.curve.eval(u), tol);
-            }
-            return Ok(vec![Segment {
-                t0: a,
-                t1: b,
-                start: ends[0],
-                end: ends[1],
-                kind: SheetCurveKind::OnEdge(edge),
-                on_edge: None,
-            }]);
+            return Ok(self.cliff_segments(piece, side, edge, ends));
         }
         let face = self.world.face(support);
         let crossings = self.contact_crossings((index, piece), side)?;
@@ -4126,6 +4105,95 @@ impl<'w> Builder<'w> {
             self.lay_on_edge(face, piece, contact, &crossings, segment);
         }
         Ok(out)
+    }
+
+    /// The segments of the contact curve `side` of a piece whose ball rolls along the cliff edge `edge` there, between
+    /// the corners `ends` at the ends of its range: `OnEdge` where the contact point lies on the edge, split at every
+    /// vertex of the edge inside the range, and `Free` beyond such a vertex, where the contact point runs on along the
+    /// continuation of the curve of the edge. The piece reaches beyond a vertex where the cliff lies at the end of its
+    /// chain: the round of the rim of a wall lower than the radius rolls along the foot of the wall over the whole
+    /// edge, and its extension beyond the ends of the chain borders nothing; the end faces cut it there, from the
+    /// corner at the vertex at the foot to the corner where the other contact curve leaves its support. The corners at
+    /// the ends of the range lie on the edge where the contact point does, on nothing beyond a vertex.
+    ///
+    /// Decision: the vertex is found on the contact curve by projecting it there, not the place on the edge from the
+    /// contact point: the projection onto the edge is clamped to its range and holds no place beyond it. Rejected: the
+    /// projection onto the curve of the edge over a range widened by the extension, whose width the curve of the edge
+    /// does not know.
+    ///
+    /// # Cost
+    /// Per vertex of the edge a projection onto the contact curve; per segment a projection onto the edge.
+    fn cliff_segments(&mut self, piece: &TracedPiece, side: usize, edge: EdgeId, ends: [usize; 2]) -> Vec<Segment> {
+        let contact = piece.contact(side);
+        let (a, b) = piece.range;
+        let e = self.world.edge(edge);
+        let tol = contact.tolerance();
+        // The vertices of the edge the contact curve passes inside the range, with their corners, in the order of u.
+        let mut splits: Vec<(f64, usize)> = Vec::new();
+        let mut seen: Vec<VertexId> = Vec::with_capacity(2);
+        for v in e.vertices() {
+            if seen.contains(&v.id()) {
+                continue;
+            }
+            seen.push(v.id());
+            let (u, distance) = contact.curve.project(v.point(), a, b);
+            let on_curve = compare_with_tolerance(distance, 0.0, tol + v.tolerance()) != Comparison::Greater;
+            if !on_curve || !inside(a, b, u) {
+                continue;
+            }
+            let corner = self.corners.add(v.point(), tol, CornerOn::Vertex(v.id()));
+            self.corners.enclose(corner, contact.curve.eval(u), tol);
+            splits.push((u, corner));
+        }
+        splits.sort_by(|p, q| {
+            compare_exact(
+                p.0,
+                q.0,
+                "parameters of distinct vertices on one contact curve, sorted exactly",
+            )
+        });
+        // The place on the edge of the contact point at u, and the vertex where that place is clamped to an end.
+        let on_edge = |u: f64| {
+            let (at, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
+            (at, vertex_at(e, at))
+        };
+        for (u, corner) in [(a, ends[0]), (b, ends[1])] {
+            let (at, vertex) = on_edge(u);
+            let point = contact.curve.eval(u);
+            // Beyond a vertex the contact point lies on the continuation of the curve, off the edge.
+            if compare_with_tolerance(point.dist(e.curve().eval(at)), 0.0, tol + e.tolerance()) == Comparison::Greater {
+                continue;
+            }
+            let on = match vertex {
+                Some(v) => CornerOn::Vertex(v),
+                None => CornerOn::Edge(edge, at),
+            };
+            let c = &mut self.corners.corners[corner];
+            if matches!(c.on, CornerOn::Nothing) {
+                c.on = on;
+            }
+            // The edge splits here, and the contact curve of the piece beyond ends here: the corner holds both.
+            self.corners.enclose(corner, e.curve().eval(at), tol);
+            self.corners.enclose(corner, point, tol);
+        }
+        let mut out = Vec::with_capacity(splits.len() + 1);
+        let mut from = (a, ends[0]);
+        for to in splits.into_iter().chain([(b, ends[1])]) {
+            let (_, vertex) = on_edge((from.0 + to.0) / 2.0);
+            out.push(Segment {
+                t0: from.0,
+                t1: to.0,
+                start: from.1,
+                end: to.1,
+                kind: match vertex {
+                    Some(_) => SheetCurveKind::Free,
+                    None => SheetCurveKind::OnEdge(edge),
+                },
+                on_edge: None,
+            });
+            from = to;
+        }
+        out
     }
 
     /// Makes `segment` of a contact curve the edge it lies on, where it lies inside its support but a crossing along the
@@ -5365,7 +5433,7 @@ impl<'w> Builder<'w> {
     /// parameter of the edge.
     fn contact_use(&mut self, piece: &TracedPiece, side: usize, s: Segment) -> Result<SheetUse, BlendError> {
         let contact = piece.contact(side);
-        if let Some(edge) = piece.rolls_on[side] {
+        if let (Some(edge), SheetCurveKind::OnEdge(_)) = (piece.rolls_on[side], &s.kind) {
             return self.cliff_use(piece, side, edge, &s);
         }
         if let Some(on_edge) = s.on_edge {
