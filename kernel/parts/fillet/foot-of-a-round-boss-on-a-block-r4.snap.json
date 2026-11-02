@@ -85,11 +85,11 @@
         "CurveSurfaceIntersections": 10,
         "LeafCopies": 5,
         "MarchingSteps": 128,
-        "NewtonSolves": 371,
-        "NewtonSteps": 446,
+        "NewtonSolves": 325,
+        "NewtonSteps": 380,
         "Projections": 44,
         "SubdivisionPairs": 23,
-        "SurfaceEvaluations": 3122,
+        "SurfaceEvaluations": 2780,
         "SurfaceIntersections": 1
       }
     }

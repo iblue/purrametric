@@ -17,7 +17,7 @@ use crate::surface::Surface;
 /// How many spans of a surface ([`SurfaceEval::span_widths`]) the window about the start of a search near it reaches in
 /// each direction, within which the ends of the surface bound the search ([`Surface::search_window`]): as far as a step
 /// of tracing moves the parameters of each surface at most, 1 / [`MARCH_STEPS_PER_SPAN`] of a span. The corrector of a
-/// step moves its point by at most [`crate::MARCH_MAX_ANGLE`] times the step from its start, the predictor, so the
+/// step moves its point by at most [`crate::MARCH_TARGET_ANGLE`] times the step from its start, the predictor, so the
 /// solution lies within a tenth of the window; the rest is room for the path of Newton to it. A larger window would
 /// see no other end for such a search, but on a blend surface fitted in one span over its edge it reaches the chunks of
 /// the fit beyond the edge two edge lengths away. Depends on [`MARCH_STEPS_PER_SPAN`].

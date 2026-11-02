@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "6e2214b6a58c69c8",
+  "hash": "97afe36260b9db22",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 78,
       "vertices": 50,
       "genus": 2,
-      "volume": 19890.3910763826,
-      "area": 8470.014766502944,
+      "volume": 19890.39107638723,
+      "area": 8470.014766504979,
       "centroid": [
-        -0.005893169786005201,
-        -0.9971509546099943,
-        6.413306162523293
+        -0.00589316979104029,
+        -0.9971509545993037,
+        6.413306162532788
       ],
       "min": [
-        -20.000045568571142,
+        -20.00016881674358,
         -20.000000000000014,
         -4.0
       ],
       "max": [
         20.0,
         20.0,
-        41.000000004960434
+        41.00000000043953
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Left, Sketch 1 / Arc 6 Left)›)",
@@ -91,19 +91,19 @@
       "counters": {
         "CandidatePairs": 287,
         "Classifications": 1445,
-        "CurveEvaluations": 28477,
+        "CurveEvaluations": 28179,
         "CurveSurfaceIntersections": 206,
         "FaceIntersections": 79,
         "LeafCopies": 31,
-        "MarchingSteps": 1037,
-        "NewtonSolves": 3267,
-        "NewtonSteps": 3026,
-        "NotConverged": 2,
-        "Projections": 4770,
-        "QuadratureIntervals": 120,
-        "RootSteps": 1590,
+        "MarchingSteps": 913,
+        "NewtonSolves": 2542,
+        "NewtonSteps": 2404,
+        "NotConverged": 4,
+        "Projections": 4774,
+        "QuadratureIntervals": 101,
+        "RootSteps": 1594,
         "SubdivisionPairs": 264,
-        "SurfaceEvaluations": 29113,
+        "SurfaceEvaluations": 24201,
         "SurfaceIntersections": 79
       }
     }

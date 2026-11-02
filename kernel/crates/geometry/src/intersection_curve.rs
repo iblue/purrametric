@@ -6,11 +6,11 @@
 //!
 //! **Tracing a branch.** A step from a node: the tangent T = n_a × n_b / |n_a × n_b| (with n_a, n_b the normals of a
 //! and b), the curvature vector κ = α · n_a + β · n_b with α + c · β = κ_a and c · α + β = κ_b (c = n_a · n_b, κ_a and
-//! κ_b the normal curvatures of a and b along T); the step width h = [`MARCH_MAX_ANGLE`] / |κ|, at most so large that
+//! κ_b the normal curvatures of a and b along T); the step width h = [`MARCH_TARGET_ANGLE`] / |κ|, at most so large that
 //! (u, v) of each surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of the width of its span;
 //! the predictor p = x + h · T + h²/2 · κ with (u, v) from the displacement by the derivatives of both surfaces; the
 //! corrector pulls p onto both surfaces in the plane through p perpendicular to T. A step is halved where the corrector
-//! does not converge, moves p further than h · [`MARCH_MAX_ANGLE`] (it would have found another branch) or the tangent
+//! does not converge, moves p further than h · [`MARCH_TARGET_ANGLE`] (it would have found another branch) or the tangent
 //! turns by more than [`MARCH_MAX_ANGLE`]. Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam
 //! of a periodic surface (unrolled).
 //!
@@ -80,11 +80,41 @@ use crate::periodic::{periods_between, periods_up_to, representative_from};
 use crate::pieces::{Coefficients, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
 use crate::surface::Surface;
 
-/// The largest turn of the tangent per step of tracing, in rad. The predictor of second order then meets the branch
-/// within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by h · θ = h/10, sixty times
-/// more than expected, before the step counts as a jump to another branch. A full circle gets about 63 nodes, between
-/// which a quintic piece deviates from the circle by about R · θ⁶ / 46080 ≈ R · 2·10⁻¹¹, far below [`FIT_ACCURACY`].
-pub const MARCH_MAX_ANGLE: f64 = 0.1;
+/// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
+/// order then meets the branch within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by
+/// h · θ = h/10, sixty times more than expected, before the step counts as a jump to another branch. A full circle
+/// gets about 63 nodes.
+pub const MARCH_TARGET_ANGLE: f64 = 0.1;
+
+/// How much further the tangent may turn over a step than [`MARCH_TARGET_ANGLE`] before the step is halved, as a factor.
+///
+/// A width of h = θ / |κ| does not turn the tangent by θ where the curvature stays constant: the corrector ends the
+/// step in the plane h along the tangent, so it turns by asin θ ≈ θ + θ³/6, 0.17 % more. With the target as the bound
+/// such a step failed outright, and so did every step where the curvature rose by the least along it, while the
+/// slightly shorter ones passed by their rounding. A failed step costs a whole attempt and leaves one of half the
+/// width: 45 % of the attempts failed and half of the steps ran at less than the full width. A margin carries both.
+/// Over the fillets of the part tests the instructions fall from 211.2 · 10⁹ without a margin to 187.8 at 1.05, 183.8
+/// at 1.1, 183.7 at 1.15 and 184.2 at 1.25: what a wider margin saves in attempts beyond 1.1, longer pieces cost in
+/// exact points, so 1.1 is where the gain ends.
+///
+/// Decision: the bound above the target, not the target below the bound. A target of 0.9 · θ keeps the turn at θ, but
+/// costs 10 % more nodes for the same margin: −9.5 % instructions against −12.3 %. Rejected for that; the turn of θ is
+/// no limit of its own, only the error of a piece depends on it, see [`MARCH_MAX_ANGLE`].
+/// Every question about the turn of a step reads the one bound: a margin only in the step let a last step pass that
+/// the return to the seed refused, and the branch ran past its seed (`Internal.Inconsistent` in six part tests at 1.25,
+/// none with the same bound at all three places).
+pub const MARCH_ANGLE_MARGIN: f64 = 1.1;
+
+/// The largest turn of the tangent over a step of tracing, in rad: [`MARCH_TARGET_ANGLE`] with [`MARCH_ANGLE_MARGIN`].
+/// A step that turns further is halved, and the return of a branch to its seed and the end of a zone of touch are steps
+/// as well and keep to it.
+///
+/// Deviation: the largest turn lies above the turn a step aims at, for the reason at [`MARCH_ANGLE_MARGIN`]; the two were
+/// one number of 0.1 before. Between two nodes that far apart a quintic piece deviates from a circle of radius R by about
+/// R · φ⁶ / 46080 with φ the turn: R · 3.8·10⁻¹¹ at φ = 0.11, 1.8 times as much as at the target, and below
+/// [`FIT_ACCURACY`] up to a radius of 26 m. Beyond that, or on a curve whose curvature changes fast, the measurement at
+/// the middle of each piece adds a node.
+pub const MARCH_MAX_ANGLE: f64 = MARCH_TARGET_ANGLE * MARCH_ANGLE_MARGIN;
 
 /// The smallest step of tracing, in mm: [`MIN_FEATURE_FACTOR`] times the linear resolution, the minimum size at the
 /// smallest tolerance. A branch that needs shorter steps runs into a singular point or through a narrow pass below the
@@ -96,7 +126,7 @@ pub const MARCH_MIN_STEP: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 pub const MARCH_STEPS_PER_SPAN: f64 = 2.0;
 
 /// The most steps in a chunk of the guide. At the full turn per step a chunk is about a full circle (2π /
-/// [`MARCH_MAX_ANGLE`] ≈ 63): an intersection of the size of a face needs one or two chunks, and tracing runs at
+/// [`MARCH_TARGET_ANGLE`] ≈ 63): an intersection of the size of a face needs one or two chunks, and tracing runs at
 /// most one chunk further than needed.
 pub const GUIDE_CHUNK_STEPS: usize = 64;
 
@@ -852,7 +882,7 @@ impl SurfacePair {
         })
     }
 
-    /// The width of the next step from `node`: [`MARCH_MAX_ANGLE`] / |κ|, at most so large that (u, v) of each
+    /// The width of the next step from `node`: [`MARCH_TARGET_ANGLE`] / |κ|, at most so large that (u, v) of each
     /// surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of its span, and at most the model
     /// extent.
     fn step_width(&self, node: &GuideNode) -> f64 {
@@ -860,7 +890,7 @@ impl SurfacePair {
         // A step width is no measurement but a bound of the march: only a curvature or a rate of exactly zero has no
         // width to divide into, and the smallest of the widths bounds the step, a tie changing nothing.
         let mut h = match compare_exact(kappa, 0.0, "a length, not negative, whose zero alone bounds no width") {
-            Ordering::Greater => MARCH_MAX_ANGLE / kappa,
+            Ordering::Greater => MARCH_TARGET_ANGLE / kappa,
             Ordering::Less | Ordering::Equal => MODEL_EXTENT,
         };
         h = smaller_exact(h, MODEL_EXTENT, "widths of a step, the smallest of which bounds it");
@@ -978,7 +1008,7 @@ impl SurfacePair {
                         };
                         let near = compare_exact(
                             q.position.dist(node.position),
-                            h * (1.0 + MARCH_MAX_ANGLE),
+                            h * (1.0 + MARCH_TARGET_ANGLE),
                             "a distance against the bound of the march for a jump, with its margin",
                         ) != Ordering::Greater;
                         (ahead && near).then_some((q, Some((limit, side, axis))))
@@ -996,7 +1026,7 @@ impl SurfacePair {
                     .filter(|q| {
                         compare_exact(
                             q.position.dist(p),
-                            h * MARCH_MAX_ANGLE,
+                            h * MARCH_TARGET_ANGLE,
                             "a distance against the bound of the march for a jump, with its margin",
                         ) != Ordering::Greater
                     })

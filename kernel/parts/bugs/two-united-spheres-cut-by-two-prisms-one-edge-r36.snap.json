@@ -141,17 +141,17 @@
       "feature": "Fillet 29",
       "counters": {
         "Classifications": 22,
-        "CurveEvaluations": 13854,
+        "CurveEvaluations": 12947,
         "CurveSurfaceIntersections": 12,
         "LeafCopies": 14,
-        "MarchingSteps": 424,
-        "NewtonSolves": 1387,
-        "NewtonSteps": 1742,
-        "Projections": 1115,
+        "MarchingSteps": 278,
+        "NewtonSolves": 884,
+        "NewtonSteps": 993,
+        "Projections": 1116,
         "QuadratureIntervals": 897,
-        "RootSteps": 1369,
+        "RootSteps": 1405,
         "SubdivisionPairs": 144,
-        "SurfaceEvaluations": 17193,
+        "SurfaceEvaluations": 12445,
         "SurfaceIntersections": 2
       }
     }

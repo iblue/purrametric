@@ -95,7 +95,7 @@ ssi.clean | 6 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.94e-9
 0: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9936
-ssi.guide | ahead: 46 nodes, step width 0.047 .. 0.105, ended by Boundary(3.186838425487271, None)
+ssi.guide | ahead: 32 nodes, step width 0.094 .. 0.106, ended by Boundary(3.186838439838101, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of torus R=2.5 r=1 and plane over [0.0000, 3.1868], closed: false, seed 0 from its start
 ssi.skip | start at [2.0532061798122725, 2.486969785011497, 10.0] lies on a branch already traced
@@ -755,8 +755,8 @@ ssi.clean | 12 start points, 10 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.40e-9
 0: |r| = 5.828e-32
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.332e-15, sin θ = 0.9397
-ssi.guide | ahead: 38 nodes, step width 0.047 .. 0.105, ended by Boundary(2.394039470245579, None)
-ssi.guide | behind: 9 nodes, step width 0.047 .. 0.102, ended by Boundary(-0.7927987304158735, None)
+ssi.guide | ahead: 24 nodes, step width 0.094 .. 0.106, ended by Boundary(2.394039473208774, None)
+ssi.guide | behind: 9 nodes, step width 0.094 .. 0.103, ended by Boundary(-0.792798726055968, None)
 ssi.branch | branch 0: intersection of blend along circle r=1.4999999999999998 and plane over [-0.7928, 2.3940], closed: false, seed 0.0000000000000013322676295501878 from its start
 ssi.skip | start at [6.0855929026005, 2.486969785011497, 11.552557031323499] lies on a branch already traced
 ssi.skip | start at [6.0855929026005, 2.486969785011497, 10.447442968676501] lies on a branch already traced

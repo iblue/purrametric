@@ -92,13 +92,13 @@
         "CurveSurfaceIntersections": 14,
         "LeafCopies": 10,
         "MarchingSteps": 256,
-        "NewtonSolves": 642,
-        "NewtonSteps": 660,
+        "NewtonSolves": 602,
+        "NewtonSteps": 672,
         "Projections": 128,
         "QuadratureIntervals": 12,
         "RootSteps": 82,
         "SubdivisionPairs": 22,
-        "SurfaceEvaluations": 5335,
+        "SurfaceEvaluations": 5107,
         "SurfaceIntersections": 2
       }
     }

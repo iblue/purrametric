@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "eebe9d53f2f6d461",
+  "hash": "58369434062250d3",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 75,
       "vertices": 48,
       "genus": 1,
-      "volume": 1872386.362972208,
-      "area": 205475.88015174383,
+      "volume": 1872386.362971905,
+      "area": 205475.88015217782,
       "centroid": [
-        124.67434268169158,
-        5.179900828142805,
-        22.35053509627632
+        124.67434268140428,
+        5.179900828274422,
+        22.350535096164613
       ],
       "min": [
         0.0,
@@ -128,18 +128,18 @@
       "counters": {
         "CandidatePairs": 28,
         "Classifications": 28,
-        "CurveEvaluations": 5348,
+        "CurveEvaluations": 5225,
         "CurveSurfaceIntersections": 35,
         "FaceIntersections": 9,
         "LeafCopies": 26,
         "MarchingSteps": 256,
-        "NewtonSolves": 817,
-        "NewtonSteps": 830,
+        "NewtonSolves": 692,
+        "NewtonSteps": 811,
         "Projections": 655,
-        "QuadratureIntervals": 75,
+        "QuadratureIntervals": 67,
         "RootSteps": 1061,
         "SubdivisionPairs": 146,
-        "SurfaceEvaluations": 7653,
+        "SurfaceEvaluations": 6748,
         "SurfaceIntersections": 9
       }
     },
@@ -147,19 +147,19 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 74,
-        "CurveEvaluations": 71645,
-        "CurveSurfaceIntersections": 12,
+        "CurveEvaluations": 70719,
+        "CurveSurfaceIntersections": 13,
         "Fits": 78,
         "LeafCopies": 33,
-        "MarchingSteps": 64,
-        "NewtonSolves": 3255,
-        "NewtonSteps": 3806,
+        "MarchingSteps": 56,
+        "NewtonSolves": 3147,
+        "NewtonSteps": 3637,
         "NotConverged": 42,
-        "Projections": 6854,
-        "QuadratureIntervals": 1537,
+        "Projections": 6822,
+        "QuadratureIntervals": 1535,
         "RootSteps": 5797,
-        "SubdivisionPairs": 918,
-        "SurfaceEvaluations": 147664,
+        "SubdivisionPairs": 936,
+        "SurfaceEvaluations": 146272,
         "SurfaceIntersections": 5
       }
     }

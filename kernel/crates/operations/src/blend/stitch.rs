@@ -48,7 +48,9 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, SearchRegion};
+use pm_geometric_algorithms::{
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
+};
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{
@@ -109,6 +111,35 @@ struct SewCut {
     deviation: f64,
     /// Its edge, once it is one.
     edge: Option<EdgeId>,
+}
+
+impl SewCut {
+    /// The point at the end of this cut that the hit `hit` of it on `surface` (over the range `uv`) is one touch with,
+    /// if any: the hit only touches, and from it to that end the cut stays within its tolerance of the surface.
+    ///
+    /// Decision: such a hit has no place of its own. Where a cut runs into its end nearly tangent to the other piece,
+    /// its gap to that piece stays below the noise of the fits over the zone of the touch, and where in the zone the
+    /// gap is smallest says nothing: at the foot of the D-shaped boss at r = 0.4 the hit lay 3.8·10⁻⁵ mm from the end
+    /// of the cut, more than the tolerance of the point, or at the end exactly, depending on the nodes of the cut. A
+    /// hint there starts the cut of both pieces off the corner, and the regions no longer close. The end is the place
+    /// the construction knows. Rejected: the hit as a hint with the zone as its tolerance, which puts a tolerance of
+    /// the second order on the vertex; and the second order reach about the end, which needs the difference of the
+    /// curvatures for what two distances answer.
+    ///
+    /// # Cost
+    /// Up to four projections onto `surface`, only for a tangential hit.
+    fn end_of_touch(&self, hit: &CurveSurfacePoint, surface: &Surface, uv: Box2) -> Option<usize> {
+        if hit.contact != Contact::Tangential {
+            return None;
+        }
+        let [start, end] = self.ends?;
+        let on_surface =
+            |t: f64| classify(surface.project(self.curve.eval(t), uv).1, self.deviation) == Comparison::Within;
+        [(self.t0, start), (self.t1, end)]
+            .into_iter()
+            .find(|&(t, _)| on_surface(t) && on_surface((t + hit.t) / 2.0))
+            .map(|(_, point)| point)
+    }
 }
 
 /// What the rerouting of the crossing faces (C5) reads.
@@ -1788,6 +1819,14 @@ fn cut_pieces(
                 for p in x.points {
                     let place = other.locate(p.uv, p.position, cut.deviation);
                     if place == PiecePlace::Outside {
+                        continue;
+                    }
+                    if place == PiecePlace::Inside
+                        && let Some(end) = cut.end_of_touch(&p, &other.blended.surface, other_region)
+                    {
+                        if !through.iter().any(|&(_, q)| q == end) {
+                            through.push((points[end].position, end));
+                        }
                         continue;
                     }
                     points.push(SewPoint {
@@ -3938,11 +3977,12 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, TAU};
     use std::sync::Arc;
 
+    use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
     use pm_geometry::{
-        Circle, Cone, Curve, CurveEval, Frame, KnotVector, Line, Line2, NurbsSurface, PCurve, Plane, Sphere, Surface,
-        SurfaceEval,
+        Circle, Cone, Curve, CurveEval, Cylinder, Frame, KnotVector, Line, Line2, NurbsSurface, PCurve, Plane, Sphere,
+        Surface, SurfaceEval,
     };
-    use pm_numerics::{Box2, MIN_FEATURE_FACTOR, Vec2, Vec3, cos};
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, cos};
 
     use pm_topology::{Direction, World};
 
@@ -3957,6 +3997,55 @@ mod tests {
     /// The cone with its apex at v = 0, half angle 30°.
     fn pointed_cone() -> Surface {
         Surface::Cone(Cone::new(axes(), 0.0, FRAC_PI_6))
+    }
+
+    #[test]
+    fn a_tangential_hit_near_an_end_of_a_cut_is_one_touch_with_that_end() {
+        // A line tangent to a cylinder of radius 1 at its end t = 0: it stays within the tolerance of 10⁻⁵ of the
+        // cylinder for about 4.5·10⁻³ from there.
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), 1.0));
+        let cut = SewCut {
+            piece: 0,
+            other: SewOther::Piece(1),
+            curve: Curve::Line(Line::new(Vec3::X, Vec3::Y)),
+            on_piece: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            on_other: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            surfaces: [cylinder.clone(), cylinder.clone()],
+            t0: -1.0,
+            t1: 0.0,
+            ends: Some([3, 7]),
+            deviation: LINEAR_RESOLUTION,
+            edge: None,
+        };
+        let uv = Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(1.0, 2.0));
+        let hit = |t: f64, contact: Contact| CurveSurfacePoint {
+            t,
+            uv: Vec2::new(t, 0.0),
+            position: cut.curve.eval(t),
+            contact,
+        };
+        assert_eq!(
+            cut.end_of_touch(&hit(-0.001, Contact::Tangential), &cylinder, uv),
+            Some(7)
+        );
+        assert_eq!(cut.end_of_touch(&hit(0.0, Contact::Tangential), &cylinder, uv), Some(7));
+        assert_eq!(
+            cut.end_of_touch(&hit(-0.5, Contact::Tangential), &cylinder, uv),
+            None,
+            "the cut leaves the surface between the hit and the end"
+        );
+        assert_eq!(
+            cut.end_of_touch(&hit(-0.001, Contact::Transversal), &cylinder, uv),
+            None
+        );
+        let closed = SewCut {
+            ends: None,
+            ..cut.clone()
+        };
+        assert_eq!(
+            closed.end_of_touch(&hit(-0.001, Contact::Tangential), &cylinder, uv),
+            None
+        );
     }
 
     #[test]

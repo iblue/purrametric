@@ -421,7 +421,7 @@ ssi.clean | 13 start points, 13 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.98e-9
 0: |r| = 4.974e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9978
-ssi.guide | ahead: 114 nodes, step width 0.000 .. 7.146, ended by Loop
+ssi.guide | ahead: 75 nodes, step width 0.000 .. 7.189, ended by Loop
 ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=71.80119538446195 over [0.0000, 314.0380], closed: true, seed 0 from its start
 ssi.skip | start at [-54.389398716247754, -46.599131312673094, 5.0720732276808445] lies on a branch already traced
 ssi.skip | start at [-50.47367455877161, 50.72592061394822, 5.890739600450334] lies on a branch already traced
@@ -963,8 +963,8 @@ ssi.clean | 13 start points, 13 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.11e-9
 0: |r| = 7.105e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9109
-ssi.guide | ahead: 104 nodes, step width 0.000 .. 7.010, ended by Loop
-ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=78.12709814413807 over [0.0000, 243.4058], closed: true, seed 0 from its start
+ssi.guide | ahead: 70 nodes, step width 0.000 .. 7.172, ended by Loop
+ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=78.12709814413807 over [0.0000, 243.4059], closed: true, seed 0 from its start
 ssi.skip | start at [-62.109138818108036, -141.587594231641, 5.5616763198767885] lies on a branch already traced
 ssi.skip | start at [-55.982819242104526, -60.845571319890844, 5.5616763198767885] lies on a branch already traced
 ssi.skip | start at [-55.462827150429206, -60.41922608794723, 5.247879200296417] lies on a branch already traced

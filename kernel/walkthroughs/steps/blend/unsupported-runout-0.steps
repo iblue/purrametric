@@ -8,17 +8,17 @@ procedural.first | start Edge([Vec2 { x: 0.0, y: 0.8378574654221147 }, Vec2 { x:
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 20 spans, deviation 2.867e-7, of the contact points 2.888e-7
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 0.059374686862197004, y: 0.6651908864439668 }, Vec2 { x: 0.00021760497427491537, y: 0.8301183518922539 }]), radius 1
-procedural.march | 36 cross sections through the spans of the edge, stopped None
-procedural.fit | 70 spans, deviation 4.080e-8, of the contact points 2.698e-8
+procedural.first | start Edge([Vec2 { x: 0.05937468687617805, y: 0.6651908864447359 }, Vec2 { x: 0.0002176049715683536, y: 0.8301183521418527 }]), radius 1
+procedural.march | 26 cross sections through the spans of the edge, stopped None
+procedural.fit | 50 spans, deviation 3.852e-7, of the contact points 2.988e-7
 fold.symmetry | Rotation(Frame { origin: Vec3 { x: 0.0, y: 100.03747942527617, z: -17.768029804598704 }, x: Vec3 { x: 0.0, y: -0.9864990213549755, z: 0.1637671544164936 }, y: Vec3 { x: -1.0, y: -0.0, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.1637671544164936, z: -0.9864990213549755 }, mirrored: false }), both supports keep their shape: torus R=135.2555650252633 r=61.14509030399424, torus R=111.98037215276963 r=107.25306430720124; r = 1
 fold.section | 2 candidates for the centre, the nearest Some(Vec2 { x: 195.3543526093873, y: -0.330354188626508 })
 fold.surface | torus R=195.3543526093873 r=1
 fold.facing | normal Vec3 { x: -0.05641363600162281, y: -0.9869922837103933, z: -0.15054478924632 }, away from the centre Vec3 { x: -0.05641363600162253, y: -0.9869922837103933, z: -0.15054478924631995 }: reversed false
 fold.declined | EdgeWithoutSymmetry
 procedural.first | start Edge([Vec2 { x: 2.0769418098765935, y: 0.8378574653126507 }, Vec2 { x: -0.26578946399754233, y: 0.7997415466732714 }]), radius 1
-procedural.march | 36 cross sections through the spans of the edge, stopped None
-procedural.fit | 70 spans, deviation 4.080e-8, of the contact points 2.698e-8
+procedural.march | 26 cross sections through the spans of the edge, stopped None
+procedural.fit | 50 spans, deviation 1.602e-7, of the contact points 1.150e-7
 fold.declined | SupportChangesShape
 procedural.first | start Edge([Vec2 { x: -83.43378883561405, y: -1.0093054747995325 }, Vec2 { x: 2.076941809873252, y: 0.8378574652631303 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
@@ -40,11 +40,11 @@ procedural.first | start Section(1.5806391987498332, [Vec2 { x: 0.00901305666376
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 9.701e-15, of the contact points 2.842e-14
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(-14.915061146833136, [Vec2 { x: 0.005431577419852206, y: 0.8246109986723921 }, Vec2 { x: -83.5197733485513, y: 0.7199165034391566 }]), radius 1
+procedural.first | start Section(-14.915061146833146, [Vec2 { x: 0.00543157741985243, y: 0.8246109986723933 }, Vec2 { x: -83.51977334855128, y: 0.7199165034391706 }]), radius 1
 procedural.march | 5 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 1.206e-8, of the contact points 3.801e-9
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(14.915061141038532, [Vec2 { x: 2.071510232453829, y: 0.8246109987316042 }, Vec2 { x: -83.51977335010126, y: 0.719916494303912 }]), radius 1
+procedural.first | start Section(14.915061141038514, [Vec2 { x: 2.071510232453828, y: 0.8246109987316057 }, Vec2 { x: -83.51977335010125, y: 0.7199164943038925 }]), radius 1
 procedural.march | 5 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 1.206e-8, of the contact points 3.801e-9
 fold.declined | EdgeNotOnSupports
