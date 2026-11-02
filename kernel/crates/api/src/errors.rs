@@ -123,6 +123,12 @@ impl Coded for ParameterError {
             ParameterError::EndOnWrongSide { vertex, distance } => {
                 data.segment("EndOnWrongSide").objects([vertex]).number(*distance);
             }
+            ParameterError::NoBodyToGoThrough => {
+                data.segment("NoBodyToGoThrough");
+            }
+            ParameterError::BodiesBehindSketch { distance } => {
+                data.segment("BodiesBehindSketch").number(*distance);
+            }
             ParameterError::LengthNotPositive { length } => {
                 data.segment("LengthNotPositive").number(*length);
             }

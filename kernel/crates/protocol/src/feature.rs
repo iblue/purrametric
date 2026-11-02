@@ -188,6 +188,9 @@ pub enum EndCondition {
         /// The vertex.
         vertex: NameId,
     },
+    /// Through every body the extrusion acts on (those of the scope, for a new body every body of the part), a
+    /// little beyond the far side of their box; the kernel derives the length at every regeneration.
+    ThroughAll,
 }
 
 /// What happens to the bodies an extrusion, a revolution or a sweep makes.

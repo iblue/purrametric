@@ -761,7 +761,7 @@ pub(crate) fn extrude_with(
 }
 
 /// The smallest and the largest z of the vertices of the newest body of the state.
-fn heights_of_last(state: &State) -> (f64, f64) {
+pub(crate) fn heights_of_last(state: &State) -> (f64, f64) {
     let body = *state.bodies().last().expect("a body");
     let world = state.world();
     world
@@ -776,7 +776,7 @@ fn heights_of_last(state: &State) -> (f64, f64) {
         .fold((f64::MAX, f64::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)))
 }
 
-fn near(a: f64, b: f64) -> bool {
+pub(crate) fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= LINEAR_RESOLUTION
 }
 
@@ -1538,7 +1538,7 @@ fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_a
 
 /// Inserts an extrusion of the regions `regions` of the sketch at `sketch` with `operation` and regenerates it;
 /// returns its index or the error of the feature.
-fn extrude_into(
+pub(crate) fn extrude_into(
     part: &mut Part,
     sketch: usize,
     regions: &[usize],
@@ -1555,14 +1555,14 @@ fn extrude_into(
 }
 
 /// The reference to the first body of the state after `at`.
-fn body_reference(part: &Part, at: usize) -> Reference {
+pub(crate) fn body_reference(part: &Part, at: usize) -> Reference {
     let state = part.state_after(at).expect("computed");
     let body = state.bodies()[0];
     Reference::new(state, state.world().body(body).name().clone()).expect("the body exists")
 }
 
 /// The roles of the faces the feature `feature` created, each once, sorted.
-fn roles_of(state: &State, feature: &Name) -> Vec<Token> {
+pub(crate) fn roles_of(state: &State, feature: &Name) -> Vec<Token> {
     let mut roles: Vec<Token> = state
         .world()
         .faces()
