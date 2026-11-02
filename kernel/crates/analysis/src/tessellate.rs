@@ -2235,6 +2235,7 @@ impl<S: Meshed> Refinement<'_, S> {
             point: c.map(|k| self.points[k]),
             normal,
             fixed: [0, 1, 2].map(|i| self.tri.side(t, i) == Side::Fixed),
+            side_errors: [None; 3],
         }
     }
 
@@ -2377,7 +2378,7 @@ fn refine<S: Meshed>(
         if look.repeats(&mut last_look) {
             continue;
         }
-        let measured = r.measure(t);
+        let mut measured = r.measure(t);
         let coarse = measured.is_coarse(face, quality);
         let thin = r.is_thin(t);
         if !coarse && !thin {
@@ -2547,13 +2548,21 @@ fn normal_at_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, found: &Me
     }
 }
 
-/// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, and per side
-/// whether it lies on a lane.
+/// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, per side
+/// whether it lies on a lane, and the errors of the sides measured so far.
+///
+/// Decision: one look at a triangle measures each side once. [`Measured::is_coarse`] measures the sides that may be
+/// split, and a coarse triangle then ranks the same sides by the same measures; each one may seek a foot. Rejected:
+/// measuring again for the ranking, the same numbers twice.
+///
+/// Invariant: `side_errors[i]`, where present, is [`Measured::side_error`] of side i. Established by
+/// [`Measured::side_error`].
 struct Measured {
     uv: [Vec2; 3],
     point: [Vec3; 3],
     normal: [Vec3; 3],
     fixed: [bool; 3],
+    side_errors: [Option<f64>; 3],
 }
 
 impl Measured {
@@ -2571,7 +2580,7 @@ impl Measured {
     /// # Cost
     /// One measure on the surface ([`foot`]) for the centre and one per side that may be split, and the normal at the
     /// foot of the centre ([`normal_at_foot`]).
-    fn is_coarse<S: Meshed>(&self, face: &S, quality: MeshQuality) -> bool {
+    fn is_coarse<S: Meshed>(&mut self, face: &S, quality: MeshQuality) -> bool {
         let centre = (self.point[0] + self.point[1] + self.point[2]) * (1.0 / 3.0);
         let found = foot(
             face,
@@ -2603,8 +2612,18 @@ impl Measured {
     /// Above 1 the side is too coarse.
     ///
     /// # Cost
-    /// One measure on the surface ([`foot`]).
-    fn side_error<S: Meshed>(&self, face: &S, quality: MeshQuality, i: usize) -> f64 {
+    /// One measure on the surface ([`foot`]) the first time per side, nothing after.
+    fn side_error<S: Meshed>(&mut self, face: &S, quality: MeshQuality, i: usize) -> f64 {
+        if let Some(error) = self.side_errors[i] {
+            return error;
+        }
+        let error = self.measure_side(face, quality, i);
+        self.side_errors[i] = Some(error);
+        error
+    }
+
+    /// The error of side i as [`Measured::side_error`] describes it, measured.
+    fn measure_side<S: Meshed>(&self, face: &S, quality: MeshQuality, i: usize) -> f64 {
         let (x, y) = ((i + 1) % 3, (i + 2) % 3);
         let middle = (self.point[x] + self.point[y]) * 0.5;
         let deviation = foot(face, quality, middle, (self.uv[x] + self.uv[y]) * 0.5).deviation / quality.chord();
