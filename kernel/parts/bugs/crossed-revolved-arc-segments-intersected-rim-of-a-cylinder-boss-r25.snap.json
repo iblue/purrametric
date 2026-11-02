@@ -120,7 +120,7 @@
       "feature": "Fillet 24",
       "counters": {
         "Classifications": 17,
-        "CurveEvaluations": 604394,
+        "CurveEvaluations": 604402,
         "CurveSurfaceIntersections": 96,
         "Fits": 21,
         "LeafCopies": 8,
@@ -132,7 +132,7 @@
         "QuadratureIntervals": 1116,
         "RootSteps": 7043,
         "SubdivisionPairs": 3916,
-        "SurfaceEvaluations": 163145,
+        "SurfaceEvaluations": 163175,
         "SurfaceIntersections": 10
       }
     }
