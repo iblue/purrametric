@@ -1176,7 +1176,7 @@ impl Builder<'_> {
             named.push((sketch, self.region_names(q, orders, ordered)?));
         }
         let whole = |q: &Expr| matches!(q, Expr::Call(f, _) if f == "qSketchRegion");
-        let selected: BTreeSet<&Name> = queries
+        let selected: Vec<&Name> = queries
             .iter()
             .zip(&named)
             .filter(|(q, _)| whole(q))
@@ -1185,7 +1185,7 @@ impl Builder<'_> {
         let redundant = queries
             .iter()
             .zip(&named)
-            .any(|(q, (_, names))| !whole(q) && !names.is_empty() && names.iter().all(|n| selected.contains(n)));
+            .any(|(q, (_, names))| !whole(q) && !names.is_empty() && names.iter().all(|n| selected.contains(&n)));
         let mut groups: Vec<(Option<&str>, Vec<Name>)> = Vec::new();
         for (sketch, names) in named {
             match groups.iter_mut().find(|(s, _)| *s == sketch) {
