@@ -413,7 +413,62 @@ pub struct SectionFit {
     limit: Option<DomainLimit>,
     /// The spans of the spline with their bounds for the search of the nearest point, built on first use.
     spans: Cache<SpanIndex>,
+    /// The control points per span of the spline, in the order of [`Pieces::span_numbered`]: the table on first use, an
+    /// entry when its span is first asked for. Used through [`SectionFit::hull_over`].
+    ///
+    /// Decision: a table of values built on first use, not a [`ChainCache`], whose links are built in order, each from
+    /// the one before: a control net follows from its piece alone, and the chain would build all spans before the one
+    /// asked for. Like a chain it is deterministic: an entry depends only on the spline.
+    ///
+    /// Rejected: an entry per span and quarter of the turn, or per span and range of v, for the boxes and cones: the
+    /// ranges of v of a subdivision begin on a quarter for a fifth of the patches only, and neither pays beyond the
+    /// control points, which save 2 % of the instructions of the rounds of the part tests; spans cut from an entry by
+    /// de Casteljau, which round otherwise than from the piece and would change the bits of a box.
+    ///
+    /// # Cost
+    /// 632 bytes per span of a chunk, about 22 KB for a chunk of 35 spans, allocated with the first question to the
+    /// chunk; an entry costs a conversion to Bézier points and two steps of de Casteljau once, each question afterwards
+    /// an atomic load and the copy of the 624 bytes.
+    hulls: Cache<Box<[Cache<SpanHull>]>>,
 }
+
+impl SectionFit {
+    /// The control points of the spline over [a, b] ([`Pieces::segment_over`]), kept where [a, b] is a whole span.
+    ///
+    /// # Preconditions
+    /// a ≤ b, within the range of the spline.
+    ///
+    /// # Cost
+    /// A binary search in the breaks and a copy; a conversion to Bézier points and two steps of de Casteljau where
+    /// [a, b] is no whole span, or the first time.
+    fn hull_over(&self, a: f64, b: f64) -> SpanHull {
+        let hull_of = |a: f64, b: f64| {
+            let mut hull = [SectionPoint::ZERO; PIECE_POINTS];
+            for (slot, point) in hull.iter_mut().zip(self.spline.segment_over(a, b).hull()) {
+                *slot = point;
+            }
+            hull
+        };
+        let (k, x, y) = self.spline.span_numbered((a + b) / 2.0);
+        if !equal_exact(
+            &[a, b],
+            &[x, y],
+            "a range against the boundaries of the span that holds it: only the same bits are the whole span",
+        ) {
+            return hull_of(a, b);
+        }
+        let table = self
+            .hulls
+            .get_or_build(|| (0..self.spline.span_count()).map(|_| Cache::new()).collect());
+        *table[k].get_or_build(|| hull_of(x, y))
+    }
+}
+
+/// The control points of the cross section over a span of u, in the space of the definition.
+type SpanHull = [SectionPoint; PIECE_POINTS];
+
+/// The centre M and the axes X and Y of a control point of a cross section, or their rates, with the placement.
+type PlacedSection = (Vec3, Vec3, Vec3);
 
 /// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
 /// gives: the spline with its winding, its largest deviation and that of the contact points it carries, per side.
@@ -1708,6 +1763,7 @@ impl BlendSurface {
                     contact_error: fitted.contact_error,
                     limit: None,
                     spans: Cache::new(),
+                    hulls: Cache::new(),
                 })
             }
             Err(_) => {
@@ -1858,6 +1914,7 @@ impl BlendSurface {
                 contact_error: fitted.contact_error,
                 limit,
                 spans: Cache::new(),
+                hulls: Cache::new(),
             }),
             Err(_) => self.shortened(ahead, k, inner, outer, &marched, join),
         }
@@ -1927,6 +1984,7 @@ impl BlendSurface {
                     contact_error: fitted.contact_error,
                     limit: Some(DomainLimit::Singular),
                     spans: Cache::new(),
+                    hulls: Cache::new(),
                 });
             }
         }
@@ -2522,27 +2580,55 @@ impl BlendSurface {
     ///
     /// Decision: visited, not collected. A patch holds the places of the largest NURBS patch (several KB), and the
     /// subdivision of an intersection asks for the box, the cone and the extents of pieces over a hundred spans of
-    /// the fit and more; collecting them moved megabytes per question.
+    /// the fit and more; collecting them moved megabytes per question. A question that needs only the control points
+    /// takes [`BlendSurface::control_points`] without a patch.
     fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch, &[SectionPoint])) {
         let (us, _) = self.spans(region);
         let arcs = quarter_arcs_within_a_turn(region);
         for w in us.windows(2) {
-            let Some(net) = self.span_net(w[0], w[1]) else {
+            let Some(hull) = self.span_hull(w[0], w[1]) else {
                 continue;
             };
             for arc in &arcs {
-                visit(&self.patch(w[0], w[1], arc, &net.points), &net.points);
+                visit(&self.patch(w[0], w[1], arc, &hull), &hull);
             }
         }
     }
 
-    /// The control net of the fit of the cross section over the span [a, b] of u ([`SpanNet`]), from the piece of the
-    /// chunk that holds it, cut to it ([`Segment::subdivided`]); empty where the span lies outside the chunk at its
-    /// middle.
+    /// The control points of the patches over `region` as [`Patch::hull`] gives them, projected and in the order of
+    /// [`BlendSurface::patches`], each span and quarter without a [`Patch`].
+    ///
+    /// Decision: the angles once per quarter and the control points once per span, not per patch: a patch has the
+    /// places of the largest NURBS patch and takes three sines and four cosines per control point of the span, which a
+    /// box of the subdivision does not need.
     ///
     /// # Cost
-    /// A conversion to Bézier points and four steps of de Casteljau, no allocation.
-    fn span_net(&self, a: f64, b: f64) -> Option<SpanNet> {
+    /// 18 points per span and quarter, one allocation per question for the quarters.
+    fn control_points(&self, region: Box2, mut visit: impl FnMut(Vec3)) {
+        let (us, _) = self.spans(region);
+        let arcs = quarter_arcs_within_a_turn(region);
+        for w in us.windows(2) {
+            if let Some(hull) = self.span_hull(w[0], w[1]) {
+                let sections = hull.map(|p| self.placed(&p));
+                for arc in &arcs {
+                    arc_control_points(&sections, arc, &mut visit);
+                }
+            }
+        }
+    }
+
+    /// The centre and the axes of `p` with the placement.
+    fn placed(&self, p: &SectionPoint) -> PlacedSection {
+        (
+            self.placement.apply_point(p.centre),
+            self.placement.apply_vector(p.x),
+            self.placement.apply_vector(p.y),
+        )
+    }
+
+    /// The range of the chunk that holds the span [a, b] of u, cut to it, with the chunk; empty where the span lies
+    /// outside the chunk at its middle.
+    fn span_in_chunk(&self, a: f64, b: f64) -> Option<(&SectionFit, f64, f64)> {
         if compare_exact(
             b,
             a,
@@ -2557,6 +2643,28 @@ impl BlendSurface {
         let (ra, rb) = Range::new(a - shift, b - shift)
             .meet_exact(Range::new(chunk.lo, chunk.hi))?
             .ends();
+        Some((chunk, ra, rb))
+    }
+
+    /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier points of the piece of
+    /// the chunk that holds it, cut to it ([`SectionFit::hull_over`]); empty where the span lies outside the chunk at
+    /// its middle.
+    ///
+    /// # Cost
+    /// A look at the chunk and [`SectionFit::hull_over`], no allocation.
+    fn span_hull(&self, a: f64, b: f64) -> Option<SpanHull> {
+        let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
+        Some(chunk.hull_over(ra, rb))
+    }
+
+    /// The control net of the fit of the cross section over the span [a, b] of u ([`SpanNet`]), from the piece of the
+    /// chunk that holds it, cut to it ([`Segment::subdivided`]); empty where the span lies outside the chunk at its
+    /// middle.
+    ///
+    /// # Cost
+    /// A conversion to Bézier points and four steps of de Casteljau, no allocation.
+    fn span_net(&self, a: f64, b: f64) -> Option<SpanNet> {
+        let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
         Some(SpanNet::of(
             &chunk.spline.segment(chunk.spline.piece((ra + rb) / 2.0)),
             ra,
@@ -2564,16 +2672,15 @@ impl BlendSurface {
         ))
     }
 
-    /// The patch over [a, b] × `arc` from the control points `hull` of the span [a, b] ([`BlendSurface::span_net`]).
+    /// The patch over [a, b] × `arc` from the control points `hull` of the span [a, b] ([`BlendSurface::span_hull`]).
     fn patch(&self, a: f64, b: f64, arc: &QuarterArc, hull: &[SectionPoint]) -> Patch {
         let region = Box2::new(Vec2::new(a, arc.start), Vec2::new(b, arc.end));
         let mut patch = Patch::new(PIECE_DEGREE, ARC_DEGREE, region, true);
         for (i, p) in hull.iter().enumerate() {
-            let centre = self.placement.apply_point(p.centre);
-            let (x, y) = (self.placement.apply_vector(p.x), self.placement.apply_vector(p.y));
+            let section = self.placed(p);
             for k in 0..ARC_POINTS {
                 let at = patch.index(i, k);
-                patch.points[at] = centre * arc.weights[k] + x * arc.cosines[k] + y * arc.sines[k];
+                patch.points[at] = arc.numerator(section, k);
                 patch.weights[at] = arc.weights[k];
             }
         }
@@ -2610,7 +2717,7 @@ impl BlendSurface {
         for (row, rate) in along.iter_mut().zip(&net.rates) {
             let (m, x, y) = (vector(rate.centre), vector(rate.x), vector(rate.y));
             for (k, slot) in row.iter_mut().enumerate() {
-                *slot = m * arc.weights[k] + x * arc.cosines[k] + y * arc.sines[k];
+                *slot = arc.numerator((m, x, y), k);
             }
         }
         let mut across = [[Vec3::ZERO; ARC_POINTS]; PIECE_POINTS];
@@ -2731,6 +2838,28 @@ impl QuarterArc {
             cosines: [cos(start), cos(middle), cos(end)],
             sines: [sin(start), sin(middle), sin(end)],
             weights: [1.0, cos(half), 1.0],
+        }
+    }
+
+    /// Coefficient k in t of W(t) · (centre + cos v · x + sin v · y) over the arc, of (centre, x, y) of a cross section
+    /// or of their derivatives alike.
+    ///
+    /// # Preconditions
+    /// k < [`ARC_POINTS`].
+    fn numerator(&self, (centre, x, y): PlacedSection, k: usize) -> Vec3 {
+        centre * self.weights[k] + x * self.cosines[k] + y * self.sines[k]
+    }
+}
+
+/// The control points over `sections`, the placed cross sections of a span ([`BlendSurface::placed`]), × `arc` as
+/// [`Patch::hull`] gives them.
+///
+/// # Cost
+/// 18 points, no allocation.
+fn arc_control_points(sections: &[PlacedSection; PIECE_POINTS], arc: &QuarterArc, mut visit: impl FnMut(Vec3)) {
+    for &section in sections {
+        for k in 0..ARC_POINTS {
+            visit(arc.numerator(section, k) * (1.0 / arc.weights[k]));
         }
     }
 }
@@ -2913,7 +3042,7 @@ impl SurfaceEval for BlendSurface {
     /// distance) asks beyond the domain of its curve or surface, which its own precondition forbids.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let mut out = Box3::empty();
-        self.patches(region, |p, _| out = out.union(&Box3::from_points(p.hull())));
+        self.control_points(region, |p| out = out.union(&Box3::from_point(p)));
         out
     }
 
@@ -2926,13 +3055,11 @@ impl SurfaceEval for BlendSurface {
     /// patches.
     fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
         let mut out = vec![(f64::INFINITY, f64::NEG_INFINITY); ds.len()];
-        self.patches(region, |p, _| {
-            for q in p.hull() {
-                for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
-                    let x = q.dot(d);
-                    *lo = smaller_exact(*lo, x, "extents of control points, the least of which bounds them");
-                    *hi = larger_exact(*hi, x, "extents of control points, the greatest of which bounds them");
-                }
+        self.control_points(region, |q| {
+            for (&d, (lo, hi)) in ds.iter().zip(out.iter_mut()) {
+                let x = q.dot(d);
+                *lo = smaller_exact(*lo, x, "extents of control points, the least of which bounds them");
+                *hi = larger_exact(*hi, x, "extents of control points, the greatest of which bounds them");
             }
         });
         out
@@ -2945,12 +3072,13 @@ impl SurfaceEval for BlendSurface {
         let arcs = quarter_arcs(&vs);
         let mut out = Vec::with_capacity(us.len() * arcs.len());
         for w in us.windows(2) {
-            let net = self.span_net(w[0], w[1]);
+            let sections = self.span_hull(w[0], w[1]).map(|hull| hull.map(|p| self.placed(&p)));
             for arc in &arcs {
-                out.push(match &net {
-                    Some(net) => Box3::from_points(self.patch(w[0], w[1], arc, &net.points).hull()),
-                    None => Box3::empty(),
-                });
+                let mut area = Box3::empty();
+                if let Some(sections) = &sections {
+                    arc_control_points(sections, arc, |p| area = area.union(&Box3::from_point(p)));
+                }
+                out.push(area);
             }
         }
         out
@@ -4662,6 +4790,62 @@ mod tests {
             (growing(), vec![0.5, 4.0, 9.2]),
             (hole_rim, vec![3.0, 20.0, 41.0]),
         ]
+    }
+
+    #[test]
+    fn the_control_points_without_a_patch_are_those_of_the_patches() {
+        for (b, _) in moving_blends() {
+            let placed = BlendSurface {
+                placement: motion(),
+                ..b.clone()
+            };
+            let (t0, t1) = b.range();
+            let middle = (t0 + t1) / 2.0;
+            for s in [b, placed] {
+                for region in [
+                    Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 3.0)),
+                    Box2::new(Vec2::new(middle, 0.2), Vec2::new(middle + 0.01, 0.3)),
+                    Box2::new(Vec2::new(middle, 0.2), Vec2::new(middle, 0.3)),
+                ] {
+                    let mut general = Vec::new();
+                    s.patches(region, |p, _| general.extend(p.hull()));
+                    let mut direct = Vec::new();
+                    s.control_points(region, |p| direct.push(p));
+                    assert_eq!(direct, general, "bit for bit over {region:?}");
+                }
+                let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 3.0));
+                let (us, vs) = s.spans(region);
+                let arcs = quarter_arcs(&vs);
+                let boxes = s.span_boxes(region);
+                assert_eq!(boxes.len(), (us.len() - 1) * arcs.len());
+                for (w, row) in us.windows(2).zip(boxes.chunks(arcs.len())) {
+                    let hull = s.span_hull(w[0], w[1]).expect("a span of the fit");
+                    for (arc, area) in arcs.iter().zip(row) {
+                        let patch = s.patch(w[0], w[1], arc, &hull);
+                        assert_eq!(*area, Box3::from_points(patch.hull()), "over {w:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_control_points_of_a_span_do_not_depend_on_who_asked_first() {
+        for (b, _) in moving_blends() {
+            let chunk = b.core_fit();
+            let spans = chunk.spline.spans(chunk.lo, chunk.hi);
+            let direct = |a: f64, e: f64| -> Vec<SectionPoint> { chunk.spline.segment_over(a, e).hull().collect() };
+            // From the last span to the first, each twice: built, then kept.
+            for w in spans.windows(2).rev() {
+                for _ in 0..2 {
+                    assert_eq!(chunk.hull_over(w[0], w[1]).to_vec(), direct(w[0], w[1]));
+                }
+            }
+            assert!(chunk.hulls.get().is_some(), "whole spans are kept");
+            // Part of a span is not kept, and comes from the piece as well.
+            let (a, e) = (spans[0] + (spans[1] - spans[0]) / 3.0, spans[1]);
+            assert_eq!(chunk.hull_over(a, e).to_vec(), direct(a, e));
+        }
     }
 
     #[test]
