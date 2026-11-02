@@ -2697,12 +2697,15 @@ fn cliff_from_start(
         let mut seeds = [Vec2::ZERO; 2];
         seeds[side] = curve.place(s, centre);
         let kept = 1 - side;
-        seeds[kept] = match piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]) {
-            // A ball that touched the other support in a pole leaves it now, towards the blended edge at u: halfway
-            // there for a start, the pole itself having no direction.
-            Some(pole) => {
+        let pole = piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]);
+        seeds[kept] = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
+            // A ball that touched the other support in a pole, or at the apex where its band ends there, has no
+            // contact curve on it and leaves it now, towards the blended edge at u: halfway there for a start, the
+            // point itself having no direction. Decision (only the pole was asked): at an apex the place of the
+            // contact curve was asked for, which the side does not have.
+            Some(point) => {
                 let face = world.face(piece.supports[kept]);
-                let towards = (pole + e.curve().eval(u)) * 0.5;
+                let towards = (point + e.curve().eval(u)) * 0.5;
                 face.surface().project(towards, face.uv_box()).0
             }
             None => support_place(world, piece, kept, u),

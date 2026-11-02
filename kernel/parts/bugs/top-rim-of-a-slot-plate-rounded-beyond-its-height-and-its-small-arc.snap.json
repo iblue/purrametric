@@ -1,0 +1,76 @@
+{
+  "test": "bugs/top-rim-of-a-slot-plate-rounded-beyond-its-height-and-its-small-arc",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.TooBig"
+  },
+  "hash": "91c6aae6f8db627f",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 1305.8372795092262,
+      "area": 925.8390093117102,
+      "centroid": [
+        9.292476131711458e-16,
+        3.6712129856702163,
+        2.0
+      ],
+      "min": [
+        -8.9886479499104,
+        -10.648029893006857,
+        0.0
+      ],
+      "max": [
+        8.9886479499104,
+        15.226847952593946,
+        4.000000000000002
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 42,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 418,
+        "Projections": 6,
+        "SurfaceEvaluations": 360
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 62,
+        "CurveEvaluations": 16410,
+        "Fits": 30,
+        "NewtonSolves": 732,
+        "NewtonSteps": 312,
+        "Projections": 5049,
+        "RootSteps": 111,
+        "SurfaceEvaluations": 13112
+      }
+    }
+  ]
+}

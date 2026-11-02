@@ -1,0 +1,8 @@
+description = "Library part 00103109: a plate 4 thick whose outline is a slot of two lines between arcs of radius 3.37 and 8.99, its top rim rounded with r = 5 along the tangent chain. The round of the small arc, more tightly curved than the radius, keeps its band up to the axis with an apex; where the ball rolls on over the cliff of a side, the seed on the other support took the place of a contact curve that the side at the apex does not have (Internal.Unspecified). Only the failure is expected: the round is too big for the kernel at the small arc (Operation.Blend.TooBig), which the other kernel builds."
+
+# Only the failure is expected: the body before the failing feature is not checked by hand, the snapshot keeps it so
+# that a change shows.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TooBig"
