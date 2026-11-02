@@ -10,7 +10,7 @@ fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865475
 blend.B1 | torus R=11.430000000000007 r=64.77: normal_reversed false, radius 64.77, width 64.7700
 blend.B1 | torus R=11.430000000000007 r=64.77: normal_reversed false, radius 64.77, width 64.7700
 blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
-blend.B2 | 
+blend.B2 | piece 0 side 0 on FaceId(1): []; piece 0 side 1 on FaceId(3): []; piece 1 side 0 on FaceId(3): []; piece 1 side 1 on FaceId(2): []
 blend.B6 | 2 pieces, 4 curves, 0 corners, supports [FaceId(1), FaceId(2), FaceId(3)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 4 curves became edges
 ssi.closed-form | torus R=11.430000000000007 r=64.77 x plane: a closed form applies, 0 branches

@@ -5,7 +5,7 @@ fold.surface | torus R=9 r=1
 fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865475 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
 blend.B1 | torus R=9 r=1: normal_reversed false, radius 1, width 1.0000
 blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
-blend.B2 | 
+blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(2): []
 blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(3)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
 blend.C2 | 0 cuts: ; 0 points

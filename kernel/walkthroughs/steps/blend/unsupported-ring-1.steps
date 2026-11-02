@@ -30,5 +30,5 @@ blend.B1 | torus R=25 r=5: normal_reversed false, radius 5, width 5.0000
 blend.B1 | torus R=20 r=5: normal_reversed false, radius 5, width 5.0000
 blend.B1 | torus R=12.5 r=5: normal_reversed false, radius 5, width 5.0000
 blend.B4 | edge over [7.489, 58.404], piece over [-2.511, 58.404]; edge over [4.976, 7.590], piece over [4.976, 7.590]; edge over [7.489, 58.404], piece over [-2.511, 58.404]; edge over [1.182, 5.101], piece over [0.780, 5.503]; edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
-blend.B2 | piece 0 side 0 on FaceId(3): [Entering]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(2): []; piece 4 side 1 on FaceId(7): []; piece 5 side 0 on FaceId(2): []; piece 5 side 1 on FaceId(8): []
 blend.failed | Unsupported(Ring(EdgeId(17)))

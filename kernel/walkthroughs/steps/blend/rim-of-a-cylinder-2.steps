@@ -5,7 +5,7 @@ fold.surface | torus R=6 r=4
 fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865475 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
 blend.B1 | torus R=6 r=4: normal_reversed false, radius 4, width 4.0000
 blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
-blend.B2 | 
+blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(2): []
 blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(3)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
 ssi.closed-form | torus R=6 r=4 x plane: a closed form applies, 0 branches

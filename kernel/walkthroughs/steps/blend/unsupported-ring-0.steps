@@ -30,7 +30,7 @@ blend.B1 | torus R=26.5 r=3.5: normal_reversed false, radius 3.5, width 3.5000
 blend.B1 | torus R=18.5 r=3.5: normal_reversed false, radius 3.5, width 3.5000
 blend.B1 | torus R=11 r=3.5: normal_reversed false, radius 3.5, width 3.5000
 blend.B4 | edge over [7.489, 58.404], piece over [0.489, 58.404]; edge over [4.976, 7.590], piece over [4.976, 7.590]; edge over [7.489, 58.404], piece over [0.489, 58.404]; edge over [1.182, 5.101], piece over [0.917, 5.366]; edge over [0.000, 6.283], piece over [0.000, 6.283]; edge over [0.000, 6.283], piece over [0.000, 6.283]
-blend.B2 | piece 0 side 0 on FaceId(3): [Entering]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(2): []; piece 4 side 1 on FaceId(7): []; piece 5 side 0 on FaceId(2): []; piece 5 side 1 on FaceId(8): []
 blend.B6 | 6 pieces, 26 curves, 16 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(7), FaceId(8)]
 blend.C1 | 16 corners became vertices, 4 edges of the body split at them, 26 curves became edges
 ssi.no-closed-form | cylinder r=3.5 x cylinder r=30: no closed form applies to this position

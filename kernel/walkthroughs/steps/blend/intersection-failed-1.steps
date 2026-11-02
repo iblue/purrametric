@@ -1369,9 +1369,14 @@ num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 1.737e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9998
 ssi.guide | ahead: 704 nodes, step width 0.000 .. 1.381, ended by Boundary(326.760584974631, None)
-ssi.guide | behind: 2 nodes, step width 0.000 .. 0.000, ended by Singular(-3.4957282571049617e-10, Vec3 { x: -64.82969207537943, y: -121.83619850000423, z: 0.0 })
-ssi.branch | branch 0: intersection of blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 and plane over [-0.0000, 326.7606], closed: false, seed 0 from its start
-ssi.skip | start at [-64.91377333301749, -121.78662281553824, 1.1102230246251565e-15] lies on a branch already traced
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Singular(0.0, Vec3 { x: -64.82969207564261, y: -121.83619849985331, z: 1.7366108551186699e-10 })
+ssi.skip | start at [-64.82969207564261, -121.83619849985331, 1.7366108551186699e-10] its guide takes no step from its seed one way: traced after the others
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 2.812e-12
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.395e-11, sin θ = 0.9998
+ssi.guide | ahead: 702 nodes, step width 0.000 .. 1.381, ended by Boundary(326.6629764998752, None)
+ssi.guide | behind: 4 nodes, step width 0.000 .. 0.049, ended by Singular(-0.0976084750600346, Vec3 { x: -64.82969207537943, y: -121.83619850000423, z: -4.440892098500626e-16 })
+ssi.branch | branch 0: intersection of blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 and plane over [-0.0976, 326.6630], closed: false, seed 0.00000000007394792104241907 from its start
 ssi.skip | start at [-64.99694504373359, -121.73722788520215, 2.886579864025407e-15] lies on a branch already traced
 ssi.skip | start at [-65.07923231335485, -121.68800839407108, 4.385380947269368e-15] lies on a branch already traced
 ssi.skip | start at [-65.1606592665951, -121.63895891866088, 4.996003610813204e-16] lies on a branch already traced
@@ -1687,6 +1692,7 @@ ssi.skip | start at [56.09968782308384, -79.9292536694102, 0.0] lies on a branch
 ssi.skip | start at [56.10992037649623, -81.17081472763918, -1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [56.08954143348501, -82.44122316911297, 1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [56.08058701497702, -82.72267157517568, -1.7763568394002505e-15] lies on a branch already traced
+ssi.skip | start at [-64.82969207564261, -121.83619849985331, 1.7366108551186699e-10] lies on a branch already traced
 ssi.classify | λ₁ = 0.02382, λ₂ = 0.03534, λ₁·λ₂ > 0, w₁ = 0.0290, w₂ = 0.0238, gap 3.18e-14: NotConverged, Q definite, but a branch ends here
 ssi.failed | NotConverged(Vec3 { x: -64.82969207537943, y: -121.83619850000422, z: 6.661338147750939e-16 })
 blend.failed | IntersectionFailed(Blend(EdgeId(29)), Face(FaceId(3)), NotConverged(Vec3 { x: -64.82969207537943, y: -121.83619850000422, z: 6.661338147750939e-16 }))
