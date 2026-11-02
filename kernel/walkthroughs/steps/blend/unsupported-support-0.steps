@@ -10,7 +10,7 @@ procedural.first | start Section(0.5782293676027459, [Vec2 { x: 0.57822936760274
 procedural.march | 3 cross sections through the spans of the edge, stopped None
 procedural.fit | 40 spans, deviation 3.163e-7, of the contact points 2.671e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(1.8652314725959875, [Vec2 { x: 1.8652314725959873, y: 1.0000000254783605 }, Vec2 { x: 5.999999721512104, y: 1.0 }]), radius 1
+procedural.first | start Section(1.8652314725959875, [Vec2 { x: 1.8652314725959878, y: 0.9999999907698264 }, Vec2 { x: 5.999999721512104, y: 1.0 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 8.870e-7, of the contact points 6.335e-7
 blend.B2 | piece 0 side 0 on FaceId(43): [Entering]; piece 0 side 1 on FaceId(16): []; piece 1 side 0 on FaceId(43): []; piece 1 side 1 on FaceId(26): []; piece 2 side 0 on FaceId(43): [Leaving]; piece 2 side 1 on FaceId(16): []

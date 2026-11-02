@@ -63,7 +63,7 @@ use crate::frame::Frame;
 use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
-use crate::nurbs::Nurbs;
+use crate::nurbs::{Nurbs, NurbsCurve2};
 use crate::pcurve::PCurve;
 use crate::periodic::{
     ANGLE_SPAN, angle_spans, clamp_periodic, periods_between, periods_from, periods_up_to, representative_from,
@@ -2321,11 +2321,12 @@ impl BlendSurface {
     /// the support wound as the contact point of the fit of the cross sections is, whose parameters on a periodic
     /// support move by whole periods once around. Otherwise clamped at u0 and u1.
     ///
-    /// Where the fit of the cross sections carries the contact points accurately enough, both curves are fitted
-    /// through the contact points it carries ([`Self::carried_contact`]): on the support the parameters of its
-    /// coordinates `left` or `right`, which the fit of the cross sections fits along with M, X and Y on the same knots,
-    /// so that the fit of them reproduces that spline in one round; on the blend the place of that point on the fitted
-    /// circle. Neither solves an exact cross section. Accurate enough means that the deviation of these curves, that
+    /// Where the fit of the cross sections carries the contact points accurately enough, the curves come from the
+    /// contact points it carries ([`Self::carried_contact`]): on the support the spline of its coordinates `left` or
+    /// `right` itself, which the fit of the cross sections fits along with M, X and Y on the same knots, as a quintic
+    /// [`NurbsCurve2`] ([`Self::contact_quintic`]), or on a support that is a curve a fit through it; on the blend a
+    /// fit through the place of that point on the fitted circle, which is no polynomial. Neither solves an exact cross
+    /// section. Accurate enough means that the deviation of these curves, that
     /// of their fits plus the largest `contact_error` of the chunks over [u0, u1], is at most
     /// [`CARRIED_CONTACT_ACCURACY`]; the contact errors are checked before the fits, the sum after them. Otherwise, or
     /// where a fit through the carried points does not converge, both are fitted through the exact contact points,
@@ -2338,17 +2339,22 @@ impl BlendSurface {
     /// sections checks the contact points it carries at the middle of each span against [`crate::FIT_ACCURACY`] as it
     /// checks the circles ([`Self::fit_over`]), but between its checks they may lie a little beyond, which
     /// `contact_error` measures at all its exact cross sections. So the carried points are the special case where
-    /// measured accurate, the exact points the general one. Rejected: the projection of the spline of the cross
-    /// sections on its coordinates `left` or `right` without a fit, which would have to join the splines of several
-    /// chunks into one and cut it at u0 and u1, where the fit through the carried points does that in one round without
-    /// an exact solution.
+    /// measured accurate, the exact points the general one.
+    ///
+    /// Decision: the curve on the support as the projection of the spline of the cross sections, not as a fit through
+    /// it. The fit only turned a polynomial into a cubic with the same shape, for 3.5 % of the instructions of a round,
+    /// and evaluating the quintic costs less than that gains. Its bounds hold by the hull of its control points, like
+    /// those of any NURBS. Rejected: a new variant of [`PCurve`] that reads the fit of the cross sections at every
+    /// question, which saves as much, but which every place that knows a [`NurbsCurve2`] would have to learn, and which
+    /// would tie the curves of later faces to the blend; bounds sampled along it, which broke the Booleans that followed
+    /// with `VertexOffTolerance`.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
     ///
     /// # Cost
-    /// Two fits; through the carried contact points an evaluation of the fit of the cross sections and of the support
-    /// per place, otherwise an exact cross section per place of either.
+    /// One fit and a quintic through the carried contact points, with an evaluation of the fit of the cross sections
+    /// and of the support per place; otherwise two fits and an exact cross section per place of either.
     pub fn contact_pcurves(
         &self,
         side: SupportSide,
@@ -2397,15 +2403,17 @@ impl BlendSurface {
         )
     }
 
-    /// The contact curves of [`Self::contact_pcurves`] fitted through the contact points the fit of the cross sections
-    /// carries, which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that
-    /// of the fits plus `carried_error`.
+    /// The contact curves of [`Self::contact_pcurves`] from the contact points the fit of the cross sections carries,
+    /// which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that of the
+    /// fits plus `carried_error`. The quintic on a support ([`Self::contact_quintic`]) is the spline of those points and
+    /// adds no deviation of its own.
     ///
     /// # Errors
     /// As for [`Self::contact_pcurves`].
     ///
     /// # Cost
-    /// Two fits, an evaluation of the fit of the cross sections and of the support per place.
+    /// The fit on the blend and the quintic on the support, or a second fit where there is no quintic; an evaluation of
+    /// the fit of the cross sections and of the support per place.
     fn carried_contact_pcurves(
         &self,
         side: SupportSide,
@@ -2414,14 +2422,15 @@ impl BlendSurface {
         carried_error: f64,
     ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let carried = |u: f64| self.carried_contact(&self.fitted(u, 0)[0], side.index()).0;
-        let (on_blend, on_support, e1, e2) = self.contact_fits(
-            side,
-            u0,
-            u1,
-            |u| Ok(Vec2::new(u, carried(u).v)),
-            |u, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(u, e.y)),
-            |u| Ok(self.on_support_surface(side.index(), carried(u).uv)),
-        )?;
+        let on_blend = |u: f64| Ok(Vec2::new(u, carried(u).v));
+        let on_blend_deviation = |u: f64, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(u, e.y));
+        if let Some(on_support) = self.contact_quintic(side, u0, u1) {
+            let (on_blend, deviation) = self.blend_contact_fit(u0, u1, on_blend, on_blend_deviation)?;
+            return Ok((on_blend, on_support, deviation + carried_error));
+        }
+        let (on_blend, on_support, e1, e2) = self.contact_fits(side, u0, u1, on_blend, on_blend_deviation, |u| {
+            Ok(self.on_support_surface(side.index(), carried(u).uv))
+        })?;
         Ok((
             on_blend,
             on_support,
@@ -2479,6 +2488,105 @@ impl BlendSurface {
         Ok((on_blend, on_support, deviation))
     }
 
+    /// The curve on the support `side` over [u0, u1] as the fit of the cross sections carries it, without a fit of its
+    /// own: its pieces cut to the range and put together ([`Nurbs::from_c2_quintics`]), periodic over a period of a
+    /// closed edge. Empty on a support that is a curve, whose parameters are not those of the surface of its face, and
+    /// where the pieces make no regular curve (knots too close to each other or a piece that stands still).
+    ///
+    /// # Cost
+    /// The chunks over the range, a conversion to Bézier points per piece and the check of the curve.
+    fn contact_quintic(&self, side: SupportSide, u0: f64, u1: f64) -> Option<PCurve> {
+        let BlendSupport::Surface(..) = self.support_at(side.index()) else {
+            return None;
+        };
+        let place = |p: SectionPoint| match side {
+            SupportSide::Left => p.left,
+            SupportSide::Right => p.right,
+        };
+        let period = self.t1 - self.t0;
+        let closed = self.is_closed() && same_parameter(u1 - u0, period);
+        let end = if closed { u0 + period } else { u1 };
+        let winding = self.chunk_at(u0).0.winding;
+        let mut breaks = vec![u0];
+        let mut pieces = Vec::new();
+        for (chunk, shift) in self.chunks_over(u0, end) {
+            let (lo, hi) = Range::new(u0 - shift, end - shift).inner_ends(Range::new(chunk.lo, chunk.hi));
+            if compare_exact(hi, lo, "ends of ranges of the same parameter, intersected") != Ordering::Greater {
+                continue;
+            }
+            let turns = if self.is_closed() {
+                periods_between(0.0, shift, period)
+            } else {
+                0.0
+            };
+            let moved = place(winding) * turns;
+            for i in chunk.spline.pieces_over(lo, hi) {
+                let knots = chunk.spline.breaks();
+                let a = larger_exact(
+                    knots[i],
+                    lo,
+                    "a break against the range, of the same parameter; a tie is that end",
+                );
+                let b = smaller_exact(
+                    knots[i + 1],
+                    hi,
+                    "a break against the range, of the same parameter; a tie is that end",
+                );
+                // A sliver is no piece: the next one begins at its end, and a knot beside it would be refused.
+                if is_sliver(a, b) {
+                    continue;
+                }
+                let mut points = [Vec2::ZERO; PIECE_POINTS];
+                for (slot, p) in points.iter_mut().zip(chunk.spline.segment_over(a, b).hull()) {
+                    *slot = place(p) + moved;
+                }
+                pieces.push(points);
+                breaks.push(b + shift);
+            }
+        }
+        // The curve ends at the end of the range and not at a rounding of the shifted end of its last chunk.
+        *breaks.last_mut()? = end;
+        if closed && pieces.len() < 2 {
+            return None;
+        }
+        let closing = closed.then(|| place(winding));
+        NurbsCurve2::from_c2_quintics(&breaks, &pieces, closing)
+            .ok()
+            .map(|c| PCurve::Nurbs2(Arc::new(c)))
+    }
+
+    /// The fit of the contact curve with the support `side` on the blend over [u0, u1] through `on_blend`, with the
+    /// deviation `on_blend_deviation` (see [`Self::contact_pcurves`]): periodic over a period of a closed edge, clamped
+    /// otherwise.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] at u0 where the fit does not converge or a point fails.
+    ///
+    /// # Cost
+    /// One fit.
+    fn blend_contact_fit(
+        &self,
+        u0: f64,
+        u1: f64,
+        on_blend: impl Fn(f64) -> Result<Vec2, SolveError>,
+        on_blend_deviation: impl Fn(f64, Vec2, Vec2) -> f64,
+    ) -> Result<(PCurve, f64), BlendSurfaceError> {
+        let failed = BlendSurfaceError::NoSection(u0);
+        let period = self.t1 - self.t0;
+        let (curve, error) = if self.is_closed() && same_parameter(u1 - u0, period) {
+            Nurbs::fit_closed(
+                self.knots(u0, u0 + period),
+                Vec2::new(period, 0.0),
+                on_blend,
+                on_blend_deviation,
+            )
+        } else {
+            Nurbs::fit(self.knots(u0, u1), on_blend, on_blend_deviation)
+        }
+        .map_err(|_| failed)?;
+        Ok((PCurve::Nurbs2(Arc::new(curve)), error))
+    }
+
     /// The fits of the contact curve with the support `side` over [u0, u1] (see [`Self::contact_pcurves`]): on the
     /// blend through `on_blend` with the deviation `on_blend_deviation`, on the support through `on_support` with the
     /// distance in space on the support as deviation; periodic over a period of a closed edge, clamped otherwise. With
@@ -2501,8 +2609,8 @@ impl BlendSurface {
         let failed = BlendSurfaceError::NoSection(u0);
         let support = self.support_surface(side.index());
         let period = self.t1 - self.t0;
-        let ((blend_curve, e1), (support_curve, e2)) = if self.is_closed() && same_parameter(u1 - u0, period) {
-            let breaks = self.knots(u0, u0 + period);
+        let (blend_curve, e1) = self.blend_contact_fit(u0, u1, on_blend, on_blend_deviation)?;
+        let (support_curve, e2) = if self.is_closed() && same_parameter(u1 - u0, period) {
             let winding = self.chunk_at(u0).0.winding;
             let winding_of_support = match side {
                 SupportSide::Left => winding.left,
@@ -2513,21 +2621,15 @@ impl BlendSurface {
                 BlendSupport::Surface(..) => winding_of_support,
                 BlendSupport::Curve(c) => c.on_surface(winding_of_support.x) - c.on_surface(0.0),
             };
-            (
-                Nurbs::fit_closed(breaks.clone(), Vec2::new(period, 0.0), on_blend, on_blend_deviation)
-                    .map_err(|_| failed)?,
-                support
-                    .fit_pcurve(breaks, Some(on_support_winding), on_support)
-                    .map_err(|_| failed)?,
-            )
+            support
+                .fit_pcurve(self.knots(u0, u0 + period), Some(on_support_winding), on_support)
+                .map_err(|_| failed)?
         } else {
-            let breaks = self.knots(u0, u1);
-            (
-                Nurbs::fit(breaks.clone(), on_blend, on_blend_deviation).map_err(|_| failed)?,
-                support.fit_pcurve(breaks, None, on_support).map_err(|_| failed)?,
-            )
+            support
+                .fit_pcurve(self.knots(u0, u1), None, on_support)
+                .map_err(|_| failed)?
         };
-        Ok((PCurve::Nurbs2(Arc::new(blend_curve)), support_curve, e1, e2))
+        Ok((blend_curve, support_curve, e1, e2))
     }
 
     /// The knots of the fit within [u0, u1], with u0 and u1: the start breaks of fits along the blend and the spans
@@ -3899,6 +4001,62 @@ mod tests {
                 b.t0,
                 b.t1
             );
+        }
+    }
+
+    #[test]
+    fn the_quintic_on_a_support_is_the_curve_the_fit_of_the_sections_carries() {
+        let mut blends = moving_blends();
+        blends.push((closed_rim(), Vec::new()));
+        for (b, _) in blends {
+            let (t0, t1) = b.range();
+            let third = (t1 - t0) / 3.0;
+            // Off the knots and, on an open edge, beyond its end into the next chunks of the fit.
+            let reach = if b.is_closed() { t1 } else { t1 + third };
+            for (u0, u1) in [(t0, t1), (t0 + third, t1 - third), (t0 + third, reach)] {
+                for side in [SupportSide::Left, SupportSide::Right] {
+                    let curve = b.contact_quintic(side, u0, u1).expect("a regular curve");
+                    let carried = |u: f64| b.carried_contact(&b.fitted(u, 0)[0], side.index()).0.uv;
+                    let general = b
+                        .support_surface(side.index())
+                        .fit_pcurve(b.knots(u0, u1), None, |u| Ok(carried(u)));
+                    let (general, _) = general.expect("a fit through the same points");
+                    for k in 0..=64 {
+                        let u = u0 + (u1 - u0) * f64::from(k) / 64.0;
+                        let on = PCurveEval::eval(&curve, u);
+                        assert!((on - carried(u)).length() < 1e-9, "{on:?} at {u} off the pieces");
+                        let (p, q) = (
+                            b.support_surface(side.index()).eval(on.x, on.y),
+                            PCurveEval::eval(&general, u),
+                        );
+                        let fitted = b.support_surface(side.index()).eval(q.x, q.y);
+                        assert!(p.dist(fitted) <= 2.0 * crate::FIT_ACCURACY, "against the fit at {u}");
+                    }
+                    let (lo, hi) = (u0 + (u1 - u0) / 7.0, u0 + (u1 - u0) / 2.0);
+                    let bounds = PCurveEval::bounding_box(&curve, lo, hi);
+                    assert!(bounds.contains(PCurveEval::eval(&curve, (lo + hi) / 2.0)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_edge_has_a_closed_quintic_and_a_support_curve_has_none() {
+        let b = closed_rim();
+        let (t0, t1) = b.range();
+        let period = t1 - t0;
+        for u0 in [t0, t0 + period / 3.0] {
+            for side in [SupportSide::Left, SupportSide::Right] {
+                let curve = b.contact_quintic(side, u0, u0 + period).expect("a regular curve");
+                let winding = b.chunk_at(u0).0.winding;
+                let turn = if side == SupportSide::Left {
+                    winding.left
+                } else {
+                    winding.right
+                };
+                assert_eq!(curve.repeat(), Some(period));
+                assert_eq!(curve.repeat_shift(), Some(turn));
+            }
         }
     }
 
