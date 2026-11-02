@@ -396,6 +396,7 @@ impl Coded for BlendError {
                     BlendUnsupported::Strip(_) => "Strip",
                     BlendUnsupported::Support(..) => "Support",
                     BlendUnsupported::Ring(_) => "Ring",
+                    BlendUnsupported::Fold(_) => "Fold",
                 });
             }
         }

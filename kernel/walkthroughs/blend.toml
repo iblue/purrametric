@@ -276,6 +276,10 @@ part = "fillet/rounds-of-a-plate-of-four-lobes-sharing-a-contact-curve-in-part"
 stops = [[2.0, "Operation.Blend.Unsupported.Strip"]]
 
 [[uncovered]]
+error = "Operation.Blend.Unsupported.Fold"
+reason = "Needs a band that folds beyond its axis between two blends whose contact curves do not cross: the unit test of a stadium rounded wider than its half circles reaches it, no part of the suite does yet."
+
+[[uncovered]]
 error = "Operation.Blend.ToleranceExceeded"
 reason = "Needs a group of points beyond MAX_LOCAL_TOL. No model in the parts and the radius scans reached it."
 

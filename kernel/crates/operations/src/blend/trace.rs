@@ -34,6 +34,10 @@
 //! The piece of a ring edge is an annulus between its two closed contact curves. The overflow over a sharp edge
 //! resolved by a notch needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind
 //! it is cut in phase C, like a cap.
+//!
+//! A band that folds beyond the axis of its folded blend between two joints (an arc of the chain more tightly curved
+//! than the radius) is trimmed at its apex, where its cross curves meet as at a pole; the blends beside it meet each
+//! other below the apex, from the crossing of their contact curves on the support of the fold ([`trimmed_folds`]).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,8 +49,8 @@ use pm_face_algorithms::{Containment, Convexity, Crossing, Transition};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, CurveOverlap, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{
-    BLEND_MARCH_HALVINGS, BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval,
-    CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface,
+    BLEND_MARCH_HALVINGS, BandApex, BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve,
+    CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface,
     SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
@@ -230,6 +234,9 @@ pub(super) struct EdgeBlended {
     pub faces: [FaceId; 2],
     /// The lanes of the edge in these faces.
     pub lanes: [LaneId; 2],
+    /// Where the band crosses the axis of its folded blend, beyond which it folds: the band is trimmed there where
+    /// the chain goes on at both ends of the edge ([`trimmed_folds`]).
+    pub apex: Option<BandApex>,
 }
 
 /// The blend of one edge of a chain, B1: [`Surface::blend`] with the faces of the edge as supports, the edge, the
@@ -238,9 +245,13 @@ pub(super) struct EdgeBlended {
 /// lane seen from outside, and v grows on the blend towards e × T, which points out of a convex edge and into a concave
 /// one. The side of the centre of each support follows from the convexity and the facing of its face.
 ///
+/// A band that folds is no blend of the edge, unless it folds beyond the axis of its folded blend, which it crosses
+/// once ([`Blended::apex`]): the round of an arc more tightly curved than the radius, whose band up to the axis is
+/// kept with the apex; whether it may be trimmed there decides [`trimmed_folds`], which knows the ends of the piece.
+///
 /// # Errors
 /// [`BlendError::TooBig`] where there is no cross section, or where the band between the contact curves folds
-/// ([`Blended::band_folds`]).
+/// ([`Blended::band_folds`]) other than beyond the axis it crosses once.
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
@@ -279,13 +290,15 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
         Some(left.inward(e.t0()) + right.inward(e.t0())),
     )
     .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
-    if let Some(t) = blended.band_folds(e.t0(), e.t1()) {
-        return Err(BlendError::TooBig(edge, t));
-    }
+    let apex = match blended.band_folds(e.t0(), e.t1()) {
+        None => None,
+        Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
+    };
     Ok(EdgeBlended {
         blended,
         faces: [left.face().id(), right.face().id()],
         lanes: [left.id(), right.id()],
+        apex,
     })
 }
 
@@ -312,8 +325,12 @@ pub(super) struct TracedPiece {
     pub rolls_on: [Option<EdgeId>; 2],
     pub convex: bool,
     /// The contact curves over its range, left and right; none on a side whose contact point is a pole (a ring piece,
-    /// or a piece joined to its chain at both ends, see [`Blended::pole`]).
+    /// or a piece joined to its chain at both ends, see [`Blended::pole`]), nor on the side of an apex.
     pub contacts: [Option<ContactCurve>; 2],
+    /// Where the band is trimmed at the axis of its folded blend, a piece joined to its chain at both ends
+    /// ([`trimmed_folds`]): the band ends at the apex on its side, which has no contact curve, and its cross curves
+    /// meet there as at a pole.
+    pub apex: Option<BandApex>,
 }
 
 /// A curve of the rim of a piece before phase C splits it (see [`TracedPiece::locate`]).
@@ -345,7 +362,7 @@ impl TracedPiece {
     /// curve of the rim is that to its point on the cross section through the point (a contact curve) or at the same
     /// place v (a cross curve), each clamped to the range of the curve: the nearest point to second order, since both
     /// families of lines cross at right angles on the blend up to its fit. A ring piece has no cross curves, a side
-    /// whose contact point is a pole no contact curve.
+    /// whose contact point is a pole or that ends at an apex no contact curve.
     ///
     /// Decision: the rim is decided in space with the tolerances, not by the parameters. A point a micrometre inside a
     /// cross curve lay inside by the resolution of the parameter and became a place of its own beside the corner of
@@ -361,10 +378,9 @@ impl TracedPiece {
     pub fn locate(&self, uv: Vec2, x: Vec3, tol: f64) -> PiecePlace {
         let (a, b) = self.range;
         let place = self.blended.place_of(uv, (a + b) / 2.0);
-        let (pole_left, pole_right) = self.blended.contact_places();
         let v_at = |side: usize, u: f64| match &self.contacts[side] {
             Some(c) => self.blended.place_of(c.on_blend.eval(u), u).y,
-            None => [pole_left, pole_right][side],
+            None => self.point_place(side),
         };
         let at = |u: f64, v: f64| {
             let s = self.blended.on_surface(u, v);
@@ -449,15 +465,14 @@ impl TracedPiece {
     }
 
     /// The range in the parameters of its surface that holds the band of the piece between its contact curves over
-    /// its range ([`band_region`]); on a side whose contact point is a pole (only on a ring piece) the line of the pole
-    /// on the blend instead.
+    /// its range ([`band_region`]); on a side whose contact point is a pole, or that ends at an apex, the line of that
+    /// point on the blend instead.
     pub fn band(&self) -> Box2 {
         let (a, b) = self.range;
-        let poles = self.blended.contact_places();
         let rim = |side: usize| match &self.contacts[side] {
             Some(c) => c.on_blend.clone(),
             None => {
-                let v = if side == 0 { poles.0 } else { poles.1 };
+                let v = self.point_place(side);
                 let origin = self.blended.on_surface(0.0, v);
                 PCurve::Line2(Line2::new(origin, self.blended.on_surface(1.0, v) - origin))
             }
@@ -509,18 +524,41 @@ impl TracedPiece {
     /// The contact curve `side`.
     ///
     /// # Preconditions
-    /// The side has a contact curve: its contact point is no pole.
+    /// The side has a contact curve: its contact point is no pole, and the band does not end at an apex there.
     pub fn contact(&self, side: usize) -> &ContactCurve {
         self.contacts[side]
             .as_ref()
-            .expect("only a side whose contact point is a pole has no contact curve")
+            .expect("only a side whose contact point is a pole, or that ends at an apex, has no contact curve")
     }
 
-    /// The contact point of the side `side` at u: on its contact curve, or the pole.
+    /// The contact point of the side `side` at u: on its contact curve, or the pole; at an apex, where the band ends
+    /// on that side, the apex.
     pub fn contact_point(&self, side: usize, u: f64) -> Vec3 {
-        match &self.contacts[side] {
-            Some(c) => c.curve.eval(u),
-            None => self.blended.contact_ref[side].position,
+        match (&self.contacts[side], self.apex_on(side)) {
+            (Some(c), _) => c.curve.eval(u),
+            (None, Some(apex)) => apex.position,
+            (None, None) => self.blended.contact_ref[side].position,
+        }
+    }
+
+    /// The apex of the piece if its band ends there on the side `side` ([`TracedPiece::apex`]).
+    pub fn apex_on(&self, side: usize) -> Option<BandApex> {
+        self.apex.filter(|a| a.side.index() == side)
+    }
+
+    /// The place v on the cross sections of the rim of a side without a contact curve, a point: the apex where the band
+    /// ends there, otherwise the pole.
+    ///
+    /// # Preconditions
+    /// The side has no contact curve.
+    pub fn point_place(&self, side: usize) -> f64 {
+        assert!(
+            self.contacts[side].is_none(),
+            "only a side without a contact curve has its rim in a point"
+        );
+        match self.apex_on(side) {
+            Some(apex) => apex.v,
+            None => [self.blended.contact_places().0, self.blended.contact_places().1][side],
         }
     }
 
@@ -534,7 +572,14 @@ impl TracedPiece {
 
     /// The support `side` and the place of the contact point on it at the end `k` (0 the start, 1 the end) of the
     /// range: where the piece meets the next of its chain at a joint ([`support_change`]).
+    ///
+    /// # Preconditions
+    /// The band does not end at an apex on the side, where it touches the support nowhere.
     pub fn contact_at_end(&self, side: usize, k: usize) -> (FaceId, Vec2) {
+        assert!(
+            self.apex_on(side).is_none(),
+            "a side that ends at an apex has no contact point on its support"
+        );
         let u = if k == 0 { self.range.0 } else { self.range.1 };
         let place = match &self.contacts[side] {
             Some(c) => c.on_support.eval(u),
@@ -999,6 +1044,103 @@ pub(super) enum PieceEnd {
     Around,
 }
 
+/// B1 at a fold: the blends whose bands fold beyond the axis they cross ([`EdgeBlended::apex`]), checked to be trimmed
+/// there. Such a band belongs to an arc of the chain that is more tightly curved than the radius on the side of one
+/// support: the bottom edge of a block around a vertical edge rounded with less than the radius, where the ball rolls
+/// on the bottom and the round of the vertical edge, which it cannot follow. Its centre lies beyond the axis of the
+/// arc, its contact curve on the bottom runs backwards, and the sheet of the chain crosses itself there in a
+/// swallowtail: the blends beside the arc and the part of the band of the arc beyond the axis lie in a loop that
+/// closes where the blends beside it cut each other. The part of the band of the arc from its contact curve on the
+/// round up to the axis stays, a piece of the lemon torus up to its pole, the apex, where its cross curves meet; the
+/// rest of the loop goes: the blends beside it meet each other in a sharp edge from the apex down to the crossing of
+/// their contact curves on the bottom (B6), beyond which those contact curves are free ([`Builder::segments`]), as is
+/// the part of their cross section at the joint below the apex ([`Builder::loops`]). Phase C cuts the two blends against
+/// each other and drops the parts at those free rims; the round of the vertical edge ends at the contact curve of the
+/// arc, as for a radius below its own. As the radius grows through that of the arc, the pole of the sphere at equal
+/// radii opens into the apex and the crossing, and the body changes continuously.
+///
+/// It is resolved where the fold is the band of one piece about an axis, between two joints of its chain, which the
+/// closed form of the lemon torus and the cuts of the sewing carry without anything new. Rejected: dropping the arc
+/// from the chain and letting the blends beside it meet as at a mitre beyond the ends of their chains, which keeps the
+/// material between their extensions that the trimmed torus removes, and jumps in volume as the radius passes that of
+/// the arc.
+///
+/// # Errors
+/// [`BlendError::TooBig`] where the piece has no joint at an end (its chain ends at a vertex of the edge, or the edge
+/// is a ring): no blend beside it can take over beyond the apex, and the ball does not fit around the arc;
+/// [`BlendUnsupported::Fold`] where the blends beside it are one blend, fold themselves, or touch another support on
+/// the side of the fold. That the contact curves of the blends beside it cross on the common support is checked where
+/// their segments are built.
+///
+/// # Cost
+/// O(pieces).
+fn trimmed_folds(
+    world: &World,
+    edges: &[(usize, EdgeId)],
+    blends: &[EdgeBlended],
+    ends: &[[PieceEnd; 2]],
+) -> Result<(), BlendError> {
+    for (i, blend) in blends.iter().enumerate() {
+        let Some(apex) = blend.apex else {
+            continue;
+        };
+        let edge = edges[i].1;
+        let [PieceEnd::Joint(p, kp), PieceEnd::Joint(q, kq)] = ends[i] else {
+            return Err(BlendError::TooBig(edge, world.edge(edge).t0()));
+        };
+        let unsupported = BlendError::Unsupported(BlendUnsupported::Fold(edge));
+        if p == i || q == i || p == q || blends[p].apex.is_some() || blends[q].apex.is_some() {
+            return Err(unsupported);
+        }
+        let side = apex.side.index();
+        for (k, (j, kj)) in [(p, kp), (q, kq)].into_iter().enumerate() {
+            let other = if k != kj { side } else { 1 - side };
+            if blends[j].faces[other] != blend.faces[side] {
+                return Err(unsupported);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where a piece meets a piece trimmed at its apex across a joint ([`trimmed_folds`]), seen from the first piece.
+#[derive(Clone, Copy, Debug)]
+struct FoldAt {
+    /// The trimmed piece.
+    trimmed: usize,
+    /// The piece beyond it, at the other end of the trimmed piece, whose blend this one meets.
+    beyond: usize,
+    /// The side of this piece on the support beyond whose axis the band folds.
+    side: usize,
+    /// The place of the apex on the cross section of this piece at the joint.
+    v: f64,
+    /// The apex.
+    position: Vec3,
+}
+
+/// The fold at the end `k` of the piece `i`, where its chain goes on into a piece trimmed at its apex; none elsewhere,
+/// also at the ends of the trimmed piece itself.
+///
+/// Both pieces share the cross section at the joint, its place v on one is ±v on the other: + where their edges run on
+/// through the joint, − where they meet with their starts or their ends.
+fn fold_at(pieces: &[TracedPiece], ends: &[[PieceEnd; 2]], i: usize, k: usize) -> Option<FoldAt> {
+    let PieceEnd::Joint(j, kj) = ends[i][k] else {
+        return None;
+    };
+    let apex = pieces[j].apex?;
+    let PieceEnd::Joint(beyond, _) = ends[j][1 - kj] else {
+        unreachable!("a trimmed piece is joined to its chain at both ends, checked by `trimmed_folds`")
+    };
+    let same = k != kj;
+    Some(FoldAt {
+        trimmed: j,
+        beyond,
+        side: if same { apex.side.index() } else { 1 - apex.side.index() },
+        v: if same { apex.v } else { -apex.v },
+        position: apex.position,
+    })
+}
+
 /// The corner face at a vertex where the chains of three or more blends of one convexity and one constant radius end
 /// and every sharp edge is blended (B5, case 1): a piece of a sphere of that radius about the point at the radius
 /// from every face at the vertex. Each blend ends at its cross section through that point, a great circle of the
@@ -1360,6 +1502,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         };
         ends.push([0, 1].map(|k| at[k].unwrap_or(PieceEnd::Open(vertex(k)))));
     }
+    trimmed_folds(world, &edges, &blends, &ends)?;
     // B5, the corners: per vertex where three or more chains end, a sphere where one fits. The ends there end at
     // the cross sections through its centre instead of reaching beyond the vertex.
     let mut spheres: Vec<SphereCorner> = Vec::new();
@@ -1753,8 +1896,12 @@ fn change_supports(
         };
         let piece = &traced[i];
         if piece.contacts[1 - change.side].is_none() {
-            // The walk beyond starts its balls from both contact points on curves of their supports.
-            return Err(BlendError::Unsupported(BlendUnsupported::Surface(piece.edge)));
+            // The walk beyond starts its balls from both contact points on curves of their supports; a band trimmed at
+            // its apex has none there, and its trim would have to go on with the new support.
+            return Err(BlendError::Unsupported(match piece.apex {
+                Some(_) => BlendUnsupported::Fold(piece.edge),
+                None => BlendUnsupported::Surface(piece.edge),
+            }));
         }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
@@ -1782,6 +1929,7 @@ fn change_supports(
             radius: piece.radius,
             convex: piece.convex,
             contacts: piece.contacts.clone(),
+            apex: piece.apex,
         };
         let parts: Vec<TracedPiece> = if upper {
             std::iter::once(kept).chain(beyond).collect()
@@ -2252,6 +2400,7 @@ fn rolled_part(
         width: piece.width,
         radius: piece.radius,
         convex: piece.convex,
+        apex: None,
     })
 }
 
@@ -3291,7 +3440,12 @@ impl<'w> Builder<'w> {
         let closes_at_pole = ends
             .iter()
             .all(|end| matches!(end, PieceEnd::Around | PieceEnd::Joint(..)));
-        let contact = |side, (u0, u1): (f64, f64)| {
+        let contact = |side: SupportSide, (u0, u1): (f64, f64)| {
+            // Beyond the apex the band is trimmed: the side has no contact curve, its rim is the apex, where the cross
+            // curves at both joints meet ([`trimmed_folds`]).
+            if blend.apex.is_some_and(|a| a.side == side) {
+                return Ok(None);
+            }
             if blend.blended.pole(side).is_some() {
                 return if closes_at_pole {
                     Ok(None)
@@ -3356,6 +3510,7 @@ impl<'w> Builder<'w> {
             radius: self.chains[c].radius,
             convex: self.chains[c].convex,
             contacts,
+            apex: blend.apex,
         })
     }
 
@@ -3386,13 +3541,15 @@ impl<'w> Builder<'w> {
                 continue;
             }
             let mut corners = [[0usize; 2]; 2];
-            let mut closings: [SheetUse; 2] = std::array::from_fn(|_| SheetUse {
-                curve: 0,
-                direction: Direction::Along,
-                pcurve: PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
-            });
+            let mut closings: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
+            let mut folds: [Option<FoldAt>; 2] = [None, None];
             for k in 0..2 {
                 let u = if k == 0 { piece.range.0 } else { piece.range.1 };
+                // The side whose rim ends at an apex there, of this piece or of the trimmed piece beyond the joint: its
+                // contact point is no place on the support at the joint.
+                let fold = fold_at(traced, ends, i, k);
+                folds[k] = fold;
+                let at_apex = piece.apex.map(|a| a.side.index()).or(fold.map(|f| f.side));
                 let shared = match ends[i][k] {
                     PieceEnd::Joint(j, kj) => joints.get(&(j, kj)).map(|&curve| (curve, j, kj)),
                     PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => None,
@@ -3405,6 +3562,9 @@ impl<'w> Builder<'w> {
                     let (start, end) = (c.start.expect("a corner"), c.end.expect("a corner"));
                     corners[k] = if same { [start, end] } else { [end, start] };
                     for (side, &corner) in corners[k].iter().enumerate() {
+                        if at_apex == Some(side) {
+                            continue;
+                        }
                         let other = if same { side } else { 1 - side };
                         let on_edge = !matches!(self.corners.corners[corner].on, CornerOn::Nothing);
                         let (a, b) = (piece.contact_at_end(side, k), traced[j].contact_at_end(other, kj));
@@ -3419,25 +3579,34 @@ impl<'w> Builder<'w> {
                         unreachable!("a cross curve on a blend is a line of constant u")
                     };
                     let sigma = if same { 1.0 } else { -1.0 };
-                    closings[k] = SheetUse {
+                    let shared_use = SheetUse {
                         curve,
                         direction: if same { Direction::Along } else { Direction::Against },
                         pcurve: PCurve::Line2(line.reparametrized(sigma, 0.0)),
                     };
+                    closings[k] = vec![shared_use.clone()];
                     let changes = (0..2).any(|side| {
                         let other = if same { side } else { 1 - side };
                         piece.supports[side] != traced[j].supports[other]
                             || piece.rolls_on[side] != traced[j].rolls_on[other]
                     });
+                    // Where the curve ends at an apex, that is the end of this piece on the side of the fold too.
+                    let end_at = |side: usize| match fold {
+                        Some(f) if f.side == side => (f.position, piece.contact_tolerance(side)),
+                        _ => (piece.contact_point(side, u), piece.contact_tolerance(side)),
+                    };
                     if changes
                         && self
-                            .widen_to_blend(curve, piece, &closings[k].pcurve, (u, corners[k]))
+                            .widen_to_blend(curve, piece, &shared_use.pcurve, (corners[k], end_at))
                             .is_none()
                     {
+                        // The side of an apex touches no support there and overflows nothing.
                         let overflowed = (0..2)
+                            .filter(|&side| at_apex != Some(side))
                             .find_map(|side| self.overflowed_at(piece, side, k).map(|e| (piece.edge, e)))
                             .or_else(|| {
-                                (0..2).find_map(|side| {
+                                let apex_there = at_apex.map(|side| if same { side } else { 1 - side });
+                                (0..2).filter(|&side| apex_there != Some(side)).find_map(|side| {
                                     self.overflowed_at(&traced[j], side, kj).map(|e| (traced[j].edge, e))
                                 })
                             });
@@ -3446,12 +3615,27 @@ impl<'w> Builder<'w> {
                             None => BlendError::Unsupported(BlendUnsupported::Support(piece.edge, traced[j].edge)),
                         });
                     }
+                    if let Some(f) = fold {
+                        // The shared curve ends at the apex on the side of the fold; below it the cross section of this
+                        // piece runs on to its own contact point.
+                        let apex = corners[k][f.side];
+                        corners[k][f.side] = self.corners.add(
+                            piece.contact_point(f.side, u),
+                            piece.contact_tolerance(f.side),
+                            CornerOn::Nothing,
+                        );
+                        let below = self.below_apex(piece, u, f, [apex, corners[k][f.side]]);
+                        closings[k].insert(if f.side == 0 { 0 } else { 1 }, below);
+                    }
                     continue;
                 }
                 for (side, corner) in corners[k].iter_mut().enumerate() {
                     let p = piece.contact_point(side, u);
                     let tol = piece.contact_tolerance(side);
                     let on = match ends[i][k] {
+                        // At an apex the contact points of both pieces on the side of the fold lie inside their common
+                        // support or beyond the axis: no change of support.
+                        PieceEnd::Joint(..) if at_apex == Some(side) => CornerOn::Nothing,
                         PieceEnd::Joint(j, kj) => {
                             let other = if k != kj { side } else { 1 - side };
                             let (a, b) = (piece.contact_at_end(side, k), traced[j].contact_at_end(other, kj));
@@ -3475,15 +3659,47 @@ impl<'w> Builder<'w> {
                     PieceEnd::Section => SheetCurveKind::Section,
                     PieceEnd::Open(_) | PieceEnd::Around => SheetCurveKind::Free,
                 };
-                let curve = self.cross_curve(piece, u, corners[k], kind);
+                let Some(f) = fold else {
+                    let curve = self.cross_curve(piece, u, corners[k], kind);
+                    joints.insert((i, k), curve);
+                    closings[k] = vec![SheetUse {
+                        curve,
+                        direction: Direction::Along,
+                        pcurve: piece.blended.cross(u),
+                    }];
+                    continue;
+                };
+                // Next to a trimmed piece the cross curve is split at the apex: the part from the contact point on the
+                // other side up to the apex is shared with the trimmed piece, the part below it is free.
+                let apex = self
+                    .corners
+                    .add(f.position, piece.contact_tolerance(f.side), CornerOn::Nothing);
+                let mut upper = corners[k];
+                upper[f.side] = apex;
+                let other = piece.blended.place_of(piece.contact(1 - f.side).on_blend.eval(u), u).y;
+                let places = if f.side == 0 { (f.v, other) } else { (other, f.v) };
+                let curve = self.cross_part(piece, u, places, upper, kind);
                 joints.insert((i, k), curve);
-                closings[k] = SheetUse {
+                let shared = SheetUse {
                     curve,
                     direction: Direction::Along,
                     pcurve: piece.blended.cross(u),
                 };
+                let below = self.below_apex(piece, u, f, [apex, corners[k][f.side]]);
+                closings[k] = if f.side == 0 {
+                    vec![below, shared]
+                } else {
+                    vec![shared, below]
+                };
             }
-            pieces.push(self.loop_of(traced, (i, piece), ends[i], [corners[0], corners[1]], closings, meets)?);
+            pieces.push(self.loop_of(
+                traced,
+                (i, piece),
+                (ends[i], folds),
+                [corners[0], corners[1]],
+                closings,
+                meets,
+            )?);
         }
         Ok((pieces, joints))
     }
@@ -3667,17 +3883,47 @@ impl<'w> Builder<'w> {
         Ok((out, overlapping))
     }
 
-    /// A cross curve of a piece at u from the left contact point to the right one.
+    /// The free part of the cross curve at u of a piece beside a trimmed one, at its joint with it: from the apex to the
+    /// contact point of the piece on the side of the fold `fold`, between the corners `[apex, contact]`. It bounds the
+    /// part of the piece beyond the cut with the blend beyond the trimmed piece, which goes ([`trimmed_folds`]).
+    fn below_apex(&mut self, piece: &TracedPiece, u: f64, fold: FoldAt, [apex, contact]: [usize; 2]) -> SheetUse {
+        let own = piece.blended.place_of(piece.contact(fold.side).on_blend.eval(u), u).y;
+        let (places, corners) = if fold.side == 0 {
+            ((own, fold.v), [contact, apex])
+        } else {
+            ((fold.v, own), [apex, contact])
+        };
+        SheetUse {
+            curve: self.cross_part(piece, u, places, corners, SheetCurveKind::Free),
+            direction: Direction::Along,
+            pcurve: piece.blended.cross(u),
+        }
+    }
+
+    /// A cross curve of a piece at u from the left contact point to the right one (the apex on a side where the band
+    /// ends there).
     fn cross_curve(&mut self, piece: &TracedPiece, u: f64, corners: [usize; 2], kind: SheetCurveKind) -> usize {
-        let poles = piece.blended.contact_places();
         let v = |side: usize| match &piece.contacts[side] {
             Some(c) => piece.blended.place_of(c.on_blend.eval(u), u).y,
-            None => [poles.0, poles.1][side],
+            None => piece.point_place(side),
         };
+        self.cross_part(piece, u, (v(0), v(1)), corners, kind)
+    }
+
+    /// The part of the cross curve of a piece at u over the places [v0, v1] on its cross section, between the corners
+    /// `corners`, with the tolerance of the contact curves.
+    fn cross_part(
+        &mut self,
+        piece: &TracedPiece,
+        u: f64,
+        (v0, v1): (f64, f64),
+        corners: [usize; 2],
+        kind: SheetCurveKind,
+    ) -> usize {
         self.curves.push(SheetCurve {
             curve: piece.blended.cross_curve(u),
-            t0: v(0),
-            t1: v(1),
+            t0: v0,
+            t1: v1,
             start: Some(corners[0]),
             end: Some(corners[1]),
             tol: larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1)),
@@ -3718,7 +3964,8 @@ impl<'w> Builder<'w> {
     /// contact point at a smooth edge in its corner ([`on_edge_within`], [`Corners::add`]), the second blend in the
     /// cross curve, and the second contact curve in the corners of that curve; the first is the corner of one piece,
     /// the two others are what a second piece adds to a joint, here. `corners` are the corners at the ends of the cross
-    /// curve on the sides of `piece` (left, right), u its parameter there.
+    /// curve on the sides of `piece` (left, right), `end_at` the end of `piece` on a side there with its tolerance: its
+    /// contact point, or the apex where the curve ends at one.
     ///
     /// # Cost
     /// The deviation of a curve on a surface: a few evaluations per span of both; an evaluation per contact curve.
@@ -3727,7 +3974,7 @@ impl<'w> Builder<'w> {
         curve: usize,
         piece: &TracedPiece,
         pcurve: &PCurve,
-        (u, corners): (f64, [usize; 2]),
+        (corners, end_at): ([usize; 2], impl Fn(usize) -> (Vec3, f64)),
     ) -> Option<()> {
         let c = &mut self.curves[curve];
         let apart = c.curve.deviation_on_surface(&piece.blended.surface, pcurve, c.t0, c.t1);
@@ -3741,9 +3988,9 @@ impl<'w> Builder<'w> {
         }
         c.tol = larger_tolerance(c.tol, apart);
         for (side, &corner) in corners.iter().enumerate() {
+            let (at, tol) = end_at(side);
             if compare_exact(
-                self.corners
-                    .enclose(corner, piece.contact_point(side, u), piece.contact_tolerance(side)),
+                self.corners.enclose(corner, at, tol),
                 MAX_LOCAL_TOL,
                 "a tolerance against its upper bound, which the world checks exactly: at the bound it is allowed",
             ) == Ordering::Greater
@@ -3826,7 +4073,14 @@ impl<'w> Builder<'w> {
     /// The segments of the contact curve `side` of a piece between the corners at its ends: split at every crossing
     /// with the boundary of its support, each `Contact` inside, `OnEdge` where it lies along an edge, `Off` outside.
     /// Checks the overflows and the ends of the chain, those of `piece_ends` that are open: an end beyond the edge is
-    /// not always one, the piece before a change of support in the extension ends at a joint there.
+    /// not always one, the piece before a change of support in the extension ends at a joint there. At an end joined
+    /// to a piece trimmed at its apex (`folds`), the contact curve on the support of the fold meets that of the blend
+    /// beyond the trimmed piece (B6): the cut of the two blends begins there, and the contact curve beyond it up to the
+    /// joint is free ([`trimmed_folds`]).
+    ///
+    /// # Errors
+    /// Those of the crossings, overflows, changes and caps on the way; [`BlendUnsupported::Fold`] where the contact
+    /// curve beside a trimmed piece does not meet that of the blend beyond it.
     #[allow(
         clippy::too_many_lines,
         reason = "the walk along the crossings of one contact curve with its decisions at each"
@@ -3836,7 +4090,7 @@ impl<'w> Builder<'w> {
         others: &[TracedPiece],
         (index, piece): (usize, &TracedPiece),
         side: usize,
-        piece_ends: [PieceEnd; 2],
+        (piece_ends, folds): ([PieceEnd; 2], [Option<FoldAt>; 2]),
         ends: [usize; 2],
         meets: &[Meeting],
     ) -> Result<Vec<Segment>, BlendError> {
@@ -3927,6 +4181,31 @@ impl<'w> Builder<'w> {
             (!leaves || !in_strip(self.world, &others[m.partner], support, beyond)).then_some(m)
         };
         let mitres = [mitre(0), mitre(1)];
+        // Per end joined to a trimmed piece on the support of its fold: the meeting with the contact curve of the blend
+        // beyond the trimmed piece nearest to the end, where the cut of both blends begins. The parts of an edge split at
+        // changes of support meet as one blend.
+        let mut cuts: [Option<&Meeting>; 2] = [None, None];
+        for (k, fold) in folds.iter().enumerate() {
+            let Some(f) = fold.filter(|f| f.side == side) else {
+                continue;
+            };
+            let end = if k == 0 { a } else { b };
+            let beyond = others[f.beyond].edge;
+            let nearest = meets
+                .iter()
+                .filter(|m| others[m.partner].edge == beyond && inside(a, b, m.t))
+                .min_by(|p, q| {
+                    compare_exact(
+                        (p.t - end).abs(),
+                        (q.t - end).abs(),
+                        "distances in u from the joint, the nearest of which begins the cut; a tie keeps the first",
+                    )
+                });
+            let Some(m) = nearest else {
+                return Err(BlendError::Unsupported(BlendUnsupported::Fold(others[f.trimmed].edge)));
+            };
+            cuts[k] = Some(m);
+        }
         // Per extended end that is no mitre, where the continuation of an edge of the support at the vertex ends the
         // contact curve on the stretch of it that holds the end of the chain, if the contact curve meets the boundary
         // of its support again farther out (the round of a riser whose extension runs on over the low face beyond
@@ -4071,10 +4350,13 @@ impl<'w> Builder<'w> {
                 .find(|c| c.kind == leaving)
                 .map(|c| if k == 0 { c.t0 } else { c.t1 })
         });
-        // Beyond a mitre or a cap by more than the parameter resolution; within it, at the mitre or the cap.
+        // Beyond a mitre, a cut beside a trimmed piece or a cap by more than the parameter resolution; within it, at the
+        // mitre, the cut or the cap.
         let beyond = |c0: f64, c1: f64| {
             mitres[0].is_some_and(|m| compare_parameters(c1, m.t) == Comparison::Less)
                 || mitres[1].is_some_and(|m| compare_parameters(c0, m.t) == Comparison::Greater)
+                || cuts[0].is_some_and(|m| compare_parameters(c1, m.t) == Comparison::Less)
+                || cuts[1].is_some_and(|m| compare_parameters(c0, m.t) == Comparison::Greater)
                 || capped[0].is_some_and(|(t, _)| compare_parameters(c1, t) == Comparison::Less)
                 || capped[1].is_some_and(|(t, _)| compare_parameters(c0, t) == Comparison::Greater)
                 || left[0].is_some_and(|t| compare_parameters(c1, t) == Comparison::Less)
@@ -4216,6 +4498,12 @@ impl<'w> Builder<'w> {
         }
         for (k, (mitre, &piece_end)) in mitres.iter().zip(piece_ends.iter()).enumerate() {
             let at = if k == 0 { 0 } else { out.len().saturating_sub(1) };
+            if cuts[k].is_some() {
+                // Beyond the cut with the blend beyond the trimmed piece: the segment from the meeting to the joint
+                // is free. No mitre: each blend keeps the side away from the edge of the other ([`trimmed_folds`]).
+                out[at].kind = SheetCurveKind::Free;
+                continue;
+            }
             if let Some(m) = mitre {
                 // Beyond the mitre: the segment from the meeting to the end of the range is free.
                 out[at].kind = SheetCurveKind::Free;
@@ -4512,6 +4800,7 @@ impl<'w> Builder<'w> {
             radius: piece.radius,
             convex: piece.convex,
             contacts: [Some(contact(SupportSide::Left)?), Some(contact(SupportSide::Right)?)],
+            apex: None,
         };
         let mut stays = None;
         let mut leaves = 0;
@@ -5683,7 +5972,8 @@ impl<'w> Builder<'w> {
     /// contact curve forwards, the closing at its end, the right contact curve backwards, the closing at its start
     /// backwards; reversed for a concave blend, whose material lies on the side of the edge. `piece_ends` what lies at
     /// the ends of the piece, `corners` per end the corners of the left and the right contact curve, `closings` per end
-    /// the cross curve from left to right.
+    /// the cross curve from left to right (in two parts beside a trimmed piece, split at its apex), `folds` per end the
+    /// fold of a trimmed piece beyond a joint there ([`fold_at`]).
     ///
     /// # Errors
     /// Those of [`Builder::segments`] and [`Builder::contact_use`]; [`BlendError::TooBig`] where neither contact curve
@@ -5692,17 +5982,18 @@ impl<'w> Builder<'w> {
         &mut self,
         others: &[TracedPiece],
         (index, piece): (usize, &TracedPiece),
-        piece_ends: [PieceEnd; 2],
+        (piece_ends, folds): ([PieceEnd; 2], [Option<FoldAt>; 2]),
         corners: [[usize; 2]; 2],
-        closings: [SheetUse; 2],
+        closings: [Vec<SheetUse>; 2],
         meets: &Meets,
     ) -> Result<SheetPiece, BlendError> {
         let mut segments: [Vec<Segment>; 2] = [Vec::new(), Vec::new()];
         for (side, out) in segments.iter_mut().enumerate() {
             if piece.contacts[side].is_none() {
-                // A pole: the cross curves at both ends meet in its corner, and the rim has no curve on this side. The
-                // ball touches the support in that point alone, which has to lie on it.
-                if !on_support(self.world, piece.contact_at_end(side, 0)) {
+                // A pole or an apex: the cross curves at both ends meet in its corner, and the rim has no curve on this
+                // side. At a pole the ball touches the support in that point alone, which has to lie on it; an apex
+                // touches nothing.
+                if piece.apex_on(side).is_none() && !on_support(self.world, piece.contact_at_end(side, 0)) {
                     return Err(BlendError::Unsupported(BlendUnsupported::Surface(piece.edge)));
                 }
                 continue;
@@ -5713,7 +6004,7 @@ impl<'w> Builder<'w> {
                 others,
                 (index, piece),
                 side,
-                piece_ends,
+                (piece_ends, folds),
                 [corners[0][side], corners[1][side]],
                 meets,
             )?;
@@ -5745,9 +6036,9 @@ impl<'w> Builder<'w> {
         }
         let [start, end] = closings;
         let mut uses = sides[0].clone();
-        uses.push(end);
+        uses.extend(end);
         uses.extend(reversed(&sides[1]));
-        uses.extend(reversed(&[start]));
+        uses.extend(reversed(&start));
         let chain = &self.chains[piece.chain];
         if !chain.convex {
             uses = reversed(&uses);
@@ -6754,7 +7045,8 @@ mod tests {
             let before = corners.map(|c| builder.corners.corners[c].tol);
             let curve = builder.cross_curve(piece, u, corners, SheetCurveKind::Cross);
             let pcurve = piece.blended.cross(u);
-            let widened = builder.widen_to_blend(curve, piece, &pcurve, (u, corners));
+            let end_at = |side: usize| (piece.contact_point(side, u), piece.contact_tolerance(side));
+            let widened = builder.widen_to_blend(curve, piece, &pcurve, (corners, end_at));
             assert_eq!(widened.is_some(), meets, "a gap of {gap}");
             if !meets {
                 continue;
@@ -6910,6 +7202,7 @@ mod tests {
             rolls_on: piece.rolls_on,
             convex: piece.convex,
             contacts: piece.contacts.clone(),
+            apex: None,
         };
         let mut traced = vec![part()];
         let mut ends = vec![[PieceEnd::Joint(0, 1), PieceEnd::Joint(0, 0)]];
@@ -7306,6 +7599,7 @@ mod tests {
             radius: CAP_EDGE_ROUND,
             convex: false,
             contacts: [None, None],
+            apex: None,
         };
         let at_v: Vec<FaceId> = world
             .vertex(front)

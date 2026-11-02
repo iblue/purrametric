@@ -24,9 +24,9 @@ use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, p
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BoolOp, BoundaryEdge, BoundaryFace,
-    BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment, SweepCell,
-    SweepEnd,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, BoundaryEdge,
+    BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment,
+    SweepCell, SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -630,7 +630,13 @@ fn the_foot_of_a_boss_gains_a_concave_torus() {
 
 /// A rectangle from (0, 0) to (20, 10) with corners rounded by 3, extruded 10 up from z = 0.
 pub(crate) fn rounded_block(world: &mut World) -> BodyId {
-    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    rounded_prism(world, 1, 0.0, 10.0)
+}
+
+/// The rectangle from (0, 0) to (20, 10) with corners rounded by 3, extruded `height` up from z = `z` into a solid
+/// named after `n`, its objects named.
+fn rounded_prism(world: &mut World, n: u32, z: f64, height: f64) -> BodyId {
+    let p = |x: f64, y: f64| Vec3::new(x, y, z);
     let arc = |cx: f64, cy: f64, t0: f64, n: u32| ProfileSegment {
         curve: Curve::Circle(Circle::new(
             Frame::new(p(cx, cy), Vec3::Z, Vec3::X).expect("not parallel"),
@@ -663,7 +669,7 @@ pub(crate) fn rounded_block(world: &mut World) -> BodyId {
             p(0.0, 3.0),
         ],
     }];
-    let body = extruded(world, 1, 0.0, &loops, 10.0);
+    let body = extruded(world, n, z, &loops, height);
     name_all(world);
     body
 }
@@ -688,6 +694,152 @@ fn one_edge_of_a_rounded_rim_propagates_around_it() {
     let r = 1.0;
     let removed = spandrel(r) * 36.0 + 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r);
     assert_valid_with_volume(&mut world, body, rounded_block_volume() - removed);
+}
+
+/// The volume of the rounded rectangle of [`rounded_prism`] (20 by 10, corners of radius 3) `height` high whose rim
+/// at one end is rounded all around with `r`, from its slices: at the height σ from the plane of the centres of the
+/// balls towards that end the slice is the rounded rectangle inset by d = r − q, q = √(r² − σ²), the area
+/// (20 − 2d)·(10 − 2d) − (4 − π)·(3 − d)², whose corners turn sharp where d passes 3. That is the round of the straight
+/// edges with the tori of the arcs, and beyond the radius of the arcs the tori trimmed at their apices with the
+/// straight blends meeting each other in mitres: the general case of both. Integrated in closed form with
+/// ∫q dσ = (σ·q + r²·asin(σ/r))/2 and ∫q² dσ = r²·σ − σ³/3, up to S where d reaches 3 (or r).
+///
+/// The same holds for the floor of a pocket of that outline rounded all around, `height` its depth: the air in it.
+fn inset_volume(height: f64, r: f64) -> f64 {
+    let (a, b, corner) = (20.0 - 2.0 * r, 10.0 - 2.0 * r, 3.0);
+    let base = 200.0 - (4.0 - PI) * corner * corner;
+    // ∫ (a + 2q)·(b + 2q) dσ over [0, r].
+    let rectangle = a * b * r + 2.0 * (a + b) * PI * r * r / 4.0 + 8.0 * r * r * r / 3.0;
+    // ∫ (e + q)² dσ over [0, S] with e = 3 − r, where 3 − d = e + q.
+    let e = corner - r;
+    let s = if r <= corner { r } else { sqrt(r * r - e * e) };
+    let q = sqrt(r * r - s * s);
+    let once = (s * q + r * r * asin(s / r)) / 2.0;
+    let twice = r * r * s - s * s * s / 3.0;
+    let corners = e * e * s + 2.0 * e * once + twice;
+    base * (height - r) + rectangle - (4.0 - PI) * corners
+}
+
+#[test]
+fn the_volume_of_the_inset_slices_is_that_of_the_tori_below_the_radius_of_the_arcs() {
+    // The check of the formula against Pappus, as in `one_edge_of_a_rounded_rim_propagates_around_it`.
+    for r in [1.0, 2.5] {
+        let removed = spandrel(r) * 36.0 + 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r);
+        let got = inset_volume(10.0, r);
+        assert!(
+            (got - (rounded_block_volume() - removed)).abs() < 1e-9,
+            "r = {r}: {got}"
+        );
+    }
+}
+
+#[test]
+fn a_rim_rounded_wider_than_its_corner_arcs_trims_their_bands_at_the_apex() {
+    // The arcs of radius 3 at the corners rounded with r > 3: the centre of the ball lies beyond their axes, and the
+    // band of each lemon torus folds beyond the axis. It is trimmed there, at its apex, and the blends of the straight
+    // edges beside it meet each other in a mitre from the apex down to the crossing (r, r) of their contact curves on
+    // the top. Checked against the inset slices, the general case, below, at and above the radius of the arcs: the
+    // volume runs on continuously through the sphere at r = 3.
+    for r in [2.0, 3.0, 3.5, 4.0] {
+        let mut world = World::new();
+        let body = rounded_block(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+        let result = fillet(&mut world, body, &[(vec![edge], r)]).unwrap_or_else(|e| panic!("r = {r}: {e:?}"));
+        assert_eq!(result.faces.len(), 8, "r = {r}: one piece per edge of the rim");
+        if r > 3.0 {
+            let apex = Vec3::new(3.0, 3.0, 10.0 - r + sqrt(r * r - (r - 3.0) * (r - 3.0)));
+            let crossing = Vec3::new(r, r, 10.0);
+            let mitre = edge_between(&world, body, apex, crossing);
+            assert!(!world.edge(mitre).is_smooth(), "r = {r}: the mitre is sharp");
+        }
+        assert_valid_with_volume(&mut world, body, inset_volume(10.0, r));
+    }
+}
+
+/// A block from (−5, −5, 0) to (25, 15, 10) with the rounded rectangle of [`rounded_prism`] cut 6 deep from its top:
+/// a pocket whose walls meet in arcs of radius 3, its floor at z = 4.
+fn rounded_pocket(world: &mut World) -> BodyId {
+    let body = block(world, 1, Vec3::new(-5.0, -5.0, 0.0), Vec3::new(25.0, 15.0, 10.0));
+    let tool = rounded_prism(world, 2, 4.0, 10.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the pocket");
+    name_all(world);
+    body
+}
+
+#[test]
+fn the_floor_of_a_pocket_rounded_wider_than_its_corner_arcs_trims_their_bands_at_the_apex() {
+    // The concave counterpart: the ball in the air of the pocket does not fit into its corners of radius 3, the bands
+    // of the lemon tori there fold beyond their axes, and the straight blends meet in mitres from the apices up to the
+    // crossings of their contact curves on the floor. The air left in the pocket is the inset of its slices.
+    for r in [2.0, 4.0] {
+        let mut world = World::new();
+        let body = rounded_pocket(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 4.0), Vec3::new(17.0, 0.0, 4.0));
+        let result = fillet(&mut world, body, &[(vec![edge], r)]).unwrap_or_else(|e| panic!("r = {r}: {e:?}"));
+        assert_eq!(result.faces.len(), 8, "r = {r}: one piece per edge of the floor");
+        assert_valid_with_volume(&mut world, body, 6000.0 - inset_volume(6.0, r));
+    }
+}
+
+/// A stadium 6 wide, its straight sides from x = 3 to 13 at y = 0 and y = 6 joined by half circles of radius 3,
+/// extruded 10 up from z = 0, its objects named.
+fn stadium(world: &mut World) -> BodyId {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let arc = |cx: f64, t0: f64, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(p(cx, 3.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            3.0,
+        )),
+        t0,
+        t1: t0 + PI,
+        direction: Direction::Along,
+        name: Name::numbered(None, Token::Circle, n),
+    };
+    let loops = [ProfileLoop {
+        segments: vec![
+            segment(p(3.0, 0.0), p(13.0, 0.0), 1),
+            arc(13.0, -PI / 2.0, 2),
+            segment(p(13.0, 6.0), p(3.0, 6.0), 3),
+            arc(3.0, PI / 2.0, 4),
+        ],
+        corners: vec![p(3.0, 0.0), p(13.0, 0.0), p(13.0, 6.0), p(3.0, 6.0)],
+    }];
+    let body = extruded(world, 1, 0.0, &loops, 10.0);
+    name_all(world);
+    body
+}
+
+#[test]
+fn a_fold_whose_neighbours_do_not_meet_is_not_trimmed() {
+    // The rim of a stadium 6 wide rounded with 4: at each half circle the band folds beyond its axis, but the
+    // straight blends beside it, on the two long sides, run parallel; their contact curves on the top never cross,
+    // and no cut of the two closes the swallowtail.
+    let mut world = World::new();
+    let body = stadium(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(13.0, 0.0, 10.0));
+    match fillet(&mut world, body, &[(vec![edge], 4.0)]) {
+        Err(BlendError::Unsupported(BlendUnsupported::Fold(_))) => {}
+        other => panic!("Unsupported(Fold), got {other:?}"),
+    }
+}
+
+#[test]
+fn a_ball_wider_than_a_rod_does_not_fit_around_its_rim() {
+    // The rim of a rod of radius 2 rounded with 3: the band of the lemon torus folds beyond the axis all around, and
+    // no blend beside it takes over beyond the apex.
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, 2.0, 0.0, 10.0);
+    name_all(&mut world);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| e.is_ring() && e.curve().eval(e.t0()).z > 5.0)
+        .map(|e| e.id())
+        .expect("the rim at the top");
+    match fillet(&mut world, body, &[(vec![rim], 3.0)]) {
+        Err(BlendError::TooBig(e, _)) => assert_eq!(e, rim),
+        other => panic!("TooBig, got {other:?}"),
+    }
 }
 
 /// The rim round of [`rounded_block`] for [`segment_boss_on_a_rounded_rim`]: its top face keeps the rounded rectangle

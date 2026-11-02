@@ -2164,6 +2164,9 @@ fn split_cuts(cuts: Vec<SewCut>, places: &[CutPlace], groups: &PointGroups) -> V
 /// (B6); and the cut with the touch along the joint as known, which the tracer cannot follow through a short piece
 /// whose surface is a third one.
 ///
+/// Not through a piece trimmed at its apex, however short: the chain does not turn the bands beside it into each other
+/// but folds back, and they cut each other below the apex in a sharp edge ([`super::trace::TracedPiece::apex`]).
+///
 /// # Cost
 /// A search over the pieces joined at cross curves, a handful; per short piece the length of its edge over its range.
 fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
@@ -2198,7 +2201,12 @@ fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
             return true;
         }
         for q in 0..traced.pieces.len() {
-            if q != j && !seen.contains(&q) && !own.is_disjoint(&crosses(q)) && short(q) {
+            if q != j
+                && !seen.contains(&q)
+                && !own.is_disjoint(&crosses(q))
+                && traced.pieces[q].apex.is_none()
+                && short(q)
+            {
                 seen.insert(q);
                 stack.push(q);
             }

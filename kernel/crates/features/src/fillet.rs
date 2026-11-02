@@ -477,9 +477,10 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendError::Unclosed(f) | BlendError::Breakthrough(f) => (vec![world.face_name(*f)], None),
         BlendError::NotManifold(at) => (Vec::new(), at.first().copied()),
         BlendError::Unsupported(reason) => match *reason {
-            BlendUnsupported::RunOut(e) | BlendUnsupported::Surface(e) | BlendUnsupported::Ring(e) => {
-                (vec![world.edge_name(e)], None)
-            }
+            BlendUnsupported::RunOut(e)
+            | BlendUnsupported::Surface(e)
+            | BlendUnsupported::Ring(e)
+            | BlendUnsupported::Fold(e) => (vec![world.edge_name(e)], None),
             BlendUnsupported::Overflow(e, x) | BlendUnsupported::Support(e, x) => {
                 (vec![world.edge_name(e), world.edge_name(x)], None)
             }
