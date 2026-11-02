@@ -63,6 +63,12 @@
 //! - The subdivision drops a pair whose pieces both lie in the strip about a tangential branch of `known` in which the
 //!   distance of the surfaces follows its second order across the branch (see [`Strip`]): the normal cones of pieces
 //!   on a touch never separate.
+//! - A candidate at the bottom of the subdivision on a touch along a curve (only w₁ at least D, and the candidate in
+//!   the zone across the curve) is classified there, not in step 5, which takes such a candidate off the curve for a
+//!   clean crossing ([`Search::bottom_touch`]): the touches along the rims and the contact curves are looked for at
+//!   once, and the subdivision drops the pairs in the strips about them as about a branch of `known`; where none
+//!   explains the candidate, the pair fails as `Tangential` at once, in every way. Without it the subdivision halved
+//!   along the curve up to [`SUBDIVISION_MAX_PAIRS`] and failed as `NotConverged`.
 //! - It drops a pair whose pieces part along one of the tangents or normals of either piece at its middle by more than
 //!   the tolerance ([`SurfaceEval::extent_along`]), not only along the axes of their boxes: two surfaces side by side
 //!   with parallel normals, e.g. two blends of one chain joined through a piece a micrometre long between them, part
@@ -347,7 +353,7 @@ const MODEL_GROWTH: f64 = 2.0;
 ///
 /// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
 /// the strip runs from the first to the last; `points` holds the point of the curve at each sample, in their order.
-/// Established by [`Strip::new`], with the samples from [`Search::strips`].
+/// Established by [`Strip::new`], with the samples from [`Search::strip_along`].
 ///
 /// # Cost
 /// Per sample its parameter, its radius and its point: 40 bytes.
@@ -585,6 +591,28 @@ impl KnownTouch {
     }
 }
 
+/// The touches along curves that a search for start points found while its subdivision ran, where a candidate at its
+/// bottom asked for them ([`Search::bottom_touch`]): the touches along the rims of the region and along the contact
+/// curves of a blend surface ([`Search::region_touches`]), each with the strip about it in which the subdivision drops
+/// a piece or a pair, as in a [`KnownTouch`].
+///
+/// Invariant: `strips` is empty unless `searched`; once `searched`, the touches along the rims are among the touches of
+/// the search. Established by [`Search::bottom_touch`]; a way that declines drops it with what it found.
+#[derive(Debug, Default)]
+struct FoundTouches {
+    /// Whether the touches along the rims of the region were looked for.
+    searched: bool,
+    /// The strips about those of them along which the distance follows its second order ([`Search::strip_along`]).
+    strips: Vec<Strip>,
+}
+
+impl FoundTouches {
+    /// True if all the boxes `boxes` (one piece, or both pieces of a pair) lie in the strip about one of the touches.
+    fn holds(&self, boxes: &[Box3]) -> bool {
+        self.strips.iter().any(|s| boxes.iter().all(|b| s.holds(b)))
+    }
+}
+
 /// How a traced branch ends in one direction.
 #[derive(Clone, Copy, Debug)]
 enum Stop {
@@ -813,7 +841,7 @@ pub(crate) fn traced_from(
         return Ok(Geometry::default());
     };
     let starts = starts.iter().map(|&p| search.through(p)).collect();
-    search.trace(starts, Vec::new(), Vec::new(), hints, &[])
+    search.trace(starts, Vec::new(), Vec::new(), hints, &[], false)
 }
 
 /// Which way the search for start points takes (see the module): the way along the cross sections, with the side of
@@ -1441,17 +1469,20 @@ impl<'s> Search<'s> {
             .chain(about_points.iter().map(|(_, zone)| zone.clone()))
             .collect();
         let mut touches = Vec::new();
-        let (starts, mut candidates) = self.start_points(&zones, &mut touches)?;
+        let mut found = FoundTouches::default();
+        let (starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
         candidates.extend(about_points.into_iter().map(|(point, _)| Candidate {
             point,
             ends: Vec::new(),
         }));
-        self.trace(starts, candidates, touches, hints, &zones)
+        self.trace(starts, candidates, touches, hints, &zones, found.searched)
     }
 
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then
     /// classifies the singular points: steps 4 to 6 of the module. The touches along rims (see
-    /// [`Search::line_starts`]) are branches from the start, cut to the parameter ranges of the region.
+    /// [`Search::line_starts`]) are branches from the start, cut to the parameter ranges of the region; with
+    /// `rims_searched` those along the rims of the region and the contact curves are among them already
+    /// ([`Search::bottom_touch`]).
     ///
     /// Decision: a start whose guide takes no step from its seed one way while it runs on the other way, and stops
     /// there at a singular end whose critical point is no place of a singular point (the surfaces cross cleanly there,
@@ -1471,6 +1502,7 @@ impl<'s> Search<'s> {
         mut touches: Vec<Raw>,
         hints: &Hints,
         zones: &[KnownTouch],
+        rims_searched: bool,
     ) -> Result<Geometry, IntersectionError> {
         // The points of the hints first: of two starts within the tolerance the earlier one is kept, and a point of
         // the hints is the exact event where a rim of a face crosses the other surface.
@@ -1582,7 +1614,7 @@ impl<'s> Search<'s> {
             branches.push(raw);
         }
         let count = candidates.len();
-        let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones)?;
+        let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones, rims_searched)?;
         self.step_singular(count, &points);
         Ok(Geometry {
             branches,
@@ -1666,37 +1698,51 @@ impl<'s> Search<'s> {
     }
 
     /// The start points from the subdivision and the candidates for singular points from its suspicious leaves; the
-    /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]). By the way of the search:
+    /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]), and with them those a
+    /// candidate at the bottom asked for, which `found` records ([`Search::bottom_touch`]). By the way of the search:
     /// [`Search::section_start_points`], [`Search::implicit_start_points`] or [`Search::general_start_points`].
     ///
     /// Decision: where the way along the cross sections declines or fails, the implicit way searches the pair from the
-    /// start, as if the special case did not exist; what the special case found is dropped. Its failure is no failure
-    /// of the intersection: the implicit way needs neither its bound of the cells nor its searches of the circles.
-    /// Rejected: passing the failure on, which would make the special case fail an intersection the general case
-    /// finds.
+    /// start, as if the special case did not exist; what the special case found is dropped, the touches a candidate
+    /// asked for with it. Its failure is no failure of the intersection: the implicit way needs neither its bound of
+    /// the cells nor its searches of the circles. Rejected: passing the failure on, which would make the special case
+    /// fail an intersection the general case finds.
+    ///
+    /// Decision: a candidate at the bottom that lies on a touch along a curve nobody explains fails the pair in every
+    /// way ([`Search::bottom_touch`]), and the failure is passed on: it is decided by the second order of both surfaces
+    /// at a point they share, not by the way. The implicit and the general way halve level by level and reach the
+    /// bottom along such a curve only beyond [`SUBDIVISION_MAX_PAIRS`]: a blend band inside a cylinder that touches it
+    /// along a line failed as `Tangential` after 2 ms along the cross sections, and the implicit way after it took
+    /// 60 ms more to fail as `NotConverged`.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the subdivision needs more than [`SUBDIVISION_MAX_PAIRS`] pairs or pieces;
-    /// those of the intersections of the rims.
+    /// those of a candidate at the bottom ([`Search::bottom_touch`]) and of the intersections of the rims.
     fn start_points(
         &self,
         zones: &[KnownTouch],
+        hints: &Hints,
         touches: &mut Vec<Raw>,
+        found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         match self.way {
-            Way::Sections(side, distance) => match self.section_start_points(side, distance, zones) {
+            Way::Sections(side, distance) => match self.section_start_points(side, distance, zones, hints, found)? {
                 Ok(Some((starts, candidates, found))) => {
                     touches.extend(found);
                     Ok((starts, candidates))
                 }
-                Ok(None) => self.start_points_without_sections(zones, touches),
+                Ok(None) => {
+                    *found = FoundTouches::default();
+                    self.start_points_without_sections(zones, hints, touches, found)
+                }
                 Err(e) => {
                     self.step_declined(|| format!("a search of its rims failed: {e:?}"));
-                    self.start_points_without_sections(zones, touches)
+                    *found = FoundTouches::default();
+                    self.start_points_without_sections(zones, hints, touches, found)
                 }
             },
-            Way::Implicit(side) => self.implicit_start_points(side, zones, touches),
-            Way::General => self.general_start_points(zones, touches),
+            Way::Implicit(side) => self.implicit_start_points(side, zones, hints, touches, found),
+            Way::General => self.general_start_points(zones, hints, touches, found),
         }
     }
 
@@ -1708,23 +1754,28 @@ impl<'s> Search<'s> {
     fn start_points_without_sections(
         &self,
         zones: &[KnownTouch],
+        hints: &Hints,
         touches: &mut Vec<Raw>,
+        found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         match implicit_side(self.a, self.b) {
-            Some(side) => self.implicit_start_points(side, zones, touches),
-            None => self.general_start_points(zones, touches),
+            Some(side) => self.implicit_start_points(side, zones, hints, touches, found),
+            None => self.general_start_points(zones, hints, touches, found),
         }
     }
 
     /// The start points of the general way (step 3 of the module): the subdivision of both surfaces into pairs. A pair
-    /// whose pieces both lie in one of the zones `zones` (see [`KnownTouch`]) falls away.
+    /// whose pieces both lie in one of the zones `zones` (see [`KnownTouch`]) or in the strip about one of the touches
+    /// `found` falls away; a candidate of a suspicious leaf may add to those ([`Search::bottom_touch`]).
     ///
     /// # Errors
     /// As for [`Search::start_points`].
     fn general_start_points(
         &self,
         zones: &[KnownTouch],
+        hints: &Hints,
         touches: &mut Vec<Raw>,
+        found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
         let mut pairs = vec![Pieces {
@@ -1766,7 +1817,7 @@ impl<'s> Search<'s> {
                 note(PieceOutcome::Away);
                 continue;
             }
-            if zones.iter().any(|z| z.holds(&box_a) && z.holds(&box_b)) {
+            if zones.iter().any(|z| z.holds(&box_a) && z.holds(&box_b)) || found.holds(&[box_a, box_b]) {
                 note(PieceOutcome::Away);
                 continue;
             }
@@ -1785,11 +1836,14 @@ impl<'s> Search<'s> {
             }
             if below_minimum_size(box_a.diagonal(), min_size) && below_minimum_size(box_b.diagonal(), min_size) {
                 note(PieceOutcome::Suspicious);
-                candidates.extend(self.suspicious(GuidePoint {
+                if let Some(c) = self.suspicious(GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
                     uv_a: p.a.center(),
                     uv_b: p.b.center(),
-                }));
+                }) {
+                    self.bottom_touch(&c.point, hints, zones, touches, found)?;
+                    candidates.push(c);
+                }
                 continue;
             }
             if pairs.len() + 2 > SUBDIVISION_MAX_PAIRS {
@@ -1843,6 +1897,119 @@ impl<'s> Search<'s> {
             point: c,
             ends: Vec::new(),
         })
+    }
+
+    /// Classifies the candidate `c` from the bottom of a subdivision at once where it lies on a touch along a curve:
+    /// λ₁ of Q is flat across the region (w₁ at least half its diagonal, as for `Tangential` in step 5) while λ₂ is
+    /// not, and `c` lies in the zone across that curve, where the band in which the surfaces lie within the tolerance
+    /// of each other, tol / sin θ, is wider than the way across to where their normals are parallel, sin θ / |λ₂|:
+    /// sin² θ ≤ tol · |λ₂|, the zone of touch of [`Search::in_touch_zone`] with the rate across the curve. Such a touch
+    /// is `Tangential` unless a known touch explains it ([`Search::on_touch`] with the hints and `touches`); for that
+    /// the touches along the rims of the region and the contact curves are looked for now, once per search
+    /// ([`Search::region_touches`]): they join `touches`, and the strips about them join `found`, in which the
+    /// subdivision drops what lies along them. Where both eigenvalues are flat and the normals parallel
+    /// ([`Search::may_be_singular`]), the surfaces lie on each other (`Coincident`, as in step 5). A candidate the
+    /// classification resolves before its second order (on a fold of a blend surface, at a pole, or in a capsule) is
+    /// left to it, as is every other one.
+    ///
+    /// Decision: the touch along a curve decided at the bottom where the first candidate on it lies, not after the
+    /// subdivision. Along a curve where the surfaces touch the normal cones of the pieces never separate, and every
+    /// piece on it is halved down to the minimum size. Its candidate, the critical point of the distance of the
+    /// surfaces, lies anywhere in the flat valley across the curve, off it by up to w₂, where the normals are not
+    /// parallel within the angular resolution and the direction of the intersection n_a × n_b runs along the curve, so
+    /// that step 5 takes it for a clean crossing and drops it, no zone keeps the subdivision from the next piece along
+    /// the curve, and it halves on down to [`SUBDIVISION_MAX_PAIRS`]: a blend band against its own support did so in
+    /// both ways and failed as `NotConverged` after 0.17 s, where it now finds the touch along its contact curve in
+    /// 3 ms. Rejected: looking for the touches along the rims before every subdivision, which every pair without a
+    /// touch would pay for; a zone along the null direction of Q about the candidate as about a point of the hints
+    /// `touching` ([`Capsule`]), which proves the surfaces part along it, not that they stay together; and widening
+    /// [`Search::may_be_singular`] by the zone across, which would change the classification of every candidate.
+    ///
+    /// Deviation: a touch along a curve shorter than the region, whose w₁ lies below half its diagonal, is no touch
+    /// along a curve for step 5 (Q definite: an isolated touch), and its candidates in the flat valley are no
+    /// candidates of it; the subdivision still halves along such a curve. The round of r = 4 of the foot of a cylinder
+    /// whose contact curve lay on the surface of the face beside its support (bug report 2026-11-02-021814, w₁ about
+    /// 44 mm in a region of more) reached a candidate with λ₁ flat across the region only after 15,000 cells and
+    /// 1.7 s; the blend no longer intersects that pair.
+    ///
+    /// # Preconditions
+    /// `c` lies within the tolerance of both surfaces ([`Search::meets`]), as a candidate of [`Search::suspicious`].
+    ///
+    /// # Errors
+    /// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] at `c` as in step 5; those of
+    /// [`Search::region_touches`].
+    ///
+    /// # Cost
+    /// The second order at `c` (an evaluation of both surfaces with their second derivatives), which ends the check for
+    /// every candidate with no flat eigenvalue; for the others the normals at `c`, and once per search the touches
+    /// along the rims and the contact curves and their strips ([`Search::strip_along`]).
+    fn bottom_touch(
+        &self,
+        c: &GuidePoint,
+        hints: &Hints,
+        zones: &[KnownTouch],
+        touches: &mut Vec<Raw>,
+        found: &mut FoundTouches,
+    ) -> Result<(), IntersectionError> {
+        let half = self.region.space.diagonal() / 2.0;
+        let (l1, l2) = self.separation(c);
+        let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
+        if !flat(l1) {
+            return Ok(());
+        }
+        let resolved_before = self.at_pole(c)
+            || self.fold_near(c).is_some()
+            || zones
+                .iter()
+                .filter_map(KnownTouch::capsule)
+                .any(|k| k.contains(c.position));
+        if resolved_before {
+            return Ok(());
+        }
+        if flat(l2) {
+            if !self.may_be_singular(c) {
+                return Ok(());
+            }
+            self.step_classify(
+                c,
+                "Coincident",
+                "both eigenvalues flat across the region at the bottom: the surfaces lie on each other",
+            );
+            return Err(IntersectionError::Coincident(c.position));
+        }
+        let sine = self.sine(c);
+        let across = compare_exact(
+            sine * sine,
+            self.tol * l2.abs(),
+            "the band of a candidate against its way across to the touch, equal at the bound of the zone: the bound is \
+             the decision",
+        ) != Ordering::Greater;
+        if !across {
+            return Ok(());
+        }
+        let w2 = self.widths(l1, l2).1;
+        if self.on_touch(c.position, w2, touches, hints) {
+            return Ok(());
+        }
+        if !found.searched {
+            found.searched = true;
+            let before = touches.len();
+            self.region_touches(touches)?;
+            found.strips.extend(
+                touches[before..]
+                    .iter()
+                    .filter_map(|r| self.strip_along(&r.curve, [&r.pcurve_a, &r.pcurve_b], r.t0, r.t1)),
+            );
+            if self.on_touch(c.position, w2, touches, hints) {
+                return Ok(());
+            }
+        }
+        self.step_classify(
+            c,
+            "Tangential",
+            "one eigenvalue flat across the region at the bottom, and no known curve explains the touch",
+        );
+        Err(IntersectionError::Tangential(c.position))
     }
 
     /// The parameter lines that bound the range of the surface of `side` in the directions in which it bounds a
@@ -1952,56 +2119,68 @@ impl<'s> Search<'s> {
         Ok(())
     }
 
-    /// The strips about the tangential branches of the hints `known`, see [`Strip`]: at each of its samples as wide as
-    /// the distance of the surfaces follows its second order across the branch there (up to half the diagonal of the
-    /// space of the region), with samples added between two neighbours that lie farther apart than the narrower of
-    /// them is wide, so that the samples check the distance on a grid of about equal spacing both along and across the
-    /// branch. A branch where that fails at every sample gives none.
+    /// The strips about the tangential branches of the hints `known`, see [`Strip`] and [`Search::strip_along`]: at
+    /// each of its samples as wide as the distance of the surfaces follows its second order across the branch there,
+    /// so that the samples check the distance on a grid of about equal spacing both along and across the branch. A
+    /// branch where that fails at every sample gives none.
     ///
     /// # Cost
-    /// Per branch [`Search::verified_reach`] at its samples ([`samples`]) and at about its length over the width of
-    /// its strip more.
+    /// Per branch [`Search::strip_along`].
     fn strips(&self, hints: &Hints) -> Vec<Strip> {
-        let half = self.region.space.diagonal() / 2.0;
-        let around = around(self.b, self.region.uv_b, half);
         hints
             .known
             .iter()
             .filter(|k| self.touches_along(k))
-            .filter_map(|k| {
-                let reach = |t: f64| {
-                    let p = GuidePoint {
-                        position: k.curve.eval(t),
-                        uv_a: k.pcurve_a.eval(t),
-                        uv_b: k.pcurve_b.eval(t),
-                    };
-                    (t, self.verified_reach(&p, k.curve.derivative(t), half, around))
-                };
-                let mut samples: Vec<(f64, f64)> = samples(&k.curve, k.t0, k.t1).into_iter().map(reach).collect();
-                let mut i = 0;
-                while i + 1 < samples.len() {
-                    let ((s, r), (u, q)) = (samples[i], samples[i + 1]);
-                    let narrower = smaller_exact(
-                        r,
-                        q,
-                        "radii of a strip at neighbouring samples, the narrower of which spaces them; a tie changes \
-                         nothing",
-                    );
-                    if compare_exact(narrower, 0.0, "a radius, zero exactly where the strip is not verified")
-                        == Ordering::Greater
-                        && is_longer_than(&k.curve, s, u, narrower)
-                    {
-                        samples.insert(i + 1, reach((s + u) / 2.0));
-                    } else {
-                        i += 1;
-                    }
-                }
-                let verified = samples.iter().any(|&(_, r)| {
-                    compare_exact(r, 0.0, "a radius, zero exactly where the strip is not verified") == Ordering::Greater
-                });
-                verified.then(|| Strip::new(k.curve.clone(), samples))
-            })
+            .filter_map(|k| self.strip_along(&k.curve, [&k.pcurve_a, &k.pcurve_b], k.t0, k.t1))
             .collect()
+    }
+
+    /// The strip about the curve `curve` over [t0, t1], along which the surfaces touch, with the curves `pcurves` in
+    /// their parameter planes (a, b): of a tangential branch of `known` ([`Search::strips`]) or of a touch found while
+    /// the subdivision runs ([`Search::bottom_touch`]). At each sample of the curve as wide as the distance of the
+    /// surfaces follows its second order across it there ([`Search::verified_reach`], up to half the diagonal of the
+    /// space of the region), with samples added between two neighbours that lie farther apart than the narrower of
+    /// them is wide. Empty where that fails at every sample.
+    ///
+    /// # Preconditions
+    /// t0 < t1; the curves in the parameter planes lie on both surfaces over [t0, t1].
+    ///
+    /// # Cost
+    /// [`Search::verified_reach`] at the samples of the curve ([`samples`]) and at about its length over the width of
+    /// the strip more.
+    fn strip_along(&self, curve: &Curve, pcurves: [&PCurve; 2], t0: f64, t1: f64) -> Option<Strip> {
+        let half = self.region.space.diagonal() / 2.0;
+        let around = around(self.b, self.region.uv_b, half);
+        let reach = |t: f64| {
+            let p = GuidePoint {
+                position: curve.eval(t),
+                uv_a: pcurves[0].eval(t),
+                uv_b: pcurves[1].eval(t),
+            };
+            (t, self.verified_reach(&p, curve.derivative(t), half, around))
+        };
+        let mut samples: Vec<(f64, f64)> = samples(curve, t0, t1).into_iter().map(reach).collect();
+        let mut i = 0;
+        while i + 1 < samples.len() {
+            let ((s, r), (u, q)) = (samples[i], samples[i + 1]);
+            let narrower = smaller_exact(
+                r,
+                q,
+                "radii of a strip at neighbouring samples, the narrower of which spaces them; a tie changes nothing",
+            );
+            if compare_exact(narrower, 0.0, "a radius, zero exactly where the strip is not verified")
+                == Ordering::Greater
+                && is_longer_than(curve, s, u, narrower)
+            {
+                samples.insert(i + 1, reach((s + u) / 2.0));
+            } else {
+                i += 1;
+            }
+        }
+        let verified = samples.iter().any(|&(_, r)| {
+            compare_exact(r, 0.0, "a radius, zero exactly where the strip is not verified") == Ordering::Greater
+        });
+        verified.then(|| Strip::new(curve.clone(), samples))
     }
 
     /// True if the surfaces touch along the known branch `k`: it says so, or they touch along its curve
@@ -3408,7 +3587,9 @@ impl<'s> Search<'s> {
     /// Candidates nearer than the tolerance merge, and those in the zone of a crossing or of an isolated touch merge
     /// into it. Where two branches cross, the half branches without a traced branch are traced from a seed beside the
     /// crossing, and every branch that ends there or passes it ends in the point `Junction`, with a zone of touch at
-    /// that end; new branches can bring new candidates, so the candidates form a queue.
+    /// that end; new branches can bring new candidates, so the candidates form a queue. The touches along the rims of
+    /// the region are looked for once, where a candidate needs one to explain it, unless `rims_searched` says that a
+    /// candidate at the bottom of the subdivision had them looked for already ([`Search::bottom_touch`]).
     ///
     /// Decision: a candidate on a fold of a surface ([`Search::fold_near`]: a fold of a blend surface passes within
     /// [`FOLD_ZONE_FACTOR`] times the minimum size of its point) is resolved before every other one, as a point
@@ -3437,8 +3618,8 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
         hints: &Hints,
         zones: &[KnownTouch],
+        mut rims_searched: bool,
     ) -> Result<Vec<IntersectionPoint>, IntersectionError> {
-        let mut rims_searched = false;
         let mut merged: Vec<Candidate> = Vec::new();
         for c in candidates {
             merge(&mut merged, c, self.tol);
@@ -4910,7 +5091,7 @@ fn around(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
     use std::sync::Arc;
 
@@ -6716,6 +6897,69 @@ mod tests {
         assert_eq!(way_with(&rim, &touching, &plain), None);
     }
 
+    /// The search for the blend [`crate::surface_test_support::box_blend`] over its band 0.21 rad beyond both contact
+    /// curves against `b` over `uv_b`, within ±20 in space, and the cells or pairs of its subdivision.
+    fn box_blend_counting(b: &Surface, uv_b: Box2) -> (Result<Geometry, IntersectionError>, u64) {
+        let a = crate::surface_test_support::box_blend();
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)),
+            uv_b,
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        let (result, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "Test".to_string(),
+            pm_trace::monotonic_clock,
+            || {
+                Search::new(&a, b, &region, &Hints::default(), TOL)
+                    .expect("the ranges overlap")
+                    .traced(&Hints::default())
+            },
+        );
+        let cells = record
+            .expect("recorded")
+            .counters
+            .get(pm_trace::Counter::SubdivisionPairs);
+        (result, cells)
+    }
+
+    #[test]
+    fn a_blend_against_its_support_finds_the_touch_along_its_contact_curve_at_the_bottom() {
+        // The candidates at the bottom lie in the flat valley across the contact curve, where the normals are not
+        // parallel: classified there, they find the touch along the contact curve, whose strip ends the halving.
+        let top = crate::surface_test_support::box_top();
+        let (result, cells) = box_blend_counting(&top, Box2::new(Vec2::new(-3.0, -3.0), Vec2::new(13.0, 6.0)));
+        let x = result.expect("the touch along the contact curve explains the candidates");
+        assert!(x.points.iter().all(|p| matches!(p.kind, PointKind::Boundary(_))));
+        let [touch] = x.branches.as_slice() else {
+            panic!("one branch, got {}", x.branches.len());
+        };
+        assert_eq!(touch.contact, Contact::Tangential);
+        assert!((touch.t1 - touch.t0 - 10.0).abs() < 1e-9, "along the whole edge");
+        for t in [touch.t0, (touch.t0 + touch.t1) / 2.0, touch.t1] {
+            let p = touch.curve.eval(t);
+            assert!(p.dist(Vec3::new(p.x, 2.0, 10.0)) < 1e-9, "{p:?} on the contact curve");
+        }
+        assert!(cells < (SUBDIVISION_MAX_PAIRS / 16) as u64, "{cells} cells");
+    }
+
+    #[test]
+    fn a_touch_along_a_curve_nobody_explains_fails_at_the_first_candidate_on_it() {
+        // A cylinder of radius 3 around the round of radius 2, 1 from its axis towards the edge: the round touches it
+        // from inside along the line through the middle of its band, which no rim and no contact curve gives.
+        let around = Surface::Cylinder(Cylinder::new(
+            frame(Vec3::new(0.0, 2.0 + FRAC_1_SQRT_2, 8.0 - FRAC_1_SQRT_2), Vec3::X),
+            3.0,
+        ));
+        let (result, cells) = box_blend_counting(&around, Box2::new(Vec2::new(1.9, -1.0), Vec2::new(2.8, 11.0)));
+        let Err(IntersectionError::Tangential(at)) = result else {
+            panic!("a touch along a curve nobody explains, got {result:?}");
+        };
+        let on_line = Vec3::new(at.x, 2.0 - FRAC_1_SQRT_2 * 2.0, 8.0 + FRAC_1_SQRT_2 * 2.0);
+        assert!(at.dist(on_line) < 1e-3, "{at:?} beside the line of touch");
+        assert!(cells < (SUBDIVISION_MAX_PAIRS / 16) as u64, "{cells} cells");
+    }
+
     #[test]
     fn the_way_along_the_cross_sections_finds_what_the_general_way_finds() {
         for (name, blend, other, branches, places) in pairs_of_the_sections() {
@@ -6727,7 +6971,8 @@ mod tests {
                 };
                 assert!(
                     search
-                        .section_start_points(side, distance, &[])
+                        .section_start_points(side, distance, &[], &Hints::default(), &mut FoundTouches::default())
+                        .expect("no candidate fails the pair")
                         .expect("the rims")
                         .is_some(),
                     "{name}: the way does not decline"

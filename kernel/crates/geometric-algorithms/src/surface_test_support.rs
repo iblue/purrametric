@@ -140,6 +140,19 @@ pub(crate) fn growing_blend() -> Surface {
     blend(&front, &top, law, &edge, (0.0, 10.0))
 }
 
+/// The procedural blend surface of radius 2 between the front plane y = 0 and the top plane z = 10 (its supports, with
+/// [`box_top`]) along their edge x in [0, 10]: a straight round, its contact curve on the top the line y = 2, z = 10.
+pub(crate) fn box_blend() -> Surface {
+    let front = plane(Vec3::ZERO, -Vec3::Y);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    blend(&front, &box_top(), Law::Constant(2.0), &edge, (0.0, 10.0))
+}
+
+/// The top support of [`box_blend`], the plane z = 10.
+pub(crate) fn box_top() -> Surface {
+    plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z)
+}
+
 /// The procedural blend surface of radius 1 along the rim of a cylinder of radius 5 about z with its top plane at
 /// height 3, over [0.5, 2] of the rim: a part of a torus as a fit, curved in u.
 pub(crate) fn rim_blend() -> Surface {

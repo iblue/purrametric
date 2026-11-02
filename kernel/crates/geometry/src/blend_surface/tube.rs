@@ -15,7 +15,8 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, asin, classify,
-    compare_exact, compare_with_tolerance, larger_exact, largest_exact, sin_cos, smaller_exact, smallest_exact,
+    compare_exact, compare_with_tolerance, equal_exact, larger_exact, largest_exact, sin_cos, smaller_exact,
+    smallest_exact,
 };
 
 use super::nearest::SpanIndex;
@@ -113,6 +114,78 @@ impl BlendSurface {
     pub fn tube_radius(&self) -> Option<f64> {
         let BlendSection::Circular(law) = self.section.as_ref();
         law.is_constant().then(|| law.at(0.0))
+    }
+
+    /// True if this blend and `other` roll the same ball between the same supports: both have a constant radius, the
+    /// same one, the same placement and the same two supports on the same sides, in either order.
+    ///
+    /// The ball of a constant radius r touches both supports, its centre at the distance r from each on the side of
+    /// each that its support names: on the intersection of the two offset surfaces, whatever the edge along which the
+    /// blend is built, which only fixes the plane of each cross section. So the curves of centres of both blends lie on
+    /// that intersection, and where they lie on one branch of it, both surfaces are pieces of one tube about it, the
+    /// envelope of the same balls: e.g. the blends of two edges of one chain whose supports are the same, a round that
+    /// changes from a face to the next across a smooth edge, and the round of the edge beyond. A circle is symmetric,
+    /// so the order of the supports does not matter.
+    ///
+    /// Decision: the definitions compared bit for bit, as the equality of surfaces compares them: the blends of one
+    /// chain share the surfaces of their supports and the cross section. Whether both curves of centres lie on one
+    /// branch is not asked here: two rounds between the same surfaces at different places (the feet of a cylinder at
+    /// both sides of a tube it passes through) roll the same ball on different branches. That follows from the topology
+    /// (two faces joined across a smooth edge share the centres along it), which only the caller knows. Rejected: the
+    /// centres compared within a tolerance, a measurement where the definitions decide.
+    ///
+    /// # Parameters
+    /// - `other`: the blend surface to compare with.
+    ///
+    /// # Returns
+    /// Whether both surfaces are tubes of one radius about curves of centres on the same intersection of offsets.
+    ///
+    /// # Cost
+    /// O(1) for analytic supports, O(data) for fitted ones of the same kind.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, BlendSurface, Curve, Frame, Law, Line, NormalSide};
+    /// use pm_geometry::{Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |origin, normal| Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("a frame")));
+    /// let (front, top) = (plane(Vec3::ZERO, -Vec3::Y), plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z));
+    /// let corner = Vec3::new(0.0, 0.0, 10.0);
+    /// let round = |left: &Surface, right: &Surface, r: f64, direction: Vec3| {
+    ///     let seed = |s: &Surface| s.uv_of(corner, Vec2::ZERO).expect("a plane has the parameters of every point");
+    ///     BlendSurface::new(
+    ///         BlendSupport::Surface(left.clone(), NormalSide::Negative),
+    ///         BlendSupport::Surface(right.clone(), NormalSide::Negative),
+    ///         Arc::new(BlendSection::Circular(Law::Constant(r))),
+    ///         Curve::Line(Line::new(corner, direction)),
+    ///         0.0,
+    ///         5.0,
+    ///         BlendStart::Edge([seed(left), seed(right)]),
+    ///     )
+    ///     .expect("a ball fits between two perpendicular planes")
+    /// };
+    /// // Along the edge one way and the other way, the supports swapped: two surfaces, one tube.
+    /// let along = round(&front, &top, 2.0, Vec3::X);
+    /// let against = round(&top, &front, 2.0, -Vec3::X);
+    /// assert!(along != against && along.rolls_same_ball(&against));
+    /// // Another radius is another ball.
+    /// assert!(!along.rolls_same_ball(&round(&front, &top, 3.0, Vec3::X)));
+    /// ```
+    pub fn rolls_same_ball(&self, other: &BlendSurface) -> bool {
+        let (Some(r), Some(s)) = (self.tube_radius(), other.tube_radius()) else {
+            return false;
+        };
+        compare_exact(r, s, "two radii as defined: the same ball has the same radius") == Ordering::Equal
+            && equal_exact(
+                &self.placement,
+                &other.placement,
+                "a placement compared as a part of a definition",
+            )
+            && ((self.left == other.left && self.right == other.right)
+                || (self.left == other.right && self.right == other.left))
     }
 
     /// σ·(|p − M(u*)| − r) and its gradient σ·(p − M(u*)) / |p − M(u*)|, a unit vector: the distance of `p` from the
@@ -1113,6 +1186,60 @@ mod tests {
         }
         // A curve meets itself.
         assert!(a.centres_within(us, &a, us, 0.0, 1e-5));
+    }
+
+    /// The round of radius `r` of the edge of `box_round` built the other way: along the edge from x = 10 towards
+    /// x = 0, the supports swapped (the same surfaces, bit for bit), over `range`.
+    fn box_round_against(r: f64, range: (f64, f64)) -> BlendSurface {
+        use super::super::BlendStart;
+        use super::super::tests::{circular, seeds};
+        use crate::blend::{BlendSupport, Law, NormalSide};
+        use crate::curve::Curve;
+        use crate::line::Line;
+        use crate::test_support::plane;
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::new(10.0, 0.0, 10.0), -Vec3::X));
+        BlendSurface::new(
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            circular(Law::Constant(r)),
+            edge.clone(),
+            range.0,
+            range.1,
+            BlendStart::Edge(seeds(&top, &front, &edge, range.0)),
+        )
+        .expect("a cross section everywhere")
+    }
+
+    #[test]
+    fn blends_of_one_ball_between_the_same_supports_lie_on_one_tube() {
+        let along = box_round();
+        let against = box_round_against(2.0, (1.0, 7.0));
+        assert!(along != against, "two definitions");
+        assert!(along.rolls_same_ball(&against) && against.rolls_same_ball(&along));
+        assert!(along.rolls_same_ball(&along), "a blend rolls its own ball");
+        // The special case against the general one: every point of the one lies on the tube of the other, over the
+        // range of the edge they share (x from 3 to 9).
+        let us = Range::new(1.0, 7.0);
+        for u in [3.5, 5.0, 8.5] {
+            for v in [-2.0, -0.7, 0.0, 0.7, 2.5] {
+                let (d, _) = against.tube_distance(along.eval(u, v), us);
+                assert!(d.abs() < FIT_MATCH, "{d} at ({u}, {v})");
+            }
+        }
+    }
+
+    #[test]
+    fn another_radius_other_supports_a_varying_radius_or_another_placement_roll_another_ball() {
+        let along = box_round();
+        assert!(!along.rolls_same_ball(&box_round_against(3.0, (0.0, 10.0))));
+        assert!(!along.rolls_same_ball(&rim_round()));
+        assert!(!growing().rolls_same_ball(&growing()), "a varying radius has no tube");
+        let Surface::Blend(moved) = along.transformed(&motion()) else {
+            unreachable!("a transformed blend stays a blend")
+        };
+        assert!(!along.rolls_same_ball(&moved));
     }
 
     #[test]

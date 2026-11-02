@@ -12,12 +12,12 @@ use pm_numerics::{
 };
 
 use super::{
-    Candidate, KnownTouch, PieceOutcome, Rim, RimWay, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size, halves,
-    rims_on, swapped,
+    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimWay, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size,
+    halves, rims_on, swapped,
 };
 use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
-use crate::{Contact, IntersectionError, PROJECTION_TARGET, surface_distance};
+use crate::{Contact, Hints, IntersectionError, PROJECTION_TARGET, surface_distance};
 
 /// A Lipschitz constant in space of the signed distance of an implicit side: a distance from a set changes by at most
 /// as much as the point moves (the triangle inequality), and the closed form of the cone, which is a distance only
@@ -67,7 +67,8 @@ impl Search<'_> {
     /// - It falls away where its box lies in one of the zones `zones` (see [`KnownTouch`]): every point at which P
     ///   meets the implicit surface over the piece lies in the box, and in a strip the surfaces meet only on its known
     ///   curve, in a ball only along the half branches of its crossing, which the crossing traces itself, in a capsule
-    ///   only in the touch about its point. The box of P alone decides, because the implicit side has no piece.
+    ///   only in the touch about its point. The box of P alone decides, because the implicit side has no piece. So
+    ///   does it in the strip about one of the touches `found`.
     /// - It is a leaf where its normal cone is separated from the cone of the gradients of d over its box
     ///   ([`Implicit::gradient_cone`]). ∇f = (∇d · S_u, ∇d · S_v) vanishes exactly where the normal of P is parallel to
     ///   the gradient of d at its point, so f has no critical point over a leaf: no closed branch, which would enclose
@@ -75,7 +76,8 @@ impl Search<'_> {
     ///   This is the guarantee of Sederberg and Meyers with the gradients of d over the box as the normal cone of the
     ///   other side.
     /// - It is a suspicious leaf where its box is below the minimum size: its candidate as in the general way
-    ///   ([`Search::suspicious`]), from the centre of its box and the foot of that on the implicit side.
+    ///   ([`Search::suspicious`]), from the centre of its box and the foot of that on the implicit side, and classified
+    ///   at once where it is a touch along a curve ([`Search::bottom_touch`]).
     /// - Otherwise it is halved ([`halves`]), both halves at the end of the list; at most [`SUBDIVISION_MAX_PAIRS`]
     ///   pieces.
     ///
@@ -84,7 +86,8 @@ impl Search<'_> {
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] beyond [`SUBDIVISION_MAX_PAIRS`] pieces, and where a root along a rim is
-    /// not found; those of the general intersection of a line ([`Search::line_starts`]).
+    /// not found; those of a candidate at the bottom ([`Search::bottom_touch`]) and of the general intersection of a
+    /// line ([`Search::line_starts`]).
     ///
     /// # Cost
     /// Per piece a box and a projection onto the implicit side in closed form, for those near it a signed distance,
@@ -95,7 +98,9 @@ impl Search<'_> {
         &self,
         implicit: Side,
         zones: &[KnownTouch],
+        hints: &Hints,
         touches: &mut Vec<Raw>,
+        found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let side = implicit.other();
         let surface = self.pair.surface(side);
@@ -147,7 +152,7 @@ impl Search<'_> {
                 note(PieceOutcome::Away);
                 continue;
             }
-            if zones.iter().any(|z| z.holds(&space)) {
+            if zones.iter().any(|z| z.holds(&space)) || found.holds(&[space]) {
                 note(PieceOutcome::Away);
                 continue;
             }
@@ -165,7 +170,10 @@ impl Search<'_> {
                     uv_a: piece.center(),
                     uv_b: foot,
                 };
-                candidates.extend(self.suspicious(if side == Side::A { start } else { swapped(start) }));
+                if let Some(c) = self.suspicious(if side == Side::A { start } else { swapped(start) }) {
+                    self.bottom_touch(&c.point, hints, zones, touches, found)?;
+                    candidates.push(c);
+                }
                 near.push((piece, space));
                 continue;
             }
