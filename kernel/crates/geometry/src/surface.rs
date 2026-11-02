@@ -7,8 +7,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Newton, SolveError, Transform, Vec2, Vec3, compare_exact, larger_exact, parameter_step,
-    smaller_exact,
+    BitHash, Box2, Box3, Lipschitz, Newton, SolveError, Transform, Vec2, Vec3, compare_exact, larger_exact,
+    parameter_step, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -603,6 +603,12 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
     Ok(Vec2::new(x[0], x[1]))
 }
 
+/// A Lipschitz constant in space of a signed distance ([`Implicit::signed_distance`] and the distances the geometric
+/// algorithms build like it): a distance from a set changes by at most as much as the point moves (the triangle
+/// inequality), and the closed form of the cone, which is a distance only near its half, has a unit gradient wherever
+/// it is smooth. Mathematics; depends on nothing else.
+pub const DISTANCE_LIPSCHITZ: f64 = 1.0;
+
 /// An analytic surface with a signed distance, borrowed from a [`Surface`]: what tracing an intersection uses to let
 /// a surface enter by its distance instead of its parametrization.
 ///
@@ -653,6 +659,31 @@ impl Implicit<'_> {
     /// See [`AnalyticSurface::gradient_cone`].
     pub fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
         each_implicit!(self, s => s.gradient_cone(bounds))
+    }
+
+    /// True if every point of `bounds` lies farther than `accuracy` from the whole surface (its whole domain, not a
+    /// face): the signed distance at the centre of the box beyond [`DISTANCE_LIPSCHITZ`] times half its diagonal and
+    /// `accuracy` ([`Lipschitz::excludes`]). |d| is nowhere above the distance from the surface: it is that distance
+    /// for a plane, a cylinder, a sphere and a torus with R > r, and for a cone the distance from the line of the
+    /// generator in the half plane of the point, whose ray holds the nearest point of the half cone (every other
+    /// generator lies farther in angle about the axis).
+    ///
+    /// # Preconditions
+    /// `bounds` is finite and not empty; `accuracy` ≥ 0.
+    ///
+    /// # Cost
+    /// One signed distance, O(1).
+    pub fn excludes(&self, bounds: &Box3, accuracy: f64) -> bool {
+        assert!(
+            bounds.is_finite() && !bounds.is_empty(),
+            "a box excluded from a surface is finite and not empty, got {bounds:?}"
+        );
+        Lipschitz::excludes(
+            self.signed_distance(bounds.center()).0,
+            DISTANCE_LIPSCHITZ,
+            bounds.diagonal() / 2.0,
+            accuracy,
+        )
     }
 }
 
@@ -1113,6 +1144,48 @@ mod tests {
             Surface::Sphere(Sphere::new(frame, 4.0)),
             Surface::Torus(Torus::new(frame, 6.0, 1.5)),
         ]
+    }
+
+    /// The special case against the general one: a box the signed distance excludes holds no point within the
+    /// accuracy of the surface, measured at its nearest point ([`AnalyticSurface::uv_of`]) over a grid of the box; a
+    /// box across the surface is not excluded, one far off is. About the cone also beyond its apex, where the nearest
+    /// point is the apex.
+    #[test]
+    fn a_box_excluded_by_the_signed_distance_lies_beyond_the_accuracy_of_the_whole_surface() {
+        const ACCURACY: f64 = 1e-3;
+        const GRID: usize = 4;
+        let half = Vec3::new(0.3, 0.2, 0.25);
+        for surface in analytic_surfaces() {
+            let implicit = surface.implicit().expect("an analytic surface with a distance");
+            let mut excluded = 0;
+            for (u, v) in [(0.4, 0.3), (2.0, -1.5), (4.5, 1.2), (0.4, -6.0)] {
+                for height in [-3.0, -0.6, -0.2, 0.0, 0.1, 0.5, 2.0] {
+                    let p = surface.eval(u, v) + SurfaceEval::normal(&surface, u, v) * height;
+                    let bounds = Box3::new(p - half, p + half);
+                    if !implicit.excludes(&bounds, ACCURACY) {
+                        continue;
+                    }
+                    excluded += 1;
+                    for i in 0..=GRID {
+                        for j in 0..=GRID {
+                            for k in 0..=GRID {
+                                let f = |n: usize| 2.0 * n as f64 / GRID as f64 - 1.0;
+                                let q = p + Vec3::new(half.x * f(i), half.y * f(j), half.z * f(k));
+                                let uv = surface.uv_of(q, Vec2::ZERO).expect("analytic");
+                                let apart = q.dist(surface.eval(uv.x, uv.y));
+                                assert!(apart > ACCURACY, "{q:?} lies {apart} from {surface}");
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(excluded > 0, "some box far off {surface} is excluded");
+            let on = surface.eval(0.4, 0.3);
+            assert!(
+                !implicit.excludes(&Box3::new(on - half, on + half), ACCURACY),
+                "a box about a point of {surface}"
+            );
+        }
     }
 
     #[test]

@@ -139,7 +139,7 @@ pub use periodic::{
 pub use plane::Plane;
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
-pub use surface::{Implicit, Surface};
+pub use surface::{DISTANCE_LIPSCHITZ, Implicit, Surface};
 pub use surface_curve::SurfaceCurve;
 pub use torus::Torus;
 pub use wave::{Wave, WaveZeros};

@@ -61,8 +61,8 @@ use pm_geometry::{
     Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, classify,
-    compare_exact, is_finite_range, larger_exact, largest_exact, same_parameter, sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3,
+    classify, compare_exact, is_finite_range, larger_exact, largest_exact, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
@@ -253,6 +253,14 @@ impl<'g> Job<'g> {
         }
     }
 
+    /// True if the probes at the start values alone decide the general way: on an analytic surface, which they
+    /// measure whole, and on a procedural one, which has no section to fit ([`Job::check_whole`] asks only the probes).
+    /// On a NURBS surface whether the curve lies on it is measured once more along the start values themselves,
+    /// without the range of the face ([`Job::lying_on`]), so their places matter beyond the probes.
+    fn probes_decide(&self) -> bool {
+        self.probes_whole_surface() || !has_inverse(self.surface)
+    }
+
     /// The signed distance at t.
     fn probe(&self, t: f64) -> Probe {
         let d = self.curve.derivatives(t, 2);
@@ -280,43 +288,63 @@ impl<'g> Job<'g> {
     }
 
     /// The runs of neighbouring spans of the curve over [t0, t1] on which the general way probes, each as its span
-    /// boundaries: all spans as one run, except on a surface without an inverse (a procedural one), where a span whose
-    /// box lies farther than the tolerance (and the target of the projection) from every box of the span areas of the
-    /// surface over `uv` is left out. Every point the general way finds lies within that distance of the surface over
-    /// `uv` ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the
-    /// brackets between neighbouring start values lie in one span, the one that begins at the left of them), so leaving
-    /// out such a span changes no point. The second value is true if a span was left out: then some start value lay
-    /// beyond the tolerance, and the curve does not lie on the surface over the whole range ([`Job::check_whole`]).
+    /// boundaries: on a surface with a signed distance ([`Surface::implicit`]) a span whose box lies farther than the
+    /// tolerance (and the target of the projection) from the whole surface ([`pm_geometry::Implicit::excludes`]) is
+    /// left out; on a surface without an inverse (a procedural one) a span whose box lies that far from every box of
+    /// the span areas of the surface over `uv`; on any other surface (a NURBS surface, a spindle torus) none, all spans
+    /// one run. Every point the general way finds lies within that distance of the surface over `uv`
+    /// ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the brackets
+    /// between neighbouring start values lie in one span, the one that begins at the left of them), so leaving out such
+    /// a span changes no point. The second value is true if a span was left out: then some start value lay beyond the
+    /// tolerance, and the curve does not lie on the surface over the whole range ([`Job::lying_on`],
+    /// [`Job::check_whole`]).
     ///
-    /// Decision: only without an inverse. On an analytic or a NURBS surface a curve that lies on the surface outside
-    /// `uv` is a section all the same (sections are not clipped, see the module), which [`Job::lying_on`] finds from
-    /// the probes at every start value; and the probes of an analytic surface cost little. On a blend surface the
-    /// probes are general projections, and the parameter lines of a face beside a blend that the subdivision of an
-    /// intersection intersects with it run mostly far from the band of the blend: in a part revolved by 232° with a
-    /// round of ten millimetres along its profile, leaving those spans out took the evaluations of the blend surface
-    /// from 9.3 to 5.1 million.
+    /// Decision: the whole surface where it has a signed distance, the range of the face where it has no inverse. On an
+    /// analytic surface a curve that lies on the surface outside `uv` is a section all the same (sections are not
+    /// clipped, see the module), which [`Job::lying_on`] finds from the probes at every start value, so only a span
+    /// beyond the tolerance of the whole surface may go; the signed distance decides that for a box in O(1). The probes
+    /// of an analytic surface cost little, but each evaluates the curve: the rims of the round of a slot boss with a
+    /// radius of 92 (pieces of its contact curves, of 93 to 233 quintic pieces each) were intersected with the nine
+    /// faces about it at 116,000 start values, and 49 of their 14,328 spans came within the tolerance of the surface of
+    /// the face. On a blend surface the probes are general projections, and the parameter lines of a face beside a
+    /// blend that the subdivision of an intersection intersects with it run mostly far from the band of the blend: in
+    /// a part revolved by 232° with a round of ten millimetres along its profile, leaving those spans out took the
+    /// evaluations of the blend surface from 9.3 to 5.1 million. A NURBS surface keeps all: no bound of the distance
+    /// from its whole surface is at hand. Rejected: the boxes of the face on an analytic surface, which would lose a
+    /// section outside the face.
+    ///
+    /// Decision: the boxes of the spans from [`CurveEval::span_boxes`], which a curve that keeps them (a curve on a
+    /// surface) looks up, not [`CurveEval::bounding_box`] per span, which builds the exact box of the surface over
+    /// each: on the rims above those boxes were a fifth of the round once the spans were left out.
     ///
     /// # Cost
-    /// A box per span of the curve; on a surface without an inverse a box per span area of the surface and a test of
-    /// every span against every area.
+    /// The spans of the curve with their boxes; on a surface with a signed distance one distance per span; on a
+    /// surface without an inverse a box per span area of the surface and a test of every span against every area.
     fn probed_runs(&self) -> (Vec<Vec<f64>>, bool) {
-        let spans = self.curve.spans(self.t0, self.t1);
-        if has_inverse(self.surface) {
-            return (vec![spans], false);
+        let implicit = self.surface.implicit();
+        if implicit.is_none() && has_inverse(self.surface) {
+            return (vec![self.curve.spans(self.t0, self.t1)], false);
         }
+        let (spans, boxes) = self.curve.span_boxes(self.t0, self.t1);
         let reach = self.tol + PROJECTION_TARGET;
-        let areas: Vec<Box3> = self
-            .surface
-            .span_boxes(self.uv)
-            .into_iter()
-            .filter(|b| !b.is_empty())
-            .map(|b| b.expanded(reach))
-            .collect();
+        let areas: Vec<Box3> = match implicit {
+            Some(_) => Vec::new(),
+            None => self
+                .surface
+                .span_boxes(self.uv)
+                .into_iter()
+                .filter(|b| !b.is_empty())
+                .map(|b| b.expanded(reach))
+                .collect(),
+        };
+        let near = |piece: &Box3| match implicit {
+            Some(s) => !s.excludes(piece, reach),
+            None => areas.iter().any(|a| a.intersects(piece)),
+        };
         let mut runs: Vec<Vec<f64>> = Vec::new();
         let mut open = false;
-        for w in spans.windows(2) {
-            let piece = self.curve.bounding_box(w[0], w[1]);
-            if !areas.iter().any(|a| a.intersects(&piece)) {
+        for (w, piece) in spans.windows(2).zip(&boxes) {
+            if !near(piece) {
                 open = false;
                 continue;
             }
@@ -341,14 +369,23 @@ impl<'g> Job<'g> {
     /// values have the same sign, and both piercings would be lost. Between two extrema the normal at the foot turns
     /// across the curve and back; with gaps across which it turns by at most [`FOOT_TURN`] every extremum lies alone
     /// between its neighbours. Where the foot jumps (the curve crosses a point with two feet, e.g. the axis of a
-    /// torus) the normal turns at once, and the halving stops at the tolerance.
+    /// torus) the normal turns at once, and the halving stops at the tolerance. A gap across which the curve stays
+    /// away from the surface ([`Job::stays_away`]) is not halved where the probes alone decide
+    /// ([`Job::probes_decide`]): no point lies in it, which is all the halving is for.
+    ///
+    /// Decision: the gaps away from the surface kept whole. The parameter lines of the faces beside a round of a
+    /// radius of 92 pass it at tens of millimetres, where the feet on the blend surface run around its circles and
+    /// the normals turn at every gap, each halving a general projection onto it. Rejected: halving them all the same,
+    /// which finds nothing there.
     ///
     /// # Cost
-    /// [`distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps.
+    /// [`distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps near
+    /// the surface; a bound of the speed of the curve per gap across which the normal turns.
     fn start_values(&self, spans: &[f64]) -> (Vec<f64>, Vec<Probe>) {
         let base = distance_samples(spans);
         let mut ts = vec![base[0]];
         let mut probes = vec![self.probe(base[0])];
+        let decide = self.probes_decide();
         for &b in &base[1..] {
             let mut pending = vec![(b, self.probe(b))];
             while let Some(&(t, p)) = pending.last() {
@@ -359,7 +396,8 @@ impl<'g> Job<'g> {
                     "the turn of the normal between start values against its bound, which is the decision of the \
                      refinement",
                 ) == Ordering::Greater;
-                if turns && is_longer_than(self.curve, s, t, self.tol) {
+                if turns && is_longer_than(self.curve, s, t, self.tol) && !(decide && self.stays_away((s, &q), (t, &p)))
+                {
                     let m = (s + t) / 2.0;
                     pending.push((m, self.probe(m)));
                 } else {
@@ -959,13 +997,14 @@ impl<'g> Job<'g> {
     /// curve.
     ///
     /// # Preconditions
-    /// Every span left out lies farther than the tolerance from the surface over `uv` (see [`Job::probed_runs`]);
-    /// on a surface with an inverse nothing is left out.
+    /// Every span left out lies farther than the tolerance from the surface over `uv`, on a surface with an inverse
+    /// from the whole surface (see [`Job::probed_runs`]).
     fn general_over(&self, runs: &[Vec<f64>], pruned: bool) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let runs: Vec<(Vec<f64>, Vec<Probe>)> = runs.iter().map(|spans| self.start_values(spans)).collect();
         if has_inverse(self.surface) {
-            let (ts, probes) = &runs[0];
-            if let Some(section) = self.lying_on(ts, probes)? {
+            // A span left out lies beyond the tolerance of the whole surface, so the curve does not lie on it; with
+            // nothing left out the spans are one run.
+            if !pruned && let Some(section) = self.lying_on(&runs[0].0, &runs[0].1)? {
                 return Ok(self.finish(Vec::new(), vec![section]));
             }
         } else if !pruned {
@@ -1025,13 +1064,20 @@ impl<'g> Job<'g> {
                 (ts[i + 1], probes[i + 1])
             };
             if Roots::brackets(a.signed, b.signed) {
-                let signed = |x: f64| {
-                    let p = self.probe(x);
-                    (p.signed, p.rate)
-                };
-                let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
-                add(t, Contact::Transversal);
-            } else if Roots::sign(a.signed) != Ordering::Equal && Roots::brackets(a.rate, b.rate) {
+                // A change of sign away from the surface is no piercing: the foot of a probe over the range of a
+                // procedural surface jumps across the rim of the range, and the sign with it.
+                if !self.stays_away((ta, &a), (tb, &b)) {
+                    let signed = |x: f64| {
+                        let p = self.probe(x);
+                        (p.signed, p.rate)
+                    };
+                    let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
+                    add(t, Contact::Transversal);
+                }
+            } else if Roots::sign(a.signed) != Ordering::Equal
+                && Roots::brackets(a.rate, b.rate)
+                && !self.stays_away((ta, &a), (tb, &b))
+            {
                 // An extremum of the signed distance between the start values: towards the surface a touch within the
                 // tolerance, or, beyond it, two piercings, one on each side of the extremum.
                 let rate = |x: f64| {
@@ -1104,6 +1150,32 @@ impl<'g> Job<'g> {
         }
         let middle = t + half;
         (middle, self.probe(middle))
+    }
+
+    /// True if the curve stays farther than the tolerance (and the target of the projection) from the surface over
+    /// `uv` between the start values `ta` and `tb` with their probes `a` and `b`, by the bound L of its speed there
+    /// ([`CurveEval::derivative_bound`]): the distance from the surface changes by at most L per unit of t, so it
+    /// stays above (|d(ta)| + |d(tb)| − L · (tb − ta)) / 2 in between ([`Lipschitz::excludes`]). Then a change of sign
+    /// between them is no piercing and an extremum of the signed distance is neither a touch within the tolerance nor
+    /// beside two piercings, and the general way need not seek them. False where the curve has no finite bound.
+    ///
+    /// Decision: the bound before the searches, not after them. The search of an extremum refines it to the last bit,
+    /// a probe per step, and only then compares it with the tolerance; the parameter lines of the faces beside a round
+    /// of a radius of 92 that the subdivision of its cuts intersects with it pass it at tens of millimetres, each
+    /// extremum a dozen general projections onto the blend surface, about a sixth of the round.
+    ///
+    /// # Cost
+    /// A bound of the speed of the curve: O(1) for the analytic curves, a pass over the pieces of the range otherwise.
+    fn stays_away(&self, (ta, a): (f64, &Probe), (tb, b): (f64, &Probe)) -> bool {
+        let Some(speed) = self.curve.derivative_bound(ta, tb).filter(|s| s.is_finite()) else {
+            return false;
+        };
+        Lipschitz::excludes(
+            (a.signed.abs() + b.signed.abs()) / 2.0,
+            speed,
+            (tb - ta).abs() / 2.0,
+            self.tol + PROJECTION_TARGET,
+        )
     }
 
     /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
@@ -2083,6 +2155,101 @@ mod tests {
         let far = circle(Vec3::new(5.0, -30.0, -50.0), Vec3::Z, 10.0);
         let x = intersect(&far, &blend, (0.0, TAU), uv);
         assert!(x.points.is_empty() && x.sections.is_empty());
+    }
+
+    #[test]
+    fn spans_far_from_an_analytic_surface_are_left_out_and_the_points_stay_the_same() {
+        // A circle of radius 30 about z, whose four quarters are its spans: the plane x = 20 meets it at ±48°, the
+        // sphere of radius 1 about (30, 0, 0) at about ±1.9°, both in the quarters beside the angle 0; the boxes of the
+        // other two quarters lie beyond both.
+        let c = circle(Vec3::ZERO, Vec3::Z, 30.0);
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(20.0, 0.0, 0.0), Vec3::X)));
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(30.0, 0.0, 0.0), Vec3::Z), 1.0));
+        let wide = Box2::new(Vec2::new(-50.0, -50.0), Vec2::new(50.0, 50.0));
+        for (surface, count) in [(&plane, 2), (&sphere, 2)] {
+            let job = job(&c, surface, (0.0, TAU), wide);
+            let (runs, pruned) = job.probed_runs();
+            assert!(pruned, "{runs:?} on {surface}");
+            let left_out = job.general_over(&runs, pruned).expect("converges");
+            let all = job.general_over(&[c.spans(0.0, TAU)], false).expect("converges");
+            assert!(all.points.len() == count && all.sections.is_empty(), "{all:?}");
+            assert!(left_out.sections.is_empty(), "{left_out:?}");
+            assert_eq!(left_out.points.len(), all.points.len());
+            for (p, q) in left_out.points.iter().zip(&all.points) {
+                assert_eq!(p.t.to_bits(), q.t.to_bits());
+                assert_eq!(
+                    (p.uv.x.to_bits(), p.uv.y.to_bits()),
+                    (q.uv.x.to_bits(), q.uv.y.to_bits())
+                );
+                assert_eq!(p.contact, q.contact);
+            }
+        }
+        // A curve that lies on the surface keeps all its spans: a line in the plane, none of whose spans lies beyond
+        // the tolerance.
+        let top = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 10.0), Vec3::Z)));
+        let on_top = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 10.0), Vec3::X));
+        let (runs, pruned) = job(&on_top, &top, (0.0, 10.0), region()).probed_runs();
+        assert!(!pruned && runs.len() == 1, "{runs:?}");
+    }
+
+    /// The special case against the general one: where the bound of the speed says that the curve stays away from the
+    /// surface between two start values, the distance sampled densely between them stays beyond the tolerance, and no
+    /// gap across a piercing is away.
+    #[test]
+    fn a_gap_that_stays_away_from_the_surface_holds_no_point_within_the_tolerance() {
+        const GAPS: usize = 48;
+        const SAMPLES: usize = 16;
+        let blend = growing_blend();
+        let uv = Box2::new(Vec2::new(0.0, -PI), Vec2::new(10.0, PI));
+        // Along y through the centre of the ball at x = 5, (5, 2, 8), of radius 2: it pierces the tube twice.
+        let across = line(Vec3::new(5.0, 0.0, 8.0), Vec3::Y);
+        let (t0, t1) = (-10.0, 14.0);
+        let piercings: Vec<f64> = intersect(&across, &blend, (t0, t1), uv)
+            .points
+            .iter()
+            .map(|p| p.t)
+            .collect();
+        assert_eq!(piercings.len(), 2, "{piercings:?}");
+        let job = job(&across, &blend, (t0, t1), uv);
+        let mut away = 0;
+        for k in 0..GAPS {
+            let ta = t0 + (t1 - t0) * k as f64 / GAPS as f64;
+            let tb = t0 + (t1 - t0) * (k + 1) as f64 / GAPS as f64;
+            if !job.stays_away((ta, &job.probe(ta)), (tb, &job.probe(tb))) {
+                continue;
+            }
+            away += 1;
+            assert!(
+                piercings.iter().all(|t| !(ta..=tb).contains(t)),
+                "[{ta}, {tb}] holds a piercing"
+            );
+            for j in 0..=SAMPLES {
+                let t = ta + (tb - ta) * j as f64 / SAMPLES as f64;
+                let apart = surface_distance::project(&blend, across.eval(t), uv).1;
+                assert!(apart > TOL, "{apart} at {t} in [{ta}, {tb}]");
+            }
+        }
+        assert!(away > GAPS / 2, "{away} of {GAPS} gaps away");
+    }
+
+    #[test]
+    fn a_gap_away_from_the_surface_is_not_halved_however_far_the_normal_turns() {
+        // A line along x over [0, 8], one span, so nine start values a unit apart. A small sphere 0.6 beside the middle
+        // of the gap [4, 5]: the normals at the feet of 4 and 5 turn by 2 · atan(0.5 / 0.6) ≈ 1.39, beyond the foot
+        // turn, but the line keeps about 0.77 from it, beyond its speed times half the gap, so the gap stays whole.
+        let l = line(Vec3::ZERO, Vec3::X);
+        let spans = l.spans(0.0, 8.0);
+        let small = Surface::Sphere(Sphere::new(frame(Vec3::new(4.5, 0.6, 0.0), Vec3::Z), 0.01));
+        let (ts, probes) = job(&l, &small, (0.0, 8.0), region()).start_values(&spans);
+        assert_eq!(ts.len(), distance_samples(&spans).len(), "{ts:?}");
+        assert!(probes[4].normal.angle(probes[5].normal) > FOOT_TURN);
+        // A sphere of radius 0.3 there comes within half the gap of the line, which is halved where the normal turns.
+        let near = Surface::Sphere(Sphere::new(frame(Vec3::new(4.5, 0.6, 0.0), Vec3::Z), 0.3));
+        let (ts, _) = job(&l, &near, (0.0, 8.0), region()).start_values(&spans);
+        assert!(ts.len() > distance_samples(&spans).len(), "{ts:?}");
+        for surface in [&small, &near] {
+            assert!(intersect(&l, surface, (0.0, 8.0), region()).points.is_empty());
+        }
     }
 
     #[test]

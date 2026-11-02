@@ -3,7 +3,7 @@
 //! f = d ∘ S_P along the rims of the leaves of P, isolated by a Lipschitz constant, or in closed form where a rim line
 //! has one against the implicit surface.
 
-use pm_geometry::{Curve, CurveEval, GuidePoint, Implicit, NormalCone, Side, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, Side, Surface, SurfaceEval};
 use std::cmp::Ordering;
 
 use pm_numerics::{
@@ -18,11 +18,6 @@ use super::{
 use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
 use crate::{Contact, Hints, IntersectionError, PROJECTION_TARGET, surface_distance};
-
-/// A Lipschitz constant in space of the signed distance of an implicit side: a distance from a set changes by at most
-/// as much as the point moves (the triangle inequality), and the closed form of the cone, which is a distance only
-/// near its half, has a unit gradient wherever it is smooth. Mathematics; depends on nothing else.
-pub(super) const DISTANCE_LIPSCHITZ: f64 = 1.0;
 
 /// A signed distance d by which a side enters the search for start points: a function of space that vanishes on the
 /// surface of the side and changes by at most [`DISTANCE_LIPSCHITZ`] times as much as the point moves, with its
