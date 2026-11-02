@@ -45,6 +45,20 @@ pub struct ParameterScales {
     pub curvatures: Vec2,
 }
 
+/// The points of the grid of [`SurfaceEval::parameter_scales`] along one direction: [`SCALE_SAMPLES`] per span between
+/// the boundaries `bounds` of the spans (ascending, at least two), the boundaries included.
+///
+/// # Cost
+/// One allocation of (spans) · ([`SCALE_SAMPLES`] − 1) + 1 numbers.
+pub(crate) fn scale_grid(bounds: &[f64]) -> Vec<f64> {
+    let mut at: Vec<f64> = bounds
+        .windows(2)
+        .flat_map(|w| part_bounds(w[0], w[1], SCALE_SAMPLES - 1).take(SCALE_SAMPLES - 1))
+        .collect();
+    at.push(bounds[bounds.len() - 1]);
+    at
+}
+
 /// A surface (u, v) → (x, y, z).
 ///
 /// Methods with a region have the precondition that the region lies in `domain` (the caller cuts it beforehand) and
@@ -246,15 +260,7 @@ pub trait SurfaceEval {
     /// of the second derivatives; two allocations for the spans and two for the grid.
     fn parameter_scales(&self, region: Box2) -> ParameterScales {
         let (us, vs) = self.spans(region);
-        let grid = |bounds: &[f64]| {
-            let mut at: Vec<f64> = bounds
-                .windows(2)
-                .flat_map(|w| part_bounds(w[0], w[1], SCALE_SAMPLES - 1).take(SCALE_SAMPLES - 1))
-                .collect();
-            at.push(bounds[bounds.len() - 1]);
-            at
-        };
-        let (us, vs) = (grid(&us), grid(&vs));
+        let (us, vs) = (scale_grid(&us), scale_grid(&vs));
         let mut lengths = Vec2::ZERO;
         let mut curvatures = Vec2::ZERO;
         for &u in &us {
@@ -310,18 +316,50 @@ pub trait SurfaceEval {
 
     /// The conformal chart of the surface over `region` (see [`Chart::conformal`]), every parameter line taken at
     /// least `shortest` long across the region: e.g. for a triangulation whose triangles shall be shaped as on the
-    /// surface.
+    /// surface. Where the lengths of a unit step depend on one coordinate only ([`SurfaceEval::lengths_depend_on`]),
+    /// the same chart from the lengths along that coordinate ([`Chart::conformal_along`]).
     ///
     /// # Preconditions
     /// As for [`Chart::conformal`]; `region` lies in the domain.
     ///
     /// # Cost
-    /// ([`CHART_PIECES`](crate::CHART_PIECES) + 1)² evaluations of the first derivatives.
+    /// ([`CHART_PIECES`](crate::CHART_PIECES) + 1)² evaluations of the first derivatives; [`CHART_PIECES`] + 1 where
+    /// the lengths depend on one coordinate only.
     fn conformal_chart(&self, region: Box2, shortest: f64) -> Chart {
-        Chart::conformal(region, shortest, |u, v| {
+        let lengths = |u: f64, v: f64| {
             let d = self.derivatives(u, v, 1);
             (d.at(1, 0).length(), d.at(0, 1).length())
-        })
+        };
+        match self.lengths_depend_on() {
+            Some(ParameterAxis::U) => {
+                Chart::conformal_along(region, shortest, ParameterAxis::U, |u| lengths(u, region.min.y))
+            }
+            Some(ParameterAxis::V) => {
+                Chart::conformal_along(region, shortest, ParameterAxis::V, |v| lengths(region.min.x, v))
+            }
+            None => Chart::conformal(region, shortest, lengths),
+        }
+    }
+
+    /// The coordinate on which alone the lengths of a unit step |S_u| and |S_v| depend, if there is one: v on a
+    /// surface of revolution with u the angle (a cone, a sphere, a torus), u on an extrusion, and either where they are
+    /// constant (a plane, a cylinder: v). None where they depend on both or that is not known (the default). A property
+    /// of the type of the surface, for [`SurfaceEval::conformal_chart`].
+    fn lengths_depend_on(&self) -> Option<ParameterAxis> {
+        None
+    }
+
+    /// True if the parameter lines over `region` are lines of curvature: S_u and S_v perpendicular (F = 0) and the
+    /// mixed second derivative without a normal part (M = 0), so that the normal curvatures along the parameter lines
+    /// ([`SurfaceEval::parameter_scales`]) are the principal curvatures and bound the normal curvature in every
+    /// direction. A step along u may then follow the curvature of the u lines alone, and one along v that of the v
+    /// lines, e.g. a triangle along the axis of a cylinder as long as the face. False where that is not so or not
+    /// known (the default).
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain.
+    fn has_principal_parameter_lines(&self, _region: Box2) -> bool {
+        false
     }
 
     /// The region in which the whole surface appears once: per periodic direction one period [0, P], in the others
@@ -918,6 +956,85 @@ mod tests {
             sphere.principal_region(Box2::unbounded()),
             Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2))
         );
+    }
+
+    #[test]
+    fn the_conformal_chart_along_one_coordinate_is_the_one_over_the_whole_grid() {
+        // The special case of the analytic surfaces against the general chart from the lengths at every node.
+        let f = Frame::new(
+            Vec3::new(0.3, -0.2, 0.1),
+            Vec3::new(0.1, 0.2, 1.0).normalized().expect("not zero"),
+            Vec3::X,
+        )
+        .expect("not parallel");
+        let profile = Curve::Circle(Circle::new(f, 2.0));
+        let cases = [
+            (
+                Surface::Plane(Plane::new(f)),
+                Box2::new(Vec2::new(-2.0, -1.0), Vec2::new(3.0, 4.0)),
+            ),
+            (
+                Surface::Cylinder(Cylinder::new(f, 1.5)),
+                Box2::new(Vec2::new(0.2, -1.0), Vec2::new(4.0, 7.0)),
+            ),
+            (
+                Surface::Cone(Cone::new(f, 1.0, 0.4)),
+                Box2::new(Vec2::new(0.0, -2.4), Vec2::new(TAU, 3.0)),
+            ),
+            (
+                Surface::Sphere(Sphere::new(f, 2.0)),
+                Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, 1.2)),
+            ),
+            (
+                Surface::Torus(Torus::new(f, 3.0, 1.0)),
+                Box2::new(Vec2::new(0.5, -3.0), Vec2::new(2.0, 3.0)),
+            ),
+            (
+                Surface::Extrusion(Arc::new(crate::ExtrusionSurface::new(profile, f.z()))),
+                Box2::new(Vec2::new(0.4, -1.0), Vec2::new(2.5, 2.0)),
+            ),
+        ];
+        for (surface, region) in &cases {
+            assert!(surface.lengths_depend_on().is_some(), "{surface}");
+            let general = Chart::conformal(*region, 0.05, |u, v| {
+                let d = surface.derivatives(u, v, 1);
+                (d.at(1, 0).length(), d.at(0, 1).length())
+            });
+            let special = surface.conformal_chart(*region, 0.05);
+            let size = (general.to_plane(region.max) - general.to_plane(region.min)).length();
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    let w = region.max - region.min;
+                    let uv = region.min + Vec2::new(w.x * f64::from(i) / 8.0, w.y * f64::from(j) / 8.0);
+                    let off = (general.to_plane(uv) - special.to_plane(uv)).length() / size;
+                    assert!(off < 1e-12, "{surface} at {uv:?}: {off}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_parameter_lines_of_analytic_surfaces_and_straight_extrusions_are_lines_of_curvature() {
+        let f = frame();
+        let region = Box2::new(Vec2::new(0.1, -0.5), Vec2::new(2.0, 0.5));
+        for s in [
+            Surface::Plane(Plane::new(f)),
+            Surface::Cylinder(Cylinder::new(f, 1.0)),
+            Surface::Cone(Cone::new(f, 1.0, 0.4)),
+            Surface::Sphere(Sphere::new(f, 2.0)),
+            Surface::Torus(Torus::new(f, 3.0, 1.0)),
+        ] {
+            assert!(s.has_principal_parameter_lines(region), "{s}");
+        }
+        let circle = Curve::Circle(Circle::new(f, 2.0));
+        let straight = crate::ExtrusionSurface::new(circle.clone(), f.z());
+        assert!(straight.has_principal_parameter_lines(region));
+        // Along a direction oblique to the plane of the profile, S_u and S_v are not perpendicular.
+        let oblique = crate::ExtrusionSurface::new(circle, Vec3::new(0.3, 0.0, 1.0).normalized().expect("not zero"));
+        assert!(!oblique.has_principal_parameter_lines(region));
+        // A line perpendicular to the direction: one tangent, perpendicular.
+        let line = crate::ExtrusionSurface::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), Vec3::Z);
+        assert!(line.has_principal_parameter_lines(region));
     }
 
     /// The width of the interval of `spans` (over a window around x) that holds x; ∞ for a single span.

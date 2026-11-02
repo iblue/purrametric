@@ -199,6 +199,16 @@ impl SurfaceEval for Torus {
         )
     }
 
+    /// v: the lengths are |S_u| = ρ(v), the radius of the parallel, and a constant |S_v|.
+    fn lengths_depend_on(&self) -> Option<ParameterAxis> {
+        Some(ParameterAxis::V)
+    }
+
+    /// The meridians and the parallels of a surface of revolution are its lines of curvature.
+    fn has_principal_parameter_lines(&self, _region: Box2) -> bool {
+        true
+    }
+
     /// A quarter period in both directions.
     fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
         Vec2::new(ANGLE_SPAN, ANGLE_SPAN)

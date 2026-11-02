@@ -116,6 +116,16 @@ impl SurfaceEval for Plane {
         )
     }
 
+    /// Constant: |S_u| and |S_v| are those of the frame.
+    fn lengths_depend_on(&self) -> Option<ParameterAxis> {
+        Some(ParameterAxis::V)
+    }
+
+    /// Every direction of a plane is one of curvature 0.
+    fn has_principal_parameter_lines(&self, _region: Box2) -> bool {
+        true
+    }
+
     /// A single span in both directions.
     fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
         Vec2::new(f64::INFINITY, f64::INFINITY)

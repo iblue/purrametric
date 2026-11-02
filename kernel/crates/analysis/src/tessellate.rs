@@ -86,37 +86,53 @@ pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLU
 
 /// The plane the triangulation runs in: the conformal chart of the surface over `region` ([`Chart::conformal`]), in
 /// which a circle on the surface is a circle, so that the Delaunay criterion of the plane is that of the surface and
-/// a triangle well shaped in the chart is well shaped on the surface.
+/// a triangle well shaped in the chart is well shaped on the surface; stretched where the parameter lines are lines
+/// of curvature, so that a triangle well shaped in the chart is as long in each direction as the curvature there
+/// allows.
 ///
 /// Towards a pole a conformal chart shrinks the surface without end (the Mercator chart of a sphere), and triangles of
 /// one size in the chart become rings that shrink into the pole, a dense spot of points. The chart takes every
 /// parameter line shorter across the region than 2π steps of the quality as that long: around a pole of a whole
 /// turn about six triangles of the size of a step, as around a vertex of a mesh of equilateral triangles, and inside
-/// that circle the chart no longer shrinks, so that the triangles fan into the pole.
+/// that circle the chart no longer shrinks, so that the triangles fan into the pole. The step is that of the larger of
+/// the two normal curvatures along the parameter lines at the middle of the region ([`step_for`]), away from a pole,
+/// where the curvature of a cone grows without bound; where the surface has no normal there, the largest over the
+/// region ([`SurfaceEval::parameter_scales`]).
 ///
-/// The step along a direction of normal curvature κ is the chord whose sagitta h²·κ / 8 is the chord of the quality,
-/// and whose ends' normals differ by at most its angle: h = min(√(8·chord / κ), angle / κ), at most the size of the
-/// face (the longest of its sides in space). The curvature is the larger of the two normal curvatures along the
-/// parameter lines at the middle of the region, away from a pole, where the curvature of a cone grows without bound;
-/// where the surface has no normal there, the largest over the region ([`SurfaceEval::parameter_scales`]).
+/// Where the parameter lines over the region are lines of curvature ([`SurfaceEval::has_principal_parameter_lines`]:
+/// a plane, a cylinder, a cone, a sphere, a torus, an extrusion straight out of its plane), the curvature of the u
+/// lines bounds the normal curvature of every direction near u and that of the v lines every direction near v. Each
+/// direction then gets the step of the largest curvature of its lines over the region, and the chart is stretched by
+/// the ratio of the shorter step to its own: a circle of the chart is an ellipse on the surface, as long in each
+/// direction as its step. On a cylinder the step along the axis is the size of the face, and the mesh a strip of
+/// triangles from one rim to the other; on a torus with a thin tube the triangles are longer around the axis than
+/// around the tube. The refinement still measures every triangle in space against the quality, so the stretch decides
+/// the shape of the triangles, never whether they meet it.
 ///
 /// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one chart in
-/// which the surface is measured as it is, for the construction and the refinement alike, and triangles of the same
-/// shape in every direction. Rejected: the parameter plane scaled by one factor per direction and face, by the step
-/// the curvature allows there (anisotropic: long triangles along the axis of a cylinder, few points), which fits a
-/// surface whose lengths vary only where they are largest: on the inside of a torus, near the apex of a cone or the
-/// pole of a sphere its triangles were fans of slivers; deciding the flips of the refinement on the surface in space
-/// while the construction stays in that plane, two criteria that disagree, of which neither held for the whole mesh;
-/// a metric that varies from point to point (anisotropic Delaunay), which has no exact predicates and grew triangles
-/// into streaks along lines of curvature 0. The cost: on a cylinder the triangles are as short along the axis as
-/// around it, more points than strips along the axis.
+/// which the surface is measured as it is, for the construction and the refinement alike, stretched by one constant
+/// factor per direction where the parameter lines are lines of curvature. The conformal chart already follows the
+/// lengths of the surface where they vary (the parallels of a torus, a cone, a sphere), and the stretch by the largest
+/// curvature of each direction over the region is the smallest ratio of the two steps anywhere in it, so that no
+/// triangle is longer than its direction allows. Measured on 311 parts of the library at a chord of 0.125: 2.19
+/// million triangles before, 255 thousand after (cylinders 1.72 million to 54 thousand, tori 311 to 48 thousand), the
+/// tessellation three times as fast, every triangle within the chord. Rejected: the parameter plane scaled by one
+/// factor per direction and face instead of the conformal chart, which fits a surface whose lengths vary only where
+/// they are largest: on the inside of a torus, near the apex of a cone or the pole of a sphere its triangles were fans
+/// of slivers; a stretch where the parameter lines are not lines of curvature (a NURBS surface, a blend), whose
+/// curvatures along the parameter lines do not bound the one across them (a twisted surface curves along its
+/// diagonals); a structured grid per surface type, a second generator with its own seams and poles beside the
+/// triangulation, which the stretch makes without one; deciding the flips of the refinement on the surface in space
+/// while the construction stays in the chart, two criteria that disagree, of which neither held for the whole mesh; a
+/// metric that varies from point to point (anisotropic Delaunay), which has no exact predicates and grew triangles
+/// into streaks along lines of curvature 0.
 ///
 /// # Preconditions
 /// As for [`SurfaceEval::parameter_scales`]; `region` has an extent in both directions.
 ///
 /// # Cost
-/// As [`SurfaceEval::parameter_scales`] and [`SurfaceEval::conformal_chart`], and one evaluation of the second
-/// derivatives.
+/// As [`SurfaceEval::parameter_scales`], [`SurfaceEval::conformal_chart`] and
+/// [`SurfaceEval::has_principal_parameter_lines`], and one evaluation of the second derivatives.
 fn chart_of(surface: &Surface, region: Box2, quality: MeshQuality) -> Chart {
     let ParameterScales { lengths, curvatures } = surface.parameter_scales(region);
     let size = larger_exact(
@@ -139,9 +155,39 @@ fn chart_of(surface: &Surface, region: Box2, quality: MeshQuality) -> Chart {
             )
         },
     );
+    let step = step_for(curvature, quality, size);
+    let shortest = TAU * step;
+    assert!(
+        shortest.is_finite()
+            && compare_exact(shortest, 0.0, "a step as computed, checked as the precondition") == Ordering::Greater,
+        "a region with an extent has a finite step, got {step} over {region:?}"
+    );
+    let chart = surface.conformal_chart(region, shortest);
+    if !surface.has_principal_parameter_lines(region) {
+        return chart;
+    }
+    let (along_u, along_v) = (
+        step_for(curvatures.x, quality, size),
+        step_for(curvatures.y, quality, size),
+    );
+    let shorter = smaller_exact(
+        along_u,
+        along_v,
+        "steps of the two directions, the shorter of which keeps its length in the chart; a tie changes nothing",
+    );
+    chart.stretched(Vec2::new(shorter / along_u, shorter / along_v))
+}
+
+/// The step along a direction of normal curvature `curvature` over a region of `size` in space: the chord whose
+/// sagitta h²·κ / 8 is the chord of `quality`, and whose ends' normals differ by at most its angle, h = min(√(8·chord /
+/// κ), angle / κ), at most `size`; `size` for a curvature of zero.
+///
+/// # Preconditions
+/// `curvature` is not negative; `size` is positive.
+fn step_for(curvature: f64, quality: MeshQuality, size: f64) -> f64 {
     // A curvature of zero has no step of its own. Any positive one has, bounded by the size, which a curvature near
     // zero reaches: both branches give the same step there, so the comparison is exact.
-    let step = match compare_exact(
+    match compare_exact(
         curvature,
         0.0,
         "a curvature that is not negative, whose step tends to the size as it goes to zero",
@@ -159,14 +205,7 @@ fn chart_of(surface: &Surface, region: Box2, quality: MeshQuality) -> Chart {
             )
         }
         Ordering::Less | Ordering::Equal => size,
-    };
-    let shortest = TAU * step;
-    assert!(
-        shortest.is_finite()
-            && compare_exact(shortest, 0.0, "a step as computed, checked as the precondition") == Ordering::Greater,
-        "a region with an extent has a finite step, got {step} over {region:?}"
-    );
-    surface.conformal_chart(region, shortest)
+    }
 }
 
 /// The triangulation of `polygons` (in (u, v)) in `chart`, and the (u, v) of its vertices: those of the polygons as
@@ -1994,6 +2033,26 @@ impl<S: Meshed> Refinement<'_, S> {
         }
     }
 
+    /// Queues triangle `t` again if it is still there as it was at `version`: the point put for it went elsewhere (the
+    /// side of a polygon its centre encroached upon, split instead), so that it may still miss the quality or be thin,
+    /// and nothing else queues it, since only changed triangles are queued.
+    ///
+    /// Decision: Delaunay refinement keeps a bad triangle until it is gone (Ruppert); splitting the side its centre
+    /// encroaches upon does not remove it where the side is not its own. Dropped, a triangle on the cone up to its apex,
+    /// thin in a chart stretched along the lines through the apex, stayed eight chords off the surface. It comes back
+    /// after the point put, so a look at it is never repeated without a new point, and the refinement ends with the
+    /// points ([`MESH_MAX_POINTS`]).
+    fn queue_again(&mut self, t: u32, version: u32) {
+        if self.tri.contains(t) && self.tri.version(t) == version {
+            let length = longest_side(self.tri, self.points, t);
+            self.queue.push(Queued {
+                length,
+                triangle: Reverse(t),
+                version,
+            });
+        }
+    }
+
     /// Splits side `i` of triangle `t` at its middle in the chart, and a side of a polygon that has a twin with it.
     fn split(&mut self, t: u32, i: usize) {
         let on_rim = self.tri.side(t, i) != Side::Interior;
@@ -2279,7 +2338,11 @@ fn refine<S: Meshed>(
                 continue;
             }
         }
-        if r.put_centre(t) || !coarse {
+        if r.put_centre(t) {
+            r.queue_again(t, version);
+            continue;
+        }
+        if !coarse {
             continue;
         }
         let length = |i: usize| {

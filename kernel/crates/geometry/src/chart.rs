@@ -20,6 +20,8 @@ use std::cmp::Ordering;
 
 use pm_numerics::{Box2, Vec2, compare_exact, exp, larger_exact, ln};
 
+use crate::domain::ParameterAxis;
+
 /// The pieces per direction of the grid over which [`Chart::conformal`] fits a chart, before the pieces whose slopes
 /// differ too much are halved ([`CHART_SLOPE_RATIO`]): the means over a row or a column are taken over its 33 nodes.
 /// On a smooth surface the ratio of the lengths changes slowly away from a pole; 32 pieces put a line every 5.6° of
@@ -185,30 +187,10 @@ impl Chart {
     /// ([`CHART_PIECES`] + 1)² calls of `lengths` and as many logarithms, and [`CHART_PIECES`] + 1 more per node
     /// added (on a sphere about a dozen towards each pole); a few allocations.
     pub fn conformal(region: Box2, shortest: f64, lengths: impl Fn(f64, f64) -> (f64, f64)) -> Chart {
-        let width = region.max - region.min;
-        assert!(
-            compare_exact(
-                width.x,
-                0.0,
-                "the extent of a region as given, checked as the precondition"
-            ) == Ordering::Greater
-                && compare_exact(
-                    width.y,
-                    0.0,
-                    "the extent of a region as given, checked as the precondition"
-                ) == Ordering::Greater
-                && width.x.is_finite()
-                && width.y.is_finite(),
-            "a chart covers a bounded region with an extent, got {region:?}"
-        );
-        assert!(
-            compare_exact(shortest, 0.0, "a length as given, checked as the precondition") == Ordering::Greater,
-            "the shortest parameter line is positive, got {shortest}"
-        );
+        let width = checked_width(region, shortest);
         let n = CHART_PIECES;
         let count = (n + 1) as f64;
-        let nodes = |lo: f64, w: f64| -> Vec<f64> { (0..=n).map(|i| lo + w * (i as f64 / n as f64)).collect() };
-        let (grid_u, grid_v) = (nodes(region.min.x, width.x), nodes(region.min.y, width.y));
+        let (grid_u, grid_v) = (grid(region.min.x, width.x), grid(region.min.y, width.y));
         let (least_u, least_v) = (shortest / width.x, shortest / width.y);
         // The logarithms of |S_u| and of |S_u| / |S_v| at (u, v).
         let logs = |u: f64, v: f64| {
@@ -253,6 +235,95 @@ impl Chart {
         }
     }
 
+    /// [`Chart::conformal`] for a surface whose lengths of a unit step depend on the coordinate `axis` only:
+    /// `lengths(t)` gives |S_u| and |S_v| where that coordinate is t (on every surface of revolution with u the angle
+    /// they depend on v, on an extrusion on u, on a plane and a cylinder on neither). The chart is then exactly the one
+    /// of [`Chart::conformal`], whose means over the other direction are the values themselves: the axis of the other
+    /// coordinate is linear, with the slope of the geometric mean of |S_u| (`axis` v) or of the length of the other
+    /// direction (`axis` u), and only the axis of `axis` follows the lengths, refined as there.
+    ///
+    /// # Preconditions
+    /// As for [`Chart::conformal`].
+    ///
+    /// # Cost
+    /// [`CHART_PIECES`] + 1 calls of `lengths` and twice as many logarithms, and one more call per node added; a few
+    /// allocations. A special case of [`Chart::conformal`], the same chart within the rounding of its means.
+    pub fn conformal_along(
+        region: Box2,
+        shortest: f64,
+        axis: ParameterAxis,
+        lengths: impl Fn(f64) -> (f64, f64),
+    ) -> Chart {
+        let width = checked_width(region, shortest);
+        let (least_u, least_v) = (shortest / width.x, shortest / width.y);
+        // The logarithms of |S_u| and of |S_u| / |S_v| where the coordinate of `axis` is t.
+        let logs = |t: f64| {
+            let (su, sv) = lengths(t);
+            let lu = ln(larger_exact(
+                su,
+                least_u,
+                "a length of a unit step and the least one the chart takes; a tie changes nothing",
+            ));
+            let lv = ln(larger_exact(
+                sv,
+                least_v,
+                "a length of a unit step and the least one the chart takes; a tie changes nothing",
+            ));
+            (lu, lu - lv)
+        };
+        let d = axis.index();
+        let nodes = grid(region.min.component(d), width.component(d));
+        let count = nodes.len() as f64;
+        let at: Vec<(f64, f64)> = nodes.iter().map(|&t| logs(t)).collect();
+        let mean_log_u = at.iter().map(|&(lu, _)| lu).sum::<f64>() / count;
+        let ratios: Vec<f64> = at.iter().map(|&(_, r)| r).collect();
+        let mean = ratios.iter().sum::<f64>() / count;
+        let (params, ratios) = refined(nodes, ratios, |t| logs(t).1);
+        // As in `conformal`, with the rows (u) or the columns (v) the ratios themselves and the others their mean.
+        let linear = |lo: f64, w: f64, slope: f64| ChartAxis::integrated(vec![lo, lo + w], &[slope, slope]);
+        match axis {
+            ParameterAxis::U => {
+                let slopes: Vec<f64> = ratios.iter().map(|&r| exp(r - mean + mean_log_u)).collect();
+                Chart {
+                    u: ChartAxis::integrated(params, &slopes),
+                    v: linear(region.min.y, width.y, exp(mean_log_u - mean)),
+                }
+            }
+            ParameterAxis::V => {
+                let slopes: Vec<f64> = ratios.iter().map(|&r| exp(mean_log_u - r)).collect();
+                Chart {
+                    u: linear(region.min.x, width.x, exp(mean_log_u)),
+                    v: ChartAxis::integrated(params, &slopes),
+                }
+            }
+        }
+    }
+
+    /// The chart with X multiplied by `factors.x` and Y by `factors.y`: a circle of the chart becomes an ellipse on
+    /// the surface, `1 / factors.x` times as long along u and `1 / factors.y` along v as before. For a triangulation
+    /// whose triangles shall be longer in the direction in which the surface allows longer steps.
+    ///
+    /// # Preconditions
+    /// Both factors are positive and finite.
+    ///
+    /// # Cost
+    /// O(nodes), no allocation.
+    pub fn stretched(mut self, factors: Vec2) -> Chart {
+        for (axis, factor) in [(&mut self.u, factors.x), (&mut self.v, factors.y)] {
+            assert!(
+                compare_exact(factor, 0.0, "a factor as given, checked as the precondition") == Ordering::Greater
+                    && factor.is_finite(),
+                "a chart is stretched by a positive factor, got {factors:?}"
+            );
+            for value in &mut axis.values {
+                *value *= factor;
+            }
+            axis.below *= factor;
+            axis.above *= factor;
+        }
+        self
+    }
+
     /// The point of the chart at (u, v).
     ///
     /// # Cost
@@ -268,6 +339,38 @@ impl Chart {
     pub fn to_uv(&self, q: Vec2) -> Vec2 {
         Vec2::new(self.u.inverse(q.x), self.v.inverse(q.y))
     }
+}
+
+/// The width of `region`, after checking the preconditions of a conformal chart over it: bounded with an extent in both
+/// directions, and `shortest` positive.
+fn checked_width(region: Box2, shortest: f64) -> Vec2 {
+    let width = region.max - region.min;
+    assert!(
+        compare_exact(
+            width.x,
+            0.0,
+            "the extent of a region as given, checked as the precondition"
+        ) == Ordering::Greater
+            && compare_exact(
+                width.y,
+                0.0,
+                "the extent of a region as given, checked as the precondition"
+            ) == Ordering::Greater
+            && width.x.is_finite()
+            && width.y.is_finite(),
+        "a chart covers a bounded region with an extent, got {region:?}"
+    );
+    assert!(
+        compare_exact(shortest, 0.0, "a length as given, checked as the precondition") == Ordering::Greater,
+        "the shortest parameter line is positive, got {shortest}"
+    );
+    width
+}
+
+/// The [`CHART_PIECES`] + 1 nodes of the grid of one axis of a chart from `lo` over the width `w`.
+fn grid(lo: f64, w: f64) -> Vec<f64> {
+    let n = CHART_PIECES;
+    (0..=n).map(|i| lo + w * (i as f64 / n as f64)).collect()
 }
 
 /// The nodes `params` of one axis of a chart with the logarithms `logs` of their slopes, a node added in the middle
@@ -412,5 +515,58 @@ mod tests {
         let (params, _) = refined(vec![0.0, 1.0], vec![0.0, 2.0], |t| if t < 0.3 { 0.0 } else { 2.0 });
         let shortest = params.windows(2).map(|w| w[1] - w[0]).fold(f64::INFINITY, f64::min);
         assert_eq!(shortest, 1.0 / f64::from(1u32 << CHART_MAX_HALVINGS));
+    }
+
+    /// The largest distance between the points of two charts over a grid of `region`, relative to the size of the
+    /// first.
+    fn chart_distance(a: &Chart, b: &Chart, region: Box2) -> f64 {
+        let size = (a.to_plane(region.max) - a.to_plane(region.min)).length();
+        let mut worst = 0.0f64;
+        for i in 0..=10 {
+            for j in 0..=10 {
+                let w = region.max - region.min;
+                let uv = region.min + Vec2::new(w.x * i as f64 / 10.0, w.y * j as f64 / 10.0);
+                worst = worst.max((a.to_plane(uv) - b.to_plane(uv)).length() / size);
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn a_chart_along_one_coordinate_is_the_conformal_chart() {
+        // The special case against the general one: lengths of a torus (depending on v, the parallels shrinking to
+        // the floor of the shortest line inside), of an extrusion (depending on u) and constant ones.
+        let r = region((0.2, 4.0), (-2.5, 2.9));
+        let torus = |v: f64| (3.0 + 2.9 * pm_numerics::cos(v), 2.9);
+        let profile = |u: f64| (1.0 + 0.8 * pm_numerics::sin(u), 1.0);
+        let constant = |_: f64| (2.0, 1.0);
+        let cases: [(ParameterAxis, &dyn Fn(f64) -> (f64, f64)); 3] = [
+            (ParameterAxis::V, &torus),
+            (ParameterAxis::U, &profile),
+            (ParameterAxis::V, &constant),
+        ];
+        for (axis, lengths) in cases {
+            let along = Chart::conformal_along(r, 0.3, axis, lengths);
+            let general = Chart::conformal(r, 0.3, |u, v| lengths(if axis == ParameterAxis::U { u } else { v }));
+            assert!(chart_distance(&general, &along, r) < 1e-12, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn a_stretched_chart_scales_each_axis_and_inverts() {
+        let r = region((0.0, 2.0), (-1.0, 1.0));
+        let chart = Chart::conformal_along(r, 0.1, ParameterAxis::V, |v| (2.0 + v, 1.0));
+        let stretched = chart.clone().stretched(Vec2::new(1.0, 0.25));
+        for uv in [Vec2::new(0.5, -0.5), Vec2::new(1.5, 0.75), Vec2::new(3.0, 2.0)] {
+            let (p, q) = (chart.to_plane(uv), stretched.to_plane(uv));
+            assert_eq!(q, Vec2::new(p.x, p.y * 0.25));
+            assert!((stretched.to_uv(q) - uv).length() < 1e-14);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "positive factor")]
+    fn a_chart_stretched_by_zero_is_a_bug() {
+        let _ = Chart::affine(Vec2::new(1.0, 1.0)).stretched(Vec2::new(1.0, 0.0));
     }
 }

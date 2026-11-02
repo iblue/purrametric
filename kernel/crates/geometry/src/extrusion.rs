@@ -7,13 +7,13 @@
 
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Range, Transform, Vec2, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, Vec2, Vec3};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
-use crate::eval::{CurveEval, SurfaceEval};
+use crate::eval::{CurveEval, SurfaceEval, scale_grid};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
@@ -140,6 +140,31 @@ impl SurfaceEval for ExtrusionSurface {
             self.profile.spans(region.min.x, region.max.x),
             single_span(region.min.y, region.max.y),
         )
+    }
+
+    /// u: |S_u| = |P′(u)|, and |S_v| = 1.
+    fn lengths_depend_on(&self) -> Option<ParameterAxis> {
+        Some(ParameterAxis::U)
+    }
+
+    /// True if the profile over [u0, u1] runs perpendicular to the direction (a profile in a plane perpendicular to
+    /// it, as an extrusion straight out of a sketch has): then F = P′ · d = 0, and M = 0 on every extrusion, its mixed
+    /// derivative being zero. Checked at the points of the grid of [`SurfaceEval::parameter_scales`] over the spans of
+    /// the profile: the unit tangent perpendicular to the direction within [`ANGULAR_RESOLUTION`], an angle (a unit
+    /// lever). A profile in a plane runs perpendicular to the direction everywhere if it does at the points of a span,
+    /// whose tangents span the plane, unless it is a line, whose one tangent is all there is.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivative of the profile per point of the grid; one allocation.
+    fn has_principal_parameter_lines(&self, region: Box2) -> bool {
+        let (us, _) = self.spans(region);
+        scale_grid(&us).into_iter().all(|u| {
+            self.profile
+                .derivatives(u, 1)
+                .at(1)
+                .normalized()
+                .is_some_and(|t| t.is_perpendicular_within(self.direction, 1.0, ANGULAR_RESOLUTION))
+        })
     }
 
     /// The span of the profile in u, a single span in v.

@@ -253,6 +253,11 @@ fn a_cylinder_mantle_closes_at_the_seam() {
         }
     }
     assert!(mesh.vertices.is_empty());
+    // A strip from rim to rim: the lines along the axis are straight, so the triangles reach across the whole mantle
+    // and every point lies on a rim; as many triangles as points on the two rims less their two copies on the seam.
+    let on_rims: std::collections::BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+    assert_eq!(on_rims.len(), mesh.points.len(), "no point inside the mantle");
+    assert_eq!(mesh.triangles.len() / 3, mesh.points.len() - 2);
 }
 
 /// The mantle of a cylinder of radius 50 from z = 0 to z = 50, `Outward`, with a notch cut into its lower rim: from the
@@ -2064,10 +2069,11 @@ fn an_apple_meshes_completely_inside_its_domain() {
 
 #[test]
 fn the_two_copies_of_the_seam_get_the_same_points() {
-    // A mantle of radius 2 and height 3: the refinement splits the seam where triangles crowd it, on both copies.
+    // A band around a torus between two circles: the refinement splits the seam across the tube where triangles crowd
+    // it, on both copies. (The seam of a cylinder mantle runs along a line of the surface, where the mesh is one strip
+    // from rim to rim and has no point inside the seam.)
     let mut world = World::new();
-    let face = mantle(&mut world, 1.0);
-    name_all(&mut world);
+    let face = band_across_two_pi(&mut world, 3.0, 1.0, 5.5, 0.8);
     let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
     assert!(mesh.complete);
     let lowest = mesh.uvs.iter().fold(f64::INFINITY, |m, uv| m.min(uv.x));

@@ -127,6 +127,16 @@ impl SurfaceEval for Cylinder {
         )
     }
 
+    /// Constant: |S_u| is the radius, |S_v| is 1.
+    fn lengths_depend_on(&self) -> Option<ParameterAxis> {
+        Some(ParameterAxis::V)
+    }
+
+    /// The circles and the lines along the axis are the lines of curvature of a cylinder.
+    fn has_principal_parameter_lines(&self, _region: Box2) -> bool {
+        true
+    }
+
     /// A quarter period in u, a single span in v.
     fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
         Vec2::new(ANGLE_SPAN, f64::INFINITY)

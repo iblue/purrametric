@@ -137,6 +137,14 @@ impl SurfaceEval for Surface {
         each!(self, s => s.parameter_line(axis, at))
     }
 
+    fn lengths_depend_on(&self) -> Option<ParameterAxis> {
+        each!(self, s => s.lengths_depend_on())
+    }
+
+    fn has_principal_parameter_lines(&self, region: Box2) -> bool {
+        each!(self, s => s.has_principal_parameter_lines(region))
+    }
+
     /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
     /// check it), then forwards.
     fn transformed(&self, t: &Transform) -> Surface {
