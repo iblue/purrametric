@@ -628,13 +628,21 @@ impl Triangulation {
 
     /// The index of the directed side from x to y in triangle `t`; empty if `t` has no such side.
     fn side_index(&self, t: u32, x: u32, y: u32) -> Option<usize> {
-        let c = self.corners[t as usize];
+        Triangulation::side_of(self.corners[t as usize], x, y)
+    }
+
+    /// The index of the directed side from x to y in a triangle with the corners `c`; empty if it has no such side.
+    fn side_of(c: [u32; 3], x: u32, y: u32) -> Option<usize> {
         (0..3).find(|&i| Triangulation::side_ends(c, i) == (x, y))
     }
 
     /// Replaces the triangles `old` by `new` (corners and whether inside), which must tile the same region; the
     /// neighbours of the new triangles are found by their sides, among each other and on the boundary of the region.
     /// The new triangles are left in `created`, in the order of `new`.
+    ///
+    /// # Cost
+    /// O(k²) for k = `old.len()` + `new.len()`, usually 2 + 2 or 2 + 4: a side of a new triangle is sought only among
+    /// the later ones, because an earlier one has paired it already. No allocation beyond the lists it keeps.
     fn replace(&mut self, old: &[u32], new: &[([u32; 3], bool)]) {
         self.boundary.clear();
         for &t in old {
@@ -682,18 +690,22 @@ impl Triangulation {
             self.created.push(t);
             self.changed.push(t);
         }
-        for k in 0..self.created.len() {
+        for (k, &(c, _)) in new.iter().enumerate() {
             let t = self.created[k];
-            let c = self.corners[t as usize];
             for i in 0..3 {
+                if self.neighbours[t as usize][i] != NONE {
+                    continue;
+                }
                 let (x, y) = Triangulation::side_ends(c, i);
-                let twin = self
-                    .created
+                let twin = new
                     .iter()
-                    .copied()
-                    .find(|&u| self.side_index(u, y, x).is_some());
-                if let Some(u) = twin {
+                    .enumerate()
+                    .skip(k + 1)
+                    .find_map(|(m, &(other, _))| Some((m, Triangulation::side_of(other, y, x)?)));
+                if let Some((m, j)) = twin {
+                    let u = self.created[m];
                     self.neighbours[t as usize][i] = u;
+                    self.neighbours[u as usize][j] = t;
                     continue;
                 }
                 let &(_, _, n, constraint) = self
