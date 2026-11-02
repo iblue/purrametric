@@ -90,7 +90,7 @@
         "Projections": 64,
         "QuadratureIntervals": 10,
         "SubdivisionPairs": 22,
-        "SurfaceEvaluations": 3165,
+        "SurfaceEvaluations": 3177,
         "SurfaceIntersections": 5
       }
     }
