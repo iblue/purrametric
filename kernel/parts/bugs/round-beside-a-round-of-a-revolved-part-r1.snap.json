@@ -74,7 +74,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 16,
-        "CurveEvaluations": 1952,
+        "CurveEvaluations": 1964,
         "CurveSurfaceIntersections": 60,
         "LeafCopies": 10,
         "Projections": 119,

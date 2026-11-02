@@ -4120,8 +4120,11 @@ impl<'w> Builder<'w> {
             let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id())) || beyond_edge;
             // No ball reaches beyond such an edge either, whatever its convexity. A touch of the boundary is no
             // overflow: the contact curve stays on its support, and the touch is a corner of it on the edge it touches.
+            // Behind an overflowed edge of the opposite convexity the face grows, also along the edges leaving its
+            // vertices in the strip.
             if !along && crossing.kind != Transition::Touching {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
+                self.grow_beyond((index, piece), side, crossed)?;
             }
             let first = self.crossing_corner(support, contact, crossing, false);
             let last = if along {
@@ -4771,6 +4774,15 @@ impl<'w> Builder<'w> {
     /// band, or one found already, adds nothing. Rejected: asking every edge at a vertex in the strip, as the
     /// architecture does; the face behind the overflowed edge is the one that grows, and the cross section through a
     /// vertex on a procedural blend is dear (a chunk of a traced branch for a vertex whose edges cannot grow).
+    ///
+    /// Asked for both kinds of overflow: where the contact curve lies beyond the edge without crossing it, and where
+    /// it crosses the edge and runs on off its support. Decision (only the first before): the strip grows over the
+    /// vertices of a crossed edge alike. The ridge of two crossed revolved domes, rounded with r = 13 under a slot
+    /// boss standing on it, leaves one dome across the foot edge of the round end of the boss; the vertex at the foot
+    /// of the smooth vertical edge between that end and the flat wall of the boss lies in the strip, and both faces
+    /// must grow down along the continuation of that edge to the round (bug report 2026-11-01-233457, from r = 11 on).
+    /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
+    /// (`Unclosed`).
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.

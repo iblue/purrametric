@@ -5865,10 +5865,12 @@ mod tests {
         let intersect = |v0: f64| {
             let uv_a = Box2::new(Vec2::new(0.0, v0), Vec2::new(10.0, v_c));
             let uv_b = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(10.0, 7.0));
+            // Each box grown before they meet, as the intersection of two faces does: the boxes touch at z = 7, where
+            // a rounding of the box of the round can part them.
             let space = blend
                 .bounding_box(uv_a)
-                .intersection(&front.bounding_box(uv_b))
-                .expanded(TOL);
+                .expanded(TOL)
+                .intersection(&front.bounding_box(uv_b).expanded(TOL));
             blend.intersect(&front, &SearchRegion { uv_a, uv_b, space }, &Hints::default(), TOL)
         };
         // The special case: the range of the round ends at the contact curve, a rim of the region carries the touch.
