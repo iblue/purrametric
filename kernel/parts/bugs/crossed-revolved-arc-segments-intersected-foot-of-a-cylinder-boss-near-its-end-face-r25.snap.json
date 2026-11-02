@@ -1,0 +1,135 @@
+{
+  "test": "bugs/crossed-revolved-arc-segments-intersected-foot-of-a-cylinder-boss-near-its-end-face-r25",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "Fillet 23",
+    "error": "Operation.Blend.CannotExtend"
+  },
+  "hash": "cb15253b4f2bd1bf",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 16,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 872916.8078304224,
+      "area": 67602.51883054181,
+      "centroid": [
+        4.407269611016979,
+        -65.5522332588538,
+        16.415072539144976
+      ],
+      "min": [
+        -124.74510294264411,
+        -238.6459498909531,
+        -23.09879511150396
+      ],
+      "max": [
+        94.0,
+        9.693520801399274,
+        47.78806213982215
+      ],
+      "faceNames": [
+        "Extrude 3 · End(Sketch 6 · Region() ‹Sketch 6: Twin, Bounded(Sketch 6 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 6 / Circle 1)",
+        "Extrude 3 · Start(Sketch 6 · Region() ‹Sketch 6: Twin, Bounded(Sketch 6 / Circle 1 Left)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›",
+        "Revolve 1 · Side(Sketch 2 / Line 1)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 269,
+        "Projections": 4,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 56,
+        "Classifications": 217,
+        "CurveEvaluations": 48189,
+        "CurveSurfaceIntersections": 79,
+        "FaceIntersections": 9,
+        "Fits": 8,
+        "LeafCopies": 11,
+        "MarchingSteps": 1124,
+        "NewtonSolves": 2628,
+        "NewtonSteps": 2680,
+        "Projections": 2677,
+        "QuadratureIntervals": 706,
+        "RootSteps": 5600,
+        "SubdivisionPairs": 179,
+        "SurfaceEvaluations": 35445,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 22,
+        "CurveEvaluations": 5929,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 4,
+        "LeafCopies": 9,
+        "MarchingSteps": 128,
+        "NewtonSolves": 331,
+        "NewtonSteps": 368,
+        "Projections": 356,
+        "QuadratureIntervals": 974,
+        "RootSteps": 1198,
+        "SubdivisionPairs": 70,
+        "SurfaceEvaluations": 4911,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 23",
+      "counters": {
+        "Classifications": 17,
+        "CurveEvaluations": 70976,
+        "Fits": 45,
+        "MarchingSteps": 290,
+        "NewtonSolves": 2836,
+        "NewtonSteps": 4527,
+        "NotConverged": 44,
+        "Projections": 2189,
+        "RootSteps": 1178,
+        "SurfaceEvaluations": 33063
+      }
+    }
+  ]
+}

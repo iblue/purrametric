@@ -25,6 +25,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
 use crate::pcurve::PCurve;
+use crate::periodic::covers_period;
 use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::torus::Torus;
@@ -212,6 +213,34 @@ impl Surface {
             change(least.x, widest.x, fastest.x),
             change(least.y, widest.y, fastest.y),
         )
+    }
+
+    /// The range `uv` grown on every side by the parameter length that covers `reach` in space there
+    /// ([`Surface::parameter_reach`] at the corners of the range), cut to the domain of the surface: e.g. how far a
+    /// face that may grow is searched beyond its face. In a periodic direction a grown range that covers the period
+    /// ([`covers_period`], also one rounding short of it, and every range unbounded at a pole) is one whole period.
+    ///
+    /// # Preconditions
+    /// `uv` is finite; `reach` ≥ 0.
+    ///
+    /// # Cost
+    /// That of [`Surface::parameter_reach`] at four points, and the domain of the grown range.
+    pub fn grown_range(&self, uv: Box2, reach: f64) -> Box2 {
+        let corners = [
+            uv.min,
+            uv.max,
+            Vec2::new(uv.min.x, uv.max.y),
+            Vec2::new(uv.max.x, uv.min.y),
+        ];
+        let step = self.parameter_reach(corners, reach);
+        let (pu, pv) = self.periods();
+        let grow = |lo: f64, hi: f64, d: f64, period: Option<f64>| match period {
+            Some(p) if covers_period(lo - d, hi + d, p) => (lo, lo + p),
+            _ => (lo - d, hi + d),
+        };
+        let (u0, u1) = grow(uv.min.x, uv.max.x, step.x, pu);
+        let (v0, v1) = grow(uv.min.y, uv.max.y, step.y, pv);
+        self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
     }
 
     /// The width in u and in v of the range the definition of the surface gives, without its continuation: that of the
@@ -654,12 +683,13 @@ impl BitHash for Surface {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{PI, TAU};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     use pm_numerics::cos;
 
     use super::*;
     use crate::frame::Frame;
+    use crate::knots::KnotVector;
 
     fn axes() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
@@ -668,6 +698,59 @@ mod tests {
     /// The cone with its apex at v = 0: the step in u has the length 0 there, exactly.
     fn pointed_cone() -> Surface {
         Surface::Cone(Cone::new(axes(), 0.0, std::f64::consts::FRAC_PI_6))
+    }
+
+    #[test]
+    fn a_face_grows_by_the_reach_over_the_slowest_step_at_its_corners() {
+        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
+        let uv = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 0.25));
+        let got = sphere.grown_range(uv, 0.5);
+        assert!(
+            (got.min.y + 0.25).abs() < 1e-12 && (got.max.y - 0.5).abs() < 1e-12,
+            "{got:?}"
+        );
+        let slowest = 2.0 * cos(0.25);
+        assert!((got.min.x - (0.5 - 0.5 / slowest)).abs() < 1e-12, "{got:?}");
+    }
+
+    #[test]
+    fn a_face_with_a_corner_on_a_pole_grows_to_a_whole_period_around_it() {
+        // Exactly at the apex of a cone, and within the rounding of cos(π/2) at the pole of a sphere.
+        let uv = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 3.0));
+        let got = pointed_cone().grown_range(uv, 0.5);
+        assert_eq!((got.min.x, got.max.x), (0.5, 0.5 + TAU));
+        assert_eq!((got.min.y, got.max.y), (0.0, 3.5));
+        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
+        let cap = Box2::new(Vec2::new(0.5, 1.0), Vec2::new(1.5, FRAC_PI_2));
+        let got = sphere.grown_range(cap, 0.5);
+        assert_eq!((got.min.x, got.max.x), (0.5, 0.5 + TAU));
+        assert_eq!((got.min.y, got.max.y), (0.75, FRAC_PI_2));
+    }
+
+    #[test]
+    fn no_reach_leaves_a_face_with_a_corner_on_a_pole_as_it_is() {
+        let uv = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 3.0));
+        assert_eq!(pointed_cone().grown_range(uv, 0.0), uv);
+    }
+
+    #[test]
+    fn a_pole_in_a_direction_without_a_period_grows_a_face_by_the_width_of_the_surface() {
+        // A bilinear patch whose side v = 0 is one point: across it the extension is regular without end.
+        let linear = || Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let apex = Vec3::new(0.0, 0.0, 1.0);
+        let points = vec![apex, Vec3::X, apex, Vec3::Y];
+        let patch = NurbsSurface::new(linear(), linear(), points, Vec::new()).expect("a patch with a pole");
+        let surface = Surface::Nurbs(Arc::new(patch));
+        assert!(surface.domain(Box2::unbounded()).range.max.x.is_infinite());
+        let uv = Box2::new(Vec2::new(0.25, 0.0), Vec2::new(0.75, 0.5));
+        let got = surface.grown_range(uv, 0.1);
+        assert_eq!((got.min.x, got.max.x), (-0.75, 1.75));
+        assert_eq!(got.min.y, 0.0);
+        assert!(got.max.y > 0.5 && got.max.y < 1.0, "{got:?}");
+        // A corner one rounding beside the pole grows the same way.
+        let near = Box2::new(Vec2::new(0.25, 1e-16), Vec2::new(0.75, 0.5));
+        let got = surface.grown_range(near, 0.1);
+        assert_eq!((got.min.x, got.max.x), (-0.75, 1.75));
     }
 
     #[test]

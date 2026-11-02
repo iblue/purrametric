@@ -89,8 +89,14 @@ pub(super) enum SheetCurveKind {
     /// An edge of the body on which a contact curve lies: the blend meets the face beyond it along the edge, and the
     /// support vanishes in the strip.
     OnEdge(EdgeId),
-    /// The continuation of an edge of the body beyond its vertex up to the sheet, on the curve of the edge.
+    /// The continuation of an edge of the body beyond its vertex up to the sheet, on the curve of the edge; or up to
+    /// a smooth edge of the face it continues, where it goes on as an `ExtensionAcross`.
     Extension(EdgeId),
+    /// The continuation of the edge `.0` beyond a smooth edge of its face that its `Extension` crosses, up to the
+    /// sheet: the cut of the face of the edge that grows along the continuation with the face beyond the smooth edge,
+    /// which holds the contact curve it ends. Per face its curve there: the face beyond the smooth edge first, then
+    /// the face that grows.
+    ExtensionAcross(EdgeId, [(FaceId, PCurve); 2]),
     /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, and the piece of a contact
     /// curve beyond the place where the mitre of its blend begins. A piece at such a rim never stays.
     Free,
@@ -158,6 +164,7 @@ impl SheetCurveKind {
             SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
+            | SheetCurveKind::ExtensionAcross(..)
             | SheetCurveKind::Free
             | SheetCurveKind::Section => None,
         }
@@ -173,6 +180,7 @@ impl SheetCurveKind {
             | SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
+            | SheetCurveKind::ExtensionAcross(..)
             | SheetCurveKind::Free
             | SheetCurveKind::Section => None,
         }
@@ -192,6 +200,7 @@ impl SheetCurveKind {
             SheetCurveKind::OnEdge(e) | SheetCurveKind::Extension(e) => {
                 world.edge(*e).lanes().any(|l| faces.contains(&l.face().id()))
             }
+            SheetCurveKind::ExtensionAcross(_, on) => on.iter().any(|(f, _)| faces.contains(f)),
             _ => self.surface_of().is_some_and(|f| faces.contains(&f)),
         }
     }
@@ -383,6 +392,35 @@ mod tests {
         for kind in [SheetCurveKind::Cross, SheetCurveKind::Free, SheetCurveKind::Section] {
             assert!(!kind.lies_on_any(&world, &on), "{kind:?} on no face of the body");
         }
+    }
+
+    #[test]
+    fn a_continuation_across_a_smooth_edge_lies_on_its_two_faces_and_touches_none() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = world.body(body).edges().next().expect("a block has edges");
+        let e = edge.id();
+        // Two faces of the block that do not hold the edge, as the face beyond a smooth edge and the face that grows.
+        let off: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .map(|f| f.id())
+            .filter(|&f| edge.lane_in(f).is_none())
+            .collect();
+        let on: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
+        let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let kind = SheetCurveKind::ExtensionAcross(e, [(off[0], pcurve.clone()), (off[1], pcurve)]);
+        assert!(
+            kind.lies_on_any(&world, &off[..1]),
+            "on the face beyond the smooth edge"
+        );
+        assert!(kind.lies_on_any(&world, &off[1..2]), "on the face that grows");
+        assert!(!kind.lies_on_any(&world, &off[2..]), "on no other face");
+        assert!(
+            !kind.lies_on_any(&world, &on),
+            "not on the faces of the edge it continues"
+        );
+        assert_eq!((kind.surface_of(), kind.touched()), (None, None));
     }
 
     #[test]
