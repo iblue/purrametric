@@ -126,7 +126,7 @@
       "feature": "Fillet 17",
       "counters": {
         "Classifications": 61,
-        "CurveEvaluations": 52557,
+        "CurveEvaluations": 52593,
         "CurveSurfaceIntersections": 100,
         "Fits": 16,
         "LeafCopies": 24,
@@ -138,7 +138,7 @@
         "QuadratureIntervals": 3039,
         "RootSteps": 15914,
         "SubdivisionPairs": 1900,
-        "SurfaceEvaluations": 88472,
+        "SurfaceEvaluations": 88492,
         "SurfaceIntersections": 13
       }
     },
@@ -177,7 +177,7 @@
       "feature": "Fillet 18",
       "counters": {
         "Classifications": 96,
-        "CurveEvaluations": 97337,
+        "CurveEvaluations": 97361,
         "CurveSurfaceIntersections": 93,
         "Fits": 64,
         "LeafCopies": 27,
@@ -189,7 +189,7 @@
         "QuadratureIntervals": 15219,
         "RootSteps": 10014,
         "SubdivisionPairs": 1444,
-        "SurfaceEvaluations": 145616,
+        "SurfaceEvaluations": 145664,
         "SurfaceIntersections": 25
       }
     },
@@ -224,7 +224,7 @@
       "feature": "Fillet 19",
       "counters": {
         "Classifications": 65,
-        "CurveEvaluations": 80743,
+        "CurveEvaluations": 80755,
         "CurveSurfaceIntersections": 193,
         "Fits": 47,
         "LeafCopies": 14,
@@ -236,7 +236,7 @@
         "QuadratureIntervals": 17598,
         "RootSteps": 34217,
         "SubdivisionPairs": 5168,
-        "SurfaceEvaluations": 179952,
+        "SurfaceEvaluations": 179976,
         "SurfaceIntersections": 35
       }
     },
@@ -273,7 +273,7 @@
       "feature": "Fillet 20",
       "counters": {
         "Classifications": 62,
-        "CurveEvaluations": 124693,
+        "CurveEvaluations": 124705,
         "CurveSurfaceIntersections": 227,
         "Fits": 73,
         "LeafCopies": 19,
@@ -285,7 +285,7 @@
         "QuadratureIntervals": 20261,
         "RootSteps": 117842,
         "SubdivisionPairs": 9921,
-        "SurfaceEvaluations": 274099,
+        "SurfaceEvaluations": 274111,
         "SurfaceIntersections": 51
       }
     }
