@@ -1,0 +1,13 @@
+description = "A block of 40 × 20 × 20 symmetric about Top, from y = −10 to 10, then a circle of radius 3 on Front at (20, 0) cut through all in both directions: a hole through the block along y, through the half against the normal of Front and the half along it."
+
+# volume = 16000 − 9π · 20, area = 2 · 800 + 2 · (800 − 9π) + 2 · 400 + 20 · 6π
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 14
+vertices = 8
+genus = 1
+volume = 15434.513322353836
+area = 4320.442450666159
+centroid = [20.0, 0.0, 0.0]

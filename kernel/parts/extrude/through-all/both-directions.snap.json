@@ -1,0 +1,78 @@
+{
+  "test": "extrude/through-all/both-directions",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "b699dda588dcc76c",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 14,
+      "vertices": 8,
+      "genus": 1,
+      "volume": 15434.513322353841,
+      "area": 4320.442450666162,
+      "centroid": [
+        20.0,
+        6.473807766361484e-16,
+        -3.556168816971031e-19
+      ],
+      "min": [
+        0.0,
+        -10.0,
+        -10.0
+      ],
+      "max": [
+        40.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 2,
+        "Classifications": 8,
+        "CurveEvaluations": 452,
+        "FaceIntersections": 2,
+        "LeafCopies": 4,
+        "Projections": 14,
+        "SurfaceEvaluations": 404,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}
