@@ -9,7 +9,7 @@ blend.B2 | piece 0 side 0 on FaceId(20): [Entering, Leaving]; piece 0 side 1 on 
 blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(4), FaceId(20)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
 ssi.no-closed-form | blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 x plane: no closed form applies to this position
-ssi.region | a = blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1.0023214603118247, y: -2.572785868989616 }, max: Vec2 { x: 119.48176766317148, y: 2.5774716970169784 } }
+ssi.region | a = blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1.0023214603118247, y: -2.572785868876763 }, max: Vec2 { x: 119.48176766317148, y: 2.5774716969020233 } }
 ssi.subdivide | level 0: 599 away, 0 split, 21 leaf, 0 suspicious
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-1.0023, 1.2612] at v = 0.0000, f = d ∘ C by Lipschitz, L = 1.0021 (bound of |C′|), leaf width 9.98e-5
 num.find-in | 0: t = -0.00634167, f = -7.782e-6
@@ -127,7 +127,7 @@ ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.41
 num.find-in | 0: t = 108.31921232, f = 9.990e-7
 1: t = 108.31922284, f = -2.459e-5
 2: t = 108.31921232, f = 9.990e-7
-3: t = 108.31921273, f = -3.122e-14
+3: t = 108.31921273, f = -2.473e-14
 num.isolate | depth 0: 1 parts of reach h = 0.17247, L·h + ε = 0.43448: 0 excluded, 1 halved, 0 leaves (width 3.97e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.08624, L·h + ε = 0.21724: 1 excluded, 1 halved, 0 leaves (width 3.97e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.04312, L·h + ε = 0.10862: 1 excluded, 1 halved, 0 leaves (width 3.97e-5)
@@ -195,7 +195,7 @@ ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.41
 num.find-in | 0: t = -0.02547899, f = -2.741e-5
 1: t = -0.02544050, f = 1.425e-5
 2: t = -0.02544050, f = 1.425e-5
-3: t = -0.02545367, f = -7.329e-13
+3: t = -0.02545367, f = -7.328e-13
 num.isolate | depth 0: 1 parts of reach h = 0.63059, L·h + ε = 0.71632: 0 excluded, 1 halved, 0 leaves (width 8.80e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.31529, L·h + ε = 0.35816: 1 excluded, 1 halved, 0 leaves (width 8.80e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.15765, L·h + ε = 0.17908: 1 excluded, 1 halved, 0 leaves (width 8.80e-5)
@@ -217,7 +217,7 @@ ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.41
 num.find-in | 0: t = 108.25118143, f = 1.247e-5
 1: t = 108.25119755, f = -2.624e-5
 2: t = 108.25118143, f = 1.247e-5
-3: t = 108.25118662, f = -4.272e-12
+3: t = 108.25118662, f = -4.247e-12
 num.isolate | depth 0: 1 parts of reach h = 0.26424, L·h + ε = 0.66293: 0 excluded, 1 halved, 0 leaves (width 3.99e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.13212, L·h + ε = 0.33146: 1 excluded, 1 halved, 0 leaves (width 3.99e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.06606, L·h + ε = 0.16573: 1 excluded, 1 halved, 0 leaves (width 3.99e-5)
@@ -253,39 +253,39 @@ ssi.clean | 26 start points, 26 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.54e-9
 0: |r| = 9.407e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9540
-ssi.guide | ahead: 11 nodes, step width 0.191 .. 0.201, ended by Boundary(2.0249903766332675, None)
-ssi.guide | behind: 42 nodes, step width 0.189 .. 0.224, ended by Boundary(-8.530649705255101, None)
+ssi.guide | ahead: 11 nodes, step width 0.191 .. 0.201, ended by Boundary(2.0249903763984825, None)
+ssi.guide | behind: 42 nodes, step width 0.189 .. 0.224, ended by Boundary(-8.53064970501933, None)
 ssi.branch | branch 0: intersection of blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 and plane over [-8.5306, 2.0250], closed: false, seed 0 from its start
 ssi.skip | start at [-371.0078887645998, -78.34008182425201, 3.813843685307461e-11] lies on a branch already traced
 ssi.skip | start at [-370.8414328020183, -81.08022300750531, 3.8138214808469684e-11] lies on a branch already traced
-ssi.skip | start at [-370.8722082725842, -81.11446876843138, 3.754357935648045e-11] lies on a branch already traced
-ssi.skip | start at [-372.54997528095464, -77.80148117745651, -7.306626692571427e-10] lies on a branch already traced
-ssi.skip | start at [-373.029127767067, -81.72355301758591, 3.740552312336831e-11] lies on a branch already traced
+ssi.skip | start at [-370.8722082724253, -81.11446876825858, 3.754352384532922e-11] lies on a branch already traced
+ssi.skip | start at [-372.5499752809647, -77.80148117745696, -7.306629468128989e-10] lies on a branch already traced
+ssi.skip | start at [-373.02912776729465, -81.7235530175246, 3.7405634145670774e-11] lies on a branch already traced
 ssi.skip | start at [-373.06238778659673, -77.88445396398555, 3.7898822968784884e-11] lies on a branch already traced
 ssi.skip | start at [-373.11896438686983, -81.69728397817396, 3.813818705289407e-11] lies on a branch already traced
 ssi.skip | start at [-373.08223724318964, -77.89020274483492, 3.813849236422584e-11] lies on a branch already traced
-ssi.skip | start at [-373.53893666552113, -78.08314538221335, -8.176318261332582e-9] lies on a branch already traced
+ssi.skip | start at [-373.5389366655176, -78.08314538221137, -8.176338717191811e-9] lies on a branch already traced
 ssi.skip | start at [-374.4735890738603, -80.38163155773758, 3.804534465245979e-11] lies on a branch already traced
 num.newton | 2 unknowns, target 9.25e-9
 0: |r| = 2.431e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9246
-ssi.guide | ahead: 26 nodes, step width 0.184 .. 0.221, ended by Boundary(5.303346946904994, None)
-ssi.guide | behind: 26 nodes, step width 0.187 .. 0.224, ended by Boundary(-5.3090447092581154, None)
+ssi.guide | ahead: 26 nodes, step width 0.184 .. 0.221, ended by Boundary(5.303346946674566, None)
+ssi.guide | behind: 26 nodes, step width 0.187 .. 0.224, ended by Boundary(-5.3090447090277655, None)
 ssi.branch | branch 1: intersection of blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 and plane over [-5.3090, 5.3033], closed: false, seed 0 from its start
 ssi.skip | start at [-469.03070449178597, -85.03761887229335, 3.81386033865283e-11] lies on a branch already traced
 ssi.skip | start at [-469.2024334182181, -83.87678137392119, 3.81386033865283e-11] lies on a branch already traced
 ssi.skip | start at [-469.7362050001567, -86.23636928197813, 3.813838134192338e-11] lies on a branch already traced
 ssi.skip | start at [-470.1457603518936, -82.96690118255876, 3.8138714408830765e-11] lies on a branch already traced
-ssi.skip | start at [-469.86336770274414, -86.3351706319698, -4.490621208219636e-10] lies on a branch already traced
+ssi.skip | start at [-469.8633677028439, -86.3351706319904, -6.856838430380208e-10] lies on a branch already traced
 ssi.skip | start at [-470.42221260357275, -86.62586329999812, 3.7461644897263113e-11] lies on a branch already traced
 ssi.skip | start at [-470.79881617315584, -86.72132491401761, 3.813840909749899e-11] lies on a branch already traced
 ssi.skip | start at [-471.1773556049792, -82.74863473285833, 3.8138520119801456e-11] lies on a branch already traced
-ssi.skip | start at [-471.23499306002276, -82.75111456247197, 7.512726551972548e-11] lies on a branch already traced
+ssi.skip | start at [-471.2349930600007, -82.75111456247073, 7.515452149498003e-11] lies on a branch already traced
 ssi.skip | start at [-471.8360045108819, -82.87018234270694, 3.811562176991856e-11] lies on a branch already traced
 ssi.skip | start at [-472.1932593073635, -86.47611165633944, 3.8138325830772146e-11] lies on a branch already traced
 ssi.skip | start at [-472.3822894147993, -83.15592050318683, 3.813849236422584e-11] lies on a branch already traced
-ssi.skip | start at [-472.4042759275506, -86.33887420637147, 3.386620150980235e-11] lies on a branch already traced
-ssi.skip | start at [-473.15906566173993, -84.32220573732408, 3.8107225708294834e-11] lies on a branch already traced
+ssi.skip | start at [-472.4042759273655, -86.33887420650875, 3.3891001116614916e-11] lies on a branch already traced
+ssi.skip | start at [-473.1590656616883, -84.32220573709958, 3.811374826856451e-11] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(3)), piece 0 x Face(FaceId(3)); 12 points

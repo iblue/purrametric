@@ -36,10 +36,20 @@ use crate::nurbs::Nurbs;
 /// fitted here: they interpolate exact values and derivatives with quintic pieces (see the blend surface).
 pub const FIT_DEGREE: usize = 3;
 
-/// Places per span at which a fit is built and its error measured. The error of a fit is a smooth function on a cubic
-/// span with few extrema, and 8 places hit each; the measured maximum can underestimate the true one between two
-/// places, which the margin of [`FIT_ACCURACY`] to the linear resolution (a factor of 10) carries.
-pub const FIT_SAMPLES_PER_SPAN: usize = 8;
+/// Places per span at which a fit is built, and as many between them at which its error is measured. A power of two,
+/// so that halving a span keeps its places dyadic and every exact point serves the later rounds ([`Place`]).
+///
+/// The error of a fit is a smooth function on a cubic span with few extrema, and the measured maximum underestimates
+/// the true one between two places. That is what the margin of [`FIT_ACCURACY`] to the linear resolution carries, a
+/// factor of 10, and it decides this number: at 32 places per span over all fits of the fillets of the part tests
+/// (146 812 spans) the true maximum lies up to 1.52 times above the measured one with 4 places (median 1.18, 99 % at
+/// 1.50), against 1.13 with 8; the largest true deviation is 1.46 · 10⁻⁶ mm against 1.10 · 10⁻⁶ mm, and 21 % of the
+/// fits exceed [`FIT_ACCURACY`] by a little against 8 %. A fit therefore stays 6.8 times below the linear resolution,
+/// which is the bound that matters: below it a fit does not raise the tolerance of an edge. Half of the places
+/// cost 4.4 % of the instructions of those fillets less.
+/// Rejected: 2 places, a span of a closed fit then being singular; and 8 places, whose better estimate is
+/// a margin nothing uses.
+pub const FIT_SAMPLES_PER_SPAN: usize = 4;
 
 /// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular point
 /// of a surface). Sized by the largest smooth case of a span of the curve fitted, a full circle: one of radius R needs
@@ -48,10 +58,17 @@ pub const FIT_SAMPLES_PER_SPAN: usize = 8;
 /// and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
 pub const FIT_MAX_SPANS: usize = 4096;
 
-/// The largest deviation of a fit from the exact geometry, in mm. It enters the tolerance of an edge and therefore
-/// lies a tenth below the linear resolution, like the resolution of the sketch: no tolerance falls below the linear
-/// resolution, so a fit does not raise the tolerance of an edge.
+/// The largest deviation of a fit from the exact geometry at its places of measurement, in mm; between them it can lie
+/// above that, see [`FIT_SAMPLES_PER_SPAN`]. It enters the tolerance of an edge and therefore lies a tenth below the
+/// linear resolution, like the resolution of the sketch: no tolerance falls below the linear resolution, so a fit does
+/// not raise the tolerance of an edge.
 pub const FIT_ACCURACY: f64 = LINEAR_RESOLUTION / TENTH;
+
+/// The largest true deviation of a fit from the exact geometry, in mm: [`FIT_ACCURACY`] at its places of measurement,
+/// 1.6 times that between them. The factor rounds up what the fits of the part tests reach, 1.52, see
+/// [`FIT_SAMPLES_PER_SPAN`]; a deviation measured elsewhere than at those places holds to this bound, not to
+/// [`FIT_ACCURACY`]. Depends on [`FIT_SAMPLES_PER_SPAN`], and stays well below the linear resolution.
+pub const FIT_TRUE_ACCURACY: f64 = 1.6 * FIT_ACCURACY;
 
 /// A point a fit approximates: a control point with numbered coordinates, which the least squares solve one by one.
 pub trait FitPoint: InnerProductSpace {
@@ -223,7 +240,7 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// independently of the knots (Shadrin's proof of de Boor's conjecture): it took the wave away (the core in 4 rounds,
 /// 96 spans instead of 106), but over the part tests the round of the rim of a revolved teardrop failed (CannotExtend)
 /// and a round rolling onto a side beyond its chain aborted with a bug, because the error at the end of a long span
-/// beside a short one lies between its eight places of measurement and only the short span was halved, round after
+/// beside a short one lies between its places of measurement and only the short span was halved, round after
 /// round; measured at the knots as well, the fits at the singular end of the round of a D-shaped boss stagnated at
 /// 1.9 · 10⁻⁶ over 25 rounds (59,000 to 183,000 Newton solves) and the rounds of a ridge needed 14 % more spans.
 ///
@@ -657,6 +674,32 @@ mod tests {
         for i in 0..=50 {
             let t = TAU * i as f64 / 50.0;
             assert!(c.eval(t).dist(helix(t)) < 2.0 * FIT_ACCURACY, "at {t}");
+        }
+    }
+
+    /// Places per span at which a test measures the true deviation: enough to meet every extremum of the error.
+    const DENSE_PLACES: usize = 32;
+
+    #[test]
+    fn the_deviation_between_the_places_stays_within_the_true_accuracy() {
+        // A curve of varying curvature and a quarter of a circle, as curves in parameter planes run.
+        let curves: [fn(f64) -> Vec2; 2] = [
+            |t| Vec2::new(t, sin(3.0 * t) + 0.3 * cos(7.0 * t)),
+            |t| Vec2::new(5.0 * cos(t), 5.0 * sin(t)),
+        ];
+        for curve in curves {
+            let (fit, measured) =
+                Nurbs::<Vec2>::fit(vec![0.0, 0.5, 1.0, 1.5], |t| Ok(curve(t)), |_, a, b| (a - b).length())
+                    .expect("a smooth curve");
+            assert!(measured <= FIT_ACCURACY, "{measured}");
+            for span in fit.spans(0.0, 1.5).windows(2) {
+                for k in 0..DENSE_PLACES {
+                    let t = span[0] + (span[1] - span[0]) * (k as f64 + 0.5) / DENSE_PLACES as f64;
+                    let deviation = (fit.eval(t) - curve(t)).length();
+                    assert!(deviation <= FIT_TRUE_ACCURACY, "{deviation} at {t}");
+                    assert!(deviation < LINEAR_RESOLUTION);
+                }
+            }
         }
     }
 
