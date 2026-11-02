@@ -12,16 +12,17 @@
 //! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1, each told by the vertices at its ends
 //!   (intersections with other entities, by their order where several): the region bounded by these pieces of the
 //!   entities on the side.
-//! - The `SWEPT_FACE` of an extrude from entities: the faces `Side` of the extrude from them.
-//! - The `CAP_FACE` of an extrude, `isStart`: the face `Start` or `End` whose regions are bounded by the entities;
-//!   for a sketch plane the faces whose regions most of them bound.
+//! - The `SWEPT_FACE` of an extrude or a revolve from entities: the faces `Side` of the feature from them.
+//! - The `CAP_FACE` of an extrude or a revolve, `isStart`: the face `Start` or `End` whose regions are bounded by the
+//!   entities; for a sketch plane the faces whose regions most of them bound.
 //! - `COPY`, `MERGE`, `SPLIT` of a boolean, for a sketch plane: the face it derives from, which lies in the same
 //!   plane; for a fillet: every face that derives from what it names.
-//! - The `CAP_EDGE` of an extrude from entities: the edges between the face `Side` from the entities and the face
-//!   `Start` or `End` they bound; the `SWEPT_EDGE` from entities: the edges between two faces `Side`, one of the
-//!   extrude, each from some of the entities and both together from all (an entity lying on another gives a face
-//!   from both, the edges of a boolean faces of two extrudes). `COPY`, `MERGE`, `SPLIT` of a boolean: the edges it
-//!   derives from; `INTERSECT`: the edges between the faces it derives from.
+//! - The `CAP_EDGE` of an extrude or a revolve from entities: the edges between the face `Side` from the entities
+//!   and the face `Start` or `End` they bound; the `SWEPT_EDGE` from entities: the edges between two faces `Side`,
+//!   one of the feature, each from some of the entities and both together from all (an entity lying on another
+//!   gives a face from both, the edges of a boolean faces of two features). `COPY`, `MERGE`, `SPLIT` of a boolean:
+//!   the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
+//! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
 //!
 //! Decisions for the frame of a sketch: the coordinates of the program are those of Onshape's frame, which the
 //! translation turns into the kernel's frame on the same plane ([`onshape_turn`]). Both frames have the projection
@@ -39,23 +40,24 @@
 //! regions match. A piece of entities lying on each other is named by the entity the kernel's region names it by; a
 //! query of another of them names nothing. A query that does not resolve otherwise makes the translation fail.
 //!
-//! Where Onshape's extrude does more than the kernel's, the translation builds what Onshape builds from features of
-//! the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are extruded one
-//! sketch after the other, a tool that adds to no part becomes a body of its own, and an extrude that removes nothing
-//! is suppressed.
+//! Where Onshape's extrude or revolve does more than the kernel's, the translation builds what Onshape builds from
+//! features of the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are
+//! extruded or revolved one sketch after the other, a tool that adds to no part becomes a body of its own, and a
+//! feature that removes nothing is suppressed.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
-    FilletFeature, FilletSet, Overflow, ParameterError, Part, PlaneChoice, SketchEntry, SketchFeature, State,
-    ToolOperation,
+    FilletFeature, FilletSet, Overflow, ParameterError, Part, PlaneChoice, RevolveExtent, RevolveFeature, SketchEntry,
+    SketchFeature, State, ToolOperation,
 };
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::{Curve, CurveEval, Frame};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2,
@@ -193,6 +195,7 @@ impl Builder<'_> {
             "skSetInitialGuess" => Ok(Ok(())),
             "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" => self.entity(f, &call.args),
             "extrude" => self.extrude(&call.args),
+            "revolve" => self.revolve(&call.args),
             "fillet" => self.fillet(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             _ if f.starts_with('q') => Ok(Ok(())),
@@ -420,7 +423,161 @@ impl Builder<'_> {
         } else {
             ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
         };
-        let entities = map.get("entities").ok_or_else(|| syntax("the regions of an extrude"))?;
+        self.sweep(id, map, &Sweep::Extrude { extent, flip })
+    }
+
+    /// A revolve of regions of sketches about a line of a sketch or a straight edge, as Onshape's `revolve` defines
+    /// its parameters:
+    ///
+    /// - `revolveType`: `FULL` (the default) a full turn, `ONE_DIRECTION` by `angle`, `SYMMETRIC` by `angle` in all,
+    ///   half of it to each side of the sketch, `TWO_DIRECTIONS` by `angle` and the other way by `angleBack`.
+    /// - `oppositeDirection` turns the other way about the axis, as the kernel's `flip`.
+    /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]); only the default
+    ///   scope, all parts.
+    /// - `bodyType` only `SOLID`, the default.
+    ///
+    /// Decision for the parameters of a surface (`surfaceEntities`, `surfaceOperationType`): Onshape's revolve reads
+    /// them only for a body of the type `SURFACE`, which the translation does not support; for a solid they are the
+    /// hidden remains of the dialog and change nothing. Measured on the library: 326 of the 1129 revolves of the 902
+    /// parts that stopped at the revolve carry them. Rejected: refusing them as unsupported, which would leave more
+    /// than a quarter of the revolves unbuilt for parameters Onshape does not read.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, each with its own
+    /// reason; [`TranslationError::Syntax`] for a missing angle or axis; those of [`Builder::revolve_axis`] and
+    /// [`Builder::sweep`].
+    fn revolve(&mut self, args: &[Expr]) -> Step {
+        (self.started)(self.part.features().len());
+        let (id, _) = args
+            .get(1)
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| syntax("the id of a revolve"))?;
+        let map = args.get(2).ok_or_else(|| syntax("the parameters of a revolve"))?;
+        let Expr::Map(entries) = map else {
+            return Err(syntax("the parameters of a revolve"));
+        };
+        for (key, value) in entries {
+            let supported = match key.as_str() {
+                "entities"
+                | "axis"
+                | "revolveType"
+                | "oppositeDirection"
+                | "angle"
+                | "angleBack"
+                | "operationType"
+                | "surfaceEntities"
+                | "surfaceOperationType" => true,
+                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID")),
+                "defaultScope" => *value == Expr::Bool(true),
+                _ => false,
+            };
+            if !supported {
+                return Err(TranslationError::Unsupported(format!(
+                    "revolve {key} {}",
+                    describe(value)
+                )));
+            }
+        }
+        let angle = |key: &str| {
+            map.get(key)
+                .and_then(Expr::angle)
+                .ok_or_else(|| syntax("an angle of a revolve"))
+        };
+        let extent = match map.get("revolveType") {
+            None => RevolveExtent::OneSide(TAU),
+            Some(Expr::Name(n)) => match n.rsplit('.').next() {
+                Some("FULL") => RevolveExtent::OneSide(TAU),
+                Some("ONE_DIRECTION") => RevolveExtent::OneSide(angle("angle")?),
+                Some("SYMMETRIC") => RevolveExtent::Symmetric(angle("angle")?),
+                Some("TWO_DIRECTIONS") => {
+                    let (first, second) = (angle("angle")?, angle("angleBack")?);
+                    // Decision: both directions together by more than a full turn, which the kernel's revolve refuses
+                    // (`AngleAboveFullTurn`), are unsupported, not failed: Onshape builds a shape from them by a rule
+                    // the library does not tell. Measured: 300° and 330° build 330° of the turn, not a full one, and
+                    // the caps of the only other such revolve (82° and 320°) are named by later queries, which a full
+                    // turn does not have. Rejected: a full turn, which builds the first part wrong.
+                    match compare_with_tolerance(first + second, TAU, ANGULAR_RESOLUTION) {
+                        Comparison::Greater => {
+                            return Err(unsupported("revolve two directions by more than a full turn"));
+                        }
+                        Comparison::Less | Comparison::Within => RevolveExtent::TwoSides { first, second },
+                    }
+                }
+                _ => return Err(unsupported(&format!("revolve revolveType {n}"))),
+            },
+            Some(other) => return Err(unsupported(&format!("revolve revolveType {}", describe(other)))),
+        };
+        let axis = map
+            .get("axis")
+            .and_then(single)
+            .ok_or_else(|| syntax("the axis of a revolve"))?;
+        let axis = self.revolve_axis(axis)?;
+        let flip = map.get("oppositeDirection") == Some(&Expr::Bool(true));
+        self.sweep(id, map, &Sweep::Revolve { axis, extent, flip })
+    }
+
+    /// The reference to the axis of a revolve its query names: a line of a sketch (`sQuery`), or the one straight edge
+    /// an edge query names ([`Builder::edge_names`]).
+    ///
+    /// Onshape also takes the axis of a circle, an arc or a cylindrical face, its line through the centre along the
+    /// normal; the kernel's revolve takes lines only, so these are unsupported, not failed.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the query names no entity a sketch has, or no edge;
+    /// [`TranslationError::Unsupported`] for an entity or an edge that is not straight, for another query, e.g. of a
+    /// face, and for an edge query that names several edges.
+    fn revolve_axis(&self, query: &Expr) -> Result<Reference, TranslationError> {
+        if let Some((sketch, entity)) = sketch_entity(query) {
+            let name = self
+                .sketches
+                .get(sketch)
+                .and_then(|entities| entities.get(entity))
+                .cloned()
+                .ok_or_else(|| query_error("an axis a sketch has", query))?;
+            let solved = &self.sketch_entry(sketch)?.sketch;
+            let Ok(SketchObject::Entity(entity)) = solved.object(&name) else {
+                return Err(query_error("an entity of a sketch", query));
+            };
+            if !matches!(solved.entity(entity).geometry, EntityGeometry::Line(_)) {
+                return Err(unsupported("a revolve axis of a sketch curve that is no line"));
+            }
+            return reference(self.state(), name);
+        }
+        let edge = matches!(query, Expr::Call(_, args) if args.get(2) == Some(&Expr::Name("EDGE".to_string())));
+        if !edge {
+            return Err(TranslationError::Unsupported(format!(
+                "revolve axis {}",
+                describe(query)
+            )));
+        }
+        let name = match self.edge_names(query)?.as_slice() {
+            [one] => one.clone(),
+            [] => return Err(query_error("an axis named so", query)),
+            [_, _, ..] => return Err(unsupported("a revolve axis named by several edges")),
+        };
+        let world = self.state().world();
+        let straight = world
+            .edges()
+            .iter()
+            .any(|(_, e)| e.name() == Some(&name) && matches!(e.curve(), Curve::Line(_)));
+        if !straight {
+            return Err(unsupported("a revolve axis of an edge that is not straight"));
+        }
+        reference(self.state(), name)
+    }
+
+    /// Inserts the tool features of the extrude or revolve `id` of the program with the parameters `map`, which sweep
+    /// its regions by `sweep`: the regions of its `entities` grouped by sketch ([`Builder::regions`]), one feature per
+    /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the entities name no region; [`TranslationError::Unsupported`] for another
+    /// operation and for an intersection of regions of several sketches; those of [`Builder::regions`].
+    fn sweep(&mut self, id: &str, map: &Expr, sweep: &Sweep) -> Step {
+        let what = sweep.what();
+        let entities = map
+            .get("entities")
+            .ok_or_else(|| syntax(&format!("the regions of the {what}")))?;
         let groups = self.regions(entities)?;
         if groups.is_empty() {
             return Err(query_error("a region", entities));
@@ -430,22 +587,24 @@ impl Builder<'_> {
             Some(Expr::Name(n)) => match n.rsplit('.').next() {
                 Some(kind @ ("NEW" | "ADD" | "REMOVE")) => kind,
                 Some("INTERSECT") if groups.len() == 1 => "INTERSECT",
-                Some("INTERSECT") => return Err(unsupported("extrude INTERSECT of regions of several sketches")),
-                _ => return Err(unsupported(&format!("extrude operationType {n}"))),
+                Some("INTERSECT") => {
+                    return Err(unsupported(&format!("{what} INTERSECT of regions of several sketches")));
+                }
+                _ => return Err(unsupported(&format!("{what} operationType {n}"))),
             },
-            Some(other) => return Err(unsupported(&format!("extrude operationType {}", describe(other)))),
+            Some(other) => return Err(unsupported(&format!("{what} operationType {}", describe(other)))),
         };
-        let name = self.part.new_feature_name(Token::Extrude);
+        let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
         for (k, regions) in groups.into_iter().enumerate() {
             let name = if k == 0 {
                 name.clone()
             } else {
-                self.part.new_feature_name(Token::Extrude)
+                self.part.new_feature_name(sweep.token())
             };
             let all = self.body_names();
             let scope = if kind == "ADD" {
-                self.touched(&name, &regions, &extent, flip, all.clone())
+                self.touched(&name, &regions, sweep, all.clone())
             } else {
                 all.clone()
             };
@@ -459,7 +618,7 @@ impl Builder<'_> {
                 "INTERSECT" => ToolOperation::Intersect(bodies(&all)?),
                 _ => ToolOperation::NewBody,
             };
-            if let Err(failure) = self.insert_extrude(id, name, regions, extent.clone(), flip, operation) {
+            if let Err(failure) = self.insert_tool(id, name, regions, sweep, operation) {
                 return Ok(Err(failure));
             }
         }
@@ -608,7 +767,7 @@ impl Builder<'_> {
                 self.face_criteria(b)?,
             )]);
         }
-        if op != "opExtrude" {
+        if !is_sweep(op) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
         }
         let creators = self.creators(id)?;
@@ -637,8 +796,8 @@ impl Builder<'_> {
         }
     }
 
-    /// The criteria of the faces a face query names, for a fillet: those of an extrude, or of what a face of a
-    /// boolean derives from.
+    /// The criteria of the faces a face query names, for a fillet: those of an extrude or a revolve, or of what a face
+    /// of a boolean derives from.
     fn face_criteria(&self, query: &Expr) -> Result<Vec<FaceCriterion>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("a face query", query));
@@ -659,7 +818,7 @@ impl Builder<'_> {
             }
             return Ok(criteria);
         }
-        Ok(vec![self.extrude_face(query)?])
+        Ok(vec![self.swept_face(query)?])
     }
 
     /// The names of the faces of the current state that meet one of `criteria`.
@@ -674,15 +833,15 @@ impl Builder<'_> {
             .collect()
     }
 
-    /// The bodies of `all` that the tools of an extrude `Add` named `name` of `regions` touch, as Onshape adds them:
-    /// a part the tools do not touch stays as it is, also where it touches another part that they touch.
+    /// The bodies of `all` that the tools of an `Add` named `name` of `regions` swept by `sweep` touch, as Onshape adds
+    /// them: a part the tools do not touch stays as it is, also where it touches another part that they touch.
     ///
-    /// First the tools alone, from a preview of the extrude without a boolean: a body whose box misses the boxes of
+    /// First the tools alone, from a preview of the feature without a boolean: a body whose box misses the boxes of
     /// all tools (each grown by the largest tolerance) touches none of them. If at most one body is left, it is the
     /// scope: a tool that does not touch it after all stays a body of its own through [`Builder::separate`]. Otherwise
-    /// each of the bodies left is tried as the only scope of the extrude in a preview: the kernel's `Add` fails with
+    /// each of the bodies left is tried as the only scope of the feature in a preview: the kernel's `Add` fails with
     /// `NoContact` for all regions exactly if no tool touches the body. A preview that fails otherwise keeps the body
-    /// in the scope, so that the extrude itself reports the failure.
+    /// in the scope, so that the feature itself reports the failure.
     ///
     /// Decision: the kernel's `Add` unites every body of its scope with the tools and so with each other, by its
     /// documented rule; Onshape's (`booleanBodies` with the tools grouped with the parts they touch) leaves parts
@@ -696,28 +855,13 @@ impl Builder<'_> {
     /// translator, a second implementation of what the boolean decides.
     ///
     /// # Cost
-    /// For one body none; otherwise a preview of the extrude without a boolean, the box of every body, and a preview
+    /// For one body none; otherwise a preview of the feature without a boolean, the box of every body, and a preview
     /// with a boolean per body whose box meets that of a tool, if there are two or more.
-    fn touched(
-        &mut self,
-        name: &Name,
-        regions: &[Reference],
-        extent: &ExtrudeExtent,
-        flip: bool,
-        all: Vec<Name>,
-    ) -> Vec<Name> {
+    fn touched(&mut self, name: &Name, regions: &[Reference], sweep: &Sweep, all: Vec<Name>) -> Vec<Name> {
         if all.len() < 2 {
             return all;
         }
-        let trial = |operation: ToolOperation| {
-            Feature::Extrude(ExtrudeFeature::new(
-                name.clone(),
-                regions.to_vec(),
-                extent.clone(),
-                flip,
-                operation,
-            ))
-        };
+        let trial = |operation: ToolOperation| sweep.feature(name.clone(), regions.to_vec(), operation);
         let at = self.part.insert(trial(ToolOperation::NewBody));
         let reach = |body: BodyRef<'_>| body.bounding_box(&Transform::IDENTITY).expanded(MAX_LOCAL_TOL);
         let tools: Vec<Box3> = match self.part.preview(at) {
@@ -729,7 +873,7 @@ impl Builder<'_> {
                 .map(reach)
                 .collect(),
             Err(_) => {
-                // The extrude fails without a boolean: it reports its failure itself.
+                // The feature fails without a boolean: it reports its failure itself.
                 self.part.remove(at);
                 return all;
             }
@@ -777,47 +921,47 @@ impl Builder<'_> {
             .collect()
     }
 
-    /// Inserts and regenerates an extrude of the program `id` (its first or a further feature), as Onshape builds it:
-    /// a tool that an `Add` cannot join stays a body of its own ([`Builder::separate`]), and an extrude that removes
-    /// nothing does nothing.
+    /// Inserts and regenerates a tool feature of the program `id` (its first or a further feature) named `name`, which
+    /// sweeps `regions` by `sweep`, as Onshape builds it: a tool that an `Add` cannot join stays a body of its own
+    /// ([`Builder::separate`]), and a feature that removes nothing does nothing.
     ///
-    /// Decision for the regions of several sketches: Onshape extrudes them in one feature, the kernel's extrude takes
-    /// the regions of one sketch (`RegionsFromDifferentSketches`). The translation makes one extrude per sketch, in
-    /// the order of the program: new bodies from each, added to or removed from all bodies by each. Onshape keeps
-    /// the new bodies of the regions of different sketches apart even where they overlap (a rectangle and a circle
-    /// across it on one plane are two parts), so they are not united. Intersecting is not split, because the
-    /// intersection with the union of the tools is not the intersection with each tool in turn. Rejected: one
+    /// Decision for the regions of several sketches: Onshape extrudes or revolves them in one feature, the kernel's
+    /// features take the regions of one sketch (`RegionsFromDifferentSketches`). The translation makes one feature
+    /// per sketch, in the order of the program: new bodies from each, added to or removed from all bodies by each.
+    /// Onshape keeps the new bodies of the regions of different sketches apart even where they overlap (a rectangle
+    /// and a circle across it on one plane are two parts), so they are not united. Intersecting is not split, because
+    /// the intersection with the union of the tools is not the intersection with each tool in turn. Rejected: one
     /// sketch holding copies of the entities of all, which renames every face the program names by its entities and
     /// unites what Onshape keeps apart.
-    fn insert_extrude(
+    fn insert_tool(
         &mut self,
         id: &str,
         name: Name,
         regions: Vec<Reference>,
-        extent: ExtrudeExtent,
-        flip: bool,
+        sweep: &Sweep,
         operation: ToolOperation,
     ) -> Result<(), FeatureFailure> {
         if self.features.get(id) != Some(&name) {
             self.further.entry(id.to_string()).or_default().push(name.clone());
         }
-        let feature = ExtrudeFeature::new(name, regions, extent, flip, operation);
-        let at = self.part.insert(Feature::Extrude(feature));
+        let at = self
+            .part
+            .insert(sweep.feature(name, regions.clone(), operation.clone()));
         let result = self.part.regenerate(at);
         match result {
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::NoContact(apart)),
                 ..
-            }) => self.separate(id, at, &apart),
+            }) => self.separate(id, at, sweep, regions, operation, &apart),
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::NothingRemoved),
                 ..
             }) => {
-                // Decision: in Onshape an extrude that removes nothing leaves the parts as they are, which the
-                // kernel's `Remove` refuses with `NothingRemoved` by its documented rule. The translation follows
-                // Onshape and suppresses the extrude, which then does nothing. Rejected: leaving it out of the part,
-                // which loses the feature a later query of the program may name; and translating it as a new body,
-                // which Onshape does not create.
+                // Decision: in Onshape an extrude or a revolve that removes nothing leaves the parts as they are,
+                // which the kernel's `Remove` refuses with `NothingRemoved` by its documented rule. The translation
+                // follows Onshape and suppresses the feature, which then does nothing. Rejected: leaving it out of
+                // the part, which loses the feature a later query of the program may name; and translating it as a
+                // new body, which Onshape does not create.
                 self.part.suppress(at, true);
                 self.part.regenerate(at)
             }
@@ -825,45 +969,43 @@ impl Builder<'_> {
         }
     }
 
-    /// Rebuilds the extrude at `at`, whose `Add` failed because the tools of the regions `apart` touch no body of
-    /// its scope, as Onshape builds it: those tools as new bodies, the others added. The extrude keeps its name and
-    /// the regions that touch; the new bodies come from a second extrude after it. A query of the program names the
-    /// faces of the first.
+    /// Rebuilds the tool feature at `at` of `regions` swept by `sweep`, whose `operation` (an `Add`) failed because
+    /// the tools of the regions `apart` touch no body of its scope, as Onshape builds it: those tools as new bodies,
+    /// the others added. The feature keeps its name and the regions that touch; the new bodies come from a second
+    /// feature after it. A query of the program names the faces of the first.
     ///
-    /// Decision: in Onshape an extrude that adds a tool touching no part makes that tool a part of its own, which
-    /// the kernel's `Add` refuses with `NoContact` by its documented rule. The translation follows Onshape, not the
-    /// kernel's rule. Rejected: translating every `ADD` as two extrudes up front, which costs a second feature for
-    /// every part and changes the names of the faces of most of them.
-    fn separate(&mut self, id: &str, at: usize, apart: &[Name]) -> Result<(), FeatureFailure> {
-        let feature = &self.part.features()[at];
-        let name = feature.name().clone();
-        let Feature::Extrude(extrude) = feature else {
-            unreachable!("the feature at {at} is the extrude just inserted");
-        };
-        let (extent, flip, operation) = (extrude.extent().clone(), extrude.flip(), extrude.operation().clone());
-        let (separate, joined): (Vec<Reference>, Vec<Reference>) = extrude
-            .regions()
-            .iter()
-            .cloned()
-            .partition(|r| apart.contains(r.name()));
+    /// Decision: in Onshape an extrude or a revolve that adds a tool touching no part makes that tool a part of its
+    /// own, which the kernel's `Add` refuses with `NoContact` by its documented rule. The translation follows
+    /// Onshape, not the kernel's rule. Rejected: translating every `ADD` as two features up front, which costs a
+    /// second feature for every part and changes the names of the faces of most of them.
+    fn separate(
+        &mut self,
+        id: &str,
+        at: usize,
+        sweep: &Sweep,
+        regions: Vec<Reference>,
+        operation: ToolOperation,
+        apart: &[Name],
+    ) -> Result<(), FeatureFailure> {
+        let name = self.part.features()[at].name().clone();
+        let (separate, joined): (Vec<Reference>, Vec<Reference>) =
+            regions.into_iter().partition(|r| apart.contains(r.name()));
         if joined.is_empty() {
-            let feature = ExtrudeFeature::new(name, separate, extent, flip, ToolOperation::NewBody);
-            self.part.replace(at, Feature::Extrude(feature));
+            self.part
+                .replace(at, sweep.feature(name, separate, ToolOperation::NewBody));
             return self.part.regenerate(at);
         }
-        self.part.replace(
-            at,
-            Feature::Extrude(ExtrudeFeature::new(name, joined, extent.clone(), flip, operation)),
-        );
+        self.part.replace(at, sweep.feature(name, joined, operation));
         self.part.regenerate(at)?;
-        let second = self.part.new_feature_name(Token::Extrude);
+        let second = self.part.new_feature_name(sweep.token());
         self.further.entry(id.to_string()).or_default().push(second.clone());
-        let feature = ExtrudeFeature::new(second, separate, extent, flip, ToolOperation::NewBody);
-        let at = self.part.insert(Feature::Extrude(feature));
+        let at = self
+            .part
+            .insert(sweep.feature(second, separate, ToolOperation::NewBody));
         self.part.regenerate(at)
     }
 
-    /// The references to the regions an extrude takes: `qUnion([…])` of region queries, grouped by the sketch the
+    /// The references to the regions an extrude or a revolve takes: `qUnion([…])` of region queries, grouped by the sketch the
     /// query names, the groups in the order in which the queries name their sketches first.
     ///
     /// Decision for imprint edges named by the order of an intersection (`OD(k)`): Onshape numbers the
@@ -1428,9 +1570,9 @@ impl Builder<'_> {
     /// plane: any piece of a face lies in its plane.
     ///
     /// - `COPY`, `MERGE`, `SPLIT` of a boolean: the faces the first face it derives from names.
-    /// - `SWEPT_FACE` of an extrude from entities: the faces `Side` of the extrude from them.
-    /// - `CAP_FACE` of an extrude from entities, `isStart`: the faces `Start` or `End` whose regions most of the
-    ///   entities bound.
+    /// - `SWEPT_FACE` of an extrude or a revolve from entities: the faces `Side` of the feature from them.
+    /// - `CAP_FACE` of an extrude or a revolve from entities, `isStart`: the faces `Start` or `End` whose regions
+    ///   most of the entities bound.
     ///
     /// A face a boolean merged is named by each of its parts. An entity the sketch does not have (any more) names
     /// nothing, as Onshape evaluates a query of it: the other entities of the set decide.
@@ -1461,7 +1603,7 @@ impl Builder<'_> {
             };
             return self.face_names(first);
         }
-        let criterion = self.extrude_face(query)?;
+        let criterion = self.swept_face(query)?;
         let scored: Vec<(usize, Name)> = self
             .state()
             .world()
@@ -1483,9 +1625,13 @@ impl Builder<'_> {
         Ok(names)
     }
 
-    /// The criterion of the faces an extrude face query names: `SWEPT_FACE` the face `Side` from its entity, `CAP_FACE`
-    /// the face `Start` or `End` (both without `isStart`) whose regions its entities bound.
-    fn extrude_face(&self, query: &Expr) -> Result<FaceCriterion, TranslationError> {
+    /// The criterion of the faces a face query of an extrude or a revolve names: `SWEPT_FACE` the face `Side` from its
+    /// entity, `CAP_FACE` the face `Start` or `End` (both without `isStart`) whose regions its entities bound.
+    ///
+    /// Onshape names the faces of both alike: the swept face of an entity, the cap at the sketch where the sweep
+    /// starts (`isStart`) and the cap where it ends. So does the kernel, whose revolve starts at the sketch for one
+    /// direction and at the far end of the second for two.
+    fn swept_face(&self, query: &Expr) -> Result<FaceCriterion, TranslationError> {
         let Expr::Call(_, args) = query else {
             return Err(query_error("a face query", query));
         };
@@ -1493,7 +1639,7 @@ impl Builder<'_> {
             .first()
             .and_then(Expr::feature_id)
             .ok_or_else(|| query_error("the feature of a face query", query))?;
-        if op != "opExtrude" {
+        if !is_sweep(op) {
             return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
         }
         let data = args.get(3);
@@ -1513,7 +1659,7 @@ impl Builder<'_> {
     }
 
     /// The features of the kernel that the feature `id` of the program became: its own and the further ones its
-    /// translation inserted (an extrude per sketch, the new bodies of an `Add` without contact).
+    /// translation inserted (an extrude or a revolve per sketch, the new bodies of an `Add` without contact).
     fn creators(&self, id: &str) -> Result<Vec<Name>, TranslationError> {
         let creator = self
             .features
@@ -1555,6 +1701,69 @@ impl Builder<'_> {
         }
         Ok(names)
     }
+}
+
+/// How a tool feature of the program sweeps its regions, everything of it but the regions and the operation: what
+/// the translation keeps the same over the features it makes of one operation of the program ([`Builder::sweep`]).
+#[derive(Clone, Debug)]
+enum Sweep {
+    /// An extrude along the normal of the sketch.
+    Extrude {
+        /// How far.
+        extent: ExtrudeExtent,
+        /// Against the normal.
+        flip: bool,
+    },
+    /// A revolve about an axis.
+    Revolve {
+        /// The line of a sketch or the straight edge.
+        axis: Reference,
+        /// How far.
+        extent: RevolveExtent,
+        /// The other way about the axis.
+        flip: bool,
+    },
+}
+
+impl Sweep {
+    /// The feature of the kernel named `name` that sweeps `regions` so, with `operation`.
+    fn feature(&self, name: Name, regions: Vec<Reference>, operation: ToolOperation) -> Feature {
+        match self {
+            Sweep::Extrude { extent, flip } => {
+                Feature::Extrude(ExtrudeFeature::new(name, regions, extent.clone(), *flip, operation))
+            }
+            Sweep::Revolve { axis, extent, flip } => Feature::Revolve(RevolveFeature::new(
+                name,
+                regions,
+                axis.clone(),
+                extent.clone(),
+                *flip,
+                operation,
+            )),
+        }
+    }
+
+    /// The token of the names of its features.
+    fn token(&self) -> Token {
+        match self {
+            Sweep::Extrude { .. } => Token::Extrude,
+            Sweep::Revolve { .. } => Token::Revolve,
+        }
+    }
+
+    /// The operation of the program, for the reasons of the translation.
+    fn what(&self) -> &'static str {
+        match self {
+            Sweep::Extrude { .. } => "extrude",
+            Sweep::Revolve { .. } => "revolve",
+        }
+    }
+}
+
+/// True for the operation of an id of the program that creates the faces of a tool feature: `opExtrude` or
+/// `opRevolve`, whose faces both name as `SWEPT_FACE` and `CAP_FACE`, and the kernel as `Side`, `Start` and `End`.
+fn is_sweep(op: &str) -> bool {
+    matches!(op, "opExtrude" | "opRevolve")
 }
 
 /// An edge of the plane graph of a sketch, as the loops of its regions run along it.
@@ -1610,7 +1819,7 @@ impl ImprintEdge {
     }
 }
 
-/// What a face query of an extrude names, structurally: a face the feature `creator` created in one of `roles`, whose
+/// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of `roles`, whose
 /// sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
 struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
@@ -1664,12 +1873,7 @@ impl FaceCriterion {
     /// How many of the entities name the face named `name`: of its stem, or for a merged face of the part with the
     /// most, if it was created by one of the creators in one of the roles; 0 otherwise.
     fn score(&self, name: &Name) -> usize {
-        let stem = name.stem();
-        let parts = match stem.body() {
-            NameBody::Merged { parts } => parts.iter().map(Name::stem).collect(),
-            _ => vec![stem],
-        };
-        parts
+        face_parts(name)
             .iter()
             .filter_map(|part| {
                 let NameBody::Created { creator, role, sources } = part.body() else {
@@ -2064,6 +2268,16 @@ fn order(data: Option<&Expr>) -> Option<usize> {
         },
         _ => None,
     })
+}
+
+/// The stems of the names a face has from the features that created it: of its name, or for a face a boolean merged
+/// of the names of its parts.
+fn face_parts(name: &Name) -> Vec<Name> {
+    let stem = name.stem();
+    match stem.body() {
+        NameBody::Merged { parts } => parts.iter().map(Name::stem).collect(),
+        _ => vec![stem],
+    }
 }
 
 /// The entities that bound a region, from the evidence of its name.
@@ -2949,6 +3163,293 @@ mod tests {
             translate(&no_sketch).err(),
             Some(TranslationError::Query("a region: qUnion".to_string()))
         );
+    }
+
+    /// The rectangle 20 × 10 of the sketch `F0` on Top with the construction line `E4` along x at y = −5, the axis of
+    /// the revolves below: the rectangle turns about it between the radii 5 and 15 over the length 20.
+    fn beside_axis() -> String {
+        rectangle(
+            "skLineSegment(sketch, \"E4\", {\"start\": v(0, -5) * mm, \"end\": v(20, -5) * mm, \"construction\": \
+             true});",
+        )
+    }
+
+    /// The query of the line `entity` of the sketch `F0`.
+    fn line(entity: &str) -> String {
+        format!("sQuery(id + \"F0.wireOp\", EDGE, \"{entity}\")")
+    }
+
+    /// A revolve `id` of the regions `entities` about the axis `axis` with the further parameters `more`.
+    fn revolve(id: &str, entities: &str, axis: &str, more: &str) -> String {
+        format!(
+            "revolve(context, id + \"{id}\", {{\"entities\" : {entities}, \"axis\" : qUnion([{axis}]), \
+             \"revolveType\" : {more}}});"
+        )
+    }
+
+    /// The volume of the turn of the rectangle beside its axis by `angle` rad: the ring between the radii 5 and 15.
+    fn ring(angle: f64) -> f64 {
+        (225.0 - 25.0) / 2.0 * angle * 20.0
+    }
+
+    /// The centroid of the only body of the last state of a translation.
+    fn centroid(translation: &Translation) -> Vec3 {
+        let state = translation.part.current();
+        let [body] = state.bodies()[..] else {
+            panic!("one body, got {}", state.bodies().len());
+        };
+        Vec3::from(figures(state.world().body(body)).expect("measurable").centroid)
+    }
+
+    #[test]
+    fn a_revolve_turns_its_regions_by_the_angles_of_its_type() {
+        let pi = std::f64::consts::PI;
+        let half = std::f64::consts::FRAC_PI_2;
+        for (more, angle) in [
+            ("RevolveType.FULL", 2.0 * pi),
+            ("RevolveType.ONE_DIRECTION, \"angle\" : 90 * degree", half),
+            ("RevolveType.SYMMETRIC, \"angle\" : 180 * degree", pi),
+            (
+                "RevolveType.TWO_DIRECTIONS, \"angle\" : 90 * degree, \"angleBack\" : 45 * degree",
+                0.75 * pi,
+            ),
+            // Both directions together by a full turn are a full turn.
+            (
+                "RevolveType.TWO_DIRECTIONS, \"angle\" : 200 * degree, \"angleBack\" : 160 * degree",
+                2.0 * pi,
+            ),
+        ] {
+            let program = format!("{}\n{}", beside_axis(), revolve("F1", ALL_REGIONS, &line("E4"), more));
+            let translation = translate(&program).unwrap_or_else(|e| panic!("{more}: {e:?}"));
+            assert!(translation.result.is_ok(), "{more}: {:?}", translation.result.err());
+            assert_volumes(&translation, &[ring(angle)]);
+            let Feature::Revolve(feature) = &translation.part.features()[1] else {
+                panic!("the second feature is the revolve");
+            };
+            assert_eq!(feature.operation(), &ToolOperation::NewBody, "{more}");
+        }
+        // The axis runs along +x: one direction turns the rectangle up from Top, the opposite direction down, and
+        // the symmetric revolve to both sides alike.
+        let one = |more: &str| {
+            let program = format!(
+                "{}\n{}",
+                beside_axis(),
+                revolve(
+                    "F1",
+                    ALL_REGIONS,
+                    &line("E4"),
+                    &format!("RevolveType.ONE_DIRECTION, \"angle\" : 90 * degree{more}")
+                )
+            );
+            centroid(&translate(&program).expect("translated"))
+        };
+        assert!(one("").z > 1.0, "{:?}", one(""));
+        assert!(one(", \"oppositeDirection\" : true").z < -1.0);
+        let symmetric = format!(
+            "{}\n{}",
+            beside_axis(),
+            revolve(
+                "F1",
+                ALL_REGIONS,
+                &line("E4"),
+                "RevolveType.SYMMETRIC, \"angle\" : 90 * degree"
+            )
+        );
+        assert!(centroid(&translate(&symmetric).expect("translated")).z.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_revolve_ignores_the_parameters_of_a_surface_and_refuses_what_the_kernel_lacks() {
+        let full = |more: &str| {
+            format!(
+                "{}\n{}",
+                beside_axis(),
+                revolve("F1", ALL_REGIONS, &line("E4"), &format!("RevolveType.FULL{more}"))
+            )
+        };
+        let hidden = full(
+            ", \"surfaceOperationType\" : NewSurfaceOperationType.NEW, \"surfaceEntities\" : qUnion([]), \
+             \"bodyType\" : ToolBodyType.SOLID, \"defaultScope\" : true",
+        );
+        assert_volumes(
+            &translate(&hidden).expect("translated"),
+            &[ring(2.0 * std::f64::consts::PI)],
+        );
+        let circle = beside_axis().replace(
+            "skSolve(sketch);",
+            "skCircle(sketch, \"E5\", {\"center\": v(40, 40) * mm, \"radius\": 1 * mm});\nskSolve(sketch);",
+        );
+        let block = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let swept_face = "makeQuery(id + \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {\"disambiguationData\" : \
+                          [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\")])]})";
+        for (program, reason) in [
+            (
+                full(", \"bodyType\" : ToolBodyType.SURFACE"),
+                "revolve bodyType ToolBodyType.SURFACE",
+            ),
+            (full(", \"defaultScope\" : false"), "revolve defaultScope false"),
+            (
+                format!(
+                    "{}\n{}",
+                    beside_axis(),
+                    revolve("F1", ALL_REGIONS, &line("E4"), "RevolveType.UP_TO")
+                ),
+                "revolve revolveType RevolveType.UP_TO",
+            ),
+            (
+                format!(
+                    "{}\n{}",
+                    beside_axis(),
+                    revolve(
+                        "F1",
+                        ALL_REGIONS,
+                        &line("E4"),
+                        "RevolveType.TWO_DIRECTIONS, \"angle\" : 300 * degree, \"angleBack\" : 330 * degree"
+                    )
+                ),
+                "revolve two directions by more than a full turn",
+            ),
+            (
+                format!(
+                    "{circle}\n{}",
+                    revolve("F1", ALL_REGIONS, &line("E5"), "RevolveType.FULL")
+                ),
+                "a revolve axis of a sketch curve that is no line",
+            ),
+            (
+                format!(
+                    "{block}\n{}",
+                    revolve("F2", ALL_REGIONS, swept_face, "RevolveType.FULL")
+                ),
+                "revolve axis makeQuery SWEPT_FACE",
+            ),
+        ] {
+            assert_eq!(
+                translate(&program).err(),
+                Some(TranslationError::Unsupported(reason.to_string()))
+            );
+        }
+        // An axis the sketch does not have fails the translation.
+        let missing = format!(
+            "{}\n{}",
+            beside_axis(),
+            revolve("F1", ALL_REGIONS, &line("E9"), "RevolveType.FULL")
+        );
+        assert!(matches!(translate(&missing).err(), Some(TranslationError::Query(_))));
+        let no_angle = format!(
+            "{}\n{}",
+            beside_axis(),
+            revolve("F1", ALL_REGIONS, &line("E4"), "RevolveType.ONE_DIRECTION")
+        );
+        assert!(matches!(translate(&no_angle).err(), Some(TranslationError::Syntax(_))));
+    }
+
+    #[test]
+    fn a_revolve_about_an_edge_builds_and_adds_and_removes_as_an_extrude() {
+        // The box 20 × 10 × 5 of the rectangle, and its region turned by 90° about the bottom edge along E0: a quarter
+        // of the cylinder of radius 10 and length 20, a body of its own.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let edge = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : true");
+        let quarter = std::f64::consts::PI * 100.0 * 20.0 / 4.0;
+        let new = format!(
+            "{base}\n{}",
+            revolve(
+                "F2",
+                ALL_REGIONS,
+                &edge,
+                "RevolveType.ONE_DIRECTION, \"angle\" : 90 * degree"
+            )
+        );
+        let translation = translate(&new).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        assert_volumes(&translation, &[1000.0, quarter]);
+        // A revolve that removes from a disc far from the box removes nothing and is suppressed; one that adds a disc
+        // apart makes it a body of its own.
+        let far = "var sketch = newSketch(context, id + \"F3\", \
+                   {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Front.planeOp\"), FACE)])});\n\
+                   skCircle(sketch, \"E5\", {\"center\": v(60, 10) * mm, \"radius\": 2 * mm});\n\
+                   skLineSegment(sketch, \"E6\", {\"start\": v(70, 0) * mm, \"end\": v(70, 20) * mm, \"construction\": \
+                   true});\nskSolve(sketch);";
+        let disc = |operation: &str| {
+            format!(
+                "{base}\n{far}\nrevolve(context, id + \"F4\", {{\"entities\" : qUnion([qSketchRegion(id + \"F3\", \
+                 false)]), \"axis\" : qUnion([sQuery(id + \"F3.wireOp\", EDGE, \"E6\")]), \"revolveType\" : \
+                 RevolveType.FULL, \"operationType\" : NewBodyOperationType.{operation}}});"
+            )
+        };
+        let torus = 2.0 * std::f64::consts::PI * 10.0 * std::f64::consts::PI * 4.0;
+        let removed = translate(&disc("REMOVE")).expect("translated");
+        assert!(removed.result.is_ok(), "{:?}", removed.result.err());
+        assert_volumes(&removed, &[1000.0]);
+        assert!(removed.part.features()[3].is_suppressed());
+        let added = translate(&disc("ADD")).expect("translated");
+        assert!(added.result.is_ok(), "{:?}", added.result.err());
+        assert_volumes(&added, &[torus, 1000.0]);
+    }
+
+    /// The query of an edge or face `kind` of the revolve `F1` from the entities `entities` of the sketch `F0`.
+    fn revolve_query(kind: &str, entity: &str, entities: &[&str], start: &str) -> String {
+        extrude_query(kind, entity, entities, start).replace("F1.opExtrude", "F1.opRevolve")
+    }
+
+    #[test]
+    fn the_faces_and_edges_of_a_revolve_are_named_as_those_of_an_extrude() {
+        // The quarter turn of the rectangle up from Top about the axis along +x: its start cap lies in Top facing
+        // down, its end cap in the plane y = −5 facing −y, the side of E1 at x = 20 facing +x.
+        let quarter = format!(
+            "{}\n{}",
+            beside_axis(),
+            revolve(
+                "F1",
+                ALL_REGIONS,
+                &line("E4"),
+                "RevolveType.ONE_DIRECTION, \"angle\" : 90 * degree"
+            )
+        );
+        for (query, normal) in [
+            (
+                revolve_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : true"),
+                -Vec3::Z,
+            ),
+            (
+                revolve_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false"),
+                -Vec3::Y,
+            ),
+            (revolve_query("SWEPT_FACE", "FACE", &["E1"], ""), Vec3::X),
+        ] {
+            let program = format!(
+                "{quarter}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{query}])}});\n\
+                 skCircle(sketch, \"E9\", {{\"center\": v(2, 2) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);"
+            );
+            let translation = translate(&program).unwrap_or_else(|e| panic!("{query}: {e:?}"));
+            assert!(translation.result.is_ok(), "{query}");
+            let state = translation.part.current();
+            let feature = translation.part.features()[2].name().clone();
+            let frame = state.sketch(&feature).expect("the sketch").sketch.frame();
+            assert!(frame.z().dist(normal) < 1e-12, "{query}: {:?}", frame.z());
+        }
+        // The full turn rounded at its outer circle at x = 20, the swept edge of E1 and E2: the spandrel of radius 1
+        // turned about the axis at the radius of its centroid, 15 − c with c = (10 − 3π) / (12 − 3π) of the radius.
+        let full = format!(
+            "{}\n{}",
+            beside_axis(),
+            revolve("F1", ALL_REGIONS, &line("E4"), "RevolveType.FULL")
+        );
+        let pi = std::f64::consts::PI;
+        let spandrel = 1.0 - pi / 4.0;
+        let c = (10.0 - 3.0 * pi) / (12.0 - 3.0 * pi);
+        let swept = revolve_query("SWEPT_EDGE", "EDGE", &["E1", "E2"], "");
+        let rounded = translate(&format!("{full}\n{}", fillet(&[swept], 1.0, ""))).expect("translated");
+        assert!(rounded.result.is_ok(), "{:?}", rounded.result.err());
+        assert_volumes(&rounded, &[ring(2.0 * pi) - spandrel * 2.0 * pi * (15.0 - c)]);
+        // The cap edge of E2 at the end of the quarter turn: one straight edge.
+        let cap = revolve_query("CAP_EDGE", "EDGE", &["E2"], ", \"isStart\" : false");
+        let rounded = translate(&format!("{quarter}\n{}", fillet(&[cap], 1.0, ""))).expect("translated");
+        assert!(rounded.result.is_ok(), "{:?}", rounded.result.err());
+        let Feature::Fillet(round) = &rounded.part.features()[2] else {
+            panic!("the third feature is the fillet");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
     }
 
     #[test]
