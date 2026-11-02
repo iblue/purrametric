@@ -315,6 +315,16 @@ impl<P: VectorSpace> Pieces<P> {
     /// The span that holds t, as [`Pieces::spans`] divides the curve: in the piece that holds t
     /// ([`Pieces::piece`]), the part whose start lies at or before t; beyond the range the first or the last part.
     pub fn span_at(&self, t: f64) -> (f64, f64) {
+        let (_, a, b) = self.span_numbered(t);
+        (a, b)
+    }
+
+    /// The span of [`Pieces::span_at`] with its number among the [`Pieces::span_count`] spans of the curve, in the
+    /// order of t.
+    ///
+    /// # Cost
+    /// A binary search in the breaks.
+    pub fn span_numbered(&self, t: f64) -> (usize, f64, f64) {
         let i = self.piece(t);
         let k = (1..PIECE_PARTS)
             .take_while(|&k| {
@@ -325,7 +335,16 @@ impl<P: VectorSpace> Pieces<P> {
                 ) != Ordering::Greater
             })
             .count();
-        (self.part_boundary(i, k), self.part_boundary(i, k + 1))
+        (
+            i * PIECE_PARTS + k,
+            self.part_boundary(i, k),
+            self.part_boundary(i, k + 1),
+        )
+    }
+
+    /// The number of spans of the whole curve, as [`Pieces::spans`] divides it.
+    pub fn span_count(&self) -> usize {
+        self.pieces.len() * PIECE_PARTS
     }
 
     /// The start of part k of piece i ([`PIECE_PARTS`] equal parts), k = [`PIECE_PARTS`] the end of the piece: the
@@ -614,6 +633,11 @@ mod tests {
         assert_eq!(p.span_at(0.2), (0.0, 0.5));
         assert_eq!(p.span_at(2.5), (2.0, 3.0));
         assert_eq!(p.span_at(1.0), (0.5, 1.0), "on a node the span of the piece before it");
+        assert_eq!(p.span_count(), 4);
+        assert_eq!(p.span_numbered(0.2), (0, 0.0, 0.5));
+        assert_eq!(p.span_numbered(1.0), (1, 0.5, 1.0));
+        assert_eq!(p.span_numbered(1.5), (2, 1.0, 2.0));
+        assert_eq!(p.span_numbered(2.5), (3, 2.0, 3.0));
     }
 
     #[test]

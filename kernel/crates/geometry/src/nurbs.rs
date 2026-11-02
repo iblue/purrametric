@@ -41,6 +41,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs_axis::{Axis, End, Kind, Place};
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between};
+use crate::pieces::{Coefficients, PIECE_DEGREE, PIECE_POINTS};
 
 /// The length ℓ of the transition of the extension, in widths of the last knot interval. The transition fades the
 /// curvature over the same stretch over which the geometry fixes its shape at the end. Shorter would mean fast
@@ -53,6 +54,10 @@ pub const EXTENSION_TRANSITION_SPANS: f64 = 1.0;
 /// lies the bound of the regular range, and a NURBS is refused only where it is almost singular on a thousandth of an
 /// interval, where normals and tracing would be badly conditioned anyway. Depends only on the parametrization.
 pub const REGULARITY_MAX_DEPTH: usize = 10;
+
+/// The multiplicity of a join of two quintics C2: the degree less the two derivatives that stay continuous beyond the
+/// value, which is what a [`KnotVector`] allows at most.
+const JOIN_MULTIPLICITY: usize = PIECE_DEGREE - 2;
 
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
@@ -252,6 +257,105 @@ impl<P: InnerProductSpace> Nurbs<P> {
         curve.check_regular()?;
         curve.ends = curve.extensions();
         Ok(curve)
+    }
+
+    /// The quintic B-spline of Bézier pieces joined C2, without a fit: the same curve within the rounding of its data,
+    /// with knots of multiplicity 3 at the joins, open and clamped, or, with `winding`, periodic over the range of
+    /// `breaks`, moving by the winding per period.
+    ///
+    /// A control point of a B-spline is the blossom of the polynomial over its piece at the degree knots next to it
+    /// (Ramshaw). Over a piece [a, b] between the neighbours x before and c after it these are the Bézier points 2 and 3,
+    /// the blossoms at (a, a, a, b, b) and (a, a, b, b, b), and a third one at (a, b, b, b, c) on the extension of
+    /// the piece, which is the same point as the blossom of the next piece: with s = (c − b) / (b − a), from Bézier
+    /// points 3 and 4 of the piece, Q₄ + s · (Q₄ − Q₃).
+    ///
+    /// Decision: multiplicity 3, the highest that the invariant of a [`KnotVector`] allows, and exactly what a join C2
+    /// of two quintics is: the fewest control points, 3 per piece.
+    ///
+    /// # Parameters
+    /// - `breaks`: the joins of the pieces, ascending, one more than the pieces.
+    /// - `pieces`: the Bézier points of each piece, each over [0, 1] of its interval.
+    /// - `winding`: for a closed curve what the point moves by per period, the first piece following the last moved by
+    ///   it; empty for an open curve.
+    ///
+    /// # Returns
+    /// The curve.
+    ///
+    /// # Preconditions
+    /// The pieces join C2 within the rounding, in a closed curve the last with the first moved by the winding; at
+    /// least one piece, for a closed curve at least two.
+    ///
+    /// # Errors
+    /// [`NurbsError::KnotsTooClose`] for breaks within the parameter resolution; [`NurbsError::Singular`] where the
+    /// regularity cannot be proven.
+    ///
+    /// # Cost
+    /// O(pieces) to assemble and the check of [`Nurbs::new`]; three allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NurbsCurve2, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // One quintic piece along a straight line: its Bézier points are the control points of the curve.
+    /// let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 2.0));
+    /// let curve = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None).expect("regular");
+    /// assert_eq!(PCurveEval::eval(&curve, 2.5), Vec2::new(2.5, 2.0));
+    /// ```
+    pub fn from_c2_quintics(
+        breaks: &[f64],
+        pieces: &[Coefficients<P>],
+        winding: Option<P>,
+    ) -> Result<Nurbs<P>, NurbsError> {
+        let n = pieces.len();
+        assert!(
+            breaks.len() == n + 1 && n >= if winding.is_some() { 2 } else { 1 },
+            "a curve of {n} pieces has {} breaks, and a closed one at least two pieces",
+            breaks.len()
+        );
+        // Blossom at (a, b, b, b, c) at the end b of piece i before the next one.
+        let beyond = |i: usize, next_width: f64| {
+            let q = &pieces[i];
+            q[4] + (q[4] - q[3]) * (next_width / (breaks[i + 1] - breaks[i]))
+        };
+        let mut knots = Vec::with_capacity(3 * n + PIECE_POINTS + 1);
+        let mut points = Vec::with_capacity(3 * n + 3);
+        let inner = breaks[1..n].iter().flat_map(|&b| [b; JOIN_MULTIPLICITY]);
+        match winding {
+            Some(w) => {
+                knots.extend([breaks[0]; JOIN_MULTIPLICITY]);
+                knots.extend(inner);
+                knots.push(breaks[n]);
+                let width = |i: usize| breaks[i + 1] - breaks[i];
+                for i in 0..n {
+                    points.push(pieces[i][3]);
+                    if i + 1 < n {
+                        points.push(beyond(i, width(i + 1)));
+                        points.push(pieces[i + 1][2]);
+                    } else {
+                        points.push(beyond(i, width(0)));
+                        points.push(pieces[0][2] + w);
+                    }
+                }
+                let knots = KnotVector::new(PIECE_DEGREE, knots, true)?;
+                Nurbs::wound(Arc::new(knots), points, Vec::new(), w)
+            }
+            None => {
+                knots.extend([breaks[0]; PIECE_POINTS]);
+                knots.extend(inner);
+                knots.extend([breaks[n]; PIECE_POINTS]);
+                points.extend_from_slice(&pieces[0][..2]);
+                for i in 0..n {
+                    points.extend_from_slice(&pieces[i][2..4]);
+                    if i + 1 < n {
+                        points.push(beyond(i, breaks[i + 2] - breaks[i + 1]));
+                    }
+                }
+                points.extend_from_slice(&pieces[n - 1][4..]);
+                let knots = KnotVector::new(PIECE_DEGREE, knots, false)?;
+                Nurbs::new(Arc::new(knots), points, Vec::new())
+            }
+        }
     }
 
     /// Checks regularity per knot interval: the coefficients of the numerator of the derivative lie in a cone below
@@ -827,7 +931,10 @@ impl<P> fmt::Display for Nurbs<P> {
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
+    use pm_numerics::{cos, sin};
+
     use super::*;
+    use crate::pieces::{Pieces, SplineEnds};
 
     #[test]
     fn a_curve_held_in_a_box_lies_in_it_and_keeps_what_lies_in_it() {
@@ -1055,6 +1162,73 @@ mod tests {
         assert_eq!(CurveEval::principal_range(&c, 5.0, 6.0), None);
         // Before an end that does not fold the curve goes on without limit.
         assert_eq!(c.domain(-6.0, -5.0).range, Some(Range::new(-6.0, -5.0)));
+    }
+
+    /// The Bézier points of a C3 quintic spline through a smooth curve, with its breaks.
+    fn quintic_pieces(ends: SplineEnds<Vec2>, ts: &[f64], at: impl Fn(f64) -> (Vec2, Vec2)) -> Pieces<Vec2> {
+        let n = if matches!(ends, SplineEnds::Periodic(_)) {
+            ts.len() - 1
+        } else {
+            ts.len()
+        };
+        let (values, rates): (Vec<Vec2>, Vec<Vec2>) = ts[..n].iter().map(|&t| at(t)).unzip();
+        Pieces::interpolating(ts, &values, &rates, ends).expect("well spaced").0
+    }
+
+    fn bezier_pieces(p: &Pieces<Vec2>) -> Vec<Coefficients<Vec2>> {
+        (0..p.breaks().len() - 1).map(|i| p.bezier(i)).collect()
+    }
+
+    #[test]
+    fn quintics_joined_c2_are_the_same_curve_as_a_b_spline() {
+        let wave = |t: f64| (Vec2::new(t, sin(t)), Vec2::new(1.0, cos(t)));
+        let ts = [0.0, 0.7, 1.1, 2.0, 3.3];
+        let p = quintic_pieces(SplineEnds::Open([None, None]), &ts, wave);
+        let c = NurbsCurve2::from_c2_quintics(&ts, &bezier_pieces(&p), None).expect("regular");
+        assert_eq!(c.knots().degree(), PIECE_DEGREE);
+        assert_eq!(c.points().len(), 3 * (ts.len() - 1) + 3);
+        for k in 0..=64 {
+            let t = 3.3 * f64::from(k) / 64.0;
+            assert!((PCurveEval::eval(&c, t) - p.eval(t)).length() < 1e-13, "at {t}");
+            let (d, want) = (PCurveEval::derivative(&c, t), p.derivatives_at(t, 1)[1]);
+            assert!(
+                (d - want).length() < 1e-11,
+                "the derivative at {t}: {d:?} against {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quintics_around_a_period_wind_as_their_pieces() {
+        let winding = Vec2::new(TAU, 0.0);
+        let wave = |t: f64| (Vec2::new(t, 1.0 + sin(t) / 2.0), Vec2::new(1.0, cos(t) / 2.0));
+        let ts = [0.0, 1.5, 2.5, 4.0, 5.0, TAU];
+        let p = quintic_pieces(SplineEnds::Periodic(winding), &ts, wave);
+        let c = NurbsCurve2::from_c2_quintics(&ts, &bezier_pieces(&p), Some(winding)).expect("regular");
+        assert_eq!(c.repeat_shift(), Some(winding));
+        assert_eq!(PCurveEval::repeat(&c), Some(TAU));
+        for k in 0..=64 {
+            let t = TAU * f64::from(k) / 64.0;
+            assert!((PCurveEval::eval(&c, t) - p.eval(t)).length() < 1e-13, "at {t}");
+            assert!(
+                (PCurveEval::eval(&c, t + TAU) - p.eval(t) - winding).length() < 1e-12,
+                "a turn on from {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_quintic_has_its_bezier_points_as_control_points() {
+        let points: [Vec2; PIECE_POINTS] = std::array::from_fn(|k| Vec2::new(k as f64, (k * k) as f64));
+        let c = NurbsCurve2::from_c2_quintics(&[1.0, 2.0], &[points], None).expect("regular");
+        assert_eq!(c.points(), &points);
+    }
+
+    #[test]
+    fn breaks_too_close_make_no_quintics() {
+        let points: [Vec2; PIECE_POINTS] = std::array::from_fn(|k| Vec2::new(k as f64, 0.0));
+        let c = NurbsCurve2::from_c2_quintics(&[0.0, 1.0, 1.0 + 1e-15, 2.0], &[points; 3], None);
+        assert!(matches!(c, Err(NurbsError::KnotsTooClose(_))), "{c:?}");
     }
 
     #[test]

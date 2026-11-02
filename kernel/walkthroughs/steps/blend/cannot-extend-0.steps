@@ -10,11 +10,11 @@ procedural.first | start Section(71.61194673799089, [Vec2 { x: 71.6119467379909,
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 40 spans, deviation 1.302e-7, of the contact points 1.143e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(123.30386199966007, [Vec2 { x: 123.30386199966007, y: -107.57400092170013 }, Vec2 { x: 60.55426230016364, y: 0.37143262786415476 }]), radius 166
+procedural.first | start Section(123.30386199966007, [Vec2 { x: 123.30386199966006, y: -107.57400092688458 }, Vec2 { x: 60.55426230016364, y: 0.37143262786415476 }]), radius 166
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 164 spans, deviation 9.032e-7, of the contact points 9.656e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(125.47079645665559, [Vec2 { x: 125.4707964566556, y: -107.39756231619779 }, Vec2 { x: 56.485502594815294, y: 0.3602567926914266 }]), radius 166
+procedural.first | start Section(125.47079645665553, [Vec2 { x: 125.47079645665546, y: -107.39756231621942 }, Vec2 { x: 56.485502594815294, y: 0.36025679269142996 }]), radius 166
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 1.987e-7, of the contact points 1.844e-7
 blend.B2 | piece 0 side 0 on FaceId(27): []; piece 0 side 1 on FaceId(26): [Entering]; piece 1 side 0 on FaceId(27): []; piece 1 side 1 on FaceId(53): []; piece 2 side 0 on FaceId(27): []; piece 2 side 1 on FaceId(59): []; piece 3 side 0 on FaceId(27): []; piece 3 side 1 on FaceId(57): []

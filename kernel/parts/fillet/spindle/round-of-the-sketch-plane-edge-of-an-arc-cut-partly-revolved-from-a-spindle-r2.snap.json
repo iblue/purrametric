@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "e689b6f1f1d437d5",
+  "hash": "767d80d40b891ef6",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 11,
       "vertices": 8,
       "genus": 0,
-      "volume": 2832627.213537224,
-      "area": 132486.55517025938,
+      "volume": 2832627.2135397117,
+      "area": 132486.5551695819,
       "centroid": [
-        4.624112744529185,
-        -67.23825093821665,
-        15.908729363161202
+        4.624112744521071,
+        -67.2382509384933,
+        15.908729363026525
       ],
       "min": [
         -85.91593859257316,
@@ -101,19 +101,19 @@
       "feature": "Fillet 7",
       "counters": {
         "Classifications": 24,
-        "CurveEvaluations": 44057,
+        "CurveEvaluations": 43582,
         "CurveSurfaceIntersections": 13,
-        "Fits": 7,
+        "Fits": 5,
         "LeafCopies": 9,
         "MarchingSteps": 572,
-        "NewtonSolves": 3023,
-        "NewtonSteps": 3494,
+        "NewtonSolves": 3003,
+        "NewtonSteps": 3485,
         "NotConverged": 66,
-        "Projections": 2849,
-        "QuadratureIntervals": 901,
-        "RootSteps": 2345,
+        "Projections": 2818,
+        "QuadratureIntervals": 881,
+        "RootSteps": 2327,
         "SubdivisionPairs": 336,
-        "SurfaceEvaluations": 76682,
+        "SurfaceEvaluations": 70653,
         "SurfaceIntersections": 2
       }
     }

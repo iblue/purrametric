@@ -1496,8 +1496,8 @@ impl Blended {
     /// it built only up to r = 2.
     ///
     /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
-    /// ([`BlendSurface::contact_pcurves`]), on the support the fit through the parameters of the contact points; both
-    /// fitted over [u0, u1], their deviation that of the fits.
+    /// ([`BlendSurface::contact_pcurves`]), on the support the parameters of the contact points; both over [u0, u1], their
+    /// deviation that of the curves from the exact contact points.
     ///
     /// # Preconditions
     /// The side has no pole ([`Blended::pole`]).
