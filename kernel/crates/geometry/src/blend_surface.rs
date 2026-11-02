@@ -49,7 +49,7 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
-use crate::bernstein::Patch;
+use crate::bernstein::{Patch, Segment, cross_product_cone};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
@@ -69,7 +69,7 @@ use crate::periodic::{
     ANGLE_SPAN, angle_spans, clamp_periodic, periods_between, periods_from, periods_up_to, representative_from,
     representative_in,
 };
-use crate::pieces::{Join, PIECE_DEGREE, Pieces, SplineEnds};
+use crate::pieces::{Join, PIECE_DEGREE, PIECE_POINTS, Pieces, SplineEnds};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
@@ -2525,27 +2525,24 @@ impl BlendSurface {
     /// the fit and more; collecting them moved megabytes per question.
     fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch, &[SectionPoint])) {
         let (us, _) = self.spans(region);
-        let v0 = region.min.y;
-        let v1 = smaller_exact(
-            region.max.y,
-            v0 + TAU,
-            "the end of a range of v and its bound a turn on, the smaller of which ends it; a tie changes nothing",
-        );
-        let vs = quarters(&angle_spans(v0, v1));
+        let arcs = quarter_arcs_within_a_turn(region);
         for w in us.windows(2) {
-            let Some(hull) = self.span_hull(w[0], w[1]) else {
+            let Some(net) = self.span_net(w[0], w[1]) else {
                 continue;
             };
-            for &(va, vb) in &vs {
-                visit(&self.patch(w[0], w[1], va, vb, &hull), &hull);
+            for arc in &arcs {
+                visit(&self.patch(w[0], w[1], arc, &net.points), &net.points);
             }
         }
     }
 
-    /// The control points of the fit of the cross section over the span [a, b] of u: the Bézier points of the piece of
-    /// the chunk that holds it, cut to it ([`Pieces::segment_over`]); empty where the span lies outside the chunk at its
+    /// The control net of the fit of the cross section over the span [a, b] of u ([`SpanNet`]), from the piece of the
+    /// chunk that holds it, cut to it ([`Segment::subdivided`]); empty where the span lies outside the chunk at its
     /// middle.
-    fn span_hull(&self, a: f64, b: f64) -> Option<Vec<SectionPoint>> {
+    ///
+    /// # Cost
+    /// A conversion to Bézier points and four steps of de Casteljau, no allocation.
+    fn span_net(&self, a: f64, b: f64) -> Option<SpanNet> {
         if compare_exact(
             b,
             a,
@@ -2560,30 +2557,201 @@ impl BlendSurface {
         let (ra, rb) = Range::new(a - shift, b - shift)
             .meet_exact(Range::new(chunk.lo, chunk.hi))?
             .ends();
-        Some(chunk.spline.segment_over(ra, rb).hull().collect())
+        Some(SpanNet::of(
+            &chunk.spline.segment(chunk.spline.piece((ra + rb) / 2.0)),
+            ra,
+            rb,
+        ))
     }
 
-    /// The patch over [a, b] × [va, vb] from the control points `hull` of the span [a, b] ([`BlendSurface::span_hull`]),
-    /// [va, vb] at most a quarter of the turn.
-    fn patch(&self, a: f64, b: f64, va: f64, vb: f64, hull: &[SectionPoint]) -> Patch {
-        let half = (vb - va) / 2.0;
-        let mid = va + half;
-        let w_mid = cos(half);
-        let mut patch = Patch::new(PIECE_DEGREE, 2, Box2::new(Vec2::new(a, va), Vec2::new(b, vb)), true);
+    /// The patch over [a, b] × `arc` from the control points `hull` of the span [a, b] ([`BlendSurface::span_net`]).
+    fn patch(&self, a: f64, b: f64, arc: &QuarterArc, hull: &[SectionPoint]) -> Patch {
+        let region = Box2::new(Vec2::new(a, arc.start), Vec2::new(b, arc.end));
+        let mut patch = Patch::new(PIECE_DEGREE, ARC_DEGREE, region, true);
         for (i, p) in hull.iter().enumerate() {
             let centre = self.placement.apply_point(p.centre);
             let (x, y) = (self.placement.apply_vector(p.x), self.placement.apply_vector(p.y));
-            let at = |angle: f64| centre + x * cos(angle) + y * sin(angle);
-            let k0 = patch.index(i, 0);
-            patch.points[k0] = at(va);
-            let k1 = patch.index(i, 1);
-            patch.points[k1] = centre * w_mid + x * cos(mid) + y * sin(mid);
-            patch.weights[k1] = w_mid;
-            let k2 = patch.index(i, 2);
-            patch.points[k2] = at(vb);
+            for k in 0..ARC_POINTS {
+                let at = patch.index(i, k);
+                patch.points[at] = centre * arc.weights[k] + x * arc.cosines[k] + y * arc.sines[k];
+                patch.weights[at] = arc.weights[k];
+            }
         }
         patch
     }
+
+    /// The cone of the normals over `net` × `arc`: the numerator of the normal in Bernstein form of the degree (9, 4) in
+    /// u and the parameter t of the arc.
+    ///
+    /// With C(t), S(t), W(t) the numerators of the circle over the arc ([`QuarterArc`]), W · S_u = W · M′ + C · X′ + S ·
+    /// Y′ has the degree (4, 2) and W · S_v = C · Y − S · X the degree (5, 2), and W² · S_u × S_v is their product: the
+    /// normal times a positive factor, a sum of its coefficients with non-negative weights. The general way
+    /// ([`Patch::normal_coefficients`]) forms the numerator of a rational surface of the degree (14, 5) from three
+    /// products of 90 coefficients, the same polynomial raised in degree, and holds the normals only a little more
+    /// tightly, by 0.6 % of the half angle on average, for a fifth of all the instructions of the rounds of the part
+    /// tests.
+    ///
+    /// Decision: the factor W · S_u from the rates of the fit ([`SpanNet::rates`]), not from the differences of the
+    /// control points of the span, and W · S_v from the numerators of the circle, not from the difference of the
+    /// control points across the arc. Differences of control points close together lose the digits of the position:
+    /// over a span 10⁻⁵ wide next to a fold, where S_u nearly lies along S_v, that turned the cone 10⁻² rad off the
+    /// normals, the general way as well as this one on differences; on the rates it stays within its growth.
+    ///
+    /// Rejected: the cones of S_u and of S_v and from them the cone of the cross product, which needs no product at all
+    /// but opens a third wider (29.6° against 22.3° on average) and asks for 1.7 % more pairs of the subdivision; a
+    /// radial cone from X and Y, which proves nothing about S_u × S_v, while [`SurfaceEval::normal_cone`] answers for its
+    /// not vanishing to the search along the cross sections.
+    ///
+    /// # Cost
+    /// 270 cross products, no allocation.
+    fn quarter_cone(&self, net: &SpanNet, arc: &QuarterArc) -> NormalCone {
+        let vector = |d: Vec3| self.placement.apply_vector(d);
+        let mut along = [[Vec3::ZERO; ARC_POINTS]; PIECE_DEGREE];
+        for (row, rate) in along.iter_mut().zip(&net.rates) {
+            let (m, x, y) = (vector(rate.centre), vector(rate.x), vector(rate.y));
+            for (k, slot) in row.iter_mut().enumerate() {
+                *slot = m * arc.weights[k] + x * arc.cosines[k] + y * arc.sines[k];
+            }
+        }
+        let mut across = [[Vec3::ZERO; ARC_POINTS]; PIECE_POINTS];
+        for (row, point) in across.iter_mut().zip(&net.points) {
+            let (x, y) = (vector(point.x), vector(point.y));
+            for (k, slot) in row.iter_mut().enumerate() {
+                *slot = y * arc.cosines[k] - x * arc.sines[k];
+            }
+        }
+        let reach = sqrt(largest_exact(
+            across.iter().flatten().map(|r| r.dot(*r)),
+            0.0,
+            "squared lengths of one net, the largest of which bounds them; a tie changes nothing",
+        ));
+        cross_product_cone(
+            (PIECE_DEGREE - 1, ARC_DEGREE),
+            (PIECE_DEGREE, ARC_DEGREE),
+            |i1, j1, i2, j2| along[i1][j1].cross(across[i2][j2]),
+            net.rate_rounding * reach,
+        )
+    }
+}
+
+/// The degree of a circular arc of at most a quarter of the turn as a rational polynomial.
+const ARC_DEGREE: usize = 2;
+
+/// The number of coefficients of [`ARC_DEGREE`].
+const ARC_POINTS: usize = ARC_DEGREE + 1;
+
+/// A bound of the rounding of a Bernstein coefficient of the derivative of a piece, in units of the rounding of the
+/// largest coordinate of the piece: the conversion to Bézier points and the difference of two of them round the
+/// position some twenty times, the steps of de Casteljau and the sum over M′, X′ and Y′ add about as much to the rate.
+/// The next power of two above that count.
+const RATE_ROUNDING: f64 = 64.0;
+
+/// The control net of the fit of the cross section over a span of u.
+///
+/// Invariant: `points` and `rates` are the Bernstein coefficients of the same polynomial piece over the same range,
+/// and of its derivative; `rate_rounding` bounds the rounding of `rates`. Established by [`SpanNet::of`].
+///
+/// # Cost
+/// 1.2 KB, `Copy`, no allocation.
+#[derive(Clone, Copy, Debug)]
+struct SpanNet {
+    /// The control points of the cross section over the span.
+    points: [SectionPoint; PIECE_POINTS],
+    /// The Bernstein coefficients of the derivative by u over the span, the hodograph of the piece cut to the span and
+    /// not the differences of `points`: these are as wide as the span and lose all digits the position has beyond its
+    /// width, where de Casteljau on the hodograph only forms convex combinations.
+    rates: [SectionPoint; PIECE_DEGREE],
+    /// A bound of the rounding of a coordinate of `rates`, in their unit.
+    rate_rounding: f64,
+}
+
+impl SpanNet {
+    /// The net of `piece`, a piece that is not rational, over [a, b] ⊆ its range.
+    ///
+    /// # Preconditions
+    /// `piece` is a whole piece of a [`Pieces`] over a range of positive width.
+    ///
+    /// # Cost
+    /// Four steps of de Casteljau, no allocation.
+    fn of(piece: &Segment<SectionPoint>, a: f64, b: f64) -> SpanNet {
+        let rates = piece.hodograph();
+        let size = sqrt(largest_exact(
+            piece.hull().map(|p| p.dot(p)),
+            0.0,
+            "squared lengths of one piece, the largest of which bounds it; a tie changes nothing",
+        ));
+        let (cut, cut_rates) = (piece.subdivided(a, b), rates.subdivided(a, b));
+        let mut net = SpanNet {
+            points: [SectionPoint::ZERO; PIECE_POINTS],
+            rates: [SectionPoint::ZERO; PIECE_DEGREE],
+            rate_rounding: RATE_ROUNDING * f64::EPSILON * size * PIECE_DEGREE as f64 / (piece.t1 - piece.t0),
+        };
+        for (slot, point) in net.points.iter_mut().zip(cut.hull()) {
+            *slot = point;
+        }
+        for (slot, rate) in net.rates.iter_mut().zip(cut_rates.hull()) {
+            *slot = rate;
+        }
+        net
+    }
+}
+
+/// An arc of the circle of a cross section over [start, end] of v, at most a quarter of the turn, as a rational
+/// quadratic in a parameter t ∈ [0, 1]: (cos v, sin v) = (C(t), S(t)) / W(t), with the Bernstein coefficients of the
+/// numerators C, S and W. The weights are 1, cos(θ/2), 1 for the angle θ of the arc, so W is positive, and the middle
+/// coefficients of C and S are cos and sin of the middle of the arc.
+///
+/// Invariant: the coefficients are those of the arc. Established by [`QuarterArc::new`].
+///
+/// # Cost
+/// 88 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+struct QuarterArc {
+    start: f64,
+    end: f64,
+    cosines: [f64; ARC_POINTS],
+    sines: [f64; ARC_POINTS],
+    weights: [f64; ARC_POINTS],
+}
+
+impl QuarterArc {
+    /// The arc over [start, end].
+    ///
+    /// # Preconditions
+    /// end − start is at most a quarter of the turn and not negative.
+    ///
+    /// # Cost
+    /// Three sines and four cosines.
+    fn new(start: f64, end: f64) -> QuarterArc {
+        let half = (end - start) / 2.0;
+        let middle = start + half;
+        QuarterArc {
+            start,
+            end,
+            cosines: [cos(start), cos(middle), cos(end)],
+            sines: [sin(start), sin(middle), sin(end)],
+            weights: [1.0, cos(half), 1.0],
+        }
+    }
+}
+
+/// The arcs of [`quarters`] over the range of v of `region`, at most a turn.
+///
+/// # Cost
+/// O(quarters), one allocation per list.
+fn quarter_arcs_within_a_turn(region: Box2) -> Vec<QuarterArc> {
+    let v0 = region.min.y;
+    let v1 = smaller_exact(
+        region.max.y,
+        v0 + TAU,
+        "the end of a range of v and its bound a turn on, the smaller of which ends it; a tie changes nothing",
+    );
+    quarter_arcs(&angle_spans(v0, v1))
+}
+
+/// The arcs between neighbouring boundaries `vs` of [`quarters`].
+fn quarter_arcs(vs: &[f64]) -> Vec<QuarterArc> {
+    quarters(vs).iter().map(|&(a, b)| QuarterArc::new(a, b)).collect()
 }
 
 /// The solution of `known` (keyed by [`total_order_key`] of their parameter) nearest to u; of several equally near the
@@ -2774,13 +2942,13 @@ impl SurfaceEval for BlendSurface {
     /// the fit in u found once for all its quarters of the turn in v; the empty box for an area outside the fit.
     fn span_boxes(&self, region: Box2) -> Vec<Box3> {
         let (us, vs) = self.spans(region);
-        let vs = quarters(&vs);
-        let mut out = Vec::with_capacity(us.len() * vs.len());
+        let arcs = quarter_arcs(&vs);
+        let mut out = Vec::with_capacity(us.len() * arcs.len());
         for w in us.windows(2) {
-            let hull = self.span_hull(w[0], w[1]);
-            for &(va, vb) in &vs {
-                out.push(match &hull {
-                    Some(hull) => Box3::from_points(self.patch(w[0], w[1], va, vb, hull).hull()),
+            let net = self.span_net(w[0], w[1]);
+            for arc in &arcs {
+                out.push(match &net {
+                    Some(net) => Box3::from_points(self.patch(w[0], w[1], arc, &net.points).hull()),
                     None => Box3::empty(),
                 });
             }
@@ -2788,13 +2956,24 @@ impl SurfaceEval for BlendSurface {
         out
     }
 
-    /// The union of the cones of the normals of the patches over `region`.
+    /// The union of the cones of the normals over the spans of the fit in u and the quarters of the turn in v
+    /// ([`BlendSurface::quarter_cone`]).
+    ///
+    /// # Cost
+    /// 270 cross products per span and quarter, no allocation per span.
     fn normal_cone(&self, region: Box2) -> NormalCone {
+        let (us, _) = self.spans(region);
+        let arcs = quarter_arcs_within_a_turn(region);
         let mut cone: Option<NormalCone> = None;
-        self.patches(region, |p, _| {
-            let next = p.normal_coefficients([false; 4]).cone();
-            cone = Some(cone.map_or(next, |c| c.merged(&next)));
-        });
+        for w in us.windows(2) {
+            let Some(net) = self.span_net(w[0], w[1]) else {
+                continue;
+            };
+            for arc in &arcs {
+                let next = self.quarter_cone(&net, arc);
+                cone = Some(cone.map_or(next, |c| c.merged(&next)));
+            }
+        }
         cone.unwrap_or_else(NormalCone::all)
     }
 
@@ -4455,6 +4634,13 @@ mod tests {
         }
     }
 
+    /// Samples per direction of a span and quarter in the tests of the cones.
+    const SAMPLES: i32 = 8;
+
+    /// How much wider the cone of the numerator of the lower degree may be than that of the general numerator, which
+    /// is the same polynomial raised in degree and so has its coefficients closer to it.
+    const LOWER_DEGREE_WIDENING: f64 = 1.25;
+
     /// Blends whose cross sections move in every way: the box edge, the rim of a cylinder (the frame turns), the
     /// growing radius (the circle tilts and shrinks), the rim of a hole in a round (the edge an intersection curve,
     /// both supports curved), with places inside their ranges.
@@ -4476,6 +4662,132 @@ mod tests {
             (growing(), vec![0.5, 4.0, 9.2]),
             (hole_rim, vec![3.0, 20.0, 41.0]),
         ]
+    }
+
+    #[test]
+    fn the_cone_of_a_span_and_quarter_holds_the_normals_as_tightly_as_the_general_way() {
+        for (b, _) in moving_blends() {
+            let (t0, t1) = b.range();
+            for w in b.knots(t0, t1).windows(2) {
+                let net = b.span_net(w[0], w[1]).expect("a span of the fit");
+                for arc in quarter_arcs(&angle_spans(0.3, 0.3 + TAU)) {
+                    let cone = b.quarter_cone(&net, &arc);
+                    let general = b
+                        .patch(w[0], w[1], &arc, &net.points)
+                        .normal_coefficients([false; 4])
+                        .cone();
+                    assert_eq!(cone.is_all(), general.is_all(), "both say something or neither");
+                    assert!(
+                        cone.half_angle() <= general.half_angle() * LOWER_DEGREE_WIDENING,
+                        "{} against the general {} over {w:?}",
+                        cone.half_angle(),
+                        general.half_angle()
+                    );
+                    for i in 0..=SAMPLES {
+                        for j in 0..=SAMPLES {
+                            let s = f64::from(i) / f64::from(SAMPLES);
+                            let t = f64::from(j) / f64::from(SAMPLES);
+                            let n = b.normal(w[0] + (w[1] - w[0]) * s, arc.start + (arc.end - arc.start) * t);
+                            assert!(cone.contains(n), "{n:?} outside the cone over {w:?}");
+                            assert!(general.contains(n), "{n:?} outside the general cone over {w:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cone_of_a_narrow_region_holds_its_normals() {
+        // Regions as narrow as a subdivision reaches, in u and in v, and without width: the normals and the point stay in
+        // the bounds.
+        for (b, us) in moving_blends() {
+            for u in us {
+                for width in [1e-3, 1e-6, 1e-9] {
+                    check_surface_bounds(&b, Box2::new(Vec2::new(u, 0.4), Vec2::new(u + width, 0.4 + width)));
+                }
+                for line in [
+                    Box2::new(Vec2::new(u, 0.4), Vec2::new(u, 0.9)),
+                    Box2::new(Vec2::new(u, 0.4), Vec2::new(u + 0.1, 0.4)),
+                ] {
+                    let cone = b.normal_cone(line);
+                    assert!(!cone.is_all(), "a line of the surface has normals over {line:?}");
+                    assert!(cone.contains(b.normal(line.max.x, line.max.y)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cone_next_to_a_fold_far_from_the_origin_holds_the_normals() {
+        // S_u all but along S_v: at v = 0 the circle runs along y, and the centre moves along y with a rise a millionth
+        // of that. The rates keep their digits over a span of 10⁻⁷ a thousand millimetres from the origin, where the
+        // rise between its control points lies below the rounding of the position.
+        let rise = 1e-6;
+        let radius = 20.0;
+        let section = |y: f64, z: f64| SectionPoint {
+            centre: Vec3::new(1000.0, 1000.0 + y, 1000.0 + z),
+            x: Vec3::X * radius,
+            y: Vec3::Y * radius,
+            left: Vec2::ZERO,
+            right: Vec2::ZERO,
+        };
+        let points: Vec<SectionPoint> = (0..PIECE_POINTS)
+            .map(|k| {
+                let s = k as f64 / PIECE_DEGREE as f64;
+                section(0.3 * s, rise * (s + s * s))
+            })
+            .collect();
+        let piece = Segment::polynomial(0.0, 1.0, &points);
+        let (a, e) = (0.4, 0.4 + 1e-7);
+        let net = SpanNet::of(&piece, a, e);
+        let arc = QuarterArc::new(-1e-7, 1e-7);
+        let cone = box_round().quarter_cone(&net, &arc);
+        assert!(cone.half_angle() < 0.2, "the cone says something: {cone:?}");
+        let rates = piece.hodograph();
+        for i in 0..=SAMPLES {
+            for j in 0..=SAMPLES {
+                let u = a + (e - a) * f64::from(i) / f64::from(SAMPLES);
+                let v = arc.start + (arc.end - arc.start) * f64::from(j) / f64::from(SAMPLES);
+                let (p, rate) = (piece.value_and_derivative(u).0, rates.value_and_derivative(u).0);
+                let (c, s) = (cos(v), sin(v));
+                let su = rate.centre + rate.x * c + rate.y * s;
+                let sv = p.y * c - p.x * s;
+                let n = su.cross(sv).normalized().expect("not parallel");
+                assert!(cone.contains(n), "{n:?} outside the cone at ({u}, {v})");
+            }
+        }
+    }
+
+    #[test]
+    fn the_rates_of_a_span_are_the_derivative_of_its_points() {
+        let b = box_round();
+        let (t0, t1) = b.range();
+        let knots = b.knots(t0, t1);
+        let (lo, hi) = (knots[1], knots[2]);
+        let (a, e) = (lo + (hi - lo) * 0.25, lo + (hi - lo) * 0.75);
+        let net = b.span_net(a, e).expect("a span of the fit");
+        let scale = PIECE_DEGREE as f64 / (e - a);
+        for (k, rate) in net.rates.iter().enumerate() {
+            let off = (net.points[k + 1] - net.points[k]) * scale - *rate;
+            assert!(sqrt(off.dot(off)) <= 1e-9, "rate {k}: {rate:?}");
+            assert!(net.rate_rounding > 0.0);
+        }
+    }
+
+    #[test]
+    fn the_numerators_of_an_arc_give_the_circle() {
+        let arc = QuarterArc::new(0.4, 0.4 + ANGLE_SPAN);
+        for k in 0..=8 {
+            let t = f64::from(k) / 8.0;
+            let bernstein = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+            let sum = |c: &[f64; ARC_POINTS]| c.iter().zip(&bernstein).map(|(c, b)| c * b).sum::<f64>();
+            let w = sum(&arc.weights);
+            let (c, s) = (sum(&arc.cosines) / w, sum(&arc.sines) / w);
+            assert!((c * c + s * s - 1.0).abs() < 1e-14, "on the circle at {t}");
+            let v = atan2(s, c);
+            assert!((0.4..=0.4 + ANGLE_SPAN + 1e-14).contains(&v), "{v} within the arc");
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::f64::consts::FRAC_PI_2;
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, Vec2, Vec3, VectorSpace,
     bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact,
-    compare_with_tolerance, larger_exact, largest_exact, same_parameter, smallest_exact, sqrt,
+    compare_with_tolerance, cos, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::domain::SurfaceSide;
@@ -57,8 +57,43 @@ const PAIR_CAPACITY: usize = (2 * MAX_NURBS_DEGREE + 1) * (2 * MAX_NURBS_DEGREE 
 /// coefficients of length 0 fall away. Empty if all are 0 or the half angle reaches π/2 within the angular resolution:
 /// then the sum of the coefficients with non-negative weights may vanish, and nothing can be said.
 pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item = P> + Clone) -> Option<(P, f64)> {
+    coefficient_cone_within(coefficients, 0.0)
+}
+
+/// [`coefficient_cone`] of coefficients that are known only within `noise`, their rounding: a sum of them with
+/// non-negative weights summing to 1 moves by at most `noise`, and its length is at least cos(half) times the shortest
+/// coefficient, so its direction turns by at most noise / (cos(half) · shortest) to first order, which grows the half
+/// angle. Empty as well if the half angle so grown reaches π/2.
+///
+/// Decision: the rounding of the coefficients as a bound of its own. The half angle is grown by the angular resolution
+/// for directions evaluated with rounding, but a sum of products of nearly parallel factors loses digits without limit
+/// as they turn parallel: over a blend surface next to its fold, where S_u turns into S_v, a thousand times that
+/// resolution. Rejected: a larger angular resolution, which would widen every cone for the sake of the few that are
+/// short.
+///
+/// # Parameters
+/// - `coefficients`: the coefficients; a sum of them with non-negative weights is what the cone is to hold.
+/// - `noise`: a bound of the rounding of a coefficient, in the unit of the coefficients.
+///
+/// # Returns
+/// The axis and the half angle; empty where nothing can be said.
+///
+/// # Preconditions
+/// `noise` ≥ 0.
+///
+/// # Cost
+/// A square root and an angle per coefficient, a cosine, no allocation.
+pub fn coefficient_cone_within<P: InnerProductSpace>(
+    coefficients: impl Iterator<Item = P> + Clone,
+    noise: f64,
+) -> Option<(P, f64)> {
+    assert!(
+        compare_exact(noise, 0.0, "a bound as given, checked as the precondition") != Ordering::Less,
+        "a bound of a rounding is not negative, got {noise}"
+    );
     let mut sum = P::ZERO;
     let mut any = false;
+    let mut shortest = f64::INFINITY;
     for c in coefficients.clone() {
         let l = sqrt(c.dot(c));
         if compare_exact(
@@ -69,6 +104,11 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
         {
             sum = sum + c * (1.0 / l);
             any = true;
+            shortest = smaller_exact(
+                shortest,
+                l,
+                "lengths of one set of coefficients, the shortest of which bounds them; a tie changes nothing",
+            );
         }
     }
     let length = sqrt(sum.dot(sum));
@@ -89,18 +129,57 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
     ) + ANGULAR_RESOLUTION;
     // Within the angular resolution of π/2 the sum may vanish as well as not: the measurement does not decide, and
     // nothing can be said.
-    match compare_with_tolerance(half, FRAC_PI_2, ANGULAR_RESOLUTION) {
-        Comparison::Less => Some((axis, half)),
-        Comparison::Within | Comparison::Greater => None,
+    let opens = |half: f64| match compare_with_tolerance(half, FRAC_PI_2, ANGULAR_RESOLUTION) {
+        Comparison::Less => false,
+        Comparison::Within | Comparison::Greater => true,
+    };
+    if opens(half) {
+        return None;
     }
+    let half = half + noise / (cos(half) * shortest);
+    (!opens(half)).then_some((axis, half))
 }
 
 /// [`coefficient_cone`] as a cone of directions in space: no statement where it is empty.
 pub fn cone_of(coefficients: impl Iterator<Item = Vec3> + Clone) -> NormalCone {
-    match coefficient_cone(coefficients) {
+    cone_within(coefficients, 0.0)
+}
+
+/// [`coefficient_cone_within`] as a cone of directions in space: no statement where it is empty.
+fn cone_within(coefficients: impl Iterator<Item = Vec3> + Clone, noise: f64) -> NormalCone {
+    match coefficient_cone_within(coefficients, noise) {
         Some((axis, half)) => NormalCone::new(axis, half),
         None => NormalCone::all(),
     }
+}
+
+/// The cone of the directions of a product f × g of two polynomials with vector coefficients in two parameters, in
+/// Bernstein form, without forming it in a higher degree: the coefficients of the product have the degrees f + g, and a
+/// value of the product is a sum of them with non-negative weights ([`coefficient_cone_within`]).
+///
+/// # Parameters
+/// - `f`: the degrees (in u, in v) of the first factor.
+/// - `g`: the degrees of the second factor.
+/// - `pair`: the cross product of coefficient (i1, j1) of the first factor with coefficient (i2, j2) of the second.
+/// - `noise`: a bound of the rounding of a coefficient of the product, in the unit of the product.
+///
+/// # Returns
+/// The cone; no statement where the coefficients do not lie within π/2 of their axis.
+///
+/// # Preconditions
+/// f + g is at most ([`MAX_NURBS_DEGREE`], [`MAX_NURBS_DEGREE`]) times 2 per direction, the places of a [`Grid`];
+/// `noise` ≥ 0.
+///
+/// # Cost
+/// A cross product per pair of coefficients, O((f.0 + 1)(f.1 + 1)(g.0 + 1)(g.1 + 1)); the cone over the coefficients of
+/// the product. No allocation, the grid on the stack.
+pub fn cross_product_cone(
+    f: (usize, usize),
+    g: (usize, usize),
+    pair: impl Fn(usize, usize, usize, usize) -> Vec3,
+    noise: f64,
+) -> NormalCone {
+    cone_within(Grid::product(f, g, pair).coefficients(), noise)
 }
 
 /// A bound of the speed of a rational Bernstein piece of `degree` over [t0, t1] (a polynomial one has all weights 1),
@@ -645,6 +724,11 @@ impl Grid {
         }
         grid
     }
+
+    /// The coefficients in their order.
+    fn coefficients(&self) -> impl Iterator<Item = Vec3> + Clone + '_ {
+        self.values[..(self.degree_u + 1) * (self.degree_v + 1)].iter().copied()
+    }
 }
 
 /// The Bernstein coefficients of a numerator of the normal of a patch.
@@ -931,6 +1015,41 @@ mod tests {
         // A constant piece has the zero derivative.
         let point = Segment::polynomial(0.0, 1.0, &[Vec2::new(2.0, 3.0)]).hodograph();
         assert_eq!((point.degree, eval(&point, 0.5)), (0, Vec2::ZERO));
+    }
+
+    #[test]
+    fn the_cone_of_a_product_is_the_cone_of_the_general_numerator() {
+        // The numerator of a polynomial patch is the product of the differences along u and v.
+        let p = sample_patch(false);
+        let (a, b) = (p.degree_u, p.degree_v);
+        let du = |i: usize, j: usize| p.points[p.index(i + 1, j)] - p.points[p.index(i, j)];
+        let dv = |i: usize, j: usize| p.points[p.index(i, j + 1)] - p.points[p.index(i, j)];
+        let cone = cross_product_cone(
+            (a - 1, b),
+            (a, b - 1),
+            |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)),
+            0.0,
+        );
+        assert_eq!(cone, p.normal_coefficients([false; 4]).cone());
+    }
+
+    #[test]
+    fn the_rounding_of_coefficients_grows_their_cone() {
+        let (near, far) = (Vec3::new(0.0, 0.0, 2.0), Vec3::new(0.0, 1.0, 1.0) * 3.0);
+        let coefficients = [near, far];
+        let (axis, half) = coefficient_cone(coefficients.iter().copied()).expect("within a right angle");
+        assert_eq!(
+            coefficient_cone_within(coefficients.iter().copied(), 0.0),
+            Some((axis, half)),
+            "exact coefficients keep their cone"
+        );
+        // The turn of a sum of length at least the shortest coefficient times the cosine of the half angle.
+        let noise = 1e-3;
+        let (same, grown) = coefficient_cone_within(coefficients.iter().copied(), noise).expect("small");
+        assert_eq!(same, axis);
+        assert!((grown - half - noise / (cos(half) * 2.0)).abs() < 1e-15);
+        // A rounding as long as the coefficients leaves nothing to say.
+        assert_eq!(coefficient_cone_within(coefficients.iter().copied(), 10.0), None);
     }
 
     #[test]
