@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "52abd2c7a4f70758",
+  "hash": "49fdada2a3fe347d",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -33,11 +33,11 @@
       "faceNames": [
         "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
-        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›"
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›"
       ]
     },
     {
-      "name": "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›)›",
+      "name": "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›)›",
       "solid": true,
       "shells": 1,
       "faces": 3,
@@ -64,7 +64,7 @@
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
         "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
-        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›"
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›"
       ]
     }
   ],

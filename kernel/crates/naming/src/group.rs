@@ -18,11 +18,14 @@ use std::collections::BTreeMap;
 use pm_cache::Cache;
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, StableHasher, Vec3, classify, compare_exact, compare_with_tolerance,
-    larger_exact, largest_exact, smaller_exact,
+    floored_tolerance, larger_exact, largest_exact, smaller_exact,
 };
 
 use crate::link::{Element, Evidence, Key, Similarity, jaccard_counts};
-use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NO_RANK};
+use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_RANK_BOX_SLACK, NO_RANK};
+
+/// The numbers of a box: the three of its minimum and the three of its maximum.
+const BOX_NUMBERS: usize = 6;
 
 /// The evidence of all members of a group of same-named objects: their keys and their bounding boxes in the
 /// coordinate system of their location.
@@ -122,16 +125,16 @@ impl SplitGroup {
 
     /// The group of members told apart by their `evidence`, located by their `boxes`, with one key per member: a
     /// member whose evidence no other shares is trusted ([`NO_RANK`]); members with equal evidence are ranked by their
-    /// boxes ([`Box3::total_cmp`], equal boxes in the order of the members) from [`FIRST_NUMBER`], and a member is
-    /// ambiguous if the box of another member of equal evidence agrees with its own within [`LINEAR_RESOLUTION`] in all
-    /// six numbers: then nothing tells them apart reliably.
+    /// boxes ([`location_order`]) from [`FIRST_NUMBER`], and a member is ambiguous if the box of another member of equal
+    /// evidence agrees with its own within [`LINEAR_RESOLUTION`] in all six numbers: then nothing tells them apart
+    /// reliably.
     ///
     /// # Preconditions
     /// One box per evidence.
     ///
     /// # Cost
     /// O(members · log members) comparisons of evidence to find the members of equal evidence, then per such set
-    /// O(n · log n) comparisons of boxes and O(n²) of their coincidence; the keys and one list.
+    /// O(n · log n) comparisons of boxes and O(n²) of their coincidence; the keys and two lists.
     pub fn ranked(evidence: Vec<Evidence>, boxes: Vec<Box3>) -> SplitGroup {
         assert_eq!(evidence.len(), boxes.len(), "a split group has one box per member");
         // Corners of boxes are points, compared number by number: a corner whose largest difference lies within the
@@ -149,7 +152,7 @@ impl SplitGroup {
             while end < order.len() && evidence[order[end]] == evidence[order[start]] {
                 end += 1;
             }
-            let mut same: Vec<usize> = order[start..end].to_vec();
+            let same: Vec<usize> = order[start..end].to_vec();
             if same.len() == 1 {
                 let i = same[0];
                 keys[i] = Some(Key {
@@ -158,8 +161,8 @@ impl SplitGroup {
                     ambiguous: false,
                 });
             } else {
-                same.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]).then(a.cmp(&b)));
-                for (position, &i) in same.iter().enumerate() {
+                let located = location_order(&same.iter().map(|&i| boxes[i]).collect::<Vec<Box3>>());
+                for (position, i) in located.into_iter().map(|at| same[at]).enumerate() {
                     keys[i] = Some(Key {
                         evidence: evidence[i].clone(),
                         rank: FIRST_NUMBER + index(position),
@@ -438,6 +441,66 @@ fn index(i: usize) -> u32 {
     u32::try_from(i).unwrap_or_else(|_| panic!("a group has at most u32::MAX members"))
 }
 
+/// The positions of `boxes` in the order of their location: lexicographically by min and max, a number counting as
+/// equal to one within [`NAME_RANK_BOX_SLACK`] of the size of all the boxes, and exactly equal places in the order of
+/// exact numbers ([`Box3::total_cmp`]) and then of the list.
+///
+/// Decision: places, not exact numbers. The boxes are bounds, loose by what the pieces of a curve turn (see the
+/// constant), and exact numbers let that looseness decide. The two wedges left of an elliptic cylinder when a round
+/// one is removed mirror each other: they end at x = ±12 and differ only in z, but their boxes reached x = −12.00029
+/// and −12.00047, so the first number ranked them, and other nodes of the same curve swapped the names of the two. The
+/// places come from chains of neighbours per number, so that the relation is transitive and the sort has a total
+/// order. A chain of neighbours can link numbers further apart than the slack; they then count as one place and
+/// the next number decides, which is the same for every member.
+/// Rejected: tightening the boxes by the true extrema of the curves, which costs a search per piece of every object
+/// for a question only twins ask; and comparing against the slack directly, which is no order.
+///
+/// # Cost
+/// O(n · log n) comparisons per number of the box, and a list per number.
+fn location_order(boxes: &[Box3]) -> Vec<usize> {
+    let slack = floored_tolerance(NAME_RANK_BOX_SLACK * boxes.iter().fold(Box3::empty(), |h, b| h.union(b)).diagonal());
+    let number = |b: &Box3, n: usize| {
+        if n < 3 {
+            b.min.component(n)
+        } else {
+            b.max.component(n - 3)
+        }
+    };
+    let places: Vec<Vec<usize>> = (0..BOX_NUMBERS)
+        .map(|n| {
+            let mut along: Vec<usize> = (0..boxes.len()).collect();
+            along.sort_by(|&a, &b| {
+                compare_exact(
+                    number(&boxes[a], n),
+                    number(&boxes[b], n),
+                    "numbers of boxes in a row, of which only the gaps count; a tie keeps the order of the list",
+                )
+            });
+            let mut place = vec![0; boxes.len()];
+            for pair in along.windows(2) {
+                let gap = number(&boxes[pair[1]], n) - number(&boxes[pair[0]], n);
+                let apart = match classify(gap, slack) {
+                    Comparison::Greater => 1,
+                    Comparison::Within | Comparison::Less => 0,
+                };
+                place[pair[1]] = place[pair[0]] + apart;
+            }
+            place
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&a, &b| {
+        places
+            .iter()
+            .map(|place| place[a].cmp(&place[b]))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
+            .then(boxes[a].total_cmp(&boxes[b]))
+            .then(a.cmp(&b))
+    });
+    order
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +534,37 @@ mod tests {
             "equal boxes rank in the order of the members"
         );
         assert_eq!(equal.keys[1].rank, FIRST_NUMBER + 1);
+    }
+
+    #[test]
+    fn a_box_loose_in_its_first_number_does_not_rank_members_that_differ_in_a_later_one() {
+        // Mirror images in z: the same extent in x, up to how far the box of each exceeds it.
+        let wedge = |slack: f64, z: f64| Box3::new(Vec3::new(-12.0 - slack, -6.0, z), Vec3::new(12.0, 6.0, z + 20.0));
+        let ranks = |upper: f64, lower: f64| {
+            let group = SplitGroup::ranked(
+                vec![Evidence::Around(Vec::new()); 2],
+                vec![wedge(upper, 0.0), wedge(lower, -20.0)],
+            );
+            (group.keys[0].rank, group.keys[1].rank)
+        };
+        let lower_first = (FIRST_NUMBER + 1, FIRST_NUMBER);
+        assert_eq!(ranks(2.9e-4, 4.7e-4), lower_first);
+        assert_eq!(ranks(4.7e-4, 2.9e-4), lower_first, "the other way round the same");
+    }
+
+    #[test]
+    fn places_of_a_location_order_lie_apart_beyond_the_slack_and_chain_within_it() {
+        let at = |x: f64, y: f64| Box3::new(Vec3::new(x, y, 0.0), Vec3::new(x + 100.0, y + 100.0, 100.0));
+        // The first number apart by far more than the slack of about 0.4: it decides against the second.
+        assert_eq!(location_order(&[at(50.0, 0.0), at(0.0, 10.0)]), vec![1, 0]);
+        // Within the slack, the second number decides against the first.
+        assert_eq!(location_order(&[at(0.1, 0.0), at(0.0, 10.0)]), vec![0, 1]);
+        // Neighbours in a chain are one place, however far the chain reaches.
+        let chain = [at(0.6, 0.0), at(0.3, 10.0), at(0.0, 20.0)];
+        assert_eq!(location_order(&chain), vec![0, 1, 2]);
+        // The same box twice keeps the order of the list; boxes equal up to the slack, the order of exact numbers.
+        assert_eq!(location_order(&[at(1.0, 0.0), at(1.0, 0.0)]), vec![0, 1]);
+        assert_eq!(location_order(&[at(1.0, 0.0), at(0.9, 0.0)]), vec![1, 0]);
     }
 
     fn key(around: Vec<Name>, rank: u32) -> Key {
