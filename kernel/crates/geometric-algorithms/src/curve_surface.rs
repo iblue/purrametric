@@ -61,8 +61,8 @@ use pm_geometry::{
     Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3, classify,
-    compare_exact, is_finite_range, larger_exact, largest_exact, same_parameter, sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3,
+    classify, compare_exact, is_finite_range, larger_exact, largest_exact, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
@@ -253,6 +253,14 @@ impl<'g> Job<'g> {
         }
     }
 
+    /// True if the probes at the start values alone decide the general way: on an analytic surface, which they
+    /// measure whole, and on a procedural one, which has no section to fit ([`Job::check_whole`] asks only the probes).
+    /// On a NURBS surface whether the curve lies on it is measured once more along the start values themselves,
+    /// without the range of the face ([`Job::lying_on`]), so their places matter beyond the probes.
+    fn probes_decide(&self) -> bool {
+        self.probes_whole_surface() || !has_inverse(self.surface)
+    }
+
     /// The signed distance at t.
     fn probe(&self, t: f64) -> Probe {
         let d = self.curve.derivatives(t, 2);
@@ -361,14 +369,23 @@ impl<'g> Job<'g> {
     /// values have the same sign, and both piercings would be lost. Between two extrema the normal at the foot turns
     /// across the curve and back; with gaps across which it turns by at most [`FOOT_TURN`] every extremum lies alone
     /// between its neighbours. Where the foot jumps (the curve crosses a point with two feet, e.g. the axis of a
-    /// torus) the normal turns at once, and the halving stops at the tolerance.
+    /// torus) the normal turns at once, and the halving stops at the tolerance. A gap across which the curve stays
+    /// away from the surface ([`Job::stays_away`]) is not halved where the probes alone decide
+    /// ([`Job::probes_decide`]): no point lies in it, which is all the halving is for.
+    ///
+    /// Decision: the gaps away from the surface kept whole. The parameter lines of the faces beside a round of a
+    /// radius of 92 pass it at tens of millimetres, where the feet on the blend surface run around its circles and
+    /// the normals turn at every gap, each halving a general projection onto it. Rejected: halving them all the same,
+    /// which finds nothing there.
     ///
     /// # Cost
-    /// [`distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps.
+    /// [`distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps near
+    /// the surface; a bound of the speed of the curve per gap across which the normal turns.
     fn start_values(&self, spans: &[f64]) -> (Vec<f64>, Vec<Probe>) {
         let base = distance_samples(spans);
         let mut ts = vec![base[0]];
         let mut probes = vec![self.probe(base[0])];
+        let decide = self.probes_decide();
         for &b in &base[1..] {
             let mut pending = vec![(b, self.probe(b))];
             while let Some(&(t, p)) = pending.last() {
@@ -379,7 +396,8 @@ impl<'g> Job<'g> {
                     "the turn of the normal between start values against its bound, which is the decision of the \
                      refinement",
                 ) == Ordering::Greater;
-                if turns && is_longer_than(self.curve, s, t, self.tol) {
+                if turns && is_longer_than(self.curve, s, t, self.tol) && !(decide && self.stays_away((s, &q), (t, &p)))
+                {
                     let m = (s + t) / 2.0;
                     pending.push((m, self.probe(m)));
                 } else {
@@ -1046,13 +1064,20 @@ impl<'g> Job<'g> {
                 (ts[i + 1], probes[i + 1])
             };
             if Roots::brackets(a.signed, b.signed) {
-                let signed = |x: f64| {
-                    let p = self.probe(x);
-                    (p.signed, p.rate)
-                };
-                let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
-                add(t, Contact::Transversal);
-            } else if Roots::sign(a.signed) != Ordering::Equal && Roots::brackets(a.rate, b.rate) {
+                // A change of sign away from the surface is no piercing: the foot of a probe over the range of a
+                // procedural surface jumps across the rim of the range, and the sign with it.
+                if !self.stays_away((ta, &a), (tb, &b)) {
+                    let signed = |x: f64| {
+                        let p = self.probe(x);
+                        (p.signed, p.rate)
+                    };
+                    let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
+                    add(t, Contact::Transversal);
+                }
+            } else if Roots::sign(a.signed) != Ordering::Equal
+                && Roots::brackets(a.rate, b.rate)
+                && !self.stays_away((ta, &a), (tb, &b))
+            {
                 // An extremum of the signed distance between the start values: towards the surface a touch within the
                 // tolerance, or, beyond it, two piercings, one on each side of the extremum.
                 let rate = |x: f64| {
@@ -1125,6 +1150,32 @@ impl<'g> Job<'g> {
         }
         let middle = t + half;
         (middle, self.probe(middle))
+    }
+
+    /// True if the curve stays farther than the tolerance (and the target of the projection) from the surface over
+    /// `uv` between the start values `ta` and `tb` with their probes `a` and `b`, by the bound L of its speed there
+    /// ([`CurveEval::derivative_bound`]): the distance from the surface changes by at most L per unit of t, so it
+    /// stays above (|d(ta)| + |d(tb)| − L · (tb − ta)) / 2 in between ([`Lipschitz::excludes`]). Then a change of sign
+    /// between them is no piercing and an extremum of the signed distance is neither a touch within the tolerance nor
+    /// beside two piercings, and the general way need not seek them. False where the curve has no finite bound.
+    ///
+    /// Decision: the bound before the searches, not after them. The search of an extremum refines it to the last bit,
+    /// a probe per step, and only then compares it with the tolerance; the parameter lines of the faces beside a round
+    /// of a radius of 92 that the subdivision of its cuts intersects with it pass it at tens of millimetres, each
+    /// extremum a dozen general projections onto the blend surface, about a sixth of the round.
+    ///
+    /// # Cost
+    /// A bound of the speed of the curve: O(1) for the analytic curves, a pass over the pieces of the range otherwise.
+    fn stays_away(&self, (ta, a): (f64, &Probe), (tb, b): (f64, &Probe)) -> bool {
+        let Some(speed) = self.curve.derivative_bound(ta, tb).filter(|s| s.is_finite()) else {
+            return false;
+        };
+        Lipschitz::excludes(
+            (a.signed.abs() + b.signed.abs()) / 2.0,
+            speed,
+            (tb - ta).abs() / 2.0,
+            self.tol + PROJECTION_TARGET,
+        )
     }
 
     /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
@@ -2139,6 +2190,66 @@ mod tests {
         let on_top = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 10.0), Vec3::X));
         let (runs, pruned) = job(&on_top, &top, (0.0, 10.0), region()).probed_runs();
         assert!(!pruned && runs.len() == 1, "{runs:?}");
+    }
+
+    /// The special case against the general one: where the bound of the speed says that the curve stays away from the
+    /// surface between two start values, the distance sampled densely between them stays beyond the tolerance, and no
+    /// gap across a piercing is away.
+    #[test]
+    fn a_gap_that_stays_away_from_the_surface_holds_no_point_within_the_tolerance() {
+        const GAPS: usize = 48;
+        const SAMPLES: usize = 16;
+        let blend = growing_blend();
+        let uv = Box2::new(Vec2::new(0.0, -PI), Vec2::new(10.0, PI));
+        // Along y through the centre of the ball at x = 5, (5, 2, 8), of radius 2: it pierces the tube twice.
+        let across = line(Vec3::new(5.0, 0.0, 8.0), Vec3::Y);
+        let (t0, t1) = (-10.0, 14.0);
+        let piercings: Vec<f64> = intersect(&across, &blend, (t0, t1), uv)
+            .points
+            .iter()
+            .map(|p| p.t)
+            .collect();
+        assert_eq!(piercings.len(), 2, "{piercings:?}");
+        let job = job(&across, &blend, (t0, t1), uv);
+        let mut away = 0;
+        for k in 0..GAPS {
+            let ta = t0 + (t1 - t0) * k as f64 / GAPS as f64;
+            let tb = t0 + (t1 - t0) * (k + 1) as f64 / GAPS as f64;
+            if !job.stays_away((ta, &job.probe(ta)), (tb, &job.probe(tb))) {
+                continue;
+            }
+            away += 1;
+            assert!(
+                piercings.iter().all(|t| !(ta..=tb).contains(t)),
+                "[{ta}, {tb}] holds a piercing"
+            );
+            for j in 0..=SAMPLES {
+                let t = ta + (tb - ta) * j as f64 / SAMPLES as f64;
+                let apart = surface_distance::project(&blend, across.eval(t), uv).1;
+                assert!(apart > TOL, "{apart} at {t} in [{ta}, {tb}]");
+            }
+        }
+        assert!(away > GAPS / 2, "{away} of {GAPS} gaps away");
+    }
+
+    #[test]
+    fn a_gap_away_from_the_surface_is_not_halved_however_far_the_normal_turns() {
+        // A line along x over [0, 8], one span, so nine start values a unit apart. A small sphere 0.6 beside the middle
+        // of the gap [4, 5]: the normals at the feet of 4 and 5 turn by 2 · atan(0.5 / 0.6) ≈ 1.39, beyond the foot
+        // turn, but the line keeps about 0.77 from it, beyond its speed times half the gap, so the gap stays whole.
+        let l = line(Vec3::ZERO, Vec3::X);
+        let spans = l.spans(0.0, 8.0);
+        let small = Surface::Sphere(Sphere::new(frame(Vec3::new(4.5, 0.6, 0.0), Vec3::Z), 0.01));
+        let (ts, probes) = job(&l, &small, (0.0, 8.0), region()).start_values(&spans);
+        assert_eq!(ts.len(), distance_samples(&spans).len(), "{ts:?}");
+        assert!(probes[4].normal.angle(probes[5].normal) > FOOT_TURN);
+        // A sphere of radius 0.3 there comes within half the gap of the line, which is halved where the normal turns.
+        let near = Surface::Sphere(Sphere::new(frame(Vec3::new(4.5, 0.6, 0.0), Vec3::Z), 0.3));
+        let (ts, _) = job(&l, &near, (0.0, 8.0), region()).start_values(&spans);
+        assert!(ts.len() > distance_samples(&spans).len(), "{ts:?}");
+        for surface in [&small, &near] {
+            assert!(intersect(&l, surface, (0.0, 8.0), region()).points.is_empty());
+        }
     }
 
     #[test]
