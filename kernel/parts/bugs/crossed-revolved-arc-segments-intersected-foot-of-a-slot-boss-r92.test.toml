@@ -1,0 +1,20 @@
+description = "Bug report 2026-11-01-233701: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 22.4, 127.9 apart) extruded 106 and added; the edge between a round end of the slot boss and the arc face of the first segment rounded with r = 92 (Fillet 19). The reporter saw the round get slower with its radius, above the target of 100 ms. It builds in about 230 ms."
+
+# Not checked by hand: the values are the kernel's. Against the body before Fillet 19, 1272391.01 (held by the test
+# crossed-revolved-arc-segments-intersected-foot-edge-of-a-slot-boss-r95), the concave round adds 1603.17. The budget
+# holds the time when reported; the target is 100 ms. Most of it are the cuts of the round with the planes and the
+# torus beside it and the cuts of its rims with them, by projections onto the blend surface.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 13
+edges = 34
+vertices = 23
+genus = 0
+volume = 1273994.1786887483
+area = 88109.47821344507
+centroid = [-37.85844624537677, -67.46582033017509, 40.29336642413161]
+
+[budget.time_ms]
+"Fillet 19" = 300

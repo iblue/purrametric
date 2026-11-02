@@ -16,11 +16,11 @@
       "edges": 27,
       "vertices": 17,
       "genus": 0,
-      "volume": 3311418.0179478163,
-      "area": 134158.41859355033,
+      "volume": 3311418.017947817,
+      "area": 134158.4185935503,
       "centroid": [
-        -44.548484714242385,
-        -87.3073580613753,
+        -44.54848471424239,
+        -87.30735806137528,
         52.78640934148812
       ],
       "min": [
@@ -129,7 +129,7 @@
       "feature": "Fillet 22",
       "counters": {
         "Classifications": 39,
-        "CurveEvaluations": 161352,
+        "CurveEvaluations": 161355,
         "Fits": 15,
         "MarchingSteps": 22,
         "NewtonSolves": 1876,

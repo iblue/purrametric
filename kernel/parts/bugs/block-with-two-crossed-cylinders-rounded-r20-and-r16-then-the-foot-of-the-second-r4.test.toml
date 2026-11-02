@@ -1,0 +1,21 @@
+description = "Bug report 2026-11-02-021814: a rectangle 240.7 × 173.3 on Right swept along a line on Top into a block; a cylinder of radius 19.65 on Front extruded 230 and added, the edge where it leaves a side of the block rounded with r = 20, keeping the surfaces (Fillet 1); the edge between that side and the start face of the block rounded with r = 16 (Fillet 2); a cylinder of radius 15.52 on the start face, extruded 98 both ways and added; its foot on the start face rounded with r = 4 (Fillet 3). When reported the test took 7.2 s: 4.4 s of it the mass properties, whose boundaries were sampled at every one of the hundreds of spans of the contact curves of the rounds (now 0.3 s), and 2.6 s Fillet 3, which fails. The reporter expected Fillet 3 to build, fast."
+
+# Not checked by hand: the body is the one before Fillet 3, the values are the kernel's. Fillet 3 is not solved: the
+# contact curve of its ball on the round of Fillet 2 lies on the surface of the neighbouring face of that round (within
+# 2e-8 along all of it), so the cut of the new round with that face is a touch along a whole curve; its search halves
+# down to the bottom along it, gives up at the limit of the subdivision, and the fallback does not converge.
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 34
+vertices = 20
+genus = 0
+volume = 3237758.225294559
+area = 165210.23513595908
+centroid = [36.094660099806774, 13.063736502029613, 0.07825711139174707]

@@ -14,10 +14,10 @@
       "vertices": 59,
       "genus": 0,
       "volume": 2967631.1676632934,
-      "area": 127992.64964753177,
+      "area": 127992.64964753171,
       "centroid": [
-        -0.35559345302509665,
-        -0.2710633167673943,
+        -0.35559345302509204,
+        -0.2710633167673741,
         -31.369903890268926
       ],
       "min": [
@@ -131,7 +131,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 230,
-        "CurveEvaluations": 146300,
+        "CurveEvaluations": 146308,
         "CurveSurfaceIntersections": 204,
         "Fits": 75,
         "LeafCopies": 30,
