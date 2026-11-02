@@ -11,9 +11,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Transform, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, largest_exact, sin, smaller_exact,
-    smallest_exact,
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, SolveError, Transform, Vec2, Vec3, atan2,
+    clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, largest_exact, sin,
+    smaller_exact, smallest_exact,
 };
 use pm_trace::{Module, Trace, TraceValue};
 
@@ -807,7 +807,9 @@ impl Surface {
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] with the place that has no cross section. Folded this is always t0: no ball of
     /// the radius touches both supports on their sides, or its centre lies beyond the axis of the edge by the radius or
-    /// more, where its tube no longer crosses the axis. Otherwise it is the first t without a cross section.
+    /// more, where its tube no longer crosses the axis, or a contact point of the lemon lies beyond the axis by no more
+    /// than the minimum size, where its swallowtail is a detail below it. Otherwise it is the first t without a cross
+    /// section.
     ///
     /// # Cost
     /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; one
@@ -1065,6 +1067,19 @@ impl Surface {
                 };
                 if !off_axis(left_point) || !off_axis(right_point) {
                     return Err(NotFolded::ContactOffItsSide);
+                }
+                // On a lemon a contact point beyond the axis by no more than the minimum size runs backwards on a
+                // circle below it: the swallowtail of the band, from its apex to where the blends beside it cross,
+                // lies within that circle, a detail below the minimum size that no trim resolves (the corners of the
+                // trim fall into one). No section, as for every centre beyond the axis before the lemon folded.
+                let barely_beyond = |p: Vec3| {
+                    classify(
+                        plane.direction(p - frame.origin()).x,
+                        MIN_FEATURE_FACTOR * LINEAR_RESOLUTION,
+                    ) == Comparison::Within
+                };
+                if beyond_axis && (barely_beyond(left_point) || barely_beyond(right_point)) {
+                    return no_section;
                 }
                 let s2 = plane.direction(shoulder);
                 let beta = atan2(s2.y, s2.x);
@@ -2119,7 +2134,7 @@ mod tests {
             Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
             radius,
         ));
-        let with = |r: f64| {
+        let blend = |r: f64| {
             Surface::blend(
                 &support(&mantle, NormalSide::Negative),
                 &support(&top, NormalSide::Negative),
@@ -2130,8 +2145,8 @@ mod tests {
                 true,
                 SEEDS,
             )
-            .expect("folds")
         };
+        let with = |r: f64| blend(r).expect("folds");
         // r = 6: the centre lies 1 beyond the axis, 6 below the top; the circle of the tube meets the axis √35 above
         // the centre, and the contact on the top runs backwards beyond it.
         let lemon = with(6.0);
@@ -2165,6 +2180,11 @@ mod tests {
         assert_eq!(with(4.0).apex(), None);
         let ball = with(radius);
         assert!(ball.pole(SupportSide::Right).is_some() && ball.apex().is_none());
+        // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
+        // section, while just beyond it the lemon folds.
+        let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+        assert_eq!(blend(radius + 0.5 * minimum), Err(BlendSurfaceError::NoSection(0.0)));
+        assert!(with(radius + 2.0 * minimum).apex().is_some());
     }
 
     /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
