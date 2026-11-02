@@ -49,8 +49,8 @@ ssi.clean | 26 start points, 22 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.45e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7454
-ssi.guide | ahead: 152 nodes, step width 0.000 .. 6.611, ended by Loop
-ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [0.0000, 134.1764], closed: true, seed 0 from its start
+ssi.guide | ahead: 111 nodes, step width 0.000 .. 4.071, ended by Loop
+ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [0.0000, 134.1771], closed: true, seed 0 from its start
 ssi.skip | start at [17.691850197460152, 17.69185019746015, -3.286191243690643] lies on a branch already traced
 ssi.skip | start at [17.69185019746015, -17.691850197460155, -3.286191243690643] lies on a branch already traced
 ssi.skip | start at [14.127016653792584, 0.0, -1.2280336376379637] lies on a branch already traced

@@ -1052,14 +1052,14 @@ ssi.clean | 116 start points, 110 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
-ssi.guide | ahead: 100 nodes, step width 0.000 .. 3.921, ended by Singular(67.75648688571223, Vec3 { x: 16.999971087425827, y: 7.947139819160513e-5, z: -5.196135730024148 })
+ssi.guide | ahead: 58 nodes, step width 0.000 .. 4.218, ended by Singular(67.75645501735085, Vec3 { x: 16.999966448879952, y: 9.222228930761083e-5, z: -5.196133051958439 })
 ssi.guide | behind: 9 nodes, step width 0.001 .. 2.029, ended by Singular(-8.072169586558228, Vec3 { x: 17.00005821733021, y: 0.00016002539502152363, z: -5.196186034497899 })
 ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [-8.0722, 67.7565], closed: false, seed 0 from its start
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
 ssi.guide | ahead: 9 nodes, step width 0.001 .. 2.029, ended by Singular(8.072169094208542, Vec3 { x: 17.000058382446163, y: -0.00016047933026353307, z: -5.196186129827637 })
-ssi.guide | behind: 100 nodes, step width 0.000 .. 3.921, ended by Singular(-67.75647869639666, Vec3 { x: 16.999968340751895, y: -8.702162550430558e-5, z: -5.196134144231216 })
+ssi.guide | behind: 58 nodes, step width 0.000 .. 4.218, ended by Singular(-67.75646537232471, Vec3 { x: 16.999969922128333, y: -8.267551579630927e-5, z: -5.196135057239327 })
 ssi.branch | branch 1: intersection of plane and torus R=20 r=6 over [-67.7565, 8.0722], closed: false, seed 0 from its start
 ssi.skip | start at [18.391037963100366, -7.617817350434648, -5.9992685651556155] lies on a branch already traced
 ssi.skip | start at [18.391037963100363, 7.617817350434632, -5.9992685651556155] lies on a branch already traced

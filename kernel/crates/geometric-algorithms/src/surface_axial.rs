@@ -42,7 +42,10 @@ use crate::create::{lies_in_plane, on_plane};
 use crate::curve_distance::project;
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
 use crate::surface_surface::{Geometry, Unclosed, orientation};
-use crate::{CoincidentRegion, GeometricAlgorithmsCurve, IntersectionPoint, PointKind, SearchRegion};
+use crate::{
+    CoincidentRegion, CurveIntersection, CurveOverlap, GeometricAlgorithmsCurve, IntersectionError, IntersectionPoint,
+    Orientation, PointKind, SearchRegion,
+};
 
 /// The common axis of two surfaces with a right-handed frame on it: origin on the axis, z along it, x and y across.
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +80,15 @@ impl Axis {
     /// The height of a point along the axis.
     fn height(&self, p: Vec3) -> f64 {
         (p - self.origin).dot(self.z)
+    }
+}
+
+/// True if `s` turns about an axis into itself (see the module): only such a surface has a profile, and a plane is
+/// one about every axis along its normal.
+pub(crate) fn is_of_revolution(s: &Surface) -> bool {
+    match s {
+        Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => true,
+        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => false,
     }
 }
 
@@ -401,93 +413,193 @@ pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -
     about(a, b, &axis, region, tol).map(Some)
 }
 
+/// The profiles of two surfaces about their common axis and how they meet: the one reading of the profiles behind
+/// the whole intersection ([`about`]) and behind the question alone whether the surfaces lie on each other
+/// ([`lying_about`]).
+struct Profiles<'p> {
+    a: &'p Surface,
+    b: &'p Surface,
+    axis: &'p Axis,
+    region: &'p SearchRegion,
+    tol: f64,
+    pa: Profile,
+    pb: Profile,
+    meet: CurveIntersection,
+}
+
+impl<'p> Profiles<'p> {
+    /// The profiles of `a` and `b` about their common axis `axis` ([`common_axis`] over the space of `region`) with
+    /// their intersection. Empty if one of them misses the region.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the intersection of the profiles fails.
+    fn of(
+        a: &'p Surface,
+        b: &'p Surface,
+        axis: &'p Axis,
+        region: &'p SearchRegion,
+        tol: f64,
+    ) -> Result<Option<Profiles<'p>>, IntersectionError> {
+        let (Some(pa), Some(pb)) = (
+            profile(a, axis, region.uv_a, region),
+            profile(b, axis, region.uv_b, region),
+        ) else {
+            return Ok(None);
+        };
+        let meet = pa.curve.intersect_curve(&pb.curve, pa.t0, pa.t1, pb.t0, pb.t1, tol)?;
+        Ok(Some(Profiles {
+            a,
+            b,
+            axis,
+            region,
+            tol,
+            pa,
+            pb,
+            meet,
+        }))
+    }
+
+    /// Adds what the points where the profiles meet turn into about the axis to `geometry`: a circle per point off
+    /// the axis, a point `Touching` on it.
+    ///
+    /// # Errors
+    /// [`Unclosed::Traced`] where a circle does not lie in a plane within the resolutions its exact curve needs;
+    /// [`Unclosed::Failed`] if a fit fails.
+    fn circles(&self, geometry: &mut Geometry) -> Result<(), Unclosed> {
+        let Profiles {
+            a,
+            b,
+            axis,
+            region,
+            tol,
+            pa,
+            pb,
+            meet,
+        } = self;
+        let (a, b, tol) = (*a, *b, *tol);
+        for p in &meet.points {
+            // Against a plane the circle lies in it exactly: at the point of the profile of the plane, which keeps its
+            // height, and on the other profile at the foot of that point. A touch of the profiles within the tolerance
+            // (e.g. over a range of the other profile shorter than the tolerance, where every direction counts as
+            // parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear
+            // resolution has no exact curve in it.
+            let (at, ta, sb) = match (a, b) {
+                (Surface::Plane(_), _) => {
+                    let at = pa.curve.eval(p.t);
+                    (at, p.t, project(&pb.curve, at, pb.t0, pb.t1).0)
+                }
+                (_, Surface::Plane(_)) => {
+                    let at = pb.curve.eval(p.s);
+                    (at, project(&pa.curve, at, pa.t0, pa.t1).0, p.s)
+                }
+                _ => (p.position, p.t, p.s),
+            };
+            let (rho, h) = ((at - axis.origin).dot(axis.x), axis.height(at));
+            // The distance of the point from the axis in the half plane against the tolerance: beyond it on the other
+            // side the point belongs to no profile, within it the circle shrinks to a point on the axis.
+            let on_axis = match classify(rho, tol) {
+                Comparison::Less => continue,
+                Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            if on_axis {
+                let position = axis.at(0.0, h);
+                geometry.points.push(IntersectionPoint {
+                    position,
+                    uv_a: crate::surface_distance::project(a, position, region.uv_a).0,
+                    uv_b: crate::surface_distance::project(b, position, region.uv_b).0,
+                    kind: PointKind::Touching,
+                    hint: None,
+                });
+                continue;
+            }
+            let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.y, axis.z);
+            let c = Circle::new(frame, rho);
+            let circle = Curve::Circle(c);
+            let (la, lb) = (lift(a, axis, &circle, ta)?, lift(b, axis, &circle, sb)?);
+            if !circle.bounding_box(0.0, TAU).intersects(&region.space) {
+                continue;
+            }
+            // A curve on a sphere off its own axis ends at every pole it runs through.
+            let mut stops = Vec::new();
+            for (l, s) in [(&la, a), (&lb, b)] {
+                if !matches!(l, Lift::Exact(_)) {
+                    stops.extend(poles_on(&c, s).into_iter().map(Stop::Pole));
+                }
+            }
+            let lifted = Lifted {
+                curve: &circle,
+                range: (0.0, TAU, true),
+                lifts: [&la, &lb],
+                stops: &stops,
+                contact: p.contact,
+                deviation: 0.0,
+            };
+            emit(Pair { a, b, region, tol }, &lifted, geometry)?;
+        }
+        Ok(())
+    }
+
+    /// How the normals of the surfaces lie on the section `overlap` of the profiles.
+    fn orientation_on(&self, overlap: &CurveOverlap) -> Orientation {
+        let middle = self.pa.curve.eval((overlap.t0 + overlap.t1) / 2.0);
+        orientation(self.a, self.b, middle, self.region)
+    }
+
+    /// See [`lying_about`].
+    fn lying(&self) -> Result<Option<Orientation>, Unclosed> {
+        let Some(first) = self.meet.overlaps.first() else {
+            return Ok(None);
+        };
+        self.circles(&mut Geometry::default())?;
+        Ok(Some(self.orientation_on(first)))
+    }
+}
+
 /// The intersection of two surfaces of revolution about their common axis `axis` ([`common_axis`] over the space of
 /// `region`), see the module.
 ///
 /// # Errors
 /// As [`axial`].
-pub(crate) fn about(
+fn about(a: &Surface, b: &Surface, axis: &Axis, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
+    let Some(profiles) = Profiles::of(a, b, axis, region, tol)? else {
+        return Ok(Geometry::default());
+    };
+    let mut geometry = Geometry::default();
+    profiles.circles(&mut geometry)?;
+    for o in &profiles.meet.overlaps {
+        geometry.regions.push(CoincidentRegion {
+            orientation: profiles.orientation_on(o),
+        });
+    }
+    Ok(geometry)
+}
+
+/// How two surfaces of revolution lie on each other about their common axis `axis` ([`common_axis`] over the space of
+/// `region`): the orientation of the first region of [`about`], empty if it has none. The question alone costs no
+/// curve in a parameter plane where the profiles have no overlap, or nothing but overlaps.
+///
+/// Decision: where the profiles have both an overlap and a point beside it (the tubes of two tori that overlap on one
+/// side and touch on the other), the point still turns into its circle, and a failure there is the answer, as in
+/// [`about`]: merging keeps a pair apart when its question fails, and the same pair must not merge because the
+/// question got cheaper. Without an overlap the answer is no whatever the circles do, so a failed circle no longer
+/// turns it into an error; every caller of the question treats both alike.
+/// Rejected: reading only the overlaps, which merges such a pair; and leaving out the points only where no fit can
+/// fail, a second copy of what [`Profiles::circles`] decides.
+///
+/// # Errors
+/// As [`axial`], the circles only where the profiles also overlap.
+pub(crate) fn lying_about(
     a: &Surface,
     b: &Surface,
     axis: &Axis,
     region: &SearchRegion,
     tol: f64,
-) -> Result<Geometry, Unclosed> {
-    let (Some(pa), Some(pb)) = (
-        profile(a, axis, region.uv_a, region),
-        profile(b, axis, region.uv_b, region),
-    ) else {
-        return Ok(Geometry::default());
+) -> Result<Option<Orientation>, Unclosed> {
+    let Some(profiles) = Profiles::of(a, b, axis, region, tol)? else {
+        return Ok(None);
     };
-    let x = pa.curve.intersect_curve(&pb.curve, pa.t0, pa.t1, pb.t0, pb.t1, tol)?;
-    let mut geometry = Geometry::default();
-    for p in &x.points {
-        // Against a plane the circle lies in it exactly: at the point of the profile of the plane, which keeps its
-        // height, and on the other profile at the foot of that point. A touch of the profiles within the tolerance
-        // (e.g. over a range of the other profile shorter than the tolerance, where every direction counts as
-        // parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear resolution
-        // has no exact curve in it.
-        let (at, ta, sb) = match (a, b) {
-            (Surface::Plane(_), _) => {
-                let at = pa.curve.eval(p.t);
-                (at, p.t, project(&pb.curve, at, pb.t0, pb.t1).0)
-            }
-            (_, Surface::Plane(_)) => {
-                let at = pb.curve.eval(p.s);
-                (at, project(&pa.curve, at, pa.t0, pa.t1).0, p.s)
-            }
-            _ => (p.position, p.t, p.s),
-        };
-        let (rho, h) = ((at - axis.origin).dot(axis.x), axis.height(at));
-        // The distance of the point from the axis in the half plane against the tolerance: beyond it on the other side
-        // the point belongs to no profile, within it the circle shrinks to a point on the axis.
-        let on_axis = match classify(rho, tol) {
-            Comparison::Less => continue,
-            Comparison::Within => true,
-            Comparison::Greater => false,
-        };
-        if on_axis {
-            let position = axis.at(0.0, h);
-            geometry.points.push(IntersectionPoint {
-                position,
-                uv_a: crate::surface_distance::project(a, position, region.uv_a).0,
-                uv_b: crate::surface_distance::project(b, position, region.uv_b).0,
-                kind: PointKind::Touching,
-                hint: None,
-            });
-            continue;
-        }
-        let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.y, axis.z);
-        let c = Circle::new(frame, rho);
-        let circle = Curve::Circle(c);
-        let (la, lb) = (lift(a, axis, &circle, ta)?, lift(b, axis, &circle, sb)?);
-        if !circle.bounding_box(0.0, TAU).intersects(&region.space) {
-            continue;
-        }
-        // A curve on a sphere off its own axis ends at every pole it runs through.
-        let mut stops = Vec::new();
-        for (l, s) in [(&la, a), (&lb, b)] {
-            if !matches!(l, Lift::Exact(_)) {
-                stops.extend(poles_on(&c, s).into_iter().map(Stop::Pole));
-            }
-        }
-        let lifted = Lifted {
-            curve: &circle,
-            range: (0.0, TAU, true),
-            lifts: [&la, &lb],
-            stops: &stops,
-            contact: p.contact,
-            deviation: 0.0,
-        };
-        emit(Pair { a, b, region, tol }, &lifted, &mut geometry)?;
-    }
-    for o in &x.overlaps {
-        let middle = pa.curve.eval((o.t0 + o.t1) / 2.0);
-        geometry.regions.push(CoincidentRegion {
-            orientation: orientation(a, b, middle, region),
-        });
-    }
-    Ok(geometry)
+    profiles.lying()
 }
 
 #[cfg(test)]
@@ -496,7 +608,7 @@ mod tests {
     use pm_numerics::{Box2, Vec2};
 
     use super::*;
-    use crate::{BranchEnds, Contact, GeometricAlgorithmsSurface, Hints};
+    use crate::{BranchEnds, Contact, CurvePoint, GeometricAlgorithmsSurface, Hints};
 
     use crate::surface_test_support::{TOL, frame, on_both, region, same_as_traced};
 
@@ -656,6 +768,127 @@ mod tests {
             "{:?}",
             x.branches[0]
         );
+    }
+
+    /// The surfaces and the region of a question about their common axis, for [`about`] and [`lying_about`] alike.
+    fn both_answers(a: &Surface, b: &Surface, r: &SearchRegion) -> (Option<Orientation>, Option<Orientation>) {
+        let axis = common_axis(a, b, &r.space, TOL).expect("a common axis");
+        let whole = about(a, b, &axis, r, TOL).expect("a closed form");
+        let alone = lying_about(a, b, &axis, r, TOL).expect("a closed form");
+        (whole.regions.first().map(|g| g.orientation), alone)
+    }
+
+    /// A torus about the z axis whose tube is the circle in the half plane, with the range `v` of its parameter v.
+    fn tube(v: (f64, f64)) -> (Surface, Box2) {
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 5.0, 1.0));
+        (torus, Box2::new(Vec2::new(0.0, v.0), Vec2::new(TAU, v.1)))
+    }
+
+    #[test]
+    fn the_question_alone_answers_as_the_whole_intersection() {
+        let z = Vec3::Z;
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, z), 2.0));
+        let turned = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 1.0), -z), 2.0));
+        let wider = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, z), 3.0));
+        let cone = Surface::Cone(Cone::new(frame(Vec3::ZERO, z), 2.0, 0.4));
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, z), 2.0));
+        let tilted = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::new(0.3, 0.2, 1.0)), 2.0));
+        let flat = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.0), z)));
+        let cases = [
+            (&cylinder, &turned, true),
+            (&cylinder, &wider, false),
+            (&cylinder, &cone, false),
+            (&cylinder, &sphere, false),
+            (&cylinder, &flat, false),
+            (&sphere, &tilted, true),
+            (&tilted, &sphere, true),
+            (&sphere, &flat, false),
+        ];
+        for (a, b, lying) in cases {
+            let (whole, alone) = both_answers(a, b, &region(a, b));
+            assert_eq!(alone, whole, "{a:?} against {b:?}");
+            assert_eq!(alone.is_some(), lying, "{a:?} against {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_of_the_profiles_beside_an_overlap_keeps_the_answer_of_the_whole_intersection() {
+        // Two ranges of the tube, overlapping on [3, 4] and touching where the second ends a period after the first
+        // starts: the circle of a point beside the region of the overlap.
+        let (a, range_a) = tube((0.0, 4.0));
+        let (b, range_b) = tube((3.0, TAU));
+        let mut r = region(&a, &b);
+        (r.uv_a, r.uv_b) = (range_a, range_b);
+        let axis = common_axis(&a, &b, &r.space, TOL).expect("a common axis");
+        let profiles = Profiles::of(&a, &b, &axis, &r, TOL)
+            .expect("the profiles meet")
+            .expect("both in the region");
+        assert_eq!(profiles.meet.overlaps.len(), 1);
+        assert_eq!(profiles.meet.points.len(), 1);
+        let (whole, alone) = both_answers(&a, &b, &r);
+        assert_eq!(alone, whole);
+        assert_eq!(alone, Some(Orientation::Same));
+    }
+
+    #[test]
+    fn a_circle_that_fails_beside_an_overlap_keeps_the_pair_from_lying_on_each_other() {
+        // The state of a pair whose point beside an overlap fails, from the profiles of a plane and a cylinder that
+        // the plane does not stand square on: the circle at the point lies off the plane by more than its exact curve
+        // there allows. No two real profiles of this pair have an overlap; the decision is what is under test.
+        let tilted = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::new(0.3, 0.0, 1.0))));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let r = region(&tilted, &cylinder);
+        let axis = Axis::new(Vec3::ZERO, Vec3::Z, Vec3::X);
+        let line = |d: Vec3| Curve::Line(Line::new(axis.at(2.0, 0.0), d));
+        let profile = |d: Vec3| Profile {
+            curve: line(d),
+            t0: 0.0,
+            t1: 1.0,
+        };
+        let point = CurvePoint {
+            t: 0.0,
+            s: 0.0,
+            position: axis.at(2.0, 0.0),
+            contact: Contact::Transversal,
+        };
+        let overlap = CurveOverlap {
+            t0: 0.5,
+            t1: 1.0,
+            s0: 0.5,
+            s1: 1.0,
+            same_direction: true,
+            deviation: 0.0,
+        };
+        let with = |points: Vec<CurvePoint>| Profiles {
+            a: &tilted,
+            b: &cylinder,
+            axis: &axis,
+            region: &r,
+            tol: TOL,
+            pa: profile(axis.x),
+            pb: profile(axis.z),
+            meet: CurveIntersection {
+                points,
+                overlaps: vec![overlap],
+            },
+        };
+        assert!(matches!(with(vec![point]).lying(), Err(Unclosed::Traced)));
+        assert!(matches!(with(Vec::new()).lying(), Ok(Some(_))));
+    }
+
+    #[test]
+    fn only_surfaces_that_turn_into_themselves_are_of_revolution() {
+        let z = Vec3::Z;
+        for s in [
+            Surface::Plane(Plane::new(frame(Vec3::ZERO, z))),
+            Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, z), 2.0)),
+            Surface::Cone(Cone::new(frame(Vec3::ZERO, z), 2.0, 0.4)),
+            Surface::Sphere(Sphere::new(frame(Vec3::ZERO, z), 2.0)),
+            Surface::Torus(Torus::new(frame(Vec3::ZERO, z), 5.0, 1.0)),
+        ] {
+            assert!(is_of_revolution(&s), "{s:?}");
+        }
+        assert!(!is_of_revolution(&crate::surface_test_support::growing_blend()));
     }
 
     #[test]

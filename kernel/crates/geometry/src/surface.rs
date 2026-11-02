@@ -799,7 +799,10 @@ mod tests {
             for k in 0..=50 {
                 let t = breaks[1] * f64::from(k) / 50.0;
                 let (f, e) = (pcurve.eval(t), Vec2::new(t, sin(3.0 * t)));
-                assert!(s.eval(f.x, f.y).dist(s.eval(e.x, e.y)) <= crate::FIT_ACCURACY, "at {t}");
+                assert!(
+                    s.eval(f.x, f.y).dist(s.eval(e.x, e.y)) <= crate::FIT_TRUE_ACCURACY,
+                    "at {t}"
+                );
             }
             if let Some(w) = winding {
                 assert!(

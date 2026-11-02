@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "52abd2c7a4f70758",
+  "hash": "24abbb1e0380a7b8",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,58 +13,58 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 382095.862054184,
-      "area": 34365.68764667246,
+      "volume": 382095.86197922245,
+      "area": 34365.68764184458,
       "centroid": [
-        1.2258675173050515e-10,
-        3.978749397006223e-10,
-        -75.22830770417205
+        7.17015292625578e-11,
+        -2.2774704707849078e-10,
+        -75.22830770635471
       ],
       "min": [
-        -50.00198893527249,
-        -50.00050911361209,
+        -50.00854091998127,
+        -50.00311194602295,
         -100.0
       ],
       "max": [
         50.000000001762146,
-        50.00244267324448,
-        -28.37336752683405
+        50.00361376956735,
+        -28.37130268007938
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
-        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›"
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›"
       ]
     },
     {
-      "name": "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›)›",
+      "name": "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›)›",
       "solid": true,
       "shells": 1,
       "faces": 3,
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 382095.8620541841,
-      "area": 34365.687646672464,
+      "volume": 382095.86197922216,
+      "area": 34365.687641844575,
       "centroid": [
-        1.225809093986785e-10,
-        -3.9787803379678216e-10,
-        75.22830770417205
+        7.17004814895783e-11,
+        2.2774318623455456e-10,
+        75.22830770635474
       ],
       "min": [
-        -50.00198893527249,
-        -50.002442673244474,
-        28.373367526834063
+        -50.00854091998127,
+        -50.00361376956736,
+        28.37130268007934
       ],
       "max": [
         50.000000001762146,
-        50.000509113612104,
+        50.00311194602294,
         100.0
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
         "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
-        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›"
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›"
       ]
     }
   ],
@@ -78,8 +78,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 147,
-        "Projections": 2,
+        "CurveEvaluations": 145,
         "SurfaceEvaluations": 132
       }
     },
@@ -94,18 +93,18 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 14,
-        "CurveEvaluations": 8684,
+        "CurveEvaluations": 7675,
         "CurveSurfaceIntersections": 26,
         "FaceIntersections": 1,
         "LeafCopies": 5,
-        "MarchingSteps": 436,
-        "NewtonSolves": 1108,
-        "NewtonSteps": 1383,
-        "Projections": 797,
-        "QuadratureIntervals": 220,
-        "RootSteps": 882,
+        "MarchingSteps": 316,
+        "NewtonSolves": 688,
+        "NewtonSteps": 935,
+        "Projections": 846,
+        "QuadratureIntervals": 160,
+        "RootSteps": 958,
         "SubdivisionPairs": 123,
-        "SurfaceEvaluations": 12606,
+        "SurfaceEvaluations": 8727,
         "SurfaceIntersections": 1
       }
     }

@@ -4,11 +4,11 @@ fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 2.0, y: -
 fold.surface | cylinder r=2
 fold.facing | normal Vec3 { x: -0.7071067811865476, y: -0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: -0.7071067811865475, y: -0.7071067811865475, z: 0.0 }: reversed false
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: -5.4503418765667024e-11, y: -3.481928125774903e-13 }]), radius 2
+procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: 7.164891601363928e-11, y: 3.491822918235066e-13 }]), radius 2
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 144 spans, deviation 5.047e-7, of the contact points 5.031e-7
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 4.4769897001882373e-13, y: -5.426143647547212e-11 }, Vec2 { x: -60.0, y: -25.16825502692595 }]), radius 2
+procedural.first | start Edge([Vec2 { x: -2.8935786272185093e-13, y: 6.753801362099842e-11 }, Vec2 { x: -60.0, y: -25.16825502692595 }]), radius 2
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 146 spans, deviation 9.619e-7, of the contact points 9.574e-7
 blend.B1 | cylinder r=2: normal_reversed false, radius 2, width 2.0000
@@ -19,7 +19,7 @@ blend.B2 | piece 0 side 0 on FaceId(1): [Entering]; piece 0 side 1 on FaceId(4):
 blend.B6 | 4 pieces, 18 curves, 15 corners, supports [FaceId(0), FaceId(1), FaceId(4)]
 blend.C1 | 15 corners became vertices, 6 edges of the body split at them, 18 curves became edges
 ssi.no-closed-form | cylinder r=2 x nurbs surface degree (3, 3) with 6 × 6 points, rational: no closed form applies to this position
-ssi.region | a = cylinder r=2, b = nurbs surface degree (3, 3) with 6 × 6 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.11106369471665291, y: -0.11108170816587674 }, max: Vec2 { x: 3.1110636947006713, y: 3.111081708143811 } }
+ssi.region | a = cylinder r=2, b = nurbs surface degree (3, 3) with 6 × 6 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.1110636946576675, y: -0.11108170809693142 }, max: Vec2 { x: 3.1110636946715373, y: 3.1110817081068936 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
@@ -34,14 +34,14 @@ ssi.subdivide | level 10: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 11: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 12: 2 away, 0 split, 0 leaf, 0 suspicious
 ssi.rim | nurbs degree 3 with 6 points, rational along u over [-0.1111, 0.2917] at v = 0.0903, f = d ∘ C by Lipschitz, L = 40.2590 (bound of |C′|), leaf width 2.48e-6
-num.find-in | 0: t = 0.00934479, f = 3.521e-6
+num.find-in | 0: t = 0.00934479, f = 3.520e-6
 1: t = 0.00934556, f = -1.929e-5
-2: t = 0.00934479, f = 3.521e-6
+2: t = 0.00934479, f = 3.520e-6
 3: t = 0.00934491, f = 1.581e-12
 num.find-in | 0: t = 0.10740514, f = -1.375e-5
-1: t = 0.10740591, f = 6.910e-6
-2: t = 0.10740591, f = 6.910e-6
-3: t = 0.10740565, f = 4.383e-12
+1: t = 0.10740591, f = 6.912e-6
+2: t = 0.10740591, f = 6.912e-6
+3: t = 0.10740565, f = 4.385e-12
 num.isolate | depth 0: 1 parts of reach h = 0.20138, L·h + ε = 8.10748: 0 excluded, 1 halved, 0 leaves (width 2.48e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.10069, L·h + ε = 4.05374: 0 excluded, 2 halved, 0 leaves (width 2.48e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.05035, L·h + ε = 2.02687: 2 excluded, 2 halved, 0 leaves (width 2.48e-6)
@@ -86,22 +86,22 @@ num.find-in | 0: t = 0.00934491, f = -2.969e1
 21: t = 0.05716347, f = 3.352e-5
 22: t = 0.05716338, f = -6.401e-5
 23: t = 0.05716343, f = -1.525e-5
-24: t = 0.05716345, f = 9.137e-6
-25: t = 0.05716344, f = -3.054e-6
-26: t = 0.05716344, f = 3.042e-6
-27: t = 0.05716344, f = -6.419e-9
-28: t = 0.05716344, f = 1.518e-6
-29: t = 0.05716344, f = 7.556e-7
-30: t = 0.05716344, f = 3.746e-7
-31: t = 0.05716344, f = 1.841e-7
-32: t = 0.05716344, f = 8.883e-8
-33: t = 0.05716344, f = 4.120e-8
-34: t = 0.05716344, f = 1.739e-8
-35: t = 0.05716344, f = 5.487e-9
-36: t = 0.05716344, f = -4.663e-10
-37: t = 0.05716344, f = 2.510e-9
-38: t = 0.05716344, f = 1.022e-9
-39: t = 0.05716344, f = 2.778e-10
+24: t = 0.05716345, f = 9.136e-6
+25: t = 0.05716344, f = -3.055e-6
+26: t = 0.05716344, f = 3.040e-6
+27: t = 0.05716344, f = -7.455e-9
+28: t = 0.05716344, f = 1.517e-6
+29: t = 0.05716344, f = 7.545e-7
+30: t = 0.05716344, f = 3.735e-7
+31: t = 0.05716344, f = 1.830e-7
+32: t = 0.05716344, f = 8.779e-8
+33: t = 0.05716344, f = 4.017e-8
+34: t = 0.05716344, f = 1.636e-8
+35: t = 0.05716344, f = 4.451e-9
+36: t = 0.05716344, f = -1.502e-9
+37: t = 0.05716344, f = 1.475e-9
+38: t = 0.05716344, f = -1.351e-11
+39: t = 0.05716344, f = 7.306e-10
 ssi.rim-done | zeros at t = [0.009345, 0.107406]
 ssi.rim | nurbs degree 3 with 6 points, rational along u over [-0.1111, 0.0903] at v = 0.2917, f = d ∘ C by Lipschitz, L = 40.0769 (bound of |C′|), leaf width 2.50e-6
 num.isolate | depth 0: 1 parts of reach h = 0.10069, L·h + ε = 4.03540: 1 excluded, 0 halved, 0 leaves (width 2.50e-6)
@@ -116,14 +116,14 @@ num.isolate | depth 0: 1 parts of reach h = 0.10069, L·h + ε = 3.34217: 1 excl
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
 ssi.rim | nurbs degree 3 with 6 points, rational along v over [-0.1111, 0.2917] at u = 0.0903, f = d ∘ C by Lipschitz, L = 39.9580 (bound of |C′|), leaf width 2.50e-6
-num.find-in | 0: t = 0.00935425, f = 9.924e-6
+num.find-in | 0: t = 0.00935425, f = 9.923e-6
 1: t = 0.00935501, f = -1.288e-5
-2: t = 0.00935425, f = 9.924e-6
+2: t = 0.00935425, f = 9.923e-6
 3: t = 0.00935458, f = 1.257e-11
-num.find-in | 0: t = 0.10739494, f = -8.435e-7
+num.find-in | 0: t = 0.10739494, f = -8.409e-7
 1: t = 0.10739571, f = 1.982e-5
-2: t = 0.10739494, f = -8.435e-7
-3: t = 0.10739498, f = 6.573e-14
+2: t = 0.10739494, f = -8.409e-7
+3: t = 0.10739498, f = 6.528e-14
 num.isolate | depth 0: 1 parts of reach h = 0.20139, L·h + ε = 8.04695: 0 excluded, 1 halved, 0 leaves (width 2.50e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.10069, L·h + ε = 4.02347: 0 excluded, 2 halved, 0 leaves (width 2.50e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.05035, L·h + ε = 2.01174: 2 excluded, 2 halved, 0 leaves (width 2.50e-6)
@@ -168,22 +168,22 @@ num.find-in | 0: t = 0.00935458, f = -2.969e1
 21: t = 0.05716360, f = 1.616e-4
 22: t = 0.05716350, f = 6.414e-5
 23: t = 0.05716346, f = 1.541e-5
-24: t = 0.05716343, f = -8.959e-6
-25: t = 0.05716345, f = 3.224e-6
-26: t = 0.05716344, f = -2.868e-6
-27: t = 0.05716344, f = 1.782e-7
-28: t = 0.05716344, f = -1.345e-6
-29: t = 0.05716344, f = -5.832e-7
-30: t = 0.05716344, f = -2.025e-7
-31: t = 0.05716344, f = -1.212e-8
-32: t = 0.05716344, f = 8.306e-8
-33: t = 0.05716344, f = 3.547e-8
-34: t = 0.05716344, f = 1.167e-8
-35: t = 0.05716344, f = -2.254e-10
-36: t = 0.05716344, f = 5.724e-9
-37: t = 0.05716344, f = 2.749e-9
-38: t = 0.05716344, f = 1.262e-9
-39: t = 0.05716344, f = 5.182e-10
+24: t = 0.05716343, f = -8.960e-6
+25: t = 0.05716345, f = 3.223e-6
+26: t = 0.05716344, f = -2.869e-6
+27: t = 0.05716344, f = 1.774e-7
+28: t = 0.05716344, f = -1.346e-6
+29: t = 0.05716344, f = -5.841e-7
+30: t = 0.05716344, f = -2.034e-7
+31: t = 0.05716344, f = -1.301e-8
+32: t = 0.05716344, f = 8.217e-8
+33: t = 0.05716344, f = 3.458e-8
+34: t = 0.05716344, f = 1.078e-8
+35: t = 0.05716344, f = -1.114e-9
+36: t = 0.05716344, f = 4.835e-9
+37: t = 0.05716344, f = 1.861e-9
+38: t = 0.05716344, f = 3.735e-10
+39: t = 0.05716344, f = -3.701e-10
 ssi.rim-done | zeros at t = [0.009355, 0.107395]
 ssi.rim | nurbs degree 3 with 6 points, rational along v over [-0.1111, 0.0903] at u = 0.2917, f = d ∘ C by Lipschitz, L = 39.9110 (bound of |C′|), leaf width 2.51e-6
 num.isolate | depth 0: 1 parts of reach h = 0.10069, L·h + ε = 4.01874: 1 excluded, 0 halved, 0 leaves (width 2.51e-6)
@@ -209,7 +209,7 @@ ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=2 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.04975587484074972, y: -1.5251138014305297 }, max: Vec2 { x: 3.093593353305421, y: 1.5318000234208935 } }
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.04975587484074971, y: -1.525113801420028 }, max: Vec2 { x: 3.093593353305421, y: 1.5318000234103526 } }
 ssi.subdivide | level 0: 307 away, 0 split, 3 leaf, 0 suspicious
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0029] at v = 0.0000, f = d ∘ C by Lipschitz, L = 36.2402 (bound of |C′|), leaf width 2.76e-6
 num.find-in | 0: t = 2.99943936, f = -1.771e-5
@@ -238,7 +238,7 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 num.find-in | 0: t = 2.99978380, f = -1.506e-5
 1: t = 2.99978480, f = 2.092e-5
 2: t = 2.99978380, f = -1.506e-5
-3: t = 2.99978422, f = 3.133e-12
+3: t = 2.99978422, f = 3.148e-12
 num.isolate | depth 0: 1 parts of reach h = 0.03271, L·h + ε = 1.18362: 0 excluded, 1 halved, 0 leaves (width 2.76e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.01636, L·h + ε = 0.59181: 1 excluded, 1 halved, 0 leaves (width 2.76e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.00818, L·h + ε = 0.29591: 1 excluded, 1 halved, 0 leaves (width 2.76e-6)
@@ -261,7 +261,7 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 num.find-in | 0: t = 2.99623203, f = -3.323e-5
 1: t = 2.99623299, f = 1.615e-6
 2: t = 2.99623299, f = 1.615e-6
-3: t = 2.99623294, f = 2.842e-14
+3: t = 2.99623294, f = 3.553e-14
 num.isolate | depth 0: 1 parts of reach h = 0.03125, L·h + ε = 1.14719: 0 excluded, 1 halved, 0 leaves (width 2.72e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.01562, L·h + ε = 0.57360: 1 excluded, 1 halved, 0 leaves (width 2.72e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.00781, L·h + ε = 0.28680: 1 excluded, 1 halved, 0 leaves (width 2.72e-6)
@@ -286,35 +286,35 @@ ssi.rim | circle r=2.0000000002131513 along v over [0.0000, 1.5318] at u = 3.002
 ssi.roots | 12 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 2.842e-14
+0: |r| = 3.553e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9995
-ssi.guide | ahead: 62 nodes, step width 0.100 .. 0.100, ended by Boundary(6.11672841322369, None)
+ssi.guide | ahead: 31 nodes, step width 0.200 .. 0.201, ended by Boundary(6.116728417732664, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along nurbs degree 3 with 6 points, rational and plane over [0.0000, 6.1167], closed: false, seed 0 from its start
-ssi.skip | start at [60.0, -1.1009382294702164e-10, 19.99704042870604] lies on a branch already traced
+ssi.skip | start at [60.0, -1.1009404499162656e-10, 19.997040428714147] lies on a branch already traced
 ssi.skip | start at [60.000000000004334, 0.4697616448676407, 21.28597716140107] lies on a branch already traced
-ssi.skip | start at [60.00000000000314, 3.2271513062479045, 21.577736493091344] lies on a branch already traced
+ssi.skip | start at [60.00000000000315, 3.2271513062312573, 21.57773649310429] lies on a branch already traced
 ssi.skip | start at [60.0, 1.0527917417128307, 21.760106268502472] lies on a branch already traced
 ssi.skip | start at [60.0, 2.9472082582871706, 21.760106268502472] lies on a branch already traced
-ssi.skip | start at [60.00000000000181, 1.6616045366747283, 21.969986322012307] lies on a branch already traced
+ssi.skip | start at [59.99999999992122, 1.6616045365951186, 21.969986321995183] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.04975587484074972, y: -1.5251138014305297 }, max: Vec2 { x: 3.093593353305421, y: 1.5318000234208935 } }
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.04975587484074971, y: -1.525113801420028 }, max: Vec2 { x: 3.093593353305421, y: 1.5318000234103526 } }
 ssi.subdivide | level 0: 310 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0532470948405297, y: -1.6834835697719739 }, max: Vec2 { x: 3.12088508645664, y: 1.6900288099710785 } }
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.053247094840529724, y: -1.6834835697641288 }, max: Vec2 { x: 3.12088508645664, y: 1.690028809962903 } }
 ssi.subdivide | level 0: 648 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0532470948405297, y: -1.6834835697719739 }, max: Vec2 { x: 3.12088508645664, y: 1.6900288099710785 } }
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.053247094840529724, y: -1.6834835697641288 }, max: Vec2 { x: 3.12088508645664, y: 1.690028809962903 } }
 ssi.subdivide | level 0: 641 away, 0 split, 7 leaf, 0 suspicious
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = 0.0000, f = d ∘ C by Lipschitz, L = 36.5148 (bound of |C′|), leaf width 2.74e-6
 num.find-in | 0: t = 2.99793333, f = -1.195e-5
@@ -364,7 +364,7 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 num.find-in | 0: t = 2.98724842, f = -2.271e-5
 1: t = 2.98724937, f = 1.194e-5
 2: t = 2.98724937, f = 1.194e-5
-3: t = 2.98724905, f = 1.869e-12
+3: t = 2.98724905, f = 1.855e-12
 num.isolate | depth 0: 1 parts of reach h = 0.01562, L·h + ε = 0.57952: 0 excluded, 1 halved, 0 leaves (width 2.70e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.00781, L·h + ε = 0.28976: 1 excluded, 1 halved, 0 leaves (width 2.70e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.00391, L·h + ε = 0.14488: 1 excluded, 1 halved, 0 leaves (width 2.70e-6)
@@ -433,17 +433,17 @@ ssi.rim | circle r=2 along v over [-1.5708, 0.0000] at u = 3.0029, f = d ∘ C b
 ssi.roots | 25 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
-0: |r| = 1.869e-12
+0: |r| = 1.855e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9953
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 69 nodes, step width 0.000 .. 0.102, ended by Boundary(-6.774496269375747, None)
+ssi.guide | behind: 34 nodes, step width 0.199 .. 0.204, ended by Boundary(-6.774496270978556, None)
 ssi.branch | branch 0: intersection of blend along nurbs degree 3 with 6 points, rational and plane over [-6.7745, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [0.5212956590058915, 60.00000000000361, 19.248239273358184] lies on a branch already traced
-ssi.skip | start at [-2.390096787152629e-9, 60.0, 20.60616857817305] lies on a branch already traced
-ssi.skip | start at [3.6199980040113937, 60.00000000000125, 21.789024863554964] lies on a branch already traced
+ssi.skip | start at [-2.390096787152629e-9, 59.99999999999998, 20.606168578174017] lies on a branch already traced
+ssi.skip | start at [3.6199980040021886, 60.00000000000124, 21.78902486356779] lies on a branch already traced
 ssi.skip | start at [3.47777427102458, 60.00000000000001, 21.96532301908048] lies on a branch already traced
 ssi.skip | start at [0.6522910067571399, 60.00000000000196, 22.096512785304395] lies on a branch already traced
-ssi.skip | start at [2.1735675191776713, 59.99999999999426, 22.615689555502023] lies on a branch already traced
+ssi.skip | start at [2.173567519162506, 59.99999999999446, 22.615689555503376] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 3 cuts: piece 0 x Face(FaceId(5)), piece 1 x Face(FaceId(2)), piece 2 x Face(FaceId(3)); 27 points

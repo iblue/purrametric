@@ -79,9 +79,14 @@ pub(crate) fn merges_faces(world: &World, a: FaceId, b: FaceId) -> bool {
 /// apart. Merging is a
 /// simplification of a valid result, and faces side by side on one surface are allowed.
 ///
+/// Decision: a pair without a closed form of the question is skipped before the extents of its faces, a pass over
+/// their edges that such a pair does not read: a round has a blend on one side of nearly every pair.
+/// Rejected: skipping it in [`FaceAlgorithmsFaceRef::shares_surface_with`], which takes the extents as computed.
+///
 /// # Cost
-/// O(edges · log) for the pairs, the extent of every face of a pair once ([`FaceAlgorithmsFaceRef::extent`]) and a
-/// closed form per pair, see [`FaceAlgorithmsFaceRef::shares_surface_with`].
+/// O(edges · log) for the pairs, the extent of every face of a pair with a closed form once
+/// ([`FaceAlgorithmsFaceRef::extent`]) and that closed form per pair, see
+/// [`FaceAlgorithmsFaceRef::shares_surface_with`].
 fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
     let mut pairs: BTreeSet<(FaceId, FaceId)> = BTreeSet::new();
     for &e in edges {
@@ -105,7 +110,8 @@ fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
             if fa.surface() == fb.surface() {
                 return fa.facing() == fb.facing();
             }
-            matches!(fa.shares_surface_with(fb, [&extent(a), &extent(b)]), Ok(true))
+            fa.surface().has_closed_form_with(fb.surface())
+                && matches!(fa.shares_surface_with(fb, [&extent(a), &extent(b)]), Ok(true))
         })
         .collect();
     let faces: Vec<FaceId> = shared

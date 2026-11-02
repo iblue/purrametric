@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "88edd7c91d42bab3",
+  "hash": "5af83a2f8d33f32a",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 92,
       "vertices": 52,
       "genus": 0,
-      "volume": 10737478.89239681,
-      "area": 422100.4046223394,
+      "volume": 10737478.892407157,
+      "area": 422100.40462266817,
       "centroid": [
-        16.471796695756638,
-        -32.66126775759466,
-        65.55873213157791
+        16.471796695725196,
+        -32.661267757659516,
+        65.55873213165928
       ],
       "min": [
         -188.4254876999628,
@@ -28,7 +28,7 @@
       "max": [
         297.5745123000372,
         161.32649844537968,
-        267.0
+        267.00000000000006
       ],
       "faceNames": [
         "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4))) Right, Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))) Left, Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Right, Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Left)›)",
@@ -182,17 +182,17 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 79,
-        "CurveEvaluations": 66403,
+        "CurveEvaluations": 11519,
         "CurveSurfaceIntersections": 188,
-        "Fits": 20,
+        "Fits": 12,
         "LeafCopies": 38,
         "NewtonSolves": 4,
         "NewtonSteps": 4,
-        "Projections": 341,
+        "Projections": 337,
         "QuadratureIntervals": 528,
         "RootSteps": 8954,
         "SubdivisionPairs": 36,
-        "SurfaceEvaluations": 96959,
+        "SurfaceEvaluations": 10815,
         "SurfaceIntersections": 60
       }
     },
@@ -200,17 +200,17 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 44,
-        "CurveEvaluations": 5822,
+        "CurveEvaluations": 5816,
         "CurveSurfaceIntersections": 30,
         "LeafCopies": 51,
         "MarchingSteps": 256,
-        "NewtonSolves": 713,
-        "NewtonSteps": 976,
-        "Projections": 280,
+        "NewtonSolves": 617,
+        "NewtonSteps": 852,
+        "Projections": 274,
         "QuadratureIntervals": 1348,
         "RootSteps": 557,
         "SubdivisionPairs": 30,
-        "SurfaceEvaluations": 10019,
+        "SurfaceEvaluations": 9323,
         "SurfaceIntersections": 8
       }
     }

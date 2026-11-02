@@ -1198,7 +1198,7 @@ mod tests {
         let (continued, deviation) = ellipse
             .continued_pcurve(&cylinder, &turned, (0.5, 3.0), 0.5, LINEAR_RESOLUTION)
             .expect("a smooth curve");
-        assert!(deviation <= FIT_ACCURACY);
+        assert!(deviation <= pm_geometry::FIT_TRUE_ACCURACY);
         follows(&ellipse, &cylinder, &continued, 0.5, 3.0);
         assert!(
             (continued.eval(0.5) - turned.eval(0.5)).length() <= LINEAR_RESOLUTION,

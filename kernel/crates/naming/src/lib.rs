@@ -56,6 +56,18 @@ pub const NAME_AROUND_LIMIT: usize = 8;
 /// the unchanged one. Bounds the index for faces of very many parts.
 pub const NAME_ROOT_LIMIT: usize = 16;
 
+/// How close two numbers of the boxes of members ranked by their location may lie and still count as the same place,
+/// as a fraction of the diagonal of the boxes of those members: 1/500.
+///
+/// A box is no measurement of an object but a bound on it: over a curve it is the hull of the control points of a piece,
+/// which exceeds a curve of radius R by about its sagitta, R · θ²/8 for a piece that turns by θ. Between nodes of
+/// tracing (θ about a tenth of a radian) that is about 1/800 of a radius, and it moves with the nodes. A
+/// difference of this order does not say where a member lies: two twins that mirror each other have the same extent
+/// across the mirror, whatever the numbers of their boxes say. Twice the sagitta leaves a margin. Larger, and a real
+/// offset of a small member in a large group would no longer count; it then only moves on to the next number of the
+/// box. Depends on how far the pieces of a curve turn, not on the size of the group.
+pub const NAME_RANK_BOX_SLACK: f64 = 1.0 / 500.0;
+
 /// Margin of the Jaccard similarity within which members count as equally good in matching, as a fraction 1/n of n
 /// = this number: similarities are fractions of counts and are compared as such, without rounding.
 ///

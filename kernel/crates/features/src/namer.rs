@@ -30,7 +30,8 @@
 //! The key arises in two stages: the **neighbourhood** (the names around every member as they are at the start of the
 //! step, without what all members share, without ambiguous names, the smallest
 //! [`pm_naming::NAME_AROUND_LIMIT`]), and where it does not tell members apart, the **location** (the rank by the
-//! bounding box in the coordinate system of the location, lexicographically by min and max, compared exactly). Members whose boxes agree within the linear
+//! bounding box in the coordinate system of the location, lexicographically by min and max, numbers within the slack
+//! of a box counting as the same place, see [`SplitGroup::ranked`]). Members whose boxes agree within the linear
 //! resolution are marked ambiguous: nothing tells them apart reliably, so references to them are not allowed.
 //!
 //! Why neighbourhood before location: it belongs to what the feature creates and does not depend on dimensions; a

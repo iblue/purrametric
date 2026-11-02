@@ -35,8 +35,12 @@ axis = [1.0, 0.2, 0.0]
 pieces = 1
 points = 2
 
+# Raised from 7300 and 1000 when steps of the march stopped failing at their bound. The march itself got cheaper (57 to
+# 53 steps); nearly all of the budget goes to the refinement of pieces near the knot lines of the patch, where a quintic
+# cannot follow the jump of the third derivative: 59 guide nodes grew to 451 pieces before, 55 grow to 624 now, and how
+# many depends on how the nodes fall against those lines.
 [budget]
-surface_evaluations = 7300
+surface_evaluations = 9700
 subdivision_pairs = 1
-newton_solves = 1000
+newton_solves = 1300
 time_ms = 10.0

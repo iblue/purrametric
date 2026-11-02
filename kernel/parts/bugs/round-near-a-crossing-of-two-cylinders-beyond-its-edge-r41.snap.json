@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "078c7147624201fa",
+  "hash": "524b8c49132d1b3e",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -81,22 +81,22 @@
       "edges": 76,
       "vertices": 40,
       "genus": 0,
-      "volume": 4052121.1969957226,
-      "area": 148227.58308424117,
+      "volume": 4052121.1970020635,
+      "area": 148227.58308466533,
       "centroid": [
-        -3.471682556679984e-16,
-        -98.13167633655402,
-        127.40749675298544
+        -2.4797732547675374e-16,
+        -98.13167633670469,
+        127.40749675314379
       ],
       "min": [
-        -54.57451230003722,
+        -54.57451230003721,
         -252.67350155462032,
         -7.105427357601002e-15
       ],
       "max": [
-        54.57451230003722,
+        54.57451230003721,
         45.67350155462034,
-        267.0
+        267.00000000000006
       ],
       "faceNames": [
         "Extrude 3 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Right, Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Right, Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Right, Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Right)›)",
@@ -246,17 +246,17 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 79,
-        "CurveEvaluations": 66403,
+        "CurveEvaluations": 11519,
         "CurveSurfaceIntersections": 188,
-        "Fits": 20,
+        "Fits": 12,
         "LeafCopies": 38,
         "NewtonSolves": 4,
         "NewtonSteps": 4,
-        "Projections": 341,
+        "Projections": 337,
         "QuadratureIntervals": 528,
         "RootSteps": 8954,
         "SubdivisionPairs": 36,
-        "SurfaceEvaluations": 96959,
+        "SurfaceEvaluations": 10815,
         "SurfaceIntersections": 60
       }
     },
@@ -271,11 +271,11 @@
       "counters": {
         "CandidatePairs": 116,
         "Classifications": 58,
-        "CurveEvaluations": 4262,
+        "CurveEvaluations": 4259,
         "CurveSurfaceIntersections": 62,
         "FaceIntersections": 33,
         "LeafCopies": 105,
-        "Projections": 354,
+        "Projections": 351,
         "QuadratureIntervals": 792,
         "RootSteps": 8,
         "SubdivisionPairs": 16,
@@ -287,19 +287,19 @@
       "feature": "Fillet 5",
       "counters": {
         "Classifications": 140,
-        "CurveEvaluations": 146952,
+        "CurveEvaluations": 102304,
         "CurveSurfaceIntersections": 706,
-        "Fits": 20,
+        "Fits": 16,
         "LeafCopies": 40,
-        "MarchingSteps": 8152,
-        "NewtonSolves": 24190,
-        "NewtonSteps": 29340,
+        "MarchingSteps": 8144,
+        "NewtonSolves": 20102,
+        "NewtonSteps": 24454,
         "NotConverged": 1,
-        "Projections": 10874,
-        "QuadratureIntervals": 8616,
-        "RootSteps": 55979,
-        "SubdivisionPairs": 4344,
-        "SurfaceEvaluations": 315167,
+        "Projections": 9783,
+        "QuadratureIntervals": 8584,
+        "RootSteps": 55999,
+        "SubdivisionPairs": 4368,
+        "SurfaceEvaluations": 204645,
         "SurfaceIntersections": 162
       }
     }

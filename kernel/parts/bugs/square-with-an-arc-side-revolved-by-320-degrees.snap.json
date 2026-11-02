@@ -51,8 +51,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 578,
-        "Projections": 10,
+        "CurveEvaluations": 572,
+        "Projections": 4,
         "QuadratureIntervals": 12,
         "SurfaceEvaluations": 488
       }
