@@ -235,6 +235,42 @@ impl FundamentalForms {
         self.l * a.x * b.x + self.m * (a.x * b.y + a.y * b.x) + self.n * a.y * b.y
     }
 
+    /// The mean curvature H = (κ₁ + κ₂) / 2 = (l·g − 2·m·f + n·e) / (2·(e·g − f²)), for the normal of the forms:
+    /// positive where the surface bends towards the normal on average; a plane has 0, a sphere of radius r with the
+    /// normal outwards −1/r, a cylinder of radius r −1/(2r).
+    ///
+    /// # Preconditions
+    /// e·g − f² > 0. It is |S_u × S_v|², which [`SurfaceDerivatives::fundamental_forms`] establishes: it gives the
+    /// forms only where the normal exists.
+    pub fn mean_curvature(&self) -> f64 {
+        let first = self.e * self.g - self.f * self.f;
+        assert!(
+            compare_exact(first, 0.0, "a squared area as computed, checked as the precondition") == Ordering::Greater,
+            "a mean curvature needs a regular point, got the first form ({}, {}, {})",
+            self.e,
+            self.f,
+            self.g
+        );
+        (self.l * self.g - 2.0 * self.m * self.f + self.n * self.e) / (2.0 * first)
+    }
+
+    /// The Gaussian curvature K = κ₁ · κ₂ = (l·n − m²) / (e·g − f²): independent of the normal; a plane and a cylinder
+    /// have 0, a sphere of radius r 1/r², a saddle a negative one.
+    ///
+    /// # Preconditions
+    /// As for [`FundamentalForms::mean_curvature`].
+    pub fn gaussian_curvature(&self) -> f64 {
+        let first = self.e * self.g - self.f * self.f;
+        assert!(
+            compare_exact(first, 0.0, "a squared area as computed, checked as the precondition") == Ordering::Greater,
+            "a Gaussian curvature needs a regular point, got the first form ({}, {}, {})",
+            self.e,
+            self.f,
+            self.g
+        );
+        (self.l * self.n - self.m * self.m) / first
+    }
+
     /// The normal curvature in the direction (du, dv): (l du² + 2 m du dv + n dv²) / (e du² + 2 f du dv + g dv²),
     /// positive where the surface bends towards the normal.
     ///
@@ -471,6 +507,46 @@ mod tests {
         assert_eq!(forms.normal_curvature(Vec2::new(1.0, 1.0)), -0.5);
         assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0)), forms.l);
         assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), forms.m);
+        assert_eq!(forms.mean_curvature(), -0.5);
+        assert_eq!(forms.gaussian_curvature(), 0.25);
+    }
+
+    #[test]
+    fn the_mean_curvature_is_the_mean_of_the_principal_curvatures_in_any_parametrization() {
+        // A cylinder of radius 2 about z at (2, 0, 0) with skewed parameters: S_u = (0, 2, 0) around, S_v = (0, 1, 3)
+        // along z and around. The principal curvatures are −1/2 (around) and 0 (along the axis): H = −1/4, also when
+        // the normal is turned.
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(1, 0, Vec3::new(0.0, 2.0, 0.0));
+        d.set(0, 1, Vec3::new(0.0, 1.0, 3.0));
+        // S_uu = −2·(1, 0, 0); the circle of the parameter line v = const through S_v/3·3: S_uv = −1·(1, 0, 0) and
+        // S_vv = −(1/2)·(1, 0, 0) from the turn 1/2 per unit v of radius 2.
+        d.set(2, 0, Vec3::new(-2.0, 0.0, 0.0));
+        d.set(1, 1, Vec3::new(-1.0, 0.0, 0.0));
+        d.set(0, 2, Vec3::new(-0.5, 0.0, 0.0));
+        let forms = d.fundamental_forms().expect("the normal exists");
+        assert!((forms.mean_curvature() + 0.25).abs() < 1e-15);
+        assert!(forms.gaussian_curvature().abs() < 1e-15, "a cylinder is developable");
+        let turned = FundamentalForms {
+            l: -forms.l,
+            m: -forms.m,
+            n: -forms.n,
+            ..forms
+        };
+        assert!((turned.mean_curvature() - 0.25).abs() < 1e-15);
+        // A plane has none.
+        let mut plane = SurfaceDerivatives::new(2);
+        plane.set(1, 0, Vec3::X);
+        plane.set(0, 1, Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(plane.fundamental_forms().expect("regular").mean_curvature(), 0.0);
+        // The saddle z = x·y at the origin: principal curvatures ±1.
+        let mut saddle = SurfaceDerivatives::new(2);
+        saddle.set(1, 0, Vec3::X);
+        saddle.set(0, 1, Vec3::Y);
+        saddle.set(1, 1, Vec3::Z);
+        let saddle = saddle.fundamental_forms().expect("regular");
+        assert_eq!(saddle.mean_curvature(), 0.0);
+        assert_eq!(saddle.gaussian_curvature(), -1.0);
     }
 
     #[test]

@@ -7,11 +7,12 @@
 //! structurally, not by position:
 //!
 //! - `qCreatedBy(makeId("Top.planeOp"))`, `Front`, `Right`: the base plane.
-//! - `qSketchRegion(sketch, filterInnerLoops)`: the regions of the sketch; with the filter without those in a hole of
-//!   another and those inside a closed curve that lies inside the area of the sketch.
+//! - `qSketchRegion(sketch, filterInnerLoops)`: the regions of the sketch; with the filter only those with an edge
+//!   or a corner on the outline of the area of the sketch.
 //! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1, each told by the vertices at its ends
-//!   (intersections with other entities, by their order where several): the region bounded by these pieces of the
-//!   entities on the side.
+//!   (intersections with other entities or with the edges of the face of the sketch, by their order where several):
+//!   the region bounded by these pieces of the entities on the side. For a sketch on a face, the regions of the
+//!   sketch with the edges of the face imprinted, which divide and close them as Onshape's imprint does.
 //! - The `SWEPT_FACE` of an extrude or a revolve from entities: the faces `Side` of the feature from them.
 //! - The `CAP_FACE` of an extrude or a revolve, `isStart`: the face `Start` or `End` whose regions are bounded by the
 //!   entities; for a sketch plane the faces whose regions most of them bound.
@@ -35,9 +36,9 @@
 //! an entity on the side where it bounds no region.
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
-//! so does a query whose faces the kernel's regions do not reproduce: a region Onshape closes with the edges of the
-//! face a sketch lies on, a face Onshape names by the order of intersections where that order decides, a face several
-//! regions match. A piece of entities lying on each other is named by the entity the kernel's region names it by; a
+//! so does a query whose faces the kernel's regions do not reproduce: a face Onshape names by the order of
+//! intersections where that order decides, a face several regions match that are not the pieces of one region the
+//! edges of the face of the sketch divide. A piece of entities lying on each other is named by the entity the kernel's region names it by; a
 //! query of another of them names nothing. A query that does not resolve otherwise makes the translation fail.
 //!
 //! Where Onshape's extrude or revolve does more than the kernel's, the translation builds what Onshape builds from
@@ -54,18 +55,19 @@ use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
-    FilletFeature, FilletSet, Overflow, ParameterError, Part, PlaneChoice, RevolveExtent, RevolveFeature, SketchEntry,
-    SketchFeature, State, ToolOperation,
+    FilletFeature, FilletSet, Located, Need, Overflow, ParameterError, Part, PlaneChoice, RevolveExtent,
+    RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
 };
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2,
-    bridges, classify, compare_exact, compare_with_tolerance, largest_exact, sin_cos,
+    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3,
+    atan2, classify, compare_exact, compare_with_tolerance, largest_exact, sin_cos,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, EllipseEntity, Entity, EntityGeometry, EntityId, LineEntity, PointEntity, Region, Sketch,
-    SketchEdit, SketchObject, SketchRef,
+    ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
+    Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
 use pm_topology::BodyRef;
 
@@ -75,6 +77,11 @@ use crate::featurescript::{Call, Expr, read_program};
 /// tries (see `Builder::regions`): 4! for four intersections of one pair, or two pairs of two and one of three. The
 /// regions are resolved once per order; the library's extrudes name at most a few pairs of two.
 const MAX_INTERSECTION_ORDERS: usize = 24;
+
+/// The distance within which two ends of entities of a program are one point of its sketch: the minimum size of an
+/// edge at the linear resolution, `MIN_FEATURE_FACTOR` · `LINEAR_RESOLUTION`, 10⁻⁴ mm. A gap narrower than that is no
+/// edge the kernel could build between them; see `OpenSketch::end`.
+const JOIN_DISTANCE: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// Why a program cannot be translated.
 #[derive(Clone, Debug, PartialEq)]
@@ -126,11 +133,29 @@ impl FeatureScriptTranslator {
     ) -> Result<Translation, TranslationError> {
         let calls =
             read_program(program).map_err(|e| TranslationError::Syntax(format!("{} at {}", e.expected, e.offset)))?;
+        let mut imprinted = BTreeSet::new();
+        for call in &calls {
+            for arg in &call.args {
+                arg.walk(&mut |e| {
+                    if let Expr::Call(f, args) = e
+                        && f == "makeQuery"
+                        && kind_of(args) == Some("IMPRINT")
+                        && matches!(args.get(2), Some(Expr::Name(n)) if n == "FACE")
+                        && let Some((sketch, _)) = args.first().and_then(Expr::feature_id)
+                    {
+                        imprinted.insert(sketch.to_string());
+                    }
+                });
+            }
+        }
         let mut builder = Builder {
+            imprinted,
             part: Part::new(sink),
             features: BTreeMap::new(),
             further: BTreeMap::new(),
             sketches: BTreeMap::new(),
+            own_regions: BTreeMap::new(),
+            face_edges: BTreeMap::new(),
             open: None,
             started,
         };
@@ -164,6 +189,8 @@ struct OpenSketch {
     edits: Vec<SketchEdit>,
     /// Per point of the program (by its bits) the edit that creates it, so that entities that meet share a point.
     points: BTreeMap<(u64, u64), usize>,
+    /// The ends of lines and arcs created so far with the edits of their points, joined within [`JOIN_DISTANCE`].
+    ends: Vec<(Vec2, usize)>,
     /// Per entity of the program its id and the edit that creates it.
     entities: Vec<(String, usize)>,
 }
@@ -178,6 +205,14 @@ struct Builder<'a> {
     further: BTreeMap<String, Vec<Name>>,
     /// Per id of a sketch of the program the names of its entities by their ids in the program.
     sketches: BTreeMap<String, BTreeMap<String, Name>>,
+    /// The ids of the sketches of the program whose imprint faces a query of the program names (`IMPRINT` faces),
+    /// which alone get the edges of their faces imprinted (see [`Builder::imprint`]).
+    imprinted: BTreeSet<String>,
+    /// Per id of a sketch of the program on a face whose edges its sketch feature imprints, the regions of its own
+    /// entities alone, which `qSketchRegion` names (see [`Builder::imprint`]).
+    own_regions: BTreeMap<String, Vec<Region>>,
+    /// Per id of such a sketch the edges of its face (see [`Builder::runs_against_face`]).
+    face_edges: BTreeMap<String, FaceEdges>,
     open: Option<OpenSketch>,
     /// Told the index of every feature before its work, see [`FeatureScriptTranslator::translate`].
     started: &'a mut dyn FnMut(usize),
@@ -236,6 +271,7 @@ impl Builder<'_> {
             turn,
             edits: Vec::new(),
             points: BTreeMap::new(),
+            ends: Vec::new(),
             entities: Vec::new(),
         });
         Ok(Ok(()))
@@ -268,9 +304,9 @@ impl Builder<'_> {
                 match arc(start, through, end) {
                     Some(arc) => EntityGeometry::Arc(ArcEntity {
                         center: sketch.point(arc.center),
-                        start: sketch.point(arc.start),
+                        start: sketch.end(arc.start),
                         mid: sketch.mid_point(arc.mid),
-                        end: sketch.point(arc.end),
+                        end: sketch.end(arc.end),
                     }),
                     // Its middle within the linear resolution of its chord: within that resolution it is the chord.
                     None => match sketch.line(start, end) {
@@ -307,7 +343,21 @@ impl Builder<'_> {
         (self.started)(self.part.features().len());
         let name = self.part.new_feature_name(Token::Sketch);
         let at = self.part.features().len();
-        let (sketch, names) = match Sketch::new(name.clone(), BasePlane::Top.frame(false)).edit(&open.edits) {
+        let blank = Sketch::new(name.clone(), BasePlane::Top.frame(false));
+        let mut edits = open.edits.clone();
+        let own = match &open.placement {
+            PlaneChoice::On(face) if self.imprinted.contains(&open.id) => {
+                match (self.imprint(face), blank.edit(&open.edits)) {
+                    (Some((imprint, face)), Ok((own, _))) => own.regions().ok().inspect(|_| {
+                        edits.push(imprint);
+                        self.face_edges.insert(open.id.clone(), face);
+                    }),
+                    _ => None,
+                }
+            }
+            PlaneChoice::On(_) | PlaneChoice::Base(_) => None,
+        };
+        let (sketch, names) = match blank.edit(&edits) {
             Ok(solved) => solved,
             Err(error) => {
                 return Ok(Err(FeatureFailure {
@@ -323,10 +373,140 @@ impl Builder<'_> {
             .map(|(id, edit)| (id, names[edit][0].clone()))
             .collect();
         self.sketches.insert(open.id.clone(), entities);
+        if let Some(own) = own {
+            self.own_regions.insert(open.id.clone(), own);
+        }
         self.features.insert(open.id, name.clone());
         let feature = SketchFeature::new(name, open.placement, false, sketch);
         let at = self.part.insert(Feature::Sketch(feature));
         Ok(self.part.regenerate(at))
+    }
+
+    /// The edit that imprints the edges of the face `face` into a sketch on it: a projection (`Convert`) of the face,
+    /// which stands for all its edges, as entities of the sketch that bound regions. Empty where the face cannot be
+    /// resolved or the sketch has no entity for the image of one of its edges.
+    ///
+    /// Onshape imprints the face a sketch lies on into the sketch (the option `disableImprinting` of `newSketch`,
+    /// false in every program of the library): the faces of its imprint are the regions of the sketch divided by the
+    /// edges of the face, and closed by them, while `qSketchRegion` names the regions of the sketch's own entities.
+    /// The translation gives the sketch feature the projection of the face, which the kernel derives anew at every
+    /// regeneration, so that its regions are Onshape's imprint faces; the regions of the entities alone are kept for
+    /// `qSketchRegion` (see [`Builder::sketch_query_regions`]).
+    ///
+    /// Only a sketch whose imprint faces a query of the program names gets them: the projected edges bound the regions
+    /// of the feature, whose names, and so those of the faces of the features from them, change with them, which a
+    /// `qSketchRegion` alone does not see in Onshape (library part 00206306: a fillet of the faces of an extrude of the
+    /// regions of a sketch on a cap named other edges).
+    ///
+    /// Decision (the regions of the entities alone for both queries): measured on the library, 25 parts that built
+    /// but differed had a face query of a region the edges of the face divide, where Onshape builds the piece next to
+    /// the entity of the query, e.g. a boss without the hole of the cap it stands on, or a rectangle overhanging the
+    /// face cut back to it. Of 54 parts with such a query that built right, the piece left out lies inside the part
+    /// (a boss pushed into the face) or in the air beside it (a cut across the edge), where the whole region builds
+    /// the same. Rejected: making these queries unsupported, which lost those 54 parts.
+    fn imprint(&self, face: &Reference) -> Option<(SketchEdit, FaceEdges)> {
+        let frame = self.face_frame(face)?;
+        let state = self.state();
+        let resolution = face.resolve(state, Need::One).ok()?;
+        let derived = state.derived(DerivationKind::Convert, &resolution.hits, &frame).ok()?;
+        let mut pieces = Vec::new();
+        for hit in &resolution.hits {
+            let Located::Face(f) = *hit else {
+                continue;
+            };
+            // Only an edge swept from an entity runs as the entity did in both kernels, and not on a face a boolean
+            // merged from caps; see `Builder::runs_against_face`.
+            let face = state.world().face(f);
+            if matches!(face.name().stem().body(), NameBody::Merged { .. }) {
+                continue;
+            }
+            for edge in face.edges().filter(|e| {
+                e.faces().any(|g| swept(g.name(), &[Token::Side]))
+                    && e.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]))
+            }) {
+                pieces.push(FaceEdge {
+                    curve: edge.curve().clone(),
+                    t0: edge.t0(),
+                    t1: edge.t1(),
+                });
+            }
+        }
+        let edit = SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![face.clone()],
+            construction: false,
+            derived,
+        };
+        Some((edit, FaceEdges { frame, edges: pieces }))
+    }
+
+    /// The entity of the sketch `id` that its imprint ([`Builder::imprint`]) projected from the one edge of the model
+    /// the query `query` names; empty if the sketch imprints no face, the query names no edge or several, or the face
+    /// of the sketch does not have it.
+    ///
+    /// Addition: a vertex of an imprint edge where an entity crosses an edge of the face (`INTERSECT` of the edge and
+    /// the entity) is a point of the sketch once the face is imprinted, and tells the piece of the entity as a vertex
+    /// between two entities does; before, such vertices were left out.
+    fn projected_entity(&self, id: &str, query: &Expr) -> Option<Name> {
+        if !self.face_edges.contains_key(id) {
+            return None;
+        }
+        let names = self.edge_names(query).ok()?;
+        let [edge] = names.as_slice() else {
+            return None;
+        };
+        let solved = &self.sketch_entry(id).ok()?.sketch;
+        let mut projected = solved.entities().filter(|(_, e)| {
+            e.derivation.is_some()
+                && matches!(e.name.body(), NameBody::Created { sources, .. } if sources.contains(edge))
+        });
+        match (projected.next(), projected.next()) {
+            (Some((_, e)), None) => Some(e.name.clone()),
+            _ => None,
+        }
+    }
+
+    /// True if the segment `segment` of a region of the sketch `id` lies on an edge of the face the sketch imprints
+    /// ([`Builder::imprint`]), swept from an entity by an extrude or a revolve, whose curve runs against the entity of
+    /// the segment.
+    ///
+    /// Onshape's imprint keeps the edge of the face where an entity lies on it, and the sense of an imprint face query
+    /// of such an entity refers to the direction of that edge. Measured on the library: of the 6 parts that built but
+    /// differed with such a query (circles drawn on the rims of a face, a line on its side), the direction of the
+    /// curve of the edge builds 4 right (00409914, 00430890, 00622325, 00814838), that of the entity none. Rejected:
+    /// the direction of the loop of the face (its outer loop counterclockwise, its holes clockwise), which builds 2
+    /// right. Only the edges between the side and a cap of an extrude or a revolve count, swept from an entity: they
+    /// run as that entity in both kernels, while the direction of the other edges is each kernel's own; taking every
+    /// edge of the face turned the circle on the rim a round left on a cap (library part 00000716), and the edges
+    /// between two sides, swept from a vertex, the lines on the ends of a bar (00307156), and 7 more parts that built
+    /// right; the edges of a face a boolean merged from the caps of two features turned the lines on the rim of a
+    /// rectangle added to a cylinder (00180094).
+    ///
+    /// # Cost
+    /// Per edge of the face a projection of the middle of the segment.
+    fn runs_against_face(&self, id: &str, segment: &SketchSegment) -> bool {
+        let Some(face) = self.face_edges.get(id) else {
+            return false;
+        };
+        let t = 0.5 * (segment.t0 + segment.t1);
+        let middle = face.frame.global(segment.curve.eval(t));
+        let Some(direction) = segment.curve.derivative(t).normalized() else {
+            return false;
+        };
+        face.edges.iter().any(|edge| {
+            let (s, distance) = edge.curve.project(middle, edge.t0, edge.t1);
+            let on = match compare_with_tolerance(distance, 0.0, MAX_LOCAL_TOL) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            let Some(tangent) = face.frame.local_vector(edge.curve.derivative(s)).normalized() else {
+                return false;
+            };
+            on && match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
+                Comparison::Less => true,
+                Comparison::Greater | Comparison::Within => false,
+            }
+        })
     }
 
     fn extrude(&mut self, args: &[Expr]) -> Step {
@@ -1090,6 +1270,15 @@ impl Builder<'_> {
     /// the library whose regions depend on it, the order along the first entity builds 6 right and 20 wrong, the
     /// reversed order 11 right and 11 wrong.
     ///
+    /// Decision for orders that give different regions: an order under which a face query names only regions that a
+    /// `qSketchRegion` of the same union names too is left out. Onshape records the faces the user picked, and a face
+    /// picked besides the sketch already selected adds what the sketch's query leaves out: in library parts 00019963
+    /// and 00662153 the filter of inner loops leaves out the lens between two circles of a slot, and the face query
+    /// of one order names that lens, of the other a region the filter keeps. Where the orders left agree, theirs are
+    /// the regions. Rejected: unsupported, as before, which loses both parts that built right with the filter that
+    /// kept the lens; and leaving out an order under which a face query names only what other face queries name,
+    /// which builds 6 more parts of the library right but 5 wrong.
+    ///
     /// # Errors
     /// [`TranslationError::Syntax`] for anything but a union; those of [`Builder::region_names`];
     /// [`TranslationError::Unsupported`] if the regions depend on the order of intersections, or more orders than
@@ -1110,13 +1299,30 @@ impl Builder<'_> {
         }
         let mut ordered = BTreeMap::new();
         let first = self.region_groups(queries, &BTreeMap::new(), &mut ordered);
+        let mut all = vec![first];
         for orders in intersection_orders(&ordered)? {
-            if self.region_groups(queries, &orders, &mut BTreeMap::new()) != first {
-                return Err(unsupported("an imprint edge named by the order of intersections"));
-            }
+            all.push(self.region_groups(queries, &orders, &mut BTreeMap::new()));
         }
+        let groups = |r: &Result<(Vec<Vec<Name>>, bool), TranslationError>| match r {
+            Ok((g, _)) => Ok(g.clone()),
+            Err(e) => Err(e.clone()),
+        };
+        let chosen = if all.iter().all(|r| groups(r) == groups(&all[0])) {
+            groups(&all[0])?
+        } else {
+            let distinct: Vec<&Vec<Vec<Name>>> = all
+                .iter()
+                .filter_map(|r| r.as_ref().ok())
+                .filter(|(_, redundant)| !redundant)
+                .map(|(g, _)| g)
+                .collect();
+            match distinct.first() {
+                Some(&one) if distinct.iter().all(|g| *g == one) => one.clone(),
+                _ => return Err(unsupported("an imprint edge named by the order of intersections")),
+            }
+        };
         let state = self.state();
-        first?
+        chosen
             .into_iter()
             .map(|names| names.into_iter().map(|n| reference(state, n)).collect())
             .collect()
@@ -1124,27 +1330,42 @@ impl Builder<'_> {
 
     /// The names of the regions the queries select under the orders of intersections `orders`, grouped by the
     /// sketch the query names, each group sorted, the groups in the order in which the queries name their sketches
-    /// first. A query that selects no region, e.g. of an empty sketch, adds nothing. `ordered` collects the pairs of
+    /// first; and whether a face query that names regions names only regions a `qSketchRegion` of the union names
+    /// too. A query that selects no region, e.g. of an empty sketch, adds nothing. `ordered` collects the pairs of
     /// entities whose intersections the queries name by their order, with the number of intersections.
     fn region_groups(
         &self,
         queries: &[Expr],
         orders: &IntersectionOrders,
         ordered: &mut BTreeMap<EntityPair, usize>,
-    ) -> Result<Vec<Vec<Name>>, TranslationError> {
-        let mut groups: Vec<(Option<&str>, Vec<Name>)> = Vec::new();
+    ) -> Result<(Vec<Vec<Name>>, bool), TranslationError> {
+        let mut named: Vec<(Option<&str>, Vec<Name>)> = Vec::with_capacity(queries.len());
         for q in queries {
             let sketch = match q {
                 Expr::Call(_, args) => args.first().and_then(Expr::feature_id).map(|(id, _)| id),
                 _ => None,
             };
-            let names = self.region_names(q, orders, ordered)?;
+            named.push((sketch, self.region_names(q, orders, ordered)?));
+        }
+        let whole = |q: &Expr| matches!(q, Expr::Call(f, _) if f == "qSketchRegion");
+        let selected: Vec<&Name> = queries
+            .iter()
+            .zip(&named)
+            .filter(|(q, _)| whole(q))
+            .flat_map(|(_, (_, names))| names)
+            .collect();
+        let redundant = queries
+            .iter()
+            .zip(&named)
+            .any(|(q, (_, names))| !whole(q) && !names.is_empty() && names.iter().all(|n| selected.contains(&n)));
+        let mut groups: Vec<(Option<&str>, Vec<Name>)> = Vec::new();
+        for (sketch, names) in named {
             match groups.iter_mut().find(|(s, _)| *s == sketch) {
                 Some((_, group)) => group.extend(names),
                 None => groups.push((sketch, names)),
             }
         }
-        Ok(groups
+        let groups = groups
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
             .map(|(_, mut names)| {
@@ -1152,7 +1373,8 @@ impl Builder<'_> {
                 names.dedup();
                 names
             })
-            .collect())
+            .collect();
+        Ok((groups, redundant))
     }
 
     /// The names of the regions a query selects, intersections named by their order taken in `orders` (see
@@ -1177,17 +1399,7 @@ impl Builder<'_> {
                 if !self.features.contains_key(id) {
                     return Ok(Vec::new());
                 }
-                let regions = self.sketch_regions(id)?;
-                let inner = if args.get(1) == Some(&Expr::Bool(true)) {
-                    self.inner_regions(id)?
-                } else {
-                    Vec::new()
-                };
-                Ok(regions
-                    .iter()
-                    .filter(|r| !inner.contains(&r.name))
-                    .map(|r| r.name.clone())
-                    .collect())
+                self.sketch_query_regions(id, args.get(1) == Some(&Expr::Bool(true)))
             }
             "makeQuery" if kind_of(args) == Some("IMPRINT") => {
                 let (id, _) = args
@@ -1206,13 +1418,50 @@ impl Builder<'_> {
         }
     }
 
-    /// The region of the sketch `id` that the imprint edges `edges` of an imprint face query bound; empty if the
+    /// The regions of the sketch `id` that `qSketchRegion` names, with the filter of inner loops if `filtered`: those of
+    /// the entities of the sketch. Where its feature imprints the edges of its face ([`Builder::imprint`]), each of
+    /// them is the union of the regions of the feature that lie in it, told by a point inside each
+    /// ([`Region::interior_points`]); a region of the feature in none, closed by the edges of the face, is no region of
+    /// the query.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if `id` is no sketch, or a region of the feature has no point inside it.
+    ///
+    /// # Cost
+    /// Those of [`Builder::inner_regions`]; for an imprint per region of the feature a point inside it and a test
+    /// against the regions of the entities.
+    fn sketch_query_regions(&self, id: &str, filtered: bool) -> Result<Vec<Name>, TranslationError> {
+        let entry = self.sketch_entry(id)?;
+        let own = self.own_regions.get(id).unwrap_or(&entry.regions);
+        let inner = if filtered {
+            self.inner_regions(id, own)?
+        } else {
+            Vec::new()
+        };
+        let selected: Vec<&Region> = own.iter().filter(|r| !inner.contains(&r.name)).collect();
+        if !self.own_regions.contains_key(id) {
+            return Ok(selected.iter().map(|r| r.name.clone()).collect());
+        }
+        let mut names = Vec::new();
+        for piece in &entry.regions {
+            if let Some(own) = self.own_region_of(id, piece)?
+                && selected.iter().any(|r| r.name == own.name)
+            {
+                names.push(piece.name.clone());
+            }
+        }
+        Ok(names)
+    }
+
+    /// The regions of the sketch `id` that the imprint edges `edges` of an imprint face query bound; empty if the
     /// query names no face.
     ///
     /// Onshape's imprint faces are the regions of the sketch, also where the sketch lies on a face of the part,
-    /// where the edges of the face bound them too. A query names one face. Where no region matches, or several,
-    /// the regions of the kernel's sketch are not the faces of Onshape's imprint, for one of these reasons, which
-    /// make the program unsupported:
+    /// where the edges of the face divide and close them too ([`Builder::imprint`]). A query names one face, or the
+    /// pieces of one region of the entities that only the edges of the face divide: its edge is then all pieces of
+    /// its entity, and its face all faces beside them (measured on the library: 19 parts that built right with the
+    /// whole region do so again). Where no region matches, or several others, the regions of the kernel's sketch
+    /// are not the faces of Onshape's imprint, for one of these reasons, which make the program unsupported:
     ///
     /// - The sketch lies on a face and its edges close the region: an entity of the query bounds no region, or none
     ///   on the side of the query.
@@ -1238,12 +1487,26 @@ impl Builder<'_> {
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
-    fn imprint_region(&self, id: &str, edges: &[ImprintEdge]) -> Result<Option<Name>, TranslationError> {
+    fn imprint_region(&self, id: &str, edges: &[ImprintEdge]) -> Result<Vec<Name>, TranslationError> {
         let regions = self.sketch_regions(id)?;
-        let matching: Vec<&Region> = regions.iter().filter(|r| edges.iter().all(|e| e.bounds(r))).collect();
+        let against = |s: &SketchSegment| self.runs_against_face(id, s);
+        let matching: Vec<&Region> = regions
+            .iter()
+            .filter(|r| edges.iter().all(|e| e.bounds(r, &against)))
+            .collect();
         match matching.as_slice() {
-            [one] => return Ok(Some(one.name.clone())),
-            [_, _, ..] => return Err(unsupported("an imprint face that names several regions")),
+            [one] => return Ok(vec![one.name.clone()]),
+            [first, rest @ ..] => {
+                // Pieces of one region of the entities that only the edges of the face divide: the edge of the query
+                // is all pieces of its entity there, and its face all pieces beside them.
+                let own = self.own_region_of(id, first)?;
+                for piece in rest {
+                    if own.is_none() || self.own_region_of(id, piece)?.map(|r| &r.name) != own.map(|r| &r.name) {
+                        return Err(unsupported("an imprint face that names several regions"));
+                    }
+                }
+                return Ok(matching.iter().map(|r| r.name.clone()).collect());
+            }
             [] => {}
         }
         let sided = |e: &ImprintEdge, r: &Region| r.bounds.iter().any(|b| b.entity == e.entity && b.side == e.side);
@@ -1258,7 +1521,7 @@ impl Builder<'_> {
                 .any(|r| sided(e, r) && !r.loops.iter().flat_map(|l| &l.segments).any(|s| s.entity == e.entity))
         });
         if overlapped {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         if edges
             .iter()
@@ -1266,48 +1529,58 @@ impl Builder<'_> {
         {
             return Err(unsupported("an imprint edge that bounds no region"));
         }
-        Ok(None)
+        Ok(Vec::new())
     }
 
-    /// The regions `qSketchRegion` leaves out with its filter of inner loops: those in a hole of another region, and
-    /// those enclosed by closed chains of entities that lie inside the area of the sketch, also where other entities
-    /// divide the area inside them.
+    /// The region of the entities of the sketch `id` alone that holds `piece`, a region of its feature, where the
+    /// feature imprints the edges of its face ([`Builder::imprint`]); empty for another sketch, and for a piece the
+    /// edges of the face close outside every region of the entities.
     ///
-    /// A closed chain is a closed curve (a circle, an ellipse) or a cycle of lines and arcs joined at their ends; it
-    /// lies inside the area of the sketch if every edge its entities lie on lies between two regions, an entity lying
-    /// on another counting with the edges it shares ([`Region::entities_on`]). The regions not enclosed by such
-    /// chains are those reached from a region on the outer boundary of the sketch (one with an edge that has no region
-    /// on its other side) across edges on which no chain lies, and those with a corner on the outer boundary; the
-    /// others are left out. Where what a chain encloses reaches the outer boundary at a corner, the regions around it do
-    /// not close around it, and it is no hole of their union: a hexagon whose corners lie on the outline of the sketch
-    /// keeps its inside (library part 00336758, four regions around a hexagon, 1 solid). The strips drawn as rectangles
-    /// along the sides of a rectangle end on the outer boundary with their sides, but the rectangle they enclose does not.
+    /// # Errors
+    /// [`TranslationError::Query`] if no point inside the piece ([`Region::interior_points`]) is decided by the rays
+    /// of all regions of the entities.
+    fn own_region_of(&self, id: &str, piece: &Region) -> Result<Option<&Region>, TranslationError> {
+        let Some(own) = self.own_regions.get(id) else {
+            return Ok(None);
+        };
+        for inside in piece.interior_points() {
+            let decided: Option<Vec<bool>> = own.iter().map(|r| r.contains_point(inside)).collect();
+            if let Some(decided) = decided {
+                return Ok(own.iter().zip(decided).find(|(_, holds)| *holds).map(|(r, _)| r));
+            }
+        }
+        Err(TranslationError::Query(format!(
+            "no point inside the region {} that the regions of the entities decide",
+            piece.name.to_text()
+        )))
+    }
+
+    /// The regions `qSketchRegion` leaves out with its filter of inner loops, as Onshape documents the filter: the
+    /// regions fully contained in other regions, where "a region whose border has a vertex or edge on the outside
+    /// boundary is not considered contained". The outside boundary is that of the area of the sketch: the edges with a
+    /// region on one side only. A region is kept if one of its edges lies on it or one of its corners lies at an end
+    /// of such an edge, and left out otherwise: a hole of another region, the pieces of a circle inside the area
+    /// that a line halves, the inside of a closed chain of lines, but also a cell that lines across the sketch
+    /// surround, and a sliver between a chord and a circle inside the area.
     ///
-    /// Decision (only the regions in a hole of another region were left out): Onshape leaves out the regions inside
-    /// such a chain whether or not another entity divides them; measured on the library, a circle inside a rectangle
-    /// and halved by a line across both, a circle inside a triangle crossed by a line from a corner, and two
-    /// concentric circles on the diameter of a rectangle each built without the whole disc, which the regions in a
-    /// hole do not cover, because each half of the disc touches the outer contour of the region beside it; and a
-    /// frame of two rectangles joined by two short lines, or four strips drawn as rectangles along the sides of a
-    /// rectangle, whose inner rectangle no hole holds. The chains are closed by the ends of the entities, not by their
-    /// intersections: a line through a circle closes no chain with it, and the regions on both its sides inside the
-    /// circle are enclosed by the circle alone. Measured on the library: of the 11 parts whose difference the
-    /// classification traced to chains of lines, 7 build right, and none of the 240 parts with this filter among
-    /// 500 changes. Rejected: leaving out every region the union of the others encloses, which also leaves out the
-    /// lower half of the ring between the two concentric circles, and the pieces between the circle of a gear and the
-    /// bases of its teeth, which Onshape keeps (2 of those 240 parts built wrong); and only closed curves as chains,
-    /// which keeps the inner rectangle of the frame.
+    /// Decision (the regions enclosed by closed chains of entities that lie inside the area, plus those reached
+    /// from the outer boundary only across a chain, and with the exception of a corner on the outer boundary): the
+    /// chains reproduced the holes, circles and frames Onshape leaves out, but not what other entities enclose
+    /// without a chain closing at their ends: a triangle of lines ending on each other, the sliver of 0.003 mm²
+    /// between a circle and a chord across its top, the regions at the bottom of crossing slots, the panels between
+    /// bars. Measured on the library, the documented rule explains all 15 parts of the 103 that built but differed
+    /// whose difference the classification traced to the filter (e.g. 00110042, 00227855, 00628070, 00735000,
+    /// 00846015); the chains explained none of them. Rejected: keeping the chains and adding slivers by their width,
+    /// which follows no rule of Onshape's.
     ///
     /// # Errors
     /// [`TranslationError::Query`] if `id` is no sketch.
     ///
     /// # Cost
-    /// O(s log s) for the s segments of the loops of all regions, per edge the entities on it
-    /// ([`Region::entities_on`]), linear in the entities for the chains, and the tests of [`Region::lies_in_hole_of`]
-    /// for every pair of regions; sketches of the library have at most a few hundred segments.
-    fn inner_regions(&self, id: &str) -> Result<Vec<Name>, TranslationError> {
-        let entry = self.sketch_entry(id)?;
-        let (regions, sketch) = (&entry.regions, &entry.sketch);
+    /// O(s log s) for the s segments of the loops of all regions, and per corner of a region a comparison with the
+    /// ends of the edges on the outer boundary; sketches of the library have at most a few hundred segments.
+    fn inner_regions(&self, id: &str, regions: &[Region]) -> Result<Vec<Name>, TranslationError> {
+        let sketch = &self.sketch_entry(id)?.sketch;
         let entity = |name: &Name| match sketch.object(name) {
             Ok(SketchObject::Entity(id)) => id,
             _ => panic!(
@@ -1316,7 +1589,7 @@ impl Builder<'_> {
             ),
         };
         // Per edge of the plane graph of the sketch, by its entity and range, which are the same on both its sides:
-        // the regions it bounds and the entities lying on it.
+        // the regions it bounds.
         let mut edges: BTreeMap<(EntityId, u64, u64), RegionEdge> = BTreeMap::new();
         for (i, region) in regions.iter().enumerate() {
             for s in region.loops.iter().flat_map(|l| &l.segments) {
@@ -1324,84 +1597,20 @@ impl Builder<'_> {
                     .entry((entity(&s.entity), s.t0.to_bits(), s.t1.to_bits()))
                     .or_insert_with(|| RegionEdge {
                         regions: Vec::new(),
-                        on: region.entities_on(s, sketch).iter().map(entity).collect(),
                         ends: [s.curve.eval(s.t0), s.curve.eval(s.t1)],
                     })
                     .regions
                     .push(i);
             }
         }
-        // The entities on an edge and with every edge they lie on between two regions.
-        let mut between: BTreeMap<EntityId, bool> = BTreeMap::new();
-        for edge in edges.values() {
-            for &e in &edge.on {
-                *between.entry(e).or_insert(true) &= edge.regions.len() == 2;
-            }
-        }
-        // The chains among them: closed curves, and lines and arcs that are no bridge of the graph of their ends. Ends
-        // within the linear resolution of each other are one node: the program's ends of a chain differ in the last
-        // bits where a pattern or a mirror drew it.
-        let inside: Vec<(EntityId, &Entity)> = sketch
-            .entities()
-            .filter(|(e, _)| between.get(e) == Some(&true))
-            .collect();
-        let positions: Vec<Vec3> = inside
-            .iter()
-            .filter_map(|(_, e)| e.geometry.ends())
-            .flat_map(|(a, b)| [sketch.point(a).position, sketch.point(b).position])
-            .collect();
-        let mut nodes = DisjointSets::new(positions.len());
-        nodes.unite_touching(|i| (positions[i], LINEAR_RESOLUTION / 2.0));
-        // The ends of the k-th entity with ends are the positions 2k and 2k + 1.
-        let mut with_ends = 0;
-        let mut ends: Vec<Option<(usize, usize)>> = Vec::with_capacity(inside.len());
-        for (_, e) in &inside {
-            ends.push(e.geometry.ends().map(|_| {
-                let at = 2 * with_ends;
-                with_ends += 1;
-                (nodes.find(at), nodes.find(at + 1))
-            }));
-        }
-        let chains: BTreeSet<EntityId> = inside
-            .iter()
-            .zip(bridges(positions.len(), &ends))
-            .filter(|(_, bridge)| !bridge)
-            .map(|(&(e, _), _)| e)
-            .collect();
-        // The regions reached from the outer boundary across the edges on which no chain lies.
-        let mut reached = DisjointSets::new(regions.len());
-        for edge in edges.values() {
-            if let [a, b] = edge.regions[..]
-                && !edge.on.iter().any(|e| chains.contains(e))
-            {
-                reached.union(a, b);
-            }
-        }
-        let mut outer: BTreeSet<usize> = edges
-            .values()
-            .filter_map(|edge| match edge.regions[..] {
-                [one] => Some(reached.find(one)),
-                _ => None,
-            })
-            .collect();
-        // What a chain encloses with a corner on the outer boundary is no hole of the regions around it.
-        let outer_corners: Vec<Vec3> = edges
-            .values()
-            .filter(|edge| edge.regions.len() == 1)
-            .flat_map(|edge| edge.ends)
-            .collect();
-        let at_outer_corner = |p: Vec3| outer_corners.iter().any(|c| c.coincides(p, LINEAR_RESOLUTION));
-        for edge in edges.values() {
-            if edge.ends.into_iter().any(at_outer_corner) {
-                for &region in &edge.regions {
-                    outer.insert(reached.find(region));
-                }
-            }
-        }
+        let outside: Vec<&RegionEdge> = edges.values().filter(|edge| edge.regions.len() == 1).collect();
+        let on_outline: BTreeSet<usize> = outside.iter().map(|edge| edge.regions[0]).collect();
+        let outer_corners: Vec<Vec3> = outside.iter().flat_map(|edge| edge.ends).collect();
+        let at_outer_corner = |p: &Vec3| outer_corners.iter().any(|c| c.coincides(*p, LINEAR_RESOLUTION));
         Ok(regions
             .iter()
             .enumerate()
-            .filter(|&(i, r)| !outer.contains(&reached.find(i)) || regions.iter().any(|other| r.lies_in_hole_of(other)))
+            .filter(|&(i, r)| !on_outline.contains(&i) && !r.loops.iter().flat_map(|l| &l.corners).any(at_outer_corner))
             .map(|(_, r)| r.name.clone())
             .collect())
     }
@@ -1444,8 +1653,9 @@ impl Builder<'_> {
     /// and the vertices that tell the piece of the entity: an intersection with another entity (`INTERSECT`, by its
     /// order `OD(k)` among the intersections of the two, taken in `orders`, see [`Builder::regions`]) or an end of
     /// an entity (`IMPRINT` of one entity), sense +1 at the end of the piece in the direction of the entity, -1 at
-    /// its start. Vertices of geometry of the model tell nothing the sketch knows and are left out. `ordered`
-    /// collects the pairs whose intersections are named by their order.
+    /// its start. A vertex on an edge of the model is told by the entity the imprint of the face of the sketch
+    /// projected from it ([`Builder::projected_entity`]); other vertices of geometry of the model tell nothing the
+    /// sketch knows and are left out. `ordered` collects the pairs whose intersections are named by their order.
     ///
     /// Decisions, measured on the library:
     /// - The side follows the sense in the direction of the entity on every plane. That names a region for 98 % of
@@ -1500,21 +1710,34 @@ impl Builder<'_> {
                     Some(one) => vec![one],
                     None => Vec::new(),
                 };
-                let sources: Option<Vec<&str>> = derived
-                    .iter()
-                    .map(|d| sketch_entity(d).filter(|(s, _)| *s == sketch).map(|(_, e)| e))
-                    .collect();
-                let Some(sources) = sources else {
+                // Per source its key in the orders of intersections and its entity: an entity of the sketch, or the
+                // entity an imprinted face projected from an edge of the model.
+                let mut ids: Vec<String> = Vec::new();
+                let mut sources: Vec<Name> = Vec::new();
+                let (mut told, mut projected) = (true, false);
+                for d in &derived {
+                    match sketch_entity(d) {
+                        Some((s, e)) if s == sketch => {
+                            let Some(name) = entities.get(e) else {
+                                return Ok(None);
+                            };
+                            ids.push(e.to_string());
+                            sources.push(name.clone());
+                        }
+                        Some(_) => told = false,
+                        None => match self.projected_entity(sketch, d) {
+                            Some(name) => {
+                                ids.push(name.to_text());
+                                sources.push(name);
+                                projected = true;
+                            }
+                            None => told = false,
+                        },
+                    }
+                }
+                if !told {
                     continue;
-                };
-                let ids = sources;
-                let Some(sources) = ids
-                    .iter()
-                    .map(|e| entities.get(*e).cloned())
-                    .collect::<Option<Vec<Name>>>()
-                else {
-                    return Ok(None);
-                };
+                }
                 let points = match (kind_of(vertex_args), sources.as_slice()) {
                     (Some("INTERSECT"), [a, b, others @ ..]) => {
                         let intersections = |x: &Name, y: &Name| {
@@ -1529,8 +1752,13 @@ impl Builder<'_> {
                             hits.retain(|h| on_c.iter().any(|o| o.position.coincides(h.position, LINEAR_RESOLUTION)));
                         }
                         match order(vertex_data) {
+                            // Decision: crossings of an edge of the model named by their order are left out, as
+                            // before the face was imprinted. Measured on the library: resolved under every order,
+                            // their order decided 7 parts that built right with the vertex left out (00078766,
+                            // 00180094, …), and 2 that differed. Rejected: unsupported where the order decides.
+                            Some(_) if projected && hits.len() > 1 => continue,
                             Some(k) => {
-                                let pair = (sketch.to_string(), ids[0].to_string(), ids[1].to_string());
+                                let pair = (sketch.to_string(), ids[0].clone(), ids[1].clone());
                                 let at = orders.get(&pair).map_or(Some(k), |order| order.get(k).copied());
                                 if hits.len() > 1 {
                                     ordered.insert(pair, hits.len());
@@ -1842,10 +2070,26 @@ fn is_sweep(op: &str) -> bool {
 struct RegionEdge {
     /// The indices of the regions on its sides: one on the outer boundary of the sketch, two inside its area.
     regions: Vec<usize>,
-    /// The entities lying on it, the one it comes from first ([`Region::entities_on`]).
-    on: Vec<EntityId>,
     /// Its ends in the coordinates of the sketch.
     ends: [Vec3; 2],
+}
+
+/// The edges of the face a sketch imprints, with the frame of the sketch (see `Builder::imprint`).
+struct FaceEdges {
+    /// The frame of the sketch.
+    frame: Frame,
+    /// The edges of the face.
+    edges: Vec<FaceEdge>,
+}
+
+/// An edge of the face a sketch imprints.
+struct FaceEdge {
+    /// The curve of the edge, in the world.
+    curve: Curve,
+    /// The start of the range of the edge.
+    t0: f64,
+    /// The end of the range of the edge.
+    t1: f64,
 }
 
 /// A piece of an entity that an imprint face query names as a boundary of its region.
@@ -1869,12 +2113,14 @@ struct ImprintVertex {
 
 impl ImprintEdge {
     /// True if a loop of `region` runs along a piece of the entity with the region on the side, with the vertices
-    /// at the ends of the piece.
-    fn bounds(&self, region: &Region) -> bool {
+    /// at the ends of the piece; the side seen in the direction of the edge of the face the piece lies on where
+    /// `against` says that runs against the entity.
+    fn bounds(&self, region: &Region, against: &impl Fn(&SketchSegment) -> bool) -> bool {
         region.loops.iter().any(|l| {
             l.segments.iter().enumerate().any(|(i, s)| {
-                // The region lies to the left of its loops: on the left of the entity where the loop runs along it.
-                if s.entity != self.entity || s.reversed != (self.side == RegionSide::Right) {
+                // The region lies to the left of its loops: on the left of the entity where the loop runs along it,
+                // or of the edge of the face it lies on where that runs against it (`against`).
+                if s.entity != self.entity || s.reversed != ((self.side == RegionSide::Right) != against(s)) {
                     return false;
                 }
                 self.vertices.iter().all(|v| {
@@ -1979,8 +2225,16 @@ impl FaceCriterion {
 impl OpenSketch {
     /// The reference to the point at `p`: the one created before at the same coordinates, or a new one.
     fn point(&mut self, p: (f64, f64)) -> SketchRef {
+        SketchRef::Created {
+            edit: self.point_edit(p),
+            index: 0,
+        }
+    }
+
+    /// The edit that creates the point at `p`, as [`OpenSketch::point`] takes it.
+    fn point_edit(&mut self, p: (f64, f64)) -> usize {
         let key = (p.0.to_bits(), p.1.to_bits());
-        let edit = match self.points.get(&key) {
+        match self.points.get(&key) {
             Some(&edit) => edit,
             None => {
                 let edit = self.edits.len();
@@ -1990,18 +2244,79 @@ impl OpenSketch {
                 self.points.insert(key, edit);
                 edit
             }
-        };
-        SketchRef::Created { edit, index: 0 }
+        }
     }
 
-    /// Makes `p` and `q` one point: the entities created at either share the point created at the first of them.
-    /// Points both already created stay two, within the linear resolution of each other.
+    /// The reference to the point at `p` as the end of a line or an arc: the point of the first end created before
+    /// within [`JOIN_DISTANCE`] of it where none lies within the linear resolution, otherwise as
+    /// [`OpenSketch::point`].
+    ///
+    /// Decision (every point by its coordinates): Onshape closes the gaps a program leaves between the ends of
+    /// entities, where the kernel's sketch joins ends only within the linear resolution, 10⁻⁵ mm, which is Onshape's
+    /// `TOLERANCE.zeroLength` (10⁻⁸ m in its standard library). Library parts 00614441 (imported lines and arcs up to
+    /// 1.04·10⁻⁵ mm apart) and 00693281 (up to 1.91·10⁻⁵ mm, the largest edge tolerance of its reference) built with
+    /// their outlines closed, by tolerant edges, and built open here; part 00896431 built with a gap of 1.4·10⁻⁴ mm
+    /// open. The minimum size of an edge lies between: joining the ends within it builds the first two right, and 4
+    /// parts more, with none changed that built right; within the largest local tolerance, 00896431 closed wrong. Only ends beyond the
+    /// linear resolution are joined: within it the kernel's sketch joins them into one node itself, and one point
+    /// for both moved an arc tangent to a circle of its radius by 2·10⁻⁶ mm into a touch of second order the regions
+    /// refuse (library part 00880762). Rejected: making a gap within the largest tolerance unsupported,
+    /// which also left 13 parts unbuilt that built right (their gaps close nothing or are closed either way).
+    ///
+    /// # Cost
+    /// O(ends of the sketch so far): sketches of the library have at most a few thousand.
+    fn end(&mut self, p: (f64, f64)) -> SketchRef {
+        SketchRef::Created {
+            edit: self.end_edit(p),
+            index: 0,
+        }
+    }
+
+    /// The edit that creates the point at `p` as an end, as [`OpenSketch::end`] takes it.
+    fn end_edit(&mut self, p: (f64, f64)) -> usize {
+        let at = Vec2::new(p.0, p.1);
+        // Ends within the linear resolution the kernel's sketch joins itself, where they stay points of their own.
+        let resolved = self.ends.iter().any(|(q, _)| q.coincides(at, LINEAR_RESOLUTION));
+        let joined = self
+            .ends
+            .iter()
+            .find(|(q, _)| !resolved && q.coincides(at, JOIN_DISTANCE))
+            .map(|&(_, edit)| edit);
+        match joined {
+            Some(edit) => {
+                self.points.entry((p.0.to_bits(), p.1.to_bits())).or_insert(edit);
+                edit
+            }
+            None => {
+                let edit = self.point_edit(p);
+                self.ends.push((at, edit));
+                edit
+            }
+        }
+    }
+
+    /// The line from `start` to `end`. Empty for a line whose ends are one point ([`OpenSketch::end`]), which bounds
+    /// nothing and is no entity of the kernel: the entities meeting there share the point.
     ///
     /// Decision: Onshape's programs keep lines between points closer than the linear resolution, the remains of
     /// trims and of fillets of radius 0, which the kernel's sketch rejects as degenerate (`Sketch.Degenerate`, the
     /// second most frequent failure of the library). Onshape built those parts, so the line bounds nothing there.
     /// Rejected: keeping the line, which the kernel rightly refuses; and joining points of the program by distance
-    /// in general, which would change sketches whose points lie apart on purpose.
+    /// in general, which would change sketches whose points lie apart on purpose (see [`OpenSketch::end`] for ends).
+    fn line(&mut self, start: (f64, f64), end: (f64, f64)) -> Option<EntityGeometry<SketchRef>> {
+        if Vec2::new(start.0, start.1).coincides(Vec2::new(end.0, end.1), LINEAR_RESOLUTION) {
+            self.merge(start, end);
+            return None;
+        }
+        let (a, b) = (self.end(start), self.end(end));
+        if a == b {
+            return None;
+        }
+        Some(EntityGeometry::Line(LineEntity { start: a, end: b }))
+    }
+
+    /// Makes `p` and `q`, within the linear resolution of each other, one point: the entities created at either share
+    /// the point created at the first of them. Points both already created stay two, which the kernel's sketch joins.
     fn merge(&mut self, p: (f64, f64), q: (f64, f64)) {
         let key = |p: (f64, f64)| (p.0.to_bits(), p.1.to_bits());
         let (kp, kq) = (key(p), key(q));
@@ -2014,25 +2329,10 @@ impl OpenSketch {
                 self.points.insert(kp, edit);
             }
             (None, None) => {
-                // A new point is created by the next edit.
-                let edit = self.edits.len();
-                self.point(p);
+                let edit = self.end_edit(p);
                 self.points.insert(kq, edit);
             }
         }
-    }
-
-    /// The line from `start` to `end`. Empty for a line not longer than the linear resolution, which bounds nothing and is
-    /// no entity of the kernel: its ends become one point, which the entities meeting there share.
-    fn line(&mut self, start: (f64, f64), end: (f64, f64)) -> Option<EntityGeometry<SketchRef>> {
-        if Vec2::new(start.0, start.1).coincides(Vec2::new(end.0, end.1), LINEAR_RESOLUTION) {
-            self.merge(start, end);
-            return None;
-        }
-        Some(EntityGeometry::Line(LineEntity {
-            start: self.point(start),
-            end: self.point(end),
-        }))
     }
 
     /// A new point that no other entity shares: the middle of an arc.
@@ -2362,6 +2662,15 @@ fn face_parts(name: &Name) -> Vec<Name> {
     }
 }
 
+/// True if the face named `name` (or a part of it) is a face an extrude or a revolve created in one of `roles`.
+fn swept(name: &Name, roles: &[Token]) -> bool {
+    face_parts(name).iter().any(|part| {
+        matches!(part.body(), NameBody::Created { creator, role, .. }
+            if roles.contains(role)
+                && matches!(creator.body(), NameBody::Numbered { kind: Token::Extrude | Token::Revolve, .. }))
+    })
+}
+
 /// The entities that bound a region, from the evidence of its name.
 fn region_entities(region: &Name) -> Vec<Name> {
     region
@@ -2546,6 +2855,26 @@ mod tests {
             );
             assert_volumes(&translation, &[1000.0]);
         }
+    }
+
+    #[test]
+    fn ends_within_the_minimum_size_of_an_edge_are_one_point_and_close_the_outline() {
+        // The side E1 of the rectangle starts `gap` mm right of the end of E0 at (20, 0): within the minimum size of an
+        // edge the ends are one point and the rectangle a region, beyond it the outline stays open.
+        let block = |gap: f64| {
+            let sketch = rectangle("").replace(
+                "skLineSegment(sketch, \"E1\", {\"start\": v(20, 0) * mm",
+                &format!("skLineSegment(sketch, \"E1\", {{\"start\": v({:?}, 0) * mm", 20.0 + gap),
+            );
+            translate(&format!("{sketch}\n{}", extrude("F1", ALL_REGIONS, 5.0)))
+        };
+        for gap in [0.5 * LINEAR_RESOLUTION, 5.0 * LINEAR_RESOLUTION, 0.9 * JOIN_DISTANCE] {
+            assert_volumes(&block(gap).expect("closed"), &[1000.0]);
+        }
+        assert!(
+            matches!(block(1.5 * JOIN_DISTANCE), Err(TranslationError::Query(_))),
+            "no region"
+        );
     }
 
     #[test]
@@ -2852,15 +3181,29 @@ mod tests {
         let covered = rectangle(&lines(&[&[longer, bottom], &square[..]].concat()));
         let filtered = translate(&format!("{covered}\n{}", extrude("F1", outer, 1.0))).expect("ok");
         assert_volumes(&filtered, &[140.0]);
-        // Lines across the rectangle surround the cell between them, but close no chain at their ends: it stays.
+        // Lines across the rectangle surround the cell between them, which touches the outline of the sketch neither
+        // with an edge nor with a corner: it is left out, although no chain closes at the ends of the lines. The cells
+        // around it touch the outline and stay.
         let grid = rectangle(&lines(&[
             ("E4", (5.0, 0.0), (5.0, 10.0)),
             ("E5", (15.0, 0.0), (15.0, 10.0)),
             ("E6", (0.0, 2.0), (20.0, 2.0)),
             ("E7", (0.0, 8.0), (20.0, 8.0)),
         ]));
-        let kept = translate(&format!("{grid}\n{}", extrude("F1", outer, 1.0))).expect("ok");
-        assert_volumes(&kept, &[200.0]);
+        let filtered = translate(&format!("{grid}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[140.0]);
+        // The triangle that E4 cuts off below the crossing of E5 and E6, whose ends join no chain around it (E7 and E8
+        // carry the path of E5 and E6 to the sides of the rectangle): its corners are crossings inside the area, and
+        // it is left out. Its base runs on y = 2 from x = 6 + 5/7 to 14 − 5/7, its apex lies at y = 6.6.
+        let triangle = rectangle(&lines(&[
+            ("E4", (5.0, 2.0), (15.0, 2.0)),
+            ("E5", (6.0, 1.0), (11.0, 8.0)),
+            ("E6", (14.0, 1.0), (9.0, 8.0)),
+            ("E7", (0.0, 5.0), (6.0, 1.0)),
+            ("E8", (14.0, 1.0), (20.0, 5.0)),
+        ]));
+        let filtered = translate(&format!("{triangle}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[200.0 - 0.5 * (46.0 / 7.0) * 4.6]);
     }
 
     #[test]
@@ -2998,6 +3341,23 @@ mod tests {
         ))
         .expect("ok");
         assert_volumes(&both, &[std::f64::consts::PI * 4.0]);
+    }
+
+    #[test]
+    fn an_order_under_which_a_face_query_adds_nothing_to_the_others_is_left_out() {
+        // The line E5 halves the rectangle and the circle inside it; the filter of inner loops leaves out both half
+        // discs. The piece of E5 that starts at its first intersection with E4 is the one inside the circle (its
+        // left the left half disc) or the one above it (its left the left half of the rectangle, which the filter
+        // keeps): only the first adds a face to the sketch's regions.
+        let halved = rectangle(
+            "skCircle(sketch, \"E4\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(10, 0) * mm, \"end\": v(10, 10) * mm});",
+        );
+        let piece = imprint_face("E5", 1.0, &vertex("E5", "E4", Some(0), -1.0));
+        let filtered = "qSketchRegion(id + \"F0\", true)".to_string();
+        let translation =
+            translate(&format!("{halved}\n{}", extrude("F1", &union(&[filtered, piece]), 1.0))).expect("ok");
+        assert_volumes(&translation, &[200.0 - 2.0 * std::f64::consts::PI]);
     }
 
     #[test]
@@ -3163,6 +3523,77 @@ mod tests {
         }
         let unknown = on("CAP_FACE", ", \"isStart\" : true").replace("\"E0\")])]", "\"E9\")])]");
         assert!(matches!(translate(&unknown).err(), Some(TranslationError::Query(_))));
+    }
+
+    /// The solid `base` (from the sketch `F0` by the extrude `F1`) and a sketch `F2` on the cap of `F1` from the
+    /// entity `E0`, its start with `start`, with the statements `entities`.
+    fn on_cap(base: &str, start: bool, entities: &str) -> String {
+        format!(
+            "{base}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+             \"F1.opExtrude\", \"CAP_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", EDGE, \
+             \"E0\")])], \"isStart\" : {start}}})])}});\n{entities}\nskSolve(sketch);"
+        )
+    }
+
+    /// The imprint face of the sketch `F2` bounded by `entity` on the side of `sense`.
+    fn imprint_of_f2(entity: &str, sense: f64) -> String {
+        imprint(entity, sense).replace("F0.", "F2.")
+    }
+
+    #[test]
+    fn the_face_of_a_sketch_divides_its_imprint_faces_but_not_its_regions() {
+        // The rectangle from x = 15 to 25 on the top of the box 20 × 10 × 5 (x up to 20): the face right of its left
+        // side E4 is the piece on the top, the face right of its right side E6 (running down) the piece beyond it;
+        // the regions of the sketch are the whole rectangle, and the face right of its bottom E7, which bounds both
+        // pieces that only the edge of the face divides, is both.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let rectangle = "skLineSegment(sketch, \"E4\", {\"start\": v(15, 2) * mm, \"end\": v(15, 8) * mm});\n\
+                         skLineSegment(sketch, \"E5\", {\"start\": v(15, 8) * mm, \"end\": v(25, 8) * mm});\n\
+                         skLineSegment(sketch, \"E6\", {\"start\": v(25, 8) * mm, \"end\": v(25, 2) * mm});\n\
+                         skLineSegment(sketch, \"E7\", {\"start\": v(25, 2) * mm, \"end\": v(15, 2) * mm});";
+        let built = |entities: &str| {
+            translate(&format!(
+                "{}\n{}",
+                on_cap(&base, false, rectangle),
+                extrude("F3", entities, 2.0)
+            ))
+            .expect("ok")
+        };
+        assert_volumes(&built(&imprint_of_f2("E4", -1.0)), &[60.0, 1000.0]);
+        assert_volumes(&built(&imprint_of_f2("E6", -1.0)), &[60.0, 1000.0]);
+        assert_volumes(&built(&imprint_of_f2("E7", -1.0)), &[120.0, 1000.0]);
+        assert_volumes(&built("qUnion([qSketchRegion(id + \"F2\", false)])"), &[120.0, 1000.0]);
+        // Left of E4 lies the rest of the top, a face of the imprint closed by the edges of the top.
+        assert_volumes(&built(&imprint_of_f2("E4", 1.0)), &[340.0, 1000.0]);
+    }
+
+    #[test]
+    fn the_side_of_an_entity_on_the_edge_of_a_cap_follows_that_edge() {
+        // A cylinder of radius 2 extruded from Top by 5, and on its bottom, whose normal points down, a circle on its
+        // rim and one of radius 4 around it. The edge of the rim runs as the circle it was swept from,
+        // counterclockwise about +z, clockwise seen from the sketch: the face left of the circle on it, in the
+        // direction of the edge, is the ring between the circles, not the bottom of the cylinder. On the top the
+        // edge runs as the circle on it, and the face left of that is the top.
+        let base = format!(
+            "var sketch = newSketch(context, id + \"F0\", {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), \
+             FACE)])}});\nskCircle(sketch, \"E0\", {{\"center\": v(0, 0) * mm, \"radius\": 2 * mm}});\nskSolve(sketch);\n{}",
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let circles = "skCircle(sketch, \"E10\", {\"center\": v(0, 0) * mm, \"radius\": 2 * mm});\n\
+                       skCircle(sketch, \"E11\", {\"center\": v(0, 0) * mm, \"radius\": 4 * mm});";
+        let pi = std::f64::consts::PI;
+        let cylinder = pi * 4.0 * 5.0;
+        for (start, expected) in [(true, pi * 12.0), (false, pi * 4.0)] {
+            let program = format!(
+                "{}\n{}",
+                on_cap(&base, start, circles),
+                extrude("F3", &imprint_of_f2("E10", 1.0), 1.0)
+            );
+            let translation = translate(&program).expect("ok");
+            let mut volumes = vec![expected, cylinder];
+            volumes.sort_by(f64::total_cmp);
+            assert_volumes(&translation, &volumes);
+        }
     }
 
     /// The kernel's frame of a sketch on the plane with the normal `normal`: its x axis the horizontal Z × n.

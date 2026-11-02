@@ -1773,6 +1773,64 @@ fn the_area_and_the_mass_properties_together_are_those_apart() {
 }
 
 #[test]
+fn the_area_sensitivity_sums_the_curvature_of_the_faces_and_the_angles_at_the_edges() {
+    // A box: only its twelve edges, each a right angle: 4·(a + b + c)·π/2. A cylinder: its mantle √2/r over 2πrh
+    // (κ₁ = 1/r, κ₂ = 0) and its two rims, right angles along 2πr. A ball: 2/r over 4πr², the exact |2H|. A cavity
+    // counts as the surface it is.
+    let mut world = World::new();
+    let size = Vec3::new(2.0, 3.0, 4.0);
+    let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), size);
+    let (r, h) = (1.5, 2.0);
+    let cylinder = solid_cylinder(&mut world, r, h);
+    let ball = solid_ball(&mut world, Vec3::new(5.0, 0.0, 0.0), r);
+    let (hollow, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+    let cavity = world.add_shell(hollow);
+    add_box(
+        &mut world,
+        cavity,
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(1.0, 2.0, 1.0),
+        true,
+    );
+    let cases = [
+        (cube, 2.0 * PI * (size.x + size.y + size.z)),
+        (cylinder, std::f64::consts::SQRT_2 * TAU * h + 2.0 * TAU * r * FRAC_PI_2),
+        (ball, 8.0 * PI * r),
+        (hollow, 2.0 * PI * (12.0 + 4.0)),
+    ];
+    for (body, exact) in cases {
+        let m = world.body(body).area_sensitivity(1e-9).expect("converges");
+        assert!((m - exact).abs() <= 1e-8, "{m} instead of {exact}");
+    }
+}
+
+#[test]
+fn the_area_sensitivity_converges_on_a_torus_whose_mean_curvature_changes_its_sign() {
+    // A whole torus of major radius 2 and tube 1.5: on its inside H vanishes where R + 2r·cos v = 0, which a density
+    // |2H| would kink. The density of the bound, √(2(κ₁² + κ₂²))·|S_u × S_v| = √2·√((R + r·cos v)² + (r·cos v)²) per
+    // (u, v), summed over v by the midpoint rule and times 2π for u.
+    let (major, minor) = (2.0, 1.5);
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Solid, name(8));
+    let shell = world.add_shell(body);
+    let torus = Surface::Torus(Torus::new(frame(0.0), major, minor));
+    world.add_face(shell, torus, Facing::Outward, name(33), None, vec![]);
+    let steps = 100_000;
+    let exact: f64 = (0..steps)
+        .map(|k| {
+            let v = TAU * (k as f64 + 0.5) / steps as f64;
+            let cos = pm_numerics::cos(v);
+            let around = major + minor * cos;
+            std::f64::consts::SQRT_2 * pm_numerics::sqrt(around * around + minor * minor * cos * cos)
+        })
+        .sum::<f64>()
+        * (TAU / steps as f64)
+        * TAU;
+    let m = world.body(body).area_sensitivity(1e-6).expect("converges");
+    assert!((m - exact).abs() <= 1e-6, "{m} instead of {exact}");
+}
+
+#[test]
 fn a_cavity_is_left_out() {
     let mut world = World::new();
     let (body, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));

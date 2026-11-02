@@ -66,6 +66,11 @@ use crate::sketch::Sketch;
 /// the ray.
 const RAY_OVERSHOOT_FACTOR: f64 = 2.0;
 
+/// The number of steps by which [`Region::interior_points`] shrinks its move into the region, each by a factor of 4:
+/// from a quarter of the diagonal of the box of the region down to 4⁻¹² ≈ 6·10⁻⁸ of it, which reaches into a region of
+/// a metre that is 6·10⁻⁵ mm wide, below the minimum size of a feature at the linear resolution.
+const INTERIOR_OFFSET_STEPS: u32 = 12;
+
 /// Depth of the dyadic refinement of the points at which step 9 tests containment: at depth k every edge of the
 /// negative cycle offers the points at the odd multiples of 2^−k of its parameter range, depth 1 being its middle.
 /// Depth 6 tries 63 points per edge.
@@ -120,6 +125,59 @@ impl Region {
             .flat_map(|t| triangulation.corners(t))
             .collect();
         (points, triangles)
+    }
+
+    /// Whether the point `p` of the plane of the sketch lies inside the region: inside its outer contour and outside
+    /// its holes, by the rays of step 9 against every loop. Empty where a ray does not decide (it meets a node, touches
+    /// or runs along an edge, or `p` lies within the linear resolution of a loop).
+    ///
+    /// # Cost
+    /// Per loop a ray against each of its segments.
+    pub fn contains_point(&self, p: Vec3) -> Option<bool> {
+        let mut sum = 0;
+        for lane in &self.loops {
+            sum += winding(p, lane, &self.bounding_box)?;
+        }
+        match sum {
+            0 => Some(false),
+            1 => Some(true),
+            w => panic!("a point lies inside the loops of a region 0 or 1 times, got {w}"),
+        }
+    }
+
+    /// Points inside the region, away from its loops: per point of its outer contour (in the order of the points of
+    /// step 9), the first point moved into the region perpendicular to the contour by a quarter of the diagonal of its
+    /// box, or a sixteenth, and so on down to [`INTERIOR_OFFSET_STEPS`] steps, that the region contains
+    /// ([`Region::contains_point`]). None for a region thinner than the smallest step everywhere. Fills a gap:
+    /// whoever relates the regions of two arrangements of the same curves, one with more curves than the other, asks
+    /// which region of the coarser one holds a region of the finer one, which a point inside the finer region decides
+    /// where the rays of the coarser one decide at it; several points, because a point at the height of a node of the
+    /// other arrangement leaves its ray undecided.
+    ///
+    /// # Cost
+    /// Lazily, per point one evaluation and at most [`INTERIOR_OFFSET_STEPS`] tests of [`Region::contains_point`].
+    pub fn interior_points(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let size = self.bounding_box.diagonal();
+        let lane = &self.loops[0];
+        (1..=CONTAINMENT_PROBE_DEPTH)
+            .flat_map(move |depth| {
+                let parts = 1_usize << depth;
+                lane.segments.iter().flat_map(move |segment| {
+                    (1..parts)
+                        .step_by(2)
+                        .map(move |i| (segment, part_bound(segment.t0, segment.t1, parts, i)))
+                })
+            })
+            .filter_map(move |(segment, t)| {
+                let along = segment.curve.derivative(t).normalized()?;
+                let along = if segment.reversed { -along } else { along };
+                // The region lies to the left of its loops.
+                let inward = Vec3::Z.cross(along);
+                let on = segment.curve.eval(t);
+                (1..=INTERIOR_OFFSET_STEPS)
+                    .map(|k| on + inward * (size / (4_u32.pow(k) as f64)))
+                    .find(|&p| self.contains_point(p) == Some(true))
+            })
     }
 
     /// True if this region lies in a hole of `other`: `other` has holes, and this region lies inside its outer contour,

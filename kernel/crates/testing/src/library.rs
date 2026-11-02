@@ -12,6 +12,7 @@
 //! compared with the reference by count, volume, area and centroid, with the tolerances of the part tests. The
 //! outcome is one of [`LibraryOutcome`].
 
+use std::cmp::Ordering;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,14 +25,14 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::{Vec3, compare_exact};
-use pm_protocol::testing::BodySnapshot;
-use pm_topology::World;
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
+use pm_protocol::testing::{BodySnapshot, TestFailure};
+use pm_topology::{BodyRef, World};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use crate::runner::{AREA_TOLERANCE, BugFiles, FailedFeature, figures, violation};
+use crate::runner::{AREA_TOLERANCE, BugFiles, FailedFeature, SHAPE_DISTANCE, failure, figures, violation};
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, TranslationError};
 
@@ -392,7 +393,7 @@ fn outcome(
     }
     started(BuildStage::Comparison);
     let state = translation.part.current();
-    let mut ours = Vec::new();
+    let mut ours: Vec<Measured> = Vec::new();
     for &b in state.bodies() {
         let body = state.world().body(b);
         if let Some(error) = state.world().deep_check(Some(b)).first() {
@@ -402,8 +403,8 @@ fn outcome(
         }
         // A body that passes the full check can still abort its measuring, e.g. a shell facing inwards, whose volume
         // is negative: the part is invalid, not the run crashed.
-        match catch_unwind(AssertUnwindSafe(|| figures(body))) {
-            Ok(Ok(figures)) => ours.push(figures),
+        match catch_unwind(AssertUnwindSafe(|| measured(body))) {
+            Ok(Ok(solid)) => ours.push(solid),
             Ok(Err(f)) => return LibraryOutcome::Invalid { reason: f.reason },
             Err(panic) => {
                 return LibraryOutcome::Invalid {
@@ -450,20 +451,71 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
     }
 }
 
-/// The figures of the solids of the STEP file.
+/// The measured solids of the STEP file.
+///
+/// Decision: a solid whose mean thickness 2·V / A lies within the linear resolution of 0 is no solid any kernel
+/// models, but the remains of a broken export: somewhere it is thinner than two points that are one. Library part
+/// 00008413 exports two such slivers of 8·10⁻⁹ mm³ and 0.009 mm² instead of the part of 47 mm³; compared, it differed.
+/// Such a reference fails. Rejected: leaving the sliver out and comparing the rest, which keeps a reference that lost
+/// what the export should hold.
 ///
 /// # Errors
-/// A text for the developer if the file cannot be read, a solid fails the full check or cannot be measured.
-fn reference_figures(reference: &[u8]) -> Result<Vec<BodySnapshot>, String> {
+/// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
+/// sliver.
+fn reference_figures(reference: &[u8]) -> Result<Vec<Measured>, String> {
     let mut world = World::new();
     let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
     if let Some(error) = world.deep_check(None).first() {
         return Err(format!("invalid: {error:?}"));
     }
-    bodies
+    let solids = bodies
         .into_iter()
-        .map(|b| figures(world.body(b)).map_err(|f| f.reason))
-        .collect()
+        .map(|b| measured(world.body(b)).map_err(|f| f.reason))
+        .collect::<Result<Vec<Measured>, String>>()?;
+    for s in &solids {
+        let (volume, area) = (s.figures.volume, s.figures.area);
+        match classify(2.0 * volume / area, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => {
+                return Err(format!(
+                    "a sliver of volume {volume} and area {area}, thinner than the linear resolution"
+                ));
+            }
+            Comparison::Greater => {}
+        }
+    }
+    Ok(solids)
+}
+
+/// A body as the comparison measures it: the figures of the part tests and its area sensitivity, which sets the
+/// tolerance of its area against a shape known only within a distance.
+///
+/// Invariant: `sensitivity` ≥ 0. Established by [`measured`].
+#[derive(Clone, Debug, PartialEq)]
+struct Measured {
+    /// Count, volume, area, centroid and box.
+    figures: BodySnapshot,
+    /// How fast its area changes when its boundary moves, in mm ([`AnalysisBodyRef::area_sensitivity`]).
+    sensitivity: f64,
+}
+
+/// The accuracy of the area sensitivity of a body, relative to the diagonal of its box: a hundredth. It only scales a
+/// tolerance, which needs no more than two digits; a solid has a sensitivity of a few times its size (a cube of
+/// diagonal L about 5·L, a ball of diagonal L about 7·L), so the error stays near a thousandth of it. Measured: at a
+/// thousandth the rounds a reference exported as B-splines did not converge (3 faces of library part 00888582), at a
+/// hundredth they do, within 0.1 % of the sensitivity of the exact shape.
+const SENSITIVITY_ACCURACY: f64 = 1e-2;
+
+/// The figures ([`figures`]) and the area sensitivity of `body`.
+///
+/// # Errors
+/// Those of [`figures`]; a failure if the sensitivity does not converge.
+fn measured(body: BodyRef<'_>) -> Result<Measured, TestFailure> {
+    let figures = figures(body)?;
+    let size = Vec3::from(figures.max).dist(Vec3::from(figures.min));
+    let sensitivity = body
+        .area_sensitivity(SENSITIVITY_ACCURACY * size)
+        .map_err(|_| failure(format!("{}: the area sensitivity does not converge", figures.name)))?;
+    Ok(Measured { figures, sensitivity })
 }
 
 /// The name of an object of a reference file, which no feature reads: a twin of its kind under `Import 1`, keyed by
@@ -497,8 +549,8 @@ fn reference_name(cell: ImportCell) -> Option<Name> {
 /// about one axis, were paired crosswise, and a part whose solids all agree counted as different, in 6 of 197 parts
 /// that built but differed in a run of 10,000. Rejected: an optimal assignment, more than a check of figures that
 /// either agree within the tolerances or not needs.
-fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> {
-    let solids: Vec<&BodySnapshot> = ours.iter().filter(|b| b.solid).collect();
+fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
+    let solids: Vec<&Measured> = ours.iter().filter(|b| b.figures.solid).collect();
     let theirs = unrepeated(theirs, solids.len());
     if solids.len() != theirs.len() || solids.len() != ours.len() {
         return Some(format!(
@@ -508,16 +560,16 @@ fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> 
             theirs.len()
         ));
     }
-    let mut free: Vec<&BodySnapshot> = solids;
+    let mut free: Vec<&Measured> = solids;
     for reference in theirs {
-        let at = Vec3::from(reference.centroid);
+        let at = Vec3::from(reference.figures.centroid);
         let matching = free.iter().position(|b| figure_difference(b, reference).is_none());
         let index = match matching {
             Some(i) => i,
             None => {
                 free.iter()
                     .enumerate()
-                    .map(|(i, b)| (i, Vec3::from(b.centroid).dist(at)))
+                    .map(|(i, b)| (i, Vec3::from(b.figures.centroid).dist(at)))
                     .min_by(|a, b| {
                         compare_exact(
                             a.1,
@@ -536,24 +588,44 @@ fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> 
     None
 }
 
-/// The first of the volume, the area and the centroid of `reference` that `body` misses, as the expectations of the
-/// part tests on `body` with their tolerances; none if `body` has the figures of `reference`.
-fn figure_difference(body: &BodySnapshot, reference: &BodySnapshot) -> Option<String> {
-    let expectations = [
-        Expectation::Volume {
-            body: body.name.clone(),
-            volume: reference.volume,
-        },
-        Expectation::Area {
-            body: body.name.clone(),
-            area: reference.area,
-        },
-        Expectation::Centroid {
-            body: body.name.clone(),
-            centroid: reference.centroid,
-        },
-    ];
-    expectations.iter().find_map(|e| violation(e, body))
+/// The first of the volume, the area and the centroid of `reference` that `body` misses; none if `body` has the
+/// figures of `reference`. The volume and the centroid as the expectations of the part tests on `body` with their
+/// tolerances, the area with the tolerance of the part tests plus [`SHAPE_DISTANCE`] times the area sensitivity of `body`.
+///
+/// Decision (the area as the expectation of the part tests, a relative 10⁻⁶): the tolerances of the volume and the
+/// centroid follow from the distance of the shapes, [`SHAPE_DISTANCE`], which the references hold (their edges lie
+/// up to 10⁻³ mm off their faces, as the import measures); that of the area did not, and was some 40 times stricter
+/// for a shape of 100 mm. A reference whose surfaces the export approximated (B-splines for the surfaces of ellipses,
+/// rounds and offsets), within that distance of the exact shape, then differed by its area alone, by 10⁻⁶ to 10⁻³
+/// relative. A surface that moves by up to d along its normals changes the area by up to d times its area
+/// sensitivity, to first order ([`AnalysisBodyRef::area_sensitivity`]): the tolerance of the area for the distance
+/// the volume allows. Rejected: a larger relative tolerance of the area, which has no such bound (a thin
+/// plate changes its area mostly at its rims) and would be too loose for a body of large flat faces.
+fn figure_difference(body: &Measured, reference: &Measured) -> Option<String> {
+    let name = body.figures.name.clone();
+    let volume = Expectation::Volume {
+        body: name.clone(),
+        volume: reference.figures.volume,
+    };
+    let centroid = Expectation::Centroid {
+        body: name,
+        centroid: reference.figures.centroid,
+    };
+    violation(&volume, &body.figures)
+        .or_else(|| area_difference(body, reference.figures.area))
+        .or_else(|| violation(&centroid, &body.figures))
+}
+
+/// Why `body` misses the area `area`, with the tolerance of [`figure_difference`]; none if it has it.
+fn area_difference(body: &Measured, area: f64) -> Option<String> {
+    let tolerance = AREA_TOLERANCE * area + SHAPE_DISTANCE * body.sensitivity;
+    let deviation = (body.figures.area - area).abs();
+    (compare_exact(
+        deviation,
+        tolerance,
+        "a deviation against the tolerance of the comparison: the tolerance is the decision, a deviation at it meets it",
+    ) == Ordering::Greater)
+        .then(|| format!("area {} instead of {area} (tolerance {tolerance})", body.figures.area))
 }
 
 /// The solids of a reference with a repetition of all of them undone: if the reference has k times as many solids
@@ -571,18 +643,18 @@ fn figure_difference(body: &BodySnapshot, reference: &BodySnapshot) -> Option<St
 ///
 /// # Cost
 /// O(n²) comparisons of figures for n solids of the reference; references have at most a few hundred.
-fn unrepeated(theirs: &[BodySnapshot], ours: usize) -> Vec<&BodySnapshot> {
+fn unrepeated(theirs: &[Measured], ours: usize) -> Vec<&Measured> {
     let all = || theirs.iter().collect();
     if ours == 0 || theirs.len() <= ours || !theirs.len().is_multiple_of(ours) {
         return all();
     }
     let k = theirs.len() / ours;
-    let same = |a: &BodySnapshot, b: &BodySnapshot| {
+    let same = |a: &Measured, b: &Measured| {
         figure_difference(a, b).is_none()
-            && Vec3::from(a.min).coincides(Vec3::from(b.min), box_tolerance(a))
-            && Vec3::from(a.max).coincides(Vec3::from(b.max), box_tolerance(a))
+            && Vec3::from(a.figures.min).coincides(Vec3::from(b.figures.min), box_tolerance(&a.figures))
+            && Vec3::from(a.figures.max).coincides(Vec3::from(b.figures.max), box_tolerance(&a.figures))
     };
-    let mut classes: Vec<(&BodySnapshot, usize)> = Vec::new();
+    let mut classes: Vec<(&Measured, usize)> = Vec::new();
     for t in theirs {
         match classes.iter_mut().find(|(first, _)| same(first, t)) {
             Some((_, count)) => *count += 1,
@@ -737,8 +809,8 @@ fn group(reason: &str) -> String {
 mod tests {
     use super::*;
 
-    fn body(name: &str, volume: f64, area: f64, centroid: [f64; 3]) -> BodySnapshot {
-        BodySnapshot {
+    fn body(name: &str, volume: f64, area: f64, centroid: [f64; 3]) -> Measured {
+        let figures = BodySnapshot {
             name: name.to_string(),
             solid: true,
             shells: 1,
@@ -752,6 +824,10 @@ mod tests {
             min: [0.0; 3],
             max: [10.0; 3],
             face_names: vec![],
+        };
+        Measured {
+            figures,
+            sensitivity: 0.0,
         }
     }
 
@@ -779,6 +855,13 @@ mod tests {
     /// A box of 20 × 10 × 5 mm from the origin as a STEP file, the shape [`block`] builds with a depth of 5.
     const BOX: &[u8] = include_bytes!("../testdata/box-20x10x5.step");
 
+    /// The box of [`BOX`] with its height of 5 mm reduced to 10⁻⁵ mm, the linear resolution: a sliver, as a broken
+    /// export leaves it.
+    fn sliver() -> Vec<u8> {
+        let text = std::str::from_utf8(BOX).expect("the box is text");
+        text.replace(",5.0));", ",0.00001));").into_bytes()
+    }
+
     /// A fresh empty directory below the temporary directory of the system, unique per test and process.
     fn directory(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pm-library-{test}-{}", std::process::id()));
@@ -801,6 +884,13 @@ mod tests {
             outcome(&block(5.0, ""), b"no STEP"),
             LibraryOutcome::ReferenceFailed { .. }
         ));
+        assert!(
+            matches!(
+                outcome(&block(5.0, ""), &sliver()),
+                LibraryOutcome::ReferenceFailed { reason } if reason.starts_with("a sliver of volume")
+            ),
+            "a broken export"
+        );
         assert_eq!(
             outcome(&block(0.0, ""), BOX),
             LibraryOutcome::FeatureFailed {
@@ -936,16 +1026,16 @@ mod tests {
         let inner = body("inner", 100.0, 200.0, [0.0, 0.0, 1e-3]);
         let outer = body("outer", 900.0, 800.0, [0.0, 0.0, 0.0]);
         let mut reference_inner = inner.clone();
-        reference_inner.centroid = [0.0, 0.0, 0.0];
+        reference_inner.figures.centroid = [0.0, 0.0, 0.0];
         let mut reference_outer = outer.clone();
-        reference_outer.centroid = [0.0, 0.0, 1e-3];
+        reference_outer.figures.centroid = [0.0, 0.0, 1e-3];
         assert_eq!(
             difference(&[inner.clone(), outer.clone()], &[reference_inner, reference_outer]),
             None
         );
         // Without a match the nearest by centroid reports its difference.
         let mut bigger = outer.clone();
-        bigger.volume = 1000.0;
+        bigger.figures.volume = 1000.0;
         let reason = difference(&[inner.clone(), outer], &[inner, bigger]).expect("differs");
         assert!(reason.starts_with("volume 900"), "{reason}");
     }
@@ -954,12 +1044,33 @@ mod tests {
     fn a_volume_or_a_count_out_of_tolerance_is_a_difference() {
         let a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
         let mut bigger = a.clone();
-        bigger.volume = 1010.0;
+        bigger.figures.volume = 1010.0;
         let reason = difference(std::slice::from_ref(&a), &[bigger]).expect("differs");
         assert!(reason.starts_with("volume 1000"), "{reason}");
         let b = body("b", 8.0, 24.0, [20.0, 0.0, 0.0]);
         let reason = difference(std::slice::from_ref(&a), &[a.clone(), b]).expect("differs");
         assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
+    }
+
+    #[test]
+    fn an_area_may_differ_by_the_distance_of_the_shapes_times_the_area_sensitivity() {
+        // A body of area 600 and sensitivity 1000: the area may differ by 10⁻⁶ · 600 + 2·10⁻³ · 1000 = 2.0006.
+        let mut a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
+        a.sensitivity = 1000.0;
+        let tolerance = AREA_TOLERANCE * 600.0 + SHAPE_DISTANCE * 1000.0;
+        let mut within = a.clone();
+        within.figures.area = 600.0 + 0.99 * tolerance;
+        assert_eq!(difference(std::slice::from_ref(&a), &[within]), None);
+        let mut beyond = a.clone();
+        beyond.figures.area = 600.0 + 1.01 * tolerance;
+        let reason = difference(std::slice::from_ref(&a), &[beyond]).expect("differs");
+        assert!(reason.starts_with("area 600 instead of"), "{reason}");
+        // Without curvature the tolerance of the part tests remains.
+        let mut flat = a.clone();
+        flat.sensitivity = 0.0;
+        let mut off = flat.clone();
+        off.figures.area = 600.0 + 2.0 * AREA_TOLERANCE * 600.0;
+        assert!(difference(std::slice::from_ref(&flat), &[off]).is_some());
     }
 
     #[test]
@@ -995,7 +1106,7 @@ mod tests {
         assert_eq!(reason, "2 bodies (2 solids) instead of 4 solids");
         // Copies in different places are no repetition.
         let mut moved = a.clone();
-        moved.min = [1.0; 3];
+        moved.figures.min = [1.0; 3];
         let reason = difference(std::slice::from_ref(&a), &[a.clone(), moved]).expect("differs");
         assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
     }
