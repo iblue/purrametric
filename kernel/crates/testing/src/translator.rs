@@ -419,10 +419,13 @@ impl Builder<'_> {
                 .get("secondDirectionDepth")
                 .and_then(Expr::number)
                 .ok_or_else(|| syntax("the depth of the second direction"))?;
-            // The second direction is opposite to the first unless secondDirectionOppositeDirection is false; a
-            // negative depth of a blind bound turns it.
-            let opposite = map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false));
-            if opposite == turns(second_through, second) {
+            // Each direction is given against the normal of the sketch, not against the other: the first with
+            // oppositeDirection, the second with secondDirectionOppositeDirection (true unless the program says
+            // false), each turned by a negative depth of a blind bound. Onshape's extrude splits the tool at the
+            // sketch exactly where the two differ, so they lie on opposite sides only then.
+            let second_against = (map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false)))
+                != turns(second_through, second);
+            if second_against == flip {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
             // Decision: Onshape extrudes two directions of which one has the blind depth 0 to the other side only;
@@ -2414,7 +2417,7 @@ mod tests {
             (
                 "\"endBound\" : BoundingType.BLIND, \"depth\" : 1 * mm, \"oppositeDirection\" : true, \
                  \"hasSecondDirection\" : true, \"secondDirectionBound\" : BoundingType.THROUGH_ALL, \
-                 \"secondDirectionDepth\" : 25 * mm",
+                 \"secondDirectionOppositeDirection\" : false, \"secondDirectionDepth\" : 25 * mm",
                 Some(hole),
             ),
         ];
@@ -2441,6 +2444,35 @@ mod tests {
                     translation.result.err().map(|f| f.error)
                 ),
             }
+        }
+    }
+
+    #[test]
+    fn the_second_direction_lies_opposite_to_the_first_where_their_flags_against_the_normal_differ() {
+        let hole = 1000.0 - std::f64::consts::PI * 4.0 * 5.0;
+        let bounds = |first_against: bool, second_against: bool| {
+            format!(
+                "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : 25 * mm, \"oppositeDirection\" : \
+                 {first_against}, \"hasSecondDirection\" : true, \"secondDirectionBound\" : \
+                 BoundingType.THROUGH_ALL, \"secondDirectionOppositeDirection\" : {second_against}, \
+                 \"secondDirectionDepth\" : 25 * mm"
+            )
+        };
+        for (first_against, second_against) in [(false, true), (true, false)] {
+            let translation = translate(&disc_removed(&bounds(first_against, second_against))).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{first_against} {second_against}: {:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[hole]);
+        }
+        for (first_against, second_against) in [(false, false), (true, true)] {
+            assert_eq!(
+                translate(&disc_removed(&bounds(first_against, second_against))).err(),
+                Some(unsupported("extrude second direction on the side of the first")),
+                "{first_against} {second_against}"
+            );
         }
     }
 
