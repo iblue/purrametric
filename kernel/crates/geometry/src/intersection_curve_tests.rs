@@ -1028,6 +1028,33 @@ fn a_step_width_that_grows_beyond_the_way_back_to_the_seed_is_no_return() {
 }
 
 #[test]
+fn a_node_just_beyond_the_width_from_the_seed_but_within_it_along_the_tangent_closes_the_branch_once_around() {
+    // Library part 00997523: a hole of radius 4.25 along −z at x = 8 into a bore of radius 28 along x, the axes
+    // crossing at right angles. The seed lies where the loop is lowest on the hole. A node of the first lap lay 0.42042
+    // from the seed at a step width of 0.42036, but only 0.41989 ahead along its tangent: its step passed the seed,
+    // and the branch closed only on the second lap, twice around the hole.
+    let bore = Frame::new(Vec3::new(16.0, 0.0, 24.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let hole = Frame::new(Vec3::new(8.0, 0.0, -24.0), -Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Cylinder(Cylinder::new(bore, 28.0)),
+        Surface::Cylinder(Cylinder::new(hole, 4.25)),
+        Some(Side::A),
+    );
+    let low = 24.0 - sqrt(28.0 * 28.0 - 4.25 * 4.25);
+    let start = seed(&pair, Vec3::new(8.0, -4.25, low));
+    let curve = IntersectionCurve::new(pair, start, true);
+    let period = curve.period().expect("a closed branch");
+    // Once around the hole: a little longer than its circle, as the loop rises and falls along it by 0.32.
+    let circle = TAU * 4.25;
+    assert!(period > circle && period < 1.01 * circle, "{period} against {circle}");
+    let turns = (curve.uv(Side::B, period) - curve.uv(Side::B, 0.0)).x / TAU;
+    assert!((turns.abs() - 1.0).abs() < 1e-9, "{turns} turns around the hole");
+    for i in 0..=60 {
+        assert_on_both(&curve, period * i as f64 / 60.0);
+    }
+}
+
+#[test]
 fn the_deviation_of_a_range_is_that_of_its_pieces_not_of_a_crossing_beyond_it() {
     // Two cylinders that touch in one point, where their contact lines on a common wall cross: their intersection
     // crosses itself there, some 30 beyond the range below, in the same chunk of the guide. The pieces through the

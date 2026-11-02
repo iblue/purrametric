@@ -17,10 +17,11 @@
 //! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
 //! with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]), at
 //! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
-//! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the seed than
-//! the next step width, after the branch had been further than two step widths away, with a tangent within
-//! [`MARCH_MAX_ANGLE`] of that at the seed, the seed ahead of it in the direction of travel, and within a step of the
-//! seed in both parameter planes): a closed branch
+//! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node from which the next step
+//! reaches the seed: the seed no further along its tangent than the next step width and within the reach of that step;
+//! after the branch had been further than two step widths away, with a tangent within [`MARCH_MAX_ANGLE`] of that at
+//! the seed, the seed ahead of it in the direction of travel, and within a step of the seed in both parameter planes):
+//! a closed branch
 //! then ends exactly on the seed at t = period, an open one with [`DomainLimit::Loop`]. Where the creator fixed the
 //! end of a zone of touch, the branch ends there with [`DomainLimit::Singular`] also where tracing passes it within
 //! the zone ([`TouchZone::end`]).
@@ -1008,7 +1009,7 @@ impl SurfacePair {
                         };
                         let near = compare_exact(
                             q.position.dist(node.position),
-                            h * (1.0 + MARCH_TARGET_ANGLE),
+                            step_reach(h),
                             "a distance against the bound of the march for a jump, with its margin",
                         ) != Ordering::Greater;
                         (ahead && near).then_some((q, Some((limit, side, axis))))
@@ -1135,6 +1136,14 @@ impl SurfacePair {
             window.contains(to.uv(side))
         })
     }
+}
+
+/// How far from its start a step of tracing of width `h` may end, in mm: h · (1 + [`MARCH_TARGET_ANGLE`]). The step
+/// ends in the plane at h along the tangent, and the corrector moves its end by at most h · [`MARCH_TARGET_ANGLE`]
+/// from the predictor; an end further away is a jump to another branch. Asked of a step onto a bound, which ends off
+/// that plane, and of the return to the seed.
+fn step_reach(h: f64) -> f64 {
+    h * (1.0 + MARCH_TARGET_ANGLE)
 }
 
 /// The length of a step of the guide from `from` to the point `to` with the tangent `tangent` there: the arc of a
@@ -1497,10 +1506,29 @@ impl TracedBranch {
                 Comparison::Greater => true,
                 Comparison::Less | Comparison::Within => false,
             };
+            // Decision: the seed is near where the next step from `next` reaches it: it lies no further along the
+            // tangent than the step width, in the plane at which the step ends, and no further from `next` than the
+            // step reaches ([`step_reach`]). The seed lies off the tangent by the bend of the branch, so its distance
+            // exceeds its way along the tangent: library part 00997523 (a hole of r = 4.25 into a bore of r = 28 at
+            // right angles) left a node 0.42042 from the seed at a width of 0.42036, but only 0.41989 ahead along the
+            // tangent; its next step passed the seed by 0.00047, which then lay behind, and the branch ran around its
+            // loop a second time, its ring edge and both loops at it twice around. Rejected: the distance against the
+            // width, which let that step pass the seed; the distance against the reach alone, which also closes where
+            // the next step ends short of the seed, with a last step longer than the width instead of one more step.
+            let along = (self.seed.position - next.position).dot(next.tangent) * sign;
+            let reaches = compare_exact(
+                along,
+                h,
+                "a way along the tangent against the next step width, a bound of the march",
+            ) != Ordering::Greater
+                && compare_exact(
+                    gap,
+                    step_reach(h),
+                    "a distance against the reach of the next step, a bound of the march",
+                ) != Ordering::Greater;
             let near = away
                 && ahead
-                && compare_exact(gap, h, "a distance against the next step width, a bound of the march")
-                    == Ordering::Less
+                && reaches
                 && compare_exact(
                     next.tangent.angle(self.seed.tangent),
                     MARCH_MAX_ANGLE,
