@@ -353,9 +353,10 @@ impl Builder<'_> {
                 | "hasSecondDirection"
                 | "secondDirectionDepth"
                 | "secondDirectionOppositeDirection" => true,
-                "endBound" | "secondDirectionBound" => {
-                    matches!(value, Expr::Name(n) if n.ends_with(".BLIND") || n.ends_with(".SYMMETRIC"))
-                }
+                "endBound" | "secondDirectionBound" => matches!(
+                    value,
+                    Expr::Name(n) if n.ends_with(".BLIND") || n.ends_with(".SYMMETRIC") || n.ends_with(".THROUGH_ALL")
+                ),
                 "hasDraft" | "hasOffset" | "hasSecondDirectionDraft" | "hasSecondDirectionOffset" => {
                     *value == Expr::Bool(false)
                 }
@@ -392,36 +393,60 @@ impl Builder<'_> {
                 "a value as the program gives it: its sign is a datum of the program, not a measurement",
             ) == Ordering::Equal
         };
-        let mut flip = flag("oppositeDirection") != negative(depth);
-        let extent = if symmetric {
+        // A bound through all ignores the depth the program still writes (the default of the field Onshape hides):
+        // neither its value nor its sign acts.
+        let through = |key: &str| matches!(map.get(key), Some(Expr::Name(n)) if n.ends_with(".THROUGH_ALL"));
+        let (first_through, second_through) = (through("endBound"), through("secondDirectionBound"));
+        let end = |through_all: bool, depth: f64| {
+            if through_all {
+                EndCondition::ThroughAll
+            } else {
+                EndCondition::Blind(depth.abs())
+            }
+        };
+        let turns = |through_all: bool, depth: f64| !through_all && negative(depth);
+        let none = |through_all: bool, depth: f64| !through_all && zero(depth);
+        let mut flip = flag("oppositeDirection") != turns(first_through, depth);
+        let extent = if symmetric && first_through {
+            // Decision: Onshape's symmetric extrude through all goes through all on both sides; the kernel has no
+            // symmetric extent through all, because the end of a side through all lies beyond the part by a margin
+            // and no cut or intersection depends on it, so it is two sides through all.
+            ExtrudeExtent::TwoSides {
+                first: EndCondition::ThroughAll,
+                second: EndCondition::ThroughAll,
+            }
+        } else if symmetric {
             ExtrudeExtent::Symmetric(depth.abs())
         } else if flag("hasSecondDirection") {
             let second = map
                 .get("secondDirectionDepth")
                 .and_then(Expr::number)
                 .ok_or_else(|| syntax("the depth of the second direction"))?;
-            // The second direction is opposite to the first unless secondDirectionOppositeDirection is false; a
-            // negative depth turns it.
-            let opposite = map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false));
-            if opposite == negative(second) {
+            // Each direction is given against the normal of the sketch, not against the other: the first with
+            // oppositeDirection, the second with secondDirectionOppositeDirection (true unless the program says
+            // false), each turned by a negative depth of a blind bound. Onshape's extrude splits the tool at the
+            // sketch exactly where the two differ, so they lie on opposite sides only then.
+            let second_against = (map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false)))
+                != turns(second_through, second);
+            if second_against == flip {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
-            // Decision: Onshape extrudes two directions of which one has the depth 0 to the other side only; the
-            // kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is one side.
+            // Decision: Onshape extrudes two directions of which one has the blind depth 0 to the other side only;
+            // the kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is one side.
             // Rejected: two extrudes, which would split the faces the program names.
-            if zero(depth) {
+            if none(first_through, depth) {
                 flip = !flip;
-                ExtrudeExtent::OneSide(EndCondition::Blind(second.abs()))
-            } else if zero(second) {
-                ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
+                ExtrudeExtent::OneSide(end(second_through, second))
+            } else if none(second_through, second) {
+                ExtrudeExtent::OneSide(end(first_through, depth))
             } else {
                 ExtrudeExtent::TwoSides {
-                    first: EndCondition::Blind(depth.abs()),
-                    second: EndCondition::Blind(second.abs()),
+                    first: end(first_through, depth),
+                    second: end(second_through, second),
                 }
             }
         } else {
-            ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
+            ExtrudeExtent::OneSide(end(first_through, depth))
         };
         self.sweep(id, map, &Sweep::Extrude { extent, flip })
     }
@@ -2623,6 +2648,105 @@ mod tests {
         assert!(matches!(none.err(), Some(TranslationError::Query(_))));
     }
 
+    /// The box 20 × 10 × 5 and the disc of radius 2 at (5, 5) on Top, removed by the parameters `bounds` of the
+    /// extrude besides its regions.
+    fn disc_removed(bounds: &str) -> String {
+        format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F2\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skCircle(sketch, \"E4\", {{\"center\": v(5, 5) * mm, \"radius\": 2 * mm}});\nskSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F2\", false)]), \
+             \"operationType\" : NewBodyOperationType.REMOVE, {bounds}}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        )
+    }
+
+    #[test]
+    fn a_bound_through_all_goes_through_the_part_whatever_depth_the_program_writes() {
+        let hole = 1000.0 - std::f64::consts::PI * 4.0 * 5.0;
+        // Along the normal of Top through the box, against it (where the box lies in the plane of the sketch), on both
+        // sides, symmetric, and with a second blind direction; the depth acts in none of them.
+        let cases = [
+            (
+                "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : -1 * mm",
+                Some(hole),
+            ),
+            (
+                "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : 25 * mm, \"oppositeDirection\" : true",
+                None,
+            ),
+            (
+                "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : 0 * mm, \"hasSecondDirection\" : true, \
+                 \"secondDirectionBound\" : BoundingType.THROUGH_ALL, \"secondDirectionDepth\" : 0 * mm",
+                Some(hole),
+            ),
+            (
+                "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : 25 * mm, \"symmetric\" : true",
+                Some(hole),
+            ),
+            (
+                "\"endBound\" : BoundingType.BLIND, \"depth\" : 1 * mm, \"oppositeDirection\" : true, \
+                 \"hasSecondDirection\" : true, \"secondDirectionBound\" : BoundingType.THROUGH_ALL, \
+                 \"secondDirectionOppositeDirection\" : false, \"secondDirectionDepth\" : 25 * mm",
+                Some(hole),
+            ),
+        ];
+        for (bounds, expected) in cases {
+            let translation = translate(&disc_removed(bounds)).expect("ok");
+            match expected {
+                Some(volume) => {
+                    assert!(
+                        translation.result.is_ok(),
+                        "{bounds}: {:?}",
+                        translation.result.err().map(|f| f.error)
+                    );
+                    assert_volumes(&translation, &[volume]);
+                }
+                None => assert!(
+                    matches!(
+                        translation.result,
+                        Err(FeatureFailure {
+                            error: FeatureError::Parameter(ParameterError::BodiesBehindSketch { .. }),
+                            ..
+                        })
+                    ),
+                    "{bounds}: {:?}",
+                    translation.result.err().map(|f| f.error)
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn the_second_direction_lies_opposite_to_the_first_where_their_flags_against_the_normal_differ() {
+        let hole = 1000.0 - std::f64::consts::PI * 4.0 * 5.0;
+        let bounds = |first_against: bool, second_against: bool| {
+            format!(
+                "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : 25 * mm, \"oppositeDirection\" : \
+                 {first_against}, \"hasSecondDirection\" : true, \"secondDirectionBound\" : \
+                 BoundingType.THROUGH_ALL, \"secondDirectionOppositeDirection\" : {second_against}, \
+                 \"secondDirectionDepth\" : 25 * mm"
+            )
+        };
+        for (first_against, second_against) in [(false, true), (true, false)] {
+            let translation = translate(&disc_removed(&bounds(first_against, second_against))).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{first_against} {second_against}: {:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[hole]);
+        }
+        for (first_against, second_against) in [(false, false), (true, true)] {
+            assert_eq!(
+                translate(&disc_removed(&bounds(first_against, second_against))).err(),
+                Some(unsupported("extrude second direction on the side of the first")),
+                "{first_against} {second_against}"
+            );
+        }
+    }
+
     #[test]
     fn a_removal_that_misses_every_body_is_suppressed() {
         // The box 20 × 10 × 5 and a disc far from it removed: the box stays as it is, the extrude does nothing.
@@ -3200,15 +3324,12 @@ mod tests {
                 Some(TranslationError::Unsupported(reason.to_string()))
             );
         }
-        let through = format!(
+        let next = format!(
             "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm, \
-             \"endBound\" : BoundingType.THROUGH_ALL}});",
+             \"endBound\" : BoundingType.UP_TO_NEXT}});",
             rectangle("")
         );
-        assert!(matches!(
-            translate(&through).err(),
-            Some(TranslationError::Unsupported(_))
-        ));
+        assert!(matches!(translate(&next).err(), Some(TranslationError::Unsupported(_))));
         let unsolved = rectangle("").replace("skSolve(sketch);", "");
         assert_eq!(
             translate(&unsolved).err(),

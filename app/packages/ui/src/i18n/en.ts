@@ -236,6 +236,7 @@ export const en = {
   'planeChoice.hint': 'Pick a base plane (in the tree or the view), a planar face or a construction plane.',
   'extrude.extentSection': 'Direction',
   'extrude.extent.upToVertex': 'Up to vertex',
+  'extrude.extent.throughAll': 'Through all',
   'extrude.firstEnd': 'Direction 1',
   'extrude.secondEnd': 'Direction 2',
   'extrude.length': 'Depth',
@@ -574,6 +575,9 @@ export const en = {
   'error.Parameter.EndOnWrongSide':
     'The vertex {o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
   'error.Parameter.EndInSketchPlane': 'The vertex {o0} lies in the plane of the sketch: there is no length to extrude.',
+  'error.Parameter.NoBodyToGoThrough': 'There is no body to extrude through. Choose another end condition.',
+  'error.Parameter.BodiesBehindSketch':
+    'The bodies lie behind the sketch or in its plane (distance {n0} mm): there is nothing to extrude through. Reverse the direction.',
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.DistanceNegative': 'The distance must not be negative (it is {n0} mm).',
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',

@@ -12,4 +12,4 @@ length: number, } | { "type": "upToVertex",
 /**
  * The vertex.
  */
-vertex: NameId, };
+vertex: NameId, } | { "type": "throughAll" };

@@ -50,6 +50,13 @@ describe('the lengths of an extrusion', () => {
     const upTo = extrusion({ type: 'oneSide', end: { type: 'upToVertex', vertex: 9 } });
     expect(EXTRUDE_MEASURES.value(upTo, EXTENT)).toBeNull();
   });
+
+  it('are none of an end through all, whose length the kernel derives', () => {
+    const through = extrusion({ type: 'oneSide', end: { type: 'throughAll' } });
+    expect(EXTRUDE_MEASURES.value(through, EXTENT)).toBeNull();
+    const two = extrusion({ type: 'twoSides', first: { type: 'throughAll' }, second: { type: 'blind', length: 2 } });
+    expect([FIRST, SECOND].map((p) => EXTRUDE_MEASURES.value(two, p))).toEqual([null, 2]);
+  });
 });
 
 describe('the angles of a revolution', () => {

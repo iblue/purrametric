@@ -233,6 +233,7 @@ fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
         KernelEnd::UpToVertex(vertex) => EndCondition::UpToVertex {
             vertex: names.id(vertex.name()),
         },
+        KernelEnd::ThroughAll => EndCondition::ThroughAll,
     }
 }
 
@@ -287,6 +288,7 @@ pub fn build_feature(
                 Ok(match end {
                     EndCondition::Blind { length } => KernelEnd::Blind(*length),
                     EndCondition::UpToVertex { vertex } => KernelEnd::UpToVertex(reference(*vertex, input, names)?),
+                    EndCondition::ThroughAll => KernelEnd::ThroughAll,
                 })
             };
             let extent = match extent {

@@ -69,6 +69,17 @@ pub enum ParameterError {
         /// The vertex.
         vertex: Name,
     },
+    /// Extrude with an end through all and a new body: the part has no body before the feature, so there is nothing
+    /// to go through and no length to extrude.
+    NoBodyToGoThrough,
+    /// Extrude with an end through all: the bodies it goes through (those of the scope, for a new body every body of
+    /// the part) lie behind the sketch or in its plane, none on the side the end goes to, so there is no length; with
+    /// two sides through all, on neither side.
+    BodiesBehindSketch {
+        /// The distance of the far side of their box from the plane of the sketch, with sign, in the direction of the
+        /// side.
+        distance: f64,
+    },
     /// Extrude: a blind or symmetric length not above 0.
     LengthNotPositive {
         /// The length.

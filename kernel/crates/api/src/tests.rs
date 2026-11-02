@@ -2143,6 +2143,71 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
 }
 
 #[test]
+fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let through = |flip: bool| FeatureSpec::Extrude {
+        regions: vec![region],
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::ThroughAll,
+        },
+        flip,
+        operation: ToolOperation::NewBody,
+    };
+    let failed = |ui: &mut Ui, spec: FeatureSpec, at: usize| {
+        let (preview, _, parameters) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        assert!(parameters.is_empty(), "an end through all has no length to drag");
+        match &preview.features[at].status {
+            FeatureStatus::Failed { error } => error.clone(),
+            other => panic!("the extrusion fails: {other:?}"),
+        }
+    };
+    assert_eq!(failed(&mut ui, through(false), 1).code, "Parameter.NoBodyToGoThrough");
+
+    let (extruded, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
+    let behind = failed(&mut ui, through(true), 2);
+    assert_eq!(behind.code, "Parameter.BodiesBehindSketch");
+    assert_eq!(behind.numbers.len(), 1, "the distance of the far side of the block");
+
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: through(false) },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(
+        built.features[2].spec,
+        through(false),
+        "the end is through all, no length"
+    );
+    assert_eq!(views[0].bodies.len(), 2);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[2].spec,
+        FeatureSpec::Extrude {
+            extent: ExtrudeExtent::OneSide {
+                end: EndCondition::ThroughAll
+            },
+            ..
+        }
+    ));
+    assert_eq!(views[0].bodies.len(), 2);
+}
+
+#[test]
 fn a_boolean_feature_unites_bodies_and_survives_the_file() {
     // The block of length 10, and the same region extruded by 5 as a second body inside it: the union of both is the
     // block again, one body.

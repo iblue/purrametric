@@ -405,8 +405,17 @@ enum RevolveExtentFile {
     deny_unknown_fields
 )]
 enum EndFile {
-    Blind { length: f64 },
-    UpToVertex { vertex: ReferenceFile },
+    Blind {
+        length: f64,
+    },
+    UpToVertex {
+        vertex: ReferenceFile,
+    },
+    /// Without a length: the feature derives it at every regeneration. Added without a new version of the format:
+    /// the files written before read as they did, and an older kernel refuses a file with it as an unknown variant
+    /// instead of misreading it. Rejected: a new version, which would refuse every older file for a variant they
+    /// cannot contain.
+    ThroughAll,
 }
 
 /// What happens to the tool bodies of an extrusion, a revolution or a sweep; the others than a new body with the
@@ -865,6 +874,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 EndCondition::UpToVertex(vertex) => EndFile::UpToVertex {
                     vertex: reference(vertex, table),
                 },
+                EndCondition::ThroughAll => EndFile::ThroughAll,
             };
             FeatureFile::Extrude {
                 name: table.name(f.header().name()),
@@ -1466,6 +1476,7 @@ impl NameReader<'_> {
         Ok(match end {
             EndFile::Blind { length } => EndCondition::Blind(*length),
             EndFile::UpToVertex { vertex } => EndCondition::UpToVertex(self.reference(vertex)?),
+            EndFile::ThroughAll => EndCondition::ThroughAll,
         })
     }
 
