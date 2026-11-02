@@ -836,3 +836,75 @@ fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_rolls_along_its_foot_at_
 fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_keeping_the_edges_rolls_along_its_foot_at_every_radius() {
     sweep_wall(WALL_KEEPING_THE_EDGE_TEST);
 }
+
+/// The round of the foot of a round boss standing near the rim of a block, by default: the ball rolls along the rim
+/// where the round runs past it.
+const BOSS_TEST: &str = "fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8";
+
+/// The same round keeping every overflowed edge.
+const BOSS_KEEPING_THE_EDGE_TEST: &str = "fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8-keeping-the-edge";
+
+/// The same round keeping the surface: the side of the block grows up to the round where it runs past the rim.
+const BOSS_KEEPING_THE_SURFACE_TEST: &str =
+    "fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8-keeping-the-surface";
+
+/// The step of the sweeps of the round of the foot of the boss, in mm: half a millimetre, as for the wall
+/// ([`WALL_STEP`]).
+const BOSS_STEP: f64 = 0.5;
+
+/// The distance of the boss from the rim of the block: up to this radius the round keeps within the top of the block,
+/// at it its contact curve touches the rim, beyond it the round runs past the rim.
+const BOSS_FROM_RIM: f64 = 5.0;
+
+/// The largest radius of the sweeps of the round of the foot of the boss: 14, nearly the radius of the boss, 15, and
+/// 9 beyond the rim.
+const BOSS_LARGEST: f64 = 14.0;
+
+/// The faces of the body with the round of the foot of the boss: its eight and the torus, and the face of the ball on
+/// the rim where it keeps the rim beyond [`BOSS_FROM_RIM`].
+const BOSS_FACES: (u32, u32) = (9, 10);
+
+/// The radii of the sweeps of the round of the foot of the boss, from [`BOSS_FROM_RIM`], where the contact curve
+/// touches the rim, to [`BOSS_LARGEST`] in steps of [`BOSS_STEP`].
+fn boss_radii() -> Vec<f64> {
+    radii(BOSS_STEP, BOSS_LARGEST)
+        .into_iter()
+        .filter(|&r| r > BOSS_FROM_RIM - BOSS_STEP / 2.0)
+        .collect()
+}
+
+/// Sweeps the round of the foot of the boss of the test `test` over [`boss_radii`]: it builds at every radius with a
+/// rising volume, with `faces(radius)` faces.
+fn sweep_boss(test: &str, faces: impl Fn(f64) -> u32) {
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(test), "Fillet 1", &boss_radii())
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Rises);
+    assert_faces(&points, faces);
+}
+
+/// The faces of the round of the foot of the boss that keeps the rim: those of the torus alone up to where the contact
+/// curve touches the rim, half a step beyond it the face of the ball on the rim as well.
+fn boss_faces_keeping_the_rim(r: f64) -> u32 {
+    let (within, beyond) = BOSS_FACES;
+    if r < BOSS_FROM_RIM + BOSS_STEP / 2.0 {
+        within
+    } else {
+        beyond
+    }
+}
+
+#[test]
+fn the_round_of_the_foot_of_a_boss_near_the_rim_of_a_block_rolls_along_the_rim_at_every_radius() {
+    sweep_boss(BOSS_TEST, boss_faces_keeping_the_rim);
+}
+
+#[test]
+fn the_round_of_the_foot_of_a_boss_near_the_rim_of_a_block_keeping_the_edges_rolls_along_the_rim_at_every_radius() {
+    sweep_boss(BOSS_KEEPING_THE_EDGE_TEST, boss_faces_keeping_the_rim);
+}
+
+#[test]
+fn the_round_of_the_foot_of_a_boss_near_the_rim_of_a_block_keeping_the_surface_runs_past_the_rim_at_every_radius() {
+    sweep_boss(BOSS_KEEPING_THE_SURFACE_TEST, |_| BOSS_FACES.0);
+}

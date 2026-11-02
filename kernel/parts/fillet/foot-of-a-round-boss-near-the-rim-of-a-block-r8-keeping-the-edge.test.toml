@@ -1,0 +1,16 @@
+# Checked: the same body as fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8, 87548.511.
+description = "The round of fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8 (the foot of a boss of radius 15 on a block 60 x 60 x 20, standing 5 from one rim, r = 8) keeping every overflowed edge: the rim it overflows has the opposite convexity, which the defaults keep as well, so the ball rolls along it as there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 87548.5108581366
+area = 13594.165828755518
+centroid = [1.7683215675150854, 0.0, 13.418274317314548]
+
+[budget.time_ms]
+"Fillet 1" = 30

@@ -1,0 +1,101 @@
+{
+  "test": "fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "436248a896f7d61b",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 87548.5108581366,
+      "area": 13594.165828755518,
+      "centroid": [
+        1.7683215675150854,
+        5.970648762434594e-13,
+        13.418274317314548
+      ],
+      "min": [
+        -30.0,
+        -30.0,
+        0.0
+      ],
+      "max": [
+        32.69726214841602,
+        30.0,
+        40.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Fillet 1: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 135,
+        "CurveEvaluations": 1232,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 1,
+        "LeafCopies": 3,
+        "Projections": 369,
+        "SurfaceEvaluations": 624,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 14,
+        "CurveEvaluations": 85843,
+        "CurveSurfaceIntersections": 28,
+        "Fits": 17,
+        "LeafCopies": 9,
+        "MarchingSteps": 448,
+        "NewtonSolves": 2056,
+        "NewtonSteps": 4037,
+        "NotConverged": 134,
+        "Projections": 19736,
+        "QuadratureIntervals": 338,
+        "SubdivisionPairs": 654,
+        "SurfaceEvaluations": 70921,
+        "SurfaceIntersections": 9
+      }
+    }
+  ]
+}

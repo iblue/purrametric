@@ -1,0 +1,15 @@
+description = "The boss of fillet/foot-of-a-round-boss-on-a-block-r4 (radius 15 on a block 60 x 60 x 20, standing 5 from one rim), the circular edge at its foot rounded with r = 8, which runs 3 beyond that rim: the contact curve on the top of the block crosses the convex rim, an edge of the opposite convexity, in the middle of the ring chain. The ring piece is opened where its contact curve leaves the top, and between the two crossings the ball rolls along the rim, which stays (a cliff edge): the torus R = 23 r = 8 and a blend face bounded by the rim, two cross sections and its contact curve on the boss, 10 faces, volume 87548.511."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 87548.5108581366
+area = 13594.165828755518
+centroid = [1.7683215675150854, 0.0, 13.418274317314548]
+
+[budget.time_ms]
+"Fillet 1" = 30
