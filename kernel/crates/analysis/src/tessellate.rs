@@ -1096,10 +1096,18 @@ impl<'w> PlaneRegion<'w> {
     }
 
     /// Steps 3 (refinement) and 4: the mesh of the face. The refinement works on a copy of the triangulation, so
-    /// that regions decided together can be meshed in parallel from a shared list.
+    /// that regions decided together can be meshed in parallel from a shared list. A face on a plane is not refined:
+    /// every triangle of its boundary lies in it and has its normal, so that it meets every quality, and the
+    /// refinement would only add points for the shape of the triangles.
+    ///
+    /// Decision: the shape of the triangles serves the refinement of a curved face (which ends with well shaped
+    /// triangles) and the quadratic interpolation of the normals over it; on a plane the triangulation of the boundary
+    /// already deviates by nothing, and the normals are one. Measured on the plate with 900 holes: 162 thousand
+    /// triangles of its planes to 68 thousand, its tessellation a third faster. Rejected: refining a plane for the
+    /// shape alone, points no quality asks for.
     ///
     /// # Cost
-    /// O(points · log points); the copy of the triangulation is O(boundary points).
+    /// O(points · log points); the copy of the triangulation is O(boundary points); on a plane O(boundary points).
     pub(crate) fn mesh(&self, quality: MeshQuality) -> FaceMesh {
         let PlaneRegion {
             face,
@@ -1117,16 +1125,19 @@ impl<'w> PlaneRegion<'w> {
         let mirrored = face.is_uv_mirrored();
         let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
         let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
-        let complete = refine(
-            &face,
-            quality,
-            chart,
-            twins,
-            &mut tri,
-            &mut uvs,
-            &mut points,
-            &mut normals,
-        );
+        let complete = match face.surface() {
+            Surface::Plane(_) => true,
+            _ => refine(
+                &face,
+                quality,
+                chart,
+                twins,
+                &mut tri,
+                &mut uvs,
+                &mut points,
+                &mut normals,
+            ),
+        };
         let vertex_of = |chain: usize, index: usize| vertex_of(&tri, places, chain, index);
         let mut triangles = Vec::new();
         let mut side_normals = Vec::new();

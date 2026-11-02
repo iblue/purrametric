@@ -823,6 +823,10 @@ fn a_square_with_a_hole() {
             .all(|p| p.dist(Vec3::new(2.0, 2.0, 0.0)) >= 1.0 - 1e-9)
     );
     assert_eq!(mesh.edges.len(), 5);
+    // A plane is not refined: every point lies on the boundary, and the area above is that of the face.
+    let on_boundary: std::collections::BTreeSet<u32> =
+        mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+    assert_eq!(on_boundary.len(), mesh.points.len(), "no point inside the square");
 }
 
 #[test]
