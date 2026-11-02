@@ -25,7 +25,7 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
 use pm_protocol::testing::{BodySnapshot, TestFailure};
 use pm_topology::{BodyRef, World};
 use serde::{Deserialize, Serialize};
@@ -453,18 +453,37 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 
 /// The measured solids of the STEP file.
 ///
+/// Decision: a solid whose mean thickness 2·V / A lies within the linear resolution of 0 is no solid any kernel
+/// models, but the remains of a broken export: somewhere it is thinner than two points that are one. Library part
+/// 00008413 exports two such slivers of 8·10⁻⁹ mm³ and 0.009 mm² instead of the part of 47 mm³; compared, it differed.
+/// Such a reference fails. Rejected: leaving the sliver out and comparing the rest, which keeps a reference that lost
+/// what the export should hold.
+///
 /// # Errors
-/// A text for the developer if the file cannot be read, a solid fails the full check or cannot be measured.
+/// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
+/// sliver.
 fn reference_figures(reference: &[u8]) -> Result<Vec<Measured>, String> {
     let mut world = World::new();
     let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
     if let Some(error) = world.deep_check(None).first() {
         return Err(format!("invalid: {error:?}"));
     }
-    bodies
+    let solids = bodies
         .into_iter()
         .map(|b| measured(world.body(b)).map_err(|f| f.reason))
-        .collect()
+        .collect::<Result<Vec<Measured>, String>>()?;
+    for s in &solids {
+        let (volume, area) = (s.figures.volume, s.figures.area);
+        match classify(2.0 * volume / area, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => {
+                return Err(format!(
+                    "a sliver of volume {volume} and area {area}, thinner than the linear resolution"
+                ));
+            }
+            Comparison::Greater => {}
+        }
+    }
+    Ok(solids)
 }
 
 /// A body as the comparison measures it: the figures of the part tests and its area sensitivity, which sets the
@@ -836,6 +855,13 @@ mod tests {
     /// A box of 20 × 10 × 5 mm from the origin as a STEP file, the shape [`block`] builds with a depth of 5.
     const BOX: &[u8] = include_bytes!("../testdata/box-20x10x5.step");
 
+    /// The box of [`BOX`] with its height of 5 mm reduced to 10⁻⁵ mm, the linear resolution: a sliver, as a broken
+    /// export leaves it.
+    fn sliver() -> Vec<u8> {
+        let text = std::str::from_utf8(BOX).expect("the box is text");
+        text.replace(",5.0));", ",0.00001));").into_bytes()
+    }
+
     /// A fresh empty directory below the temporary directory of the system, unique per test and process.
     fn directory(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pm-library-{test}-{}", std::process::id()));
@@ -858,6 +884,13 @@ mod tests {
             outcome(&block(5.0, ""), b"no STEP"),
             LibraryOutcome::ReferenceFailed { .. }
         ));
+        assert!(
+            matches!(
+                outcome(&block(5.0, ""), &sliver()),
+                LibraryOutcome::ReferenceFailed { reason } if reason.starts_with("a sliver of volume")
+            ),
+            "a broken export"
+        );
         assert_eq!(
             outcome(&block(0.0, ""), BOX),
             LibraryOutcome::FeatureFailed {
