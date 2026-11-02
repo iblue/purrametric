@@ -791,9 +791,56 @@ impl Builder<'_> {
                 };
                 Ok(vec![EdgeCriterion::Between(vec![side], vec![cap])])
             }
-            Some("SWEPT_EDGE") if entities.len() >= 2 => Ok(vec![EdgeCriterion::Sides { creators, entities }]),
+            Some("SWEPT_EDGE") => {
+                // Decision: Onshape names a swept edge by every entity that meets at its vertex, also by one lying
+                // on another there whose piece the region names by the other: an edge of a rectangle lying on the
+                // edge of a rectangle beside it, where the regions are united into one profile. That entity bounds no
+                // face of the feature, in the kernel as in Onshape, and is left out, as an entity the sketch does not
+                // have, where at least two entities with a face are left; otherwise the edge lies beside a face of
+                // no entity of the feature, and the query keeps all its entities, which name no edge. Measured on
+                // the library, with the merged faces of `EdgeCriterion::Sides`: of the parts whose translation failed
+                // at an edge or a face named so, 81 without a revolve now get further, 28 of them build right and 3
+                // wrong; of the 8 such parts with a revolve 3 build right; no other part changes. Rejected: requiring
+                // a face of every entity, which leaves these edges unnamed.
+                let sides = self.side_sources(&creators);
+                let with_face: Vec<Name> = entities
+                    .iter()
+                    .filter(|e| sides.binary_search(e).is_ok())
+                    .cloned()
+                    .collect();
+                let entities = if with_face.len() >= 2 { with_face } else { entities };
+                if entities.len() < 2 {
+                    return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
+                }
+                Ok(vec![EdgeCriterion::Sides { creators, entities }])
+            }
             _ => Err(TranslationError::Unsupported(format!("edge query {}", describe(query)))),
         }
+    }
+
+    /// The entities from which one of `creators` made a face `Side` in the current state, also as a part of a face
+    /// a boolean merged; sorted, each once.
+    ///
+    /// # Cost
+    /// One pass over the faces of the world and a sort of the sources.
+    fn side_sources(&self, creators: &[Name]) -> Vec<Name> {
+        let mut sources = Vec::new();
+        for (_, face) in self.state().world().faces().iter() {
+            for part in face_parts(face.name()) {
+                if let NameBody::Created {
+                    creator,
+                    role: Token::Side,
+                    sources: from,
+                } = part.body()
+                    && creators.contains(creator)
+                {
+                    sources.extend(from.iter().cloned());
+                }
+            }
+        }
+        sources.sort();
+        sources.dedup();
+        sources
     }
 
     /// The criteria of the faces a face query names, for a fillet: those of an extrude or a revolve, or of what a face
@@ -1834,8 +1881,8 @@ struct FaceCriterion {
 enum EdgeCriterion {
     /// One face meets one of the first criteria, the other one of the second.
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
-    /// Both faces are faces `Side`, the first of one of `creators`, each from some of `entities` and both together
-    /// from all.
+    /// Both faces are faces `Side` (or merged from such faces), the first of one of `creators`, each from some of
+    /// `entities` and both together from all.
     Sides { creators: Vec<Name>, entities: Vec<Name> },
 }
 
@@ -1845,15 +1892,25 @@ impl EdgeCriterion {
         match self {
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::Sides { creators, entities } => {
-                let sources = |name: &Name, own: bool| match name.stem().body() {
-                    NameBody::Created {
-                        creator: c,
-                        role: Token::Side,
-                        sources,
-                    } if !own || creators.contains(c) => {
-                        (!sources.is_empty() && sources.iter().all(|s| entities.contains(s))).then(|| sources.clone())
+                // The sources of the parts of a face (all of them of the entities) that are faces `Side`, of one of
+                // the creators where `own`: a face a boolean merged from the sides of entities in a row, e.g. two
+                // lines on one cone, counts with the parts the query names.
+                let sources = |name: &Name, own: bool| {
+                    let mut from: Vec<Name> = Vec::new();
+                    for part in face_parts(name) {
+                        if let NameBody::Created {
+                            creator: c,
+                            role: Token::Side,
+                            sources,
+                        } = part.body()
+                            && (!own || creators.contains(c))
+                            && !sources.is_empty()
+                            && sources.iter().all(|s| entities.contains(s))
+                        {
+                            from.extend(sources.iter().cloned());
+                        }
                     }
-                    _ => None,
+                    (!from.is_empty()).then_some(from)
                 };
                 let (Some(x), Some(y)) = (sources(a, true), sources(b, false)) else {
                     return false;
@@ -3447,6 +3504,73 @@ mod tests {
         let rounded = translate(&format!("{quarter}\n{}", fillet(&[cap], 1.0, ""))).expect("translated");
         assert!(rounded.result.is_ok(), "{:?}", rounded.result.err());
         let Feature::Fillet(round) = &rounded.part.features()[2] else {
+            panic!("the third feature is the fillet");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+    }
+
+    #[test]
+    fn a_swept_edge_leaves_out_an_entity_lying_on_another_and_counts_a_merged_side() {
+        // Two rectangles on the axis, the upper wider, the top of the lower lying on the bottom of the upper:
+        // Onshape names the edge at their inner corner (4, 4.5) by the three lines meeting there, of which the top
+        // of the lower bounds no face. Revolved fully about the bottom E0, the round of r = 0.5 there fills the
+        // concave corner. Each query of the edge names one edge.
+        let program = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{}skSolve(sketch);\n{}",
+            lines(&[
+                ("E0", (0.0, 0.0), (10.0, 0.0)),
+                ("E1", (0.0, 4.5), (6.0, 4.5)),
+                ("E2", (6.0, 4.5), (6.0, 7.0)),
+                ("E3", (6.0, 7.0), (0.0, 7.0)),
+                ("E4", (0.0, 7.0), (0.0, 4.5)),
+                ("E5", (0.0, 4.5), (4.0, 4.5)),
+                ("E6", (4.0, 4.5), (4.0, 0.0)),
+                ("E7", (4.0, 0.0), (0.0, 0.0)),
+                ("E8", (0.0, 0.0), (0.0, 4.5)),
+            ]),
+            revolve(
+                "F1",
+                "qUnion([qSketchRegion(id + \"F0\", true)])",
+                &line("E0"),
+                "RevolveType.FULL"
+            )
+        );
+        let corner = revolve_query("SWEPT_EDGE", "EDGE", &["E1", "E5", "E6"], "");
+        let translation = translate(&format!("{program}\n{}", fillet(&[corner], 0.5, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let Feature::Fillet(round) = &translation.part.features()[2] else {
+            panic!("the third feature is the fillet");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+        // The concave round adds its spandrel in the empty corner below the upper rectangle, turned at the radius of
+        // its centroid, 4.5 − c · 0.5 from the axis.
+        let pi = std::f64::consts::PI;
+        let c = (10.0 - 3.0 * pi) / (12.0 - 3.0 * pi);
+        let body = pi * (4.5 * 4.5 * 4.0 + (49.0 - 4.5 * 4.5) * 6.0);
+        assert_volumes(
+            &translation,
+            &[body + (1.0 - pi / 4.0) * 0.25 * 2.0 * pi * (4.5 - 0.5 * c)],
+        );
+        // Two lines in a row on one cone give one merged face; the swept edge of the second with its neighbour
+        // names the edge of the merged face.
+        let cone = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{}skSolve(sketch);\n{}",
+            lines(&[
+                ("E0", (0.0, 0.0), (10.0, 0.0)),
+                ("E1", (10.0, 0.0), (10.0, 2.0)),
+                ("E2", (10.0, 2.0), (6.0, 4.0)),
+                ("E3", (6.0, 4.0), (2.0, 6.0)),
+                ("E4", (2.0, 6.0), (0.0, 6.0)),
+                ("E5", (0.0, 6.0), (0.0, 0.0)),
+            ]),
+            revolve("F1", ALL_REGIONS, &line("E0"), "RevolveType.FULL")
+        );
+        let edge = revolve_query("SWEPT_EDGE", "EDGE", &["E3", "E4"], "");
+        let translation = translate(&format!("{cone}\n{}", fillet(&[edge], 0.5, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let Feature::Fillet(round) = &translation.part.features()[2] else {
             panic!("the third feature is the fillet");
         };
         assert_eq!(round.sets()[0].targets.len(), 1);
