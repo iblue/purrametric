@@ -39,6 +39,38 @@ fn a_rectangle_bounds_one_region() {
 }
 
 #[test]
+fn a_point_inside_a_region_is_inside_and_one_in_its_hole_or_on_its_loop_not() {
+    // The rectangle 10 × 6 with the hole of radius 2 around (5, 3): the ring and the disc.
+    let mut edits = rectangle(0.0, 0.0, 10.0, 6.0);
+    edits.extend(circle_edits(12, 5.0, 3.0, 2.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    let ring = regions.iter().find(|r| r.loops.len() == 2).expect("a ring");
+    let disc = regions.iter().find(|r| r.loops.len() == 1).expect("a disc");
+    assert_eq!(ring.contains_point(Vec3::new(1.0, 0.5, 0.0)), Some(true));
+    assert_eq!(ring.contains_point(Vec3::new(5.0, 3.0, 0.0)), Some(false));
+    assert_eq!(ring.contains_point(Vec3::new(20.0, 0.5, 0.0)), Some(false));
+    assert_eq!(disc.contains_point(Vec3::new(5.0, 3.0, 0.0)), Some(true));
+    // On a loop no ray decides.
+    assert_eq!(ring.contains_point(Vec3::new(0.0, 1.0, 0.0)), None);
+    // The points inside each region lie inside it; the first one the rays of all regions decide lies in no other.
+    for r in &regions {
+        assert!(r.interior_points().all(|p| r.contains_point(p) == Some(true)));
+        let decided = r
+            .interior_points()
+            .find_map(|p| {
+                regions
+                    .iter()
+                    .map(|o| o.contains_point(p))
+                    .collect::<Option<Vec<bool>>>()
+            })
+            .expect("a point all rays decide");
+        let expected: Vec<bool> = regions.iter().map(|o| o.name == r.name).collect();
+        assert_eq!(decided, expected);
+    }
+}
+
+#[test]
 fn a_circle_bounds_a_disc_without_corners() {
     let (s, _) = build(&circle_edits(0, 1.0, 2.0, 3.0));
     let regions = s.regions().expect("regions");
