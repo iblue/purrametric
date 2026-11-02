@@ -51,7 +51,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
 };
-use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, covers_period};
+use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
@@ -513,7 +513,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             if !face.space_box().intersects(&space) {
                 continue;
             }
-            let face_region = grown(face.surface(), face.uv_box(), reach);
+            let face_region = face.surface().grown_range(face.uv_box(), reach);
             let mut through: Vec<(Vec3, usize)> = Vec::new();
             for (k, c) in sheet.corners.iter().enumerate() {
                 let on_face = match c.on {
@@ -1443,28 +1443,6 @@ fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
     let (a, b) = piece.range;
     let b2 = |u: f64, v: f64| piece.blended.on_surface(u, v);
     Box2::from_points([b2(a, -PI), b2(a, PI), b2(b, -PI), b2(b, PI)])
-}
-
-/// The range `uv` of a face grown on every side by the parameter length that covers `reach` in space there
-/// ([`Surface::parameter_reach`] at the corners of the range), cut to the domain of the surface: how far a crossing
-/// face is searched beyond its face. In a periodic direction a grown range that covers the period ([`covers_period`],
-/// also one rounding short of it, and every range unbounded at a pole) is one whole period.
-fn grown(surface: &Surface, uv: Box2, reach: f64) -> Box2 {
-    let corners = [
-        uv.min,
-        uv.max,
-        Vec2::new(uv.min.x, uv.max.y),
-        Vec2::new(uv.max.x, uv.min.y),
-    ];
-    let step = surface.parameter_reach(corners, reach);
-    let (pu, pv) = surface.periods();
-    let grow = |lo: f64, hi: f64, d: f64, period: Option<f64>| match period {
-        Some(p) if covers_period(lo - d, hi + d, p) => (lo, lo + p),
-        _ => (lo - d, hi + d),
-    };
-    let (u0, u1) = grow(uv.min.x, uv.max.x, step.x, pu);
-    let (v0, v1) = grow(uv.min.y, uv.max.y, step.y, pv);
-    surface.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
 }
 
 /// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction.
@@ -3974,29 +3952,20 @@ fn beside_a_lane(world: &World, face: FaceId, e: EdgeId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, TAU};
-    use std::sync::Arc;
+    use std::f64::consts::TAU;
 
     use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
-    use pm_geometry::{
-        Circle, Cone, Curve, CurveEval, Cylinder, Frame, KnotVector, Line, Line2, NurbsSurface, PCurve, Plane, Sphere,
-        Surface, SurfaceEval,
-    };
-    use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, cos};
+    use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface};
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
 
     use pm_topology::{Direction, World};
 
-    use super::{CutPlace, SewCut, SewOther, check_sheet, grown, split_cuts};
+    use super::{CutPlace, SewCut, SewOther, check_sheet, split_cuts};
     use crate::imprint::{GroupMember, PointGroups};
 
-    /// The frame of the surfaces of the tests of [`grown`].
+    /// The frame of the surfaces of the tests.
     fn axes() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
-    }
-
-    /// The cone with its apex at v = 0, half angle 30°.
-    fn pointed_cone() -> Surface {
-        Surface::Cone(Cone::new(axes(), 0.0, FRAC_PI_6))
     }
 
     #[test]
@@ -4046,59 +4015,6 @@ mod tests {
             closed.end_of_touch(&hit(-0.001, Contact::Tangential), &cylinder, uv),
             None
         );
-    }
-
-    #[test]
-    fn a_face_grows_by_the_reach_over_the_slowest_step_at_its_corners() {
-        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
-        let uv = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 0.25));
-        let got = grown(&sphere, uv, 0.5);
-        assert!(
-            (got.min.y + 0.25).abs() < 1e-12 && (got.max.y - 0.5).abs() < 1e-12,
-            "{got:?}"
-        );
-        let slowest = 2.0 * cos(0.25);
-        assert!((got.min.x - (0.5 - 0.5 / slowest)).abs() < 1e-12, "{got:?}");
-    }
-
-    #[test]
-    fn a_face_with_a_corner_on_a_pole_grows_to_a_whole_period_around_it() {
-        // Exactly at the apex of a cone, and within the rounding of cos(π/2) at the pole of a sphere.
-        let uv = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 3.0));
-        let got = grown(&pointed_cone(), uv, 0.5);
-        assert_eq!((got.min.x, got.max.x), (0.5, 0.5 + TAU));
-        assert_eq!((got.min.y, got.max.y), (0.0, 3.5));
-        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
-        let cap = Box2::new(Vec2::new(0.5, 1.0), Vec2::new(1.5, FRAC_PI_2));
-        let got = grown(&sphere, cap, 0.5);
-        assert_eq!((got.min.x, got.max.x), (0.5, 0.5 + TAU));
-        assert_eq!((got.min.y, got.max.y), (0.75, FRAC_PI_2));
-    }
-
-    #[test]
-    fn no_reach_leaves_a_face_with_a_corner_on_a_pole_as_it_is() {
-        let uv = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 3.0));
-        assert_eq!(grown(&pointed_cone(), uv, 0.0), uv);
-    }
-
-    #[test]
-    fn a_pole_in_a_direction_without_a_period_grows_a_face_by_the_width_of_the_surface() {
-        // A bilinear patch whose side v = 0 is one point: across it the extension is regular without end.
-        let linear = || Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
-        let apex = Vec3::new(0.0, 0.0, 1.0);
-        let points = vec![apex, Vec3::X, apex, Vec3::Y];
-        let patch = NurbsSurface::new(linear(), linear(), points, Vec::new()).expect("a patch with a pole");
-        let surface = Surface::Nurbs(Arc::new(patch));
-        assert!(surface.domain(Box2::unbounded()).range.max.x.is_infinite());
-        let uv = Box2::new(Vec2::new(0.25, 0.0), Vec2::new(0.75, 0.5));
-        let got = grown(&surface, uv, 0.1);
-        assert_eq!((got.min.x, got.max.x), (-0.75, 1.75));
-        assert_eq!(got.min.y, 0.0);
-        assert!(got.max.y > 0.5 && got.max.y < 1.0, "{got:?}");
-        // A corner one rounding beside the pole grows the same way.
-        let near = Box2::new(Vec2::new(0.25, 1e-16), Vec2::new(0.75, 0.5));
-        let got = grown(&surface, near, 0.1);
-        assert_eq!((got.min.x, got.max.x), (-0.75, 1.75));
     }
 
     /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross
