@@ -1,0 +1,18 @@
+description = "Library part 00917443: a shaft of radius 15 and length 150 with a flange, turned about its axis, and a ball of the same radius about the centre of its end, turned about an axis across the shaft, so that the rim of the end runs through both poles of the ball; then a slot of 10 by 15 cut 15 deep. The rim cut the sphere into two hemispheres bounded by two meridians half a turn apart; the loop of each jumped half a turn at each pole, which the difference of the ends of its chain counted as one turn around, a band, so the range of the face became the other hemisphere and no line through it met the face (Internal.Inconsistent)."
+
+# Checked by hand (the reference STEP of the library cannot be imported: a fit of its face 4 does not converge): the
+# shaft π·15²·150 = 106 028.752 and the flange by Pappus, ∫ 2π·(15 − y)·(150 − x(y)) dy over y ∈ [−15, 0] with its
+# slanted side x(y) from 140.313 to 140, 20 910.630, give the first revolve 126 939.382; the ball adds its outer
+# hemisphere 2/3·π·15³ = 7 068.583 and the slot takes 10·15·15 = 2 250: 131 757.965. The area of the ball replaces the
+# end disc of the shaft, π·15², by the hemisphere, 2π·15².
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 10
+edges = 17
+vertices = 10
+genus = 0
+volume = 131757.9650399935
+area = 22221.343960985596
+centroid = [80.64224902030013, 0.0000000000000008685127013112642, 15.0]

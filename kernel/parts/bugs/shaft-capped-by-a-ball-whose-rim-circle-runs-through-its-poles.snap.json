@@ -1,0 +1,108 @@
+{
+  "test": "bugs/shaft-capped-by-a-ball-whose-rim-circle-runs-through-its-poles",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "da918e42a7248ec9",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 17,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 131757.9650399935,
+      "area": 22221.343960985596,
+      "centroid": [
+        80.64224902030013,
+        9.67553623390619e-16,
+        15.0
+      ],
+      "min": [
+        -15.0,
+        -30.0,
+        -15.0
+      ],
+      "max": [
+        150.0,
+        30.0,
+        45.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Right, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 3 / Line 1)",
+        "Extrude 1 · Side(Sketch 3 / Line 2)",
+        "Extrude 1 · Side(Sketch 3 / Line 3)",
+        "Extrude 1 · Side(Sketch 3 / Line 4)",
+        "Merged(Revolve 1 · Side(Sketch 2 / Line 4), Revolve 1 · Side(Sketch 2 / Line 8))",
+        "Revolve 1 · Side(Sketch 2 / Line 2)",
+        "Revolve 1 · Side(Sketch 2 / Line 7)",
+        "Revolve 1 · Side(Sketch 2 / Line 9)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 23,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 462,
+        "Projections": 106
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 810,
+        "Projections": 106,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 20,
+        "CurveEvaluations": 2692,
+        "CurveSurfaceIntersections": 5,
+        "FaceIntersections": 2,
+        "LeafCopies": 8,
+        "Projections": 1150,
+        "RootSteps": 742,
+        "SurfaceEvaluations": 357,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 92,
+        "Classifications": 146,
+        "CurveEvaluations": 1559,
+        "CurveSurfaceIntersections": 41,
+        "FaceIntersections": 18,
+        "LeafCopies": 3,
+        "NewtonSolves": 4,
+        "NewtonSteps": 4,
+        "Projections": 588,
+        "SurfaceEvaluations": 853,
+        "SurfaceIntersections": 18
+      }
+    }
+  ]
+}

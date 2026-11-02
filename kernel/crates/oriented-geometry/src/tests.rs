@@ -586,6 +586,63 @@ fn a_band_around_a_torus_across_two_pi_reaches_from_its_lower_circle_over_the_pe
 }
 
 #[test]
+fn a_hemisphere_between_two_meridians_whose_chain_jumps_at_the_poles_covers_the_half_turn_beyond_them() {
+    // Up the meridian at u = 3π/2, half a turn along the north pole, down the meridian at u = 5π/2 or π/2, as a cut
+    // through both poles leaves it. The chain jumps half a turn at each pole and winds once, ±1 by the side of the
+    // jump: a band between the chain and the poles, which is the hemisphere u ∈ [π/2, 3π/2] (left of the meridian up
+    // at 3π/2). The range covers it over the whole period from the first meridian, not only the box of the two.
+    let up = 3.0 * FRAC_PI_2;
+    for down in [up + PI, up - PI] {
+        let mut world = World::new();
+        let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+        let (south, north) = (sphere.eval(0.0, -FRAC_PI_2), sphere.eval(0.0, FRAC_PI_2));
+        let (vs, vn) = (world.add_vertex(south, None, None), world.add_vertex(north, None, None));
+        let mut meridian = |u: f64| {
+            let out = sphere.eval(u, 0.0);
+            let plane = Frame::new(Vec3::ZERO, out.cross(Vec3::Z), out).expect("not parallel");
+            let edge = world.add_edge(
+                Curve::Circle(Circle::new(plane, 1.0)),
+                -FRAC_PI_2,
+                FRAC_PI_2,
+                Some(vs),
+                Some(vn),
+                None,
+                None,
+            );
+            (edge, PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))))
+        };
+        let ((a, pa), (b, pb)) = (meridian(up), meridian(down));
+        let lanes = vec![
+            LaneSpec {
+                edge: a,
+                direction: Direction::Along,
+                pcurve: pa,
+            },
+            LaneSpec {
+                edge: b,
+                direction: Direction::Against,
+                pcurve: pb,
+            },
+        ];
+        let face = sheet_face(&mut world, sphere, vec![LoopSpec { lanes }]);
+        let l = world.face(face).loops().next().expect("a loop");
+        assert!(l.is_aligned(), "the jumps lie at the poles");
+        assert_eq!(l.winding().1, 0);
+        assert_eq!(l.winding().0.abs(), 1, "{down}: half a turn at the jump counts as one");
+        let b = world.face(face).uv_box();
+        assert!(
+            (b.max.x - b.min.x - TAU).abs() < EPS
+                && (b.min.y + FRAC_PI_2).abs() < EPS
+                && (b.max.y - FRAC_PI_2).abs() < EPS,
+            "{down}: {b:?}"
+        );
+        // The middle of the hemisphere, u = π, lies in the range in some copy.
+        let middle = b.min.x + (PI - b.min.x).rem_euclid(TAU);
+        assert!(middle <= b.max.x, "{down}: {b:?}");
+    }
+}
+
+#[test]
 fn a_cap_of_a_sphere_reaches_from_its_circle_to_the_pole() {
     let (radius, v) = (1.0, 0.5);
     for (direction, lo, hi) in [(Direction::Along, v, FRAC_PI_2), (Direction::Against, -FRAC_PI_2, v)] {

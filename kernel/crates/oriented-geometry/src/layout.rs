@@ -12,10 +12,10 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
+use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_between, periods_from};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2, classify, compare_exact,
-    same_parameter,
+    larger_exact, same_parameter,
 };
 use pm_topology::{FaceRef, LaneRef, LoopRef};
 
@@ -228,6 +228,27 @@ pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
     })
 }
 
+/// True if the chain of the curves of `l` in the parameter plane jumps along a pole somewhere: at a junction (the
+/// last lane with the first too) whose lanes lie apart by other than whole periods in a periodic direction, at a pole
+/// within the tolerance of the vertex there ([`Surface::is_pole`]). Every value of the coordinate that contracts at
+/// a pole is the same point, so the chain may continue anywhere along it ([`LoopRef::is_aligned`]).
+///
+/// # Cost
+/// Two evaluations of curves in the parameter plane per lane; the test for a pole at every junction whose lanes lie
+/// apart by other than whole periods.
+fn jumps_along_a_pole(l: LoopRef<'_>) -> bool {
+    let surface = l.face().surface();
+    let (pu, pv) = surface.periods();
+    let whole = |g: f64, p: Option<f64>| p.is_none_or(|p| same_parameter(g, p * periods_between(0.0, g, p)));
+    let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
+    lanes.iter().enumerate().any(|(k, lane)| {
+        let next = lanes[(k + 1) % lanes.len()];
+        let (end, gap) = (lane.end_uv(), next.start_uv() - lane.end_uv());
+        let tol = lane.end_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
+        !(whole(gap.x, pu) && whole(gap.y, pv)) && surface.is_pole(end, tol)
+    })
+}
+
 /// See [`OrientedFaceRef::uv_layout`].
 pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
     let layout = placed(face);
@@ -309,7 +330,35 @@ fn placed(face: FaceRef<'_>) -> UvLayout {
         let high = upper.map_or_else(|| ends(o, all).1, |u| boxes[u].max.component(o));
         let low = if low.is_finite() { low } else { all.min.component(o) };
         let high = if high.is_finite() { high } else { all.max.component(o) };
-        Box2::new(all.min.with_component(o, low), all.max.with_component(o, high))
+        // Along `d` a band covers a whole period, also where a loop winds by its jumps along a pole, which no curve
+        // covers: a hemisphere between two meridians half a turn apart, whose chain runs up one, jumps half a turn
+        // along the pole and runs down the other, winds once; the band lies between the chain and the pole, which
+        // the chain reaches only where it jumps, so the face is the half turn beyond the box of its curves.
+        // Decision (the box of the curves along `d` was the range): the range was the other hemisphere, and no line
+        // through it met the face. Rejected: winding numbers from the moves along the poles with the face on the
+        // left, which no longer match the chain in the parameter plane that the area and the mesh of a face follow;
+        // and growing every band whose box falls short of a period, which also grew the rings whose curves span it
+        // up to the gaps at their vertices, a few 10⁻⁹, and changed the faces cut from them.
+        let (start, end) = (all.min.component(d), all.max.component(d));
+        let end = match period(d) {
+            Some(p)
+                if windings
+                    .iter()
+                    .zip(&loops)
+                    .any(|(w, &l)| *w != (0, 0) && jumps_along_a_pole(l)) =>
+            {
+                larger_exact(
+                    end,
+                    start + p,
+                    "the end of the curves of the loops and that of the period from their start; a tie changes nothing",
+                )
+            }
+            _ => end,
+        };
+        Box2::new(
+            all.min.with_component(o, low),
+            all.max.with_component(o, high).with_component(d, end),
+        )
     } else {
         match outer_loop(face) {
             // A disc with holes: the face lies inside its outer loop, and every hole in its copy.
