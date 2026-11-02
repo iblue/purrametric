@@ -57,6 +57,12 @@ pub enum EndCondition {
     /// margin, and the result of a cut or an intersection does not depend on where exactly the end lies; only a union
     /// or a new body keeps the piece beyond the part.
     ///
+    /// Decision for a side that finds nothing to go through (the bodies lie behind the sketch or in its plane): alone
+    /// the extrusion has no length and fails, beside another side the side ends at the sketch. So two sides through
+    /// all cut through the part on whichever side of the sketch it lies, as the user means by it. Rejected: failing
+    /// for that side as for a vertex on the wrong side, which would make a cut through all in both directions depend
+    /// on where the sketch lies.
+    ///
     /// Through all on both sides stands for a symmetric extrusion through all as well: the end of a side through all
     /// is no dimension of the design, so making the shorter side as long as the longer one would change no cut or
     /// intersection, and `Symmetric` stays a total length.
@@ -211,7 +217,10 @@ impl ExtrudeFeature {
     ///    measured in the direction its side points to; L of an end through all is the distance of the far side of the
     ///    box of the bodies it goes through (those of the scope, for a new body every body of the state before the
     ///    feature; see [`EndCondition::ThroughAll`]) from the plane of the sketch in the direction of its side, plus
-    ///    the larger of [`THROUGH_ALL_MARGIN`] times the diagonal of the box and [`THROUGH_ALL_MIN_MARGIN`].
+    ///    the larger of [`THROUGH_ALL_MARGIN`] times the diagonal of the box and [`THROUGH_ALL_MIN_MARGIN`]. Where that
+    ///    far side lies behind the plane of the sketch or in it, the side through all finds nothing to go through:
+    ///    alone it has no length, beside another side its L is 0, so that two sides through all go through the part on
+    ///    whichever side it lies.
     /// 6. **Tools, per profile:** the loops carried from the sketch into space and moved by a · n, a planar sheet from
     ///    them on the moved plane of the sketch, the sheet extruded by (b − a) · n ([`swept_tool`]). The faces are
     ///    named `Side(entity)`, `Start(regions)` and `End(regions)`.
@@ -235,8 +244,8 @@ impl ExtrudeFeature {
     /// [`FeatureError::Sketch`] if no profile can be formed; [`ParameterError::LengthNotPositive`] for a blind or
     /// symmetric length not above 0; [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and
     /// [`ParameterError::EndInSketchPlane`] for one in its plane; [`ParameterError::NoBodyToGoThrough`] for an end
-    /// through all of a new body in a part without bodies, [`ParameterError::BodiesBehindSketch`] for one whose bodies
-    /// all lie behind the sketch or in its plane;
+    /// through all of a new body in a part without bodies, [`ParameterError::BodiesBehindSketch`] for one side through
+    /// all, or two, that find nothing to go through;
     /// [`FeatureError::Operation`] with [`SweepError::TooShort`] if the height lies below the minimum size, or with
     /// the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
     /// [`ParameterError::NoOverlap`] for an operation without effect. The other failures of the operations a valid
@@ -323,13 +332,22 @@ impl ExtrudeFeature {
             ToolOperation::NewBody => ctx.input().bodies(),
             ToolOperation::Add(_) | ToolOperation::Remove(_) | ToolOperation::Intersect(_) => targets,
         };
+        let behind = |distance| FeatureError::Parameter(ParameterError::BodiesBehindSketch { distance });
         match &self.extent {
-            ExtrudeExtent::OneSide(end) => Ok((0.0, side_length(ctx, end, first_vertex, frame, normal, through)?)),
+            ExtrudeExtent::OneSide(end) => match side_length(ctx, end, first_vertex, frame, normal, through)? {
+                SideLength::Length(b) => Ok((0.0, b)),
+                SideLength::Nothing { distance } => Err(behind(distance)),
+            },
             ExtrudeExtent::TwoSides { first, second } => {
                 let after_first = first_vertex + usize::from(matches!(first, EndCondition::UpToVertex(_)));
                 let b = side_length(ctx, first, first_vertex, frame, normal, through)?;
                 let a = side_length(ctx, second, after_first, frame, -normal, through)?;
-                Ok((-a, b))
+                match (a, b) {
+                    (SideLength::Length(a), SideLength::Length(b)) => Ok((-a, b)),
+                    (SideLength::Nothing { .. }, SideLength::Length(b)) => Ok((0.0, b)),
+                    (SideLength::Length(a), SideLength::Nothing { .. }) => Ok((-a, 0.0)),
+                    (SideLength::Nothing { .. }, SideLength::Nothing { distance }) => Err(behind(distance)),
+                }
             }
             ExtrudeExtent::Symmetric(length) => {
                 positive(*length)?;
@@ -360,13 +378,25 @@ fn positive(length: f64) -> Result<f64, FeatureError> {
     }
 }
 
+/// L of one side, or that an end through all finds nothing to go through on it.
+#[derive(Clone, Copy, Debug)]
+enum SideLength {
+    /// The length of the side, above 0.
+    Length(f64),
+    /// An end through all whose bodies lie behind the plane of the sketch or in it.
+    Nothing {
+        /// The distance of the far side of their box from the plane, with sign, in the direction of the side.
+        distance: f64,
+    },
+}
+
 /// L of an end through all of `bodies` of the state before the feature (see [`EndCondition::ThroughAll`]): the
 /// distance of the far side of their box from the plane of the sketch in `frame` in the direction `side` of the end,
-/// plus the margin, the larger of [`THROUGH_ALL_MARGIN`] times the diagonal of the box and [`THROUGH_ALL_MIN_MARGIN`].
+/// plus the margin, the larger of [`THROUGH_ALL_MARGIN`] times the diagonal of the box and [`THROUGH_ALL_MIN_MARGIN`];
+/// [`SideLength::Nothing`] if the far side lies behind the plane of the sketch or within [`MAX_LOCAL_TOL`] of it.
 ///
 /// # Errors
-/// [`ParameterError::NoBodyToGoThrough`] without bodies; [`ParameterError::BodiesBehindSketch`] if the far side lies
-/// behind the plane of the sketch or within [`MAX_LOCAL_TOL`] of it.
+/// [`ParameterError::NoBodyToGoThrough`] without bodies.
 ///
 /// # Cost
 /// A box per face of the bodies, plus O(faces of the world) per body to find them.
@@ -375,7 +405,7 @@ fn through_all_length(
     bodies: &[BodyId],
     frame: &Frame,
     side: Vec3,
-) -> Result<f64, FeatureError> {
+) -> Result<SideLength, FeatureError> {
     if bodies.is_empty() {
         return Err(FeatureError::Parameter(ParameterError::NoBodyToGoThrough));
     }
@@ -393,17 +423,15 @@ fn through_all_length(
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
     // through, as when they lie behind it.
-    match classify(distance, MAX_LOCAL_TOL) {
-        Comparison::Greater => Ok(distance + margin),
-        Comparison::Within | Comparison::Less => {
-            Err(FeatureError::Parameter(ParameterError::BodiesBehindSketch { distance }))
-        }
-    }
+    Ok(match classify(distance, MAX_LOCAL_TOL) {
+        Comparison::Greater => SideLength::Length(distance + margin),
+        Comparison::Within | Comparison::Less => SideLength::Nothing { distance },
+    })
 }
 
 /// L of one end condition: its length, the distance of the vertex from the plane of the sketch in the direction `side`
-/// of its side, or for an end through all of `through` the length [`through_all_length`] gives. `reference` is the
-/// index of the reference of the vertex.
+/// of its side, or for an end through all of `through` what [`through_all_length`] gives. `reference` is the index of
+/// the reference of the vertex.
 fn side_length(
     ctx: &mut Regeneration<'_>,
     end: &EndCondition,
@@ -411,9 +439,9 @@ fn side_length(
     frame: &Frame,
     side: Vec3,
     through: &[BodyId],
-) -> Result<f64, FeatureError> {
+) -> Result<SideLength, FeatureError> {
     match end {
-        EndCondition::Blind(length) => positive(*length),
+        EndCondition::Blind(length) => positive(*length).map(SideLength::Length),
         EndCondition::ThroughAll => through_all_length(ctx, through, frame, side),
         EndCondition::UpToVertex(_) => {
             let resolution = ctx.resolve(reference, EntityKind::Vertex, Need::One)?;
@@ -425,7 +453,7 @@ fn side_length(
             let vertex_name = || ctx.input().name_of(resolution.hits[0]);
             // A vertex within its tolerance of the plane of the sketch lies on neither side: no length to extrude.
             match classify(distance, vertex.tolerance()) {
-                Comparison::Greater => Ok(distance),
+                Comparison::Greater => Ok(SideLength::Length(distance)),
                 Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndInSketchPlane {
                     vertex: vertex_name(),
                 })),

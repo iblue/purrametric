@@ -145,6 +145,48 @@ fn an_end_through_all_lies_by_the_margin_beyond_the_far_side_of_the_part() {
 }
 
 #[test]
+fn a_side_through_all_with_nothing_on_it_ends_at_the_sketch_beside_another_side() {
+    // The block 20 × 10 × 5 lies above Top; below it there is nothing.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    box_5_high(&mut part, (0.0, 0.0, 20.0, 10.0));
+    let marker = part.features().len();
+    let top = PlaneChoice::Base(BasePlane::Top);
+    let beside = rectangle(40.0, 0.0, 5.0, 5.0);
+    let m = margin([20.0, 10.0, 5.0]);
+    let cases = [
+        (
+            EndCondition::ThroughAll,
+            EndCondition::ThroughAll,
+            false,
+            (0.0, 5.0 + m),
+        ),
+        (EndCondition::ThroughAll, EndCondition::ThroughAll, true, (0.0, 5.0 + m)),
+        (EndCondition::Blind(1.0), EndCondition::ThroughAll, false, (0.0, 1.0)),
+        (EndCondition::ThroughAll, EndCondition::Blind(1.0), true, (0.0, 1.0)),
+        (
+            EndCondition::Blind(1.0),
+            EndCondition::ThroughAll,
+            true,
+            (-1.0, 5.0 + m),
+        ),
+    ];
+    for (first, second, flip, (low, high)) in cases {
+        part.set_rollback(marker);
+        let extent = ExtrudeExtent::TwoSides {
+            first: first.clone(),
+            second: second.clone(),
+        };
+        let at =
+            extrude_sketch(&mut part, top.clone(), &beside, extent, flip, ToolOperation::NewBody).expect("extrudes");
+        let (got_low, got_high) = heights_of_last(part.state_after(at).expect("computed"));
+        assert!(
+            near(got_low, low) && near(got_high, high),
+            "{first:?} {second:?} flip {flip}: {got_low} {got_high}"
+        );
+    }
+}
+
+#[test]
 fn a_part_below_a_millimetre_takes_the_smallest_margin() {
     let mut part = Part::new(Arc::new(Collect::default()));
     box_on_top(
