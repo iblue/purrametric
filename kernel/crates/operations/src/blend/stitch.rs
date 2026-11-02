@@ -29,10 +29,13 @@
 //! planned faces. Splitting a piece in C6 takes paths of cuts from its rim to its rim and rings of cuts inside it;
 //! a cut that ends inside a piece without reaching its rim (a touching point) splits nothing. The continuations of
 //! edges at the ends of chains (from phase B) are imprinted with the contact curves and join the paths of the faces
-//! beyond them; edges of the body that end in a strip are not extended up to the sheet (the edges between the walls
-//! of a boss in the strip; the edge between an end face and the face behind a notch whose contact curve lies beyond
-//! its support along the whole overflowed edge, e.g. a convex round of a wall lower than the radius, which ends at
-//! the foot of the wall): such a face finds no anchor and fails with [`BlendError::Unclosed`]. The end faces of
+//! beyond them. The continuations of the edges of a face that grows behind an overflowed edge of the opposite
+//! convexity, beyond its vertices in the strip (from phase B as well, ending inside a piece, [`Traced::inner`]), join
+//! the paths of both faces of their edges: the edge between an end face and the plate behind a notch whose contact
+//! curve lies beyond its support along the whole overflowed edge, e.g. a convex round of a wall lower than the radius,
+//! which ends at the foot of the wall. Other edges of the body that end in a strip are not extended up to the sheet
+//! (the edges between the walls of a boss in the strip): such a face finds no anchor and fails with
+//! [`BlendError::Unclosed`]. The end faces of
 //! the sheet (after the blends, where a blend ends at its cross section) are not cut: every rim of theirs is a curve
 //! of the sheet or an edge of the body. Their rims on the supports end the strips of the blends they close, and an end
 //! face that a face of the body grows over is merged into that face in C7.
@@ -419,13 +422,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 )
             })
             .collect();
-        // The corners of the piece: the only corners that lie on its surface, hints of its cuts.
+        // The corners of the piece, on its rim and inside it: the only corners that lie on its surface, hints of its
+        // cuts.
         let own_corners: BTreeSet<usize> = sheet.pieces[i]
             .loops
             .iter()
             .flatten()
             .flat_map(|u| [sheet.curves[u.curve].start, sheet.curves[u.curve].end])
             .flatten()
+            .chain(traced.inner.iter().filter(|&&(p, _)| p == i).map(|&(_, k)| k))
             .collect();
         // The faces that touch the piece tangentially where it joins its neighbours in the chain: their supports,
         // which continue its own across the smooth edge at the joint. Not cut, like its own supports.
@@ -773,7 +778,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // the contact curve they end) and on the face beyond the edge (a link of its path in C5). Each with all its pieces,
     // as the contact curves: an event of another piece splits it in C4 like any curve of the sheet, and the strip and
     // the path need every piece; the pieces in the wedge of another piece are no links, as those of the contact
-    // curves beyond their supports below.
+    // curves beyond their supports below. A continuation that ends inside a piece ([`Traced::inner`], an edge that
+    // leaves a vertex in the strip of a notch), on no contact curve, lies on no support: it is a link of the paths of
+    // both faces of its edge, which grow along it.
     let mut links: Vec<Link> = Vec::new();
     for (i, c) in sheet.curves.iter().enumerate() {
         let SheetCurveKind::Extension(e) = c.kind else {
@@ -781,6 +788,25 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         };
         let ends = [c.start, c.end].map(|k| k.expect("a continuation ends at its vertex and at its point"));
         let ends_at = |d: &super::sheet::SheetCurve| ends.iter().any(|k| [d.start, d.end].contains(&Some(*k)));
+        let x = world.edge(e);
+        if traced.inner.iter().any(|(_, k)| ends.contains(k)) {
+            let owner = extension_owner(traced, i);
+            for l in x.lanes() {
+                let pcurve = c
+                    .continued_lane(&sheet.corners, l.face().surface(), l.pcurve())
+                    .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(e), why))?;
+                for piece in pieces_of(&split_pieces, curve_edges[i]) {
+                    if !wedged.contains(&piece) {
+                        links.push(Link {
+                            face: l.face().id(),
+                            edge: piece,
+                            pcurve: pcurve.clone(),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
         let Some((support, contact)) = sheet.curves.iter().enumerate().find_map(|(j, d)| match &d.kind {
             SheetCurveKind::Contact(face, _) if ends_at(d) => Some((*face, j)),
             // A contact curve that lies on an edge of its support: the support is the one of the faces of the edge
@@ -796,7 +822,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             continue;
         };
         // The curves of the lanes of the edge on both faces, continued over the range of the continuation.
-        let x = world.edge(e);
         let lane_on = |f: FaceId| -> Result<Option<PCurve>, BlendError> {
             let Some(l) = x.lane_in(f) else {
                 return Ok(None);
@@ -1161,13 +1186,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         if let [extension] = pieces_of(&split_pieces, curve_edges[i])[..]
             && world.edges().try_get(extension).is_some()
         {
-            let owner = traced
-                .sheet
-                .pieces
-                .iter()
-                .position(|p| p.loops.iter().flatten().any(|u| u.curve == i))
-                .and_then(|p| traced.blend_of(p))
-                .unwrap_or(0);
+            let owner = extension_owner(traced, i);
             merge_extension(world, x, &split_pieces, extension, (c.t0, c.t1))
                 .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(x), why))?;
         }
@@ -1369,6 +1388,18 @@ fn joined_supports(world: &World, traced: &Traced, i: usize) -> BTreeSet<FaceId>
         }
     }
     out
+}
+
+/// The blend a failure about the continuation of an edge, the curve `curve` of the sheet, names: the piece whose loop
+/// holds the curve, where one does, else the first piece of the sheet (a continuation bounds no piece, it ends on one).
+fn extension_owner(traced: &Traced, curve: usize) -> usize {
+    traced
+        .sheet
+        .pieces
+        .iter()
+        .position(|p| p.loops.iter().flatten().any(|u| u.curve == curve))
+        .and_then(|p| traced.blend_of(p))
+        .unwrap_or(0)
 }
 
 /// The failure of an intersection of the piece of `edge` with `partner`.

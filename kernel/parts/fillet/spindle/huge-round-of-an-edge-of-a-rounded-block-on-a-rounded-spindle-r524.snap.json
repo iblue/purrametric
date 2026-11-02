@@ -149,7 +149,7 @@
       "feature": "Fillet 19",
       "counters": {
         "Classifications": 154,
-        "CurveEvaluations": 148881,
+        "CurveEvaluations": 148899,
         "CurveSurfaceIntersections": 252,
         "Fits": 55,
         "LeafCopies": 22,
@@ -169,7 +169,7 @@
       "feature": "Fillet 21",
       "counters": {
         "Classifications": 12,
-        "CurveEvaluations": 2139,
+        "CurveEvaluations": 2141,
         "NewtonSolves": 112,
         "NewtonSteps": 46,
         "Projections": 212,

@@ -1,0 +1,15 @@
+description = "The round of fillet/rim-of-a-wall-on-a-plate-rounded-beyond-its-height-r10 (the top edge of a wall 14 thick and 6 high on a plate, r = 10) with the overflow keeping the surface: the contact line on the wall lies 4 below the plate along the whole edge, so the notch runs the round on along the continuation of the wall, and the plate behind the foot edge grows under it up to x = 0.835. The edges between the plate and the end faces end at the foot of the wall, in the strip: they run on beyond its vertices up to the round, and the plate and both end faces grow along them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 16945.34685026188
+area = 6464.37307920759
+centroid = [1.2754810328526727, -20.0, -2.147870926807493]
+
+[budget.time_ms]
+"Fillet 1" = 30

@@ -130,7 +130,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 20,
-        "CurveEvaluations": 6399,
+        "CurveEvaluations": 6405,
         "CurveSurfaceIntersections": 60,
         "LeafCopies": 11,
         "MarchingSteps": 512,
@@ -148,7 +148,7 @@
       "feature": "Fillet 5",
       "counters": {
         "Classifications": 28,
-        "CurveEvaluations": 10967,
+        "CurveEvaluations": 10969,
         "CurveSurfaceIntersections": 101,
         "LeafCopies": 20,
         "MarchingSteps": 1024,

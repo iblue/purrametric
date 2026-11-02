@@ -837,6 +837,47 @@ fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_keeping_the_edges_rolls_
     sweep_wall(WALL_KEEPING_THE_EDGE_TEST);
 }
 
+/// The same round keeping the surface: it runs on along the continuation of the face of the wall, cut off by the plate.
+const WALL_KEEPING_THE_SURFACE_TEST: &str =
+    "fillet/rim-of-a-wall-on-a-plate-rounded-beyond-its-height-r10-keeping-the-surface";
+
+/// The thickness of the wall, the width of its top: keeping the surface, the contact line of the round on the top lies
+/// at x = r from the face of the wall, at the far rim for this radius, where the top goes. Beyond it the contact lines
+/// on both faces lie beyond them, the ball touches the wall nowhere, and the round fails as too big.
+const WALL_THICKNESS: f64 = 14.0;
+
+#[test]
+fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_keeping_the_surface_builds_up_to_the_thickness_of_the_wall() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(WALL_KEEPING_THE_SURFACE_TEST);
+    let (fits, beyond): (Vec<f64>, Vec<f64>) = wall_radii()
+        .into_iter()
+        .partition(|&r| r < WALL_THICKNESS + WALL_STEP / 2.0);
+    let points = runner
+        .sweep_fillet(&test, "Fillet 1", &fits)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    let (kept, gone) = WALL_FACES;
+    assert_faces(&points, |r| {
+        if r < WALL_THICKNESS - WALL_STEP / 2.0 {
+            kept
+        } else {
+            gone
+        }
+    });
+    let failed = runner
+        .sweep_fillet(&test, "Fillet 1", &beyond)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&failed, 1, "Fillet 1");
+    assert!(
+        failed.iter().all(
+            |p| matches!(&p.outcome, TestOutcome::FeatureFailed { error, .. } if error == "Operation.Blend.TooBig")
+        ),
+        "{:?}",
+        failed.iter().map(|p| &p.outcome).collect::<Vec<_>>()
+    );
+}
+
 /// The round of the foot of a round boss standing near the rim of a block, by default: the ball rolls along the rim
 /// where the round runs past it.
 const BOSS_TEST: &str = "fillet/foot-of-a-round-boss-near-the-rim-of-a-block-r8";

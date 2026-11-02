@@ -564,6 +564,11 @@ pub(super) struct Traced {
     /// the common support are one region, bounded by the contact curve of each up to the meeting, and beyond it by none
     /// of them alone.
     pub mitres: Vec<[usize; 2]>,
+    /// The corners of the sheet inside a piece, each with that piece (index of the piece, index of the corner),
+    /// ascending: the far ends of the continuations of edges that leave a vertex in the strip of a notch and pierce
+    /// the piece ([`Builder::grow_beyond`]). Like the corners of its rim, they lie on the piece and are hints of its
+    /// cuts.
+    pub inner: Vec<(usize, usize)>,
 }
 
 impl Traced {
@@ -1468,6 +1473,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         builder.corners.corners.clone(),
         builder.curves.clone(),
         builder.free_mitres.clone(),
+        builder.inner.clone(),
     );
     let (mut pieces, joints) = loop {
         match builder.loops(&traced, &ends, &sections, &spheres, &meets) {
@@ -1488,7 +1494,12 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
                     traced[i] = ring;
                     ends[i] = [PieceEnd::Around; 2];
-                    (builder.corners.corners, builder.curves, builder.free_mitres) = before.clone();
+                    (
+                        builder.corners.corners,
+                        builder.curves,
+                        builder.free_mitres,
+                        builder.inner,
+                    ) = before.clone();
                     builder.crossings.retain(|&(p, _), _| p != i);
                     continue;
                 }
@@ -1508,7 +1519,12 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 };
                 end_at_section(world, &mut traced[i], &mut ends[i][k], k);
                 sections.insert((i, k), section);
-                (builder.corners.corners, builder.curves, builder.free_mitres) = before.clone();
+                (
+                    builder.corners.corners,
+                    builder.curves,
+                    builder.free_mitres,
+                    builder.inner,
+                ) = before.clone();
             }
             built => break built?,
         }
@@ -1569,6 +1585,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         corners: spheres,
         end_faces,
         mitres: builder.free_mitres.into_iter().collect(),
+        inner: builder.inner.into_iter().collect(),
     })))
 }
 
@@ -2471,12 +2488,7 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
     if at_chain_end {
         return if named { Overflowed::Cliff } else { Overflowed::Notch };
     }
-    let opposite = match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
-        Convexity::Convex(_) => !convex,
-        Convexity::Concave(_) => convex,
-        Convexity::Smooth => false,
-    };
-    if opposite && options.overflow.cliff {
+    if of_opposite_convexity(convex, crossed) && options.overflow.cliff {
         Overflowed::Cliff
     } else if options.overflow.keep && options.overflow.cliff && options.overflow.notch {
         Overflowed::Kept
@@ -2486,6 +2498,20 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
         Overflowed::Cliff
     } else {
         Overflowed::Refused
+    }
+}
+
+/// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex`, by its convexity at its
+/// middle: a convex blend at a concave edge (the foot of a wall), a concave blend at a convex one (the rim of a block).
+/// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks.
+///
+/// # Cost
+/// The convexity of the edge at its middle.
+fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
+    match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
+        Convexity::Convex(_) => !convex,
+        Convexity::Concave(_) => convex,
+        Convexity::Smooth => false,
     }
 }
 
@@ -3067,6 +3093,9 @@ struct Builder<'w> {
     /// The pairs of pieces (the smaller first) whose contact curves on a common support are free beyond the meeting
     /// where their mitre begins ([`Builder::segments`]): [`Traced::mitres`].
     free_mitres: BTreeSet<[usize; 2]>,
+    /// The corners at the far ends of the continuations of edges that end inside a piece, with that piece
+    /// ([`Builder::grow_beyond`]): [`Traced::inner`].
+    inner: BTreeSet<(usize, usize)>,
     /// The sides of the pieces beyond a mitre on the part of their edge before a change of support
     /// ([`beyond_mitres`]): their contact curves are free.
     beyond: BTreeSet<(usize, usize)>,
@@ -3128,6 +3157,22 @@ struct Continued {
     tol: f64,
 }
 
+/// Where the continuation of an edge beyond its vertex reaches the sheet: the end of a curve of the sheet
+/// ([`SheetCurveKind::Extension`], [`Builder::add_extension`]).
+#[derive(Clone, Copy, Debug)]
+struct Pierced {
+    /// The edge.
+    edge: EdgeId,
+    /// The parameter of the edge at the vertex.
+    s_v: f64,
+    /// The parameter on the curve of the edge where it reaches the sheet.
+    s: f64,
+    /// The point there.
+    position: Vec3,
+    /// The tolerance of the meeting, at least the linear resolution.
+    tol: f64,
+}
+
 impl<'w> Builder<'w> {
     /// The builder of the sheet of `chains` on the bodies of `world`, without curves or corners yet.
     fn new(world: &'w World, options: &'w BlendOptions, chains: &'w [Chain]) -> Builder<'w> {
@@ -3143,6 +3188,7 @@ impl<'w> Builder<'w> {
             crossings: BTreeMap::new(),
             continued: BTreeMap::new(),
             free_mitres: BTreeSet::new(),
+            inner: BTreeSet::new(),
             beyond: BTreeSet::new(),
             reaches: BTreeMap::new(),
             bounded: BTreeMap::new(),
@@ -4129,6 +4175,7 @@ impl<'w> Builder<'w> {
                 let crossed = self.world.edge(crossed);
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
                 self.overflow(piece, chain, crossed, at_chain_end)?;
+                self.grow_beyond((index, piece), side, crossed)?;
             }
         }
         for (k, (mitre, &piece_end)) in mitres.iter().zip(piece_ends.iter()).enumerate() {
@@ -4626,7 +4673,25 @@ impl<'w> Builder<'w> {
         let Some(c) = self.continued((index, piece), side, v, k, within)? else {
             return Ok(None);
         };
+        let corner = self.add_extension(Pierced {
+            edge: c.edge,
+            s_v: c.s_v,
+            s: c.s,
+            position: c.position,
+            tol: c.tol,
+        });
+        Ok(Some((c.t, corner)))
+    }
+
+    /// The continuation `c` of an edge beyond its vertex at `c.s_v` as a curve of the sheet
+    /// ([`SheetCurveKind::Extension`]), from the corner on that vertex to a corner at the far end, which it returns: the
+    /// point `Beyond` where the face beyond the edge, or both faces of the edge, grow up to the sheet.
+    ///
+    /// # Preconditions
+    /// `c.s_v` is an end of the range of the edge, at a vertex.
+    fn add_extension(&mut self, c: Pierced) -> usize {
         let e = self.world.edge(c.edge);
+        let v = vertex_at(e, c.s_v).expect("a continuation starts at a vertex of its edge, the precondition");
         let corner = self.corners.add(c.position, c.tol, CornerOn::Nothing);
         let vertex = self.world.vertex(v);
         let at_v = self
@@ -4652,7 +4717,136 @@ impl<'w> Builder<'w> {
             tol: floored_tolerance(e.tolerance()),
             kind: SheetCurveKind::Extension(e.id()),
         });
-        Ok(Some((c.t, corner)))
+        corner
+    }
+
+    /// The continuations of the edges that leave the vertices of `crossed` lying in the strip of the support `side`,
+    /// where the strip of `piece` (number `index`) overflows that edge of its support into a notch and the face behind
+    /// the edge grows (an edge of the opposite convexity, [`of_opposite_convexity`]; behind one of the same convexity
+    /// the face shrinks, and its cut with the sheet lies inside it): beyond such a vertex v, every edge
+    /// at v that lies in no loop of a support of the piece (an edge of the face behind `crossed`, which grows up to the
+    /// sheet, and of the face on its other side) is continued up to the blend surface of the piece, where it pierces
+    /// the piece inside its band within [`BLEND_EXTENSION_LIMIT`] widths of the strip from v
+    /// ([`SheetCurveKind::Extension`], [`Builder::add_extension`]). Both faces of the edge grow along the continuation:
+    /// the round of the rim of a wall lower than the radius, kept on the continuation of the face of the wall, is cut
+    /// by the plate, which grows from the foot of the wall up to the round, and the edge between the plate and an end
+    /// face, which ends at the foot, runs on up to the round.
+    ///
+    /// Supplement to the architecture, which asks the continuations of such edges against the pieces in phase C:
+    /// here they are found as the continuations at the ends of a chain are, a corner of the sheet at the far end, so
+    /// that the cuts of the pieces with both faces run through it and the paths of both faces take the continuation
+    /// as a link; the corner there is kept with the piece ([`Traced::inner`]). An edge whose continuation misses the
+    /// band, or one found already, adds nothing.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.
+    ///
+    /// # Cost
+    /// Per vertex of `crossed` the cross section through it; per edge at a vertex in the strip one intersection of its
+    /// curve with the blend surface.
+    fn grow_beyond(
+        &mut self,
+        (index, piece): (usize, &TracedPiece),
+        side: usize,
+        crossed: EdgeRef<'_>,
+    ) -> Result<(), BlendError> {
+        let support = piece.supports[side];
+        let Some(behind) = crossed.faces().map(|f| f.id()).find(|&f| f != support) else {
+            return Ok(());
+        };
+        // The edges of the face behind at each vertex that could grow, by the topology alone: the cheap question
+        // first, since most overflowed edges have none, then the convexity and the strip.
+        let candidates: Vec<(VertexId, EdgeId)> = crossed
+            .vertices()
+            .flat_map(|v| v.edges().map(move |x| (v, x)))
+            .filter(|&(v, x)| {
+                let on_a_support = piece.supports.iter().any(|&f| x.lane_in(f).is_some());
+                let of_the_face_behind = x.lane_in(behind).is_some();
+                let known = self.curves.iter().any(|c| {
+                    matches!(c.kind, SheetCurveKind::Extension(e) if e == x.id())
+                        && [c.start, c.end]
+                            .into_iter()
+                            .flatten()
+                            .any(|k| matches!(self.corners.corners[k].on, CornerOn::Vertex(w) if w == v.id()))
+                });
+                of_the_face_behind
+                    && x.id() != crossed.id()
+                    && x.id() != piece.edge
+                    && !x.is_ring()
+                    && !on_a_support
+                    && !known
+            })
+            .map(|(v, x)| (v.id(), x.id()))
+            .collect();
+        if candidates.is_empty() || !of_opposite_convexity(piece.convex, crossed) {
+            return Ok(());
+        }
+        let mut in_the_strip: BTreeMap<VertexId, bool> = BTreeMap::new();
+        for (v, x) in candidates {
+            let point = self.world.vertex(v).point();
+            if !*in_the_strip
+                .entry(v)
+                .or_insert_with(|| in_strip(self.world, piece, support, point))
+            {
+                continue;
+            }
+            if let Some(c) = self.pierced_beyond(piece, self.world.edge(x), v)? {
+                let corner = self.add_extension(c);
+                self.inner.insert((index, corner));
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the continuation of the edge `x` beyond its vertex `v` pierces the blend surface of `piece` inside its
+    /// band ([`TracedPiece::locate`]), within [`BLEND_EXTENSION_LIMIT`] widths of the strip from v: the point nearest
+    /// to v. None if it pierces nothing there.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if the intersection fails.
+    fn pierced_beyond(&self, piece: &TracedPiece, x: EdgeRef<'_>, v: VertexId) -> Result<Option<Pierced>, BlendError> {
+        let at_start = x.start().is_some_and(|w| w.id() == v);
+        let s_v = if at_start { x.t0() } else { x.t1() };
+        let reach = x.curve().parameter_reach(s_v, BLEND_EXTENSION_LIMIT * piece.width);
+        let (s0, s1) = if at_start {
+            (s_v - reach, s_v)
+        } else {
+            (s_v, s_v + reach)
+        };
+        let tol = floored_tolerance(x.tolerance());
+        let hits = x
+            .curve()
+            .intersect_surface(&piece.blended.surface, s0, s1, piece.band(), tol)
+            .map_err(|why| {
+                BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Edge(x.id()), why)
+            })?;
+        // Beyond the vertex by more than the parameter resolution; within it, at the vertex.
+        let outwards = if at_start {
+            Comparison::Less
+        } else {
+            Comparison::Greater
+        };
+        let nearest = hits
+            .points
+            .iter()
+            .filter(|p| {
+                compare_parameters(p.t, s_v) == outwards && piece.locate(p.uv, p.position, tol) == PiecePlace::Inside
+            })
+            .min_by(|p, q| {
+                compare_exact(
+                    (p.t - s_v).abs(),
+                    (q.t - s_v).abs(),
+                    "distances in the parameter of the edge from its vertex, the nearest of which ends the \
+                     continuation; a tie keeps the first",
+                )
+            });
+        Ok(nearest.map(|p| Pierced {
+            edge: x.id(),
+            s_v,
+            s: p.t,
+            position: p.position,
+            tol,
+        }))
     }
 
     /// Where the continuation of the edge of the support `side` at the vertex `v` where the chain ends (end `k` of
