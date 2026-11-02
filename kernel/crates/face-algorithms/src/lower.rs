@@ -4,10 +4,11 @@
 //! face belongs to the question of lower dimension.
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{CurveIntersection, IntersectionError};
-use pm_geometry::PCurveEval;
+use pm_geometric_algorithms::{Contact, CurveIntersection, CurveSurfacePoint, IntersectionError};
+use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact, compare_parameters,
+    Comparison, LINEAR_RESOLUTION, SINGULAR_PIVOT, Vec2, Vec3, classify as classify_value, compare_exact,
+    compare_parameters, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, VertexRef};
@@ -43,9 +44,110 @@ pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<Cu
     let mut x = edge
         .curve()
         .intersect_curve(other.curve(), edge.t0(), edge.t1(), other.t0(), other.t1(), tol)?;
-    x.points
-        .retain(|p| !at_end(edge, p.position, other.tolerance()) && !at_end(other, p.position, edge.tolerance()));
+    x.points.retain(|p| {
+        !at_end(edge, p.position, other.tolerance())
+            && !at_end(other, p.position, edge.tolerance())
+            && !(p.contact == Contact::Tangential
+                && (touch_at_end(edge, other, (p.t, p.s), p.position, tol)
+                    || touch_at_end(other, edge, (p.s, p.t), p.position, tol)))
+    });
     Ok(x)
+}
+
+/// True if the curves of `edge` and `other` touch at `position` (at the parameters `t` on `edge` and `s` on
+/// `other`) within the zone of a touch at an end vertex of `edge` that lies on `other` ([`end_in_touch_zone`]): the
+/// touch is the one at the vertex, which the question of lower dimension (the vertex on `other`) has.
+///
+/// Decision (only a point within the tolerance of an end was the end's): the curve where two cylinders meet runs
+/// into the rim of a third tangentially at a vertex on it and stays within the tolerance of the rim for a stretch of
+/// the second order; the curve intersection reported the touch 1.4·10⁻⁴ and 2.4·10⁻⁵ mm along the rim from the vertex,
+/// which split the rim into pieces that the edge lying on it did not have.
+///
+/// # Cost
+/// The second derivatives of both curves at the touch; a projection onto `other` per end vertex in the zone.
+pub(crate) fn touch_at_end(
+    edge: EdgeRef<'_>,
+    other: EdgeRef<'_>,
+    (t, s): (f64, f64),
+    position: Vec3,
+    tol: f64,
+) -> bool {
+    let (Some(ke), Some(ko)) = (
+        edge.curve().derivatives(t, 2).curvature(),
+        other.curve().derivatives(s, 2).curvature(),
+    ) else {
+        return false;
+    };
+    end_in_touch_zone(
+        edge,
+        position,
+        (ke - ko).length(),
+        tol,
+        |q| other.project(q).1,
+        other.tolerance(),
+    )
+}
+
+/// True if the curve of `edge` touches the surface of `face` at `point` within the zone of a touch at an end vertex
+/// of `edge` that lies on the surface ([`end_in_touch_zone`]): the touch is the one at the vertex, which the question
+/// of lower dimension (the vertex on the face) has. The curvatures differ by the normal curvature of the surface along
+/// the tangent of the curve against that of the curve, both along the normal of the surface.
+///
+/// # Cost
+/// The second derivatives of the curve and the surface at the touch; a projection onto the surface per end vertex in
+/// the zone.
+pub(crate) fn touch_at_end_on_face(edge: EdgeRef<'_>, face: FaceRef<'_>, point: &CurveSurfacePoint, tol: f64) -> bool {
+    let surface = face.surface();
+    let c = edge.curve().derivatives(point.t, 2);
+    let d = surface.derivatives(point.uv.x, point.uv.y, 2);
+    let (Some(curvature), Some(normal), Some(forms)) = (c.curvature(), d.normal(), d.fundamental_forms()) else {
+        return false;
+    };
+    // The direction of the tangent in the parameter plane: C′ = S_u du + S_v dv in the tangent plane.
+    let (su, sv, tangent) = (d.at(1, 0), d.at(0, 1), c.at(1));
+    let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
+    let (bu, bv) = (tangent.dot(su), tangent.dot(sv));
+    let det = e * g - f * f;
+    match classify_value(det, SINGULAR_PIVOT * e * g) {
+        Comparison::Greater => {}
+        Comparison::Less | Comparison::Within => return false,
+    }
+    let direction = Vec2::new((bu * g - bv * f) / det, (bv * e - bu * f) / det);
+    let difference = (curvature.dot(normal) - forms.normal_curvature(direction)).abs();
+    let range = face.uv_box();
+    end_in_touch_zone(
+        edge,
+        point.position,
+        difference,
+        tol,
+        |q| surface.project(q, range).1,
+        LINEAR_RESOLUTION,
+    )
+}
+
+/// True if an end vertex of `edge` lies within the zone of a touch at `position`: within the distance from it over
+/// which two curves or surfaces whose curvatures differ by `difference` stay within `tol` of each other by their
+/// second order ([`touch_zone`]), and on the other object within the sum of its tolerance and `other_tol`, by the
+/// distance `distance_to_other` gives.
+fn end_in_touch_zone(
+    edge: EdgeRef<'_>,
+    position: Vec3,
+    difference: f64,
+    tol: f64,
+    distance_to_other: impl Fn(Vec3) -> f64,
+    other_tol: f64,
+) -> bool {
+    edge.vertices().any(|v| {
+        let in_zone = match touch_zone(v.point().dist(position), difference, tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        in_zone
+            && match classify_value(distance_to_other(v.point()), v.tolerance() + other_tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+    })
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
@@ -56,7 +158,11 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
     let points = x
         .points
         .iter()
-        .filter(|p| !at_end(edge, p.position, LINEAR_RESOLUTION) && classify(face, p.uv) == Containment::Inside)
+        .filter(|p| {
+            !at_end(edge, p.position, LINEAR_RESOLUTION)
+                && !(p.contact == Contact::Tangential && touch_at_end_on_face(edge, face, p, tol))
+                && classify(face, p.uv) == Containment::Inside
+        })
         .map(|p| EdgeFacePoint {
             t: p.t,
             uv: p.uv,

@@ -5,7 +5,9 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, IntersectionError, Orientation, PointKind};
+use pm_geometric_algorithms::{
+    BranchEnds, Contact, CurveSurfacePoint, IntersectionBranch, IntersectionError, Orientation, PointKind,
+};
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
 };
@@ -16,6 +18,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, 
 
 use crate::classify::first_crossing;
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
+use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::{Containment, Containment3, Convexity, FaceExtent, FaceIndex, FaceIntersection, LaneIndex, Transition};
 
@@ -1793,4 +1796,71 @@ fn a_solid_has_no_sides() {
     let mut world = World::new();
     let body = unit(&mut world);
     world.body(body).side(Vec3::new(0.5, 0.5, 0.5), None);
+}
+
+#[test]
+fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
+    // A circle of radius 5 inside the rim of radius 10, touching it at (10, 0, 0), where the arc ends at a vertex: the
+    // curves stay within the tolerance of each other for √(2 · tol / (1/5 − 1/10)) = 0.02 mm along the rim. A touch
+    // reported 10⁻⁴ mm from the vertex is the vertex's; one 0.1 mm away is not.
+    let mut world = World::new();
+    let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let rim = world.add_edge(
+        Curve::Circle(Circle::new(ground, 10.0)),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let inner = Frame::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let (start, end) = (
+        world.add_vertex(Circle::new(inner, 5.0).eval(-1.0), None, None),
+        world.add_vertex(Vec3::new(10.0, 0.0, 0.0), None, None),
+    );
+    let arc = world.add_edge(
+        Curve::Circle(Circle::new(inner, 5.0)),
+        -1.0,
+        0.0,
+        Some(start),
+        Some(end),
+        None,
+        None,
+    );
+    let tol = 2.0 * LINEAR_RESOLUTION;
+    let (a, r) = (world.edge(arc), world.edge(rim));
+    for (s, at_end) in [(1e-5, true), (1e-2, false)] {
+        let position = r.curve().eval(s);
+        assert_eq!(touch_at_end(a, r, (-2.0 * s, s), position, tol), at_end, "{s}");
+    }
+    // A line tangent to the mantle of a cylinder of radius 1 along y, ending where it touches it, at (1, 0, 1): the
+    // zone is √(2 · tol / 1) ≈ 0.0063 mm wide.
+    let column = cylinder_at(&mut world, 0.0, 1.0);
+    let mantle = box_face(&world, column, 0);
+    let (from, to) = (
+        world.add_vertex(Vec3::new(1.0, -1.0, 1.0), None, None),
+        world.add_vertex(Vec3::new(1.0, 0.0, 1.0), None, None),
+    );
+    let line = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(1.0, -1.0, 1.0), Vec3::Y)),
+        0.0,
+        1.0,
+        Some(from),
+        Some(to),
+        None,
+        None,
+    );
+    let (l, face) = (world.edge(line), world.face(mantle));
+    for (off, at_end) in [(1e-4, true), (0.1, false)] {
+        let position = Vec3::new(1.0, -off, 1.0);
+        let (uv, _) = face.surface().project(position, face.uv_box());
+        let point = CurveSurfacePoint {
+            t: 1.0 - off,
+            uv,
+            position,
+            contact: Contact::Tangential,
+        };
+        assert_eq!(touch_at_end_on_face(l, face, &point, tol), at_end, "{off}");
+    }
 }
