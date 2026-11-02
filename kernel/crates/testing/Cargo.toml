@@ -44,3 +44,7 @@ path = "src/bin/fillet_scan.rs"
 [[bin]]
 name = "fit_bench"
 path = "src/bin/fit_bench.rs"
+
+[[bin]]
+name = "tess_bench"
+path = "src/bin/tess_bench.rs"

@@ -4,7 +4,11 @@
 //!
 //! Adaptive: the determinant is first computed in `f64` with a bound of its rounding error; only if the value lies
 //! within the bound is it computed exactly as a sum of non-overlapping `f64` numbers (an expansion), whose sign is that
-//! of its largest component. Every operation is a correctly rounded basic operation of IEEE 754, without fused
+//! of its largest component. The in-circle determinant has a stage between the two (Shewchuk's stage B): computed
+//! exactly from the differences of the coordinates as rounded to `f64`, which is the exact determinant where those
+//! differences are exact (the usual case: the points of a triangulation lie close together, and the difference of two
+//! nearby numbers is exact), and otherwise decides beyond a bound of the error of leaving out the rounding errors of
+//! the differences. Every operation is a correctly rounded basic operation of IEEE 754, without fused
 //! multiply-add, so the result is the same on every platform.
 //!
 //! The exact evaluation follows Shewchuk (Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric
@@ -39,6 +43,15 @@ const ORIENT_BOUND: f64 = (3.0 + 16.0 * EPSILON) * EPSILON;
 /// Relative bound of the rounding error of the in-circle determinant in `f64`, (10 + 96 ε) ε, with the permanent of
 /// the absolute values. Follows from the error analysis of the formula.
 const INCIRCLE_BOUND: f64 = (10.0 + 96.0 * EPSILON) * EPSILON;
+
+/// Relative bound of the error of the in-circle determinant computed exactly from the rounded differences of the
+/// coordinates, (4 + 48 ε) ε, with the permanent of the absolute values (Shewchuk's bound B): the error of leaving out
+/// the rounding errors of the six differences. Follows from the error analysis of the formula.
+const INCIRCLE_BOUND_ROUNDED: f64 = (4.0 + 48.0 * EPSILON) * EPSILON;
+
+/// Relative bound of the error of the sum of the components of an expansion in `f64` against its exact value,
+/// (3 + 8 ε) ε (Shewchuk's result bound). Follows from the error analysis of the sum.
+const ESTIMATE_BOUND: f64 = (3.0 + 8.0 * EPSILON) * EPSILON;
 
 /// The most components of the exact difference of two `f64`: the rounded difference and its error.
 const DIFFERENCE_PARTS: usize = 2;
@@ -100,8 +113,9 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
 /// a, b, c are counterclockwise (otherwise the sign is reversed).
 ///
 /// # Cost
-/// About twenty products and a comparison; near the circle an exact evaluation, without allocation (the buffers of a
-/// thread are allocated on its first exact evaluation).
+/// About twenty products and a comparison; near the circle the determinant of the rounded differences as an
+/// expansion (four components per term factor), and only where that cannot decide the full exact evaluation; without
+/// allocation (the buffers of a thread are allocated on its first exact evaluation).
 #[inline]
 pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Ordering {
     let (adx, ady) = (a.x - d.x, a.y - d.y);
@@ -118,9 +132,44 @@ pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Ordering {
     if let Some(sign) = certain_sign(det, bound) {
         return sign;
     }
+    in_circle_near(a, b, c, d, permanent)
+}
+
+/// [`in_circle`] where the determinant in `f64` lies within the bound of its rounding error: first from the rounded
+/// differences exactly (Shewchuk's stage B, see the module), exact if their rounding errors are all zero and certain
+/// beyond [`INCIRCLE_BOUND_ROUNDED`] otherwise; else from the exact differences.
+#[cold]
+fn in_circle_near(a: Vec2, b: Vec2, c: Vec2, d: Vec2, permanent: f64) -> Ordering {
     let (ax, ay) = (two_diff(a.x, d.x), two_diff(a.y, d.y));
     let (bx, by) = (two_diff(b.x, d.x), two_diff(b.y, d.y));
     let (cx, cy) = (two_diff(c.x, d.x), two_diff(c.y, d.y));
+    // The rounded difference is the larger component, its rounding error the smaller.
+    let rounded = |e: &[f64; DIFFERENCE_PARTS]| [e[1]];
+    let (estimate, sign) = in_circle_exact(
+        [&rounded(&ax), &rounded(&ay)],
+        [&rounded(&bx), &rounded(&by)],
+        [&rounded(&cx), &rounded(&cy)],
+    );
+    let exact_differences = [ax, ay, bx, by, cx, cy].iter().all(|e| {
+        compare_exact(
+            e[0],
+            0.0,
+            "the rounding error of a difference, exactly zero where the difference is exact",
+        ) == Ordering::Equal
+    });
+    if exact_differences {
+        return sign;
+    }
+    let bound = INCIRCLE_BOUND_ROUNDED * permanent + ESTIMATE_BOUND * estimate.abs();
+    if let Some(sign) = certain_sign(estimate, bound) {
+        return sign;
+    }
+    in_circle_exact([&ax, &ay], [&bx, &by], [&cx, &cy]).1
+}
+
+/// The in-circle determinant of the differences a − d, b − d, c − d, each coordinate given as an expansion, exactly:
+/// the sum of its components in `f64` and its sign.
+fn in_circle_exact(a: [&[f64]; 2], b: [&[f64]; 2], c: [&[f64]; 2]) -> (f64, Ordering) {
     let (mut lift, mut cross) = (Small::<FORM_PARTS>::new(), Small::<FORM_PARTS>::new());
     IN_CIRCLE_BUFFERS.with_borrow_mut(
         |InCircleBuffers {
@@ -130,18 +179,18 @@ pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Ordering {
              pair,
              det,
          }| {
-            lift.set_lift(&ax, &ay);
-            cross.set_cross(&bx, &by, &cx, &cy);
+            lift.set_lift(a[0], a[1]);
+            cross.set_cross(b[0], b[1], c[0], c[1]);
             ta.set_product(lift.parts(), cross.parts(), spare);
-            lift.set_lift(&bx, &by);
-            cross.set_cross(&cx, &cy, &ax, &ay);
+            lift.set_lift(b[0], b[1]);
+            cross.set_cross(c[0], c[1], a[0], a[1]);
             tb.set_product(lift.parts(), cross.parts(), spare);
             pair.set_sum(ta.parts(), tb.parts());
-            lift.set_lift(&cx, &cy);
-            cross.set_cross(&ax, &ay, &bx, &by);
+            lift.set_lift(c[0], c[1]);
+            cross.set_cross(a[0], a[1], b[0], b[1]);
             ta.set_product(lift.parts(), cross.parts(), spare);
             det.set_sum(pair.parts(), ta.parts());
-            det.sign()
+            (det.estimate(), det.sign())
         },
     )
 }
@@ -304,6 +353,11 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
         })
     }
 
+    /// The sum of the components in `f64`, smallest first: within [`ESTIMATE_BOUND`] of the exact value, relative.
+    fn estimate(&self) -> f64 {
+        self.parts().iter().sum()
+    }
+
     /// Sets it to the exact sum of `e` and `f`, merged by magnitude (Shewchuk's fast expansion sum with zero
     /// elimination).
     ///
@@ -461,6 +515,63 @@ mod tests {
     }
 
     #[test]
+    fn in_circle_of_a_rectangle_is_decided_from_its_exact_differences() {
+        // The corners of a rectangle lie on a circle, and their differences are exact: the stage from the rounded
+        // differences decides, as the full evaluation does.
+        let (a, b, c, d) = (
+            Vec2::new(10.0, 3.0),
+            Vec2::new(10.25, 3.0),
+            Vec2::new(10.25, 4.5),
+            Vec2::new(10.0, 4.5),
+        );
+        assert_eq!(in_circle(a, b, c, d), Ordering::Equal);
+        let full = |p: Vec2, q: Vec2, r: Vec2, s: Vec2| {
+            let ([px, py], [qx, qy], [rx, ry]) = (
+                [two_diff(p.x, s.x), two_diff(p.y, s.y)],
+                [two_diff(q.x, s.x), two_diff(q.y, s.y)],
+                [two_diff(r.x, s.x), two_diff(r.y, s.y)],
+            );
+            in_circle_exact([&px, &py], [&qx, &qy], [&rx, &ry]).1
+        };
+        assert_eq!(full(a, b, c, d), Ordering::Equal);
+    }
+
+    #[test]
+    fn in_circle_near_the_circle_is_the_full_exact_evaluation() {
+        // Points of a circle rounded to f64 far from the origin, where the differences of distant points are not
+        // exact: every stage of the adaptive predicate gives the sign of the full exact evaluation.
+        use crate::math::sin_cos;
+        let points: Vec<Vec2> = (0..40)
+            .map(|k| {
+                let (s, c) = sin_cos(0.11 + std::f64::consts::TAU * k as f64 / 40.0);
+                Vec2::new(-0.3 + 1e-3 * c, 1.7e3 + 0.9e3 * s)
+            })
+            .collect();
+        let full = |p: Vec2, q: Vec2, r: Vec2, s: Vec2| {
+            let ([px, py], [qx, qy], [rx, ry]) = (
+                [two_diff(p.x, s.x), two_diff(p.y, s.y)],
+                [two_diff(q.x, s.x), two_diff(q.y, s.y)],
+                [two_diff(r.x, s.x), two_diff(r.y, s.y)],
+            );
+            in_circle_exact([&px, &py], [&qx, &qy], [&rx, &ry]).1
+        };
+        let mut inexact = 0;
+        for (i, &a) in points.iter().enumerate() {
+            let (b, c) = (points[(i + 7) % 40], points[(i + 19) % 40]);
+            for &d in &points {
+                assert_eq!(in_circle(a, b, c, d), full(a, b, c, d));
+                if [a, b, c]
+                    .iter()
+                    .any(|p| two_diff(p.x, d.x)[0] != 0.0 || two_diff(p.y, d.y)[0] != 0.0)
+                {
+                    inexact += 1;
+                }
+            }
+        }
+        assert!(inexact > 0, "some differences are not exact");
+    }
+
+    #[test]
     fn the_exact_arithmetic_of_expansions() {
         assert_eq!(two_sum(1.0, 1e-20), (1.0, 1e-20));
         assert_eq!(two_diff(1.0, 1e-20), [-1e-20, 1.0]);
@@ -471,8 +582,10 @@ mod tests {
         e.set_sum(&[1e-30, 1.0], &[-1.0]);
         assert_eq!(e.parts(), &[1e-30]);
         assert_eq!(e.sign(), Ordering::Greater);
+        assert_eq!(e.estimate(), 1e-30);
         e.set_sum(&[], &[]);
         assert_eq!(e.sign(), Ordering::Equal);
+        assert_eq!(e.estimate(), 0.0);
         let mut scaled = Small::<4>::new();
         scaled.set_scaled(&[1e-20, 1.0], 4.0);
         assert_eq!(scaled.parts(), &[4e-20, 4.0]);
