@@ -138,6 +138,37 @@ impl SpanWalk {
         }
     }
 
+    /// The last boundary j ≤ `last` of the longest run of whole spans from boundary i that is fine as one piece
+    /// ([`SpanWalk::is_fine`]), found by doubling its length while it is fine and then bisecting; empty if the span from
+    /// i alone is not fine.
+    ///
+    /// # Preconditions
+    /// i < `last`, the last boundary.
+    ///
+    /// # Cost
+    /// O(m · log m) distances for a run of m spans, no evaluation.
+    fn longest_run(&self, i: usize, last: usize, chord: f64, angle: Option<f64>) -> Option<usize> {
+        let fine = |j: usize| self.is_fine(i, j, chord, angle);
+        if !fine(i + 1) {
+            return None;
+        }
+        let (mut good, mut step) = (i + 1, 1);
+        while good + step <= last && fine(good + step) {
+            good += step;
+            step *= 2;
+        }
+        let mut bad = (good + step).min(last + 1);
+        while bad - good > 1 {
+            let middle = good + (bad - good) / 2;
+            if fine(middle) {
+                good = middle;
+            } else {
+                bad = middle;
+            }
+        }
+        Some(good)
+    }
+
     /// True if the spans from boundary i to boundary j are fine as one piece: the inner boundaries and every probe of
     /// every span lie within `chord` of the chord from boundary i to boundary j, and with `angle` the tangent at every
     /// later boundary lies within `angle` of the one at i. For one span (j = i + 1) the test of [`is_fine`] on it.
@@ -176,8 +207,8 @@ impl SpanWalk {
 /// The pieces are visited from left to right, so the parameters come out ascending without sorting.
 ///
 /// # Cost
-/// The points at the boundaries and the probes of all spans, with `angle` the tangents at the boundaries; with `runs`
-/// per run of m spans O(m · log m) distances; O(points · (probes + 2)) evaluations for the halving. Allocations for
+/// With `runs` the points at the boundaries and the probes of all spans, with `angle` the tangents at the boundaries,
+/// and per run of m spans O(m · log m) distances; O(points · (probes + 2)) evaluations for the halving. Allocations for
 /// the result, the stack of pieces and the points of the spans.
 fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>, runs: bool) -> Vec<f64> {
     assert!(
@@ -205,42 +236,26 @@ fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>, r
     let spans = c.spans(t0, t1);
     let mut out = vec![t0];
     let mut stack: Vec<(f64, f64)> = Vec::new();
-    let walk = SpanWalk::new(c, &spans, angle.is_some());
+    let walk = runs.then(|| SpanWalk::new(c, &spans, angle.is_some()));
     let last = spans.len() - 1;
     let mut i = 0;
     while i < last {
-        let fine = |j: usize| walk.is_fine(i, j, chord, angle);
-        if fine(i + 1) {
-            // The longest run of whole spans from i that is fine: doubled while it is, then bisected.
-            let (mut good, mut step) = (i + 1, 1);
-            while runs && good + step <= last && fine(good + step) {
-                good += step;
-                step *= 2;
-            }
-            let mut bad = if runs { (good + step).min(last + 1) } else { good + 1 };
-            while bad - good > 1 {
-                let middle = good + (bad - good) / 2;
-                if fine(middle) {
-                    good = middle;
-                } else {
-                    bad = middle;
-                }
-            }
-            out.push(spans[good]);
-            i = good;
-        } else {
-            stack.push((spans[i], spans[i + 1]));
-            while let Some((x, y)) = stack.pop() {
-                let m = x + (y - x) * 0.5;
-                if same_parameter(x, m) || same_parameter(m, y) || is_fine(c, x, y, chord, angle) {
-                    out.push(y);
-                } else {
-                    stack.push((m, y));
-                    stack.push((x, m));
-                }
-            }
-            i += 1;
+        if let Some(j) = walk.as_ref().and_then(|w| w.longest_run(i, last, chord, angle)) {
+            out.push(spans[j]);
+            i = j;
+            continue;
         }
+        stack.push((spans[i], spans[i + 1]));
+        while let Some((x, y)) = stack.pop() {
+            let m = x + (y - x) * 0.5;
+            if same_parameter(x, m) || same_parameter(m, y) || is_fine(c, x, y, chord, angle) {
+                out.push(y);
+            } else {
+                stack.push((m, y));
+                stack.push((x, m));
+            }
+        }
+        i += 1;
     }
     out
 }
