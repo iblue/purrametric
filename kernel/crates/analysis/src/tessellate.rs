@@ -72,6 +72,12 @@ const MESH_MAX_POINTS: usize = 1 << 18;
 /// measure of the arc (half a turn is a diameter, 57 % shorter than its arc).
 const PERIOD_PIECES: usize = 4;
 
+/// Where along a side of the polygon of a lane its face is measured ([`with_lane_samples`]), as fractions of the side:
+/// the middle, next to which the centre of a triangle on the side lies, and the quarters, which catch a surface that
+/// bends away and back twice along the side (the middle alone would find it where it started). As the probes of the
+/// deviation of a curve from its chords, and for the same reason.
+const LANE_PROBES: [f64; 3] = [0.25, 0.5, 0.75];
+
 /// The finest chord at which a face samples its boundary so that the polygons of its loops do not cross: half the
 /// minimum size of a feature at the linear resolution. Two loops of a valid face lie at least the minimum size apart,
 /// so their polylines, each within the chord of its curve, cannot cross below half of it; a face whose polygons still
@@ -292,8 +298,9 @@ struct LanePoints<'w> {
 /// What the samples of an edge make of the spans of its curve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpanSamples {
-    /// A point at every boundary of a span ([`GeometricAlgorithmsCurve::sample`]): for a mesh, whose refinement relies
-    /// on boundaries no coarser than the spans.
+    /// A point at every boundary of a span ([`GeometricAlgorithmsCurve::sample`]) and wherever a side of the polygon of
+    /// a lane misses the quality on its face ([`with_lane_samples`]): for a mesh, whose refinement relies on boundaries
+    /// no coarser than the spans and leaves every lane as it is.
     Every,
     /// Only the points the chord and the angle ask for ([`GeometricAlgorithmsCurve::sample_runs`]): for the region of
     /// the mass properties, which needs nothing but a polygon that does not cross itself.
@@ -301,19 +308,115 @@ pub(crate) enum SpanSamples {
 }
 
 /// The parameters at which the faces of `edge` sample it (step 1): chords deviating at most `chord`, tangents at most
-/// `angle` apart, at the boundaries of the spans as `spans` says, ascending from t0 to t1, without the samples next to
-/// a vertex that lie on another edge there.
+/// `angle` apart, at the boundaries of the spans as `spans` says (with [`SpanSamples::Every`] also where a side of a lane
+/// misses the quality on its face, see [`with_lane_samples`]), ascending from t0 to t1, without the samples next
+/// to a vertex that lie on another edge there.
 ///
 /// # Cost
-/// O(samples) evaluations, plus the projections of [`without_corner_samples`].
+/// O(samples) evaluations, plus the projections of [`without_corner_samples`]; with [`SpanSamples::Every`] the
+/// measures of [`with_lane_samples`].
 pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, spans: SpanSamples) -> Vec<f64> {
     let mut ts = match spans {
-        SpanSamples::Every => edge.curve().sample(edge.t0(), edge.t1(), chord, Some(angle)),
+        SpanSamples::Every => {
+            let ts = edge.curve().sample(edge.t0(), edge.t1(), chord, Some(angle));
+            with_lane_samples(edge, chord, angle, &ts)
+        }
         SpanSamples::AsNeeded => edge.curve().sample_runs(edge.t0(), edge.t1(), chord, Some(angle)),
     };
     without_touch_samples(edge, &mut ts);
     without_corner_samples(edge, &mut ts);
     ts
+}
+
+/// The samples `ts` of `edge` (ascending along its curve) with more points where a side of the polygon of a lane of
+/// the edge does not meet the quality of the mesh on its face: such a piece gets a point at its middle in the
+/// parameter, and so on until every piece is fine. The polygon of a lane joins its samples by straight sides in
+/// (u, v); the refinement places its points in (u, v) and measures its triangles in space. A piece is fine if it is no
+/// longer than the chord in space, or if for every lane of the edge, at each of [`LANE_PROBES`] along the side:
+///
+/// - the surface over the side in (u, v) lies within the chord of the chord of the piece in space, so that a corner
+///   the refinement puts beside the side in (u, v) lies beside the edge in space as well;
+/// - the point of the chord in space deviates from the surface by at most the chord, and the normal at its foot
+///   ([`foot`] and [`normal_at_foot`], as the refinement measures the centre of a triangle and the middle of a side)
+///   lies within the angle of the normals at both ends of the piece, as does the normal of the surface over the side
+///   in (u, v). An end on a pole of the surface, where the normal depends on the direction from which it is
+///   approached, does not count for the angle.
+///
+/// A piece whose middle is no other parameter than its ends stays as it is.
+///
+/// Decision: the refinement leaves a lane as it is, taking it as sampled to the quality, and measures a triangle by
+/// the deviation of its centre from the surface and, for a triangle at least as long as the chord, by the normals at
+/// its corners against the one at its centre. Sampled by its curve alone, a lane is not sampled to that, and a
+/// triangle on it is then too coarse whatever is put inside it, because the corners the refinement adds beside it do
+/// not change its side on the lane. Seen on two kinds of faces: a straight edge where the ball of a round pivots about a
+/// cliff (a blend on a curve support), two samples, the line a curve in (u, v), the surface over the side between its
+/// ends 0.11 mm from the edge and the normal of the blend turning away between them and back; and an arc of radius
+/// 309 along the bottom of a tube of radius 3 of a torus, three samples, whose chords lie 1.5 mm inside the arc,
+/// within the chord of the quality, but whose feet lie a third of a radian around the tube. The refinement put
+/// points beside such a side without end, each walking across the whole mesh towards the far centre of the circle of
+/// a sliver along it, until the mesh was full (minutes for one face, at the coarsest quality of the display as at
+/// fine ones, which held the kernel) or the centre left the range of the exact predicates (an abort). With these
+/// samples a side on a lane meets the measures of the refinement, the same functions with the same quality, so that a
+/// triangle on it can become fine. Rejected: leaving the lane out of the measures of a triangle, which would keep the
+/// facets and gaps the quality exists to remove; a limit of the points per triangle, which hides the loop instead of
+/// removing its cause.
+///
+/// # Preconditions
+/// `ts` ascends and has at least two samples; `chord` and `angle` are positive.
+///
+/// # Cost
+/// Per piece that is longer than `chord` in space and per lane of the edge per probe a point and a normal of the
+/// surface over the side and a measure of the chord ([`foot`], [`normal_at_foot`]), two normals at the ends and two
+/// points of the curve. O(samples) allocation for the result and the stack of the halving.
+fn with_lane_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, ts: &[f64]) -> Vec<f64> {
+    assert!(ts.len() >= 2, "an edge has samples at both ends, got {}", ts.len());
+    if edge.lanes().next().is_none() {
+        return ts.to_vec();
+    }
+    let quality = MeshQuality::new(chord, angle);
+    let fine = |x: f64, y: f64| -> bool {
+        let (px, py) = (edge.curve().eval(x), edge.curve().eval(y));
+        if !beyond_chord(px.dist(py), quality) {
+            return true;
+        }
+        edge.lanes().all(|lane| {
+            let face = lane.face();
+            let (a, b) = (lane.pcurve().eval(x), lane.pcurve().eval(y));
+            let normal = |uv: Vec2| match face.surface().pole_axis(uv, LINEAR_RESOLUTION) {
+                Some(_) => None,
+                None => Some(Meshed::normal(&face, uv)),
+            };
+            let ends = [normal(a), normal(b)];
+            let turns_within = |n: Vec3| ends.iter().flatten().all(|&end| !beyond_angle(n, end, quality));
+            LANE_PROBES.iter().all(|&s| {
+                let side = a + (b - a) * s;
+                let over = Meshed::point(&face, side);
+                if beyond_chord(over.dist_to_segment(px, py), quality) || !normal(side).is_none_or(turns_within) {
+                    return false;
+                }
+                let p = px + (py - px) * s;
+                let found = foot(&face, quality, p, side);
+                !beyond_chord(found.deviation, quality) && turns_within(normal_at_foot(&face, quality, p, &found))
+            })
+        })
+    };
+    let mut out = Vec::with_capacity(ts.len());
+    out.push(ts[0]);
+    let mut pieces = Vec::new();
+    for w in ts.windows(2) {
+        pieces.push((w[0], w[1]));
+        while let Some((x, y)) = pieces.pop() {
+            let m = (x + y) * 0.5;
+            if same_parameter(m, x) || same_parameter(m, y) || fine(x, y) {
+                out.push(y);
+            } else {
+                // The later half goes below the earlier one, so that the pieces come out in ascending order.
+                pieces.push((m, y));
+                pieces.push((x, m));
+            }
+        }
+    }
+    out
 }
 
 /// Leaves out the inner samples of the edge in a zone of touch of its curve: there two surfaces lie on each other
@@ -2237,9 +2340,7 @@ impl Measured {
         );
         let bent = || {
             let n_centre = normal_at_foot(face, quality, centre, &found);
-            self.normal
-                .iter()
-                .any(|n| classify(n.angle(n_centre), quality.angle()) == Comparison::Greater)
+            self.normal.iter().any(|&n| beyond_angle(n, n_centre, quality))
         };
         if beyond_chord(longest, quality) && bent() {
             return true;
@@ -2275,6 +2376,15 @@ impl Measured {
 /// so the angle does not count for it (see [`Measured::is_coarse`]). Lengths and deviations are not negative.
 fn beyond_chord(value: f64, quality: MeshQuality) -> bool {
     match classify(value, quality.chord()) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
+/// True if the normals `a` and `b` differ by more than the angle of `quality`, its tolerance as for
+/// [`beyond_chord`]: at the angle they meet it.
+fn beyond_angle(a: Vec3, b: Vec3, quality: MeshQuality) -> bool {
+    match classify(a.angle(b), quality.angle()) {
         Comparison::Greater => true,
         Comparison::Less | Comparison::Within => false,
     }

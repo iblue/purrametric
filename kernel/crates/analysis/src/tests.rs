@@ -581,6 +581,54 @@ fn a_band_around_a_torus_across_two_pi_meshes_between_its_circles() {
     }
 }
 
+#[test]
+fn a_circle_along_the_bottom_of_a_thin_tube_is_sampled_where_the_feet_of_its_chords_turn() {
+    // The bottom circle of a torus with R = 100 and r = 1 (a reported part had R = 309 and r = 3), sampled by its curve
+    // alone at the angle of the quality: chords 0.48 inside the circle, within the chord of 1, but their feet lie half
+    // a radian around the tube from the bottom. A triangle on such a chord stays too coarse however it is refined, and
+    // the refinement ran until its exact predicates overflowed.
+    let (major, minor) = (100.0, 1.0);
+    let quality = MeshQuality::new(1.0, 0.2);
+    let mut world = World::new();
+    let face = band_across_two_pi(&mut world, major, minor, 3.0 * FRAC_PI_2, 0.5);
+    assert_eq!(world.deep_check(None), vec![]);
+    let bottom = world
+        .edges()
+        .iter()
+        .map(|(e, _)| world.edge(e))
+        .find(|e| e.curve().eval(0.0).z < -minor / 2.0)
+        .expect("the bottom circle");
+    let (chord, angle) = (quality.chord(), quality.angle());
+    let by_curve = crate::tessellate::edge_samples(bottom, chord, angle, crate::tessellate::SpanSamples::AsNeeded);
+    let t = Tessellation::new(&world, quality);
+    let samples = t.samples(bottom.id()).expect("samples");
+    assert!(
+        samples.len() > by_curve.len(),
+        "{} samples, {} by the curve alone",
+        samples.len(),
+        by_curve.len()
+    );
+    // Every chord at least the chord long has its middle's foot on the tube, around it from the bottom, within the
+    // angle: the normal of the tube at the foot of a point at the distance ρ from the axis and the height z points
+    // from the centre of the tube (R, 0) towards it.
+    for w in samples.windows(2) {
+        let (p, q) = (bottom.curve().eval(w[0]), bottom.curve().eval(w[1]));
+        if p.dist(q) <= chord {
+            continue;
+        }
+        let m = (p + q) * 0.5;
+        let rho = pm_numerics::sqrt(m.x * m.x + m.y * m.y);
+        let around = pm_numerics::atan2(m.z, rho - major) + FRAC_PI_2;
+        assert!(
+            around.abs() <= angle,
+            "the foot of the middle of {w:?} lies {around} around the tube"
+        );
+    }
+    let mesh = t.face(face).expect("a mesh");
+    assert!(mesh.complete, "the refinement converges");
+    assert_meshes_meet(&world, &t);
+}
+
 /// The band of a torus about z between its tube circles at u = 0 and u = `angle`, as a sweep along an arc leaves it:
 /// the curves of both circles run over v from `from` on (−π/2 is the bottom of the tube, 0 its outside).
 fn band_along_an_arc(world: &mut World, major: f64, minor: f64, angle: f64, from: f64) -> FaceId {
