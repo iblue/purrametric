@@ -4,7 +4,7 @@
 use std::fmt;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Vec2, Vec3, same_parameter};
 
 use crate::circle2::Circle2;
 use crate::derivatives::PCurveDerivatives;
@@ -108,6 +108,34 @@ impl PCurveEval for PCurve {
 }
 
 impl PCurve {
+    /// True if the curve continues past the parameter length `period` by repeating its shape, moved by a constant
+    /// vector: a line always (c(t + L) = c(t) + L · d), any other curve whose repeat is `period` within the parameter
+    /// resolution ([`PCurveEval::repeat`]). So the curve of a lane on a ring edge over one period holds over any
+    /// range of that length, where a split of the ring puts it; a NURBS fitted over one period from an end to the
+    /// same point (through a pole) does not, its extension beyond the knots leaves the surface curve.
+    ///
+    /// # Parameters
+    /// - `period`: the parameter length, the period of the curve in space of the edge.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle2, Frame2, Line2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), 1.0));
+    /// assert!(line.repeats_over(5.0) && circle.repeats_over(std::f64::consts::TAU) && !circle.repeats_over(5.0));
+    /// ```
+    pub fn repeats_over(&self, period: f64) -> bool {
+        match self {
+            PCurve::Line2(_) => true,
+            other => other.repeat().is_some_and(|r| same_parameter(r, period)),
+        }
+    }
+
     /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
     /// E.g. the point of a lane on the surface of its face.
     pub fn eval_on(&self, surface: &Surface, t: f64) -> Vec3 {

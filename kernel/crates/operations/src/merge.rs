@@ -301,15 +301,23 @@ fn closed(world: &World, edge: EdgeId) -> bool {
     e.start().is_some() && e.start().map(|v| v.id()) == e.end().map(|v| v.id())
 }
 
-/// Turns `edge` into a ring edge ([`World::make_ring`]) if it is closed, alone at its vertex, and runs over one period
-/// of its curve, within the parameter resolution: then the vertex marks no place of the curve.
+/// Turns `edge` into a ring edge ([`World::make_ring`]) if it is closed, alone at its vertex, runs over one period
+/// of its curve, within the parameter resolution, and the curve of every lane repeats over that period
+/// ([`PCurve::repeats_over`]): then the vertex marks no place of the curve, and a split of the ring anywhere keeps
+/// every curve of a lane over its range.
+///
+/// Decision (the period of the curve in space alone decided): a circle through the pole of a sphere has its curve on
+/// the sphere fitted from the pole round to the pole, which does not repeat. As a ring, a later split put a piece
+/// across the pole, where the curve continued off the circle by its extension, 2.45 mm from the edge.
 fn ring(world: &mut World, edge: EdgeId) {
     if !closed(world, edge) {
         return;
     }
     let e = world.edge(edge);
     let alone = e.start().is_some_and(|v| v.edges().count() == 1);
-    if alone && e.curve().period().is_some_and(|p| same_parameter(e.t1() - e.t0(), p)) {
+    let period = e.t1() - e.t0();
+    let one_period = e.curve().period().is_some_and(|p| same_parameter(period, p));
+    if alone && one_period && e.lanes().all(|l| l.pcurve().repeats_over(period)) {
         world.make_ring(edge);
     }
 }
