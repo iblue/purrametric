@@ -53,6 +53,12 @@ const INCIRCLE_BOUND_ROUNDED: f64 = (4.0 + 48.0 * EPSILON) * EPSILON;
 /// (3 + 8 ε) ε (Shewchuk's result bound). Follows from the error analysis of the sum.
 const ESTIMATE_BOUND: f64 = (3.0 + 8.0 * EPSILON) * EPSILON;
 
+/// The most components of a cross product of two rounded differences scaled by one of them: two per component.
+const SCALED_ROUNDED: usize = 2 * PRODUCT_PARTS;
+
+/// The most components of that scaled once more by the same difference.
+const TWICE_ROUNDED: usize = 2 * SCALED_ROUNDED;
+
 /// The most components of the exact difference of two `f64`: the rounded difference and its error.
 const DIFFERENCE_PARTS: usize = 2;
 
@@ -144,12 +150,7 @@ fn in_circle_near(a: Vec2, b: Vec2, c: Vec2, d: Vec2, permanent: f64) -> Orderin
     let (bx, by) = (two_diff(b.x, d.x), two_diff(b.y, d.y));
     let (cx, cy) = (two_diff(c.x, d.x), two_diff(c.y, d.y));
     // The rounded difference is the larger component, its rounding error the smaller.
-    let rounded = |e: &[f64; DIFFERENCE_PARTS]| [e[1]];
-    let (estimate, sign) = in_circle_exact(
-        [&rounded(&ax), &rounded(&ay)],
-        [&rounded(&bx), &rounded(&by)],
-        [&rounded(&cx), &rounded(&cy)],
-    );
+    let (estimate, sign) = in_circle_rounded([ax[1], ay[1]], [bx[1], by[1]], [cx[1], cy[1]]);
     let exact_differences = [ax, ay, bx, by, cx, cy].iter().all(|e| {
         compare_exact(
             e[0],
@@ -165,6 +166,45 @@ fn in_circle_near(a: Vec2, b: Vec2, c: Vec2, d: Vec2, permanent: f64) -> Orderin
         return sign;
     }
     in_circle_exact([&ax, &ay], [&bx, &by], [&cx, &cy]).1
+}
+
+/// The in-circle determinant of the differences a − d, b − d, c − d, each coordinate one `f64`, exactly: the sum of
+/// its components in `f64` and its sign. Every term is x · (x · (b × c)) + y · (y · (b × c)), scaled by one number at a
+/// time (Shewchuk's stage B), without the products of expansions of [`in_circle_exact`].
+fn in_circle_rounded(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> (f64, Ordering) {
+    IN_CIRCLE_BUFFERS.with_borrow_mut(
+        |InCircleBuffers {
+             ta,
+             tb,
+             spare,
+             pair,
+             det,
+         }| {
+            // The term of p with the cross product of q and r, into `out`.
+            let term = |p: [f64; 2], q: [f64; 2], r: [f64; 2], out: &mut Large| {
+                // q × r = q.x · r.y − r.x · q.y, each product exact in two components.
+                let (mut left, mut right) = (Small::<DIFFERENCE_PARTS>::new(), Small::<DIFFERENCE_PARTS>::new());
+                left.set_scaled(&[q[0]], r[1]);
+                right.set_scaled(&[r[0]], q[1]);
+                right.negate();
+                let mut cross = Small::<PRODUCT_PARTS>::new();
+                cross.set_sum(left.parts(), right.parts());
+                let (mut once, mut twice_x) = (Small::<SCALED_ROUNDED>::new(), Small::<TWICE_ROUNDED>::new());
+                let mut twice_y = Small::<TWICE_ROUNDED>::new();
+                once.set_scaled(cross.parts(), p[0]);
+                twice_x.set_scaled(once.parts(), p[0]);
+                once.set_scaled(cross.parts(), p[1]);
+                twice_y.set_scaled(once.parts(), p[1]);
+                out.set_sum(twice_x.parts(), twice_y.parts());
+            };
+            term(a, b, c, ta);
+            term(b, c, a, tb);
+            pair.set_sum(ta.parts(), tb.parts());
+            term(c, a, b, spare);
+            det.set_sum(pair.parts(), spare.parts());
+            (det.estimate(), det.sign())
+        },
+    )
 }
 
 /// The in-circle determinant of the differences a − d, b − d, c − d, each coordinate given as an expansion, exactly:
@@ -569,6 +609,32 @@ mod tests {
             }
         }
         assert!(inexact > 0, "some differences are not exact");
+    }
+
+    #[test]
+    fn the_determinant_of_rounded_differences_is_the_one_of_their_expansions() {
+        // The special case (one number per coordinate, scaled one at a time) against the general product of
+        // expansions, on differences of a circle of points around 10 and some off it.
+        use crate::math::sin_cos;
+        let points: Vec<Vec2> = (0..16)
+            .map(|k| {
+                let (s, c) = sin_cos(std::f64::consts::TAU * k as f64 / 16.0);
+                let r = if k % 5 == 0 { 2.0 + 1e-13 } else { 2.0 };
+                Vec2::new(10.0 + r * c, -7.5 + r * s)
+            })
+            .collect();
+        for (i, &a) in points.iter().enumerate() {
+            let (b, c, d) = (points[(i + 3) % 16], points[(i + 8) % 16], points[(i + 13) % 16]);
+            let diff = |p: Vec2| [p.x - d.x, p.y - d.y];
+            let (pa, pb, pc) = (diff(a), diff(b), diff(c));
+            let rounded = in_circle_rounded(pa, pb, pc);
+            let general = in_circle_exact([&pa[..1], &pa[1..]], [&pb[..1], &pb[1..]], [&pc[..1], &pc[1..]]);
+            assert_eq!(rounded.1, general.1, "quadruple {i}");
+            assert!(
+                (rounded.0 - general.0).abs() <= 1e-15 * general.0.abs().max(1e-300),
+                "{rounded:?} {general:?}"
+            );
+        }
     }
 
     #[test]
