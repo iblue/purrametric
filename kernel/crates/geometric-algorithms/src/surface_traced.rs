@@ -1540,7 +1540,19 @@ impl<'s> Search<'s> {
                 queue.push((start, false));
                 continue;
             }
-            self.step_branch(branches.len(), &start, &seed, &raw);
+            // A walk that takes no step from its seed either way has no curve to show: its branch has no pieces to
+            // evaluate, not even at the seed. The checks below decide what it is.
+            let point = !raw.closed
+                && compare_exact(
+                    raw.t0,
+                    raw.t1,
+                    "the ends of a walk, both the parameter of its seed where the guide takes no step",
+                ) == Ordering::Equal;
+            if point {
+                self.step_skipped("its guide takes no step from its seed either way", &start);
+            } else {
+                self.step_branch(branches.len(), &start, &seed, &raw);
+            }
             if !raw.closed
                 && singular.is_empty()
                 && !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol)
@@ -1549,13 +1561,7 @@ impl<'s> Search<'s> {
                 // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.
                 continue;
             }
-            if !raw.closed
-                && compare_exact(
-                    raw.t0,
-                    raw.t1,
-                    "the ends of a walk, both the parameter of its seed where the guide takes no step",
-                ) == Ordering::Equal
-            {
+            if point {
                 // The guide takes no step from the seed: it lies at a singular point.
                 candidates.push(Candidate {
                     point: self.critical_near(seed.position),

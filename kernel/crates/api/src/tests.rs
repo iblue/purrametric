@@ -3029,7 +3029,7 @@ fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
     assert_eq!(rate, 1.0);
     let [x, y, z] = frame.origin;
     assert!(
-        (x.hypot(y) - 40.393454990532064).abs() < 1e-9,
+        (pm_numerics::Vec2::new(x, y).length() - 40.393454990532064).abs() < 1e-9,
         "on the blade: {frame:?}"
     );
     assert!((z - 54.0).abs() < 1e-9, "on the blade: {frame:?}");

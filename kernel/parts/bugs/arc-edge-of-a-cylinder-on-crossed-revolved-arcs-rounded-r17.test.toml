@@ -1,0 +1,15 @@
+description = "Bug report 2026-11-02-001013: the crossed revolved segments with the cylinder of bugs/cylinder-on-two-crossed-revolved-arcs-rounded-r30-and-r10, the arc of radius 313 where the flat bottom meets the torus of the dome rounded with r = 17 (the report has r = 23; it failed for 16 to 19). The arc ends on the lines where the cylinder cuts the bottom, and the line at one end leans back from the arc: the contact curve on the bottom leaves it across that line before the end of the chain and comes back onto the wide bottom only far beyond it. The end was sought on that far stretch, where no continuation reaches the contact curve, and failed with NoCap; the cylinder caps the round there."
+
+# Checked: the round of the convex arc takes 5,326 at r = 15 (which built before), 7,625 at r = 17 and 13,060 at r = 20,
+# smoothly in r, growing a little faster than r² where the ends at the leaning lines lengthen with r.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 971086.4757504512
+area = 72989.87399393781
+centroid = [15.481699067003035, -64.64924400556382, 15.89140072484787]

@@ -3998,11 +3998,15 @@ impl<'w> Builder<'w> {
         }
         // Per extended end that is no mitre and no cap by a continuation, where the contact curve has left its support
         // for good: at the first crossing at or beyond the end of the chain that leaves it, or at the end if it lies off
-        // the support there. The face beyond that crossing caps the blend; farther out the contact curve may run over
-        // the same support again (two arms of a plate side by side whose ends lie on one line, the round of the end of
-        // one reaching over the other), but no ball of this blend touches anything there, and its segments stay one.
+        // the support there, also where it comes back onto the support only farther out. The face beyond that crossing
+        // caps the blend; farther out the contact curve may run over the same support again (two arms of a plate side
+        // by side whose ends lie on one line, the round of the end of one reaching over the other), but no ball of this
+        // blend touches anything there, and its segments stay one.
         let left: [Option<f64>; 2] = std::array::from_fn(|k| {
-            if !matches!(piece_ends[k], PieceEnd::Open(_)) || mitres[k].is_some() || capped[k].is_some() {
+            let PieceEnd::Open(v) = piece_ends[k] else {
+                return None;
+            };
+            if mitres[k].is_some() || capped[k].is_some() {
                 return None;
             }
             let end = if k == 0 { t0 } else { t1 };
@@ -4018,8 +4022,37 @@ impl<'w> Builder<'w> {
                 .filter(|c| crosses_within(c, (a, b)))
                 .filter(|c| compare_parameters(if k == 0 { c.t0 } else { c.t1 }, end) != inwards)
                 .collect();
-            // With one place at most, nothing lies farther out to leave aside.
-            if places.len() < 2 {
+            // With one place, its transition tells the side at the end without a classification. Where the curve,
+            // followed outwards, comes onto the support there (strictly beyond the end; within the parameter
+            // resolution of the end, the end lies on the boundary), it left the support before the end of the chain.
+            // If it left across an edge through the vertex (an edge that leans back from the vertex, the rim of a bore
+            // that cuts the chain there), the face beyond that edge caps the blend at the vertex, and the place lies
+            // farther out (bug report 2026-11-02-001013). Otherwise nothing lies farther out to leave aside; where it
+            // left across an edge away from the vertex, the end is decided on the last segment below.
+            if let [single] = places[..] {
+                let (onto, at, outwards) = if k == 0 {
+                    (Transition::Leaving, single.t1, Comparison::Less)
+                } else {
+                    (Transition::Entering, single.t0, Comparison::Greater)
+                };
+                if single.kind != onto || compare_parameters(at, end) != outwards {
+                    return None;
+                }
+                // The crossings ascend along the curve: the nearest one inside the end is the first beyond it for the
+                // start of the chain, the last before it for its end.
+                let mut before = crossings
+                    .iter()
+                    .filter(|c| crosses_within(c, (a, b)))
+                    .filter(|c| compare_parameters(if k == 0 { c.t0 } else { c.t1 }, end) == inwards);
+                let last = if k == 0 { before.next() } else { before.next_back() };
+                let through_v = last.is_some_and(|c| {
+                    self.crossed_edge(support, contact, c, piece.width)
+                        .vertices()
+                        .any(|w| w.id() == v)
+                });
+                return through_v.then_some(end);
+            }
+            if places.is_empty() {
                 return None;
             }
             if face.classify(contact.on_support.eval(end)) == Containment::Outside {
