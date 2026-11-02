@@ -48,7 +48,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
     compare_exact, equal_exact, larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact,
-    smallest_exact, sqrt,
+    smallest_exact, sqrt, total_order_key,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -56,6 +56,7 @@ use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexId, VertexRef
 use pm_trace::Module;
 
 use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
+use crate::parallel::map_slots;
 
 /// Most points of the mesh of one face. Bounds the memory of a face whose refinement does not converge (a deviation
 /// the quality cannot reach, e.g. against a curve sampled with a coarser tolerance than the surface allows): about
@@ -367,6 +368,66 @@ pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, spans: Spa
     ts
 }
 
+/// The samples of edges for a mesh ([`edge_samples`] with [`SpanSamples::Every`]) at the angle of one quality, each
+/// edge sampled once per chord: the regions of the faces alone and the samples the faces of an edge share ask for the
+/// same edge at the same chord, two faces and the edge itself, three samplings of which the measures of
+/// [`with_lane_samples`] made the larger part of the time of the boundaries.
+///
+/// Decision: decided ahead for the chords asked, in parallel over the edges, and read by the faces. Rejected: a cache
+/// filled while the faces sample, which the slots of the faces would share behind a lock and fill in an order that
+/// depends on the threads; samples per face as before, the work three times.
+///
+/// Invariant: every entry holds [`edge_samples`] of its edge at its chord and `angle` with [`SpanSamples::Every`].
+/// Established by [`EdgeSamples::new`].
+///
+/// # Cost
+/// The samples of each pair of an edge and a chord asked for, once; 8 bytes per sample and an entry per pair.
+pub(crate) struct EdgeSamples {
+    angle: f64,
+    at: BTreeMap<(EdgeId, i64), Arc<[f64]>>,
+}
+
+impl EdgeSamples {
+    /// The samples of every edge of `wanted` at its chord, each pair once, sampled in parallel slots.
+    ///
+    /// # Preconditions
+    /// Every edge of `wanted` lives in `world`; `angle` is the angle of the quality of the mesh.
+    ///
+    /// # Cost
+    /// [`edge_samples`] per distinct pair of `wanted`, spread over the threads.
+    pub(crate) fn new(world: &World, wanted: &[(EdgeId, f64)], angle: f64) -> EdgeSamples {
+        let mut pairs: Vec<(EdgeId, f64)> = Vec::with_capacity(wanted.len());
+        let mut seen = BTreeSet::new();
+        for &(e, chord) in wanted {
+            if seen.insert((e, total_order_key(chord))) {
+                pairs.push((e, chord));
+            }
+        }
+        let sampled = map_slots(Module::Analysis, &pairs, |&(e, chord)| {
+            Arc::<[f64]>::from(edge_samples(world.edge(e), chord, angle, SpanSamples::Every))
+        });
+        EdgeSamples {
+            angle,
+            at: pairs
+                .iter()
+                .zip(sampled)
+                .map(|(&(e, chord), ts)| ((e, total_order_key(chord)), ts))
+                .collect(),
+        }
+    }
+
+    /// The samples of `edge` at `chord` for a mesh: those decided ahead if the pair was asked for, else sampled now.
+    ///
+    /// # Cost
+    /// A lookup and a copy of the samples, or [`edge_samples`].
+    pub(crate) fn of(&self, edge: EdgeRef<'_>, chord: f64) -> Vec<f64> {
+        match self.at.get(&(edge.id(), total_order_key(chord))) {
+            Some(ts) => ts.to_vec(),
+            None => edge_samples(edge, chord, self.angle, SpanSamples::Every),
+        }
+    }
+}
+
 /// The samples `ts` of `edge` (ascending along its curve) with more points where a side of the polygon of a lane of
 /// the edge does not meet the quality of the mesh on its face: such a piece gets a point at its middle in the
 /// parameter, and so on until every piece is fine. The polygon of a lane joins its samples by straight sides in
@@ -663,8 +724,8 @@ fn lower_direction(d: usize) -> f64 {
 #[derive(Clone, Copy)]
 enum Sampling<'a> {
     /// The face alone: every edge sampled at this chord with these points at the spans, the seam decided from these
-    /// samples.
-    Own(f64, SpanSamples),
+    /// samples; with [`SpanSamples::Every`] the samples from these, where they hold the edge at the chord.
+    Own(f64, SpanSamples, Option<&'a EdgeSamples>),
     /// The samples every edge shares with the other faces at it, and the seam the face asked for.
     Shared(&'a PersistentMap<EdgeId, Arc<[f64]>>, &'a BoundaryRequest),
 }
@@ -696,27 +757,34 @@ impl<'w> PlaneRegion<'w> {
     /// # Cost
     /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
     pub(crate) fn new(face: FaceRef<'w>, quality: MeshQuality) -> PlaneRegion<'w> {
-        PlaneRegion::alone(face, quality, quality.chord(), SpanSamples::AsNeeded)
+        PlaneRegion::alone(face, quality, quality.chord(), SpanSamples::AsNeeded, None)
     }
 
     /// The region of `face` alone as for [`PlaneRegion::new`], its lanes sampled with chords of at most `chord`
     /// (at most the chord of `quality`) and a point at every boundary of a span ([`SpanSamples::Every`], as a mesh
-    /// needs), halved until the polygons of its loops do not cross.
+    /// needs), halved until the polygons of its loops do not cross; the samples from `samples` where they hold an edge
+    /// at the chord.
     ///
     /// # Preconditions
-    /// As for [`PlaneRegion::new`]; `chord` is positive.
+    /// As for [`PlaneRegion::new`]; `chord` is positive; `samples` are at the angle of `quality`.
     ///
     /// # Cost
-    /// As for [`PlaneRegion::new`].
-    pub(crate) fn own(face: FaceRef<'w>, quality: MeshQuality, chord: f64) -> PlaneRegion<'w> {
-        PlaneRegion::alone(face, quality, chord, SpanSamples::Every)
+    /// As for [`PlaneRegion::new`], less the sampling of the edges `samples` holds.
+    pub(crate) fn own(face: FaceRef<'w>, quality: MeshQuality, chord: f64, samples: &EdgeSamples) -> PlaneRegion<'w> {
+        PlaneRegion::alone(face, quality, chord, SpanSamples::Every, Some(samples))
     }
 
-    /// [`PlaneRegion::own`] with the points at the spans of its edges as `spans` says.
-    fn alone(face: FaceRef<'w>, quality: MeshQuality, chord: f64, spans: SpanSamples) -> PlaneRegion<'w> {
+    /// [`PlaneRegion::own`] with the points at the spans of its edges as `spans` says, from `samples` if given.
+    fn alone(
+        face: FaceRef<'w>,
+        quality: MeshQuality,
+        chord: f64,
+        spans: SpanSamples,
+        samples: Option<&EdgeSamples>,
+    ) -> PlaneRegion<'w> {
         let mut chord = chord;
         loop {
-            match PlaneRegion::attempt(face, quality, Sampling::Own(chord, spans)) {
+            match PlaneRegion::attempt(face, quality, Sampling::Own(chord, spans, samples)) {
                 Ok(region) => return region,
                 Err(TriangulationError::Crossing) => {
                     // The polylines of two loops cross because the loops lie closer than the chord: sample the
@@ -813,7 +881,8 @@ impl<'w> PlaneRegion<'w> {
             let mut indices = Vec::new();
             for lane in in_order {
                 let mut ts = match sampling {
-                    Sampling::Own(chord, spans) => edge_samples(lane.edge(), chord, quality.angle(), spans),
+                    Sampling::Own(chord, SpanSamples::Every, Some(samples)) => samples.of(lane.edge(), chord),
+                    Sampling::Own(chord, spans, _) => edge_samples(lane.edge(), chord, quality.angle(), spans),
                     Sampling::Shared(samples, _) => samples
                         .get(&lane.edge().id())
                         .expect("every edge of the face has shared samples")
@@ -926,7 +995,7 @@ impl<'w> PlaneRegion<'w> {
             }
         };
         let request = match sampling {
-            Sampling::Own(chord, _) => BoundaryRequest {
+            Sampling::Own(chord, ..) => BoundaryRequest {
                 chord,
                 seam,
                 on_seam: on_seam

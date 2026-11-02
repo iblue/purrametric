@@ -34,7 +34,7 @@ use pm_trace::Module;
 
 use crate::mesh::MeshQuality;
 use crate::parallel::map_slots;
-use crate::tessellate::{BoundaryRequest, FINEST_BOUNDARY_CHORD, PlaneRegion, SpanSamples, edge_samples};
+use crate::tessellate::{BoundaryRequest, EdgeSamples, FINEST_BOUNDARY_CHORD, PlaneRegion};
 
 /// The shared samples of the edges of a set of faces.
 ///
@@ -62,8 +62,8 @@ impl Boundaries {
     ///
     /// # Cost
     /// Per face a triangulation of its boundary sampled alone (repeated for every halving of its chord), per edge
-    /// its samples, and per face whose shared samples differ from its own a second triangulation; the faces and the
-    /// edges in parallel.
+    /// its samples once per chord asked for ([`EdgeSamples`]), and per face whose shared samples differ from its own a
+    /// second triangulation; the faces and the edges in parallel.
     pub(crate) fn new<'w>(
         world: &'w World,
         faces: &[FaceId],
@@ -127,8 +127,15 @@ impl Boundaries {
         quality: MeshQuality,
         asked: &[(FaceId, f64)],
     ) -> (BTreeMap<FaceId, PlaneRegion<'w>>, BTreeSet<FaceId>) {
+        // Every edge of a face that asks, at the chord it asks for: once for the regions of the faces alone and the
+        // shared samples below, which ask for the same chord unless a neighbour asked for a finer one.
+        let wanted: Vec<(EdgeId, f64)> = asked
+            .iter()
+            .flat_map(|&(f, chord)| world.face(f).lanes().map(move |lane| (lane.edge().id(), chord)))
+            .collect();
+        let sampled = EdgeSamples::new(world, &wanted, quality.angle());
         let alone = map_slots(Module::Analysis, asked, |&(f, chord)| {
-            PlaneRegion::own(world.face(f), quality, chord)
+            PlaneRegion::own(world.face(f), quality, chord, &sampled)
         });
         let mut own = BTreeMap::new();
         for (&(f, _), region) in asked.iter().zip(alone) {
@@ -138,11 +145,11 @@ impl Boundaries {
         let faces: Vec<FaceId> = asked.iter().map(|&(f, _)| f).collect();
         let (edges, _) = world.edges_and_vertices(&faces);
         let this = &*self;
-        let sampled = map_slots(Module::Analysis, &edges, |&e| {
-            this.shared_samples(world.edge(e), quality)
+        let shared = map_slots(Module::Analysis, &edges, |&e| {
+            this.shared_samples(world.edge(e), quality, &sampled)
         });
         let mut build: BTreeSet<FaceId> = asked.iter().map(|&(f, _)| f).collect();
-        for (&e, samples) in edges.iter().zip(sampled) {
+        for (&e, samples) in edges.iter().zip(shared) {
             let unchanged = |old: &Arc<[f64]>| {
                 equal_exact(
                     &old[..],
@@ -229,8 +236,9 @@ impl Boundaries {
     /// The samples of `edge` that its faces in the set share: at the finest chord they ask for (the chord of the
     /// quality without one), with the samples of their seams on it. An inner sample within the parameter resolution
     /// of a sample on a seam gives way to it, so that no two samples lie closer than the resolution; the samples on
-    /// the seams themselves stay as their faces asked for them (a face finds its sample on the seam by its value).
-    fn shared_samples(&self, edge: EdgeRef<'_>, quality: MeshQuality) -> Arc<[f64]> {
+    /// the seams themselves stay as their faces asked for them (a face finds its sample on the seam by its value). The
+    /// samples at the chord come from `sampled` where it holds the edge at that chord.
+    fn shared_samples(&self, edge: EdgeRef<'_>, quality: MeshQuality, sampled: &EdgeSamples) -> Arc<[f64]> {
         let world = edge.world();
         let requests: Vec<&BoundaryRequest> = edge
             .lanes()
@@ -242,7 +250,7 @@ impl Boundaries {
             quality.chord(),
             "chords asked for by the faces, the finest of which serves all; a tie changes nothing",
         );
-        let mut ts = edge_samples(edge, chord, quality.angle(), SpanSamples::Every);
+        let mut ts = sampled.of(edge, chord);
         let mut seams: Vec<f64> = requests.iter().flat_map(|r| r.seam_samples(world, edge.id())).collect();
         // The samples on the seams are found by their values (a face finds its own by its value), so they compare
         // exactly: equal values are the same sample.

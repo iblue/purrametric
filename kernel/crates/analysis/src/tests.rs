@@ -13,7 +13,9 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
+use pm_topology::{
+    BodyId, BodyKind, CheckError, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World,
+};
 use pm_trace::{
     Counter, DrawnShape, RenderedValue, TopologyKind, Trace, TraceLevel, TraceShape, TraceValue, monotonic_clock,
 };
@@ -137,6 +139,11 @@ fn mantle(world: &mut World, offset: f64) -> FaceId {
 
 fn quality() -> MeshQuality {
     MeshQuality::new(0.01, 0.2)
+}
+
+/// No samples decided ahead: every edge sampled where it is asked for.
+fn no_samples(world: &World) -> crate::tessellate::EdgeSamples {
+    crate::tessellate::EdgeSamples::new(world, &[], quality().angle())
 }
 
 #[test]
@@ -1440,7 +1447,8 @@ fn a_face_whose_loops_cross_with_the_samples_of_a_neighbour_samples_finer_and_th
     let mut world = World::new();
     let (ring, hole) = ring_on_tube(&mut world);
     name_all(&mut world);
-    let alone = crate::tessellate::PlaneRegion::own(world.face(ring), quality(), quality().chord());
+    let alone =
+        crate::tessellate::PlaneRegion::own(world.face(ring), quality(), quality().chord(), &no_samples(&world));
     assert_eq!(
         alone.request().chord(),
         quality().chord(),
@@ -1520,7 +1528,7 @@ fn a_region_alone_is_the_region_from_its_own_samples_shared() {
     name_all(&mut world);
     for (f, _) in world.faces().iter() {
         let face = world.face(f);
-        let alone = crate::tessellate::PlaneRegion::own(face, quality(), quality().chord());
+        let alone = crate::tessellate::PlaneRegion::own(face, quality(), quality().chord(), &no_samples(&world));
         let mut samples = pm_arena::PersistentMap::new();
         for lane in face.lanes() {
             let edge = lane.edge();
@@ -1546,7 +1554,7 @@ fn a_region_alone_is_the_region_from_its_own_samples_shared() {
     }
     let face = world.faces().iter().next().expect("a face").0;
     assert!(
-        !crate::tessellate::PlaneRegion::own(world.face(face), quality(), quality().chord())
+        !crate::tessellate::PlaneRegion::own(world.face(face), quality(), quality().chord(), &no_samples(&world))
             .uses(&pm_arena::PersistentMap::new())
     );
 }
@@ -2242,4 +2250,31 @@ fn a_band_on_a_torus_with_its_seam_on_the_outside_meshes_with_the_points_its_cho
     // circle, and right triangles on it whose centre lay on the hypotenuse beside the seam, out of the triangle that
     // has the seam as a side, graded towards it: 64,774 points where about 8,500 do.
     check_band_on_the_torus_of_the_report(2.4, 0.4, 0.05);
+}
+
+#[test]
+fn the_samples_decided_ahead_are_those_of_the_edge_at_their_chord() {
+    // The special case (decided once, read by every face) against the general one (sampled where asked for), at the
+    // chords decided ahead and at one that is not.
+    let mut world = World::new();
+    let face = notched_mantle(&mut world);
+    name_all(&mut world);
+    let edges: Vec<EdgeId> = world.face(face).lanes().map(|l| l.edge().id()).collect();
+    let (fine, coarse) = (quality().chord(), quality().chord() * 4.0);
+    let wanted: Vec<(EdgeId, f64)> = edges
+        .iter()
+        .flat_map(|&e| [(e, fine), (e, coarse), (e, fine)])
+        .collect();
+    let samples = crate::tessellate::EdgeSamples::new(&world, &wanted, quality().angle());
+    for &e in &edges {
+        for chord in [fine, coarse, fine / 2.0] {
+            let direct = crate::tessellate::edge_samples(
+                world.edge(e),
+                chord,
+                quality().angle(),
+                crate::tessellate::SpanSamples::Every,
+            );
+            assert_eq!(samples.of(world.edge(e), chord), direct, "{e:?} at {chord}");
+        }
+    }
 }
