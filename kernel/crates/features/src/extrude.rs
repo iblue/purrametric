@@ -252,9 +252,10 @@ impl ExtrudeFeature {
     /// feature cannot cause; they are bugs.
     ///
     /// # Cost
-    /// The profiles of the sketch, then per profile segment a transformed curve, a vertex, an edge and a lane of the
-    /// sheet, and the extrusion: O(segments) objects. Then the booleans, and for `Remove` with k bodies k − 1 copies
-    /// of every tool, for `Intersect` with m profiles m − 1 copies of every body of the scope.
+    /// The profiles of the sketch; per end through all a box per face of the bodies it goes through; then per profile
+    /// segment a transformed curve, a vertex, an edge and a lane of the sheet, and the extrusion: O(segments) objects.
+    /// Then the booleans, and for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m profiles
+    /// m − 1 copies of every body of the scope.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
         let targets = self
