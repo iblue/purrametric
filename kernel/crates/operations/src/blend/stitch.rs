@@ -416,6 +416,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     .extend([c.start, c.end].into_iter().flatten());
             }
         }
+        if let SheetCurveKind::ExtensionAcross(_, on) = &c.kind {
+            for (f, _) in on {
+                beyond
+                    .entry(*f)
+                    .or_default()
+                    .extend([c.start, c.end].into_iter().flatten());
+            }
+        }
     }
     // Per piece the faces of the body on the surface of one of its supports, ascending: neither they nor their edges
     // nor the curves of the sheet on them are asked against the piece, which touches their surface only along its
@@ -848,6 +856,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .map(|f| f.id())
                 .find(|f| sheet.supports.contains(f))
                 .map(|f| (f, j)),
+            // The continuation goes on across a smooth edge of its face: that face is the support of the strip it
+            // bounds, the other face of the edge grows along both, and the contact curve is the one the continuation
+            // across ends.
+            SheetCurveKind::ExtensionAcross(across, [_, (grows, _)]) if *across == e && ends_at(d) => {
+                let support = x.faces().map(|f| f.id()).find(|f| f != grows)?;
+                let contact = across_contact(sheet, d)?;
+                Some((support, contact))
+            }
             _ => None,
         }) else {
             continue;
@@ -879,6 +895,31 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     face: beyond,
                     edge: piece,
                     pcurve: on_beyond.clone(),
+                });
+            }
+        }
+    }
+    // The continuations of edges across a smooth edge of their face: on the face beyond the smooth edge, the support
+    // of the contact curve they end (imprinted with their curve there, bounding the strip), and on the face that
+    // grows along them (a link of its path in C5), as the continuations on the curve of their edge.
+    for (i, c) in sheet.curves.iter().enumerate() {
+        let SheetCurveKind::ExtensionAcross(_, [(onto, on_onto), (grows, on_grows)]) = &c.kind else {
+            continue;
+        };
+        let Some(contact) = across_contact(sheet, c) else {
+            continue;
+        };
+        for piece in pieces_of(&split_pieces, curve_edges[i]) {
+            contact_edges.insert(piece, owner[&contact]);
+            imprints.entry(*onto).or_default().push(ImprintEdge {
+                edge: piece,
+                pcurve: on_onto.clone(),
+            });
+            if !wedged.contains(&piece) {
+                links.push(Link {
+                    face: *grows,
+                    edge: piece,
+                    pcurve: on_grows.clone(),
                 });
             }
         }
@@ -1431,6 +1472,22 @@ fn extension_owner(traced: &Traced, curve: usize) -> usize {
         .position(|p| p.loops.iter().flatten().any(|u| u.curve == curve))
         .and_then(|p| traced.blend_of(p))
         .unwrap_or(0)
+}
+
+/// The contact curve that the continuation across a smooth edge `c` ([`SheetCurveKind::ExtensionAcross`]) ends: the
+/// one on the face beyond the smooth edge that ends at a corner of `c`. None for any other curve.
+///
+/// # Cost
+/// O(curves of the sheet).
+fn across_contact(sheet: &super::sheet::Sheet, c: &super::sheet::SheetCurve) -> Option<usize> {
+    let SheetCurveKind::ExtensionAcross(_, [(onto, _), _]) = &c.kind else {
+        return None;
+    };
+    let ends = [c.start, c.end];
+    sheet.curves.iter().position(|d| {
+        matches!(&d.kind, SheetCurveKind::Contact(face, _) if face == onto)
+            && [d.start, d.end].iter().any(|k| k.is_some() && ends.contains(k))
+    })
 }
 
 /// The failure of an intersection of the piece of `edge` with `partner`.
@@ -2508,9 +2565,11 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
         match c.kind {
             SheetCurveKind::Contact(..) => Range::new(c.t0, c.t1).holds(u) == Placement::Within,
             SheetCurveKind::OnEdge(_) | SheetCurveKind::EndOn(..) | SheetCurveKind::Section => true,
-            SheetCurveKind::Cross | SheetCurveKind::Extension(_) | SheetCurveKind::Free | SheetCurveKind::Off(..) => {
-                false
-            }
+            SheetCurveKind::Cross
+            | SheetCurveKind::Extension(_)
+            | SheetCurveKind::ExtensionAcross(..)
+            | SheetCurveKind::Free
+            | SheetCurveKind::Off(..) => false,
         }
     })
 }
