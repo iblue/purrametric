@@ -1485,9 +1485,9 @@ impl BlendSurface {
     /// With the fit, the largest distance of the contact points it carries from the exact ones
     /// ([`Self::contact_error`]), measured at the places of all its exact cross sections, which are at hand only here.
     ///
-    /// Decision: interpolation with exact derivatives instead of least squares. The least squares took 8 exact cross
-    /// sections per span and measured at 8 more, at least 16 Newton solves of four unknowns per span; the interpolation
-    /// takes one per node and one per check, and its quintic spans are about twice as long for the same accuracy. The
+    /// Decision: interpolation with exact derivatives instead of least squares. The least squares takes
+    /// [`FIT_SAMPLES_PER_SPAN`] exact cross sections per span and measures at as many more, each a Newton solve of four
+    /// unknowns; the interpolation takes one per node and one per check, and its quintic spans are about twice as long for the same accuracy. The
     /// derivatives by u come in closed form from the implicit function theorem, the second order of the system for the
     /// motion of the frame ([`Self::accelerations`]), not from differences, whose step decides the accuracy. Rejected:
     /// Hermite pieces from the value and the first two derivatives at every node, which needs the second derivatives
