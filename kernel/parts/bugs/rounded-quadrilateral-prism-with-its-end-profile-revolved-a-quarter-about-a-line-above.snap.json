@@ -101,11 +101,11 @@
         "LeafCopies": 16,
         "NewtonSolves": 93,
         "NewtonSteps": 33,
-        "Projections": 8612,
+        "Projections": 8620,
         "QuadratureIntervals": 352,
         "RootSteps": 4886,
         "SubdivisionPairs": 880,
-        "SurfaceEvaluations": 7878,
+        "SurfaceEvaluations": 7894,
         "SurfaceIntersections": 45
       }
     }

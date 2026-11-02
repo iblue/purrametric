@@ -31,16 +31,21 @@ use pm_numerics::{
 
 use super::implicit::{DISTANCE_LIPSCHITZ, Level};
 use super::{
-    Ball, Candidate, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size,
-    rims_on, swapped,
+    Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
+    below_minimum_size, rims_on, swapped,
 };
-use crate::IntersectionError;
 use crate::surface_distance;
 use crate::surface_surface::Raw;
+use crate::{Hints, IntersectionError};
 
 /// What the way along the cross sections finds: the start points, the candidates for singular points and the touches
 /// along rims.
 pub(super) type Sections = (Vec<GuidePoint>, Vec<Candidate>, Vec<Raw>);
+
+/// What the way along the cross sections gives the pair when no candidate fails it ([`Search::section_start_points`]):
+/// what it finds; nothing where it declines; or the failure of one of its searches of the rims. In both latter cases
+/// the pair takes another way.
+pub(super) type SectionsWay = Result<Option<Sections>, IntersectionError>;
 
 /// The signed distance d by which the other side X enters the way along the cross sections ([`Level`]): its signed
 /// distance where it is implicit ([`Surface::implicit`]); for a spindle torus, which is not, the distance from the
@@ -154,7 +159,9 @@ enum CellOutcome {
 impl Search<'_> {
     /// The start points of the way along the cross sections with the blend surface on `side` (the other side X enters
     /// by its signed distance d, see [`Distance`]), the candidates for singular points and the touches along rims;
-    /// empty where the way declines, and the caller takes the way the pair takes without it.
+    /// empty where the way declines or a search of its rims fails, and the caller takes the way the pair takes without
+    /// it ([`SectionsWay`]). A candidate at the bottom that lies on a touch along a curve fails the pair, or adds the
+    /// touches found for it and their strips to `curves` ([`Search::bottom_touch`]).
     ///
     /// The parameter plane of P starts as one cell per span of the fit in u and quarter of the turn in v; the cells
     /// are taken from a stack, the first half of a halved cell first, so that the first cell at the bottom of a place
@@ -185,7 +192,8 @@ impl Search<'_> {
     ///   ([`Search::suspicious`]); where that is a point at which the surfaces may touch ([`Search::may_be_singular`]),
     ///   the ball of radius w₂ about it ([`Search::reaches`], at most half the diagonal of the space of the region) is
     ///   a zone in which no cell is halved further, since the surfaces lie within the tolerance of each other there by
-    ///   their second order and the classification of the candidate resolves what lies in it.
+    ///   their second order and the classification of the candidate resolves what lies in it. Where it lies on a touch
+    ///   along a curve, the strips about the touches found for it are zones too ([`Search::bottom_touch`]).
     /// - Otherwise it is halved in the direction of the larger of L · h_u and R · h_v ([`halved`]); at most
     ///   [`SUBDIVISION_MAX_PAIRS`] cells, beyond which the way declines.
     ///
@@ -224,7 +232,8 @@ impl Search<'_> {
     /// down to the minimum size; the separation of the cones alone, the implicit way itself.
     ///
     /// # Errors
-    /// Those of the searches of the rims ([`Search::isolated_starts`], [`Search::range_starts`]).
+    /// Those of a candidate at the bottom ([`Search::bottom_touch`]). Those of the searches of the rims
+    /// ([`Search::isolated_starts`], [`Search::range_starts`]) are the inner error, the failure of the way.
     ///
     /// # Cost
     /// Per cell an evaluation of the fit with its first derivatives, a projection onto X and its gradient cone, both in
@@ -237,7 +246,9 @@ impl Search<'_> {
         side: Side,
         distance: Distance<'_>,
         zones: &[KnownTouch],
-    ) -> Result<Option<Sections>, IntersectionError> {
+        hints: &Hints,
+        curves: &mut FoundTouches,
+    ) -> Result<SectionsWay, IntersectionError> {
         let surface = self.pair.surface(side);
         let x_side = side.other();
         let range = self.uv(side);
@@ -246,7 +257,7 @@ impl Search<'_> {
         for w in us.windows(2).rev() {
             let Some(bounds) = turn_bounds(surface, w[0], w[1]) else {
                 self.step_declined(|| "the derivatives of the blend surface have no finite bound".to_string());
-                return Ok(None);
+                return Ok(Ok(None));
             };
             for z in vs.windows(2).rev() {
                 stack.push(Cell {
@@ -266,11 +277,13 @@ impl Search<'_> {
         let mut candidates = Vec::new();
         // The zones of the touches found at the bottom, in which no cell is halved further.
         let mut found: Vec<Ball> = Vec::new();
+        // The touches along rims, and those a candidate at the bottom asks for ([`Search::bottom_touch`]).
+        let mut touches = Vec::new();
         let mut cells = 0usize;
         while let Some(cell) = stack.pop() {
             cells += 1;
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
-            let outcome = self.cell(side, distance, &cell, zones, &found, min_size);
+            let outcome = self.cell(side, distance, &cell, (zones, &found, &*curves), min_size);
             let mut note = |outcome: PieceOutcome| {
                 if recording {
                     log.push((cell.depth, outcome, cell.piece));
@@ -293,6 +306,7 @@ impl Search<'_> {
                     rims.extend(rims_on(side, cell.piece, self.uv(x_side)));
                     near.push((cell.piece, space));
                     if let Some(c) = self.suspicious(start) {
+                        self.bottom_touch(&c.point, hints, zones, &mut touches, curves)?;
                         if self.may_be_singular(&c.point) {
                             let (_, w2) = self.reaches(&c.point);
                             found.push(Ball {
@@ -307,11 +321,11 @@ impl Search<'_> {
                     note(PieceOutcome::Split);
                     if cells + stack.len() + 2 > SUBDIVISION_MAX_PAIRS {
                         self.step_declined(|| "more cells than the limit of the subdivision".to_string());
-                        return Ok(None);
+                        return Ok(Ok(None));
                     }
                     let Some((first, second)) = halved(surface, &cell) else {
                         self.step_declined(|| "the derivatives of the blend surface have no finite bound".to_string());
-                        return Ok(None);
+                        return Ok(Ok(None));
                     };
                     stack.push(second);
                     stack.push(first);
@@ -330,17 +344,21 @@ impl Search<'_> {
             ))
         });
         let mut starts = Vec::new();
-        let mut touches = Vec::new();
-        for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
-            self.isolated_starts(distance, group, &mut starts, &mut touches)?;
+        let searched = rims
+            .chunk_by(|x, y| x.line.key() == y.line.key())
+            .try_for_each(|group| self.isolated_starts(distance, group, &mut starts, &mut touches))
+            .and_then(|()| self.range_starts(x_side, &near, &mut starts, &mut touches));
+        if let Err(e) = searched {
+            return Ok(Err(e));
         }
-        self.range_starts(x_side, &near, &mut starts, &mut touches)?;
         self.trace_rims(side, &rims, &starts);
-        Ok(Some((starts, candidates, touches)))
+        Ok(Ok(Some((starts, candidates, touches))))
     }
 
     /// What the cell `cell` of the blend surface on `side` is against the signed distance `distance` of the other
-    /// side, see [`Search::section_start_points`].
+    /// side, see [`Search::section_start_points`]: away also in the zones of the touches known (`zones`), of those
+    /// found at the bottom (`found`) and in the strips about the touches along curves a candidate asked for
+    /// (`curves`).
     ///
     /// # Cost
     /// An evaluation of the fit with its first derivatives, a projection onto the other side and its gradient cone;
@@ -350,8 +368,7 @@ impl Search<'_> {
         side: Side,
         distance: Distance<'_>,
         cell: &Cell,
-        zones: &[KnownTouch],
-        found: &[Ball],
+        (zones, found, curves): (&[KnownTouch], &[Ball], &FoundTouches),
         min_size: f64,
     ) -> CellOutcome {
         let (surface, x_side) = (self.pair.surface(side), side.other());
@@ -368,6 +385,7 @@ impl Search<'_> {
         if self.apart(x_side, distance.signed_distance(p).0, p, reach)
             || zones.iter().any(|z| z.holds(&space))
             || found.iter().any(|z| z.holds(&space))
+            || curves.holds(&[space])
         {
             return CellOutcome::Away;
         }
@@ -385,6 +403,7 @@ impl Search<'_> {
         if self.apart(x_side, at_centre, centre, boxed.diagonal() / 2.0)
             || zones.iter().any(|z| z.holds(&boxed))
             || found.iter().any(|z| z.holds(&boxed))
+            || curves.holds(&[boxed])
         {
             return CellOutcome::Away;
         }

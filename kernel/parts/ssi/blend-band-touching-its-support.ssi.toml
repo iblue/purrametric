@@ -1,0 +1,52 @@
+description = """
+The round of `blend-band-and-end-plane` over the edge (its band 0.21 rad beyond both contact curves) against its own
+top support, the plane z = 10, which it touches along its contact curve, the line y = 2, z = 10: 1 tangential piece
+along x in [0, 10] with 2 points where it leaves the range. No closed form; along the cross sections the cells at
+the line halve down to the bottom, whose candidate, the critical point of the distance, lies 5.7·10⁻⁵ off the line in
+the flat valley across it, where the normals are not parallel and step 5 takes it for a clean crossing. Without
+classifying it at the bottom the way halved along the line up to the limit of the subdivision, the implicit way after
+it as well, and the intersection failed as `NotConverged` after 0.17 s. At the bottom the first such candidate looks
+for the touches along the contact curves, finds the line, and its strip keeps the rest of the subdivision off it.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, -1.0], [10.0, -1.0], [10.0, 1.0], [0.0, 1.0]]
+
+[a.surface]
+type = "blend"
+range = [0.0, 10.0]
+radius = 2.0
+
+[a.surface.left]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 0.0], axis = [0.0, -1.0, 0.0] }
+
+[a.surface.right]
+side = "negative"
+surface = { type = "plane", origin = [0.0, 0.0, 10.0], axis = [0.0, 0.0, 1.0] }
+
+[a.surface.edge]
+type = "line"
+origin = [0.0, 0.0, 10.0]
+direction = [1.0, 0.0, 0.0]
+
+[b]
+facing = "outward"
+polygon = [[-3.0, -3.0], [13.0, -3.0], [13.0, 6.0], [-3.0, 6.0]]
+
+[b.surface]
+type = "plane"
+origin = [0.0, 0.0, 10.0]
+axis = [0.0, 0.0, 1.0]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+surface_evaluations = 7500
+# Cells of the way along the cross sections; without the strip about the touch, the limit of the subdivision.
+subdivision_pairs = 130
+newton_solves = 200
+time_ms = 10.0

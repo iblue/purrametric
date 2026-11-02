@@ -87,11 +87,11 @@
         "MarchingSteps": 640,
         "NewtonSolves": 1554,
         "NewtonSteps": 2040,
-        "Projections": 5218,
+        "Projections": 5228,
         "QuadratureIntervals": 763,
         "RootSteps": 8644,
         "SubdivisionPairs": 1654,
-        "SurfaceEvaluations": 32896,
+        "SurfaceEvaluations": 32916,
         "SurfaceIntersections": 8
       }
     }
