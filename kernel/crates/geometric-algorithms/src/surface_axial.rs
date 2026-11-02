@@ -910,4 +910,27 @@ mod tests {
             assert!(x.points[i].position.dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-9);
         }
     }
+
+    #[test]
+    fn a_circle_through_a_pole_of_both_spheres_is_one_arc_from_the_pole_round_to_it() {
+        // Two spheres of radius 2 whose centres lie 2 apart, each with a pole at the origin, which lies on both: their
+        // circle runs through the pole of each at the same parameter. The two stops there gave a piece of no length
+        // between them, which no curve in the parameter plane fits; the circle is one arc from the pole round to it.
+        let along = Vec3::new(1.0, pm_numerics::sqrt(3.0), 0.0);
+        let a = Surface::Sphere(Sphere::new(frame(Vec3::new(2.0, 0.0, 0.0), Vec3::X), 2.0));
+        let b = Surface::Sphere(Sphere::new(frame(along, along), 2.0));
+        let x = a
+            .intersect(&b, &region(&a, &b), &Hints::default(), TOL)
+            .expect("a closed form");
+        on_both(&a, &b, &x);
+        assert_eq!(x.branches.len(), 1);
+        let BranchEnds::Open(s, e) = x.branches[0].ends else {
+            panic!("open at the pole");
+        };
+        for i in [s, e] {
+            assert!(x.points[i].position.dist(Vec3::ZERO) < 1e-9);
+        }
+        let branch = &x.branches[0];
+        assert!((branch.t1 - branch.t0 - TAU).abs() < 1e-12, "the whole circle");
+    }
 }

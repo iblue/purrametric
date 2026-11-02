@@ -170,8 +170,14 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
                 Stop::Shared(t, i) => Stop::Shared(t + p, i),
                 Stop::Pole(t) => Stop::Pole(t + p),
             });
+            // As on an open range, between two stops within the parameter resolution lies a sliver, no piece: a pole
+            // of each surface at the same point of the curve (two spheres whose poles meet where their circle runs)
+            // gave a piece of no length, which has no curve in the parameter plane. The window up to the first stop
+            // a period on spans the rest of the period, so a piece remains.
             for w in ends.windows(2) {
-                pieces.push((w[0].t(), w[1].t(), Some(w[0]), Some(w[1])));
+                if !is_sliver(w[0].t(), w[1].t()) {
+                    pieces.push((w[0].t(), w[1].t(), Some(w[0]), Some(w[1])));
+                }
             }
         }
         _ => {

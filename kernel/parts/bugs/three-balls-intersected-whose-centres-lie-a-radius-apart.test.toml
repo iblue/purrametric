@@ -1,0 +1,18 @@
+description = "Library part 00829092 up to its third revolve: three balls of radius 50.8 turned about lines through their centres, whose centres lie a radius apart on a triangle, intersected one after the other. The pole of the second ball at the origin is also a pole of the third and lies on their circle of intersection: the circle had a stop for each pole at the same parameter and a piece of no length between them, which no curve in the parameter plane fits (Internal.Unspecified). The rest of the program uses construction planes, which the library does not translate yet."
+
+# Checked by hand: the farthest centre bounds the height, so per centre over the 60° wedge towards the opposite arc,
+# beyond the bisectors at ρ = r / (2·cos(π/6 + |ψ|)), V = 6 · ∫₀^{π/6} 2/3 · (r² − r² / (4·cos²(π/6 + ψ)))^{3/2} dψ =
+# 88 074.613601 (Simpson over 2·10⁶ steps); the kernel agrees to 10⁻¹⁰ relative. The centroid is that of the triangle
+# of the centres, (25.4, 0, 43.9941 / 3). Three spheres meet in three arcs between the two points common to all; the
+# arc of the second and the third ball has a vertex at their common pole, inside the first ball.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 4
+vertices = 3
+genus = 0
+volume = 88074.61359406462
+area = 10523.96066399142
+centroid = [25.40000000341849, 0.0000000000000026356350663104866, 14.664696836332904]
