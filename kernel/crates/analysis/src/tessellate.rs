@@ -2036,13 +2036,40 @@ fn refine<S: Meshed>(
     true
 }
 
-/// The foot of the point `p` of the mesh on the surface of `face` and its distance from it, sought from `near` (the
-/// middle in (u, v) of the corners whose chord `p` lies on): how far the mesh deviates from the surface there.
+/// What [`foot`] found for a point of the mesh: a place of the surface and how far the point deviates from it.
+///
+/// Invariant: `point` is the point of the surface at `uv`, and `deviation` the distance of the point of the mesh from
+/// it. Established by [`foot`].
+struct Measure {
+    uv: Vec2,
+    point: Vec3,
+    deviation: f64,
+}
+
+/// The accuracy of a foot sought for `quality`: a distance along the surface, a fraction of the chord, so that the foot
+/// is found as finely as the deviation it serves is judged.
+fn foot_accuracy(quality: MeshQuality) -> f64 {
+    quality.chord() / TARGET_DIVISOR
+}
+
+/// How far the point `p` of the mesh deviates from the surface of `face`, and a place of the surface that stands for
+/// its foot, sought from `near` (the middle in (u, v) of the corners whose chord `p` lies on).
+///
+/// First the coarse bound: the point at `near` lies on the surface, so its distance from `p` is an upper bound of the
+/// distance from the surface. Within the chord of `quality` that settles the question: the deviation meets the quality
+/// whatever the foot is, and on the usual triangle, whose middle in (u, v) lies beside the chord by far less than the
+/// chord, a foot is not sought at all. Only beyond the chord is the foot sought, and then the distance is that from it.
 ///
 /// Decision: the distance from the surface, not from the point at `near`. Where the parameter lines bend in space
 /// (around a pole, along a parallel of a few millimetres) the middle in (u, v) lies far beside the chord, though the
 /// chord lies within the chord of the surface; measured there, the triangles near a pole seemed coarse however small,
-/// and the refinement filled the pole with points. Where the foot is not found, the point at `near` stands for it.
+/// and the refinement filled the pole with points. The coarse bound does not bring that back, because it only ever
+/// accepts: such a point is beyond the chord and goes on to the foot. Where the foot is not found, the point at `near`
+/// stands for it.
+///
+/// Decision: the bound is the deviation returned, though it may exceed the true one. Below the chord a deviation only
+/// says that the quality is met, so nothing is decided by the difference ([`Measured::side_error`] is compared with 1,
+/// and the sides are ranked only if one misses the quality).
 ///
 /// The limit: a chord that is long against a tube of the surface may find its foot on another sheet of it, across the
 /// tube, and seem finer than it is: a side of 310 mm along the seam of the inside of a torus, 59 mm from its parameter
@@ -2052,14 +2079,62 @@ fn refine<S: Meshed>(
 /// along a parallel near a pole against its parallel instead of the cap beyond it, and crowds the pole of a sphere
 /// again (167 points within three steps of it where at most 125 belong).
 ///
+/// # Parameters
+/// - `face`: the face or surface the mesh approximates.
+/// - `quality`: its chord decides whether the coarse bound suffices, and a fraction of it is the accuracy of the foot.
+/// - `p`: the point of the mesh, in space.
+/// - `near`: the (u, v) of the middle of the corners whose chord `p` lies on.
+///
+/// # Returns
+/// A place on the surface and the distance of its point from `p`: within the chord an upper bound of the deviation,
+/// at `near`; beyond it the deviation from the foot, or from the point at `near` if none is found.
+///
 /// # Cost
-/// A few evaluations of the second derivatives ([`Surface::foot`]).
-fn foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> (Vec2, f64) {
-    let at = face
-        .surface()
-        .foot(p, near, Box2::unbounded(), quality.chord() / TARGET_DIVISOR)
-        .unwrap_or(near);
-    (at, face.point(at).dist(p))
+/// One evaluation of the point. Beyond the chord also a foot ([`Surface::foot`]) and the point there.
+fn foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> Measure {
+    let point = face.point(near);
+    let bound = Measure {
+        uv: near,
+        point,
+        deviation: point.dist(p),
+    };
+    if !beyond_chord(bound.deviation, quality) {
+        return bound;
+    }
+    match face.surface().foot(p, near, Box2::unbounded(), foot_accuracy(quality)) {
+        Ok(uv) => {
+            let point = face.point(uv);
+            Measure {
+                uv,
+                point,
+                deviation: point.dist(p),
+            }
+        }
+        Err(_) => bound,
+    }
+}
+
+/// The normal of `face` at the foot of `p`, from what [`foot`] found: there if the place lies over `p`, along the
+/// surface within the accuracy of a foot, as nearly always; otherwise at the foot, sought now.
+///
+/// Decision: the coarse bound spares the foot of the deviation, not that of the normal. A place within the chord of
+/// `p` can still lie beside it, and there its normal is another one: taken at the middle in (u, v) throughout, the angle
+/// at the centre of a triangle let triangles pass that the normal at the foot refines (2 of 382 meshes, 30 triangles
+/// fewer). The test costs a scalar product, because the normal is there and the place is usually over `p`.
+///
+/// # Cost
+/// One evaluation of the normal. Where the place lies beside `p` also a foot and the normal there.
+fn normal_at_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, found: &Measure) -> Vec3 {
+    let normal = face.normal(found.uv);
+    let offset = p - found.point;
+    let along = offset - normal * offset.dot(normal);
+    match classify(along.length(), foot_accuracy(quality)) {
+        Comparison::Less | Comparison::Within => normal,
+        Comparison::Greater => face
+            .surface()
+            .foot(p, found.uv, Box2::unbounded(), foot_accuracy(quality))
+            .map_or(normal, |uv| face.normal(uv)),
+    }
 }
 
 /// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, and per side
@@ -2084,25 +2159,26 @@ impl Measured {
     /// no more.
     ///
     /// # Cost
-    /// Two feet on the surface ([`foot`]), and one per side that may be split.
+    /// One measure on the surface ([`foot`]) for the centre and one per side that may be split, and the normal at the
+    /// foot of the centre ([`normal_at_foot`]).
     fn is_coarse<S: Meshed>(&self, face: &S, quality: MeshQuality) -> bool {
         let centre = (self.point[0] + self.point[1] + self.point[2]) * (1.0 / 3.0);
-        let (foot, deviation) = foot(
+        let found = foot(
             face,
             quality,
             centre,
             (self.uv[0] + self.uv[1] + self.uv[2]) * (1.0 / 3.0),
         );
-        if beyond_chord(deviation, quality) {
+        if beyond_chord(found.deviation, quality) {
             return true;
         }
-        let n_centre = face.normal(foot);
         let longest = largest_exact(
             (0..3).map(|i| self.point[i].dist(self.point[(i + 1) % 3])),
             0.0,
             "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
         );
         let bent = || {
+            let n_centre = normal_at_foot(face, quality, centre, &found);
             self.normal
                 .iter()
                 .any(|n| classify(n.angle(n_centre), quality.angle()) == Comparison::Greater)
@@ -2119,11 +2195,11 @@ impl Measured {
     /// Above 1 the side is too coarse.
     ///
     /// # Cost
-    /// One foot on the surface ([`foot`]).
+    /// One measure on the surface ([`foot`]).
     fn side_error<S: Meshed>(&self, face: &S, quality: MeshQuality, i: usize) -> f64 {
         let (x, y) = ((i + 1) % 3, (i + 2) % 3);
         let middle = (self.point[x] + self.point[y]) * 0.5;
-        let deviation = foot(face, quality, middle, (self.uv[x] + self.uv[y]) * 0.5).1 / quality.chord();
+        let deviation = foot(face, quality, middle, (self.uv[x] + self.uv[y]) * 0.5).deviation / quality.chord();
         if !beyond_chord(self.point[x].dist(self.point[y]), quality) {
             return deviation;
         }
@@ -2176,7 +2252,10 @@ fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    use pm_geometry::{Cone, Cylinder, Frame, Sphere, Torus};
+    use pm_numerics::Newton;
 
     use super::*;
 
@@ -2193,6 +2272,113 @@ mod tests {
         ]
         .map(|(u, v)| Vec2::new(u, v))
         .to_vec()
+    }
+
+    /// The general measure the coarse bound spares: the foot by Newton from `near`, or `near` where none is found.
+    fn deviation_by_newton(surface: &Surface, quality: MeshQuality, p: Vec3, near: Vec2) -> f64 {
+        let first = surface.derivatives(near.x, near.y, 1);
+        let scale = first.at(1, 0).length().max(first.at(0, 1).length());
+        let solved = Newton::solve(
+            |x: &[f64; 2]| surface.derivatives(x[0], x[1], 2).squared_distance_derivatives(p),
+            [near.x, near.y],
+            [f64::NEG_INFINITY; 2],
+            [f64::INFINITY; 2],
+            scale * foot_accuracy(quality),
+        );
+        let at = solved.map_or(near, |x| Vec2::new(x[0], x[1]));
+        surface.eval(at.x, at.y).dist(p)
+    }
+
+    /// Surfaces with what the bound has to get right: a pole, an apex, a tube.
+    fn measured_surfaces() -> Vec<(Surface, Box2)> {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("not parallel");
+        let cone = Cone::new(frame, 1.0, 0.5);
+        let around = |v0: f64, v1: f64| Box2::new(Vec2::new(0.3, v0), Vec2::new(0.3 + TAU, v1));
+        vec![
+            (Surface::Sphere(Sphere::new(frame, 10.0)), around(-FRAC_PI_2, FRAC_PI_2)),
+            (Surface::Cone(cone), around(cone.apex_v(), 4.0)),
+            (Surface::Torus(Torus::new(frame, 12.0, 2.0)), around(-3.0, 3.0)),
+            (Surface::Cylinder(Cylinder::new(frame, 3.0)), around(-2.0, 2.0)),
+        ]
+    }
+
+    #[test]
+    fn the_coarse_bound_decides_as_the_foot_does_and_never_below_it() {
+        let quality = MeshQuality::new(0.0625, 0.2);
+        // Chords from fine to several steps of the quality, at every height, down to the pole and the apex.
+        let spans = [0.02, 0.1, 0.4, 1.2];
+        let (mut spared, mut sought) = (0, 0);
+        for (surface, region) in measured_surfaces() {
+            for i in 0..=20 {
+                for j in 0..=20 {
+                    let across = (region.max - region.min) * (1.0 / 20.0);
+                    let a = region.min + Vec2::new(across.x * i as f64, across.y * j as f64);
+                    for span in spans {
+                        for along in [Vec2::new(span, 0.0), Vec2::new(0.0, span), Vec2::new(span, span)] {
+                            let b = region.held(a + along);
+                            let p = (surface.eval(a.x, a.y) + surface.eval(b.x, b.y)) * 0.5;
+                            let near = (a + b) * 0.5;
+                            let bound = foot(&surface, quality, p, near).deviation;
+                            let general = deviation_by_newton(&surface, quality, p, near);
+                            assert_eq!(
+                                beyond_chord(bound, quality),
+                                beyond_chord(general, quality),
+                                "{bound} against {general} at {near:?} on {surface:?}"
+                            );
+                            let at_near = surface.eval(near.x, near.y).dist(p);
+                            if beyond_chord(at_near, quality) {
+                                sought += 1;
+                            } else {
+                                spared += 1;
+                                assert!(bound >= general - 1e-9, "{bound} below {general} at {near:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            spared > 0 && sought > 0,
+            "both ways are taken: {spared} spared, {sought} sought"
+        );
+    }
+
+    #[test]
+    fn the_normal_at_the_foot_does_not_depend_on_the_place_the_bound_took() {
+        let quality = MeshQuality::new(0.0625, 0.2);
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(Sphere::new(frame, 10.0));
+        // A place within the chord of the point: over it, its own normal stands; beside it by more than the accuracy of
+        // a foot, the normal is that at the foot, as the foot that is sought gives it.
+        let at = Vec2::new(0.4, 0.3);
+        let over = sphere.eval(at.x, at.y) + SurfaceEval::normal(&sphere, at.x, at.y) * (0.5 * quality.chord());
+        let beside = Vec2::new(at.x + 0.005, at.y);
+        assert!(sphere.eval(beside.x, beside.y).dist(over) < quality.chord());
+        let n = SurfaceEval::normal(&sphere, at.x, at.y);
+        for place in [at, beside] {
+            let found = foot(&sphere, quality, over, place);
+            assert_eq!(found.uv, place, "the bound accepts both places");
+            let normal = normal_at_foot(&sphere, quality, over, &found);
+            assert!(normal.angle(n) < 1e-3, "{normal:?} against {n:?}");
+        }
+        // The place itself would be off by more than the accuracy of the normal above.
+        assert!(SurfaceEval::normal(&sphere, beside.x, beside.y).angle(n) > 3e-3);
+    }
+
+    #[test]
+    fn a_mesh_up_to_a_pole_and_an_apex_stays_within_the_chord() {
+        let quality = MeshQuality::new(0.0625, 0.2);
+        for (surface, region) in measured_surfaces() {
+            let patch = mesh_patch(&surface, region, quality);
+            for corners in patch.triangles.as_chunks::<3>().0 {
+                let [a, b, c] = corners.map(|i| patch.points[i as usize]);
+                for p in [(a + b + c) * (1.0 / 3.0), (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5] {
+                    let near = surface.uv_of(p, Vec2::ZERO).expect("analytic");
+                    let deviation = surface.eval(near.x, near.y).dist(p);
+                    assert!(deviation <= quality.chord(), "{deviation} at {p:?} on {surface:?}");
+                }
+            }
+        }
     }
 
     #[test]
