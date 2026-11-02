@@ -4723,10 +4723,9 @@ impl<'w> Builder<'w> {
     /// The continuations of the edges that leave the vertices of `crossed` lying in the strip of the support `side`,
     /// where the strip of `piece` (number `index`) overflows that edge of its support into a notch and the face behind
     /// the edge grows (an edge of the opposite convexity, [`of_opposite_convexity`]; behind one of the same convexity
-    /// the face shrinks, and its cut with the sheet lies inside it): beyond such a vertex v, every edge
-    /// at v that lies in no loop of a support of the piece (an edge of the face behind `crossed`, which grows up to the
-    /// sheet, and of the face on its other side) is continued up to the blend surface of the piece, where it pierces
-    /// the piece inside its band within [`BLEND_EXTENSION_LIMIT`] widths of the strip from v
+    /// the face shrinks, and its cut with the sheet lies inside it). Beyond such a vertex v, every edge of the face
+    /// behind `crossed` at v that lies in no loop of a support of the piece is continued up to the blend surface of the
+    /// piece, where it pierces the piece inside its band within [`BLEND_EXTENSION_LIMIT`] widths of the strip from v
     /// ([`SheetCurveKind::Extension`], [`Builder::add_extension`]). Both faces of the edge grow along the continuation:
     /// the round of the rim of a wall lower than the radius, kept on the continuation of the face of the wall, is cut
     /// by the plate, which grows from the foot of the wall up to the round, and the edge between the plate and an end
@@ -4736,14 +4735,16 @@ impl<'w> Builder<'w> {
     /// here they are found as the continuations at the ends of a chain are, a corner of the sheet at the far end, so
     /// that the cuts of the pieces with both faces run through it and the paths of both faces take the continuation
     /// as a link; the corner there is kept with the piece ([`Traced::inner`]). An edge whose continuation misses the
-    /// band, or one found already, adds nothing.
+    /// band, or one found already, adds nothing. Rejected: asking every edge at a vertex in the strip, as the
+    /// architecture does; the face behind the overflowed edge is the one that grows, and the cross section through a
+    /// vertex on a procedural blend is dear (a chunk of a traced branch for a vertex whose edges cannot grow).
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.
     ///
     /// # Cost
-    /// Per vertex of `crossed` the cross section through it; per edge at a vertex in the strip one intersection of its
-    /// curve with the blend surface.
+    /// The edges at both vertices of `crossed`; where one may grow, the convexity of `crossed` and the cross section
+    /// through its vertex; per edge at a vertex in the strip one intersection of its curve with the blend surface.
     fn grow_beyond(
         &mut self,
         (index, piece): (usize, &TracedPiece),
