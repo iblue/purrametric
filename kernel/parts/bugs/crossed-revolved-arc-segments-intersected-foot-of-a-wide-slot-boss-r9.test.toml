@@ -5,7 +5,7 @@ description = "Bug report 2026-11-01-233327: the crossed revolved circular segme
 
 [fails]
 feature = "Fillet 17"
-error = "Operation.Blend.IntersectionFailed"
+error = "Operation.Blend.Unclosed"
 
 [[bodies]]
 name = "Revolve 1 · Body()"
