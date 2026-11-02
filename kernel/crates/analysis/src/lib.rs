@@ -1,5 +1,5 @@
 //! Analysis: everything that only reads a world and changes nothing: the tessellation, bounding boxes, polylines of
-//! edges, the mass properties and the area of bodies, the full check and the drawing of surfaces and worlds for the
+//! edges, the mass properties, the area and the area sensitivity of bodies, the full check and the drawing of surfaces and worlds for the
 //! trace ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
@@ -17,6 +17,7 @@
 
 mod boundary;
 mod check;
+mod curvature;
 mod mass;
 mod mesh;
 mod parallel;
@@ -166,6 +167,27 @@ pub trait AnalysisBodyRef {
     /// # Cost
     /// As for both, but one triangulation of every face and one pass of parallel threads.
     fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError>;
+
+    /// The area sensitivity S = ∫ √(2·(κ₁² + κ₂²)) dA over the faces + ∫ θ ds along the edges, in mm: κ₁, κ₂ the
+    /// principal curvatures of a face, θ the angle between the normals of the two faces of an edge. It bounds how fast
+    /// the area changes when the boundary moves: a shape whose boundary lies along the normals within d of this one's
+    /// has an area within d · S of its area, to first order in d (see the module `curvature`). `target` bounds the
+    /// error, in mm.
+    ///
+    /// Addition: comparing the area of a body with that of a shape known only within a distance (an export whose
+    /// surfaces approximate the exact ones) needs a tolerance by that distance, which the area alone does not give.
+    ///
+    /// # Preconditions
+    /// The body is valid; `target` > 0 and finite.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature of a triangle, a side or an edge needs more pieces than it may
+    /// use.
+    ///
+    /// # Cost
+    /// As for [`AnalysisBodyRef::area`] with second derivatives, plus per edge between two faces an adaptive
+    /// quadrature along its curve.
+    fn area_sensitivity(self, target: f64) -> Result<f64, SolveError>;
 }
 
 /// The extension of [`World`].
@@ -270,6 +292,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 
     fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError> {
         mass::area_and_mass_properties(self, area_target, mass_target)
+    }
+
+    fn area_sensitivity(self, target: f64) -> Result<f64, SolveError> {
+        curvature::area_sensitivity(self, target)
     }
 }
 

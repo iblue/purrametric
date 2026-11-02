@@ -144,7 +144,7 @@ fn check_area_target(target: f64) {
 
 /// True if `target` is a target of an integral: positive and finite. Finite first, so that a NaN fails the
 /// precondition here instead of the exact comparison.
-fn is_positive_target(target: f64) -> bool {
+pub(crate) fn is_positive_target(target: f64) -> bool {
     target.is_finite()
         && compare_exact(target, 0.0, "a target as given, checked as the precondition") == Ordering::Greater
 }
@@ -240,7 +240,7 @@ fn surface_integral<T: Integrand + Send>(
 }
 
 /// The faces of `body`, sorted by ID; a body without faces is a bug.
-fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
+pub(crate) fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
     let mut faces: Vec<FaceId> = body.faces().map(|f| f.id()).collect();
     faces.sort();
     if faces.is_empty() {
@@ -257,7 +257,7 @@ fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
 /// `f` of every face of `faces` (of `body`) with its triangulation for integrals ([`PlaneRegion`], the boundary
 /// sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`]), in parallel, in the order
 /// of `faces`.
-fn per_face<R: Send>(
+pub(crate) fn per_face<R: Send>(
     body: BodyRef<'_>,
     faces: &[FaceId],
     chord: f64,
@@ -281,10 +281,23 @@ fn face_integral<T: Integrand>(
 ) -> Result<T, SolveError> {
     let surface = face.surface();
     let sign = face.facing().normal_sign();
-    let at = |uv: Vec2| {
+    face_density_integral(face, region, target, &|uv: Vec2| {
         let d = surface.derivatives(uv.x, uv.y, 1);
         g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)
-    };
+    })
+}
+
+/// The integral over one face of `at`, a density per area of the parameter plane at (u, v) (e.g. g(S, S_u × S_v)
+/// for an integral over the area of the face), as [`face_integral`] takes it: its triangles and the corrections of
+/// its sides on lanes, the target shared equally by them. Addition: the integral of another quantity of the surface
+/// than the point and the area vector (the curvature, from the second derivatives) needs the same region and sides.
+pub(crate) fn face_density_integral<T: Integrand>(
+    face: FaceRef<'_>,
+    region: &PlaneRegion<'_>,
+    target: f64,
+    at: &impl Fn(Vec2) -> T,
+) -> Result<T, SolveError> {
+    let surface = face.surface();
     let sides = region.lane_sides();
     let share = target / (region.triangle_count() + sides.len()) as f64;
     let mut sum = T::ZERO;
