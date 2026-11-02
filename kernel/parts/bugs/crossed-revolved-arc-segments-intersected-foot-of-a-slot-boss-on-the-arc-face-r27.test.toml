@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-01-233018: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 11, 91.6 apart) extruded 106 and added; the edge between a round end of the slot boss and the arc face of the second segment rounded with r = 27, propagated along the foot of the boss (Fillet 16). When reported, Fillet 16 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = −8423 on that curve, far beyond its end (the Newton of the cross section left the curve). The reporter expected a clean failure; the round builds."
+
+# Checked by hand: against the body before Fillet 16, 810617.15, the concave round adds 27888.29, r²·(1 − π/4) =
+# 156.5 per unit of length over 178 of the foot of the boss (its outline is 252 long, part of it off the arc face).
+# The other values are the kernel's.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 23
+edges = 55
+vertices = 34
+genus = 0
+volume = 838505.4394946052
+area = 69981.20639278766
+centroid = [-11.094442713207584, -65.84177717065292, 30.312870938214978]

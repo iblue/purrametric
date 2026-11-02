@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-01-234358: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 71.1, 106.7 apart) extruded 106 and added; two edges of the slot boss rounded with r = 16 (Fillet 22). When reported, Fillet 22 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = 1137 on that curve, far beyond its end (the Newton of the cross section left the curve). The round now fails cleanly."
+
+# Not checked by hand: the body is the one before Fillet 22, the values are the kernel's. What counts is that the
+# fillet fails with an error of its own instead of aborting.
+
+[fails]
+feature = "Fillet 22"
+error = "Operation.Blend.NoCap"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 12
+edges = 27
+vertices = 17
+genus = 0
+volume = 3311418.0180625184
+area = 134158.4185941275
+centroid = [-44.54848471264269, -87.30735805958936, 52.78640934109593]

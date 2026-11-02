@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-01-234649: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a circle of radius 34.08 on Right extruded 71 and added; the rim of the end face of the cylinder boss rounded with r = 25 (Fillet 24). When reported, Fillet 24 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = 248 on that curve, far beyond its end (the Newton of the cross section left the curve). The round now fails cleanly."
+
+# Not checked by hand: the body is the one before Fillet 24, the values are the kernel's. What counts is that the
+# fillet fails with an error of its own instead of aborting.
+
+[fails]
+feature = "Fillet 24"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 789010.9394936105
+area = 62677.98621299741
+centroid = [-3.897353348466872, -66.10152807708815, 16.993279606271646]

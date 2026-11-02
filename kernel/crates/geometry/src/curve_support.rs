@@ -45,13 +45,15 @@ impl Moving {
 /// The curve a blend rolls on, with the frame the angle φ is measured in.
 ///
 /// Invariant: `reference` is a unit vector, not parallel to the tangent of `curve` over the range of the blend; `pcurve`
-/// is `curve` on `surface`, in the parameter of `curve`. Established by [`CurveSupport::new`] from an edge of a face.
+/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` over all parameters.
+/// Established by [`CurveSupport::new`] from an edge of a face.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveSupport {
     curve: Curve,
     surface: Surface,
     pcurve: PCurve,
     reference: Vec3,
+    reach: pm_numerics::Range,
 }
 
 /// A support by a curve at (s, φ): the point and the unit normal with their derivatives, in the form of a support by a
@@ -74,8 +76,14 @@ impl CurveSupport {
     /// across everywhere: the normal of the plane through the tangents at both ends of the range, or a direction across
     /// the tangent where those are parallel.
     ///
+    /// The reach of the curve ([`Self::reach`]) is taken here, once per support.
+    ///
     /// # Preconditions
-    /// The tangent of `curve` does not vanish on `range`.
+    /// The tangent of `curve` does not vanish on `range`; `range` lies in the domain of `curve`.
+    ///
+    /// # Cost
+    /// The domain of `curve` over all parameters: for an intersection curve the tracing of its branch up to its ends,
+    /// on first use.
     pub fn new(curve: Curve, surface: Surface, pcurve: PCurve, range: Range<f64>) -> CurveSupport {
         let tangent = |s: f64| {
             curve
@@ -89,10 +97,15 @@ impl CurveSupport {
             Comparison::Greater => across,
             Comparison::Less | Comparison::Within => start.any_perpendicular(),
         };
+        let reach = curve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("the curve is defined over the range of the blend, the precondition");
         CurveSupport {
             reference: reference
                 .normalized()
                 .expect("a cross product beyond the resolution, or a perpendicular"),
+            reach,
             curve,
             surface,
             pcurve,
@@ -102,6 +115,25 @@ impl CurveSupport {
     /// The curve.
     pub fn curve(&self) -> &Curve {
         &self.curve
+    }
+
+    /// The range of s in which the curve is defined ([`CurveEval::domain`] over all parameters), with an infinite end
+    /// where the curve runs on without end: the bounds of a search for a contact point on it, which the curve can only
+    /// be evaluated within.
+    ///
+    /// Why: the Newton of a cross section moves s freely, and on a curve that ends (a branch of an intersection curve)
+    /// it left the curve far behind its end: the round of bug report 2026-11-01-233018 (and four more of that night)
+    /// asked for s = −8423, far beyond the end of the branch, and the evaluation aborted. Bounded by the reach, Newton
+    /// stops at the end, and a ball that would roll beyond it has no cross section there. Rejected: the reach over a
+    /// window about the start, as for a support by a surface, whose ends bind only within the window, so that Newton
+    /// could still run past an end beyond it; the window itself as the bound, which would stop a search where the curve
+    /// goes on and has no length of its own for a curve; the range of the edge, beyond which the ball goes on along the
+    /// continuation of the curve.
+    ///
+    /// # Cost
+    /// O(1), taken by [`Self::new`].
+    pub fn reach(&self) -> pm_numerics::Range {
+        self.reach
     }
 
     /// The surface of the face whose edge the curve is.
@@ -177,6 +209,14 @@ mod tests {
     /// The change of `f` from φ or s by central differences of the step `h`.
     fn slope(f: impl Fn(f64) -> Vec3, x: f64, h: f64) -> Vec3 {
         (f(x + h) - f(x - h)) * (1.0 / (2.0 * h))
+    }
+
+    #[test]
+    fn the_reach_of_a_curve_without_end_is_unbounded() {
+        // A circle is defined for every s; a curve that ends is bounded where it ends (the ball on the meridian of a
+        // sphere in the tests of the blend surface).
+        let reach = circle().reach();
+        assert_eq!((reach.lo(), reach.hi()), (f64::NEG_INFINITY, f64::INFINITY));
     }
 
     #[test]

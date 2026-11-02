@@ -901,8 +901,9 @@ impl BlendSurface {
         Some((value, jacobian, partial, ca))
     }
 
-    /// The bounds of the unknowns for a Newton from x: where each support ends near its contact point
-    /// ([`Surface::search_window`], [`crate::Domain::bounds`]), unbounded elsewhere.
+    /// The bounds of the unknowns for a Newton from x: where each support by a surface ends near its contact point
+    /// ([`Surface::search_window`], [`crate::Domain::bounds`]), unbounded elsewhere; s on a support by a curve within
+    /// the reach of the curve ([`CurveSupport::reach`]), the angle about it unbounded.
     ///
     /// A cross section is solved from a neighbouring one, so its contact points lie near the start, and an end of a
     /// support beyond the window binds no such Newton. Decision: not the whole domains, which for a support that is
@@ -913,9 +914,9 @@ impl BlendSurface {
             BlendSupport::Surface(s, _) => s
                 .domain_around(s.search_window(Vec2::new(x[2 * side], x[2 * side + 1])))
                 .bounds(),
-            BlendSupport::Curve(_) => Box2::new(
-                Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-                Vec2::new(f64::INFINITY, f64::INFINITY),
+            BlendSupport::Curve(c) => Box2::new(
+                Vec2::new(c.reach().lo(), f64::NEG_INFINITY),
+                Vec2::new(c.reach().hi(), f64::INFINITY),
             ),
         };
         let (a, b) = (near(0), near(1));
@@ -2176,11 +2177,23 @@ impl BlendSurface {
         }
     }
 
-    /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points.
+    /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points. None where
+    /// the blended edge is not defined at u ([`CurveEval::domain`]): the system of the cross section holds the point of
+    /// the edge at u.
+    ///
+    /// Why: callers ask at a place found from a length along the edge, which can lie beyond the end of its curve. The
+    /// round of bug report 2026-11-01-233828 measured how far its contact curves run beyond the end of its edge, a
+    /// branch of an intersection curve, at u = −202 beyond the reach of that branch, and its evaluation aborted.
     ///
     /// # Errors
-    /// [`BlendSurfaceError::NoSection`] if there is none at u.
+    /// [`BlendSurfaceError::NoSection`] if there is none at u, also where the edge is not defined at u.
+    ///
+    /// # Cost
+    /// The domain of the edge at u (for an intersection curve its tracing up to u, on first use), then one Newton.
     pub fn section_at(&self, u: f64) -> Result<CrossSection, BlendSurfaceError> {
+        if self.edge.domain(u, u).range.is_none() {
+            return Err(BlendSurfaceError::NoSection(u));
+        }
         let fitted = self.fitted(u, 0)[0];
         self.solve(u, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
             .and_then(|s| self.cross_section(&s))
@@ -4206,19 +4219,13 @@ mod tests {
         assert_eq!(again.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0))), d);
     }
 
-    #[test]
-    fn the_extension_ends_where_the_edge_ends() {
-        // The round of radius 1/2 between the plane y = 0 and a sphere of radius 3 along the meridian in which they
-        // cut, an intersection curve that ends at the poles of the sphere, a quarter circle from the equator. The
-        // blend over [0, 1] reaches ahead to the end of the edge at the pole, 3π/2 − 1 beyond t1, in its fourth chunk,
-        // which reaches (2⁴ − 1) / 4 beyond.
+    /// The meridian in which the plane y = 0 cuts the sphere of `radius` about the z axis of `frame`, an axis in that
+    /// plane, traced from `p` on both: an intersection curve that ends at the poles of the sphere. The plane, the
+    /// sphere and the curve.
+    fn meridian(frame: Frame, radius: f64, p: Vec3) -> (Surface, Surface, Arc<IntersectionCurve>) {
         let plane = plane(Vec3::ZERO, Vec3::Y);
-        let sphere = Surface::Sphere(crate::sphere::Sphere::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
-            3.0,
-        ));
+        let sphere = Surface::Sphere(crate::sphere::Sphere::new(frame, radius));
         let pair = SurfacePair::new(plane.clone(), sphere.clone(), Some(crate::intersection_curve::Side::A));
-        let p = Vec3::new(3.0, 0.0, 0.0);
         let uv_plane = plane.uv_of(p, Vec2::ZERO).expect("a plane");
         let uv_sphere = sphere.uv_of(p, Vec2::ZERO).expect("a sphere");
         let tangent = plane
@@ -4229,9 +4236,15 @@ mod tests {
         let seed = pair
             .correct(p, tangent, uv_plane, uv_sphere)
             .expect("the corrector converges");
-        let edge = Curve::Intersection(Arc::new(IntersectionCurve::new(pair, seed, false)));
-        let ends = edge.domain(f64::NEG_INFINITY, f64::INFINITY);
-        assert_eq!(ends.end, Some(DomainLimit::Pole));
+        (plane, sphere, Arc::new(IntersectionCurve::new(pair, seed, false)))
+    }
+
+    /// The round of radius 1/2 over [0, 1] between the plane y = 0 and a sphere of radius 3 about z along the meridian
+    /// in which they cut, from the equator on the x axis; with its edge, the meridian.
+    fn meridian_round() -> (BlendSurface, Curve) {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let (plane, sphere, curve) = meridian(frame, 3.0, Vec3::new(3.0, 0.0, 0.0));
+        let edge = Curve::Intersection(curve);
         let b = BlendSurface::new(
             BlendSupport::Surface(sphere.clone(), NormalSide::Positive),
             BlendSupport::Surface(plane.clone(), NormalSide::Positive),
@@ -4242,6 +4255,77 @@ mod tests {
             BlendStart::Edge(seeds(&sphere, &plane, &edge, 0.0)),
         )
         .expect("a cross section everywhere");
+        (b, edge)
+    }
+
+    #[test]
+    fn there_is_no_cross_section_where_the_edge_is_not_defined() {
+        // The edge of the round, the meridian, ends at the pole of the sphere a quarter circle from the equator; the
+        // exact cross section holds the point of the edge, so beyond the pole there is none, and the edge is not
+        // asked there. Within its range the same question finds the cross section.
+        let (b, edge) = meridian_round();
+        let end = edge
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("the seed lies on the edge")
+            .hi();
+        assert!(b.section_at(0.5).is_ok());
+        for u in [end + 0.25, end + 100.0] {
+            assert_eq!(b.section_at(u).err(), Some(BlendSurfaceError::NoSection(u)), "at {u}");
+        }
+    }
+
+    #[test]
+    fn a_ball_on_a_curve_that_ends_stays_within_its_reach() {
+        // A ball of radius 3 on the plane z = 0 rolls along the meridian in which the plane y = 0 cuts the sphere of
+        // radius 30 about the x axis through (0, 0, 31): the curve passes 1 above the plane at x = 0, as the line of
+        // the ball on a line does, rises towards the poles at x = ±30 and ends there. Newton keeps the contact point
+        // within the reach of the curve, so a cross section asked far beyond the pole is none, and the extension of
+        // the surface ends before the pole, instead of evaluating the curve beyond its end.
+        let frame = Frame::new(Vec3::new(0.0, 0.0, 31.0), Vec3::X, Vec3::Z).expect("a frame");
+        let (side, _, curve) = meridian(frame, 30.0, Vec3::new(0.0, 0.0, 1.0));
+        let pcurve = PCurve::Intersection(curve.pcurve(crate::intersection_curve::Side::A));
+        let curve = Curve::Intersection(curve);
+        let reach = curve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("the seed lies on the curve");
+        let cliff = CurveSupport::new(curve, side, pcurve, -1.0..1.0);
+        assert_eq!(cliff.reach(), reach);
+        assert!(reach.lo().is_finite() && reach.hi().is_finite(), "{reach:?}");
+        let floor = Surface::Plane(crate::Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        ));
+        let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
+        let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
+        let blend = BlendSurface::new(
+            BlendSupport::Surface(floor, NormalSide::Positive),
+            BlendSupport::Curve(Arc::new(cliff)),
+            Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+            Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X)),
+            0.0,
+            5.0,
+            BlendStart::Section(0.0, seeds),
+        )
+        .expect("a blend");
+        let (lower, upper) = blend.bounds(&[0.0, centre.y, 0.0, 0.0]);
+        assert_eq!((lower[2], upper[2]), (reach.lo(), reach.hi()));
+        assert_eq!((lower[3], upper[3]), (f64::NEG_INFINITY, f64::INFINITY));
+        assert!(blend.section_at(2.5).is_ok());
+        assert_eq!(blend.section_at(100.0).err(), Some(BlendSurfaceError::NoSection(100.0)));
+        let d = blend.domain(Box2::new(Vec2::new(-100.0, -1.0), Vec2::new(100.0, 1.0)));
+        assert!(d.range.max.x < 30.0 && d.range.min.x > -30.0, "{d:?}");
+    }
+
+    #[test]
+    fn the_extension_ends_where_the_edge_ends() {
+        // The round of radius 1/2 between the plane y = 0 and a sphere of radius 3 along the meridian in which they
+        // cut, an intersection curve that ends at the poles of the sphere, a quarter circle from the equator. The
+        // blend over [0, 1] reaches ahead to the end of the edge at the pole, 3π/2 − 1 beyond t1, in its fourth chunk,
+        // which reaches (2⁴ − 1) / 4 beyond.
+        let (b, edge) = meridian_round();
+        let ends = edge.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(ends.end, Some(DomainLimit::Pole));
         let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
         assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Pole));
         let end = ends.range.expect("the seed lies on the edge").hi();
