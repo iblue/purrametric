@@ -280,43 +280,63 @@ impl<'g> Job<'g> {
     }
 
     /// The runs of neighbouring spans of the curve over [t0, t1] on which the general way probes, each as its span
-    /// boundaries: all spans as one run, except on a surface without an inverse (a procedural one), where a span whose
-    /// box lies farther than the tolerance (and the target of the projection) from every box of the span areas of the
-    /// surface over `uv` is left out. Every point the general way finds lies within that distance of the surface over
-    /// `uv` ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the
-    /// brackets between neighbouring start values lie in one span, the one that begins at the left of them), so leaving
-    /// out such a span changes no point. The second value is true if a span was left out: then some start value lay
-    /// beyond the tolerance, and the curve does not lie on the surface over the whole range ([`Job::check_whole`]).
+    /// boundaries: on a surface with a signed distance ([`Surface::implicit`]) a span whose box lies farther than the
+    /// tolerance (and the target of the projection) from the whole surface ([`pm_geometry::Implicit::excludes`]) is
+    /// left out; on a surface without an inverse (a procedural one) a span whose box lies that far from every box of
+    /// the span areas of the surface over `uv`; on any other surface (a NURBS surface, a spindle torus) none, all spans
+    /// one run. Every point the general way finds lies within that distance of the surface over `uv`
+    /// ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the brackets
+    /// between neighbouring start values lie in one span, the one that begins at the left of them), so leaving out such
+    /// a span changes no point. The second value is true if a span was left out: then some start value lay beyond the
+    /// tolerance, and the curve does not lie on the surface over the whole range ([`Job::lying_on`],
+    /// [`Job::check_whole`]).
     ///
-    /// Decision: only without an inverse. On an analytic or a NURBS surface a curve that lies on the surface outside
-    /// `uv` is a section all the same (sections are not clipped, see the module), which [`Job::lying_on`] finds from
-    /// the probes at every start value; and the probes of an analytic surface cost little. On a blend surface the
-    /// probes are general projections, and the parameter lines of a face beside a blend that the subdivision of an
-    /// intersection intersects with it run mostly far from the band of the blend: in a part revolved by 232° with a
-    /// round of ten millimetres along its profile, leaving those spans out took the evaluations of the blend surface
-    /// from 9.3 to 5.1 million.
+    /// Decision: the whole surface where it has a signed distance, the range of the face where it has no inverse. On an
+    /// analytic surface a curve that lies on the surface outside `uv` is a section all the same (sections are not
+    /// clipped, see the module), which [`Job::lying_on`] finds from the probes at every start value, so only a span
+    /// beyond the tolerance of the whole surface may go; the signed distance decides that for a box in O(1). The probes
+    /// of an analytic surface cost little, but each evaluates the curve: the rims of the round of a slot boss with a
+    /// radius of 92 (pieces of its contact curves, of 93 to 233 quintic pieces each) were intersected with the nine
+    /// faces about it at 116,000 start values, and 49 of their 14,328 spans came within the tolerance of the surface of
+    /// the face. On a blend surface the probes are general projections, and the parameter lines of a face beside a
+    /// blend that the subdivision of an intersection intersects with it run mostly far from the band of the blend: in
+    /// a part revolved by 232° with a round of ten millimetres along its profile, leaving those spans out took the
+    /// evaluations of the blend surface from 9.3 to 5.1 million. A NURBS surface keeps all: no bound of the distance
+    /// from its whole surface is at hand. Rejected: the boxes of the face on an analytic surface, which would lose a
+    /// section outside the face.
+    ///
+    /// Decision: the boxes of the spans from [`CurveEval::span_boxes`], which a curve that keeps them (a curve on a
+    /// surface) looks up, not [`CurveEval::bounding_box`] per span, which builds the exact box of the surface over
+    /// each: on the rims above those boxes were a fifth of the round once the spans were left out.
     ///
     /// # Cost
-    /// A box per span of the curve; on a surface without an inverse a box per span area of the surface and a test of
-    /// every span against every area.
+    /// The spans of the curve with their boxes; on a surface with a signed distance one distance per span; on a
+    /// surface without an inverse a box per span area of the surface and a test of every span against every area.
     fn probed_runs(&self) -> (Vec<Vec<f64>>, bool) {
-        let spans = self.curve.spans(self.t0, self.t1);
-        if has_inverse(self.surface) {
-            return (vec![spans], false);
+        let implicit = self.surface.implicit();
+        if implicit.is_none() && has_inverse(self.surface) {
+            return (vec![self.curve.spans(self.t0, self.t1)], false);
         }
+        let (spans, boxes) = self.curve.span_boxes(self.t0, self.t1);
         let reach = self.tol + PROJECTION_TARGET;
-        let areas: Vec<Box3> = self
-            .surface
-            .span_boxes(self.uv)
-            .into_iter()
-            .filter(|b| !b.is_empty())
-            .map(|b| b.expanded(reach))
-            .collect();
+        let areas: Vec<Box3> = match implicit {
+            Some(_) => Vec::new(),
+            None => self
+                .surface
+                .span_boxes(self.uv)
+                .into_iter()
+                .filter(|b| !b.is_empty())
+                .map(|b| b.expanded(reach))
+                .collect(),
+        };
+        let near = |piece: &Box3| match implicit {
+            Some(s) => !s.excludes(piece, reach),
+            None => areas.iter().any(|a| a.intersects(piece)),
+        };
         let mut runs: Vec<Vec<f64>> = Vec::new();
         let mut open = false;
-        for w in spans.windows(2) {
-            let piece = self.curve.bounding_box(w[0], w[1]);
-            if !areas.iter().any(|a| a.intersects(&piece)) {
+        for (w, piece) in spans.windows(2).zip(&boxes) {
+            if !near(piece) {
                 open = false;
                 continue;
             }
@@ -959,13 +979,14 @@ impl<'g> Job<'g> {
     /// curve.
     ///
     /// # Preconditions
-    /// Every span left out lies farther than the tolerance from the surface over `uv` (see [`Job::probed_runs`]);
-    /// on a surface with an inverse nothing is left out.
+    /// Every span left out lies farther than the tolerance from the surface over `uv`, on a surface with an inverse
+    /// from the whole surface (see [`Job::probed_runs`]).
     fn general_over(&self, runs: &[Vec<f64>], pruned: bool) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let runs: Vec<(Vec<f64>, Vec<Probe>)> = runs.iter().map(|spans| self.start_values(spans)).collect();
         if has_inverse(self.surface) {
-            let (ts, probes) = &runs[0];
-            if let Some(section) = self.lying_on(ts, probes)? {
+            // A span left out lies beyond the tolerance of the whole surface, so the curve does not lie on it; with
+            // nothing left out the spans are one run.
+            if !pruned && let Some(section) = self.lying_on(&runs[0].0, &runs[0].1)? {
                 return Ok(self.finish(Vec::new(), vec![section]));
             }
         } else if !pruned {
@@ -2083,6 +2104,41 @@ mod tests {
         let far = circle(Vec3::new(5.0, -30.0, -50.0), Vec3::Z, 10.0);
         let x = intersect(&far, &blend, (0.0, TAU), uv);
         assert!(x.points.is_empty() && x.sections.is_empty());
+    }
+
+    #[test]
+    fn spans_far_from_an_analytic_surface_are_left_out_and_the_points_stay_the_same() {
+        // A circle of radius 30 about z, whose four quarters are its spans: the plane x = 20 meets it at ±48°, the
+        // sphere of radius 1 about (30, 0, 0) at about ±1.9°, both in the quarters beside the angle 0; the boxes of the
+        // other two quarters lie beyond both.
+        let c = circle(Vec3::ZERO, Vec3::Z, 30.0);
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(20.0, 0.0, 0.0), Vec3::X)));
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(30.0, 0.0, 0.0), Vec3::Z), 1.0));
+        let wide = Box2::new(Vec2::new(-50.0, -50.0), Vec2::new(50.0, 50.0));
+        for (surface, count) in [(&plane, 2), (&sphere, 2)] {
+            let job = job(&c, surface, (0.0, TAU), wide);
+            let (runs, pruned) = job.probed_runs();
+            assert!(pruned, "{runs:?} on {surface}");
+            let left_out = job.general_over(&runs, pruned).expect("converges");
+            let all = job.general_over(&[c.spans(0.0, TAU)], false).expect("converges");
+            assert!(all.points.len() == count && all.sections.is_empty(), "{all:?}");
+            assert!(left_out.sections.is_empty(), "{left_out:?}");
+            assert_eq!(left_out.points.len(), all.points.len());
+            for (p, q) in left_out.points.iter().zip(&all.points) {
+                assert_eq!(p.t.to_bits(), q.t.to_bits());
+                assert_eq!(
+                    (p.uv.x.to_bits(), p.uv.y.to_bits()),
+                    (q.uv.x.to_bits(), q.uv.y.to_bits())
+                );
+                assert_eq!(p.contact, q.contact);
+            }
+        }
+        // A curve that lies on the surface keeps all its spans: a line in the plane, none of whose spans lies beyond
+        // the tolerance.
+        let top = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 10.0), Vec3::Z)));
+        let on_top = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 10.0), Vec3::X));
+        let (runs, pruned) = job(&on_top, &top, (0.0, 10.0), region()).probed_runs();
+        assert!(!pruned && runs.len() == 1, "{runs:?}");
     }
 
     #[test]

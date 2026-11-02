@@ -23,13 +23,16 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{BlendSurface, GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval, Torus};
+use pm_geometry::{
+    BlendSurface, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval,
+    Torus,
+};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, atan2, compare_exact,
     compare_with_tolerance, smaller_exact, sqrt,
 };
 
-use super::implicit::{DISTANCE_LIPSCHITZ, Level};
+use super::implicit::Level;
 use super::{
     Ball, Candidate, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size,
     rims_on, swapped,
