@@ -34,7 +34,7 @@ use pm_trace::Module;
 
 use crate::mesh::MeshQuality;
 use crate::parallel::map_slots;
-use crate::tessellate::{BoundaryRequest, FINEST_BOUNDARY_CHORD, PlaneRegion, edge_samples};
+use crate::tessellate::{BoundaryRequest, FINEST_BOUNDARY_CHORD, PlaneRegion, SpanSamples, edge_samples};
 
 /// The shared samples of the edges of a set of faces.
 ///
@@ -242,7 +242,7 @@ impl Boundaries {
             quality.chord(),
             "chords asked for by the faces, the finest of which serves all; a tie changes nothing",
         );
-        let mut ts = edge_samples(edge, chord, quality.angle());
+        let mut ts = edge_samples(edge, chord, quality.angle(), SpanSamples::Every);
         let mut seams: Vec<f64> = requests.iter().flat_map(|r| r.seam_samples(world, edge.id())).collect();
         // The samples on the seams are found by their values (a face finds its own by its value), so they compare
         // exactly: equal values are the same sample.

@@ -1325,7 +1325,12 @@ fn the_faces_of_an_edge_share_the_point_one_of_them_puts_on_its_seam() {
     let seam = TAU - offset;
     let samples = t.samples(top.id()).expect("samples");
     assert!(samples.iter().any(|&s| (s - seam).abs() < 1e-9), "{samples:?}");
-    let alone = crate::tessellate::edge_samples(top, quality().chord(), quality().angle());
+    let alone = crate::tessellate::edge_samples(
+        top,
+        quality().chord(),
+        quality().angle(),
+        crate::tessellate::SpanSamples::Every,
+    );
     assert!(alone.iter().all(|&s| (s - seam).abs() > 1e-3));
     assert_eq!(samples.len(), alone.len() + 1);
 }
@@ -1382,7 +1387,7 @@ fn a_face_whose_loops_cross_with_the_samples_of_a_neighbour_samples_finer_and_th
     let mut world = World::new();
     let (ring, hole) = ring_on_tube(&mut world);
     name_all(&mut world);
-    let alone = crate::tessellate::PlaneRegion::new(world.face(ring), quality());
+    let alone = crate::tessellate::PlaneRegion::own(world.face(ring), quality(), quality().chord());
     assert_eq!(
         alone.request().chord(),
         quality().chord(),
@@ -1390,7 +1395,12 @@ fn a_face_whose_loops_cross_with_the_samples_of_a_neighbour_samples_finer_and_th
     );
     let t = Tessellation::new(&world, quality());
     assert_meshes_meet(&world, &t);
-    let base = crate::tessellate::edge_samples(world.edge(hole), quality().chord(), quality().angle());
+    let base = crate::tessellate::edge_samples(
+        world.edge(hole),
+        quality().chord(),
+        quality().angle(),
+        crate::tessellate::SpanSamples::Every,
+    );
     assert!(
         t.samples(hole).expect("samples").len() > base.len() + 1,
         "the hole is sampled finer"
@@ -1428,17 +1438,45 @@ fn an_update_meshes_as_a_tessellation_from_scratch() {
 }
 
 #[test]
+fn the_samples_as_needed_are_those_at_every_span_where_every_span_asks_for_points() {
+    // The circles of a cylinder at a chord of 0.01 and a fifth of a radian need points well inside every quarter, so
+    // the runs of whole spans are single spans and both ways give the same samples (the special case against the
+    // general one); at a coarse chord and an eighth of a turn a quarter is fine on its own, and two are not.
+    let mut world = World::new();
+    turned_solid_cylinder(&mut world, 2.0, 3.0, 1.0);
+    for (e, _) in world.edges().iter() {
+        let edge = world.edge(e);
+        let (chord, angle) = (quality().chord(), quality().angle());
+        assert_eq!(
+            crate::tessellate::edge_samples(edge, chord, angle, crate::tessellate::SpanSamples::AsNeeded),
+            crate::tessellate::edge_samples(edge, chord, angle, crate::tessellate::SpanSamples::Every),
+            "{e:?}"
+        );
+        let coarse = crate::tessellate::edge_samples(edge, 10.0, FRAC_PI_4, crate::tessellate::SpanSamples::AsNeeded);
+        assert_eq!(
+            coarse,
+            crate::tessellate::edge_samples(edge, 10.0, FRAC_PI_4, crate::tessellate::SpanSamples::Every)
+        );
+    }
+}
+
+#[test]
 fn a_region_alone_is_the_region_from_its_own_samples_shared() {
     let mut world = World::new();
     turned_solid_cylinder(&mut world, 2.0, 3.0, 1.0);
     name_all(&mut world);
     for (f, _) in world.faces().iter() {
         let face = world.face(f);
-        let alone = crate::tessellate::PlaneRegion::new(face, quality());
+        let alone = crate::tessellate::PlaneRegion::own(face, quality(), quality().chord());
         let mut samples = pm_arena::PersistentMap::new();
         for lane in face.lanes() {
             let edge = lane.edge();
-            let mut ts = crate::tessellate::edge_samples(edge, alone.request().chord(), quality().angle());
+            let mut ts = crate::tessellate::edge_samples(
+                edge,
+                alone.request().chord(),
+                quality().angle(),
+                crate::tessellate::SpanSamples::Every,
+            );
             for t in alone.request().seam_samples(&world, edge.id()) {
                 let i = ts.partition_point(|&s| s < t);
                 if ts[i] != t {
@@ -1454,7 +1492,10 @@ fn a_region_alone_is_the_region_from_its_own_samples_shared() {
         assert_eq!(shared.mesh(quality()), alone.mesh(quality()), "{f:?}");
     }
     let face = world.faces().iter().next().expect("a face").0;
-    assert!(!crate::tessellate::PlaneRegion::new(world.face(face), quality()).uses(&pm_arena::PersistentMap::new()));
+    assert!(
+        !crate::tessellate::PlaneRegion::own(world.face(face), quality(), quality().chord())
+            .uses(&pm_arena::PersistentMap::new())
+    );
 }
 
 #[test]

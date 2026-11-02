@@ -409,6 +409,32 @@ pub trait GeometricAlgorithmsCurve {
     /// ```
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 
+    /// As [`GeometricAlgorithmsCurve::sample`], but whole spans in a row that are fine together are one piece: fine at
+    /// the boundaries, the middles and the quarters of all of them, and with `angle` the tangents at all their
+    /// boundaries within `angle` of the first. The targets alone decide the points, not the spans: the same guarantees
+    /// with no point at a boundary of a span that the targets do not ask for, and the points of
+    /// [`GeometricAlgorithmsCurve::sample`] where every span asks for points of its own.
+    ///
+    /// Decision: a way of its own beside [`GeometricAlgorithmsCurve::sample`], for a polygon that needs nothing but the
+    /// targets, the region of the mass properties. The spans of a fitted curve or of an intersection curve follow its
+    /// fit or its tracing, not its shape: a contact curve of a round had 535 spans, and the boundary of its face,
+    /// sampled for the mass properties with chords of the size of the body and an eighth of a turn, had a point at each
+    /// of them; the triangles between two such boundaries, offset along the knots of the round, crossed 20 knots each,
+    /// and every part of a triangle between two knots took its own rule: the mass properties of the body of bug report
+    /// 2026-11-02-021814 took 4.4 s, 0.3 s with runs. Rejected: runs for every sampling, the meshes as well, whose
+    /// refinement relies on boundaries no coarser than the spans: the mesh of a face of the round between two swept tori
+    /// (walkthrough curved-supports) refined a thin triangle 36 long in its parameter without end and grew to its
+    /// limit of points. Rejected: sampling the whole range as one piece and halving, which loses the guarantee of the
+    /// spans (a full circle is one chord whose probes lie within a coarse target).
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsCurve::sample`].
+    ///
+    /// # Cost
+    /// The points at the boundaries and the probes of all spans, with `angle` the tangents at the boundaries; per run
+    /// of m spans O(m · log m) distances; the halving of a span as for [`GeometricAlgorithmsCurve::sample`].
+    fn sample_runs(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
+
     /// The points of the curve at the parameters of [`GeometricAlgorithmsCurve::sample`]: the polyline that draws it.
     ///
     /// # Preconditions
@@ -823,6 +849,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_curve(self, t0, t1, chord, angle)
+    }
+
+    fn sample_runs(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+        sample::sample_curve_runs(self, t0, t1, chord, angle)
     }
 
     fn polyline(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<Vec3> {

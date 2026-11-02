@@ -230,7 +230,7 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn samples(self, quality: MeshQuality) -> Vec<f64> {
         let Some(lane) = self.lanes().next() else {
-            return tessellate::edge_samples(self, quality.chord(), quality.angle());
+            return tessellate::edge_samples(self, quality.chord(), quality.angle(), tessellate::SpanSamples::Every);
         };
         let faces: Vec<FaceId> = lane.face().body().faces().map(|f| f.id()).collect();
         let (boundaries, _) = Boundaries::new(self.world(), &faces, quality);

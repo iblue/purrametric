@@ -289,13 +289,28 @@ struct LanePoints<'w> {
     ts: Vec<f64>,
 }
 
+/// What the samples of an edge make of the spans of its curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpanSamples {
+    /// A point at every boundary of a span ([`GeometricAlgorithmsCurve::sample`]): for a mesh, whose refinement relies
+    /// on boundaries no coarser than the spans.
+    Every,
+    /// Only the points the chord and the angle ask for ([`GeometricAlgorithmsCurve::sample_runs`]): for the region of
+    /// the mass properties, which needs nothing but a polygon that does not cross itself.
+    AsNeeded,
+}
+
 /// The parameters at which the faces of `edge` sample it (step 1): chords deviating at most `chord`, tangents at most
-/// `angle` apart, ascending from t0 to t1, without the samples next to a vertex that lie on another edge there.
+/// `angle` apart, at the boundaries of the spans as `spans` says, ascending from t0 to t1, without the samples next to
+/// a vertex that lie on another edge there.
 ///
 /// # Cost
 /// O(samples) evaluations, plus the projections of [`without_corner_samples`].
-pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64) -> Vec<f64> {
-    let mut ts = edge.curve().sample(edge.t0(), edge.t1(), chord, Some(angle));
+pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, spans: SpanSamples) -> Vec<f64> {
+    let mut ts = match spans {
+        SpanSamples::Every => edge.curve().sample(edge.t0(), edge.t1(), chord, Some(angle)),
+        SpanSamples::AsNeeded => edge.curve().sample_runs(edge.t0(), edge.t1(), chord, Some(angle)),
+    };
     without_touch_samples(edge, &mut ts);
     without_corner_samples(edge, &mut ts);
     ts
@@ -486,8 +501,9 @@ fn lower_direction(d: usize) -> f64 {
 /// Where the samples of the lanes of a [`PlaneRegion`] come from.
 #[derive(Clone, Copy)]
 enum Sampling<'a> {
-    /// The face alone: every edge sampled at this chord, the seam decided from these samples.
-    Own(f64),
+    /// The face alone: every edge sampled at this chord with these points at the spans, the seam decided from these
+    /// samples.
+    Own(f64, SpanSamples),
     /// The samples every edge shares with the other faces at it, and the seam the face asked for.
     Shared(&'a PersistentMap<EdgeId, Arc<[f64]>>, &'a BoundaryRequest),
 }
@@ -505,8 +521,9 @@ pub(crate) struct LaneSide<'w> {
 }
 
 impl<'w> PlaneRegion<'w> {
-    /// The region of `face` alone, its lanes sampled to `quality`; where the polygons of two loops cross because the
-    /// loops lie closer than the chord, the boundary is sampled finer until they do not. Its [`BoundaryRequest`] is
+    /// The region of `face` alone, its lanes sampled to `quality` with only the points the chord and the angle ask for
+    /// ([`SpanSamples::AsNeeded`]); where the polygons of two loops cross because the loops lie closer than the chord,
+    /// the boundary is sampled finer until they do not. Its [`BoundaryRequest`] is
     /// what the face asks of the samples of its edges; the mass properties integrate over this region, the meshes
     /// over the one from the samples the faces of each edge share ([`PlaneRegion::shared`]).
     ///
@@ -518,11 +535,12 @@ impl<'w> PlaneRegion<'w> {
     /// # Cost
     /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
     pub(crate) fn new(face: FaceRef<'w>, quality: MeshQuality) -> PlaneRegion<'w> {
-        PlaneRegion::own(face, quality, quality.chord())
+        PlaneRegion::alone(face, quality, quality.chord(), SpanSamples::AsNeeded)
     }
 
     /// The region of `face` alone as for [`PlaneRegion::new`], its lanes sampled with chords of at most `chord`
-    /// (at most the chord of `quality`), halved until the polygons of its loops do not cross.
+    /// (at most the chord of `quality`) and a point at every boundary of a span ([`SpanSamples::Every`], as a mesh
+    /// needs), halved until the polygons of its loops do not cross.
     ///
     /// # Preconditions
     /// As for [`PlaneRegion::new`]; `chord` is positive.
@@ -530,9 +548,14 @@ impl<'w> PlaneRegion<'w> {
     /// # Cost
     /// As for [`PlaneRegion::new`].
     pub(crate) fn own(face: FaceRef<'w>, quality: MeshQuality, chord: f64) -> PlaneRegion<'w> {
+        PlaneRegion::alone(face, quality, chord, SpanSamples::Every)
+    }
+
+    /// [`PlaneRegion::own`] with the points at the spans of its edges as `spans` says.
+    fn alone(face: FaceRef<'w>, quality: MeshQuality, chord: f64, spans: SpanSamples) -> PlaneRegion<'w> {
         let mut chord = chord;
         loop {
-            match PlaneRegion::attempt(face, quality, Sampling::Own(chord)) {
+            match PlaneRegion::attempt(face, quality, Sampling::Own(chord, spans)) {
                 Ok(region) => return region,
                 Err(TriangulationError::Crossing) => {
                     // The polylines of two loops cross because the loops lie closer than the chord: sample the
@@ -629,7 +652,7 @@ impl<'w> PlaneRegion<'w> {
             let mut indices = Vec::new();
             for lane in in_order {
                 let mut ts = match sampling {
-                    Sampling::Own(chord) => edge_samples(lane.edge(), chord, quality.angle()),
+                    Sampling::Own(chord, spans) => edge_samples(lane.edge(), chord, quality.angle(), spans),
                     Sampling::Shared(samples, _) => samples
                         .get(&lane.edge().id())
                         .expect("every edge of the face has shared samples")
@@ -666,7 +689,7 @@ impl<'w> PlaneRegion<'w> {
         // Per winding loop its sample on the seam, as the lane (an index into `lanes`) and the index of the
         // parameter in its samples.
         let (seam, on_seam): (Option<SeamLine>, Vec<(usize, usize)>) = match sampling {
-            Sampling::Own(_) => {
+            Sampling::Own(..) => {
                 // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy
                 // of the periodic parameter plane), and runs along no lane.
                 let polylines: Vec<LoopLine> = loops
@@ -734,7 +757,7 @@ impl<'w> PlaneRegion<'w> {
             }
         };
         let request = match sampling {
-            Sampling::Own(chord) => BoundaryRequest {
+            Sampling::Own(chord, _) => BoundaryRequest {
                 chord,
                 seam,
                 on_seam: on_seam

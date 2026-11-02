@@ -106,14 +106,80 @@ fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) ->
     })
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::sample`]. Each span of the curve is halved until every piece is fine or
-/// can no longer be halved within the parameter resolution; the pieces are visited from left to right, so the
-/// parameters come out ascending without sorting.
+/// The points of a curve at the boundaries of its spans and at the probes of each span, with the tangents at the
+/// boundaries, for telling whether a piece over several whole spans is fine.
+///
+/// Invariant: `points` and, if taken, `tangents` hold one entry per boundary, `probes` one per span. Established by
+/// [`SpanWalk::new`].
+struct SpanWalk {
+    points: Vec<Vec3>,
+    probes: Vec<[Vec3; PROBES.len()]>,
+    tangents: Vec<Vec3>,
+}
+
+impl SpanWalk {
+    /// The points of `c` at the boundaries `spans` and at the probes of each span; the tangents at the boundaries if
+    /// `tangents`.
+    ///
+    /// # Cost
+    /// One evaluation per boundary and three per span, one derivative per boundary with `tangents`.
+    fn new<C: Sampled>(c: &C, spans: &[f64], tangents: bool) -> SpanWalk {
+        SpanWalk {
+            points: spans.iter().map(|&t| c.point(t)).collect(),
+            probes: spans
+                .windows(2)
+                .map(|w| PROBES.map(|s| c.point(w[0] + (w[1] - w[0]) * s)))
+                .collect(),
+            tangents: if tangents {
+                spans.iter().map(|&t| c.derivative(t)).collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// True if the spans from boundary i to boundary j are fine as one piece: the inner boundaries and every probe of
+    /// every span lie within `chord` of the chord from boundary i to boundary j, and with `angle` the tangent at every
+    /// later boundary lies within `angle` of the one at i. For one span (j = i + 1) the test of [`is_fine`] on it.
+    ///
+    /// # Preconditions
+    /// i < j ≤ the last boundary; the tangents were taken if `angle` is given.
+    ///
+    /// # Cost
+    /// O(j − i) distances and angles, no evaluation.
+    fn is_fine(&self, i: usize, j: usize, chord: f64, angle: Option<f64>) -> bool {
+        let (px, py) = (self.points[i], self.points[j]);
+        let near = |p: Vec3| {
+            compare_exact(
+                p.dist_to_segment(px, py),
+                chord,
+                "a deviation from the chord against the target of the sampling, which is the decision",
+            ) != Ordering::Greater
+        };
+        (i..j).all(|k| self.probes[k].iter().all(|&p| near(p)) && (k == i || near(self.points[k])))
+            && angle.is_none_or(|limit| {
+                (i + 1..=j).all(|k| {
+                    compare_exact(
+                        self.tangents[i].angle(self.tangents[k]),
+                        limit,
+                        "an angle between tangents against the target of the sampling, which is the decision",
+                    ) != Ordering::Greater
+                })
+            })
+    }
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::sample`] and [`crate::GeometricAlgorithmsCurve::sample_runs`]: with `runs`,
+/// from each boundary of the spans on the longest run of whole spans that is fine together ([`SpanWalk::is_fine`]) is
+/// one piece, found by doubling and bisecting its length; without, a span that is fine is one piece. A span that is not
+/// fine on its own is halved until every piece is fine or can no longer be halved within the parameter resolution.
+/// The pieces are visited from left to right, so the parameters come out ascending without sorting.
 ///
 /// # Cost
-/// O(points · (probes + 2)) evaluations; one allocation for the result and one for the stack of pieces, whose depth
-/// is the number of halvings.
-fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+/// The points at the boundaries and the probes of all spans, with `angle` the tangents at the boundaries; with `runs`
+/// per run of m spans O(m · log m) distances; O(points · (probes + 2)) evaluations for the halving. Allocations for
+/// the result, the stack of pieces and the points of the spans.
+fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>, runs: bool) -> Vec<f64> {
     assert!(
         is_finite_range(t0, t1),
         "a curve is sampled over a finite range t0 <= t1, got [{t0}, {t1}]"
@@ -139,16 +205,41 @@ fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -
     let spans = c.spans(t0, t1);
     let mut out = vec![t0];
     let mut stack: Vec<(f64, f64)> = Vec::new();
-    for w in spans.windows(2) {
-        stack.push((w[0], w[1]));
-        while let Some((x, y)) = stack.pop() {
-            let m = x + (y - x) * 0.5;
-            if same_parameter(x, m) || same_parameter(m, y) || is_fine(c, x, y, chord, angle) {
-                out.push(y);
-            } else {
-                stack.push((m, y));
-                stack.push((x, m));
+    let walk = SpanWalk::new(c, &spans, angle.is_some());
+    let last = spans.len() - 1;
+    let mut i = 0;
+    while i < last {
+        let fine = |j: usize| walk.is_fine(i, j, chord, angle);
+        if fine(i + 1) {
+            // The longest run of whole spans from i that is fine: doubled while it is, then bisected.
+            let (mut good, mut step) = (i + 1, 1);
+            while runs && good + step <= last && fine(good + step) {
+                good += step;
+                step *= 2;
             }
+            let mut bad = if runs { (good + step).min(last + 1) } else { good + 1 };
+            while bad - good > 1 {
+                let middle = good + (bad - good) / 2;
+                if fine(middle) {
+                    good = middle;
+                } else {
+                    bad = middle;
+                }
+            }
+            out.push(spans[good]);
+            i = good;
+        } else {
+            stack.push((spans[i], spans[i + 1]));
+            while let Some((x, y)) = stack.pop() {
+                let m = x + (y - x) * 0.5;
+                if same_parameter(x, m) || same_parameter(m, y) || is_fine(c, x, y, chord, angle) {
+                    out.push(y);
+                } else {
+                    stack.push((m, y));
+                    stack.push((x, m));
+                }
+            }
+            i += 1;
         }
     }
     out
@@ -156,12 +247,17 @@ fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -
 
 /// See [`crate::GeometricAlgorithmsCurve::sample`].
 pub(crate) fn sample_curve(c: &Curve, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
-    sample(c, t0, t1, chord, angle)
+    sample(c, t0, t1, chord, angle, false)
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::sample_runs`].
+pub(crate) fn sample_curve_runs(c: &Curve, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+    sample(c, t0, t1, chord, angle, true)
 }
 
 /// See [`crate::GeometricAlgorithmsPCurve::sample`].
 pub(crate) fn sample_pcurve(c: &PCurve, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
-    sample(c, t0, t1, chord, angle)
+    sample(c, t0, t1, chord, angle, false)
 }
 
 /// See [`crate::GeometricAlgorithmsPCurve::sample_on`].
@@ -173,7 +269,7 @@ pub(crate) fn sample_on_surface(
     chord: f64,
     angle: Option<f64>,
 ) -> Vec<f64> {
-    sample(&OnSurface { surface, pcurve: c }, t0, t1, chord, angle)
+    sample(&OnSurface { surface, pcurve: c }, t0, t1, chord, angle, false)
 }
 
 #[cfg(test)]
@@ -206,6 +302,54 @@ mod tests {
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         assert_eq!(sample_curve(&line, 0.0, 5.0, 1e-3, Some(0.1)), vec![0.0, 5.0]);
         assert_eq!(sample_curve(&line, 2.0, 2.0, 1e-3, None), vec![2.0]);
+    }
+
+    /// A cubic NURBS through `points` on uniform clamped knots over [0, points − 3]: one span per control point beyond
+    /// the fourth.
+    fn cubic_through(points: Vec<Vec3>) -> Curve {
+        let last = (points.len() - 3) as f64;
+        let mut knots = vec![0.0; 4];
+        knots.extend((1..points.len() - 3).map(|k| k as f64));
+        knots.extend([last; 4]);
+        let knots = pm_geometry::KnotVector::new(3, knots, false).expect("uniform clamped knots");
+        Curve::Nurbs(std::sync::Arc::new(
+            pm_geometry::Nurbs::new(std::sync::Arc::new(knots), points, Vec::new()).expect("a cubic"),
+        ))
+    }
+
+    #[test]
+    fn whole_spans_that_are_fine_together_are_one_piece() {
+        // A straight cubic of 37 spans is one chord; an arc of radius 100 over a quarter turn in 37 spans keeps a
+        // point only where the chord or the angle asks for one, fewer than one per span, and meets both targets as a
+        // polyline with a point per span does.
+        let line = cubic_through((0..40).map(|k| Vec3::new(f64::from(k), 0.0, 0.0)).collect());
+        assert_eq!(sample_curve_runs(&line, 0.0, 37.0, 1e-3, Some(0.1)), vec![0.0, 37.0]);
+        // The general way keeps a point at every boundary of a span.
+        assert_eq!(
+            sample_curve(&line, 0.0, 37.0, 1e-3, Some(0.1)),
+            CurveEval::spans(&line, 0.0, 37.0)
+        );
+        let arc = cubic_through(
+            (0..40)
+                .map(|k| {
+                    let (s, c) = pm_numerics::sin_cos(f64::from(k) / 39.0 * TAU / 4.0);
+                    Vec3::new(100.0 * c, 100.0 * s, 0.0)
+                })
+                .collect(),
+        );
+        let spans = CurveEval::spans(&arc, 0.0, 37.0).len();
+        for (chord, angle) in [(1.0, 0.3), (0.1, 0.3), (10.0, 0.1)] {
+            let ts = sample_curve_runs(&arc, 0.0, 37.0, chord, Some(angle));
+            assert!(ts.len() < spans, "{} points for {spans} spans", ts.len());
+            assert!(worst(&arc, &ts) <= chord, "the chord {chord}");
+            for w in ts.windows(2) {
+                let turn = CurveEval::derivative(&arc, w[0]).angle(CurveEval::derivative(&arc, w[1]));
+                assert!(turn <= angle, "{turn} over [{}, {}]", w[0], w[1]);
+            }
+        }
+        // Where every span asks for points of its own, the run of a span is the span: a point at each boundary.
+        let fine = sample_curve_runs(&arc, 0.0, 37.0, 1e-9, None);
+        assert_eq!(fine, sample_curve(&arc, 0.0, 37.0, 1e-9, None));
     }
 
     #[test]
