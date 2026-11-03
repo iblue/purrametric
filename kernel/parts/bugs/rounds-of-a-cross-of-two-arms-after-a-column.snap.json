@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5af83a2f8d33f32a",
+  "hash": "ad8e5ba406e083cc",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 92,
       "vertices": 52,
       "genus": 0,
-      "volume": 10737478.892407157,
+      "volume": 10737478.892407155,
       "area": 422100.40462266817,
       "centroid": [
-        16.471796695725196,
+        16.47179669572519,
         -32.66126775765951,
-        65.55873213165928
+        65.55873213165927
       ],
       "min": [
         -188.4254876999628,
@@ -28,7 +28,7 @@
       "max": [
         297.5745123000372,
         161.32649844537968,
-        267.00000000000006
+        267.0
       ],
       "faceNames": [
         "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4))) Right, Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))) Left, Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Right, Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) Left)›)",
@@ -182,15 +182,15 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 79,
-        "CurveEvaluations": 11575,
+        "CurveEvaluations": 11591,
         "CurveSurfaceIntersections": 188,
         "Fits": 12,
         "LeafCopies": 38,
         "NewtonSolves": 4,
         "NewtonSteps": 4,
-        "Projections": 337,
+        "Projections": 335,
         "QuadratureIntervals": 528,
-        "RootSteps": 8954,
+        "RootSteps": 8972,
         "SubdivisionPairs": 36,
         "SurfaceEvaluations": 11007,
         "SurfaceIntersections": 60

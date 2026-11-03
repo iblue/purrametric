@@ -89,13 +89,13 @@
       }
     ]
   },
-  "hash": "19e5df0ced749379",
+  "hash": "410d6a8457023d1c",
   "counters": [
     {
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 7074,
+        "CurveEvaluations": 7050,
         "CurveSurfaceIntersections": 36,
         "FaceIntersections": 1,
         "Fits": 17,
@@ -103,7 +103,7 @@
         "NewtonSteps": 140,
         "Projections": 1240,
         "QuadratureIntervals": 8,
-        "RootSteps": 78,
+        "RootSteps": 66,
         "SubdivisionPairs": 120,
         "SurfaceEvaluations": 7054,
         "SurfaceIntersections": 1

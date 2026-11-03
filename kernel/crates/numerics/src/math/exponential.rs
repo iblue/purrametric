@@ -1,0 +1,358 @@
+//! Exponentials and logarithms, from tables derived at compile time ([`super::constants`]).
+//!
+//! e^x = 2^m · 2^(j/128) · e^r with m · 128 + j the multiple k of ln 2 / 128 nearest x and r = x − k · ln 2 / 128
+//! (|r| ≤ ln 2 / 256) as a double-double, from ln 2 in pieces whose multiples are exact; e^r − 1 from its Taylor series
+//! of degree 6. ln x = e · ln 2 + ln cᵢ + ln(1 + z) for x = 2^e · m, m in [1, 2), cᵢ the middle of the 128th of [1, 2)
+//! that holds m, and z = (m − cᵢ) · (1/cᵢ) with the difference exact (|z| ≤ 2⁻⁸); ln(1 + z) from its Taylor series of
+//! degree 7. Near 1, where the rounding of z would reach a small result, the Taylor series of ln(1 + f) at f = x − 1
+//! directly, up to degree 13. `pow` multiplies the logarithm as a double-double by the exponent and takes e^ of the product; an integer
+//! exponent up to [`INTEGER_POWER_LIMIT`] multiplies out exactly instead.
+//!
+//! Decision: tables of 128 entries (4 KB together), against a single reduction by ln 2 and series of degree 13 and 10
+//! with a division: three times faster, which a function as frequent as these is worth. Rejected: larger tables, which
+//! save a term of the polynomial and cost cache lines.
+
+use super::constants::{
+    EXP_TABLE_BITS, EXP_TABLE_SIZE, INVERSE_LN_2, INVERSE_LN_10, LN_2_DOUBLE, LN_2_PIECES, LOG_TABLE, LOG_TABLE_BITS,
+    TWO_TO_FRACTIONS,
+};
+use super::economize::economized;
+use super::{
+    EXPONENT_BIAS, EXPONENT_MASK, FRACTION_BITS, FRACTION_MASK, POLYNOMIAL_ACCURACY, exponent_of, mul_double,
+    polynomial, round_to_integer, scale,
+};
+use crate::exact::{fast_two_sum, two_product, two_sum};
+
+/// Beyond this magnitude of the exponent e^x and 2^x are ∞ or 0: e^1100 > 2¹⁵⁸⁶ overflows and e^−1100 lies below half
+/// the smallest subnormal, 2⁻¹⁰⁷⁵. Below it the multiple k of ln 2 / 128 stays within 2¹⁸, which the pieces of ln 2 of
+/// 32 bits multiply exactly. Depends on the format of `f64`.
+const EXPONENT_LIMIT: f64 = 1100.0;
+
+/// The largest remainder of the reduction of the exponential: ln 2 / 256, and the 1 % more by which the rounded multiple
+/// may leave it. Depends on [`EXP_TABLE_BITS`].
+const EXP_RADIUS: f64 = LN_2_DOUBLE.0 / (2 * EXP_TABLE_SIZE) as f64 * 1.01;
+
+/// The Taylor coefficients of (e^r − 1 − r) / r², 1/2!, 1/3!, …, as double-doubles, ten of them, far beyond the
+/// accuracy.
+const EXPONENTIAL_TAYLOR: [(f64, f64); 10] = {
+    let mut out = [(0.0, 0.0); 10];
+    let mut inverse = (1.0, 0.0);
+    let mut k = 0;
+    while k < 10 {
+        inverse = super::divide_double(inverse, (k + 2) as f64);
+        out[k] = inverse;
+        k += 1;
+    }
+    out
+};
+
+/// (e^r − 1 − r) / r² over [−[`EXP_RADIUS`], [`EXP_RADIUS`]], economized to four terms, within
+/// [`POLYNOMIAL_ACCURACY`] of e^r ≥ 1/2 once multiplied by r².
+const EXPONENTIAL: [f64; 4] = {
+    let (c, bound) = economized::<10, 4>(&EXPONENTIAL_TAYLOR, -EXP_RADIUS, EXP_RADIUS);
+    assert!(
+        bound * EXP_RADIUS * EXP_RADIUS <= POLYNOMIAL_ACCURACY / 2.0,
+        "the exponential's accuracy"
+    );
+    c
+};
+
+/// The Taylor coefficients of (ln(1 + z) − z + z²/2) / z³ in z: 1/3, −1/4, 1/5, …
+const fn logarithm_coefficients<const N: usize>() -> [f64; N] {
+    let mut out = [0.0; N];
+    let mut k = 0;
+    while k < N {
+        let n = (k + 3) as f64;
+        out[k] = if k % 2 == 0 { 1.0 / n } else { -1.0 / n };
+        k += 1;
+    }
+    out
+}
+
+/// The coefficients of the logarithm after the reduction by the table, up to z⁷: the next term is below 2⁻⁶⁴ for |z| ≤
+/// 2⁻⁸.
+const LOGARITHM: [f64; 5] = logarithm_coefficients();
+
+/// The radius of the series of the logarithm near 1: 2⁻⁵ (see [`NEAR_ONE_INTERVALS`]).
+const NEAR_ONE_RADIUS: f64 = 1.0 / 32.0;
+
+/// The coefficients of the logarithm near 1: the series 1/3 − f/4 + … to f¹⁵, economized over [−2⁻⁵, 2⁻⁵] to eight
+/// terms, within [`POLYNOMIAL_ACCURACY`] of ln(1 + f) once multiplied by f³.
+const LOGARITHM_NEAR_ONE: [f64; 8] = {
+    let series: [f64; 16] = logarithm_coefficients();
+    let mut doubles = [(0.0, 0.0); 16];
+    let mut k = 0;
+    while k < 16 {
+        doubles[k] = (series[k], 0.0);
+        k += 1;
+    }
+    let (c, bound) = economized::<16, 8>(&doubles, -NEAR_ONE_RADIUS, NEAR_ONE_RADIUS);
+    // ln(1 + f) ≥ 0.98 |f| here.
+    assert!(
+        bound * NEAR_ONE_RADIUS * NEAR_ONE_RADIUS <= POLYNOMIAL_ACCURACY * 0.98,
+        "the logarithm near 1"
+    );
+    c
+};
+
+/// The intervals of the table at each end of [1, 2) that the logarithm leaves to the series near 1: 4 of 128, so that
+/// it takes |x − 1| < 2⁻⁵, and every result of the table is above ln(1 + 2⁻⁵) > 2⁻⁶, against which the rounding of z
+/// (2⁻⁶⁰ at most) stays a quarter of a unit in the last place. Depends on [`LOG_TABLE_BITS`].
+const NEAR_ONE_INTERVALS: usize = 4;
+
+/// The steps of ln 2 per entry of the table of the exponential, in the pieces of [`LN_2_PIECES`]: exact divisions by a
+/// power of two.
+const LN_2_STEP_PIECES: [f64; 2] = [
+    LN_2_PIECES[0] / EXP_TABLE_SIZE as f64,
+    LN_2_PIECES[1] / EXP_TABLE_SIZE as f64,
+];
+
+/// 128 / ln 2, rounded: the step k nearest x is that of x · 128 / ln 2, up to a remainder slightly beyond ln 2 / 256
+/// where the rounding moves it, which the polynomial takes as well.
+const STEPS_PER_UNIT: f64 = (INVERSE_LN_2.0 + INVERSE_LN_2.1) * EXP_TABLE_SIZE as f64;
+
+/// e^(r + r_lo) · 2^(k/128) for |r| ≤ ln 2 / 256 (up to rounding): the entry of the table times 1 + q, q = e^r − 1 with
+/// r_lo in its first order, the leading part added last.
+#[inline(always)]
+fn exp_from_table(r: f64, r_lo: f64, k: i32) -> f64 {
+    let q = r + (r_lo + r * r * polynomial(r, &EXPONENTIAL));
+    let (hi, lo) = TWO_TO_FRACTIONS[(k & (EXP_TABLE_SIZE as i32 - 1)) as usize];
+    scale(hi + (lo + hi * q), k >> EXP_TABLE_BITS)
+}
+
+/// e^(hi + lo) for a double-double whose hi lies within [`EXPONENT_LIMIT`].
+#[inline(always)]
+fn exp_double(hi: f64, lo: f64) -> f64 {
+    let (k, steps) = round_to_integer(hi * STEPS_PER_UNIT);
+    let [l1, l2] = LN_2_STEP_PIECES;
+    // k · l1 is exact, and so is hi − k · l1, the two lying within a factor 2 of each other (Sterbenz).
+    let t = hi - k * l1;
+    let (y, e) = two_sum(t, -(k * l2));
+    let (r, r_lo) = fast_two_sum(y, e + lo);
+    exp_from_table(r, r_lo, steps)
+}
+
+/// e to the power x.
+///
+/// # Cost
+/// A reduction, a polynomial of degree 4 and a lookup.
+#[inline]
+pub fn exp(x: f64) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
+    if x > EXPONENT_LIMIT {
+        return f64::INFINITY;
+    }
+    if x < -EXPONENT_LIMIT {
+        return 0.0;
+    }
+    exp_double(x, 0.0)
+}
+
+/// 2 to the power x; exact for an integer x whose power is an `f64`.
+///
+/// # Cost
+/// As [`exp`].
+#[inline]
+pub fn exp2(x: f64) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
+    if x > EXPONENT_LIMIT {
+        return f64::INFINITY;
+    }
+    if x < -EXPONENT_LIMIT {
+        return 0.0;
+    }
+    let steps = EXP_TABLE_SIZE as f64;
+    let (k, step) = round_to_integer(x * steps);
+    // x − k/128 is exact (|x − k/128| ≤ 1/256, within a factor 2 of x unless k = 0).
+    let f = x - k / steps;
+    // f · ln 2 rounds by 2⁻⁶¹ at most, against a result of at least 1/2 before the scaling.
+    exp_from_table(f * LN_2_DOUBLE.0, f * LN_2_DOUBLE.1, step)
+}
+
+/// ln(1 + f) for |f| ≤ 2⁻⁵ as a double-double: f − f²/2 exact as double-doubles, f³ P(f) rounded.
+#[inline(always)]
+fn ln_near_one(f: f64) -> (f64, f64) {
+    let (square, square_lo) = two_product(f, f);
+    let (half, half_lo) = (0.5 * square, 0.5 * square_lo);
+    let (h, e) = two_sum(f, -half);
+    fast_two_sum(h, (e - half_lo) + f * square * polynomial(f, &LOGARITHM_NEAR_ONE))
+}
+
+/// The natural logarithm of a finite positive x as a double-double (see the module).
+#[inline(always)]
+fn ln_double(x: f64) -> (f64, f64) {
+    let (x, shift) = if x < f64::MIN_POSITIVE {
+        (x * super::RESCALE, super::RESCALE_EXPONENT)
+    } else {
+        (x, 0)
+    };
+    let bits = x.to_bits();
+    let e = ((bits >> FRACTION_BITS) & EXPONENT_MASK) as i32 - EXPONENT_BIAS - shift;
+    let i = ((bits >> (FRACTION_BITS - LOG_TABLE_BITS)) & ((1 << LOG_TABLE_BITS) - 1)) as usize;
+    let last = (1 << LOG_TABLE_BITS) - NEAR_ONE_INTERVALS;
+    if (e == 0 && i < NEAR_ONE_INTERVALS) || (e == -1 && i >= last) {
+        // x in [1 − 2⁻⁶, 1 + 2⁻⁵): x − 1 is exact (Sterbenz).
+        return ln_near_one(x - 1.0);
+    }
+    let m = f64::from_bits((bits & FRACTION_MASK) | ((EXPONENT_BIAS as u64) << FRACTION_BITS));
+    let (middle, reciprocal, (lh, ll)) = LOG_TABLE[i];
+    // m − cᵢ is exact, m lying within 2⁻⁸ of cᵢ; z ≈ m / cᵢ − 1 within 2⁻⁶⁰.
+    let z = (m - middle) * reciprocal;
+    let e = e as f64;
+    let (s, se) = two_sum(e * LN_2_PIECES[0], lh);
+    let (t, te) = two_sum(s, z);
+    let poly = z * z * (-0.5 + z * polynomial(z, &LOGARITHM));
+    fast_two_sum(t, (te + se) + (poly + (ll + e * LN_2_PIECES[1])))
+}
+
+/// The result of a logarithm for the arguments that are not finite and positive: NaN below 0 and for NaN, −∞ at ±0,
+/// ∞ at ∞; none for the others.
+#[inline(always)]
+fn logarithm_of_special(x: f64) -> Option<f64> {
+    if x.is_nan() || x < 0.0 {
+        Some(f64::NAN)
+    } else if x == 0.0 {
+        Some(f64::NEG_INFINITY)
+    } else if x.is_infinite() {
+        Some(f64::INFINITY)
+    } else {
+        None
+    }
+}
+
+/// Natural logarithm. NaN for negative arguments, −∞ at 0.
+///
+/// # Cost
+/// An exact product, a polynomial of degree 6 and a lookup.
+#[inline]
+pub fn ln(x: f64) -> f64 {
+    if let Some(special) = logarithm_of_special(x) {
+        return special;
+    }
+    let (hi, lo) = ln_double(x);
+    hi + lo
+}
+
+/// Logarithm to base 2: ln x / ln 2, both as double-doubles; exact for a power of two.
+///
+/// # Cost
+/// As [`ln`], and a product of double-doubles.
+#[inline]
+pub fn log2(x: f64) -> f64 {
+    if let Some(special) = logarithm_of_special(x) {
+        return special;
+    }
+    let (hi, lo) = mul_double(ln_double(x), INVERSE_LN_2);
+    hi + lo
+}
+
+/// Logarithm to base 10: ln x / ln 10, both as double-doubles.
+///
+/// # Cost
+/// As [`log2`].
+#[inline]
+pub fn log10(x: f64) -> f64 {
+    if let Some(special) = logarithm_of_special(x) {
+        return special;
+    }
+    let (hi, lo) = mul_double(ln_double(x), INVERSE_LN_10);
+    hi + lo
+}
+
+/// The largest integer exponent `pow` multiplies out instead of taking the exponential of the logarithm: 64, six
+/// squarings, which keep the double-double of a power of 10 up to 10²² exact. Depends on nothing else.
+const INTEGER_POWER_LIMIT: f64 = 64.0;
+
+/// The bits of [`INTEGER_POWER_LIMIT`]: the squarings of the base.
+const INTEGER_POWER_BITS: u32 = 7;
+
+/// The largest magnitude of the binary exponent of a base `pow` multiplies out: 14, so that its 64th power lies within
+/// 2^±960, where the exact products of double-doubles neither overflow nor underflow. Depends on
+/// [`INTEGER_POWER_LIMIT`].
+const INTEGER_POWER_EXPONENT: i32 = 14;
+
+/// `a`^`n` for a positive normal `a` with |exponent| ≤ [`INTEGER_POWER_EXPONENT`] and 1 ≤ n ≤
+/// [`INTEGER_POWER_LIMIT`], as a double-double by binary powering: exact while the power has at most 106 bits.
+#[inline]
+fn integer_power(a: f64, n: u32) -> (f64, f64) {
+    let (mut power, mut base, mut n) = ((1.0, 0.0), (a, 0.0), n);
+    for _ in 0..INTEGER_POWER_BITS {
+        if n & 1 == 1 {
+            power = mul_double(power, base);
+        }
+        base = mul_double(base, base);
+        n >>= 1;
+    }
+    power
+}
+
+/// `x` to the power `y`, with the special cases of IEEE 754: 1 for y = ±0 or x = 1 (also NaN for the other); ±0 and ±∞
+/// for x = ±0 and x = ±∞ by the signs and the parity of an odd integer y; 1 for x = −1 and y = ±∞; NaN for a negative
+/// x and a y that is not an integer. An integer y up to [`INTEGER_POWER_LIMIT`] multiplies out, exact where the result
+/// is, e.g. 10³ = 1000.
+///
+/// # Cost
+/// As [`ln`] and [`exp`], a few exact products more.
+#[inline]
+pub fn pow(x: f64, y: f64) -> f64 {
+    if y == 0.0 || x == 1.0 {
+        return 1.0;
+    }
+    if x.is_nan() || y.is_nan() {
+        return x + y;
+    }
+    let integer = y == y.trunc();
+    // An f64 of 2⁵³ or more is even.
+    let odd = integer && y.abs() < 2.0 * (1u64 << FRACTION_BITS) as f64 && (y as i64) % 2 != 0;
+    let ax = x.abs();
+    if y.is_infinite() {
+        return if ax == 1.0 {
+            1.0
+        } else if (ax < 1.0) == (y > 0.0) {
+            0.0
+        } else {
+            f64::INFINITY
+        };
+    }
+    let negative = x.is_sign_negative() && odd;
+    let signed = |v: f64| if negative { -v } else { v };
+    if ax == 0.0 {
+        return signed(if y < 0.0 { f64::INFINITY } else { 0.0 });
+    }
+    if ax.is_infinite() {
+        return signed(if y < 0.0 { 0.0 } else { f64::INFINITY });
+    }
+    if x < 0.0 && !integer {
+        return f64::NAN;
+    }
+    if integer && y.abs() <= INTEGER_POWER_LIMIT && ax >= f64::MIN_POSITIVE {
+        let e = exponent_of(ax);
+        if (-INTEGER_POWER_EXPONENT..=INTEGER_POWER_EXPONENT).contains(&e) {
+            let (hi, lo) = integer_power(ax, y.abs() as u32);
+            let value = if y > 0.0 {
+                hi + lo
+            } else {
+                // 1 / (hi + lo), the quotient corrected by its residual.
+                let q = 1.0 / hi;
+                let (p, pe) = two_product(hi, q);
+                q + q * (((1.0 - p) - pe) - lo * q)
+            };
+            return signed(value);
+        }
+    }
+    let (hi, lo) = ln_double(ax);
+    let product = y * hi;
+    if product > EXPONENT_LIMIT {
+        return signed(f64::INFINITY);
+    }
+    if product < -EXPONENT_LIMIT {
+        return signed(0.0);
+    }
+    let (p, pe) = two_product(y, hi);
+    let (a, b) = fast_two_sum(p, pe + y * lo);
+    signed(exp_double(a, b))
+}

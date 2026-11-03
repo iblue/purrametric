@@ -6,7 +6,7 @@
     "name": "Fillet 1",
     "error": "Operation.Blend.Unsupported.Strip"
   },
-  "hash": "0c90a41c29a17766",
+  "hash": "8d2b66b230e6e006",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -19,7 +19,7 @@
       "volume": 19610.520257241264,
       "area": 7411.86865796682,
       "centroid": [
-        -0.06468267719622572,
+        -0.06468267719622581,
         0.03823377936881034,
         3.5
       ],
@@ -69,9 +69,9 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 284,
-        "CurveEvaluations": 6119,
-        "Projections": 1704,
-        "RootSteps": 370,
+        "CurveEvaluations": 5959,
+        "Projections": 1624,
+        "RootSteps": 296,
         "SurfaceEvaluations": 304
       }
     }

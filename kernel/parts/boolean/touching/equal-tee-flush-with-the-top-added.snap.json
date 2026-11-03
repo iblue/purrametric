@@ -16,8 +16,8 @@
       "volume": 22941.000548974785,
       "area": 5311.503837897542,
       "centroid": [
-        2.2162569827936954e-19,
-        -4.290673518688595e-16,
+        3.8784497198889674e-19,
+        -4.312836088516532e-16,
         17.94586597462277
       ],
       "min": [
@@ -68,16 +68,16 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 35,
-        "CurveEvaluations": 5224,
+        "CurveEvaluations": 5209,
         "CurveSurfaceIntersections": 1,
         "FaceIntersections": 2,
         "LeafCopies": 8,
         "NewtonSolves": 212,
         "NewtonSteps": 74,
-        "Projections": 937,
+        "Projections": 936,
         "QuadratureIntervals": 24,
-        "RootSteps": 1211,
-        "SurfaceEvaluations": 3447,
+        "RootSteps": 1197,
+        "SurfaceEvaluations": 3433,
         "SurfaceIntersections": 2
       }
     }

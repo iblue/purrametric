@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "956438bd463ce788",
+  "hash": "53e94ab2acaca355",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -18,7 +18,7 @@
       "centroid": [
         30.745418786893055,
         -0.8923213126265611,
-        5.205160566101509e-9
+        5.205160555844292e-9
       ],
       "min": [
         0.0,
@@ -28,7 +28,7 @@
       "max": [
         92.00000000095896,
         45.000000000000014,
-        30.000000009385182
+        30.000000009385186
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Circle 3), Extrude 2 · Side(Sketch 2 / Circle 4), Extrude 3 · Side(Sketch 3 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))›",
@@ -191,13 +191,13 @@
       "counters": {
         "CandidatePairs": 21,
         "Classifications": 278,
-        "CurveEvaluations": 5710,
+        "CurveEvaluations": 5810,
         "CurveSurfaceIntersections": 9,
         "FaceIntersections": 8,
         "LeafCopies": 9,
-        "Projections": 1548,
+        "Projections": 1598,
         "QuadratureIntervals": 34,
-        "RootSteps": 14,
+        "RootSteps": 34,
         "SurfaceEvaluations": 3237,
         "SurfaceIntersections": 8
       }

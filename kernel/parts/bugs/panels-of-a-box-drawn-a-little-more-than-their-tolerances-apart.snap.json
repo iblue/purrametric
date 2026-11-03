@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "7a3b5ff8c7adc96d",
+  "hash": "e6ae00911944d7fc",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 12), Extrude 1 · Side(Sketch 1 / Line 13), Extrude 1 · Side(Sketch 1 / Line 14), Extrude 1 · Side(Sketch 1 / Line 44), Extrude 1 · Side(Sketch 1 / Line 47), Extrude 1 · Side(Sketch 1 / Arc 2))›",
@@ -251,7 +251,7 @@
       "vertices": 16,
       "genus": 0,
       "volume": 281.13295244040376,
-      "area": 299.6931762311215,
+      "area": 299.69317623112147,
       "centroid": [
         -2.5,
         10.000005158008676,

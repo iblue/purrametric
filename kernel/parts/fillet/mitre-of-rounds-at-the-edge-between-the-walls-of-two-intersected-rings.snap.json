@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "83a3069247a581dd",
+  "hash": "748f9d358c3fc9d5",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 15,
       "vertices": 10,
       "genus": 0,
-      "volume": 653829.9306363553,
-      "area": 54410.34111063276,
+      "volume": 653829.9306363573,
+      "area": 54410.34111063291,
       "centroid": [
-        -13.285219115119096,
-        -66.49093679205762,
-        19.423127278015297
+        -13.285219115119261,
+        -66.49093679205782,
+        19.42312727801535
       ],
       "min": [
         -124.74510294264411,
         -238.09515714460167,
-        -6.071914248050955
+        -6.071914248050998
       ],
       "max": [
-        70.02267768573377,
+        70.02267768573375,
         9.693520801399274,
-        49.02436220092072
+        49.024362200921004
       ],
       "faceNames": [
         "Fillet 9 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 1)) ‹Revolve 1: Twin, Rank 1›)",
@@ -70,19 +70,19 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 217,
-        "CurveEvaluations": 48189,
+        "CurveEvaluations": 48234,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
         "LeafCopies": 11,
         "MarchingSteps": 1124,
-        "NewtonSolves": 2628,
+        "NewtonSolves": 2630,
         "NewtonSteps": 2680,
-        "Projections": 2677,
+        "Projections": 2691,
         "QuadratureIntervals": 706,
-        "RootSteps": 5600,
+        "RootSteps": 5625,
         "SubdivisionPairs": 179,
-        "SurfaceEvaluations": 35748,
+        "SurfaceEvaluations": 35745,
         "SurfaceIntersections": 9
       }
     },
@@ -90,19 +90,19 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 50,
-        "CurveEvaluations": 43826,
+        "CurveEvaluations": 42387,
         "CurveSurfaceIntersections": 68,
-        "Fits": 8,
+        "Fits": 7,
         "LeafCopies": 20,
-        "MarchingSteps": 1132,
-        "NewtonSolves": 4729,
-        "NewtonSteps": 5752,
+        "MarchingSteps": 1068,
+        "NewtonSolves": 4445,
+        "NewtonSteps": 5259,
         "NotConverged": 23,
-        "Projections": 4096,
-        "QuadratureIntervals": 1336,
-        "RootSteps": 8258,
+        "Projections": 4161,
+        "QuadratureIntervals": 1334,
+        "RootSteps": 7906,
         "SubdivisionPairs": 1524,
-        "SurfaceEvaluations": 76887,
+        "SurfaceEvaluations": 72377,
         "SurfaceIntersections": 5
       }
     }

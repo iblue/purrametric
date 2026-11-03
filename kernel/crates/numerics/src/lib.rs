@@ -41,6 +41,7 @@ mod bit_hash;
 mod box_tree;
 mod boxes;
 mod compare;
+mod exact;
 mod graphs;
 mod hasher;
 mod linalg;

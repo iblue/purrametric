@@ -16,7 +16,7 @@
       "volume": 132231.99789849462,
       "area": 42982.85458246151,
       "centroid": [
-        -0.2268013402635751,
+        -0.22680134026357596,
         -16.2768526843686,
         -1.5565748796693686e-15
       ],
@@ -90,12 +90,12 @@
       "counters": {
         "CandidatePairs": 45,
         "Classifications": 64,
-        "CurveEvaluations": 1747,
+        "CurveEvaluations": 1748,
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 15,
         "LeafCopies": 5,
         "Projections": 388,
-        "RootSteps": 1064,
+        "RootSteps": 1065,
         "SubdivisionPairs": 14,
         "SurfaceEvaluations": 650,
         "SurfaceIntersections": 15

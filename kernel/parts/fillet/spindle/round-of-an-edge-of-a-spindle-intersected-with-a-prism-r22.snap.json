@@ -6,7 +6,7 @@
     "name": "Fillet 22",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "13470e5ebff89a0c",
+  "hash": "6cd5a87ce27c5dc6",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -16,12 +16,12 @@
       "edges": 6,
       "vertices": 4,
       "genus": 0,
-      "volume": 1969684.5970930748,
-      "area": 97177.97284734724,
+      "volume": 1969684.597093075,
+      "area": 97177.9728473472,
       "centroid": [
-        -1.1139178634359432e-13,
+        -1.05408166055656e-13,
         -78.95300020907409,
-        47.74165762837684
+        47.74165762837685
       ],
       "min": [
         -78.12709814413807,
@@ -82,14 +82,14 @@
       "feature": "Fillet 11",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 5374,
+        "CurveEvaluations": 5380,
         "Fits": 2,
         "LeafCopies": 5,
         "NewtonSolves": 162,
         "NewtonSteps": 57,
-        "Projections": 380,
+        "Projections": 373,
         "QuadratureIntervals": 860,
-        "RootSteps": 313,
+        "RootSteps": 326,
         "SurfaceEvaluations": 20512
       }
     },
@@ -105,17 +105,17 @@
       "counters": {
         "CandidatePairs": 6,
         "Classifications": 17,
-        "CurveEvaluations": 7727,
+        "CurveEvaluations": 7685,
         "CurveSurfaceIntersections": 10,
         "FaceIntersections": 4,
         "Fits": 2,
         "LeafCopies": 7,
         "MarchingSteps": 248,
-        "NewtonSolves": 632,
+        "NewtonSolves": 633,
         "NewtonSteps": 557,
-        "Projections": 501,
+        "Projections": 478,
         "QuadratureIntervals": 1908,
-        "RootSteps": 402,
+        "RootSteps": 380,
         "SubdivisionPairs": 11,
         "SurfaceEvaluations": 8921,
         "SurfaceIntersections": 4

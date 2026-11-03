@@ -26,15 +26,12 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 
 use crate::compare::compare_exact;
+use crate::exact::{fast_two_sum, two_product, two_sum};
 use crate::vector::Vec2;
 
 /// Half the spacing of `f64` numbers at 1: the relative rounding error of a basic operation, 2⁻⁵³. Follows from the
 /// format.
 const EPSILON: f64 = f64::EPSILON / 2.0;
-
-/// Splits an `f64` into two halves of 26 bits for the exact product without fused multiply-add: 2²⁷ + 1, with 27 =
-/// ⌈53 / 2⌉. Follows from the format.
-const SPLITTER: f64 = 134_217_729.0;
 
 /// Relative bound of the rounding error of the orientation in `f64`, (3 + 16 ε) ε: three roundings of the products
 /// and differences, with the second-order terms. Follows from the error analysis of the formula.
@@ -276,44 +273,12 @@ thread_local! {
     });
 }
 
-/// a + b as a rounded sum and its exact error.
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
-    let x = a + b;
-    let bv = x - a;
-    let av = x - bv;
-    (x, (a - av) + (b - bv))
-}
-
-/// a + b as a rounded sum and its exact error, where |a| ≥ |b| (or a is zero).
-fn fast_two_sum(a: f64, b: f64) -> (f64, f64) {
-    let x = a + b;
-    let bv = x - a;
-    (x, b - bv)
-}
-
 /// a − b exactly, as an expansion of two components, smaller first.
 fn two_diff(a: f64, b: f64) -> [f64; DIFFERENCE_PARTS] {
     let x = a - b;
     let bv = a - x;
     let av = x + bv;
     [(a - av) + (bv - b), x]
-}
-
-/// The halves of `a` for the exact product.
-fn split(a: f64) -> (f64, f64) {
-    let c = SPLITTER * a;
-    let big = c - a;
-    let hi = c - big;
-    (hi, a - hi)
-}
-
-/// a · b as a rounded product and its exact error.
-fn two_product(a: f64, b: f64) -> (f64, f64) {
-    let x = a * b;
-    let (ahi, alo) = split(a);
-    let (bhi, blo) = split(b);
-    let err = x - ahi * bhi - alo * bhi - ahi * blo;
-    (x, alo * blo - err)
 }
 
 /// An expansion in a buffer `B` of fixed capacity: the exact value is the sum of its components.
