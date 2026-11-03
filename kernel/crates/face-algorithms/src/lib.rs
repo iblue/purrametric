@@ -55,16 +55,17 @@ pub const CLASSIFY_RETRY_FRACTION: f64 = 0.1;
 
 /// Most moves of the reference point of the point-in-face test.
 ///
-/// Twice to each side, together at most two tenths from the middle, so still on the lane. More degeneracies on one
-/// lane violate the minimum size.
+/// Twice to each side, together at most two tenths from the middle, so still on the lane. A degeneracy shared by
+/// these reference points is tried from another lane, then with crossings resolved at the spatial resolution.
 pub const CLASSIFY_MAX_RETRIES: usize = 4;
 
 /// The tolerance in the parameter plane with which the path of the point-in-face test meets the lanes: the linear
 /// resolution, taken as if (u, v) were millimetres.
 ///
 /// It decides only whether a crossing is clean; a path that passes within it of a vertex, touches a lane or runs
-/// along one is retried from another reference point, so its unit does not change a result. Depends on the linear
-/// resolution.
+/// along one is retried from another reference point. If every coarse path is degenerate, classification retries
+/// with the spatial resolution divided by a Lipschitz bound of the surface, so a large parameter scale cannot hide
+/// a point clear of the boundary in space. Depends on the linear resolution.
 pub const UV_CROSSING_TOL: f64 = LINEAR_RESOLUTION;
 
 /// Where a point lies relative to a face.
@@ -267,6 +268,8 @@ pub trait FaceAlgorithmsFaceRef {
     /// crossings of the path from a reference point in the middle of the first lane to (u, v) with the lanes of every
     /// loop, shifted by the periods where they can reach the path: 0 is inside, −1 outside. A path through a vertex,
     /// touching or along a lane is retried from a reference point moved by [`CLASSIFY_RETRY_FRACTION`] of the lane.
+    /// If every lane leaves the coarse paths degenerate, the crossings are resolved again with the spatial
+    /// resolution divided by a bound of the surface's stretch over the face and the point, where that is finer.
     /// Without loops every point is inside.
     ///
     /// # Errors
@@ -275,7 +278,7 @@ pub trait FaceAlgorithmsFaceRef {
     ///
     /// # Cost
     /// O(lanes × shifts by periods) intersections in the parameter plane, without allocation besides the results of
-    /// the intersections.
+    /// the intersections. Only where all coarse paths fail, one Lipschitz bound of the surface and the paths again.
     fn classify(self, uv: Vec2) -> Containment;
 
     /// As [`FaceAlgorithmsFaceRef::classify`], with the lanes near the point and the paths found through `index`, for

@@ -1176,6 +1176,26 @@ fn a_point_beyond_a_face_narrower_in_the_parameter_plane_than_its_tolerance_is_o
 }
 
 #[test]
+fn a_point_just_beyond_a_corner_has_the_same_class_in_every_periodic_copy() {
+    // The step beyond u = 0.2 is 4.9e-4 in space on this cylinder, well outside the vertex tolerance, but only
+    // 6e-6 in the parameter plane. A path a whole period long can graze the corner within its crossing tolerance;
+    // resolving the crossings at the spatial resolution distinguishes that near miss from a touch.
+    let mut world = World::new();
+    for side_first in [false, true] {
+        let id = mantle_strip(&mut world, 82.0, 0.2, (0.0, 0.26), side_first);
+        let face = world.face(id);
+        for turn in [-2.0, -1.0, 0.0, 1.0, 2.0] {
+            for offset in [6e-6, 0.1] {
+                let uv = Vec2::new(0.2 + offset + turn * TAU, 0.26);
+                assert_eq!(face.classify(uv), Containment::Outside, "{uv:?}");
+                let index = LaneIndex::new(face);
+                assert_eq!(face.classify_with(uv, &index), Containment::Outside, "indexed {uv:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_other_points() {
     // A strip of a cylinder of radius 10 about z, 0.006 wide in u, crosses the plane z = 0 in an arc 0.06 long. A
     // square on the plane lies outside the cylinder, its side along the tangent at the middle of the arc: the arc

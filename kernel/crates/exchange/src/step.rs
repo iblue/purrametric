@@ -545,7 +545,7 @@ impl Reader<'_> {
     fn face(&mut self, number: u64, along: bool) -> Result<BoundaryFace, StepError> {
         let attributes = Attributes::of(self.file, number, "ADVANCED_FACE")?;
         let bounds = attributes.references(position::FACE_BOUNDS)?;
-        let surface = self.surface(attributes.reference(position::FACE_SURFACE)?)?;
+        let (surface, surface_facing) = self.surface(attributes.reference(position::FACE_SURFACE)?)?;
         let same_sense = attributes.flag(position::FACE_SAME_SENSE)?;
         let mut loops = Vec::with_capacity(bounds.len());
         for bound in bounds {
@@ -567,9 +567,9 @@ impl Reader<'_> {
             loops.push(lanes);
         }
         let facing = if same_sense == along {
-            Facing::Outward
+            surface_facing
         } else {
-            Facing::Inward
+            surface_facing.reversed()
         };
         Ok(BoundaryFace { surface, facing, loops })
     }
@@ -684,16 +684,24 @@ impl Reader<'_> {
         Ok(value)
     }
 
-    /// A surface.
-    fn surface(&self, number: u64) -> Result<Surface, StepError> {
+    /// A surface and the facing of its STEP normal against the normal of its kernel representation.
+    ///
+    /// The inner sheet of a degenerate torus is represented with a negative major radius. The change of parameters
+    /// u' = u + π, v' = π − v preserves the points and reverses the orientation. Its faces therefore reverse their
+    /// facing, while their loops keep their direction in space. Rejected: changing the radius alone, which selects
+    /// the complement of the trimmed face and can put the lower boundary of a band above its upper boundary.
+    fn surface(&self, number: u64) -> Result<(Surface, Facing), StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
         if instance.part("B_SPLINE_SURFACE_WITH_KNOTS").is_some() {
-            return self.spline_surface(number, instance);
+            return self
+                .spline_surface(number, instance)
+                .map(|surface| (surface, Facing::Outward));
         }
         let (name, attributes) = Attributes::simple_entity(number, instance, "the parameters of a surface")?;
         let frame = || self.placement_frame(attributes);
         let size = |index: usize| self.length(attributes, index);
-        Ok(match name {
+        let mut facing = Facing::Outward;
+        let surface = match name {
             "PLANE" => Surface::Plane(Plane::new(frame()?)),
             "CYLINDRICAL_SURFACE" => Surface::Cylinder(Cylinder::new(frame()?, size(position::FIRST_SIZE)?)),
             "CONICAL_SURFACE" => {
@@ -729,6 +737,9 @@ impl Reader<'_> {
                 // The degenerate torus keeps its inner part (a lemon) unless select_outer; the kernel writes the lemon
                 // with a negative major radius.
                 let inner = name == "DEGENERATE_TOROIDAL_SURFACE" && !attributes.flag(position::SELECT_OUTER)?;
+                if inner {
+                    facing = Facing::Inward;
+                }
                 let major = if inner { -major } else { major };
                 if compare_exact(
                     major,
@@ -741,7 +752,8 @@ impl Reader<'_> {
                 Surface::Torus(Torus::new(frame()?, major, minor))
             }
             other => return Err(StepError::Unsupported(number, other.to_string())),
-        })
+        };
+        Ok((surface, facing))
     }
 
     /// A curve.
@@ -1252,6 +1264,69 @@ mod tests {
     }
 
     #[test]
+    fn the_inner_sheet_of_a_degenerate_torus_preserves_the_trimmed_solid() {
+        // R = 3, r = 5, cut at z = ±3: the tube circle has radial offset 4 at each cap. The inner sheet is a
+        // lemon of radius 1 at the caps and 2 at its equator; the outer sheet has radii 7 and 8 respectively.
+        // Both share the same circle in a meridian, so their volumes and areas follow by integrating that circle.
+        let pi = std::f64::consts::PI;
+        let angle = pm_numerics::asin(3.0 / 5.0);
+        for outer in [false, true] {
+            let flag = if outer { ".T." } else { ".F." };
+            let radius = if outer { 7.0 } else { 1.0 };
+            let data = format!(
+                "#1=CARTESIAN_POINT('',(0.,0.,0.));\n\
+                 #2=CARTESIAN_POINT('',(0.,0.,-3.));\n\
+                 #3=CARTESIAN_POINT('',(0.,0.,3.));\n\
+                 #4=DIRECTION('',(0.,0.,1.));\n\
+                 #5=DIRECTION('',(1.,0.,0.));\n\
+                 #6=AXIS2_PLACEMENT_3D('',#1,#4,#5);\n\
+                 #7=AXIS2_PLACEMENT_3D('',#2,#4,#5);\n\
+                 #8=AXIS2_PLACEMENT_3D('',#3,#4,#5);\n\
+                 #9=DEGENERATE_TOROIDAL_SURFACE('',#6,3.,5.,{flag});\n\
+                 #10=CIRCLE('',#7,{radius:?});\n\
+                 #11=CIRCLE('',#8,{radius:?});\n\
+                 #12=CARTESIAN_POINT('',({radius:?},0.,-3.));\n\
+                 #13=CARTESIAN_POINT('',({radius:?},0.,3.));\n\
+                 #14=VERTEX_POINT('',#12);\n\
+                 #15=VERTEX_POINT('',#13);\n\
+                 #16=EDGE_CURVE('',#14,#14,#10,.T.);\n\
+                 #17=EDGE_CURVE('',#15,#15,#11,.T.);\n\
+                 #18=ORIENTED_EDGE('',*,*,#16,.T.);\n\
+                 #19=ORIENTED_EDGE('',*,*,#17,.F.);\n\
+                 #20=ORIENTED_EDGE('',*,*,#16,.F.);\n\
+                 #21=ORIENTED_EDGE('',*,*,#17,.T.);\n\
+                 #22=EDGE_LOOP('',(#18));\n\
+                 #23=EDGE_LOOP('',(#19));\n\
+                 #24=EDGE_LOOP('',(#20));\n\
+                 #25=EDGE_LOOP('',(#21));\n\
+                 #26=FACE_BOUND('',#22,.T.);\n\
+                 #27=FACE_BOUND('',#23,.T.);\n\
+                 #28=FACE_BOUND('',#24,.T.);\n\
+                 #29=FACE_BOUND('',#25,.T.);\n\
+                 #30=PLANE('',#7);\n\
+                 #31=PLANE('',#8);\n\
+                 #32=ADVANCED_FACE('',(#26,#27),#9,{flag});\n\
+                 #33=ADVANCED_FACE('',(#28),#30,.F.);\n\
+                 #34=ADVANCED_FACE('',(#29),#31,.T.);\n\
+                 #35=CLOSED_SHELL('',(#32,#33,#34));\n\
+                 #36=MANIFOLD_SOLID_BREP('',#35);\n"
+            );
+            let text = file(&(context(true) + &data));
+            let (world, bodies) = read(&text).expect("the capped torus imports");
+            assert_eq!(bodies.len(), 1);
+            assert_eq!(world.deep_check(None), vec![]);
+            let cross_term = 72.0 + 150.0 * angle;
+            let expected_volume = pi * (186.0 + if outer { cross_term } else { -cross_term });
+            assert!((volume(&world, bodies[0]) - expected_volume).abs() < 1e-8);
+            let expected_area = 60.0 * pi * (1.0 + if outer { angle } else { -angle }) + 2.0 * pi * radius * radius;
+            let body = world.body(bodies[0]);
+            assert!((body.area(1e-9).expect("the area converges") - expected_area).abs() < 1e-8);
+            let mass = body.mass_properties(1e-9).expect("the mass converges");
+            assert!(mass.centroid.length() < 1e-9, "the solid is symmetric about the origin");
+        }
+    }
+
+    #[test]
     fn faces_and_bounds_against_their_surfaces_and_loops_read_the_same() {
         let text = file(&(context(true) + &box_instances(Vec3::new(2.0, 3.0, 4.0), true)));
         let (world, bodies) = read(&text).expect("reads");
@@ -1364,7 +1439,8 @@ mod tests {
              (1,1,1,1,1,1,1,1,1,1,1),(2,2),(0.,1.,2.,3.,4.,5.,6.,7.,8.,9.,10.),(0.,1.),.UNSPECIFIED.);"
         );
         let file = geometry(&data);
-        let surface = reader(&file).surface(5).expect("reads");
+        let (surface, facing) = reader(&file).surface(5).expect("reads");
+        assert_eq!(facing, Facing::Outward);
         assert_eq!(surface.periods(), (Some(4.0), None));
         // As for the closed curve: at u = 3 STEP blends the points 0 to 2 with 1/6, 4/6, 1/6, here at the height v.
         let at =
@@ -1394,7 +1470,8 @@ mod tests {
                     GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(((1.,1.),(3.,1.))) \
                     REPRESENTATION_ITEM('') SURFACE() );\n";
         let file = geometry(data);
-        let surface = reader(&file).surface(5).expect("reads");
+        let (surface, facing) = reader(&file).surface(5).expect("reads");
+        assert_eq!(facing, Facing::Outward);
         assert!(surface.eval(0.5, 0.0).dist(Vec3::new(1.5, 0.0, 0.0)) < 1e-12);
         assert!(surface.eval(1.0, 1.0).dist(Vec3::new(2.0, 2.0, 0.0)) < 1e-12);
         // A weight per control point, and rows of equal length.

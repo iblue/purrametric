@@ -1,23 +1,23 @@
 # Library
 
-10000 parts, 5197 supported.
+10000 parts, 5195 supported.
 
 | Outcome | Parts |
 |---|---|
-| Bug | 3 |
-| Built | 41 |
-| Correct | 4671 |
+| Bug | 1 |
+| Built | 42 |
+| Correct | 4686 |
 | FeatureFailed | 156 |
-| ReferenceFailed | 152 |
+| ReferenceFailed | 136 |
 | TranslationFailed | 174 |
-| Unsupported | 4803 |
+| Unsupported | 4805 |
 
-Correct among the supported parts: 89.9 %.
+Correct among the supported parts: 90.2 %.
 
 ## Regressions
 
 
-0 regressions, 292 improvements.
+0 regressions, 15 improvements.
 
 ## Unsupported
 
@@ -80,14 +80,13 @@ Correct among the supported parts: 89.9 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 3 | Extrude Internal.Inconsistent | 00268776 |
+| 1 | Extrude Internal.Inconsistent | 00772675 |
 
 ## ReferenceFailed
 
 | Parts | Reason | Example |
 |---|---|---|
 | 100 | Unsupported( | 00026385 |
-| 16 | panic | 00082683 |
 | 12 | Import(Fit { face | 00045122 |
 | 12 | Import(OutOfTolerance { cell | 00026188 |
 | 9 | Import(VertexOffCurve { edge | 00306480 |
@@ -104,6 +103,7 @@ Correct among the supported parts: 89.9 %.
 | 1 | 1 bodies (1 solids) instead of 2 solids | 00863512 |
 | 1 | 1 bodies (1 solids) instead of 4 solids | 00481651 |
 | 1 | 2 bodies (2 solids) instead of 16 solids | 00223807 |
+| 1 | 3 bodies (3 solids) instead of 1 solids | 00379937 |
 | 1 | 3 bodies (3 solids) instead of 2 solids | 00741640 |
 | 1 | 3 bodies (3 solids) instead of 4 solids | 00405817 |
 | 1 | 3 bodies (3 solids) instead of 9 solids | 00496136 |
@@ -116,18 +116,18 @@ Correct among the supported parts: 89.9 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 10700 | Correct |
-| 00751904 | 6033 | Unsupported |
-| 00380763 | 5473 | ReferenceFailed |
-| 00229646 | 5010 | Unsupported |
-| 00620643 | 4586 | Built |
-| 00898553 | 2924 | Correct |
-| 00646310 | 2908 | ReferenceFailed |
-| 00945693 | 2812 | ReferenceFailed |
-| 00126918 | 2759 | Correct |
-| 00730930 | 2670 | FeatureFailed |
-| 00297916 | 2361 | Unsupported |
-| 00888582 | 2236 | Correct |
-| 00010215 | 2098 | Correct |
-| 00372350 | 2041 | FeatureFailed |
-| 00013409 | 1994 | Unsupported |
+| 00546993 | 9455 | Correct |
+| 00380763 | 6645 | ReferenceFailed |
+| 00229646 | 6209 | Unsupported |
+| 00751904 | 5675 | Unsupported |
+| 00620643 | 4328 | Built |
+| 00297916 | 3116 | Unsupported |
+| 00126918 | 2762 | Correct |
+| 00646310 | 2721 | ReferenceFailed |
+| 00898553 | 2707 | Correct |
+| 00010215 | 2560 | Correct |
+| 00945693 | 2554 | ReferenceFailed |
+| 00888582 | 2398 | Correct |
+| 00372350 | 2395 | FeatureFailed |
+| 00061682 | 2188 | Unsupported |
+| 00730930 | 2155 | FeatureFailed |

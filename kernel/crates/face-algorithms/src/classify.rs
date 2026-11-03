@@ -13,8 +13,9 @@ use pm_geometry::{Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_meeti
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Comparison, Range, Vec2, atan2, classify as classify_value, compare_exact, compare_with_tolerance,
-    equal_exact, is_tangent_within, larger_exact, parameter_resolution_at,
+    Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, atan2, classify as classify_value, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, is_tangent_within, larger_exact, parameter_resolution_at,
+    parameter_step,
 };
 use pm_topology::LanePos;
 use pm_trace::{Counter, Module, Trace};
@@ -54,14 +55,14 @@ pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opti
     // extension of that lane could not be classified from there. With an index the lanes nearest to the point come
     // first: any lane serves as the reference, and a short path crosses few lanes (in a plate with thousands of holes
     // the path from the first lane would cross dozens).
-    let from = |reference: LanePos| -> Option<Containment> {
+    let from = |reference: LanePos, tol: f64| -> Option<Containment> {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
         let middle = (t0 + t1) / 2.0;
         (0..=CLASSIFY_MAX_RETRIES).find_map(|attempt| {
             let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
             let start = source.lane_pcurve(reference).eval(t);
-            match crossing_sum(source, start, uv, reference, index)? {
+            match crossing_sum(source, start, uv, reference, index, tol)? {
                 0 => Some(Containment::Inside),
                 -1 => Some(Containment::Outside),
                 sum => inconsistent(
@@ -71,10 +72,32 @@ pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opti
             }
         })
     };
-    match index {
-        Some(ix) => ix.nearest_first(uv).find_map(from),
-        None => source.lanes().find_map(from),
-    }
+    let paths = |tol| match index {
+        Some(ix) => ix.nearest_first(uv).find_map(|reference| from(reference, tol)),
+        None => source.lanes().find_map(|reference| from(reference, tol)),
+    };
+    paths(UV_CROSSING_TOL).or_else(|| {
+        // A fixed distance in the parameter plane can cover more than the edge tolerance in space. If every path
+        // grazes a vertex or a lane in that wider band, resolve the crossings at the spatial resolution instead:
+        // a Lipschitz bound L gives |S(p) - S(q)| <= L |p - q|, hence a parameter tolerance of LINEAR_RESOLUTION / L.
+        // The bound is measured only after all coarse paths failed, and the boundary decision in space stays final.
+        let surface = source.surface();
+        let range = source.uv_box().union(&Box2::from_points([uv]));
+        let domain = surface.domain(range).range;
+        // Derivative bounds require the whole rectangle, including the point being classified, in the domain.
+        if !domain.contains(range.min) || !domain.contains(range.max) {
+            return None;
+        }
+        let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(range)?)?;
+        match compare_parameters(tol, 0.0) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
+        }
+        match compare_parameters(tol, UV_CROSSING_TOL) {
+            Comparison::Less => paths(tol),
+            Comparison::Within | Comparison::Greater => None,
+        }
+    })
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
@@ -130,14 +153,14 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 /// which decided the boundary before: on a cylinder of radius 2 a point 1.3·10⁻⁵ from an edge along u lies
 /// 6.6·10⁻⁶ from its lane. Every path to it ends at the lane, and were that degenerate, no path would decide. The
 /// hit at the end counts if the point lies on the side of the lane the path turned to: then the path crossed it.
-/// Rejected: a tolerance in (u, v) scaled by the largest length of a unit step of the surface, which would keep such
-/// a point clear of its lanes but costs a measurement of the surface per test. The start alike: on a face narrower in
+/// The coarse paths use [`UV_CROSSING_TOL`]; if none decides, [`attempt_in`] scales it to the spatial resolution.
+/// The start alike: on a face narrower in
 /// (u, v) than [`UV_CROSSING_TOL`] (a sliver 1.3·10⁻⁵ wide in u on a cylinder of radius 82, 10⁻³ in space) the
 /// middle of the reference lane lies within it of the lane across, and the path leaving away from that lane meets it
 /// at its start. The hit there counts if the start lies on the side of the lane the path turned away from.
 ///
 /// The path also runs along a lane where it meets it at an angle within what the curvature of the lane leaves open
-/// ([`is_tangent_within`] with [`UV_CROSSING_TOL`], the path being straight): there the lane, bending, crosses back
+/// ([`is_tangent_within`] with `tol`, the path being straight): there the lane, bending, crosses back
 /// within about the tolerance, and the two crossings are one hit whose tangent may be that of either. Decision: the
 /// same test as for curves leaving a vertex in the imprinting, rejected the angular resolution alone. Where a lane
 /// bends sharply (the tip of an intersection of two cylinders of nearly equal radii), a path from its middle across
@@ -148,10 +171,11 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
     end: Vec2,
     reference: LanePos,
     index: Option<&LaneIndex>,
+    tol: f64,
 ) -> Option<i32> {
     let path = end - start;
     let length = path.length();
-    match classify_value(length, UV_CROSSING_TOL) {
+    match classify_value(length, tol) {
         // A path not longer than the tolerance meets every lane near it at its start and its end: degenerate. A
         // length is not negative.
         Comparison::Less | Comparison::Within => return None,
@@ -160,12 +184,12 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
     let direction = path * (1.0 / length);
     let reference_edge = source.lane_edge(reference).id();
     let mut sum = 0;
-    for_each_hit(source, start, direction, length, index, |hit| {
+    for_each_hit(source, start, direction, length, index, tol, |hit| {
         let tangent = source.uv_tangent(hit.lane, hit.s);
         let turn = tangent.cross(direction);
         let angle = atan2(turn.abs(), tangent.dot(direction).abs());
         let curvature = source.uv_curvature(hit.lane, hit.s).unwrap_or(0.0);
-        if is_tangent_within(angle, curvature, UV_CROSSING_TOL) {
+        if is_tangent_within(angle, curvature, tol) {
             return None;
         }
         // The path is not tangent to the lane (tested just before): the angle between them exceeds the angular
@@ -175,7 +199,8 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
             0.0,
             "the cross product of a path and a lane it is not tangent to, which is not zero",
         ) == Ordering::Greater;
-        if !hit.shifted && at_path_start(hit.t) && source.lane_edge(hit.lane).id() == reference_edge {
+        let at_start = at_path_start(hit.t, tol);
+        if !hit.shifted && at_start && source.lane_edge(hit.lane).id() == reference_edge {
             if hit.contact == Contact::Tangential {
                 // The path leaves along the lane: which side it takes is not decided by the tangents.
                 return None;
@@ -189,7 +214,7 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
         if hit.contact == Contact::Tangential || hit.at_vertex {
             return None;
         }
-        if at_path_start(hit.t) {
+        if at_start {
             // The start lies within the tolerance of another lane in (u, v), on a face narrower there than it: the
             // path crossed that lane only if the start lies on the side the path turned away from. On the lane
             // itself the side is not decided, and the path is degenerate.
@@ -202,7 +227,7 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
                 return Some(());
             }
         }
-        match compare_with_tolerance(hit.t, length, UV_CROSSING_TOL) {
+        match compare_with_tolerance(hit.t, length, tol) {
             // The point lies off the boundary in space (decided before), but within the tolerance of the lane in
             // (u, v): the path crossed it if the point lies on the side the path turned to. On the lane itself the
             // side is not decided, and the path is degenerate. The intersection reports meetings on the segment
@@ -227,10 +252,10 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
 }
 
 /// True if the hit at the arc length `t` along a path of the point-in-face test lies at its start: within
-/// [`UV_CROSSING_TOL`] of it. The intersection reports meetings on the segment [0, length], so none lies before its
-/// start by more than the tolerance; were one there, it would lie at the start as well.
-fn at_path_start(t: f64) -> bool {
-    match classify_value(t, UV_CROSSING_TOL) {
+/// `tol` of it in the parameter plane. The intersection reports meetings on the segment [0, length], so none lies
+/// before its start by more than the tolerance; were one there, it would lie at the start as well.
+fn at_path_start(t: f64, tol: f64) -> bool {
+    match classify_value(t, tol) {
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     }
@@ -283,23 +308,25 @@ pub(crate) struct UvHit {
 
 /// Visits the hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop
 /// shifted by the multiples of the periods of the surface at which its range can reach the segment; empty if the
-/// segment runs along a lane, an intersection fails or `visit` returns empty, which ends the visit. With `index`
+/// segment runs along a lane, an intersection fails or `visit` returns empty, which ends the visit. `tol` bounds
+/// distances in the parameter plane. With `index`
 /// (built over `source`), the lanes whose box, shifted by a multiple of the periods at which the range of all lanes
 /// can reach the segment, meets it: the same lanes and shifts.
 ///
 /// # Cost
 /// An intersection per lane and shift whose box meets the segment; no allocation besides the results of the
 /// intersections (and the queries of the trees of `index`).
-pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
+fn for_each_hit<'w, S: FaceSource<'w>>(
     source: S,
     start: Vec2,
     direction: Vec2,
     length: f64,
     index: Option<&LaneIndex>,
+    tol: f64,
     mut visit: impl FnMut(UvHit) -> Option<()>,
 ) -> Option<()> {
     let segment = PCurve::Line2(Line2::new(start, direction));
-    let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
+    let reach = Box2::from_points([start, start + direction * length]).expanded(tol);
     let periods = source.surface().periods();
     let mut lane_hits = |lane: LanePos, shift: Vec2| -> Option<()> {
         let edge = source.lane_edge(lane);
@@ -311,13 +338,13 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
             "a shift by whole periods, exactly 0 where there is none",
         );
         let pcurve = if unshifted { base.clone() } else { base.shifted(shift) };
-        let points = segment_meets(&segment, reach, length, &pcurve, t0, t1)?;
+        let points = segment_meets(&segment, reach, length, &pcurve, t0, t1, tol)?;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
-        let wound = edge.is_ring() && !pcurve.eval(t1).coincides(pcurve.eval(t0), UV_CROSSING_TOL);
+        let wound = edge.is_ring() && !pcurve.eval(t1).coincides(pcurve.eval(t0), tol);
         for p in &points {
             let at = p.position.xy();
-            let near = |t: f64| pcurve.eval(t).coincides(at, UV_CROSSING_TOL);
+            let near = |t: f64| pcurve.eval(t).coincides(at, tol);
             if wound && near(t1) {
                 continue;
             }
@@ -355,8 +382,8 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
 }
 
 /// The meetings of the line `segment` over [0, `length`] with `pcurve` over [t0, t1], ascending: no meeting if the box
-/// of the curve misses `reach` (the box of the segment grown by [`UV_CROSSING_TOL`]); empty if the segment runs along
-/// the curve or the intersection fails.
+/// of the curve misses `reach` (the box of the segment grown by `tol`); empty if the segment runs along
+/// the curve within `tol` in the parameter plane or the intersection fails.
 fn segment_meets(
     segment: &PCurve,
     reach: Box2,
@@ -364,13 +391,12 @@ fn segment_meets(
     pcurve: &PCurve,
     t0: f64,
     t1: f64,
+    tol: f64,
 ) -> Option<Vec<CurvePoint>> {
     if !pcurve.bounding_box(t0, t1).intersects(&reach) {
         return Some(Vec::new());
     }
-    let x = segment
-        .intersect_pcurve(pcurve, 0.0, length, t0, t1, UV_CROSSING_TOL)
-        .ok()?;
+    let x = segment.intersect_pcurve(pcurve, 0.0, length, t0, t1, tol).ok()?;
     x.overlaps.is_empty().then_some(x.points)
 }
 
@@ -395,8 +421,8 @@ pub(crate) fn first_crossing<'c>(
     for (curve, t0, t1) in curves {
         for shift in shifts(curve.bounding_box(t0, t1), reach, surface.periods()) {
             let shifted = curve.shifted(shift);
-            for p in segment_meets(&segment, reach, length, &shifted, t0, t1)? {
-                if at_path_start(p.t) {
+            for p in segment_meets(&segment, reach, length, &shifted, t0, t1, UV_CROSSING_TOL)? {
+                if at_path_start(p.t, UV_CROSSING_TOL) {
                     continue;
                 }
                 let nearer = first.is_none_or(|f| {
@@ -479,7 +505,7 @@ fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axi
     for level in levels {
         let start = range.min.with_component(level_axis, level);
         let mut cuts: Vec<f64> = vec![0.0, width];
-        let hits = for_each_hit(source, start, direction, width, None, |hit| {
+        let hits = for_each_hit(source, start, direction, width, None, UV_CROSSING_TOL, |hit| {
             cuts.push(hit.t);
             Some(())
         });
