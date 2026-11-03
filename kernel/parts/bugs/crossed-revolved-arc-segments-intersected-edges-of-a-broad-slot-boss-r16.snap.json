@@ -129,16 +129,16 @@
       "feature": "Fillet 22",
       "counters": {
         "Classifications": 45,
-        "CurveEvaluations": 164744,
+        "CurveEvaluations": 164916,
         "Fits": 15,
         "MarchingSteps": 22,
-        "NewtonSolves": 1889,
-        "NewtonSteps": 5854,
+        "NewtonSolves": 1915,
+        "NewtonSteps": 5880,
         "NotConverged": 297,
-        "Projections": 3098,
+        "Projections": 3125,
         "QuadratureIntervals": 24,
         "RootSteps": 2347,
-        "SurfaceEvaluations": 82563
+        "SurfaceEvaluations": 82706
       }
     }
   ]

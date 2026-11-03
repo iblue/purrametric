@@ -468,7 +468,8 @@ num.find-in | 0: t = 4.18872629, f = -3.835e-4
 12: t = 4.18879033, f = 7.490e-7
 13: t = 4.18879027, f = 3.745e-7
 14: t = 4.18879024, f = 1.872e-7
-15: t = 4.18879021, f = 2.665e-15
+15: t = 4.18879022, f = 9.362e-8
+16: t = 4.18879021, f = 2.665e-15
 ssi.touch | touch over [4.188726, 4.188822], f -9.718e-9 .. -1.891e-8: 1 crossings
 ssi.rim-done | zeros at t = [4.188726]
 ssi.rim | circle r=6 along v over [4.1885, 4.1889] at u = 0.0001, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -619,17 +620,8 @@ num.find-in | 0: t = 4.18787743, f = -5.477e-3
 1: t = 4.18970325, f = 5.478e-3
 2: t = 4.18787743, f = -5.477e-3
 3: t = 4.18879033, f = 1.522e-9
-4: t = 4.18879033, f = 2.220e-15
-5: t = 4.18833388, f = -2.739e-3
-6: t = 4.18856211, f = -1.369e-3
-7: t = 4.18867622, f = -6.847e-4
-8: t = 4.18873328, f = -3.423e-4
-9: t = 4.18876180, f = -1.712e-4
-10: t = 4.18877607, f = -8.558e-5
-11: t = 4.18878320, f = -4.279e-5
-12: t = 4.18878677, f = -2.140e-5
-13: t = 4.18878855, f = -1.070e-5
-14: t = 4.18879033, f = -2.665e-15
+4: t = 4.18879033, f = -2.665e-15
+5: t = 4.18879033, f = 2.665e-15
 ssi.joined | 2 zeros joined into 1: f stays within the tolerance between them
 ssi.rim-done | zeros at t = [4.188790]
 ssi.rim | circle r=6 along v over [4.1878, 4.1893] at u = 0.0012, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -755,17 +747,8 @@ num.find-in | 0: t = 4.18787743, f = -5.477e-3
 1: t = 4.18970325, f = 5.478e-3
 2: t = 4.18787743, f = -5.477e-3
 3: t = 4.18879033, f = 1.522e-9
-4: t = 4.18879033, f = 2.220e-15
-5: t = 4.18833388, f = -2.739e-3
-6: t = 4.18856211, f = -1.369e-3
-7: t = 4.18867622, f = -6.847e-4
-8: t = 4.18873328, f = -3.423e-4
-9: t = 4.18876180, f = -1.712e-4
-10: t = 4.18877607, f = -8.558e-5
-11: t = 4.18878320, f = -4.279e-5
-12: t = 4.18878677, f = -2.140e-5
-13: t = 4.18878855, f = -1.070e-5
-14: t = 4.18879033, f = -2.665e-15
+4: t = 4.18879033, f = -2.665e-15
+5: t = 4.18879033, f = 2.665e-15
 ssi.joined | 2 zeros joined into 1: f stays within the tolerance between them
 ssi.rim-done | zeros at t = [4.188790]
 ssi.rim | circle r=6 along v over [4.1885, 4.1893] at u = 6.2826, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -914,7 +897,8 @@ num.find-in | 0: t = 4.18872629, f = -3.835e-4
 12: t = 4.18879033, f = 7.490e-7
 13: t = 4.18879027, f = 3.745e-7
 14: t = 4.18879024, f = 1.872e-7
-15: t = 4.18879021, f = 2.665e-15
+15: t = 4.18879022, f = 9.362e-8
+16: t = 4.18879021, f = 2.665e-15
 ssi.touch | touch over [4.188726, 4.188822], f -9.718e-9 .. -1.891e-8: 1 crossings
 ssi.rim-done | zeros at t = [4.188726]
 ssi.rim | circle r=6 along v over [4.1887, 4.1889] at u = 6.2831, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -1053,12 +1037,12 @@ num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
 ssi.guide | ahead: 58 nodes, step width 0.000 .. 4.218, ended by Singular(67.75645501735085, Vec3 { x: 16.999966448879952, y: 9.222228930761083e-5, z: -5.196133051958439 })
-ssi.guide | behind: 9 nodes, step width 0.001 .. 2.029, ended by Singular(-8.072169586558228, Vec3 { x: 17.00005821733021, y: 0.00016002539502152363, z: -5.196186034497899 })
+ssi.guide | behind: 9 nodes, step width 0.001 .. 2.029, ended by Singular(-8.072169586558264, Vec3 { x: 17.000058217330203, y: 0.00016002539498631696, z: -5.196186034497893 })
 ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [-8.0722, 67.7565], closed: false, seed 0 from its start
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
-ssi.guide | ahead: 9 nodes, step width 0.001 .. 2.029, ended by Singular(8.072169094208542, Vec3 { x: 17.000058382446163, y: -0.00016047933026353307, z: -5.196186129827637 })
+ssi.guide | ahead: 9 nodes, step width 0.001 .. 2.029, ended by Singular(8.072170029785912, Vec3 { x: 17.00005806868221, y: -0.00015961675198430527, z: -5.196185948675934 })
 ssi.guide | behind: 58 nodes, step width 0.000 .. 4.218, ended by Singular(-67.75646537232471, Vec3 { x: 16.999969922128333, y: -8.267551579630927e-5, z: -5.196135057239327 })
 ssi.branch | branch 1: intersection of plane and torus R=20 r=6 over [-67.7565, 8.0722], closed: false, seed 0 from its start
 ssi.skip | start at [18.391037963100366, -7.617817350434648, -5.9992685651556155] lies on a branch already traced
@@ -1197,7 +1181,7 @@ num.newton | 2 unknowns, target 3.83e-12
 7: |r| = 2.629e-10
 8: |r| = 6.469e-11
 9: |r| = 1.518e-11
-10: |r| = 2.968e-12
+10: |r| = 2.970e-12
 ssi.seed | no seed: sin θ = 0.0004, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 3.83e-12
 0: |r| = 2.500e-6
@@ -1210,7 +1194,7 @@ num.newton | 2 unknowns, target 3.83e-12
 7: |r| = 2.629e-10
 8: |r| = 6.469e-11
 9: |r| = 1.518e-11
-10: |r| = 2.968e-12
+10: |r| = 2.969e-12
 ssi.seed | no seed: sin θ = 0.0004, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 6.39e-14
 0: |r| = 4.787e-11
@@ -1288,8 +1272,8 @@ num.newton | 2 unknowns, target 7.33e-13
 2: |r| = 8.279e-12
 3: |r| = 1.542e-15
 ssi.seed | no seed: sin θ = 0.0001, the surfaces do not cut across here or the point lies in a zone of touch
-ssi.skip | start at [16.999402061191788, 0.001629797265456818, -5.19580720181936] lies on a branch already traced
-ssi.skip | start at [16.999402061191788, -0.001629797265458322, -5.19580720181936] lies on a branch already traced
+ssi.skip | start at [16.99940206119179, 0.001629797265456818, -5.19580720181936] lies on a branch already traced
+ssi.skip | start at [16.99940206119179, -0.001629797265458322, -5.19580720181936] lies on a branch already traced
 ssi.skip | start at [16.998671239166086, 0.003653230686540516, -5.195385262500894] lies on a branch already traced
 ssi.skip | start at [16.998671239166086, -0.003653230686531255, -5.195385262500894] lies on a branch already traced
 ssi.skip | start at [16.994681429372655, 0.014604175030691283, -5.193081744543414] lies on a branch already traced
@@ -1333,7 +1317,7 @@ ssi.skip | start at [7.999999999999988, -24.738633753705965, 0.0] lies on a bran
 ssi.skip | start at [5.428945823618674, -13.106634636768964, 1.4843988208348706] lies on a branch already traced
 ssi.skip | start at [5.428945823618671, 13.106634636768966, 1.4843988208348706] lies on a branch already traced
 ssi.skip | start at [5.023303058210357, 25.253849845457466, 1.7185967806381868] lies on a branch already traced
-ssi.skip | start at [5.023303058210356, -25.253849845457466, 1.7185967806381868] lies on a branch already traced
+ssi.skip | start at [5.023303058210356, -25.253849845457466, 1.718596780638188] lies on a branch already traced
 ssi.skip | start at [0.6515307716504638, 24.233884029151493, 4.242640687119285] lies on a branch already traced
 ssi.skip | start at [0.651530771650447, -24.233884029151493, 4.242640687119285] lies on a branch already traced
 ssi.skip | start at [1.4591488077334948e-15, 23.829708431025352, 4.618802153517006] lies on a branch already traced

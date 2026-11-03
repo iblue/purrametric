@@ -6,7 +6,7 @@ fold.facing | normal Vec3 { x: 0.18440339958307508, y: -0.6826385472724237, z: 0
 fold.symmetry | Rotation(Frame { origin: Vec3 { x: 56.61885440349579, y: 0.0, z: 20.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=15, plane; r = 3.5
 fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 11.5, y: -3.5 })
 fold.surface | torus R=11.5 r=3.5
-fold.facing | normal Vec3 { x: 0.18440339958307514, y: -0.6826385472724235, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.18440339958307406, y: -0.6826385472724237, z: 0.7071067811865477 }: reversed false
+fold.facing | normal Vec3 { x: 0.18440339958307514, y: -0.6826385472724235, z: 0.7071067811865477 }, away from the centre Vec3 { x: 0.18440339958307406, y: -0.6826385472724237, z: 0.7071067811865477 }: reversed false
 fold.symmetry | Translation(Vec3 { x: 0.9653966917513286, y: -0.2607857886380899, z: 0.0 }), both supports keep their shape: plane, plane; r = 3.5
 fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 3.5, y: 3.5 })
 fold.surface | cylinder r=3.5
@@ -565,7 +565,7 @@ ssi.rim | circle r=30 along u over [0.9485, 1.4968] at v = 18.5000, f = d ∘ C 
 num.find-in | 0: t = 1.06661401, f = -4.534e-6
 1: t = 1.06661506, f = 1.595e-6
 2: t = 1.06661506, f = 1.595e-6
-3: t = 1.06661479, f = -7.065e-13
+3: t = 1.06661479, f = -7.074e-13
 num.isolate | depth 0: 1 parts of reach h = 0.27414, L·h + ε = 8.22416: 0 excluded, 1 halved, 0 leaves (width 3.33e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.13707, L·h + ε = 4.11208: 0 excluded, 2 halved, 0 leaves (width 3.33e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.06853, L·h + ε = 2.05604: 0 excluded, 4 halved, 0 leaves (width 3.33e-6)
@@ -629,10 +629,10 @@ ssi.clean | 13 start points, 13 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.72e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8723
-ssi.guide | ahead: 35 nodes, step width 0.036 .. 2.305, ended by Boundary(13.50924558771955, None)
+ssi.guide | ahead: 35 nodes, step width 0.036 .. 2.305, ended by Boundary(13.509245587719546, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of cylinder r=3.5 and cylinder r=30 over [0.0000, 13.5092], closed: false, seed 0 from its start
-ssi.skip | start at [14.49272947568372, 26.267104757560325, 18.5] lies on a branch already traced
+ssi.skip | start at [14.492729475683719, 26.267104757560325, 18.5] lies on a branch already traced
 ssi.skip | start at [13.992717469939873, 26.536839634863068, 18.298965267813543] lies on a branch already traced
 ssi.skip | start at [12.217740660132593, 27.399394394069056, 17.4375] lies on a branch already traced
 ssi.skip | start at [12.14259837241004, 27.43277792653061, 17.390815194231447] lies on a branch already traced
@@ -726,7 +726,7 @@ num.newton | 2 unknowns, target 2.09e-9
 0: |r| = 1.480e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.725e-14, sin θ = 0.2093
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 56 nodes, step width 0.040 .. 1.147, ended by Boundary(-15.059701690908543, None)
+ssi.guide | behind: 56 nodes, step width 0.040 .. 1.147, ended by Boundary(-15.059701690908545, None)
 ssi.branch | branch 0: intersection of torus R=26.5 r=3.5 and plane over [-15.0597, 0.0000], closed: false, seed 0.00000000000001724530548492318 from its start
 ssi.skip | start at [4.6195583435049326, -29.584395384469612, 17.12967930700671] lies on a branch already traced
 ssi.skip | start at [4.974386550627355, -29.488544471973118, 15.69076292080868] lies on a branch already traced
@@ -790,8 +790,8 @@ ssi.clean | 18 start points, 17 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.1248
-ssi.guide | ahead: 27 nodes, step width 0.044 .. 1.140, ended by Boundary(7.529850474837249, None)
-ssi.guide | behind: 27 nodes, step width 0.044 .. 1.140, ended by Boundary(-7.529850474837257, None)
+ssi.guide | ahead: 27 nodes, step width 0.044 .. 1.140, ended by Boundary(7.529850474837255, None)
+ssi.guide | behind: 27 nodes, step width 0.044 .. 1.140, ended by Boundary(-7.529850474837252, None)
 ssi.branch | branch 0: intersection of torus R=26.5 r=3.5 and plane over [-7.5299, 7.5299], closed: false, seed 0.0000000000000017763568394002505 from its start
 ssi.skip | start at [10.989301948212937, 27.86371556075618, 15.925245968042578] lies on a branch already traced
 ssi.skip | start at [10.989301948212937, 27.86371556075618, 17.074754031957422] lies on a branch already traced
@@ -2927,7 +2927,7 @@ ssi.rim | circle r=29.41014364305891 along u over [5.0533, 5.1923] at v = -0.589
 num.find-in | 0: t = 5.10261887, f = 4.973e-7
 1: t = 5.10261993, f = -2.772e-6
 2: t = 5.10261887, f = 4.973e-7
-3: t = 5.10261903, f = -2.962e-13
+3: t = 5.10261903, f = -2.971e-13
 num.isolate | depth 0: 1 parts of reach h = 0.06952, L·h + ε = 2.04449: 0 excluded, 1 halved, 0 leaves (width 3.40e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.03476, L·h + ε = 1.02224: 0 excluded, 2 halved, 0 leaves (width 3.40e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.01738, L·h + ε = 0.51112: 0 excluded, 4 halved, 0 leaves (width 3.40e-6)
@@ -4927,13 +4927,13 @@ ssi.clean | 83 start points, 81 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.99e-10
 0: |r| = 5.289e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.0899
-ssi.guide | ahead: 29 nodes, step width 0.000 .. 0.352, ended by Singular(8.25331606670076, Vec3 { x: 10.246344010642233, y: -24.43911783910582, z: 19.99999999670736 })
+ssi.guide | ahead: 29 nodes, step width 0.000 .. 0.352, ended by Singular(8.253316061861813, Vec3 { x: 10.246344012037978, y: -24.439117843742757, z: 19.99999999670715 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [0.0000, 8.2533], closed: false, seed 0 from its start
 ssi.skip | start at [11.085625330636791, -26.89852597758114, 14.149543658035437] lies on a branch already traced
 ssi.skip | start at [11.121773139665349, -27.00499082671488, 14.279623505427242] lies on a branch already traced
 ssi.skip | start at [11.155809073075241, -27.105274664960238, 14.415052434276483] lies on a branch already traced
-ssi.skip | start at [11.187653411974415, -27.19913528476403, 14.555504184431392] lies on a branch already traced
+ssi.skip | start at [11.187653411974415, -27.19913528476403, 14.555504184431394] lies on a branch already traced
 ssi.skip | start at [11.217231629018787, -27.2863459764962, 14.700640395323724] lies on a branch already traced
 ssi.skip | start at [11.24447455033724, -27.366696079371422, 14.850111421109009] lies on a branch already traced
 ssi.skip | start at [11.269318505626615, -27.439991493414183, 15.003557172994013] lies on a branch already traced
@@ -4958,7 +4958,7 @@ num.newton | 2 unknowns, target 6.70e-10
 0: |r| = 1.332e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 8.882e-16, sin θ = 0.0670
 ssi.guide | ahead: 2 nodes, step width 2.638 .. 2.638, ended by Boundary(3.2275926493063785, None)
-ssi.guide | behind: 7 nodes, step width 0.000 .. 2.638, ended by Singular(-3.550853879092462, Vec3 { x: 10.246190841191206, y: -24.439009519188673, z: 19.999999999992383 })
+ssi.guide | behind: 7 nodes, step width 0.000 .. 2.638, ended by Singular(-3.550853879074536, Vec3 { x: 10.24619084117425, y: -24.439009519194492, z: 19.999999999992383 })
 ssi.branch | branch 1: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [-3.5509, 3.2276], closed: false, seed 0.0000000000000008881784197001252 from its start
 ssi.skip | start at [7.0725369963171225, -25.4174299384047, 19.998046312261064] lies on a branch already traced
 ssi.skip | start at [6.629824080661413, -25.53675179839605, 19.99805500373926] lies on a branch already traced
@@ -5008,7 +5008,7 @@ num.newton | 2 unknowns, target 1.39e-9
 0: |r| = 3.437e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.972e-15, sin θ = 0.1390
 ssi.guide | ahead: 2 nodes, step width 2.594 .. 2.594, ended by Boundary(4.285725241011884, None)
-ssi.guide | behind: 6 nodes, step width 0.000 .. 2.594, ended by Singular(-2.681151047243699, Vec3 { x: 10.246348832390105, y: -24.438955329813385, z: 19.999999999997925 })
+ssi.guide | behind: 6 nodes, step width 0.000 .. 2.594, ended by Singular(-2.681171009275126, Vec3 { x: 10.246329950189592, y: -24.438961806324972, z: 19.99999999999912 })
 ssi.branch | branch 2: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [-2.6812, 4.2857], closed: false, seed 0.000000000000003972054645195637 from its start
 ssi.skip | start at [13.193952183566452, -23.32971720262252, 19.98693217188053] lies on a branch already traced
 ssi.skip | start at [13.489104603087679, -23.207626476992917, 19.98314654335269] lies on a branch already traced
@@ -5022,7 +5022,7 @@ ssi.skip | start at [16.670254195976995, -21.75966491519454, 19.879274811267592]
 num.newton | 2 unknowns, target 9.87e-10
 0: |r| = 6.329e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.360e-10, sin θ = 0.0987
-ssi.guide | ahead: 14 nodes, step width 0.000 .. 0.352, ended by Singular(2.7539814010411012, Vec3 { x: 10.24624769373325, y: -24.438837025612905, z: 19.999999997021348 })
+ssi.guide | ahead: 14 nodes, step width 0.000 .. 0.352, ended by Singular(2.753981394815919, Vec3 { x: 10.24624769148677, y: -24.43883701980225, z: 19.999999997021092 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 3: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [0.0000, 2.7540], closed: false, seed 0.0000000006359808868299022 from its start
 ssi.classify | λ₁ = 0.03793, λ₂ = -0.03793, λ₁·λ₂ < 0, w₁ = 0.0230, w₂ = 0.0230, gap 1.12e-14: Junction, Q indefinite: two branches cross, four half directions
@@ -5463,7 +5463,7 @@ num.newton | 2 unknowns, target 1.42e-9
 0: |r| = 7.323e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.324e-15, sin θ = 0.1425
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 9 nodes, step width 0.490 .. 2.255, ended by Boundary(-10.433128488305018, None)
+ssi.guide | behind: 9 nodes, step width 0.490 .. 2.255, ended by Boundary(-10.433128488305016, None)
 ssi.branch | branch 0: intersection of cylinder r=3.5 and torus R=11 r=3.5 over [-10.4331, 0.0000], closed: false, seed 0.00000000000000732410687763558 from its start
 ssi.skip | start at [59.352612784601696, -10.913775228131778, 19.99099169448186] lies on a branch already traced
 ssi.skip | start at [58.81612140218916, -11.046407157276045, 19.990118355836067] lies on a branch already traced
@@ -7539,7 +7539,7 @@ ssi.rim | circle r=29.41014364305891 along u over [1.0909, 1.2299] at v = -0.589
 num.find-in | 0: t = 1.18056538, f = -2.772e-6
 1: t = 1.18056644, f = 4.973e-7
 2: t = 1.18056644, f = 4.973e-7
-3: t = 1.18056627, f = -3.029e-13
+3: t = 1.18056627, f = -3.011e-13
 num.isolate | depth 0: 1 parts of reach h = 0.06952, L·h + ε = 2.04449: 0 excluded, 1 halved, 0 leaves (width 3.40e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.03476, L·h + ε = 1.02224: 0 excluded, 2 halved, 0 leaves (width 3.40e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.01738, L·h + ε = 0.51112: 0 excluded, 4 halved, 0 leaves (width 3.40e-6)
@@ -7604,7 +7604,7 @@ ssi.rim | circle r=29.20553658676958 along u over [1.0909, 1.2342] at v = -0.687
 num.find-in | 0: t = 1.18012321, f = -1.423e-6
 1: t = 1.18012431, f = 1.701e-6
 2: t = 1.18012321, f = -1.423e-6
-3: t = 1.18012371, f = -2.588e-12
+3: t = 1.18012371, f = -2.587e-12
 num.isolate | depth 0: 1 parts of reach h = 0.07169, L·h + ε = 2.09371: 0 excluded, 1 halved, 0 leaves (width 3.42e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.03584, L·h + ε = 1.04686: 0 excluded, 2 halved, 0 leaves (width 3.42e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.01792, L·h + ε = 0.52343: 0 excluded, 4 halved, 0 leaves (width 3.42e-6)
@@ -9550,14 +9550,14 @@ num.newton | 2 unknowns, target 9.87e-10
 1: |r| = 1.669e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 9.737e-8, sin θ = 0.0987
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 14 nodes, step width 0.000 .. 0.352, ended by Singular(-2.7539814001968983, Vec3 { x: 10.246247695397678, y: 24.438837028928415, z: 19.9999999970215 })
+ssi.guide | behind: 14 nodes, step width 0.000 .. 0.352, ended by Singular(-2.753981401285548, Vec3 { x: 10.246247695359385, y: 24.438837030092454, z: 19.999999997021543 })
 ssi.branch | branch 0: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [-2.7540, 0.0000], closed: false, seed 0.00000009737006073541004 from its start
 num.newton | 2 unknowns, target 4.94e-9
 0: |r| = 3.060e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.553e-15, sin θ = 0.4939
-ssi.guide | ahead: 10 nodes, step width 0.000 .. 4.109, ended by Singular(6.966898596515651, Vec3 { x: 10.246327886204481, y: 24.43896251323844, z: 19.99999999999922 })
+ssi.guide | ahead: 9 nodes, step width 0.000 .. 4.109, ended by Singular(6.966767208303004, Vec3 { x: 10.246452167328446, y: 24.43891988619717, z: 19.999999999982464 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 1: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [0.0000, 6.9669], closed: false, seed 0.000000000000003552713678800501 from its start
+ssi.branch | branch 1: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [0.0000, 6.9668], closed: false, seed 0.000000000000003552713678800501 from its start
 ssi.skip | start at [15.800177806247168, 22.1800757353213, 19.922521037381294] lies on a branch already traced
 ssi.skip | start at [15.542579085930846, 22.300980425867948, 19.932748481411306] lies on a branch already traced
 ssi.skip | start at [14.931097026122817, 22.581527186383514, 19.95303530936338] lies on a branch already traced
@@ -9572,7 +9572,7 @@ num.newton | 2 unknowns, target 9.63e-11
 0: |r| = 3.854e-9
 1: |r| = 3.109e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.004e-7, sin θ = 0.0096
-ssi.guide | ahead: 8 nodes, step width 0.000 .. 5.306, ended by Singular(6.778412731324827, Vec3 { x: 10.246161484576172, y: 24.439019588268504, z: 19.99999999998747 })
+ssi.guide | ahead: 8 nodes, step width 0.000 .. 5.306, ended by Singular(6.778409366036206, Vec3 { x: 10.246158301385895, y: 24.439020680269973, z: 19.999999999986862 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(-2.4705361479851432e-8, None)
 ssi.branch | branch 2: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [-0.0000, 6.7784], closed: false, seed 0.0000004003947185746952 from its start
 ssi.skip | start at [3.7228841748198813, 26.219404416972363, 19.99995570316327] lies on a branch already traced
@@ -9621,11 +9621,11 @@ ssi.skip | start at [6.851310965103125, 25.47757152318967, 19.998033995901565] l
 num.newton | 2 unknowns, target 8.99e-10
 0: |r| = 1.643e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.0899
-ssi.guide | ahead: 16 nodes, step width 0.350 .. 0.351, ended by Boundary(5.499788059187895, None)
-ssi.guide | behind: 15 nodes, step width 0.000 .. 0.352, ended by Singular(-2.753611986778424, Vec3 { x: 10.246316764989523, y: 24.439038402410155, z: 19.99999999933896 })
+ssi.guide | ahead: 16 nodes, step width 0.350 .. 0.351, ended by Boundary(5.499788059187894, None)
+ssi.guide | behind: 15 nodes, step width 0.000 .. 0.352, ended by Singular(-2.753611972677712, Vec3 { x: 10.246316769406642, y: 24.4390384158022, z: 19.999999999338687 })
 ssi.branch | branch 3: intersection of cylinder r=3.5 and torus R=26.5 r=3.5 over [-2.7536, 5.4998], closed: false, seed 0 from its start
 ssi.skip | start at [11.085625330636773, 26.898525977581148, 18.850456341964563] lies on a branch already traced
-ssi.skip | start at [11.121773139665361, 27.004990826714874, 18.720376494572758] lies on a branch already traced
+ssi.skip | start at [11.121773139665363, 27.004990826714874, 18.720376494572758] lies on a branch already traced
 ssi.skip | start at [11.155809073075266, 27.105274664960227, 18.584947565723517] lies on a branch already traced
 ssi.skip | start at [11.187653411974445, 27.199135284764015, 18.444495815568608] lies on a branch already traced
 ssi.skip | start at [11.217231629018782, 27.286345976496204, 18.299359604676276] lies on a branch already traced
@@ -9642,10 +9642,10 @@ ssi.skip | start at [11.328905234407985, 27.61586663212801, 15.484003629609383] 
 ssi.skip | start at [11.291705465969901, 27.506055151282542, 15.160607986722185] lies on a branch already traced
 ssi.skip | start at [11.269318505626622, 27.43999149341418, 15.003557172994013] lies on a branch already traced
 ssi.skip | start at [11.244474550337202, 27.366696079371437, 14.850111421109009] lies on a branch already traced
-ssi.skip | start at [11.217231629018787, 27.2863459764962, 14.700640395323724] lies on a branch already traced
-ssi.skip | start at [11.187653411974452, 27.19913528476401, 14.555504184431392] lies on a branch already traced
+ssi.skip | start at [11.217231629018789, 27.2863459764962, 14.700640395323724] lies on a branch already traced
+ssi.skip | start at [11.18765341197444, 27.19913528476402, 14.555504184431394] lies on a branch already traced
 ssi.skip | start at [11.155809073075273, 27.105274664960223, 14.415052434276483] lies on a branch already traced
-ssi.skip | start at [11.121773139665361, 27.004990826714874, 14.279623505427242] lies on a branch already traced
+ssi.skip | start at [11.121773139665363, 27.004990826714874, 14.279623505427242] lies on a branch already traced
 ssi.skip | start at [11.08562533063678, 26.898525977581144, 14.149543658035437] lies on a branch already traced
 ssi.skip | start at [11.047450382981234, 26.786137234503826, 14.025126265847085] lies on a branch already traced
 ssi.classify | λ₁ = 0.03793, λ₂ = -0.03793, λ₁·λ₂ < 0, w₁ = 0.0230, w₂ = 0.0230, gap 3.97e-15: Junction, Q indefinite: two branches cross, four half directions
@@ -10086,7 +10086,7 @@ num.newton | 2 unknowns, target 9.86e-9
 0: |r| = 1.060e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9863
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 7 nodes, step width 0.747 .. 2.203, ended by Boundary(-10.433130044980077, None)
+ssi.guide | behind: 7 nodes, step width 0.747 .. 2.203, ended by Boundary(-10.433130044980073, None)
 ssi.branch | branch 0: intersection of cylinder r=3.5 and torus R=11 r=3.5 over [-10.4331, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [51.81425626461006, 11.599325988650465, 19.63558812117351] lies on a branch already traced
 ssi.skip | start at [52.50925868277655, 11.634939547311385, 19.733578363789505] lies on a branch already traced

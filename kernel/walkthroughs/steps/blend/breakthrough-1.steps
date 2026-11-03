@@ -77,8 +77,8 @@ ssi.clean | 10 start points, 9 after merging those within the tolerance
 num.newton | 2 unknowns, target 3.35e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.3352
-ssi.guide | ahead: 17 nodes, step width 0.168 .. 1.293, ended by Boundary(8.245028371824695, None)
-ssi.guide | behind: 17 nodes, step width 0.168 .. 1.293, ended by Boundary(-8.245028371824695, None)
+ssi.guide | ahead: 17 nodes, step width 0.168 .. 1.293, ended by Boundary(8.245028371824692, None)
+ssi.guide | behind: 17 nodes, step width 0.168 .. 1.293, ended by Boundary(-8.245028371824692, None)
 ssi.branch | branch 0: intersection of torus R=15.520815280171313 r=5 and plane over [-8.2450, 8.2450], closed: false, seed 0 from its start
 ssi.skip | start at [26.86830439091268, -44.65666518211364, 14.656122914207538] lies on a branch already traced
 ssi.skip | start at [23.36125162869151, -44.65666518211364, 14.656122914207538] lies on a branch already traced

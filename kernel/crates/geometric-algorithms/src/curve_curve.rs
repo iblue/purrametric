@@ -71,6 +71,24 @@ pub(crate) const PROBE_GROWTH: f64 = 2.0;
 /// reaches to infinity (a NURBS with its straight extension).
 const PROBE_WINDOW: f64 = 2.0;
 
+/// Steps of the golden section that places a touch of the general way ([`Pair::touch`]): each shrinks the stretch by
+/// 1/φ, 24 of them to 10⁻⁵ of it. A stretch within the tolerance is about √(8 · tol · r) long for curves whose radii
+/// of curvature differ by r, under 0.1 for r up to 100 at the linear resolution, so the touch is placed to a tenth of
+/// the tolerance; along the touch the curves part only quadratically, so its place matters no finer. Depends on the
+/// linear resolution.
+const TOUCH_SECTIONS: usize = 24;
+
+/// What the probe of the contact at a common point finds ([`Pair::probe`]).
+///
+/// Invariant: `side` is a unit vector and present exactly for a tangential contact. Established by [`Pair::probe`].
+struct Probe {
+    contact: Contact,
+    /// The side both separations point to, for a touch.
+    side: Option<Vec3>,
+    /// Per side (before, after) the first step of the probe at which the curves lie beyond the tolerance.
+    beyond: [Option<f64>; 2],
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::intersect_curve`].
 pub(crate) fn intersect_curve(
     a: &Curve,
@@ -458,6 +476,17 @@ impl Pair<'_> {
     /// than the general projection from its nearest start value (a tenth more Newton steps in the round of the ridge of
     /// a half torus).
     fn classify(&self, t: f64, s: f64) -> Contact {
+        self.probe(t, s).contact
+    }
+
+    /// The probe of [`Pair::classify`] at (t, s), with what a touch needs besides the contact: the side both
+    /// separations point to and, per side, the first step at which the curves lie beyond the tolerance.
+    fn probe(&self, t: f64, s: f64) -> Probe {
+        let crossing = Probe {
+            contact: Contact::Transversal,
+            side: None,
+            beyond: [None, None],
+        };
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.a.derivative(t).length();
         let speed_b = self.b.derivative(s).length();
@@ -465,10 +494,11 @@ impl Pair<'_> {
         let standstill =
             |v: f64| compare_exact(v, 0.0, "a speed as a divisor, undefined only at zero") == Ordering::Equal;
         if standstill(speed) || standstill(speed_b) {
-            return Contact::Transversal;
+            return crossing;
         }
         let mut sides = [None, None];
-        for (side, sign) in sides.iter_mut().zip([-1.0, 1.0]) {
+        let mut beyond = [None, None];
+        for ((side, first_beyond), sign) in sides.iter_mut().zip(beyond.iter_mut()).zip([-1.0, 1.0]) {
             let mut step = self.tol / speed;
             let mut foot = s;
             while compare_exact(
@@ -488,6 +518,16 @@ impl Pair<'_> {
                     .project_near(q, s + PROBE_GROWTH * (foot - s))
                     .unwrap_or_else(|| onto.project(q));
                 foot = y;
+                // The first step beyond the tolerance bounds the stretch of a touch on this side.
+                if first_beyond.is_none()
+                    && compare_exact(
+                        d,
+                        self.tol,
+                        "a distance against the tolerance, the end of a stretch of a touch",
+                    ) == Ordering::Greater
+                {
+                    *first_beyond = Some(step);
+                }
                 // The distance of the probe is a bound of the search, twice the tolerance: a separation on either side
                 // of it lies beyond the tolerance, and the next step only doubles it.
                 if compare_exact(
@@ -503,8 +543,108 @@ impl Pair<'_> {
             }
         }
         match sides {
-            [Some(before), Some(after)] => self.contact_of_sides(before, after, probe),
-            _ => Contact::Transversal,
+            [Some(before), Some(after)] => {
+                let contact = self.contact_of_sides(before, after, probe);
+                let side = match contact {
+                    Contact::Tangential => (before.normalized().expect("a separation is at least the probe long")
+                        + after.normalized().expect("a separation is at least the probe long"))
+                    .normalized(),
+                    Contact::Transversal => None,
+                };
+                Probe { contact, side, beyond }
+            }
+            _ => crossing,
+        }
+    }
+
+    /// Where the curves touching at (t, s) come closest within the range of `a` (see [`Probe`]): the least signed
+    /// distance from `b` along the side both separations of the probe point to, between the first steps of the probe
+    /// beyond the tolerance on either side, cut to the range of `a` (on a range of a whole period of a closed `a` the
+    /// steps are not cut, and the result is taken into the range). Found by the golden section, [`TOUCH_SECTIONS`]
+    /// times; the parameter of `b` at it by projection.
+    ///
+    /// Decision: the touch where the curves come closest, as the closed forms place it (the top of a circle touched by
+    /// a line, the deepest point of a shallow cut, the end of a range that ends at the touch), not where a start value
+    /// happened to meet the curves. The general way found one of the two crossings of a shallow cut 0.0045 away from
+    /// the top of a circle of radius 2 cut 5 · 10⁻⁶ deep, a point within the tolerance but not the touch, whose place
+    /// depended on the last bits of the evaluations. Rejected: the middle of the stretch within the tolerance, which a
+    /// range that ends at the touch cuts and moves the middle away from its end; the touch left where it was found,
+    /// right only when both crossings are found and joined ([`Pair::join_shallow`]).
+    ///
+    /// # Cost
+    /// [`TOUCH_SECTIONS`] + 2 projections onto `b` within a window, mostly by Newton from the foot before, and one onto the
+    /// whole range.
+    fn touch(&self, (t, s): (f64, f64), side: Vec3, beyond: [Option<f64>; 2]) -> (f64, f64) {
+        let whole_turn = self
+            .a
+            .period()
+            .is_some_and(|p| compare_parameters(self.t1, self.t0 + p) != Comparison::Less);
+        let range = Range::new(self.t0, self.t1);
+        let end = |offset: Option<f64>, after: bool| {
+            // A side never beyond the tolerance within the model space reaches as far as the range does.
+            let x = match (offset, after) {
+                (Some(o), false) => t - o,
+                (Some(o), true) => t + o,
+                (None, false) => self.t0,
+                (None, true) => self.t1,
+            };
+            if whole_turn {
+                x
+            } else {
+                clamp_exact(x, range.lo(), range.hi(), "a parameter cut to the range of a")
+            }
+        };
+        let (mut lo, mut hi) = (end(beyond[0], false), end(beyond[1], true));
+        // A stretch cut to a single parameter by the range leaves nothing to search.
+        if compare_exact(lo, hi, "the ends of a stretch as cut, a single point where equal") != Ordering::Less {
+            return (t, s);
+        }
+        // Each probe projected onto b within a window around s that holds the feet of the stretch, from the foot of the
+        // probe before, as the probe of the contact projects.
+        let reach = PROBE_WINDOW * (hi - lo) * self.a.derivative(t).length() / self.b.derivative(s).length();
+        let window = local_range(self.b, s, reach);
+        let onto = Onto::new(self.b, window.lo, window.hi);
+        let mut foot = s;
+        let mut depth = |x: f64| {
+            let p = self.a.eval(x);
+            let (y, _) = onto.project_near(p, foot).unwrap_or_else(|| onto.project(p));
+            foot = y;
+            (p - self.b.eval(y)).dot(side)
+        };
+        // The golden section: the interval shrinks by 1/φ per step, keeping the inner point of the smaller value.
+        let ratio = (sqrt(5.0) - 1.0) / 2.0;
+        let (mut x1, mut x2) = (hi - ratio * (hi - lo), lo + ratio * (hi - lo));
+        let (mut d1, mut d2) = (depth(x1), depth(x2));
+        for _ in 0..TOUCH_SECTIONS {
+            if compare_exact(
+                d1,
+                d2,
+                "depths of two probes, the smaller of which keeps its side; a tie keeps the left",
+            ) != Ordering::Greater
+            {
+                hi = x2;
+                (x2, d2) = (x1, d1);
+                x1 = hi - ratio * (hi - lo);
+                d1 = depth(x1);
+            } else {
+                lo = x1;
+                (x1, d1) = (x2, d2);
+                x2 = lo + ratio * (hi - lo);
+                d2 = depth(x2);
+            }
+        }
+        let middle = (lo + hi) / 2.0;
+        let middle = if whole_turn {
+            clamp_periodic(middle, self.t0, self.t1, self.a.period())
+        } else {
+            middle
+        };
+        let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+        // The touch must still be one: where the minimum leaves the tolerance (it cannot within a touch), the point found.
+        if self.a.eval(middle).coincides(self.b.eval(sm), self.tol) {
+            (middle, sm)
+        } else {
+            (t, s)
         }
     }
 
@@ -1142,7 +1282,12 @@ impl Pair<'_> {
             {
                 continue;
             }
-            points.push(self.point((t, s), self.classify(t, s)));
+            let probe = self.probe(t, s);
+            let at = match probe.side {
+                Some(side) => self.touch((t, s), side, probe.beyond),
+                None => (t, s),
+            };
+            points.push(self.point(at, probe.contact));
         }
         Ok(self.finish(self.join_shallow(points), overlaps))
     }

@@ -46,7 +46,7 @@ ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [0.0000, 60
 ssi.skip | start at [25.298039881242673, 5.0320930028429816, 1.559977401904181] lies on a branch already traced
 ssi.skip | start at [25.298039881242666, -5.032093002842994, 1.5599774019041837] lies on a branch already traced
 ssi.skip | start at [23.465299273027938, 9.7196452040317, 2.6181106854117147] lies on a branch already traced
-ssi.skip | start at [23.465299273027927, -9.719645204031714, 2.6181106854117213] lies on a branch already traced
+ssi.skip | start at [23.465299273027927, -9.719645204031714, 2.61811068541172] lies on a branch already traced
 ssi.skip | start at [20.651530771650474, 12.69724002578296, 4.242640687119285] lies on a branch already traced
 ssi.skip | start at [20.65153077165047, -12.697240025782971, 4.242640687119285] lies on a branch already traced
 ssi.skip | start at [19.498957327679797, 13.02878674805562, 4.908079275256567] lies on a branch already traced
