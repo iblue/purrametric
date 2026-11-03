@@ -126,11 +126,11 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 2,
-        "CurveEvaluations": 8942,
+        "CurveEvaluations": 8950,
         "FaceIntersections": 1,
         "Fits": 2,
         "LeafCopies": 3,
-        "Projections": 14,
+        "Projections": 22,
         "QuadratureIntervals": 728,
         "SurfaceEvaluations": 24946,
         "SurfaceIntersections": 1
@@ -147,12 +147,12 @@
       "feature": "Fillet 11",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 6572,
+        "CurveEvaluations": 6600,
         "Fits": 2,
         "LeafCopies": 5,
         "NewtonSolves": 92,
         "NewtonSteps": 26,
-        "Projections": 243,
+        "Projections": 247,
         "QuadratureIntervals": 608,
         "RootSteps": 197,
         "SurfaceEvaluations": 43712
@@ -170,7 +170,7 @@
       "counters": {
         "CandidatePairs": 12,
         "Classifications": 39,
-        "CurveEvaluations": 17419,
+        "CurveEvaluations": 17491,
         "CurveSurfaceIntersections": 19,
         "FaceIntersections": 7,
         "Fits": 4,
@@ -178,7 +178,7 @@
         "MarchingSteps": 248,
         "NewtonSolves": 791,
         "NewtonSteps": 667,
-        "Projections": 1106,
+        "Projections": 1110,
         "QuadratureIntervals": 4738,
         "RootSteps": 988,
         "SubdivisionPairs": 16,
@@ -190,7 +190,7 @@
       "feature": "Fillet 12",
       "counters": {
         "Classifications": 59,
-        "CurveEvaluations": 83046,
+        "CurveEvaluations": 83364,
         "CurveSurfaceIntersections": 43,
         "Fits": 44,
         "LeafCopies": 16,
@@ -198,11 +198,11 @@
         "NewtonSolves": 6441,
         "NewtonSteps": 5630,
         "NotConverged": 442,
-        "Projections": 9011,
+        "Projections": 9017,
         "QuadratureIntervals": 1566,
         "RootSteps": 41568,
         "SubdivisionPairs": 2057,
-        "SurfaceEvaluations": 117816,
+        "SurfaceEvaluations": 117939,
         "SurfaceIntersections": 13
       }
     }

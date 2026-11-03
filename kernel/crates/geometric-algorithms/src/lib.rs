@@ -266,7 +266,8 @@ pub trait GeometricAlgorithmsCurve {
 
     /// Intersects the curve over [t0, t1] with `other` over [s0, s1]. `tol` decides between crossing, touching and
     /// overlapping. Closed forms for line × line, line × circle and circle × circle; otherwise the minima of the
-    /// distance from start values on both curves, overlapping sections confirmed by the largest distance.
+    /// distance from start values on both curves. Overlap candidates come from those values and the geometric ends
+    /// of the requested ranges, confirmed by the largest distance in both directions.
     ///
     /// # Preconditions
     /// t0 ≤ t1 and s0 ≤ s1, finite; `tol` > 0.
@@ -332,7 +333,8 @@ pub trait GeometricAlgorithmsCurve {
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers);
     /// [`IntersectionError::NotConverged`] also if the fit of a section does not reach its accuracy;
     /// [`IntersectionError::Unsupported`] for a section without a closed form on an extrusion, which has no inverse
-    /// to fit on.
+    /// to fit on, or for a section whose projection collapses to a point (a perpendicular segment wholly inside a
+    /// plane's tolerance band).
     ///
     /// # Cost
     /// O(1) for the closed forms (a curve × curve intersection for the cross sections); otherwise

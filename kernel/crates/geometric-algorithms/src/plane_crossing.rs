@@ -74,6 +74,20 @@ impl Height {
             Height::Conic(wave) => wave.at(t),
         }
     }
+
+    /// The signed heights over [t0, t1], including the ends and every extremum within the requested range.
+    ///
+    /// # Preconditions
+    /// t0 <= t1, both finite.
+    ///
+    /// # Cost
+    /// O(1), no allocation: the ends of a line, the range of a sinusoid for a conic.
+    pub(crate) fn range(&self, t0: f64, t1: f64) -> Range {
+        match *self {
+            Height::Linear { .. } => Range::spanning(self.at(t0), self.at(t1)),
+            Height::Conic(wave) => wave.range(t0, t1),
+        }
+    }
 }
 
 /// True if the piece of `curve` of size `size` (the diagonal of its box) lies parallel to the plane z = 0 of `frame`

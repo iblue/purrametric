@@ -203,7 +203,7 @@ impl<'g> Job<'g> {
     /// of types written out.
     fn closed_form(&self) -> Closed {
         match (self.curve, self.surface) {
-            (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => Some(self.plane(plane)),
+            (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => self.plane(plane),
             (Curve::Line(line), Surface::Cylinder(cylinder)) => Some(self.line_cylinder(line, cylinder)),
             (Curve::Circle(_) | Curve::Ellipse(_), Surface::Cylinder(cylinder)) => self.conic_cylinder(cylinder),
             (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Extrusion(extrusion)) => {
@@ -491,31 +491,55 @@ impl<'g> Job<'g> {
         section(self.t0, self.t1, pcurve, deviation)
     }
 
-    /// A line or a conic against a plane, by the height of the curve above it. Parallel by the rule for directions:
-    /// the whole range a section if the height stays within the tolerance (with the curve on the plane exactly where
-    /// the curve lies in the plane within the resolutions, fitted otherwise), a touch where it comes closest if only
-    /// that is within, otherwise nothing. A line otherwise pierces once. A conic h₀ + R·cos(t − φ) reaches the plane
+    /// A line or a conic against a plane, by the height of the curve above it. The whole requested range is a section
+    /// if its height stays within the tolerance, also for a short arc of a circle or ellipse whose plane is not
+    /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where the
+    /// conversion preserves it within the resolutions, fitted otherwise. Rejected: asking for parallel planes first,
+    /// which reported an isolated touch on an arc lying wholly within the tolerance, unlike the general intersection.
+    ///
+    /// Otherwise, parallel by the rule for directions: a touch where it comes closest if only that is within,
+    /// otherwise nothing. A line otherwise pierces once. A conic h₀ + R·cos(t − φ) reaches the plane
     /// by the depth R − |h₀|: two piercing points where it is above the tolerance, a touch at the extremum nearer to
     /// the plane where its size is within it.
-    fn plane(&self, plane: &Plane) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    /// A caller asking only for closed forms gets no result where the section needs a fit, just as for the monotone
+    /// intersection: it supplies its own general search and must not pay for a fitted section it discards.
+    fn plane(&self, plane: &Plane) -> Closed {
         let frame = plane.frame();
         let height = Height::of(self.curve, frame).expect("a line or a conic has its height in closed form");
-        let mut candidates: Vec<(f64, Contact)> = Vec::new();
-        if is_parallel(self.curve, frame, self.size(), self.tol) {
-            let (highest, lowest) = self.extreme_heights(&height);
-            // The largest height against the tolerance: within it the curve lies on the plane.
-            if classify(highest, self.tol) == Comparison::Within {
+        let highest = height.range(self.t0, self.t1).largest_magnitude();
+        match classify(highest, self.tol) {
+            Comparison::Less | Comparison::Within => {
                 // A line is projected: it may lie within the tolerance of the plane but not within the resolution
                 // the exact conversion of a conic needs.
                 let section = match self.curve {
-                    Curve::Line(line) => self.whole(plane.line_on_plane(line), highest),
+                    Curve::Line(line) => {
+                        // A perpendicular segment shorter than the tolerance can lie wholly in the band, but its
+                        // projection is one point. No regular curve in the parameter plane represents that section.
+                        if frame.local_vector(line.direction()).xy().normalized().is_none() {
+                            return Some(Err(IntersectionError::Unsupported(
+                                self.curve.eval((self.t0 + self.t1) / 2.0),
+                            )));
+                        }
+                        self.whole(plane.line_on_plane(line), highest)
+                    }
                     _ => match in_plane(self.curve, plane) {
                         Some(pcurve) => self.whole(pcurve, highest),
-                        None => self.fitted(self.t0, self.t1, highest)?,
+                        None if !self.general_position => return None,
+                        None => {
+                            return Some(
+                                self.fitted(self.t0, self.t1, highest)
+                                    .map(|section| self.finish(Vec::new(), vec![section])),
+                            );
+                        }
                     },
                 };
-                return Ok(self.finish(Vec::new(), vec![section]));
+                return Some(Ok(self.finish(Vec::new(), vec![section])));
             }
+            Comparison::Greater => {}
+        }
+        let mut candidates: Vec<(f64, Contact)> = Vec::new();
+        if is_parallel(self.curve, frame, self.size(), self.tol) {
+            let lowest = self.nearest_height(&height);
             match classify(lowest.1, self.tol) {
                 Comparison::Within => candidates.push((lowest.0, Contact::Tangential)),
                 Comparison::Less | Comparison::Greater => {}
@@ -527,12 +551,12 @@ impl<'g> Job<'g> {
             .into_iter()
             .filter_map(|(t, contact)| self.located(t, contact))
             .collect();
-        Ok(self.finish(points, Vec::new()))
+        Some(Ok(self.finish(points, Vec::new())))
     }
 
-    /// The largest absolute height over the range, and where the absolute height is smallest (t, |h|): at the ends,
+    /// Where the absolute height over the range is smallest (t, |h|): at the ends,
     /// and for a sinusoid also at its extremes and roots inside the range.
-    fn extreme_heights(&self, height: &Height) -> (f64, (f64, f64)) {
+    fn nearest_height(&self, height: &Height) -> (f64, f64) {
         let mut candidates = vec![self.t0, self.t1];
         if let Height::Conic(wave) = *height {
             let phase = wave.phase();
@@ -551,12 +575,7 @@ impl<'g> Job<'g> {
             .into_iter()
             .filter_map(|t| representative_in(t, self.t0, self.t1, self.curve.period()))
             .collect();
-        let highest = largest_exact(
-            inside.iter().map(|&t| height.at(t).abs()),
-            0.0,
-            "heights at the candidates, of which the largest bounds all; a tie changes nothing",
-        );
-        let lowest = inside
+        inside
             .iter()
             .map(|&t| (t, height.at(t).abs()))
             .fold((self.t0, f64::INFINITY), |a, b| {
@@ -566,8 +585,7 @@ impl<'g> Job<'g> {
                     "heights at the candidates, the lowest of which wins; a tie keeps the first",
                 ) == Ordering::Less;
                 if lower { b } else { a }
-            });
-        (highest, lowest)
+            })
     }
 
     /// A line against a cylinder. Along the axis by the rule for directions: a section on the line of constant u
@@ -630,12 +648,11 @@ impl<'g> Job<'g> {
     /// in a plane perpendicular to the axis (rule for directions) against the circle the cylinder cuts out of that
     /// plane, at the height v of the plane; otherwise the monotone pieces ([`Job::monotone`]).
     ///
-    /// Decision: the circle about the axis first, because the cross section is taken over the range of u of the face
-    /// only (so that its points stay in the face): a circle of the cylinder outside that range, e.g. the rim of a
-    /// coaxial face beside the face whose surface is asked, would meet it only at an end, while its section is not
-    /// clipped (see the module) and covers the whole range. Rejected: the cross section over a whole turn, which
-    /// splits a section that crosses the seam of the turn into two overlaps, joined again only where their ends meet
-    /// exactly.
+    /// Decision: the circle about the axis first, which gives its whole section without a curve intersection. The
+    /// cross section covers a whole turn too: sections concern the whole surface and are trimmed by the caller's
+    /// face loops, while isolated points are filtered by their feet in [`Job::lifted`]. Restricting the circle to
+    /// the face's range clipped a short arc on a slightly offset cylinder and lost its section on the boundary.
+    /// Overlaps carry the second curve's parameter across its seam, so a section remains one piece there.
     fn conic_cylinder(&self, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
         if let Curve::Circle(circle) = self.curve
@@ -649,8 +666,8 @@ impl<'g> Job<'g> {
         self.cross_section(cylinder).or_else(|| self.monotone())
     }
 
-    /// A conic against a cylinder by the circle the cylinder cuts out of the plane of the conic, over the range of u
-    /// of the face, if the plane is perpendicular to the axis (rule for directions); otherwise the general way. The
+    /// A conic against a cylinder by the whole circle the cylinder cuts out of the plane of the conic, if the plane
+    /// is perpendicular to the axis (rule for directions); otherwise the general way. The
     /// general case of [`Job::conic_cylinder`].
     fn cross_section(&self, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
@@ -663,8 +680,7 @@ impl<'g> Job<'g> {
             Frame::from_axes(f.origin() + f.z() * v, f.x(), f.y(), f.z()),
             cylinder.radius(),
         );
-        let (s0, s1) = self.u_range(Some(TAU));
-        Some(self.along_line(&Curve::Circle(section), (s0, s1), ParameterAxis::U, v))
+        Some(self.along_line(&Curve::Circle(section), (0.0, TAU), ParameterAxis::U, v))
     }
 
     /// A curve against an extrusion whose profile lies in a plane perpendicular to its direction (as every extrusion
@@ -728,8 +744,9 @@ impl<'g> Job<'g> {
     /// The curve against `line`, a parameter line of the surface along `axis` at the value `at` of the other parameter
     /// over [s0, s1], whose parameter is that of `axis` (e.g. the cross section of a cylinder or an extrusion at the
     /// height v = `at`, parametrized by u): every point (t, s) lies at s along `axis` and `at` across it, every overlap
-    /// of curves of the same type (whose parameters then differ by s = ±t + c) is a section on the line. An overlap of
-    /// curves of different types (e.g. an ellipse within the tolerance of a circle) is a section with its curve fitted
+    /// of curves of the same type is a section on the line where the map s = ±t + c preserves the curve within the
+    /// tolerance. Its deviation is measured at the same parameter, since even two circles can overlap only over
+    /// short arcs with a nonlinear parameter map. Otherwise, and for different types, the section is fitted
     /// ([`Job::fitted`]).
     fn along_line(
         &self,
@@ -758,7 +775,20 @@ impl<'g> Job<'g> {
             let rate = if o.same_direction { 1.0 } else { -1.0 };
             let direction = Vec2::ZERO.with_component(axis.index(), rate);
             let pcurve = PCurve::Line2(Line2::new(uv(o.s0 - rate * o.t0), direction));
-            sections.push(section(o.t0, o.t1, pcurve, o.deviation));
+            let deviation = crate::check::deviation_on_surface(self.curve, self.surface, &pcurve, o.t0, o.t1);
+            match classify(deviation, self.tol) {
+                Comparison::Less | Comparison::Within => sections.push(section(
+                    o.t0,
+                    o.t1,
+                    pcurve,
+                    larger_exact(
+                        deviation,
+                        o.deviation,
+                        "the distances of the overlap and its parameter map",
+                    ),
+                )),
+                Comparison::Greater => sections.push(self.fitted(o.t0, o.t1, o.deviation)?),
+            }
         }
         Ok(self.finish(points, sections))
     }
@@ -923,14 +953,6 @@ impl<'g> Job<'g> {
             sections.extend(x.sections);
         }
         Ok(self.finish(points, sections))
-    }
-
-    /// The range of u to search: the range of `uv` if it is finite, otherwise one period from 0.
-    fn u_range(&self, period: Option<f64>) -> (f64, f64) {
-        match period {
-            Some(p) if !(self.uv.min.x.is_finite() && self.uv.max.x.is_finite()) => (0.0, p),
-            _ => (self.uv.min.x, self.uv.max.x),
-        }
     }
 
     /// An angle u moved by periods into the range of `uv` if a representative lies there, otherwise unchanged.
@@ -1467,6 +1489,13 @@ mod tests {
     }
 
     #[test]
+    fn a_perpendicular_segment_wholly_inside_the_plane_band_has_no_regular_section() {
+        let curve = line(Vec3::ZERO, Vec3::Z);
+        let result = intersect_surface(&curve, &ground(), -TOL / 2.0, TOL / 2.0, region(), TOL);
+        assert!(matches!(result, Err(IntersectionError::Unsupported(_))));
+    }
+
+    #[test]
     fn a_line_pierces_a_plane_once_or_lies_in_it() {
         let slanted = line(Vec3::new(1.0, 2.0, -3.0), Vec3::new(0.0, 0.6, 0.8));
         let x = agree(&slanted, &ground(), (0.0, 10.0), region());
@@ -1655,6 +1684,39 @@ mod tests {
     }
 
     #[test]
+    fn a_short_arc_wholly_inside_the_plane_tolerance_is_a_section() {
+        // The circle and ellipse stand perpendicular to the plane. Only the requested arc lies on it: its sag
+        // r * angle² / 2 is at most half the tolerance. The closed form must agree with the general intersection,
+        // including arcs ending or beginning at the touch, rather than reporting one isolated tangential point.
+        let radius = 2.5;
+        let half_width = sqrt(TOL / radius);
+        let standing = frame(Vec3::new(0.0, 0.0, radius), Vec3::Y);
+        for curve in [
+            Curve::Circle(Circle::new(standing, radius)),
+            Curve::Ellipse(Ellipse::new(standing, 4.0, radius)),
+        ] {
+            for range in [
+                (FRAC_PI_2 - half_width, FRAC_PI_2 + half_width),
+                (FRAC_PI_2 - half_width, FRAC_PI_2),
+                (FRAC_PI_2, FRAC_PI_2 + half_width),
+            ] {
+                let section = sections_agree(&curve, &ground(), range, region());
+                assert_eq!((section.t0, section.t1), range);
+                fitted_on_both(&curve, &ground(), &section);
+                assert!(
+                    closed_form(&curve, &ground(), range.0, range.1, region(), TOL).is_none(),
+                    "a caller with its own general search must not fit a section it discards"
+                );
+            }
+            // The whole curve leaves the plane and touches it at one isolated point instead.
+            let whole = agree(&curve, &ground(), (0.0, TAU), region());
+            assert!(whole.sections.is_empty());
+            assert_eq!(whole.points.len(), 1);
+            assert_eq!(whole.points[0].contact, Contact::Tangential);
+        }
+    }
+
+    #[test]
     fn a_conic_within_the_tolerance_of_a_plane_but_not_its_resolution_gets_a_fitted_section() {
         // Tilted by 10⁻⁹ against the plane: within the tolerance, but beyond the angular resolution of the exact
         // conversion.
@@ -1793,6 +1855,32 @@ mod tests {
         // Against a spindle torus, which has no signed distance, not even that: the general way decides.
         let apple = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 1.0, 2.0));
         assert!(monotone(&tilted, &apple, whole_torus).is_none());
+    }
+
+    #[test]
+    fn a_short_arc_can_lie_on_a_cylinder_with_an_offset_axis() {
+        let curve = circle(Vec3::ZERO, Vec3::Z, 2.5);
+        let surface = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0005, 0.0), Vec3::Z), 2.5));
+        let range = (-0.00008, 0.00008);
+        let section = sections_agree(&curve, &surface, range, around());
+        assert_eq!((section.t0, section.t1), range);
+        fitted_on_both(&curve, &surface, &section);
+        // The face range reaches only half the arc. It filters isolated points, but cannot trim a section.
+        let half = Box2::new(Vec2::new(PI, -10.0), Vec2::new(TAU - 0.0002, 10.0));
+        let section = sections_agree(&curve, &surface, range, half);
+        assert_eq!((section.t0, section.t1), range);
+        fitted_on_both(&curve, &surface, &section);
+    }
+
+    #[test]
+    fn overlapping_circular_arcs_can_have_different_angular_rates() {
+        // The two circles touch at (2, 0). The short arc of the larger one remains within the tolerance, while its
+        // angle changes fifty times more slowly than the longitude of its foot on the cylinder.
+        let curve = circle(Vec3::new(-98.0, 0.0, 0.0), Vec3::Z, 100.0);
+        let surface = cylinder();
+        let range = (-0.00004, 0.00004);
+        let section = sections_agree(&curve, &surface, range, around());
+        fitted_on_both(&curve, &surface, &section);
     }
 
     #[test]

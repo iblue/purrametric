@@ -279,7 +279,11 @@ ssi.rim | circle r=20 along u over [0.0000, 0.3927] at v = 1.5708, f = d ∘ C b
 ssi.rim | circle r=20 along u over [5.8905, 6.2832] at v = 1.5708, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [0.0000, 1.0472] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [1.0472, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
+num.isolate | depth 0: 1 parts of reach h = 0.00001, L·h + ε = 0.00004: 0 excluded, 0 halved, 1 leaves (width 1.67e-5)
+num.places | Touch in [1.047182, 1.047194]
+ssi.touch | touch over [1.047182, 1.047194], f -9.724e-10 .. -2.543e-10: 1 crossings
+ssi.rim-done | zeros at t = [1.047194]
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.isolate | depth 0: 1 parts of reach h = 0.00002, L·h + ε = 0.00014: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.00001, L·h + ε = 0.00007: 0 excluded, 2 halved, 0 leaves (width 1.67e-5)
@@ -864,11 +868,15 @@ num.find-in | 0: t = 1.04718157, f = 9.587e-5
 4: t = 1.04719755, f = 4.441e-16
 ssi.touch | touch over [1.047182, 1.047230], f -1.592e-9 .. -3.890e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047182]
-ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
+num.isolate | depth 0: 1 parts of reach h = 0.00001, L·h + ε = 0.00004: 0 excluded, 0 halved, 1 leaves (width 1.67e-5)
+num.places | Touch in [1.047182, 1.047194]
+ssi.touch | touch over [1.047182, 1.047194], f -9.724e-10 .. -2.543e-10: 1 crossings
+ssi.rim-done | zeros at t = [1.047194]
 ssi.rim | circle r=6 along v over [0.0000, 1.0472] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [1.0472, 1.5708] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 744 rims of leaves, 16 zeros of the distance along them
-ssi.clean | 16 start points, 12 after merging those within the tolerance
+ssi.roots | 744 rims of leaves, 18 zeros of the distance along them
+ssi.clean | 18 start points, 14 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.60e-13
 0: |r| = 7.660e-10
 1: |r| = 1.915e-10
@@ -1243,6 +1251,212 @@ num.newton | 2 unknowns, target 8.53e-14
 3: |r| = 7.496e-13
 4: |r| = 1.865e-13
 5: |r| = 4.796e-14
+ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
+num.newton | 2 unknowns, target 8.53e-14
+0: |r| = 2.543e-10
+1: |r| = 1.485e-10
+2: |r| = 1.798e-9
+3: |r| = 5.236e-10
+4: |r| = 2.237e-10
+5: |r| = 1.580e-10
+6: |r| = 1.462e-10
+7: |r| = 6.625e-9
+8: |r| = 1.729e-9
+9: |r| = 5.237e-10
+10: |r| = 2.315e-10
+11: |r| = 1.630e-10
+12: |r| = 1.481e-10
+13: |r| = 1.456e-10
+14: |r| = 3.802e-8
+15: |r| = 9.577e-9
+16: |r| = 2.485e-9
+17: |r| = 7.214e-10
+18: |r| = 2.850e-10
+19: |r| = 1.782e-10
+20: |r| = 1.526e-10
+21: |r| = 1.468e-10
+22: |r| = 1.456e-10
+23: |r| = 1.454e-10
+24: |r| = 9.464e-5
+25: |r| = 2.366e-5
+26: |r| = 5.915e-6
+27: |r| = 1.479e-6
+28: |r| = 3.698e-7
+29: |r| = 9.257e-8
+30: |r| = 2.325e-8
+31: |r| = 5.921e-9
+32: |r| = 1.589e-9
+33: |r| = 5.062e-10
+34: |r| = 2.356e-10
+35: |r| = 1.679e-10
+36: |r| = 1.510e-10
+37: |r| = 1.468e-10
+38: |r| = 1.458e-10
+39: |r| = 1.455e-10
+40: |r| = 1.455e-10
+41: |r| = 1.454e-10
+42: |r| = 1.454e-10
+43: |r| = 6.021e-6
+44: |r| = 1.505e-6
+45: |r| = 3.764e-7
+46: |r| = 9.420e-8
+47: |r| = 2.366e-8
+48: |r| = 6.021e-9
+49: |r| = 1.613e-9
+50: |r| = 5.118e-10
+51: |r| = 2.367e-10
+52: |r| = 1.681e-10
+53: |r| = 1.510e-10
+54: |r| = 1.468e-10
+55: |r| = 1.458e-10
+56: |r| = 1.455e-10
+57: |r| = 1.455e-10
+58: |r| = 1.454e-10
+59: |r| = 1.454e-10
+60: |r| = 8.681e-5
+61: |r| = 2.170e-5
+62: |r| = 5.426e-6
+63: |r| = 1.357e-6
+64: |r| = 3.393e-7
+65: |r| = 8.493e-8
+66: |r| = 2.134e-8
+67: |r| = 5.443e-9
+68: |r| = 1.470e-9
+69: |r| = 4.764e-10
+70: |r| = 2.281e-10
+71: |r| = 1.661e-10
+72: |r| = 1.506e-10
+73: |r| = 1.467e-10
+74: |r| = 1.458e-10
+75: |r| = 1.455e-10
+76: |r| = 1.455e-10
+77: |r| = 1.454e-10
+78: |r| = 1.454e-10
+79: |r| = 1.454e-10
+80: |r| = 5.323e-5
+81: |r| = 1.331e-5
+82: |r| = 3.327e-6
+83: |r| = 8.318e-7
+84: |r| = 2.080e-7
+85: |r| = 5.212e-8
+86: |r| = 1.314e-8
+87: |r| = 3.393e-9
+88: |r| = 9.570e-10
+89: |r| = 3.482e-10
+90: |r| = 1.961e-10
+91: |r| = 1.581e-10
+92: |r| = 1.486e-10
+93: |r| = 1.462e-10
+94: |r| = 1.456e-10
+95: |r| = 1.455e-10
+96: |r| = 1.455e-10
+97: |r| = 1.454e-10
+98: |r| = 1.454e-10
+99: |r| = 1.454e-10
+100: |r| = 1.454e-10
+101: |r| = 1.454e-10
+102: |r| = 1.454e-10
+103: |r| = 1.454e-10
+104: |r| = 1.454e-10
+105: |r| = 1.454e-10
+106: |r| = 1.454e-10
+107: |r| = 1.454e-10
+108: |r| = 1.454e-10
+109: |r| = 1.454e-10
+110: |r| = 1.454e-10
+ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
+num.newton | 2 unknowns, target 8.53e-14
+0: |r| = 2.543e-10
+1: |r| = 1.485e-10
+2: |r| = 1.798e-9
+3: |r| = 5.236e-10
+4: |r| = 2.237e-10
+5: |r| = 1.580e-10
+6: |r| = 1.462e-10
+7: |r| = 6.625e-9
+8: |r| = 1.729e-9
+9: |r| = 5.237e-10
+10: |r| = 2.315e-10
+11: |r| = 1.630e-10
+12: |r| = 1.481e-10
+13: |r| = 1.456e-10
+14: |r| = 3.802e-8
+15: |r| = 9.577e-9
+16: |r| = 2.485e-9
+17: |r| = 7.214e-10
+18: |r| = 2.850e-10
+19: |r| = 1.782e-10
+20: |r| = 1.526e-10
+21: |r| = 1.468e-10
+22: |r| = 1.456e-10
+23: |r| = 1.454e-10
+24: |r| = 9.464e-5
+25: |r| = 2.366e-5
+26: |r| = 5.915e-6
+27: |r| = 1.479e-6
+28: |r| = 3.698e-7
+29: |r| = 9.257e-8
+30: |r| = 2.325e-8
+31: |r| = 5.921e-9
+32: |r| = 1.589e-9
+33: |r| = 5.062e-10
+34: |r| = 2.356e-10
+35: |r| = 1.679e-10
+36: |r| = 1.510e-10
+37: |r| = 1.468e-10
+38: |r| = 1.458e-10
+39: |r| = 1.455e-10
+40: |r| = 1.455e-10
+41: |r| = 1.454e-10
+42: |r| = 1.454e-10
+43: |r| = 6.021e-6
+44: |r| = 1.505e-6
+45: |r| = 3.764e-7
+46: |r| = 9.421e-8
+47: |r| = 2.366e-8
+48: |r| = 6.021e-9
+49: |r| = 1.613e-9
+50: |r| = 5.118e-10
+51: |r| = 2.367e-10
+52: |r| = 1.681e-10
+53: |r| = 1.510e-10
+54: |r| = 1.468e-10
+55: |r| = 1.458e-10
+56: |r| = 1.455e-10
+57: |r| = 1.455e-10
+58: |r| = 1.454e-10
+59: |r| = 1.454e-10
+60: |r| = 8.679e-5
+61: |r| = 2.170e-5
+62: |r| = 5.425e-6
+63: |r| = 1.356e-6
+64: |r| = 3.392e-7
+65: |r| = 8.491e-8
+66: |r| = 2.133e-8
+67: |r| = 5.442e-9
+68: |r| = 1.469e-9
+69: |r| = 4.763e-10
+70: |r| = 2.281e-10
+71: |r| = 1.661e-10
+72: |r| = 1.506e-10
+73: |r| = 1.467e-10
+74: |r| = 1.458e-10
+75: |r| = 1.455e-10
+76: |r| = 1.455e-10
+77: |r| = 1.454e-10
+78: |r| = 1.454e-10
+79: |r| = 1.454e-10
+80: |r| = 1.454e-10
+81: |r| = 1.454e-10
+82: |r| = 1.454e-10
+83: |r| = 1.454e-10
+84: |r| = 1.454e-10
+85: |r| = 1.454e-10
+86: |r| = 1.454e-10
+87: |r| = 1.454e-10
+88: |r| = 1.454e-10
+89: |r| = 1.454e-10
+90: |r| = 1.454e-10
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 8.53e-14
 0: |r| = 1.915e-10
@@ -1622,5 +1836,5 @@ num.newton | 2 unknowns, target 3.41e-13
 91: |r| = 2.453e-9
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 ssi.classify | λ₁ = -0.02174, λ₂ = -0.16667, λ₁·λ₂ > 0, w₁ = 0.0303, w₂ = 0.0110, gap 4.79e-11: Touching, Q definite: an isolated touch
-ssi.singular | 20 candidates, classified as [Touching]
+ssi.singular | 22 candidates, classified as [Touching]
 ssi.assemble | 0 branches, points [Touching]

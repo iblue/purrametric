@@ -41,15 +41,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 291,
-        "Projections": 65
+        "CurveEvaluations": 299,
+        "Projections": 73
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 482,
-        "Projections": 71,
+        "CurveEvaluations": 490,
+        "Projections": 79,
         "SurfaceEvaluations": 132
       }
     },
@@ -58,11 +58,11 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 2881,
-        "CurveEvaluations": 11548,
+        "CurveEvaluations": 11564,
         "CurveSurfaceIntersections": 7,
         "FaceIntersections": 5,
         "LeafCopies": 6,
-        "Projections": 5341,
+        "Projections": 5357,
         "SurfaceEvaluations": 4846,
         "SurfaceIntersections": 5
       }

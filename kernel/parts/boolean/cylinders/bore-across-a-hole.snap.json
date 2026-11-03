@@ -89,15 +89,15 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 33,
-        "CurveEvaluations": 4999,
+        "CurveEvaluations": 5455,
         "FaceIntersections": 3,
         "LeafCopies": 8,
-        "NewtonSolves": 237,
-        "NewtonSteps": 146,
-        "Projections": 786,
+        "NewtonSolves": 245,
+        "NewtonSteps": 168,
+        "Projections": 804,
         "QuadratureIntervals": 24,
         "RootSteps": 1075,
-        "SurfaceEvaluations": 3680,
+        "SurfaceEvaluations": 4038,
         "SurfaceIntersections": 3
       }
     }

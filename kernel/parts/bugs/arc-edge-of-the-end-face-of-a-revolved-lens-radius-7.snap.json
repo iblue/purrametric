@@ -43,15 +43,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 38,
-        "Projections": 8
+        "CurveEvaluations": 55,
+        "Projections": 18
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 314,
-        "Projections": 8,
+        "CurveEvaluations": 332,
+        "Projections": 19,
         "QuadratureIntervals": 20,
         "SurfaceEvaluations": 260
       }
@@ -60,7 +60,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 19,
-        "CurveEvaluations": 15989,
+        "CurveEvaluations": 16005,
         "CurveSurfaceIntersections": 7,
         "Fits": 7,
         "LeafCopies": 7,
@@ -72,7 +72,7 @@
         "QuadratureIntervals": 332,
         "RootSteps": 594,
         "SubdivisionPairs": 328,
-        "SurfaceEvaluations": 27400,
+        "SurfaceEvaluations": 27406,
         "SurfaceIntersections": 1
       }
     }

@@ -57,11 +57,11 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 2,
-        "CurveEvaluations": 8942,
+        "CurveEvaluations": 8950,
         "FaceIntersections": 1,
         "Fits": 2,
         "LeafCopies": 3,
-        "Projections": 14,
+        "Projections": 22,
         "QuadratureIntervals": 728,
         "SurfaceEvaluations": 24946,
         "SurfaceIntersections": 1
@@ -71,12 +71,12 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 5548,
+        "CurveEvaluations": 5576,
         "Fits": 2,
         "LeafCopies": 5,
         "NewtonSolves": 142,
         "NewtonSteps": 47,
-        "Projections": 310,
+        "Projections": 314,
         "QuadratureIntervals": 972,
         "RootSteps": 212,
         "SurfaceEvaluations": 20624

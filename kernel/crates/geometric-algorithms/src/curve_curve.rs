@@ -27,6 +27,8 @@
 //! the curve against the surfaces at the line did not confirm. The same rule decides the sections of a curve on a
 //! surface (see [`crate::GeometricAlgorithmsCurve::intersect_surface`]). Rejected: keeping every confirmed run, as the
 //! documentation does.
+//! Ends of the requested ranges and their projections also supply overlap candidates, confirmed by the same distance
+//! checks. A short overlap bounded by an end of each long arc can lie between the start values of both scans.
 //!
 //! Deviation: the start values come from both curves, not only from the first. A long line has a single span, and
 //! its start values would lie too far apart to see a small ellipse crossing it twice; from both curves the search
@@ -1015,6 +1017,12 @@ impl Pair<'_> {
     /// |D − (ρ1 + ρ2)| or ||ρ1 − ρ2| − D| is within the tolerance touch on the line of the centres; otherwise they
     /// cross twice or not at all. Out of a common plane: the points where the first passes through the plane of the
     /// second (or comes closest to it), each a crossing or a touch by the probe.
+    ///
+    /// Restricted arcs can overlap even when their supporting circles are not concentric. An overlap ends only at
+    /// an end of a requested range: the same endpoint candidates and directed distance checks as the general
+    /// intersection supply these overlaps. The isolated crossings still follow from the supporting circles.
+    /// Rejected: the whole general intersection whenever an endpoint lies near the other arc, which changes the
+    /// contact of isolated crossings at range ends; checking only whole arcs, which misses partial overlaps.
     fn circle_circle(&self, c1: &Circle, c2: &Circle) -> CurveIntersection {
         let (f1, f2) = (c1.frame(), c2.frame());
         let (r1, r2) = (c1.radius(), c2.radius());
@@ -1041,6 +1049,10 @@ impl Pair<'_> {
             if apart(outer) || apart(inner) {
                 return self.finish(points, overlaps);
             }
+            overlaps = self.endpoint_overlaps(
+                &Onto::new(self.a, self.t0, self.t1),
+                &Onto::new(self.b, self.s0, self.s1),
+            );
             let phi = centre.azimuth();
             let candidates: Vec<(f64, Contact)> = if within(outer) {
                 vec![(phi, Contact::Tangential)]
@@ -1251,11 +1263,14 @@ impl Pair<'_> {
                 _ => joined.push(run),
             }
         }
-        let overlaps: Vec<CurveOverlap> = joined
+        let mut overlaps: Vec<_> = joined
             .into_iter()
             .filter(|&(lo, hi)| self.may_end_overlap(lo) && self.may_end_overlap(hi))
             .filter_map(|(lo, hi)| self.overlap(lo, hi))
             .collect();
+        if self.uncovered_endpoints(&candidates, &overlaps) {
+            overlaps.extend(self.endpoint_overlaps(onto_a, onto_b));
+        }
         candidates.sort_by(|x, y| {
             compare_exact(
                 x.0,
@@ -1291,6 +1306,101 @@ impl Pair<'_> {
         }
         Ok(self.finish(self.join_shallow(points), overlaps))
     }
+
+    /// Whether the scans found distinct geometric range ends within the tolerance outside their confirmed overlaps.
+    /// The scans already projected those ends: no extra projections are needed to rule out a missing overlap, the
+    /// usual case. A seam of a full turn is not a geometric end.
+    ///
+    /// # Cost
+    /// O(candidates · overlaps), two evaluations per uncovered endpoint candidate, no allocation.
+    fn uncovered_endpoints(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> bool {
+        let (whole_a, whole_b) = self.whole_ranges();
+        let mut first = None;
+        for &(t, s) in candidates {
+            let end_a = !whole_a && (same_parameter(t, self.t0) || same_parameter(t, self.t1));
+            let end_b = !whole_b && (same_parameter(s, self.s0) || same_parameter(s, self.s1));
+            if !(end_a || end_b)
+                || overlaps
+                    .iter()
+                    .any(|o| Range::new(o.t0, o.t1).holds(t) == Placement::Within)
+            {
+                continue;
+            }
+            let position = self.a.eval(t);
+            if !position.coincides(self.b.eval(s), self.tol) {
+                continue;
+            }
+            match first {
+                None => first = Some(position),
+                Some(p) if !position.coincides(p, self.tol) => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    }
+
+    /// Overlaps bounded by ends of the requested ranges. Their ends on `a` are its own ends or the feet of the ends
+    /// of `b`. Each neighbouring pair is confirmed by the same two directed distance checks as a sampled run.
+    ///
+    /// A partial overlap can be shorter than the spacing of the start values on both long arcs. Neither scan then
+    /// finds two neighbouring values within the tolerance, although an end of each arc bounds a common stretch.
+    /// The endpoints supply those candidates independently of the sampling density; no interior shallow cut can
+    /// become an overlap, since every candidate is an end of a requested range.
+    ///
+    /// # Cost
+    /// At most five projections and three overlap checks; one allocation of at most four parameters and the result.
+    fn endpoint_overlaps(&self, onto_a: &Onto<'_>, onto_b: &Onto<'_>) -> Vec<CurveOverlap> {
+        let (whole_a, whole_b) = self.whole_ranges();
+        // A whole turn has a seam, not a geometric end that can bound a partial overlap. When only `a` is whole,
+        // a section bounded by the ends of `b` can cross that seam: the same mapping as for a sampled run splits it.
+        if whole_a {
+            if whole_b {
+                return Vec::new();
+            }
+            for s in [self.s0, self.s1] {
+                let (_, distance) = onto_a.project(self.b.eval(s));
+                match classify(distance, self.tol) {
+                    Comparison::Less | Comparison::Within => {}
+                    Comparison::Greater => return Vec::new(),
+                }
+            }
+            let mut ranges = Vec::new();
+            self.carry_run(onto_a, (self.s0, self.s1), &mut ranges);
+            return ranges.into_iter().filter_map(|(lo, hi)| self.overlap(lo, hi)).collect();
+        }
+        let mut bounds = Vec::new();
+        for t in [self.t0, self.t1] {
+            let (_, distance) = onto_b.project(self.a.eval(t));
+            match classify(distance, self.tol) {
+                Comparison::Less | Comparison::Within => bounds.push(t),
+                Comparison::Greater => {}
+            }
+        }
+        for s in [self.s0, self.s1].into_iter().filter(|_| !whole_b) {
+            let (t, distance) = onto_a.project(self.b.eval(s));
+            match classify(distance, self.tol) {
+                Comparison::Less | Comparison::Within => bounds.push(t),
+                Comparison::Greater => {}
+            }
+        }
+        bounds.sort_by(|a, b| compare_exact(*a, *b, "parameters on the first curve, sorted for adjacent candidates"));
+        bounds.dedup_by(|a, b| same_parameter(*a, *b));
+        bounds.windows(2).filter_map(|w| self.overlap(w[0], w[1])).collect()
+    }
+
+    /// Whether each requested range covers a whole closed curve: its ends are a seam, not geometric boundaries.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    fn whole_ranges(&self) -> (bool, bool) {
+        let whole = |curve: &Curve, lo, hi| {
+            curve
+                .period()
+                .is_some_and(|p| compare_parameters(hi - lo, p) != Comparison::Less)
+        };
+        (whole(self.a, self.t0, self.t1), whole(self.b, self.s0, self.s1))
+    }
+
     /// Carries the run [lo, hi] of `b` onto `a` (prepared as `onto_a`) and adds it to `runs`: between the feet of its
     /// ends, ascending. On a closed `a` a run whose foot of its middle lies outside that interval passes the seam of
     /// the range of `a` (or, on a range of less than a period, the part of `a` outside it): its parts from the later
@@ -2369,6 +2479,47 @@ mod tests {
                 "{o:?} against {g:?}"
             );
         }
+    }
+
+    #[test]
+    fn short_arcs_of_offset_circles_can_overlap_within_the_tolerance() {
+        let a = circle(0.0, 0.0, 2.5);
+        let b = circle(0.0, 0.0005, 2.5);
+        let short = (-0.00008, 0.00008);
+        let result = agree(&a, &b, short, (0.0, TAU));
+        assert!(result.points.is_empty());
+        assert_eq!(result.overlaps.len(), 1);
+        assert_eq!((result.overlaps[0].t0, result.overlaps[0].t1), short);
+        let partial = agree(&a, &b, (-0.00012, 0.00004), (-0.00024, -0.00008));
+        assert!(partial.points.is_empty());
+        assert_eq!(partial.overlaps.len(), 1);
+        assert!(partial.overlaps[0].t0 > -0.00012);
+        assert!(partial.overlaps[0].t1 < 0.00012);
+    }
+
+    #[test]
+    fn an_overlap_bounded_by_one_end_of_each_long_arc_is_kept() {
+        let a = Curve::Circle(Circle::new(
+            Frame::from_axes(
+                Vec3::new(7.758293353838892, -14.562241731127086, 0.0),
+                Vec3::new(0.9994192698257811, 0.03407525643194308, 0.0),
+                Vec3::new(-0.03407525643194308, 0.9994192698257811, 0.0),
+                Vec3::Z,
+            ),
+            2.499999999999998,
+        ));
+        let b = Curve::Circle(Circle::new(
+            Frame::from_axes(
+                Vec3::new(7.758277403385726, -14.561773713062596, 0.0),
+                Vec3::new(-0.09342892499470169, -0.9956259518385077, 0.0),
+                Vec3::new(0.9956259518385077, -0.09342892499470169, 0.0),
+                Vec3::Z,
+            ),
+            2.5000000000000013,
+        ));
+        let result = agree(&a, &b, (0.0, 3.635998623505826), (0.0, 1.6984151843862663));
+        assert!(result.points.is_empty(), "{result:?}");
+        assert_eq!(result.overlaps.len(), 1, "{result:?}");
     }
 
     #[test]

@@ -202,7 +202,7 @@ impl Table {
                 _ => table.answer(world, ops, pair).map_err(fail)?,
             }
         }
-        table.check_partner_curves(world);
+        table.parameterize_sections(world)?;
         table.index_sections(world);
         table.index_events(world);
         for (a, b) in faces {
@@ -385,24 +385,44 @@ impl Table {
         }
     }
 
-    /// Every section on an edge has the curve of its edge on every face of the partner edge: the section of edge
-    /// against face along a lane delivers it, and missing it, two answers about the same place contradict each other.
-    fn check_partner_curves(&self, world: &World) {
-        for s in &self.sections {
-            if let SectionPartner::OnEdge { edge, pcurves, .. } = &s.partner {
+    /// Gives each section on an edge its curve on every face of the partner edge. The edge × face question supplies
+    /// it where the whole source edge lies on that surface; a partial overlap needs the same geometric intersection
+    /// restricted to the confirmed section. A long arc can leave the surface outside its short overlap, so the
+    /// whole-edge question is not required to return a section there.
+    ///
+    /// # Errors
+    /// [`BooleanError::IntersectionFailed`] if a section cannot be parameterized on a partner face.
+    ///
+    /// # Cost
+    /// One restricted curve × surface intersection per section and partner face not covered by the whole-edge answer.
+    fn parameterize_sections(&mut self, world: &World) -> Result<(), BooleanError> {
+        for s in &mut self.sections {
+            if let SectionPartner::OnEdge { edge, pcurves, .. } = &mut s.partner {
                 for lane in world.edge(*edge).lanes() {
-                    if !pcurves.iter().any(|(f, _)| *f == lane.face().id()) {
-                        inconsistent(
-                            vec![lane.face().name().clone()],
-                            format!(
-                                "an edge lies on an edge of the other operand, but not along it on its face {:?}",
-                                lane.face().id()
-                            ),
-                        );
+                    let face = lane.face();
+                    if pcurves.iter().any(|(f, _)| *f == face.id()) {
+                        continue;
                     }
+                    let source = world.edge(s.edge);
+                    let tol = source.tolerance() + lane.edge().tolerance();
+                    let fail = |e| BooleanError::IntersectionFailed(CandidatePair::EdgeFace(s.edge, face.id()), e);
+                    let x = source
+                        .curve()
+                        .intersect_surface(face.surface(), s.t0, s.t1, face.uv_box(), tol)
+                        .map_err(fail)?;
+                    let section = x
+                        .sections
+                        .into_iter()
+                        .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1))
+                        .ok_or_else(|| {
+                            fail(IntersectionError::Unsupported(source.curve().eval((s.t0 + s.t1) / 2.0)))
+                        })?;
+                    s.deviation = larger_tolerance(s.deviation, section.tolerance());
+                    pcurves.push((face.id(), section.pcurve));
                 }
             }
         }
+        Ok(())
     }
 
     /// Indexes the sections by pair of faces for [`Table::sections_on`]: a section on a face under that face with
@@ -954,4 +974,76 @@ fn candidates(world: &World, ops: &Operands) -> Vec<CandidatePair> {
 /// A pair of objects of the same kind, `x` of the side `large` and `y` of the other, as (target, tool).
 fn ordered<T>(large: usize, x: T, y: T) -> (T, T) {
     if large == 0 { (x, y) } else { (y, x) }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_geometry::{Circle, Frame};
+    use pm_naming::{Name, Token};
+    use pm_numerics::sin_cos;
+    use pm_topology::Direction;
+
+    use super::*;
+    use crate::boolean_tests::extruded;
+    use crate::tests::segment;
+    use crate::{ProfileLoop, ProfileSegment};
+
+    #[test]
+    fn a_partial_arc_overlap_has_curves_on_both_partner_faces() {
+        // Each prism is bounded by a long circular arc and its chord. Only a short stretch between an end of each
+        // arc overlaps within the tolerance. The rest of either arc leaves the other cylinder.
+        let mut world = World::new();
+        let mut prism = |n, centre, angle: f64, end| {
+            let (s, c) = sin_cos(angle);
+            let frame = Frame::new(centre, Vec3::Z, Vec3::new(c, s, 0.0)).expect("not parallel");
+            let curve = Curve::Circle(Circle::new(frame, 2.5));
+            let (start, finish) = (curve.eval(0.0), curve.eval(end));
+            let profile = ProfileLoop {
+                segments: vec![
+                    ProfileSegment {
+                        curve,
+                        t0: 0.0,
+                        t1: end,
+                        direction: Direction::Along,
+                        name: Name::numbered(None, Token::Arc, n),
+                    },
+                    segment(finish, start, n),
+                ],
+                corners: vec![start, finish],
+            };
+            extruded(&mut world, n, 0.0, &[profile], 7.0)
+        };
+        let target = prism(1, Vec3::ZERO, 0.0, 3.6);
+        let tool = prism(2, Vec3::new(0.0, 0.0005, 0.0), -1.7, 1.69996);
+        let operands = Operands::new(&world, &[target], &[tool]);
+        let table = Table::build(&world, &operands).expect("the short overlap can be parameterized");
+        let arcs: Vec<_> = table
+            .sections
+            .iter()
+            .filter(|s| {
+                matches!(s.partner, SectionPartner::OnEdge { .. })
+                    && matches!(world.edge(s.edge).curve(), Curve::Circle(_))
+            })
+            .collect();
+        assert_eq!(arcs.len(), 2, "the top and bottom arcs");
+        for section in arcs {
+            let SectionPartner::OnEdge { pcurves, .. } = &section.partner else {
+                unreachable!()
+            };
+            assert_eq!(pcurves.len(), 2, "a cap and the cylindrical side");
+            for (face, pcurve) in pcurves {
+                let deviation = world.edge(section.edge).curve().deviation_on_surface(
+                    world.face(*face).surface(),
+                    pcurve,
+                    section.t0,
+                    section.t1,
+                );
+                assert!(
+                    deviation <= section.deviation,
+                    "{deviation} beyond {}",
+                    section.deviation
+                );
+            }
+        }
+    }
 }

@@ -43,15 +43,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 51,
-        "Projections": 6
+        "CurveEvaluations": 55,
+        "Projections": 10
       }
     },
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 398,
-        "Projections": 12,
+        "CurveEvaluations": 402,
+        "Projections": 16,
         "SurfaceEvaluations": 264
       }
     },

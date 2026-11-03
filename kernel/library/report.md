@@ -4,10 +4,9 @@
 
 | Outcome | Parts |
 |---|---|
-| Bug | 1 |
 | Built | 42 |
 | Correct | 4686 |
-| FeatureFailed | 156 |
+| FeatureFailed | 157 |
 | ReferenceFailed | 136 |
 | TranslationFailed | 174 |
 | Unsupported | 4805 |
@@ -17,7 +16,7 @@ Correct among the supported parts: 90.2 %.
 ## Regressions
 
 
-0 regressions, 15 improvements.
+0 regressions, 0 improvements.
 
 ## Unsupported
 
@@ -61,7 +60,7 @@ Correct among the supported parts: 90.2 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 31 | Fillet Operation.Blend.Unclosed | 00040387 |
-| 15 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
+| 16 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
 | 15 | Fillet Operation.Blend.Unsupported.Strip | 00229964 |
 | 14 | Fillet Operation.Blend.TooBig | 00014088 |
 | 11 | Fillet Operation.Blend.NoCap | 00058603 |
@@ -75,12 +74,6 @@ Correct among the supported parts: 90.2 %.
 | 3 | Fillet Operation.Blend.ConsumesBody | 00289437 |
 | 3 | Sketch Sketch.IntersectionFailed | 00370291 |
 | 2 | Extrude Check.EdgeTooShort | 00186883 |
-
-## Bug
-
-| Parts | Reason | Example |
-|---|---|---|
-| 1 | Extrude Internal.Inconsistent | 00772675 |
 
 ## ReferenceFailed
 
@@ -116,18 +109,18 @@ Correct among the supported parts: 90.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 9455 | Correct |
-| 00380763 | 6645 | ReferenceFailed |
-| 00229646 | 6209 | Unsupported |
-| 00751904 | 5675 | Unsupported |
-| 00620643 | 4328 | Built |
-| 00297916 | 3116 | Unsupported |
-| 00126918 | 2762 | Correct |
-| 00646310 | 2721 | ReferenceFailed |
-| 00898553 | 2707 | Correct |
-| 00010215 | 2560 | Correct |
-| 00945693 | 2554 | ReferenceFailed |
-| 00888582 | 2398 | Correct |
-| 00372350 | 2395 | FeatureFailed |
-| 00061682 | 2188 | Unsupported |
-| 00730930 | 2155 | FeatureFailed |
+| 00546993 | 9576 | Correct |
+| 00380763 | 5972 | ReferenceFailed |
+| 00229646 | 5736 | Unsupported |
+| 00751904 | 5680 | Unsupported |
+| 00620643 | 4528 | Built |
+| 00297916 | 3219 | Unsupported |
+| 00898553 | 2963 | Correct |
+| 00126918 | 2863 | Correct |
+| 00945693 | 2754 | ReferenceFailed |
+| 00888582 | 2656 | Correct |
+| 00646310 | 2596 | ReferenceFailed |
+| 00010215 | 2581 | Correct |
+| 00013409 | 2314 | Unsupported |
+| 00331860 | 2280 | Correct |
+| 00730930 | 2044 | FeatureFailed |

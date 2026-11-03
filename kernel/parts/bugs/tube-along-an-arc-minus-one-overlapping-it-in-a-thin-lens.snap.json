@@ -49,10 +49,10 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 7,
+        "CurveEvaluations": 11,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
-        "Projections": 3
+        "Projections": 7
       }
     },
     {
