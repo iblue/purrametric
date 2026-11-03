@@ -66,14 +66,14 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "Classifications": 33,
-        "CurveEvaluations": 2915,
+        "Classifications": 37,
+        "CurveEvaluations": 3033,
         "CurveSurfaceIntersections": 130,
         "LeafCopies": 11,
-        "Projections": 191,
+        "Projections": 233,
         "QuadratureIntervals": 52,
         "RootSteps": 20,
-        "SurfaceEvaluations": 2429,
+        "SurfaceEvaluations": 2433,
         "SurfaceIntersections": 17
       }
     }

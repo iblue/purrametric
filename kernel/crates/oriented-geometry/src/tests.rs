@@ -718,3 +718,40 @@ fn a_ring_on_a_whole_torus_surrounds_the_disc_it_cuts_out_and_the_shell_keeps_ge
     );
     assert_eq!(world.shell(shell).genus(), Ok(1));
 }
+
+#[test]
+fn a_borrowed_face_plan_reads_the_same_geometry_as_its_created_face() {
+    for (facing, direction) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ] {
+        let mut world = World::new();
+        let id = disc(&mut world, facing, direction);
+        let face = world.face(id);
+        let loops: Vec<LoopSpec> = face
+            .loops()
+            .map(|l| LoopSpec {
+                lanes: l.lanes().map(|l| l.spec()).collect(),
+            })
+            .collect();
+        let plan = crate::PlannedFace::new(&world, face.surface(), facing, &loops);
+        assert!(std::ptr::eq(plan.world(), &world));
+        assert!(std::ptr::eq(plan.surface(), face.surface()));
+        assert!(std::ptr::eq(plan.loops(), loops.as_slice()));
+        assert_eq!(plan.facing(), facing);
+        assert_eq!(plan.uv_box(), face.spec_uv_box(&loops));
+        for t in [0.0, 0.5, TAU] {
+            let lane = face.lanes().next().expect("the circle");
+            assert_eq!(plan.uv_tangent(&loops[0].lanes[0], t), lane.uv_tangent(t));
+            assert_eq!(plan.uv_curvature(&loops[0].lanes[0], t), lane.uv_curvature(t));
+        }
+        let empty = crate::PlannedFace::new(&world, face.surface(), facing, &[]);
+        assert_eq!(empty.uv_box(), face.spec_uv_box(&[]));
+    }
+    let mut world = World::new();
+    let (id, lanes) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let face = world.face(id);
+    let loops: Vec<LoopSpec> = lanes.into_iter().map(|l| LoopSpec { lanes: vec![l] }).collect();
+    let plan = crate::PlannedFace::new(&world, face.surface(), face.facing(), &loops);
+    assert_eq!(plan.uv_curvature(&loops[0].lanes[0], 0.5), Some(0.0));
+}

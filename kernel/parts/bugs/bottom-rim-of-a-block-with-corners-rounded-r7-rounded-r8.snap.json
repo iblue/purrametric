@@ -115,26 +115,26 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 33,
-        "CurveEvaluations": 7433,
+        "Classifications": 37,
+        "CurveEvaluations": 10079,
         "CurveSurfaceIntersections": 51,
         "LeafCopies": 16,
         "MarchingSteps": 512,
-        "NewtonSolves": 2174,
-        "NewtonSteps": 2106,
-        "Projections": 304,
+        "NewtonSolves": 2266,
+        "NewtonSteps": 2150,
+        "Projections": 962,
         "QuadratureIntervals": 162,
-        "RootSteps": 69,
+        "RootSteps": 855,
         "SubdivisionPairs": 40,
-        "SurfaceEvaluations": 21833,
+        "SurfaceEvaluations": 23699,
         "SurfaceIntersections": 6
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 230,
-        "CurveEvaluations": 146200,
+        "Classifications": 234,
+        "CurveEvaluations": 146848,
         "CurveSurfaceIntersections": 204,
         "Fits": 75,
         "LeafCopies": 30,
@@ -142,11 +142,11 @@
         "NewtonSolves": 9001,
         "NewtonSteps": 7622,
         "NotConverged": 182,
-        "Projections": 12429,
+        "Projections": 12469,
         "QuadratureIntervals": 6102,
         "RootSteps": 19035,
         "SubdivisionPairs": 4658,
-        "SurfaceEvaluations": 341286,
+        "SurfaceEvaluations": 341558,
         "SurfaceIntersections": 32
       }
     },
@@ -203,17 +203,17 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "Classifications": 50,
-        "CurveEvaluations": 76291,
+        "Classifications": 58,
+        "CurveEvaluations": 76403,
         "CurveSurfaceIntersections": 80,
         "LeafCopies": 21,
         "NewtonSolves": 104,
         "NewtonSteps": 20,
-        "Projections": 482,
+        "Projections": 486,
         "QuadratureIntervals": 20130,
         "RootSteps": 3126,
         "SubdivisionPairs": 22,
-        "SurfaceEvaluations": 217872,
+        "SurfaceEvaluations": 217880,
         "SurfaceIntersections": 14
       }
     }

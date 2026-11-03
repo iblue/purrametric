@@ -349,6 +349,14 @@ fn planned_loops_classify_like_the_face_they_will_bound() {
         .collect();
     let at = |p: Vec3| uv_of(&world, top, p);
     let face = world.face(top);
+    let plan = pm_oriented_geometry::PlannedFace::new(&world, face.surface(), face.facing(), &ring);
+    for p in [
+        Vec3::new(0.5, 0.6, 1.0),
+        Vec3::new(0.1, 0.1, 1.0),
+        Vec3::new(0.5, 0.7, 1.0),
+    ] {
+        assert_eq!(plan.try_classify(at(p)), Some(face.classify_against(&ring, at(p))));
+    }
     assert_eq!(
         face.classify_against(&ring, at(Vec3::new(0.5, 0.6, 1.0))),
         Containment::Inside
@@ -1725,6 +1733,12 @@ fn inconsistent_loops_are_a_bug() {
         face.classify_against(&loops, uv_of(&world, top, Vec3::new(0.1, 0.5, 1.0))),
         Containment::Inside
     );
+    let unfinished = pm_oriented_geometry::PlannedFace::new(&world, face.surface(), face.facing(), &loops);
+    assert_eq!(
+        unfinished.try_classify(probe),
+        None,
+        "an unfinished boundary can be rejected before insertion"
+    );
     let payload = Bug::guard(move || face.classify_against(&loops, probe)).expect_err("counted twice");
     assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
 }
@@ -1883,4 +1897,45 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
         };
         assert_eq!(touch_at_end_on_face(l, face, &point, tol), at_end, "{off}");
     }
+}
+
+#[test]
+fn a_face_plan_classifies_a_periodic_band_in_either_loop_order() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let face = world.body(body).faces().next().expect("the mantle");
+    let mut loops: Vec<LoopSpec> = face
+        .loops()
+        .map(|l| LoopSpec {
+            lanes: l.lanes().map(|l| l.spec()).collect(),
+        })
+        .collect();
+    for facing in [Facing::Outward, Facing::Inward] {
+        if facing == Facing::Inward {
+            for l in &mut loops {
+                for lane in &mut l.lanes {
+                    lane.direction = lane.direction.reversed();
+                }
+            }
+        }
+        for _ in 0..2 {
+            let plan = pm_oriented_geometry::PlannedFace::new(&world, face.surface(), facing, &loops);
+            for turns in -3..=3 {
+                for height in [-1.0, 0.5, 1.0, 3.0] {
+                    let uv = Vec2::new(0.7 + f64::from(turns) * TAU, height);
+                    assert_eq!(plan.try_classify(uv), Some(face.classify(uv)), "{facing:?} at {uv:?}");
+                }
+                assert!(matches!(
+                    plan.try_classify(Vec2::new(0.7 + f64::from(turns) * TAU, 2.0)),
+                    Some(Containment::Boundary(..))
+                ));
+            }
+            loops.reverse();
+        }
+    }
+    let untrimmed = pm_oriented_geometry::PlannedFace::new(&world, face.surface(), Facing::Outward, &[]);
+    assert_eq!(
+        untrimmed.try_classify(Vec2::new(50.0, 100.0)),
+        Some(Containment::Inside)
+    );
 }

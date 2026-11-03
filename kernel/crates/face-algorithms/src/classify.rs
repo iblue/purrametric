@@ -43,19 +43,34 @@ pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opt
 /// [`classify_in`], empty where every path to `uv` is degenerate: on a face whose loops an operation is rebuilding, as
 /// the sewing of a blend asks, that is no defect of a finished face.
 pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Option<Containment> {
+    query_in(source, uv, index).unwrap_or_else(|sum| {
+        inconsistent(
+            source,
+            format!("the crossings of the path to {uv:?} in a face sum to {sum}, neither 0 nor -1"),
+        )
+    })
+}
+
+/// The shared classification query, returning inconsistent crossing counts to a caller planning an unfinished
+/// boundary. Created faces treat those counts as bugs through `attempt_in`.
+pub(crate) fn query_in<'w, S: FaceSource<'w>>(
+    source: S,
+    uv: Vec2,
+    index: Option<&LaneIndex>,
+) -> Result<Option<Containment>, i32> {
     Trace::count(Counter::Classifications, 1);
     if source.loop_count() == 0 {
-        return Some(Containment::Inside);
+        return Ok(Some(Containment::Inside));
     }
     if let Some(boundary) = boundary_in_space(source, uv, index) {
-        return Some(boundary);
+        return Ok(Some(boundary));
     }
     // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
     // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
     // extension of that lane could not be classified from there. With an index the lanes nearest to the point come
     // first: any lane serves as the reference, and a short path crosses few lanes (in a plate with thousands of holes
     // the path from the first lane would cross dozens).
-    let from = |reference: LanePos, tol: f64| -> Option<Containment> {
+    let from = |reference: LanePos, tol: f64| -> Option<Result<Containment, i32>> {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
         let middle = (t0 + t1) / 2.0;
@@ -63,12 +78,9 @@ pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opti
             let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
             let start = source.lane_pcurve(reference).eval(t);
             match crossing_sum(source, start, uv, reference, index, tol)? {
-                0 => Some(Containment::Inside),
-                -1 => Some(Containment::Outside),
-                sum => inconsistent(
-                    source,
-                    format!("the crossings of the path to {uv:?} in a face sum to {sum}, neither 0 nor -1"),
-                ),
+                0 => Some(Ok(Containment::Inside)),
+                -1 => Some(Ok(Containment::Outside)),
+                sum => Some(Err(sum)),
             }
         })
     };
@@ -76,28 +88,30 @@ pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opti
         Some(ix) => ix.nearest_first(uv).find_map(|reference| from(reference, tol)),
         None => source.lanes().find_map(|reference| from(reference, tol)),
     };
-    paths(UV_CROSSING_TOL).or_else(|| {
-        // A fixed distance in the parameter plane can cover more than the edge tolerance in space. If every path
-        // grazes a vertex or a lane in that wider band, resolve the crossings at the spatial resolution instead:
-        // a Lipschitz bound L gives |S(p) - S(q)| <= L |p - q|, hence a parameter tolerance of LINEAR_RESOLUTION / L.
-        // The bound is measured only after all coarse paths failed, and the boundary decision in space stays final.
-        let surface = source.surface();
-        let range = source.uv_box().union(&Box2::from_points([uv]));
-        let domain = surface.domain(range).range;
-        // Derivative bounds require the whole rectangle, including the point being classified, in the domain.
-        if !domain.contains(range.min) || !domain.contains(range.max) {
-            return None;
-        }
-        let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(range)?)?;
-        match compare_parameters(tol, 0.0) {
-            Comparison::Less | Comparison::Within => return None,
-            Comparison::Greater => {}
-        }
-        match compare_parameters(tol, UV_CROSSING_TOL) {
-            Comparison::Less => paths(tol),
-            Comparison::Within | Comparison::Greater => None,
-        }
-    })
+    paths(UV_CROSSING_TOL)
+        .or_else(|| {
+            // A fixed distance in the parameter plane can cover more than the edge tolerance in space. If every path
+            // grazes a vertex or a lane in that wider band, resolve the crossings at the spatial resolution instead:
+            // a Lipschitz bound L gives |S(p) - S(q)| <= L |p - q|, hence a parameter tolerance of LINEAR_RESOLUTION / L.
+            // The bound is measured only after all coarse paths failed, and the boundary decision in space stays final.
+            let surface = source.surface();
+            let range = source.uv_box().union(&Box2::from_points([uv]));
+            let domain = surface.domain(range).range;
+            // Derivative bounds require the whole rectangle, including the point being classified, in the domain.
+            if !domain.contains(range.min) || !domain.contains(range.max) {
+                return None;
+            }
+            let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(range)?)?;
+            match compare_parameters(tol, 0.0) {
+                Comparison::Less | Comparison::Within => return None,
+                Comparison::Greater => {}
+            }
+            match compare_parameters(tol, UV_CROSSING_TOL) {
+                Comparison::Less => paths(tol),
+                Comparison::Within | Comparison::Greater => None,
+            }
+        })
+        .transpose()
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
@@ -592,7 +606,7 @@ fn inconsistent<'w, S: FaceSource<'w>>(source: S, detail: String) -> ! {
     Bug::raise(
         BugKind::Inconsistent,
         Module::FaceAlgorithms,
-        vec![source.face().name().clone()],
+        source.name().cloned().into_iter().collect(),
         detail,
     )
 }

@@ -5,8 +5,8 @@
 | Outcome | Parts |
 |---|---|
 | Built | 42 |
-| Correct | 4686 |
-| FeatureFailed | 157 |
+| Correct | 4687 |
+| FeatureFailed | 156 |
 | ReferenceFailed | 136 |
 | TranslationFailed | 174 |
 | Unsupported | 4805 |
@@ -16,7 +16,7 @@ Correct among the supported parts: 90.2 %.
 ## Regressions
 
 
-0 regressions, 0 improvements.
+0 regressions, 1 improvements.
 
 ## Unsupported
 
@@ -59,7 +59,7 @@ Correct among the supported parts: 90.2 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 31 | Fillet Operation.Blend.Unclosed | 00040387 |
+| 28 | Fillet Operation.Blend.Unclosed | 00051416 |
 | 16 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
 | 15 | Fillet Operation.Blend.Unsupported.Strip | 00229964 |
 | 14 | Fillet Operation.Blend.TooBig | 00014088 |
@@ -69,11 +69,11 @@ Correct among the supported parts: 90.2 %.
 | 7 | Fillet Operation.Blend.CornerFailed | 00240492 |
 | 7 | Fillet Operation.Blend.Unsupported.Ring | 00057004 |
 | 5 | Fillet Operation.Blend.Breakthrough | 00206741 |
+| 4 | Fillet Operation.Blend.NotManifold | 00311977 |
 | 4 | Fillet Operation.Blend.Unsupported.RunOut | 00175349 |
 | 3 | Extrude Operation.Boolean.BelowMinimumSize | 00063226 |
 | 3 | Fillet Operation.Blend.ConsumesBody | 00289437 |
 | 3 | Sketch Sketch.IntersectionFailed | 00370291 |
-| 2 | Extrude Check.EdgeTooShort | 00186883 |
 
 ## ReferenceFailed
 
@@ -109,18 +109,18 @@ Correct among the supported parts: 90.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 9576 | Correct |
-| 00380763 | 5972 | ReferenceFailed |
-| 00229646 | 5736 | Unsupported |
-| 00751904 | 5680 | Unsupported |
-| 00620643 | 4528 | Built |
-| 00297916 | 3219 | Unsupported |
-| 00898553 | 2963 | Correct |
-| 00126918 | 2863 | Correct |
-| 00945693 | 2754 | ReferenceFailed |
-| 00888582 | 2656 | Correct |
-| 00646310 | 2596 | ReferenceFailed |
-| 00010215 | 2581 | Correct |
-| 00013409 | 2314 | Unsupported |
-| 00331860 | 2280 | Correct |
-| 00730930 | 2044 | FeatureFailed |
+| 00546993 | 9536 | Correct |
+| 00380763 | 6133 | ReferenceFailed |
+| 00751904 | 5503 | Unsupported |
+| 00229646 | 4940 | Unsupported |
+| 00620643 | 4596 | Built |
+| 00646310 | 2732 | ReferenceFailed |
+| 00898553 | 2615 | Correct |
+| 00945693 | 2553 | ReferenceFailed |
+| 00888582 | 2437 | Correct |
+| 00297916 | 2268 | Unsupported |
+| 00126918 | 2211 | Correct |
+| 00730930 | 2137 | FeatureFailed |
+| 00010215 | 1931 | Correct |
+| 00013409 | 1843 | Unsupported |
+| 00372350 | 1824 | FeatureFailed |

@@ -45,8 +45,8 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, periods_meeting,
-    representative_in,
+    Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period,
+    periods_meeting, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
@@ -1393,11 +1393,7 @@ impl Pair<'_> {
     /// # Cost
     /// O(1), no allocation.
     fn whole_ranges(&self) -> (bool, bool) {
-        let whole = |curve: &Curve, lo, hi| {
-            curve
-                .period()
-                .is_some_and(|p| compare_parameters(hi - lo, p) != Comparison::Less)
-        };
+        let whole = |curve: &Curve, lo, hi| curve.period().is_some_and(|p| covers_period(lo, hi, p));
         (whole(self.a, self.t0, self.t1), whole(self.b, self.s0, self.s1))
     }
 

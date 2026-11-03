@@ -15,9 +15,8 @@
 //! therefore finds it.
 //!
 //! Deviation: the algorithms read a face through an interface ([`FaceSource`] inside the crate) so that each exists
-//! once, but are offered for created faces only, and for the loops planned for a created face
-//! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face of its own surface join with
-//! the blend, the first operation that classifies faces before it creates them, as another source.
+//! once, for created faces, for loops planned on an existing face ([`FaceAlgorithmsFaceRef::classify_against`]),
+//! and for a borrowed [`PlannedFace`] before it is inserted ([`FaceAlgorithmsPlannedFace`]).
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
@@ -42,10 +41,33 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{Curve, PCurve};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, floored_tolerance};
-use pm_oriented_geometry::OrientedFaceRef;
+use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
 
 use crate::source::Against;
+
+/// Classification of a face's planned boundary, using the same algorithm as created faces.
+pub trait FaceAlgorithmsPlannedFace {
+    /// Whether `uv` lies in the plan, including periodic bands and holes on closed surfaces. Empty if every path is
+    /// degenerate or the boundary has inconsistent crossings, as can happen before an operation finishes trimming it.
+    ///
+    /// # Preconditions
+    /// The plan satisfies its boundary invariants. Overlapping loops are allowed during planning; their crossing
+    /// counts can be inconsistent, so a result does not validate the whole boundary.
+    ///
+    /// # Errors
+    /// None; an undecidable or inconsistent classification returns `None`.
+    ///
+    /// # Cost
+    /// As [`FaceAlgorithmsFaceRef::classify`].
+    fn try_classify(self, uv: Vec2) -> Option<Containment>;
+}
+
+impl FaceAlgorithmsPlannedFace for PlannedFace<'_> {
+    fn try_classify(self, uv: Vec2) -> Option<Containment> {
+        classify::query_in(Against::planned(self), uv, None).ok().flatten()
+    }
+}
 
 /// Fraction of the parameter range of the lane by which the reference point of the point-in-face test moves when its
 /// path is degenerate (through a vertex, touching or along a lane).
@@ -710,6 +732,7 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
 
 /// The extensions of this layer, to import with `use pm_face_algorithms::prelude::*`.
 pub mod prelude {
+    pub use crate::FaceAlgorithmsPlannedFace;
     pub use crate::{
         FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, FaceAlgorithmsShellRef,
         FaceAlgorithmsVertexRef,

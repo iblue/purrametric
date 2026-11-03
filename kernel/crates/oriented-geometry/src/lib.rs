@@ -30,6 +30,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod layout;
+mod planned;
 mod sign;
 
 use std::f64::consts::TAU;
@@ -39,6 +40,8 @@ use pm_numerics::{Box2, Box3, Vec2, Vec3};
 use pm_topology::{
     Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
 };
+
+pub use planned::PlannedFace;
 
 pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
 

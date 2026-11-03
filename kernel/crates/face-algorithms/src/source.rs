@@ -3,14 +3,19 @@
 //! planned loops have no IDs. Generic, without a dynamic call in the loops over the lanes.
 
 use pm_geometry::{PCurve, Surface};
+use pm_naming::Name;
 use pm_numerics::{Box2, Vec2};
+use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LanePos, LoopSpec};
 
 /// What the face algorithms read from a face: the surface and the facing of a created face, and lanes by their place.
 pub(crate) trait FaceSource<'w>: Copy {
-    /// The created face whose surface, facing and name hold.
-    fn face(self) -> FaceRef<'w>;
+    /// The name of a created face, absent before the face is inserted.
+    fn name(self) -> Option<&'w Name>;
+
+    /// The surface of the face.
+    fn surface(self) -> &'w Surface;
 
     /// The number of loops.
     fn loop_count(self) -> usize;
@@ -37,11 +42,6 @@ pub(crate) trait FaceSource<'w>: Copy {
     /// The range in the parameter plane of the face; without loops the domain of the surface.
     fn uv_box(self) -> Box2;
 
-    /// The surface.
-    fn surface(self) -> &'w Surface {
-        self.face().surface()
-    }
-
     /// The places of all lanes, loop by loop.
     fn lanes(self) -> impl Iterator<Item = LanePos> {
         (0..self.loop_count())
@@ -50,8 +50,12 @@ pub(crate) trait FaceSource<'w>: Copy {
 }
 
 impl<'w> FaceSource<'w> for FaceRef<'w> {
-    fn face(self) -> FaceRef<'w> {
-        self
+    fn name(self) -> Option<&'w Name> {
+        Some(self.name())
+    }
+
+    fn surface(self) -> &'w Surface {
+        self.surface()
     }
 
     fn loop_count(self) -> usize {
@@ -87,57 +91,67 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
     }
 }
 
-/// The loops planned for a created face: the region they would bound on its surface with its facing, read without
-/// copying the loops. The one representation of a planned face so far: every operation plans loops on the surface of
-/// a created face.
+/// A planned boundary with the name of the source face when one already exists, for bug diagnostics.
 #[derive(Clone, Copy)]
 pub(crate) struct Against<'w> {
-    face: FaceRef<'w>,
-    loops: &'w [LoopSpec],
+    plan: PlannedFace<'w>,
+    name: Option<&'w Name>,
 }
 
 impl<'w> Against<'w> {
-    /// The planned loops `loops` on `face`.
-    pub(crate) fn new(face: FaceRef<'w>, loops: &'w [LoopSpec]) -> Against<'w> {
-        Against { face, loops }
+    /// The planned loops `loops` on the geometry of `face`, keeping its name for diagnostics.
+    pub(crate) fn new(face: FaceRef<'w>, loops: &'w [LoopSpec]) -> Self {
+        Self {
+            plan: PlannedFace::new(face.world(), face.surface(), face.facing(), loops),
+            name: Some(face.name()),
+        }
+    }
+
+    /// A plan whose face has not been inserted yet.
+    pub(crate) fn planned(plan: PlannedFace<'w>) -> Self {
+        Self { plan, name: None }
     }
 }
 
 impl<'w> FaceSource<'w> for Against<'w> {
-    fn face(self) -> FaceRef<'w> {
-        self.face
+    fn name(self) -> Option<&'w Name> {
+        self.name
     }
-
+    fn surface(self) -> &'w Surface {
+        self.plan.surface()
+    }
     fn loop_count(self) -> usize {
-        self.loops.len()
+        self.plan.loops().len()
     }
-
     fn lane_count(self, r#loop: usize) -> usize {
-        self.loops[r#loop].lanes.len()
+        self.plan.loops()[r#loop].lanes.len()
     }
-
     fn lane_edge(self, lane: LanePos) -> EdgeRef<'w> {
-        self.face.world().edge(self.loops[lane.r#loop].lanes[lane.index].edge)
+        self.plan
+            .world()
+            .edge(self.plan.loops()[lane.r#loop].lanes[lane.index].edge)
     }
-
     fn lane_pcurve(self, lane: LanePos) -> &'w PCurve {
-        &self.loops[lane.r#loop].lanes[lane.index].pcurve
+        &self.plan.loops()[lane.r#loop].lanes[lane.index].pcurve
     }
-
     fn uv_tangent(self, lane: LanePos, t: f64) -> Vec2 {
-        self.face.spec_uv_tangent(&self.loops[lane.r#loop].lanes[lane.index], t)
+        self.plan
+            .uv_tangent(&self.plan.loops()[lane.r#loop].lanes[lane.index], t)
     }
-
     fn uv_curvature(self, lane: LanePos, t: f64) -> Option<f64> {
-        self.face
-            .spec_uv_curvature(&self.loops[lane.r#loop].lanes[lane.index], t)
+        self.plan
+            .uv_curvature(&self.plan.loops()[lane.r#loop].lanes[lane.index], t)
     }
-
     fn loop_uv_box(self, r#loop: usize) -> Box2 {
-        self.face.spec_uv_box(&self.loops[r#loop..=r#loop])
+        PlannedFace::new(
+            self.plan.world(),
+            self.plan.surface(),
+            self.plan.facing(),
+            &self.plan.loops()[r#loop..=r#loop],
+        )
+        .uv_box()
     }
-
     fn uv_box(self) -> Box2 {
-        self.face.spec_uv_box(self.loops)
+        self.plan.uv_box()
     }
 }

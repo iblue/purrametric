@@ -3153,3 +3153,36 @@ fn every_edge_of_a_stump_on_a_patch_with_a_pole_rounds_to_a_valid_body() {
         }
     }
 }
+
+#[test]
+fn a_ring_round_crosses_both_sides_of_a_slot_into_a_coaxial_bore() {
+    // A cylindrical sleeve R = 10, r = 5, h = 10, with a slot through its upper half, x = ±7, y = ±1.
+    // The outside top rim rounded with r = 6 reaches the bore and the three walls at either end of the slot.
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+    let bore = column(&mut world, 2, 0.0, 0.0, 5.0, -1.0, 12.0);
+    world.boolean(body, &[bore], BoolOp::Subtract).expect("the bore");
+    let slot = block(&mut world, 3, Vec3::new(-7.0, -1.0, 5.0), Vec3::new(7.0, 1.0, 11.0));
+    world.boolean(body, &[slot], BoolOp::Subtract).expect("the slot");
+    name_all(&mut world);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            matches!(e.curve(), Curve::Circle(_))
+                && (e.middle().z - 10.0).abs() < 1e-9
+                && (e.middle().x * e.middle().x + e.middle().y * e.middle().y - 100.0).abs() < 1e-8
+        })
+        .map(|e| e.id())
+        .expect("the outer top rim");
+    fillet(&mut world, body, &[(vec![rim], 6.0)]).expect("the ring reaches the bore through the slot");
+    let height = |rho: f64| 4.0 + sqrt(36.0 - (rho - 4.0) * (rho - 4.0));
+    let sleeve = integral(|rho| 2.0 * PI * rho * height(rho), 5.0, 10.0);
+    let slot = integral(|rho| 4.0 * asin(1.0 / rho) * rho * (height(rho) - 5.0), 5.0, 7.0)
+        + integral(
+            |rho| 4.0 * (asin(1.0 / rho) - acos(7.0 / rho)) * rho * (height(rho) - 5.0),
+            7.0,
+            sqrt(50.0),
+        );
+    assert_valid_with_volume(&mut world, body, sleeve - slot);
+}
