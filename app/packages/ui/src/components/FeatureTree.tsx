@@ -7,7 +7,7 @@
 // made it and of the body it belongs to.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
-import { useMemo, useState } from 'react';
+import { type PointerEvent, useMemo, useRef, useState } from 'react';
 
 import { SEPARATOR } from '../commands/command';
 import { FEATURE_MENU, PLANE_MENU } from '../commands/registry';
@@ -101,6 +101,12 @@ function Row(props: RowProps) {
   );
 }
 
+/** The pointer dragging the rollback marker and its latest position, including moves not yet rendered by React. */
+interface RollbackDrag {
+  readonly pointerId: number;
+  position: number;
+}
+
 /** The feature tree. */
 export function FeatureTree() {
   const t = useTranslate();
@@ -119,6 +125,8 @@ export function FeatureTree() {
   const locale = useUi((state) => state.locale);
   const [bodiesOpen, setBodiesOpen] = useState(false);
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const tree = useRef<HTMLDivElement>(null);
+  const rollbackDrag = useRef<RollbackDrag | null>(null);
   const features = part?.features ?? [];
   const rollback = part?.rollback ?? 0;
   const lit = useMemo(() => hoveredRows({ hover, views, part, mode, names }), [hover, views, part, mode, names]);
@@ -145,6 +153,45 @@ export function FeatureTree() {
     }
   };
 
+  // The bar moves between different parents as its preview follows the pointer. Capture on the tree, which stays
+  // mounted throughout the drag: capturing on the bar loses the pointer when React replaces that bar after a move.
+  const moveRollback = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = rollbackDrag.current;
+    if (drag === null || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const slot = hit?.closest<HTMLElement>('[data-feature-index]');
+    if (!slot || !event.currentTarget.contains(slot)) {
+      return;
+    }
+    const index = Number(slot.dataset['featureIndex']);
+    if (!Number.isInteger(index) || index < 0 || index > features.length) {
+      return;
+    }
+    const row = slot.querySelector('.tree-row');
+    const bounds = row?.getBoundingClientRect();
+    // The lower half of the last row also reaches the end, whose empty slot has no height away from the marker.
+    const after = bounds !== undefined && event.clientY >= bounds.top + bounds.height / 2;
+    drag.position = Math.min(features.length, index + (after ? 1 : 0));
+    setDropAt(drag.position);
+  };
+
+  const endRollback = (event: PointerEvent<HTMLDivElement>, apply: boolean) => {
+    const drag = rollbackDrag.current;
+    if (drag === null || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    rollbackDrag.current = null;
+    setDropAt(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (apply && modeKind === 'model' && drag.position !== rollback) {
+      void app.actions.edit({ type: 'setRollback', position: drag.position });
+    }
+  };
+
   const bar = (position: number) => (
     <div
       key={`rollback-${position}`}
@@ -153,33 +200,30 @@ export function FeatureTree() {
       role="separator"
       aria-label={t('tree.rollback')}
       onPointerDown={(event) => {
-        if (modeKind === 'model') {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setDropAt(position);
-        }
-      }}
-      onPointerMove={(event) => {
-        if (dropAt === null) {
+        const container = tree.current;
+        if (modeKind !== 'model' || event.button !== 0 || rollbackDrag.current !== null || container === null) {
           return;
         }
-        const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-feature-index]');
-        const index = row instanceof HTMLElement ? Number(row.dataset['featureIndex']) : null;
-        if (index !== null && Number.isInteger(index)) {
-          setDropAt(index);
-        }
-      }}
-      onPointerUp={() => {
-        if (dropAt !== null && dropAt !== rollback) {
-          void app.actions.edit({ type: 'setRollback', position: dropAt });
-        }
-        setDropAt(null);
+        event.preventDefault();
+        container.setPointerCapture(event.pointerId);
+        rollbackDrag.current = { pointerId: event.pointerId, position };
+        setDropAt(position);
       }}
     />
   );
 
   const barAt = dropAt ?? rollback;
   return (
-    <div className="tree" role="tree" aria-label={t('left.tree')}>
+    <div
+      ref={tree}
+      className="tree"
+      role="tree"
+      aria-label={t('left.tree')}
+      onPointerMove={moveRollback}
+      onPointerUp={(event) => endRollback(event, true)}
+      onPointerCancel={(event) => endRollback(event, false)}
+      onLostPointerCapture={(event) => endRollback(event, false)}
+    >
       <Row icon="part" text={t('tree.part')} depth={0} className="tree-root" />
       {bodies.length > 0 && (
         <>
