@@ -163,21 +163,85 @@ pub(super) const LOG_TABLE_BITS: u32 = 7;
 /// The entries of the table of the logarithm. Depends on [`LOG_TABLE_BITS`].
 pub(super) const LOG_TABLE_SIZE: usize = 1 << LOG_TABLE_BITS;
 
-/// Per interval i of [1, 2) of width 1/128: its middle cᵢ = 1 + (2i + 1)/256 (exact), the reciprocal 1/cᵢ rounded, and
-/// ln cᵢ as a double-double, from ln cᵢ = 2 artanh((cᵢ − 1)/(cᵢ + 1)) = 2 artanh((2i + 1)/(512 + 2i + 1)).
-pub(super) const LOG_TABLE: [(f64, f64, (f64, f64)); LOG_TABLE_SIZE] = {
-    let mut out = [(0.0, 0.0, (0.0, 0.0)); LOG_TABLE_SIZE];
-    let denominator = 2 * LOG_TABLE_SIZE as u64;
+/// Per interval i of [1, 2) of width 1/128: its middle cᵢ = 1 + (2i + 1)/256 (exact) and the reciprocal 1/cᵢ rounded.
+pub(super) const LOG_MIDDLES: [(f64, f64); LOG_TABLE_SIZE] = {
+    let mut out = [(0.0, 0.0); LOG_TABLE_SIZE];
     let mut i = 0;
     while i < LOG_TABLE_SIZE {
-        let odd = 2 * i as u64 + 1;
-        let middle = 1.0 + odd as f64 / denominator as f64;
-        let log = rational_series::<LOG_WORDS>(odd, 2 * denominator + odd, LOG_SCALE, false).mul_small(2);
-        out[i] = (middle, 1.0 / middle, double_double(&log, LOG_SCALE));
+        let middle = 1.0 + (2 * i + 1) as f64 / (2 * LOG_TABLE_SIZE) as f64;
+        out[i] = (middle, 1.0 / middle);
         i += 1;
     }
     out
 };
+
+/// ln cᵢ for the middles of [`LOG_MIDDLES`] as double-doubles: ln cᵢ = 2 artanh((cᵢ − 1)/(cᵢ + 1)) = 2 artanh((2i + 1)
+/// / (512 + 2i + 1)).
+const LN_OF_MIDDLES: [(f64, f64); LOG_TABLE_SIZE] = {
+    let mut out = [(0.0, 0.0); LOG_TABLE_SIZE];
+    let denominator = 2 * LOG_TABLE_SIZE as u64;
+    let mut i = 0;
+    while i < LOG_TABLE_SIZE {
+        let odd = 2 * i as u64 + 1;
+        let log = rational_series::<LOG_WORDS>(odd, 2 * denominator + odd, LOG_SCALE, false).mul_small(2);
+        out[i] = double_double(&log, LOG_SCALE);
+        i += 1;
+    }
+    out
+};
+
+/// The unit of the high parts of [`LogBase`]: 2⁻³², so that e · (the first piece of log_B 2, 32 bits) plus a high part,
+/// both multiples of it below 2²¹, is exact. Depends on [`LN_2_PIECE_BITS`].
+const LOG_HIGH_UNIT: f64 = 1.0 / 4_294_967_296.0;
+
+/// A double-double split into a multiple of [`LOG_HIGH_UNIT`] and the rest.
+const fn split_high(v: (f64, f64)) -> (f64, f64) {
+    // Rounded to a multiple of the unit by the rounding of the addition of 1.5 · 2⁵² in units.
+    let shift = 6_755_399_441_055_744.0;
+    let high = ((v.0 / LOG_HIGH_UNIT + shift) - shift) * LOG_HIGH_UNIT;
+    (high, (v.0 - high) + v.1)
+}
+
+/// A base B of the logarithm: per interval of [`LOG_MIDDLES`] log_B cᵢ split into a high part, a multiple of
+/// [`LOG_HIGH_UNIT`], and the rest; log_B 2 in two pieces, the first a multiple of the unit; and 1/ln B as a
+/// double-double, the factor of the series of the natural logarithm.
+///
+/// Invariant: e · `two[0]` + `table[i].0` is exact for every exponent e of an `f64`. Established by [`LogBase::of`].
+pub(super) struct LogBase {
+    pub(super) table: [(f64, f64); LOG_TABLE_SIZE],
+    pub(super) two: [f64; 2],
+    pub(super) factor: (f64, f64),
+    /// The natural logarithm, whose factor is 1.
+    pub(super) natural: bool,
+}
+
+impl LogBase {
+    /// The base whose natural logarithm has the reciprocal `factor` and in which 2 has the logarithm `two`.
+    const fn of(factor: (f64, f64), two: (f64, f64), natural: bool) -> LogBase {
+        let mut table = [(0.0, 0.0); LOG_TABLE_SIZE];
+        let mut i = 0;
+        while i < LOG_TABLE_SIZE {
+            table[i] = split_high(mul_double(LN_OF_MIDDLES[i], factor));
+            i += 1;
+        }
+        let two = split_high(two);
+        LogBase {
+            table,
+            two: [two.0, two.1],
+            factor,
+            natural,
+        }
+    }
+}
+
+/// The natural logarithm.
+pub(super) const NATURAL: LogBase = LogBase::of((1.0, 0.0), LN_2_DOUBLE, true);
+
+/// The logarithm to base 2: log₂ 2 = 1 exactly, in the first piece.
+pub(super) const BINARY: LogBase = LogBase::of(INVERSE_LN_2, (1.0, 0.0), false);
+
+/// The logarithm to base 10.
+pub(super) const DECIMAL: LogBase = LogBase::of(INVERSE_LN_10, mul_double(LN_2_DOUBLE, INVERSE_LN_10), false);
 
 /// A Taylor expansion of a function at a node: its value and its first derivative as double-doubles, then the
 /// polynomial P(u) of the rest f(c + u) − f(c) − f′(c) u = u² P(u), economized over the interval of the node.
@@ -189,9 +253,8 @@ pub(super) struct Taylor {
 }
 
 /// The coefficients of the Taylor series of the rest from the second on that a node is derived from: a₂ … a₁₃. With
-/// nodes 1/16 apart the arctangent's next term is below 2⁻⁶⁵ (its derivatives grow like 1/√(1 + c²)^k, |u| ≤ 1/32);
-/// with nodes 1/32 apart on [0, 1/2] the arcsine's is below 2⁻⁶⁴ (they grow like 1/(1 − c)^k ≤ 2^k, |u| ≤ 1/64).
-/// Depends on the spacings [`ATAN_NODES`] and [`ASIN_NODES`].
+/// nodes 1/16 apart the arctangent's next term is below 2⁻⁶⁵ (its derivatives grow like 1/√(1 + c²)^k, |u| ≤ 1/32).
+/// Depends on the spacing [`ATAN_NODES`].
 const TAYLOR_HIGHER: usize = 12;
 
 /// The coefficients of the rest of a [`Taylor`] expansion after economizing it over the interval of its node: eight,
@@ -230,51 +293,11 @@ const fn economized_taylor(
 /// The nodes of the arctangent per unit: j/16 for j = 0 … 16 on [0, 1].
 pub(super) const ATAN_NODES: usize = 16;
 
-/// The nodes of the arcsine per unit: j/32 for j = 0 … 16 on [0, 1/2].
-pub(super) const ASIN_NODES: usize = 32;
-
-/// The arguments the arcsine takes from its table: up to 1/2, beyond which it is taken of √((1 − x)/2).
-pub(super) const ASIN_LAST_NODE: usize = ASIN_NODES / 2;
-
 /// 1/d as a double-double for d > 0 exact: the quotient corrected by its residual.
 const fn reciprocal_double(d: f64) -> (f64, f64) {
     let q = 1.0 / d;
     let (p, pe) = two_product(q, d);
     fast_two_sum(q, ((1.0 - p) - pe) / d)
-}
-
-/// Newton steps of the inverse square root at compile time, from 1 for an argument in [3/4, 1]: enough to reach the
-/// fixed point of the rounding.
-const INVERSE_SQRT_STEPS: usize = 64;
-
-/// 1/√v as a double-double for v in [3/4, 1], at compile time: Newton's method in `f64`, then one step with the residual
-/// 1 − v y² as a double-double.
-const fn inverse_sqrt_double(v: f64) -> (f64, f64) {
-    let mut y = 1.0;
-    let mut k = 0;
-    while k < INVERSE_SQRT_STEPS {
-        y = y * (1.5 - 0.5 * v * y * y);
-        k += 1;
-    }
-    let square = two_product(y, y);
-    let (p, pe) = mul_double(square, (v, 0.0));
-    fast_two_sum(y, y * (((1.0 - p) - pe) * 0.5))
-}
-
-/// arcsin(p/q) · 2^`bits` = Σₙ (2n)! / (4ⁿ (n!)² (2n + 1)) · (p/q)^(2n+1) · 2^bits, each term rounded down.
-const fn asin_series<const W: usize>(p: u64, q: u64, bits: usize) -> Big<W> {
-    let mut power = Big::<W>::power_of_two(bits).mul_small(p).div_small(q);
-    let mut sum = power;
-    let mut n = 0u64;
-    loop {
-        // (2n)!/(4ⁿ (n!)²) grows by (2n + 1)/(2n + 2) per step.
-        power = power.mul_small((2 * n + 1) * p * p).div_small((2 * n + 2) * q * q);
-        if power.is_zero() {
-            return sum;
-        }
-        sum = sum.add(&power.div_small(2 * n + 3));
-        n += 1;
-    }
 }
 
 /// The expansions of the arctangent at j/16, j = 0 … 16: the values from the series of arctan(j/16) (π/4 at 1), the
@@ -320,49 +343,6 @@ pub(super) const ATAN_TAYLOR: [Taylor; ATAN_NODES + 1] = {
         } else {
             lowest - lowest * lowest * lowest / 3.0
         };
-        out[j] = economized_taylor(value, slope, higher, h, smallest);
-        j += 1;
-    }
-    out
-};
-
-/// The expansions of the arcsine at j/32, j = 0 … 16: the values from the series of arcsin(j/32), the derivative g =
-/// 1/√(1 − x²) as a double-double, and the higher coefficients from (1 − x²) g′ = x g, which gives (1 − c²)(k + 1)
-/// gₖ₊₁ = (2k + 1) c gₖ + k gₖ₋₁ for the Taylor coefficients gₖ of g at c, and aₖ₊₁ = gₖ / (k + 1).
-pub(super) const ASIN_TAYLOR: [Taylor; ASIN_LAST_NODE + 1] = {
-    let empty = Taylor {
-        value: (0.0, 0.0),
-        slope: (0.0, 0.0),
-        higher: [0.0; TAYLOR_ECONOMIZED],
-    };
-    let mut out = [empty; ASIN_LAST_NODE + 1];
-    let mut j = 0;
-    while j <= ASIN_LAST_NODE {
-        let c = j as f64 / ASIN_NODES as f64;
-        let value = if j == 0 {
-            (0.0, 0.0)
-        } else {
-            double_double(
-                &asin_series::<LOG_WORDS>(j as u64, ASIN_NODES as u64, LOG_SCALE),
-                LOG_SCALE,
-            )
-        };
-        let v = 1.0 - c * c;
-        let slope = inverse_sqrt_double(v);
-        let mut higher = [0.0; TAYLOR_HIGHER];
-        let (mut previous, mut current) = (0.0, slope.0);
-        let mut k = 0;
-        while k < TAYLOR_HIGHER {
-            let kf = k as f64;
-            let next = ((2.0 * kf + 1.0) * c * current + kf * previous) / (v * (kf + 1.0));
-            higher[k] = next / (kf + 2.0);
-            previous = current;
-            current = next;
-            k += 1;
-        }
-        let h = 0.5 / ASIN_NODES as f64;
-        // arcsin(c − h) ≥ c − h.
-        let smallest = if j == 0 { 0.0 } else { c - h };
         out[j] = economized_taylor(value, slope, higher, h, smallest);
         j += 1;
     }
@@ -418,11 +398,22 @@ mod tests {
             assert!(lo.abs() <= f64::EPSILON * hi, "{j}");
         }
         assert_eq!(TWO_TO_FRACTIONS[0], (1.0, 0.0));
-        for (i, &(middle, reciprocal, (hi, lo))) in LOG_TABLE.iter().enumerate() {
+        for (i, &(middle, reciprocal)) in LOG_MIDDLES.iter().enumerate() {
             assert_eq!(middle, 1.0 + (2 * i + 1) as f64 / (2 * LOG_TABLE_SIZE) as f64);
             assert_eq!(reciprocal, 1.0 / middle);
-            assert!((hi + lo - middle.ln()).abs() <= f64::EPSILON * hi, "{i}");
+            for (base, log) in [
+                (&NATURAL, middle.ln()),
+                (&BINARY, middle.log2()),
+                (&DECIMAL, middle.log10()),
+            ] {
+                let (high, low) = base.table[i];
+                assert!((high + low - log).abs() <= f64::EPSILON * log, "{i}");
+                assert_eq!(high % LOG_HIGH_UNIT, 0.0, "a multiple of the unit");
+            }
         }
+        assert_eq!(BINARY.two, [1.0, 0.0]);
+        assert_eq!(NATURAL.two[0] + NATURAL.two[1], std::f64::consts::LN_2);
+        assert_eq!(DECIMAL.two[0] + DECIMAL.two[1], std::f64::consts::LOG10_2);
     }
 
     #[test]
@@ -430,7 +421,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the functions of the platform as an independent reference"
     )]
-    fn the_expansions_of_the_arctangent_and_the_arcsine_are_those_of_the_platform() {
+    fn the_expansions_of_the_arctangent_are_those_of_the_platform() {
         // Each expansion against the platform at its node and within its interval, where its terms must reach.
         let check = |t: &Taylor, c: f64, h: f64, f: fn(f64) -> f64| {
             assert!(
@@ -454,9 +445,6 @@ mod tests {
         };
         for (j, t) in ATAN_TAYLOR.iter().enumerate() {
             check(t, j as f64 / ATAN_NODES as f64, 0.5 / ATAN_NODES as f64, f64::atan);
-        }
-        for (j, t) in ASIN_TAYLOR.iter().enumerate() {
-            check(t, j as f64 / ASIN_NODES as f64, 0.5 / ASIN_NODES as f64, f64::asin);
         }
     }
 }

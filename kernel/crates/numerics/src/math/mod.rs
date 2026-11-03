@@ -8,8 +8,9 @@
 //!
 //! The functions reduce their argument exactly or with the rounding carried as a double-double (sine and cosine by π/2
 //! in pieces, exactly by the bits of 2/π for a large angle; the exponential and the logarithm by tables of 128 entries;
-//! the inverse functions by Taylor expansions at nodes) and evaluate polynomials that Chebyshev economization derives
-//! from the Taylor series at compile time ([`economize`]), each within [`POLYNOMIAL_ACCURACY`]. Every constant and table
+//! the cube root by a table of 192 roots; the arctangent by Taylor expansions at nodes) and evaluate polynomials that
+//! Chebyshev economization derives from the Taylor series at compile time, or for the arcsine a rational function
+//! fitted to the series there ([`economize`]), each within [`POLYNOMIAL_ACCURACY`]. Every constant and table
 //! is derived at compile time from series ([`constants`]), none typed in. Measured against the math library of the
 //! platform over millions of arguments (`tests` and the bench of the elementary functions): within one unit in the last
 //! place everywhere, the tangent within two; on average a few hundredths of a unit.

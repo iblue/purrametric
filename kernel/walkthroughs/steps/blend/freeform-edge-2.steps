@@ -200,7 +200,7 @@ ssi.skip | start at [-6.948852437904662e-9, -7.767120280277595e-13, 21.425982898
 ssi.skip | start at [-7.28583859910259e-17, 0.004562830472882862, 21.618762988413756] lies on a branch already traced
 ssi.skip | start at [-2.7755575615628914e-17, 0.11913647759756696, 22.403931893538825] lies on a branch already traced
 ssi.skip | start at [-2.7755575615628914e-17, 0.4036728170850159, 23.193267323068937] lies on a branch already traced
-ssi.skip | start at [5.551115123125783e-17, 0.9079790004909682, 23.986900692828844] lies on a branch already traced
+ssi.skip | start at [0.0, 0.9079790004909682, 23.986900692828844] lies on a branch already traced
 ssi.skip | start at [-1.9926837957484622e-12, 1.0656568782944955, 24.1693261585857] lies on a branch already traced
 ssi.skip | start at [1.1102230246251565e-16, 1.2796242471575665, 24.38537246861703] lies on a branch already traced
 ssi.skip | start at [-1.513567049471476e-12, 6.659822883396977, 24.44089997176062] lies on a branch already traced

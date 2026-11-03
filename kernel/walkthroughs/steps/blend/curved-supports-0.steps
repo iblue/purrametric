@@ -258,7 +258,7 @@ ssi.guide | ahead: 26 nodes, step width 0.094 .. 0.111, ended by Boundary(2.6587
 ssi.guide | behind: 26 nodes, step width 0.095 .. 0.112, ended by Boundary(-2.6639607018309204, None)
 ssi.branch | branch 1: intersection of blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 and plane over [-2.6640, 2.6588], closed: false, seed 0 from its start
 ssi.skip | start at [-466.866079217601, -84.13107247009819, 3.813843685307461e-11] lies on a branch already traced
-ssi.skip | start at [-467.0165700025075, -82.80627045309876, 3.813843685307461e-11] lies on a branch already traced
+ssi.skip | start at [-467.0165700025075, -82.80627045309876, 3.813849236422584e-11] lies on a branch already traced
 ssi.skip | start at [-467.09518049229257, -84.35301333226504, -7.333328388980931e-11] lies on a branch already traced
 ssi.skip | start at [-467.3716231661574, -84.49569522263043, 3.717200158792622e-11] lies on a branch already traced
 ssi.skip | start at [-467.77782241130643, -82.55809329406289, 1.9467531336969657e-9] lies on a branch already traced

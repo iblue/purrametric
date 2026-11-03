@@ -15,10 +15,6 @@ use super::{
 };
 use crate::exact::{fast_two_sum, two_product, two_sum};
 
-/// Below this magnitude sin x rounds to x and cos x to 1: x³/6 and x²/2 lie below half a unit in the last place of x
-/// and of 1. 2⁻²⁷ (x² / 2 < 2⁻⁵⁵ < 2⁻⁵⁴). Follows from the format.
-const TINY_ANGLE: f64 = 1.0 / 134_217_728.0;
-
 /// The largest magnitude reduced in pieces (Cody and Waite): its multiple k of π/2 stays below 2²⁰, so that k times a
 /// piece of 33 bits is exact. Depends on the pieces of [`HALF_PI_PIECES`].
 const MEDIUM_ANGLE: f64 = 1_048_576.0;
@@ -94,16 +90,9 @@ struct Reduced {
     lo: f64,
 }
 
-/// The reduction of a finite `x` (see the module).
+/// The reduction of a finite `x` beyond π/4 (see the module); the callers take a smaller angle as it is.
 #[inline(always)]
 fn reduce(x: f64) -> Reduced {
-    if x.abs() <= FRAC_PI_4 {
-        return Reduced {
-            quadrant: 0,
-            hi: x,
-            lo: 0.0,
-        };
-    }
     if x.abs() < MEDIUM_ANGLE {
         let (k, quadrant) = round_to_integer(x * INVERSE_HALF_PI);
         let [p1, p2, p3, p4] = HALF_PI_PIECES;
@@ -204,50 +193,74 @@ fn reduce_exactly(x: f64) -> Reduced {
     }
 }
 
-/// sin(hi + lo) for |hi| ≤ π/4: hi + hi³ · S(hi²), with the first-order term of lo.
+/// sin(hi + lo) for |hi| ≤ π/4: hi + hi³ · S(hi²), with the first-order term of lo where `CARRY`; without it for an
+/// angle that needed no reduction, so that the compiler drops the terms of lo (a product with 0 it may not drop itself).
 #[inline(always)]
-fn sine_kernel(hi: f64, lo: f64) -> f64 {
+fn sine_kernel<const CARRY: bool>(hi: f64, lo: f64) -> f64 {
     let z = hi * hi;
-    hi + (z * hi * polynomial(z, &SINE) + lo * (1.0 - 0.5 * z))
+    let rest = z * hi * polynomial(z, &SINE);
+    if CARRY {
+        hi + (rest + lo * (1.0 - 0.5 * z))
+    } else {
+        hi + rest
+    }
 }
 
 /// cos(hi + lo) for |hi| ≤ π/4: 1 − hi²/2 + hi⁴ · C(hi²), the rounding of 1 − hi²/2 carried exactly (both 1 − w and the
-/// difference with hi²/2 are exact, the numbers lying within a factor 2), with the first-order term of lo.
+/// difference with hi²/2 are exact, the numbers lying within a factor 2), with the first-order term of lo where `CARRY`.
 #[inline(always)]
-fn cosine_kernel(hi: f64, lo: f64) -> f64 {
+fn cosine_kernel<const CARRY: bool>(hi: f64, lo: f64) -> f64 {
     let z = hi * hi;
     let half = 0.5 * z;
     let w = 1.0 - half;
-    w + (((1.0 - w) - half) + (z * z * polynomial(z, &COSINE) - hi * lo))
+    let rest = z * z * polynomial(z, &COSINE);
+    let rest = if CARRY { rest - hi * lo } else { rest };
+    w + (((1.0 - w) - half) + rest)
 }
 
-/// Sine and cosine of a finite `x` above [`TINY_ANGLE`] in magnitude.
+/// sin x for |x| ≤ π/4, with the sign of x: sin x has it there, so that the sign of zero survives (x + 0 rounds −0 to
+/// +0) without a branch for tiny angles, whose sine the kernel gives as x anyway (x³/6 below half a unit of x).
 #[inline(always)]
-fn sine_and_cosine(x: f64) -> (f64, f64) {
+fn small_sine(x: f64) -> f64 {
+    sine_kernel::<false>(x, 0.0).copysign(x)
+}
+
+/// The factors of the sine s and the cosine c of the remainder per quadrant: sin x = s · f₀ + c · f₁ and cos x = s · f₂
+/// + c · f₃, each factor 0 or ±1, so that the products and sums are exact and no branch depends on the quadrant.
+const QUADRANT_FACTORS: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 1.0],
+    [0.0, 1.0, -1.0, 0.0],
+    [-1.0, 0.0, 0.0, -1.0],
+    [0.0, -1.0, 1.0, 0.0],
+];
+
+/// sin x for a finite x beyond π/4 from its reduction: the kernel the parity of the quadrant chooses, signed by its
+/// second bit.
+#[inline(always)]
+fn sine_beyond(x: f64) -> f64 {
     let Reduced { quadrant, hi, lo } = reduce(x);
-    let (s, c) = (sine_kernel(hi, lo), cosine_kernel(hi, lo));
-    match quadrant {
-        0 => (s, c),
-        1 => (c, -s),
-        2 => (-s, -c),
-        _ => (-c, s),
-    }
+    let value = if quadrant % 2 == 0 {
+        sine_kernel::<true>(hi, lo)
+    } else {
+        cosine_kernel::<true>(hi, lo)
+    };
+    if quadrant >= 2 { -value } else { value }
 }
 
 /// Sine of an angle in radians. NaN for ±∞ and NaN.
 ///
 /// # Cost
-/// A reduction in pieces and two polynomials of degree 8 in r²; for an angle beyond 2²⁰ the exact reduction, a few
-/// products of 128 bits.
+/// Up to π/4 one polynomial of degree 5 in x²; beyond, a reduction in pieces first, and for an angle beyond 2²⁰ the
+/// exact reduction, a few products of 128 bits.
 #[inline]
 pub fn sin(x: f64) -> f64 {
+    if x.abs() <= FRAC_PI_4 {
+        return small_sine(x);
+    }
     if !x.is_finite() {
         return f64::NAN;
     }
-    if x.abs() < TINY_ANGLE {
-        return x;
-    }
-    sine_and_cosine(x).0
+    sine_beyond(x)
 }
 
 /// Cosine of an angle in radians. NaN for ±∞ and NaN.
@@ -256,35 +269,44 @@ pub fn sin(x: f64) -> f64 {
 /// As [`sin`].
 #[inline]
 pub fn cos(x: f64) -> f64 {
+    if x.abs() <= FRAC_PI_4 {
+        return cosine_kernel::<false>(x, 0.0);
+    }
     if !x.is_finite() {
         return f64::NAN;
     }
-    if x.abs() < TINY_ANGLE {
-        return 1.0;
-    }
-    sine_and_cosine(x).1
+    // cos x = sin(x + π/2): the quadrant one further.
+    let Reduced { quadrant, hi, lo } = reduce(x);
+    let value = if quadrant % 2 == 0 {
+        cosine_kernel::<true>(hi, lo)
+    } else {
+        sine_kernel::<true>(hi, lo)
+    };
+    if (quadrant + 1) % 4 >= 2 { -value } else { value }
 }
 
 /// Sine and cosine of an angle in radians, in one reduction; the same bits as [`sin`] and [`cos`].
 ///
 /// # Cost
-/// As [`sin`].
+/// As [`sin`], both polynomials.
 #[inline]
 pub fn sin_cos(x: f64) -> (f64, f64) {
+    if x.abs() <= FRAC_PI_4 {
+        return (small_sine(x), cosine_kernel::<false>(x, 0.0));
+    }
     if !x.is_finite() {
         return (f64::NAN, f64::NAN);
     }
-    if x.abs() < TINY_ANGLE {
-        return (x, 1.0);
-    }
-    sine_and_cosine(x)
+    let Reduced { quadrant, hi, lo } = reduce(x);
+    let (s, c) = (sine_kernel::<true>(hi, lo), cosine_kernel::<true>(hi, lo));
+    let f = QUADRANT_FACTORS[(quadrant & 3) as usize];
+    (s * f[0] + c * f[1], s * f[2] + c * f[3])
 }
 
 /// The k-th derivatives of cosine and sine at `x`: (cos⁽ᵏ⁾ x, sin⁽ᵏ⁾ x), repeating every four orders: (cos, sin),
 /// (−sin, cos), (−cos, −sin), (sin, −cos). E.g. the derivatives of a point on a circle or an ellipse by its angle.
-///
-/// Always inlined, so that the derivatives of several orders at one angle call [`sin_cos`] with the same argument, which
-/// the optimizer merges into one call.
+/// Inlined where the compiler finds it worth, so that the derivatives of several orders at one angle call [`sin_cos`]
+/// with the same argument, which it then merges into one call.
 #[inline]
 pub fn cos_sin_derivative(x: f64, k: usize) -> (f64, f64) {
     let (s, c) = sin_cos(x);
@@ -299,16 +321,16 @@ pub fn cos_sin_derivative(x: f64, k: usize) -> (f64, f64) {
 /// Tangent of an angle in radians: the quotient of the sine and the cosine of one reduction. NaN for ±∞ and NaN.
 ///
 /// # Cost
-/// As [`sin`], and a division.
+/// As [`sin_cos`], and a division.
 #[inline]
 pub fn tan(x: f64) -> f64 {
+    if x.abs() <= FRAC_PI_4 {
+        return small_sine(x) / cosine_kernel::<false>(x, 0.0);
+    }
     if !x.is_finite() {
         return f64::NAN;
     }
-    if x.abs() < TINY_ANGLE {
-        return x;
-    }
     let Reduced { quadrant, hi, lo } = reduce(x);
-    let (s, c) = (sine_kernel(hi, lo), cosine_kernel(hi, lo));
+    let (s, c) = (sine_kernel::<true>(hi, lo), cosine_kernel::<true>(hi, lo));
     if quadrant % 2 == 0 { s / c } else { -c / s }
 }

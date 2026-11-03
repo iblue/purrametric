@@ -131,7 +131,7 @@
       "feature": "Fillet 16",
       "counters": {
         "Classifications": 81,
-        "CurveEvaluations": 157177,
+        "CurveEvaluations": 157165,
         "CurveSurfaceIntersections": 198,
         "Fits": 69,
         "LeafCopies": 21,
@@ -141,7 +141,7 @@
         "NotConverged": 950,
         "Projections": 10863,
         "QuadratureIntervals": 3824,
-        "RootSteps": 6912,
+        "RootSteps": 6906,
         "SubdivisionPairs": 3404,
         "SurfaceEvaluations": 192325,
         "SurfaceIntersections": 33

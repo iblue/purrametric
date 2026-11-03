@@ -609,7 +609,7 @@ ssi.skip | start at [60.00000000000002, 56.39599033606246, 24.246399999795276] l
 ssi.skip | start at [60.00000000001036, 59.99777549518282, 23.14550849367143] lies on a branch already traced
 ssi.skip | start at [59.999999999999964, 60.00000000011242, 23.05115717624959] lies on a branch already traced
 ssi.skip | start at [60.000000000000256, 59.429613390369546, 21.65179346699791] lies on a branch already traced
-ssi.skip | start at [60.0, 59.42741058008059, 21.649544259214395] lies on a branch already traced
+ssi.skip | start at [60.0, 59.4274105800806, 21.649544259214395] lies on a branch already traced
 ssi.skip | start at [60.000000000000185, 59.214434471006975, 21.46126729794863] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]

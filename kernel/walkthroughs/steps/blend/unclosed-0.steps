@@ -2836,14 +2836,14 @@ ssi.skip | start at [-1.6195098038008044, 19.918987851358697, 0.0] lies on a bra
 ssi.skip | start at [-1.6284540469427609, 21.126944970549495, 0.0] lies on a branch already traced
 ssi.skip | start at [-1.7753054445341394, 19.766736762143314, -4.440892098500626e-16] lies on a branch already traced
 ssi.skip | start at [-1.78870286290292, 21.27852483694779, -4.440892098500626e-16] lies on a branch already traced
-ssi.skip | start at [-1.9347578264404226, 19.613551446522, -4.440892098500626e-16] lies on a branch already traced
+ssi.skip | start at [-1.9347578264404226, 19.613551446522, 0.0] lies on a branch already traced
 ssi.skip | start at [-1.9533153657516178, 21.430730495384772, 0.0] lies on a branch already traced
 ssi.skip | start at [-2.098908891344235, 19.45926097913827, -4.440892098500626e-16] lies on a branch already traced
 ssi.skip | start at [-2.1232084150720976, 21.583619248249235, -8.881784197001252e-16] lies on a branch already traced
 ssi.skip | start at [-2.2689265377819825, 19.303716435134795, -4.440892098500626e-16] lies on a branch already traced
 ssi.skip | start at [-2.299401729309466, 21.737214555522257, -4.440892098500626e-16] lies on a branch already traced
-ssi.skip | start at [-2.4461303506922776, 19.146812242405822, 4.440892098500626e-16] lies on a branch already traced
-ssi.skip | start at [-2.4830400625272238, 21.89148809753827, 0.0] lies on a branch already traced
+ssi.skip | start at [-2.4461303506922776, 19.146812242405826, 0.0] lies on a branch already traced
+ssi.skip | start at [-2.4830400625272233, 21.891488097538268, -8.881784197001252e-16] lies on a branch already traced
 ssi.skip | start at [-2.6320444147809074, 18.988497008465643, 0.0] lies on a branch already traced
 ssi.skip | start at [-2.6754420159701313, 22.046353101706828, 4.440892098500626e-16] lies on a branch already traced
 ssi.skip | start at [-2.8284334461162386, 18.82881794458537, 0.0] lies on a branch already traced
@@ -5138,7 +5138,7 @@ ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None
 ssi.guide | behind: 55 nodes, step width 0.000 .. 0.356, ended by Singular(-9.032469149918615, Vec3 { x: 6.852089135098559, y: 26.379670063577876, z: 30.18123630035075 })
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-9.0325, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [0.43634153236929496, 25.042359793384545, 34.500363485191826] lies on a branch already traced
-ssi.skip | start at [0.9833113933515198, 24.593864290838663, 34.37619381554528] lies on a branch already traced
+ssi.skip | start at [0.9833113933515205, 24.593864290838663, 34.37619381554528] lies on a branch already traced
 ssi.skip | start at [1.7653244620658866, 24.19666585302065, 34.092791645073106] lies on a branch already traced
 ssi.skip | start at [2.392301535120387, 24.034590878030492, 33.79772710784253] lies on a branch already traced
 ssi.skip | start at [2.5736730307570426, 24.010683166415223, 33.702401934238054] lies on a branch already traced
@@ -5158,7 +5158,7 @@ ssi.skip | start at [4.787910344725153, 24.528596630330128, 32.18730270594163] l
 ssi.skip | start at [4.887316653860802, 24.588928798854322, 32.10319536100494] lies on a branch already traced
 ssi.skip | start at [4.51228018808084, 28.541567794126912, 30.606827785153467] lies on a branch already traced
 ssi.skip | start at [4.992308039258814, 24.656340390156306, 32.012761654719306] lies on a branch already traced
-ssi.skip | start at [4.560387998743492, 28.50677142086528, 30.59388903383168] lies on a branch already traced
+ssi.skip | start at [4.560387998743491, 28.506771420865284, 30.59388903383168] lies on a branch already traced
 ssi.skip | start at [5.179676140827112, 24.786070906214167, 31.847282958926993] lies on a branch already traced
 ssi.skip | start at [4.780741343722064, 28.3411165486118, 30.53734609103668] lies on a branch already traced
 ssi.skip | start at [5.352938095571213, 24.91671567829526, 31.689628244536113] lies on a branch already traced

@@ -13,13 +13,13 @@
 //! save a term of the polynomial and cost cache lines.
 
 use super::constants::{
-    EXP_TABLE_BITS, EXP_TABLE_SIZE, INVERSE_LN_2, INVERSE_LN_10, LN_2_DOUBLE, LN_2_PIECES, LOG_TABLE, LOG_TABLE_BITS,
-    TWO_TO_FRACTIONS,
+    BINARY, DECIMAL, EXP_TABLE_BITS, EXP_TABLE_SIZE, INVERSE_LN_2, LN_2_DOUBLE, LN_2_PIECES, LOG_MIDDLES,
+    LOG_TABLE_BITS, LOG_TABLE_SIZE, LogBase, NATURAL, TWO_TO_FRACTIONS,
 };
 use super::economize::economized;
 use super::{
-    EXPONENT_BIAS, EXPONENT_MASK, FRACTION_BITS, FRACTION_MASK, POLYNOMIAL_ACCURACY, exponent_of, mul_double,
-    polynomial, round_to_integer, scale,
+    EXPONENT_BIAS, EXPONENT_MASK, FRACTION_BITS, FRACTION_MASK, POLYNOMIAL_ACCURACY, add_double, exponent_of,
+    mul_double, polynomial, round_to_integer, scale,
 };
 use crate::exact::{fast_two_sum, two_product, two_sum};
 
@@ -182,85 +182,116 @@ fn ln_near_one(f: f64) -> (f64, f64) {
     fast_two_sum(h, (e - half_lo) + f * square * polynomial(f, &LOGARITHM_NEAR_ONE))
 }
 
-/// The natural logarithm of a finite positive x as a double-double (see the module).
+/// The logarithm to `base` of a positive normal x as a double-double, not normalized (see the module).
+///
+/// x = 2^e · m, m in [1, 2), cᵢ the middle of the 128th of [1, 2) that holds m: log_B x = e · log_B 2 + log_B cᵢ +
+/// log_B(1 + z), z = (m − cᵢ) / cᵢ. The high parts of e · log_B 2 and log_B cᵢ add exactly ([`LogBase`]), and z with
+/// the factor 1/ln B onto them by one exact sum, the larger first: everything else is small against the result and
+/// rounds far below its unit.
+///
+/// Decision: the high parts of the table multiples of 2⁻³², whose sum with e times the first piece of log_B 2 is exact,
+/// against the two exact sums of a table of full double-doubles: the same result to a fraction of a unit in the last
+/// place, two thirds of the operations of the reduction. And a table per base, against the natural logarithm times
+/// 1/ln B as double-doubles at the end, an exact product per call.
 #[inline(always)]
-fn ln_double(x: f64) -> (f64, f64) {
-    let (x, shift) = if x < f64::MIN_POSITIVE {
-        (x * super::RESCALE, super::RESCALE_EXPONENT)
-    } else {
-        (x, 0)
-    };
+fn log_double(x: f64, base: &LogBase) -> (f64, f64) {
     let bits = x.to_bits();
-    let e = ((bits >> FRACTION_BITS) & EXPONENT_MASK) as i32 - EXPONENT_BIAS - shift;
-    let i = ((bits >> (FRACTION_BITS - LOG_TABLE_BITS)) & ((1 << LOG_TABLE_BITS) - 1)) as usize;
-    let last = (1 << LOG_TABLE_BITS) - NEAR_ONE_INTERVALS;
-    if (e == 0 && i < NEAR_ONE_INTERVALS) || (e == -1 && i >= last) {
+    if bits.wrapping_sub(NEAR_ONE_BITS.0) < NEAR_ONE_BITS.1 {
         // x in [1 − 2⁻⁶, 1 + 2⁻⁵): x − 1 is exact (Sterbenz).
-        return ln_near_one(x - 1.0);
+        let near = ln_near_one(x - 1.0);
+        return if base.natural {
+            near
+        } else {
+            mul_double(near, base.factor)
+        };
     }
+    let e = ((bits >> FRACTION_BITS) & EXPONENT_MASK) as i32 - EXPONENT_BIAS;
+    let i = ((bits >> (FRACTION_BITS - LOG_TABLE_BITS)) & ((1 << LOG_TABLE_BITS) - 1)) as usize;
     let m = f64::from_bits((bits & FRACTION_MASK) | ((EXPONENT_BIAS as u64) << FRACTION_BITS));
-    let (middle, reciprocal, (lh, ll)) = LOG_TABLE[i];
+    let (middle, reciprocal) = LOG_MIDDLES[i];
+    let (high, low) = base.table[i];
     // m − cᵢ is exact, m lying within 2⁻⁸ of cᵢ; z ≈ m / cᵢ − 1 within 2⁻⁶⁰.
     let z = (m - middle) * reciprocal;
     let e = e as f64;
-    let (s, se) = two_sum(e * LN_2_PIECES[0], lh);
-    let (t, te) = two_sum(s, z);
-    let poly = z * z * (-0.5 + z * polynomial(z, &LOGARITHM));
-    fast_two_sum(t, (te + se) + (poly + (ll + e * LN_2_PIECES[1])))
+    let t = e * base.two[0] + high;
+    let zf = if base.natural { z } else { z * base.factor.0 };
+    // |t| exceeds |zf|: away from 1 the table's logarithm is at least that of 1 + 2⁻⁵, and z at most 2⁻⁸ (fast two-sum).
+    let hi = t + zf;
+    let lo = (t - hi) + zf;
+    let series = z * z * (-0.5 + z * polynomial(z, &LOGARITHM));
+    let series = if base.natural { series } else { series * base.factor.0 };
+    let z_lo = if base.natural { 0.0 } else { z * base.factor.1 };
+    (hi, lo + ((series + z_lo) + (low + e * base.two[1])))
 }
 
-/// The result of a logarithm for the arguments that are not finite and positive: NaN below 0 and for NaN, −∞ at ±0,
-/// ∞ at ∞; none for the others.
+/// The positive normal numbers as a range of their bits: from that of the smallest on, as many as below ∞. One
+/// unsigned comparison of the bits less the first tells them from every other argument of a logarithm.
+const NORMAL_BITS: (u64, u64) = (0x0010_0000_0000_0000, 0x7FE0_0000_0000_0000);
+
+/// The arguments the logarithm takes from the series near 1, [1 − 2⁻⁶, 1 + 2⁻⁵), as a range of their bits: the four
+/// intervals of the table at each side of 1 ([`NEAR_ONE_INTERVALS`] at 2⁻⁷ above 1 and at 2⁻⁸ below).
+const NEAR_ONE_BITS: (u64, u64) = {
+    let below = 1.0 - NEAR_ONE_INTERVALS as f64 / (2 * LOG_TABLE_SIZE) as f64;
+    let above = 1.0 + NEAR_ONE_INTERVALS as f64 / LOG_TABLE_SIZE as f64;
+    (below.to_bits(), above.to_bits() - below.to_bits())
+};
+
+/// The logarithm to `base` of a finite positive x as a double-double: of a subnormal one that of x · 2²⁰⁰ less 200 ·
+/// log_B 2.
 #[inline(always)]
-fn logarithm_of_special(x: f64) -> Option<f64> {
-    if x.is_nan() || x < 0.0 {
-        Some(f64::NAN)
-    } else if x == 0.0 {
-        Some(f64::NEG_INFINITY)
-    } else if x.is_infinite() {
-        Some(f64::INFINITY)
-    } else {
-        None
+fn log_double_of_positive(x: f64, base: &LogBase) -> (f64, f64) {
+    if x.to_bits() < NORMAL_BITS.0 {
+        let (hi, lo) = log_double(x * super::RESCALE, base);
+        let shift = -(super::RESCALE_EXPONENT as f64);
+        return add_double(fast_two_sum(hi, lo), (shift * base.two[0], shift * base.two[1]));
     }
+    log_double(x, base)
+}
+
+/// The logarithm to `base` of any x: NaN below 0 and for NaN, −∞ at ±0, ∞ at ∞, and otherwise rounded from
+/// [`log_double`]; the positive normal numbers, the usual arguments, tested first by one comparison.
+#[inline(always)]
+fn logarithm(x: f64, base: &LogBase) -> f64 {
+    if x.to_bits().wrapping_sub(NORMAL_BITS.0) >= NORMAL_BITS.1 {
+        if x.is_nan() || x < 0.0 {
+            return f64::NAN;
+        } else if x == 0.0 {
+            return f64::NEG_INFINITY;
+        } else if x.is_infinite() {
+            return f64::INFINITY;
+        }
+        let (hi, lo) = log_double_of_positive(x, base);
+        return hi + lo;
+    }
+    let (hi, lo) = log_double(x, base);
+    hi + lo
 }
 
 /// Natural logarithm. NaN for negative arguments, −∞ at 0.
 ///
 /// # Cost
-/// An exact product, a polynomial of degree 6 and a lookup.
+/// A lookup, a polynomial of degree 6 and a few additions.
 #[inline]
 pub fn ln(x: f64) -> f64 {
-    if let Some(special) = logarithm_of_special(x) {
-        return special;
-    }
-    let (hi, lo) = ln_double(x);
-    hi + lo
+    logarithm(x, &NATURAL)
 }
 
-/// Logarithm to base 2: ln x / ln 2, both as double-doubles; exact for a power of two.
+/// Logarithm to base 2; exact for a power of two.
 ///
 /// # Cost
-/// As [`ln`], and a product of double-doubles.
+/// As [`ln`], and three products by 1/ln 2.
 #[inline]
 pub fn log2(x: f64) -> f64 {
-    if let Some(special) = logarithm_of_special(x) {
-        return special;
-    }
-    let (hi, lo) = mul_double(ln_double(x), INVERSE_LN_2);
-    hi + lo
+    logarithm(x, &BINARY)
 }
 
-/// Logarithm to base 10: ln x / ln 10, both as double-doubles.
+/// Logarithm to base 10.
 ///
 /// # Cost
 /// As [`log2`].
 #[inline]
 pub fn log10(x: f64) -> f64 {
-    if let Some(special) = logarithm_of_special(x) {
-        return special;
-    }
-    let (hi, lo) = mul_double(ln_double(x), INVERSE_LN_10);
-    hi + lo
+    logarithm(x, &DECIMAL)
 }
 
 /// The largest integer exponent `pow` multiplies out instead of taking the exponential of the logarithm: 64, six
@@ -292,7 +323,7 @@ fn integer_power(a: f64, n: u32) -> (f64, f64) {
 
 /// `x` to the power `y`, with the special cases of IEEE 754: 1 for y = ±0 or x = 1 (also NaN for the other); ±0 and ±∞
 /// for x = ±0 and x = ±∞ by the signs and the parity of an odd integer y; 1 for x = −1 and y = ±∞; NaN for a negative
-/// x and a y that is not an integer. An integer y up to [`INTEGER_POWER_LIMIT`] multiplies out, exact where the result
+/// x and a y that is not an integer. An integer y up to 64 in magnitude multiplies out, exact where the result
 /// is, e.g. 10³ = 1000.
 ///
 /// # Cost
@@ -344,7 +375,8 @@ pub fn pow(x: f64, y: f64) -> f64 {
             return signed(value);
         }
     }
-    let (hi, lo) = ln_double(ax);
+    let (hi, lo) = log_double_of_positive(ax, &NATURAL);
+    let (hi, lo) = fast_two_sum(hi, lo);
     let product = y * hi;
     if product > EXPONENT_LIMIT {
         return signed(f64::INFINITY);
