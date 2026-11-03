@@ -540,7 +540,8 @@ mod tests {
         let torus = |v: f64| (3.0 + 2.9 * pm_numerics::cos(v), 2.9);
         let profile = |u: f64| (1.0 + 0.8 * pm_numerics::sin(u), 1.0);
         let constant = |_: f64| (2.0, 1.0);
-        let cases: [(ParameterAxis, &dyn Fn(f64) -> (f64, f64)); 3] = [
+        type Lengths<'a> = &'a dyn Fn(f64) -> (f64, f64);
+        let cases: [(ParameterAxis, Lengths<'_>); 3] = [
             (ParameterAxis::V, &torus),
             (ParameterAxis::U, &profile),
             (ParameterAxis::V, &constant),
