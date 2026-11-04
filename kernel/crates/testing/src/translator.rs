@@ -466,7 +466,7 @@ impl Builder<'_> {
             for edge in face.edges() {
                 let cap = edge.faces().any(|g| swept(g.name(), &[Token::Side]))
                     && edge.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]));
-                let rail = Self::extruded_rail(edge);
+                let rail = Self::swept_rail(edge);
                 if !cap && !rail {
                     continue;
                 }
@@ -491,16 +491,19 @@ impl Builder<'_> {
         Some((edit, FaceEdges { frame, edges: pieces }))
     }
 
-    /// A straight rail between two sides of the same extrusion. Kernel rails follow the sweep from start to end;
-    /// the source's imprinted rail runs from end to start. Edges of unrelated sides and rails of revolves do not
-    /// have this construction and cannot inherit that orientation.
+    /// A rail between two sides of the same sweep: a straight edge of an extrusion or a circular edge of a revolve,
+    /// made by a vertex of the profile. Kernel rails follow the motion of the sweep (from start to end, about the axis
+    /// by the right hand); the source's imprinted rail runs against it. Edges of unrelated sides have no such
+    /// construction and cannot inherit that orientation.
     ///
     /// # Cost
     /// O(a * b) name comparisons for a and b source parts of the adjacent faces; two temporary vectors of names.
-    fn extruded_rail(edge: pm_topology::EdgeRef<'_>) -> bool {
-        if !matches!(edge.curve(), Curve::Line(_)) {
-            return false;
-        }
+    fn swept_rail(edge: pm_topology::EdgeRef<'_>) -> bool {
+        let motion = match edge.curve() {
+            Curve::Line(_) => Token::Extrude,
+            Curve::Circle(_) => Token::Revolve,
+            _ => return false,
+        };
         let mut faces = edge.faces();
         let (Some(a), Some(b)) = (faces.next(), faces.next()) else {
             return false;
@@ -516,15 +519,10 @@ impl Builder<'_> {
             else {
                 return false;
             };
-            matches!(
-                creator.body(),
-                NameBody::Numbered {
-                    kind: Token::Extrude,
-                    ..
-                }
-            ) && b.iter().any(
-                |b| matches!(b.body(), NameBody::Created { creator: other, role: Token::Side, .. } if creator == other),
-            )
+            matches!(creator.body(), NameBody::Numbered { kind, .. } if *kind == motion)
+                && b.iter().any(
+                    |b| matches!(b.body(), NameBody::Created { creator: other, role: Token::Side, .. } if creator == other),
+                )
         })
     }
 
@@ -597,11 +595,13 @@ impl Builder<'_> {
     /// differed with such a query (circles drawn on the rims of a face, a line on its side), the direction of the
     /// curve of the edge builds 4 right (00409914, 00430890, 00622325, 00814838), that of the entity none. Rejected:
     /// the direction of the loop of the face (its outer loop counterclockwise, its holes clockwise), which builds 2
-    /// right. A cap edge inherits its swept entity's direction; a straight rail between two sides of the same
-    /// extrusion inherits the reverse of the kernel's start-to-end direction. Using the native rail direction
-    /// instead loses one of the two middle cut regions in 00009032 and reverses queries in 00307156. Rejected:
-    /// inheriting every edge's native direction, which also turns a circle on the rim of a round left on a cap
-    /// (00000716). Revolve rails have no established source convention. Faces merged from caps also remain excluded:
+    /// right. A cap edge inherits its swept entity's direction; a rail between two sides of the same sweep inherits
+    /// the reverse of the kernel's direction along the motion ([`Builder::swept_rail`]). Using the native rail
+    /// direction instead loses one of the two middle cut regions in 00009032 and reverses queries in 00307156; on the
+    /// circular rails of a revolve, circles drawn on them selected the disc inside the rim instead of the ring outside
+    /// it in 00379937 and 00741640 (axes along +z and -x, on either end of the part), and no part of the 10,000 of
+    /// the library got worse. Rejected: inheriting every edge's native direction, which also turns a circle on the
+    /// rim of a round left on a cap (00000716). Faces merged from caps also remain excluded:
     /// their rim no longer identifies a single sweep (00180094).
     ///
     /// # Errors
@@ -4302,6 +4302,51 @@ mod tests {
             "revolve(context, id + \"{id}\", {{\"entities\" : {entities}, \"axis\" : qUnion([{axis}]), \
              \"revolveType\" : {more}}});"
         )
+    }
+
+    #[test]
+    fn an_imprint_on_the_rim_of_a_revolve_runs_against_the_turn_about_the_axis() {
+        // A tube of the radii 5 and 8 from x = 0 to 20, turned about the line E0, with a sketch on either of its ends:
+        // a circle on the inner rim and one beyond the outer rim. The rim runs against the right hand about the line,
+        // so the ring on the end lies on the left of the rim where the normal of the sketch is along the line.
+        const INNER: f64 = 5.0;
+        const OUTER: f64 = 8.0;
+        const LENGTH: f64 = 20.0;
+        let tube = std::f64::consts::PI * (OUTER * OUTER - INNER * INNER);
+        let disc = std::f64::consts::PI * INNER * INNER;
+        for (start, end) in [(0.0, LENGTH), (LENGTH, 0.0)] {
+            let base = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Front.planeOp\"), FACE)])}});\n\
+                 skLineSegment(sketch, \"E0\", {{\"start\": v({start:?}, 0) * mm, \"end\": v({end:?}, 0) * mm, \
+                 \"construction\": true}});\n\
+                 skLineSegment(sketch, \"E1\", {{\"start\": v(0, {INNER:?}) * mm, \"end\": v({LENGTH:?}, {INNER:?}) * mm}});\n\
+                 skLineSegment(sketch, \"E2\", {{\"start\": v(0, {OUTER:?}) * mm, \"end\": v({LENGTH:?}, {OUTER:?}) * mm}});\n\
+                 skLineSegment(sketch, \"E3\", {{\"start\": v(0, {INNER:?}) * mm, \"end\": v(0, {OUTER:?}) * mm}});\n\
+                 skLineSegment(sketch, \"E4\", {{\"start\": v({LENGTH:?}, {INNER:?}) * mm, \"end\": v({LENGTH:?}, {OUTER:?}) * mm}});\n\
+                 skSolve(sketch);\n{}",
+                revolve("F1", ALL_REGIONS, &line("E0"), "RevolveType.FULL")
+            );
+            // The end at x = 0 has its normal along -x, the one at x = 20 along +x.
+            for (end_entity, normal_along_x) in [("E3", false), ("E4", true)] {
+                let along_axis = normal_along_x == (end > start);
+                let plane = extrude_query("SWEPT_FACE", "FACE", &[end_entity], "").replace("opExtrude", "opRevolve");
+                for (sense, ring) in [(1.0, along_axis), (-1.0, !along_axis)] {
+                    let sketch = format!(
+                        "{base}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{plane}])}});\n\
+                         skCircle(sketch, \"E5\", {{\"center\": v(0, 0) * mm, \"radius\": {INNER:?} * mm}});\n\
+                         skCircle(sketch, \"E6\", {{\"center\": v(0, 0) * mm, \"radius\": 12 * mm}});\n\
+                         skSolve(sketch);"
+                    );
+                    let query = imprint_of_f2("E5", sense);
+                    let translated = translate(&format!("{sketch}\n{}", extrude("F3", &query, 1.0)))
+                        .expect("the query of the rim resolves");
+                    assert!(translated.result.is_ok());
+                    let tool = if ring { tube } else { disc };
+                    assert_volumes(&translated, &[tool, tube * LENGTH]);
+                }
+            }
+        }
     }
 
     /// The volume of the turn of the rectangle beside its axis by `angle` rad: the ring between the radii 5 and 15.
