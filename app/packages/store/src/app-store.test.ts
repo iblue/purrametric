@@ -141,12 +141,15 @@ class FakeKernel {
           kind: 'ok',
           body: {
             type: 'previewed',
+            changedObjects: this.meshes.map((mesh) => mesh.face),
             part: { ...this.part(), features, rollback: features.length },
             views: [this.view('Preview')],
             parameters: [PARAMETER],
           },
         };
       }
+      case 'featureInput':
+        return { kind: 'ok', body: { type: 'views', views: [this.view('Base')] } };
       case 'endPreview':
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
       case 'refresh':
@@ -431,6 +434,78 @@ describe('createApp', () => {
     expect(app.store.getState().views.Preview.faces.size).toBe(0);
   });
 
+  it('defaults to Ghost, switches Ghost and Full locally and starts each edit with Ghost', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    expect(app.store.getState().mode).toMatchObject({ kind: 'editFeature', draft: { previewMode: 'ghost' } });
+    expect(activeView(app.store.getState().mode)).toBe('Main');
+    app.actions.setPreviewMode('full');
+    expect(activeView(app.store.getState().mode)).toBe('Preview');
+    app.actions.setPreviewMode('ghost');
+    expect(activeView(app.store.getState().mode)).toBe('Main');
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    app.actions.setPreviewMode('none');
+    await app.actions.cancelFeature();
+    app.actions.beginFeature(extrusion(2), null, true);
+    await settle();
+    expect(app.store.getState().mode).toMatchObject({ kind: 'editFeature', draft: { previewMode: 'ghost' } });
+  });
+
+  it('sends no preview or end request in None, including draft changes and drag completion', async () => {
+    const { app, transport } = await started();
+    const count = transport.requests.length;
+    app.actions.beginFeature(extrusion(1), null, true, [], 'none');
+    app.actions.updateDraft(extrusion(2), true);
+    app.actions.setDragging(true);
+    app.actions.updateDraft(extrusion(3), true);
+    app.actions.setDragging(false);
+    await settle();
+    expect(transport.requests).toHaveLength(count);
+    expect(app.store.getState().mode).toMatchObject({ draft: { previewMode: 'none', preview: { status: 'none' } } });
+    app.actions.setPreviewMode('full');
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(transport.requestsOf('preview')[0]?.edit).toMatchObject({ spec: extrusion(3) });
+    expect(activeView(app.store.getState().mode)).toBe('Preview');
+  });
+
+  it('drops queued previews in None and ignores a late running reply without replacing the model', async () => {
+    const { app, transport, kernel } = await started();
+    transport.setScript((request) =>
+      request.body.type === 'preview' ? { kind: 'hold', answer: kernel.answer(request) } : kernel.answer(request),
+    );
+    app.actions.beginFeature(extrusion(1), null, true);
+    app.actions.updateDraft(extrusion(2), true);
+    app.actions.setPreviewMode('none');
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(transport.requestsOf('endPreview')).toHaveLength(0);
+    transport.release();
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(app.store.getState().mode).toMatchObject({ draft: { previewMode: 'none', preview: { status: 'none' } } });
+    expect(activeView(app.store.getState().mode)).toBe('Main');
+    await app.actions.cancelFeature();
+    expect(transport.requestsOf('endPreview')).toHaveLength(0);
+  });
+
+  it('shows the original input in None and Ghost and reads it without constructing a preview', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), 4, true, [], 'none');
+    await settle();
+    expect(transport.requestsOf('featureInput')).toHaveLength(1);
+    expect(transport.requestsOf('preview')).toHaveLength(0);
+    expect(activeView(app.store.getState().mode)).toBe('Base');
+    app.actions.setPreviewMode('ghost');
+    await settle();
+    expect(activeView(app.store.getState().mode)).toBe('Base');
+    app.actions.setPreviewMode('none');
+    await settle();
+    expect(transport.requestsOf('featureInput')).toHaveLength(1);
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+  });
+
   it('captures the part for a bug report with the draft of the open page', async () => {
     const { app, transport } = await started();
     await expect(app.actions.captureBug([])).resolves.toEqual({
@@ -490,10 +565,10 @@ describe('createApp', () => {
       status: 'pending',
       previous: { status: 'shown', feature: { status: { type: 'failed' } } },
     });
-    expect(activeView(mode)).toBe('Preview');
+    expect(activeView(mode)).toBe('Main');
     transport.release();
     await settle();
-    expect(activeView(app.store.getState().mode)).toBe('Preview');
+    expect(activeView(app.store.getState().mode)).toBe('Main');
   });
 
   it('forgets the previous preview once the preview ended', async () => {

@@ -44,7 +44,7 @@ import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
 import { drawsTriangleSides, Renderer } from './render/renderer';
 import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
-import { Scene } from './scene/scene';
+import { type ReferenceOverlay, Scene } from './scene/scene';
 import type { DebugGeometry } from './scene/debug-geometry';
 import type { TriangleSides, ViewGeometry } from './scene/view-geometry';
 
@@ -97,7 +97,10 @@ class ViewerImpl implements Viewer {
   private readonly gl: WebGL2RenderingContext;
   private readonly overlay: CanvasRenderingContext2D;
   private readonly renderer: Renderer;
-  private readonly buffers = new Map<ViewKind, { readonly buffers: ViewBuffers; readonly uploaded: Uploaded }>();
+  private readonly buffers = new Map<
+    ViewKind | 'ghost' | ReferenceOverlay['key'],
+    { readonly buffers: ViewBuffers; readonly uploaded: Uploaded }
+  >();
   private readonly planeBuffers: PlaneBuffers;
   private planesUploaded: { readonly key: string; readonly geometry: ViewGeometry } | null = null;
   private debugBuffers: DebugBuffers | null = null;
@@ -166,6 +169,20 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
+  setPickView(kind: ViewKind | null): void {
+    this.scene.setPickView(kind);
+  }
+
+  setGhost(names: readonly number[]): void {
+    this.scene.setGhost(names);
+    this.requestRender();
+  }
+
+  setReferenceView(kind: ViewKind | null): void {
+    this.scene.setReferenceView(kind);
+    this.requestRender();
+  }
+
   setEmphasis(sets: readonly EmphasisSet[]): void {
     this.scene.setEmphasis(sets);
     this.requestRender();
@@ -181,8 +198,8 @@ class ViewerImpl implements Viewer {
     }
     const pose = this.currentPose();
     return pick(
-      this.scene.activeGeometry(),
-      this.scene.planeShapes(),
+      this.scene.pickingGeometry(),
+      this.scene.pickingPlaneShapes(),
       this.scene.debug,
       this.pickable,
       { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
@@ -366,7 +383,11 @@ class ViewerImpl implements Viewer {
    * The GPU copy of a view, brought up to date, with the sides of the triangles of its faces if `sides` are given (they
    * are assembled from `geometry`); `emphasized` for the active view.
    */
-  private prepare(geometry: ViewGeometry, key: ViewKind, sides: TriangleSides | null): ViewBuffers {
+  private prepare(
+    geometry: ViewGeometry,
+    key: ViewKind | 'ghost' | ReferenceOverlay['key'],
+    sides: TriangleSides | null,
+  ): ViewBuffers {
     let entry = this.buffers.get(key);
     if (entry === undefined) {
       entry = { buffers: new ViewBuffers(this.gl), uploaded: { geometry: null, emphasis: null, sides: null } };
@@ -436,6 +457,8 @@ class ViewerImpl implements Viewer {
     }
     const reach = depthReach(pose, this.scene.sceneBounds());
     const activeGeometry = this.scene.activeGeometry();
+    const ghost = this.scene.ghostGeometry();
+    const references = this.scene.referenceOverlays();
     this.renderer.draw({
       pose,
       viewport: this.viewport,
@@ -451,6 +474,8 @@ class ViewerImpl implements Viewer {
         ),
         faceBounds: activeGeometry.faceBounds,
       },
+      ghost: ghost === null ? null : this.prepare(ghost, 'ghost', null),
+      references: references.map((layer) => this.prepare(layer.geometry, layer.key, null)),
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
     });
@@ -468,7 +493,10 @@ class ViewerImpl implements Viewer {
       this.pixelRatio,
       projection,
       {
-        vertices: activeGeometry.vertices,
+        vertices:
+          references.length === 0
+            ? activeGeometry.vertices
+            : [...activeGeometry.vertices, ...references.flatMap((layer) => layer.geometry.vertices)],
         codeOf: (name) => this.scene.codeOfName(name),
         debug: this.scene.debug,
         pixel,

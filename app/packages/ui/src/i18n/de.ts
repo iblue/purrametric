@@ -30,6 +30,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.Front': 'Ebene vorne',
   'plane.Right': 'Ebene rechts',
 
+  'preview.label': 'Vorschau',
+  'preview.none': 'Keine',
+  'preview.ghost': 'Transparent',
+  'preview.full': 'Vollständig',
+  'preview.noneTip': 'Das Modell ohne die Änderung zeigen',
+  'preview.ghostTip': 'Nur die neuen Faces zeigen, transparent über dem Modell',
+  'preview.fullTip': 'Das Modell mit der angewendeten Änderung zeigen',
+
   'pm.empty': 'Einen Befehl wählen oder ein Feature im Baum doppelklicken, um es zu bearbeiten.',
   'pm.removeItem': 'Entfernen',
   'pm.removeSymbol': '×',
@@ -449,6 +457,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.dragSketchEntity': 'Entity ziehen',
   'log.request.openPart': 'Bauteil öffnen',
   'log.request.edit': 'Ändern',
+  'log.request.featureInput': 'Feature-Ausgangszustand lesen',
   'log.request.preview': 'Vorschau',
   'log.request.endPreview': 'Vorschau beenden',
   'log.request.undo': 'Rückgängig',

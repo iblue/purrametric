@@ -198,6 +198,103 @@ fn a_world_is_the_same_version_as_its_unchanged_clone_only() {
 }
 
 #[test]
+fn face_changes_include_boundary_changes_and_exclude_other_bodies() {
+    let mut world = World::new();
+    let first = cube(&mut world, 1);
+    let other = cube_at(&mut world, 2, Vec3::new(3.0, 0.0, 0.0));
+    let original = world.clone();
+    assert!(world.changed_faces(&original).is_empty());
+    let edge = world.body(first).edges().next().expect("cube edges").id();
+    let incident = world.edge(edge).faces().map(|face| face.id()).collect();
+    world.edge_mut(edge).set_name(name(3));
+    assert_eq!(world.changed_faces(&original), incident);
+    let before = world.clone();
+    let vertex = world.body(first).vertices().next().expect("cube vertices").id();
+    let incident = world.vertex(vertex).faces().map(|face| face.id()).collect();
+    world.vertex_mut(vertex).set_tol(2.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.changed_faces(&before), incident);
+    assert!(
+        world
+            .body(other)
+            .faces()
+            .all(|face| !world.changed_faces(&original).contains(&face.id()))
+    );
+    let before = world.clone();
+    let added = cube_at(&mut world, 4, Vec3::new(6.0, 0.0, 0.0));
+    assert_eq!(
+        world.changed_faces(&before),
+        world.body(added).faces().map(|face| face.id()).collect()
+    );
+    let before = world.clone();
+    world.remove_body(added);
+    assert!(
+        world.changed_faces(&before).is_empty(),
+        "removed faces have no surviving representation"
+    );
+}
+
+#[test]
+fn only_new_and_resurfaced_faces_are_on_new_surfaces() {
+    let mut world = World::new();
+    let first = cube(&mut world, 1);
+    let original = world.clone();
+    let face = world.body(first).faces().next().expect("cube faces").id();
+
+    // A trimmed face: its boundary changes through an edge, its surface stays.
+    let edge = world.face(face).lanes().next().expect("face lanes").edge().id();
+    world.edge_mut(edge).set_name(name(3));
+    assert!(!world.changed_faces(&original).is_empty());
+    assert!(world.faces_on_new_surfaces(&original).is_empty());
+
+    // Another surface and another facing are new geometry on the same face.
+    let moved = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 9.0), Vec3::Z, Vec3::X).expect("not parallel"));
+    world.face_mut(face).set_surface(Surface::Plane(moved));
+    assert_eq!(world.faces_on_new_surfaces(&original), [face].into_iter().collect());
+
+    // A new body's faces are new, even where they coincide with those of another body.
+    let before = world.clone();
+    let added = cube(&mut world, 4);
+    assert_eq!(
+        world.faces_on_new_surfaces(&before),
+        world.body(added).faces().map(|f| f.id()).collect()
+    );
+    let before = world.clone();
+    world.remove_body(added);
+    assert!(world.faces_on_new_surfaces(&before).is_empty());
+}
+
+#[test]
+fn a_face_split_off_an_existing_face_is_not_on_a_new_surface() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let (edge, _, _) = diagonal(&mut world, body);
+    let at_start = lane_from(&world, top, corner(4));
+    let at_end = lane_from(&world, top, corner(7));
+    let path = vec![LaneSpec {
+        edge,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    }];
+    let before = world.clone();
+    let new = world.split_face(top, at_start, at_end, path, &[]);
+    assert!(world.changed_faces(&before).contains(&new));
+    assert!(world.faces_on_new_surfaces(&before).is_empty());
+}
+
+#[test]
+#[should_panic(expected = "same family")]
+fn comparing_new_surfaces_across_families_is_a_bug() {
+    World::new().faces_on_new_surfaces(&World::new());
+}
+
+#[test]
+#[should_panic(expected = "same family")]
+fn comparing_face_changes_across_families_is_a_bug() {
+    World::new().changed_faces(&World::new());
+}
+
+#[test]
 fn the_faces_of_many_bodies_in_one_pass_are_those_of_each_body() {
     // The special case (one pass for all bodies) against the general one (a pass per body).
     let mut world = World::new();

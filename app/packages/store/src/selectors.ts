@@ -1,5 +1,13 @@
 // Questions the UI asks of the state, answered from what the kernel reported, without any geometry.
-import type { BasePlaneView, FeatureView, NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
+import type {
+  BasePlaneView,
+  ComposedView,
+  FeatureView,
+  NameId,
+  Revived,
+  SketchView,
+  ViewKind,
+} from '@purrametric/protocol';
 
 import type { AppState, Connection } from './app-store';
 import type { Mode, PreviewAnswer, PreviewState } from './mode';
@@ -24,21 +32,35 @@ export function shownAnswer(preview: PreviewState): PreviewAnswer | null {
 }
 
 /**
- * The view the 3D view shows in a mode: the preview while the page shows one the kernel made of the draft (also while
- * the next one is pending), the part before the open sketch's feature (the base view, which the kernel sends when the
- * sketch opens) while a sketch is open, the applied part otherwise.
+ * The opaque, pickable view: the visible input before the edited feature in Ghost and None, its immediate result
+ * in Full once available. An open sketch uses its input; the model uses the applied part at rollback.
  *
  * # Preconditions
  * None.
  */
 export function activeView(mode: Mode): ViewKind {
-  if (mode.kind === 'editFeature' && shownAnswer(mode.draft.preview)?.status === 'shown') {
+  if (
+    mode.kind === 'editFeature' &&
+    mode.draft.previewMode === 'full' &&
+    shownAnswer(mode.draft.preview)?.status === 'shown'
+  ) {
     return 'Preview';
+  }
+  if (mode.kind === 'editFeature') {
+    return mode.draft.reference;
   }
   if (mode.kind === 'sketch') {
     return 'Base';
   }
   return 'Main';
+}
+
+/**
+ * Visible source geometry for selection: the original input during a feature edit, otherwise the active model.
+ * It never contains preview-only edges or faces, including when Full is displayed. Cost: O(1).
+ */
+export function inputView(state: Pick<AppState, 'mode' | 'views'>): ComposedView {
+  return state.views[state.mode.kind === 'editFeature' ? state.mode.draft.reference : activeView(state.mode)];
 }
 
 const NO_BASE_PLANES: readonly Revived<BasePlaneView>[] = [];

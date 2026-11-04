@@ -107,6 +107,8 @@ export type Emphasis = 'hover' | 'selected' | 'error';
 export interface EmphasisSet {
   readonly emphasis: Emphasis;
   readonly names: readonly NameId[];
+  /** Draws the names from this view over the model, even where the active view has them or hides them. */
+  readonly view?: ViewKind;
   /** Base planes to emphasize; they are values, not objects with names. None if absent. */
   readonly basePlanes?: readonly BasePlane[];
 }
@@ -142,6 +144,12 @@ export interface Viewer {
   setModelViews(views: ModelViews): void;
   /** Chooses the view that is drawn shaded and picked; the main view until chosen. */
   setActiveView(kind: ViewKind): void;
+  /** Picks only this source view; null follows the shaded view. Overlays never participate. */
+  setPickView(kind: ViewKind | null): void;
+  /** Shows the named changed objects as translucent, unpickable overlays; empty hides them. */
+  setGhost(names: readonly NameId[]): void;
+  /** Source geometry for hovered references missing from the active view; none outside an edit. */
+  setReferenceView(kind: ViewKind | null): void;
   /** Chooses how the model's faces and edges are drawn; shaded with edges until chosen. */
   setDisplayStyle(style: DisplayStyle): void;
   /** Shows or hides the origin of the world. Shown until hidden. */

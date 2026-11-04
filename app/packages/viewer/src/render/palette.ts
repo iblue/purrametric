@@ -319,3 +319,28 @@ export function cssColor(c: Vec3, opacity: number = OPAQUE): string {
   const channels = `${cssChannel(c[0])} ${cssChannel(c[1])} ${cssChannel(c[2])}`;
   return opacity === OPAQUE ? `rgb(${channels})` : `rgb(${channels} / ${opacity})`;
 }
+
+/**
+ * The colour of a ghost, an unapplied change: a clear teal, the one hue the view has no other meaning for. It stands
+ * apart from the cool grey of the model, the light blue of the planes, the blue of the selection and the orange of the
+ * hover.
+ */
+export const GHOST_COLOR: Vec3 = rgb(0x0fb5a6);
+
+/**
+ * The opacity of a ghost where it faces the viewer: low, so that the model and its edges stay readable through it, and
+ * high enough to tell the ghost on the bright faces of the model.
+ */
+export const GHOST_OPACITY_FACING = 0.34;
+
+/**
+ * The opacity of a ghost where it is seen edge on: far higher than `GHOST_OPACITY_FACING`, as on a glass, so that a
+ * curved face reads by its silhouette.
+ */
+export const GHOST_OPACITY_GRAZING = 0.82;
+
+/** The edges of a ghost: a darker tone of `GHOST_COLOR`, nearly opaque, so that they outline it on any face. */
+export const GHOST_EDGE: Rgba = [...rgb(0x06756b), 0.9];
+
+/** The width of the edges of a ghost: that of a plain edge of the model (`EDGE_WIDTHS`), which it stands beside. */
+export const GHOST_EDGE_WIDTH = 1.25;

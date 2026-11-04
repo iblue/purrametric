@@ -2,7 +2,7 @@
 // of the regions, and what happens to the bodies (a new body, added to, removed from or intersected with bodies of a
 // scope).
 import type { NameId } from '@purrametric/protocol';
-import { type AppState, viewObjects } from '@purrametric/store';
+import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
@@ -33,7 +33,7 @@ type SweepSpec = SpecOf<'sweep'>;
  * None.
  */
 export function isPathCurve(state: AppState, name: NameId): boolean {
-  const object = viewObjects(state.views.Main).get(name);
+  const object = viewObjects(inputView(state)).get(name);
   return object?.kind === 'sketchCurve' && (object.curve === 'line' || object.curve === 'circle');
 }
 
@@ -90,6 +90,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   label: 'token.Sweep',
   fields: () => [REGIONS, PATH, SCOPE],
   previewable: complete,
+  previewModes: true,
   complete,
   Page: SweepPage,
   measures: null,

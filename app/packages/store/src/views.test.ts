@@ -72,11 +72,20 @@ describe('activeView', () => {
     target: null,
     spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity' },
     awaiting: [],
+    previewable: true,
+    previewMode: 'full',
+    reference: 'Main',
     preview: { status: 'none' },
   };
   const editing = (preview: PreviewState): Mode => ({ kind: 'editFeature', draft: { ...draft, preview } });
-  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [] };
+  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [], changedObjects: [] };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
+
+  it('keeps the applied model for Ghost and None even if a preview is known', () => {
+    for (const previewMode of ['ghost', 'none'] as const) {
+      expect(activeView({ kind: 'editFeature', draft: { ...draft, previewMode, preview: shown } })).toBe('Main');
+    }
+  });
 
   it('shows the applied part in the model', () => {
     expect(activeView(MODEL_MODE)).toBe('Main');
@@ -99,7 +108,7 @@ describe('activeView', () => {
 });
 
 describe('shownAnswer', () => {
-  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [] };
+  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [], changedObjects: [] };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('is the current answer', () => {

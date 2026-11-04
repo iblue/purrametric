@@ -67,6 +67,12 @@ part: PartView,
  */
 views: Array<ModelView>, } | { "type": "previewed", 
 /**
+ * The objects that show what the edited feature adds to its input: faces on new surfaces and new construction
+ * planes, or the faces whose boundary changed if it adds no surface. A face that is only trimmed is absent if
+ * the feature adds a surface. Later features are outside this preview. Mesh quality has no influence.
+ */
+changedObjects: Array<NameId>, 
+/**
  * The part with the change, as the feature tree shows it.
  */
 part: PartView, 

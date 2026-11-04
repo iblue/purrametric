@@ -9,7 +9,7 @@ import { activeView } from './selectors';
 import { viewObjects } from './views';
 
 /** The part of the state the hover is resolved in. */
-export type HoverSource = Pick<AppState, 'hover' | 'views' | 'part' | 'mode' | 'names'>;
+export type HoverSource = Pick<AppState, 'hover' | 'hoverReference' | 'views' | 'part' | 'mode' | 'names'>;
 
 /**
  * The features that made an object: the feature a name is numbered in or that created it, the feature of every link
@@ -101,8 +101,14 @@ export function hoveredObjects(source: HoverSource): readonly NameId[] {
   if (hover === null) {
     return [];
   }
-  const view = source.views[activeView(source.mode)];
-  const body = view.bodies.find((candidate) => candidate.name === hover);
+  const shown = source.views[activeView(source.mode)];
+  const view =
+    source.hoverReference && source.mode.kind === 'editFeature' ? source.views[source.mode.draft.reference] : shown;
+  const reference = source.mode.kind === 'editFeature' ? source.views[source.mode.draft.reference] : view;
+  const body =
+    view.bodies.find((candidate) => candidate.name === hover) ??
+    reference.bodies.find((candidate) => candidate.name === hover) ??
+    source.views.Main.bodies.find((candidate) => candidate.name === hover);
   if (body) {
     return body.faces;
   }

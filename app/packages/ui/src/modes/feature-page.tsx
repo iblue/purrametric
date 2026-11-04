@@ -1,15 +1,23 @@
 // The page of the feature settings while a feature is edited: the page of the feature's module under a head with its
 // name, the error of the preview, and the commands that apply or drop the draft.
-import type { FeatureDraft } from '@purrametric/store';
+import type { FeatureDraft, PreviewMode } from '@purrametric/store';
 import { shownAnswer } from '@purrametric/store';
 
 import { commandAction, ErrorBox, PageHeader } from '../components/PageHeader';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameText, useTranslate, useUi } from '../context';
 import { changeDraft } from '../features/pages';
+import { IconSelectField, type IconSelectOption } from '../features/fields';
 import { withFeature } from '../features/registry';
 import { errorText, requestErrorText } from '../i18n/errors';
 import type { ModeConfirmation, ModePageProps } from './mode';
+
+/** The display modes of a draft, from showing the least of the change to showing all of it. */
+const PREVIEW_OPTIONS: readonly IconSelectOption<PreviewMode>[] = [
+  { value: 'none', label: 'preview.none', tip: 'preview.noneTip', icon: 'previewNone' },
+  { value: 'ghost', label: 'preview.ghost', tip: 'preview.ghostTip', icon: 'previewGhost' },
+  { value: 'full', label: 'preview.full', tip: 'preview.fullTip', icon: 'previewFull' },
+];
 
 /**
  * The error of the preview the page shows: the kernel refused it, or the previewed feature failed. It stays while the
@@ -51,6 +59,16 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
         ok={commandAction(context, confirmation.ok)}
         cancel={commandAction(context, confirmation.cancel)}
       />
+      {module.previewModes && (
+        <div className="pm-preview">
+          <IconSelectField
+            label="preview.label"
+            value={draft.previewMode}
+            options={PREVIEW_OPTIONS}
+            change={(mode) => app.actions.setPreviewMode(mode)}
+          />
+        </div>
+      )}
       {error && <ErrorBox text={error} />}
       <module.Page
         spec={spec}

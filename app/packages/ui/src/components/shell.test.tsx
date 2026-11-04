@@ -226,6 +226,99 @@ describe('Shell', () => {
     );
   });
 
+  it('offers translated preview modes for an edit, defaulting to Ghost, and None sends nothing', async () => {
+    const viewer = new ViewerDouble();
+    const { app, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const choice = await screen.findByRole('combobox', { name: t('preview.label') });
+    expect(choice.textContent).toBe(t('preview.ghost'));
+    const choose = (label: MessageKey) => {
+      fireEvent.click(choice);
+      expect(
+        screen
+          .getAllByRole('option')
+          .filter((option) => option.closest('.pm-select') !== null)
+          .map((option) => option.textContent),
+      ).toEqual([t('preview.none'), t('preview.ghost'), t('preview.full')]);
+      fireEvent.pointerDown(screen.getByRole('option', { name: t(label) }));
+    };
+    await waitFor(() => expect(viewer.ghost).toEqual([13]));
+    expect(viewer.activeView).toBe('Base');
+    choose('preview.none');
+    await waitFor(() => expect(viewer.ghost).toEqual([]));
+    const before = transport.requests.length;
+    const length = screen.getByRole('textbox', { name: t('extrude.length') });
+    fireEvent.change(length, { target: { value: '23' } });
+    fireEvent.blur(length);
+    expect(transport.requests).toHaveLength(before);
+    expect(app.store.getState().mode).toMatchObject({ draft: { previewMode: 'none', preview: { status: 'none' } } });
+    choose('preview.full');
+    await waitFor(() => expect(viewer.activeView).toBe('Preview'));
+    expect(viewer.ghost).toEqual([]);
+    expect(viewer.pickView).toBe('Base');
+    choose('preview.ghost');
+    await waitFor(() => expect(viewer.activeView).toBe('Base'));
+    expect(viewer.ghost).toEqual([13]);
+  });
+
+  it('offers no preview modes on the page of a sketch, which has no result to show in them', async () => {
+    const { app } = renderShell();
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false),
+    );
+    await screen.findByRole('listbox', { name: t('sketch.placement') });
+    expect(screen.queryByRole('combobox', { name: t('preview.label') })).toBeNull();
+  });
+
+  it('shows what the fields of a draft hold as selected', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature(
+        { type: 'fillet', sets: [{ targets: [16], radius: 1 }], propagate: true, overflow: 'byConvexity' },
+        null,
+        true,
+      ),
+    );
+    await waitFor(() => expect(viewer.emphasis.find((set) => set.emphasis === 'selected')?.names).toEqual([16]));
+  });
+
+  it('highlights selected regions, faces and edges on hover and clears them on leave', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const regions = await screen.findByRole('listbox', { name: t('toolBody.regions') });
+    const region = within(regions).getByRole('option');
+    fireEvent.pointerEnter(region);
+    const name = app.store.getState().hover;
+    expect(name).not.toBeNull();
+    expect(app.store.getState().hoverReference).toBe(true);
+    await waitFor(() => expect(viewer.emphasis.find((set) => set.emphasis === 'hover')?.names).toEqual([name]));
+    fireEvent.pointerLeave(region);
+    expect(app.store.getState().hover).toBeNull();
+  });
+
+  it.each([13, 16])('highlights selected topology %i on hover and clears it on leave', async (target) => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature(
+        { type: 'fillet', sets: [{ targets: [target], radius: 1 }], propagate: true, overflow: 'byConvexity' },
+        null,
+        true,
+      ),
+    );
+    const targets = await screen.findByRole('listbox', { name: t('fillet.targets') });
+    const item = within(targets).getByRole('option');
+    fireEvent.pointerEnter(item);
+    await waitFor(() => expect(viewer.emphasis.find((set) => set.emphasis === 'hover')?.names).toEqual([target]));
+    fireEvent.pointerLeave(item);
+    expect(app.store.getState().hover).toBeNull();
+  });
+
   it('reverses the direction of an extrusion by the button in front of its length', async () => {
     const { app } = renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));

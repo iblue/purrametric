@@ -9,7 +9,7 @@
 //! the user drags a value) and a fine one (when the pointer rests), or zoom in and back out, without a tessellation
 //! of every face at each switch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
@@ -252,6 +252,69 @@ fn face_mesh(
                     .name()
                     .expect("the vertices of a state after a feature are named")),
                 index: v.index,
+            })
+            .collect(),
+    }
+}
+
+/// The preview objects that show what a feature adds to its input: the faces on new surfaces and the new planes. A
+/// fillet thus reports its blends, not the faces it trims. A feature that adds no surface, e.g. the union of two
+/// existing bodies, only changes boundaries, so that it reports the faces whose boundary changed: they are then all
+/// there is to see. Removed faces have no surviving representation. Worlds of separate families share no identities,
+/// so that all preview faces are new to the input then.
+///
+/// # Cost
+/// One topology comparison ([`World::faces_on_new_surfaces`], at most also [`World::changed_faces`]), and O(planes²).
+pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: &mut NameTable) -> Vec<NameId> {
+    let world = current.world();
+    let faces = if world.faces().same_family(previous.world().faces()) {
+        let new = world.faces_on_new_surfaces(previous.world());
+        if new.is_empty() {
+            world.changed_faces(previous.world())
+        } else {
+            new
+        }
+    } else {
+        world.faces().iter().map(|(face, _)| face).collect()
+    };
+    let mut changed: BTreeSet<_> = faces
+        .into_iter()
+        .map(|face| names.id(world.face(face).name()))
+        .collect();
+    for plane in current.planes() {
+        if !previous.planes().any(|candidate| candidate == plane) {
+            changed.insert(names.id(&plane.name));
+        }
+    }
+    changed.into_iter().collect()
+}
+
+/// Input sketches and planes, including hidden ones, for explicit reference hover. No faces are copied: visible
+/// topology is already available in Base. The separate view must never be shaded or picked as the original model.
+///
+/// # Cost
+/// Sampling the input sketches at the requested quality; no regeneration or face tessellation.
+pub(crate) fn reference_view(
+    state: &State,
+    quality: MeshQuality,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> ModelView {
+    ModelView {
+        kind: ViewKind::Reference,
+        reset: true,
+        bodies: Vec::new(),
+        faces: Vec::new(),
+        removed_faces: Vec::new(),
+        sketches: state
+            .sketches()
+            .map(|sketch| sketch_display(sketch, quality, names, writer))
+            .collect(),
+        planes: state
+            .planes()
+            .map(|plane| PlaneDisplay {
+                name: names.id(&plane.name),
+                frame: frame_view(&plane.frame),
             })
             .collect(),
     }

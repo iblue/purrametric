@@ -268,6 +268,25 @@ export class KernelClient {
     return true;
   }
 
+  /**
+   * Drops the waiting request with `tag` without sending anything; it resolves `superseded`. A request already sent
+   * keeps running: stopping it would destroy the session. Returns whether a waiting request was removed.
+   *
+   * # Cost
+   * O(waiting requests).
+   */
+  discardPending(tag: string): boolean {
+    const index = this.#queue.findIndex((job) => job.tag === tag);
+    const job = this.#queue[index];
+    if (job === undefined) {
+      return false;
+    }
+    this.#queue.splice(index, 1);
+    this.#settle(job, { kind: 'superseded' }, 'superseded', null);
+    this.#emitLog();
+    return true;
+  }
+
   /** Puts a job into the queue, superseding a waiting one with the same tag. */
   #enqueue(
     body: Revived<RequestBody>,

@@ -523,6 +523,73 @@ button {
   border-color: var(--err);
   background: #fff5f5;
 }
+.pm-preview {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.pm-select {
+  position: relative;
+}
+.pm-select-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 6px;
+  cursor: pointer;
+  text-align: left;
+}
+.pm-select-button:hover {
+  border-color: #9aa5b4;
+}
+.pm-select-button svg,
+.pm-select-option svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: block;
+}
+.pm-select-button::after {
+  content: '▾';
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-2);
+}
+.pm-select-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-select-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 3px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #cfd5dd;
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.pm-select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pm-select-option.marked {
+  background: var(--accent-soft);
+}
+.pm-select-option[aria-selected='true'] {
+  font-weight: 600;
+}
 .pm-unit-input {
   position: relative;
   flex: 1;

@@ -394,6 +394,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   label: 'token.Extrude',
   fields: () => [REGIONS, END_VERTEX, FIRST_VERTEX, SECOND_VERTEX, SCOPE],
   previewable: complete,
+  previewModes: true,
   complete,
   Page: ExtrudePage,
   measures: EXTRUDE_MEASURES,

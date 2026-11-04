@@ -1,6 +1,6 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its shaded faces, the base planes, its regions, the sides of its triangles, its edges, the debug
-// values, and the sketch curves on top. The display style decides about faces and edges: shaded with edges draws both,
+// view's faces, its shaded faces, the base planes, its regions, the ghost of an unapplied change, the sides of its
+// triangles, its edges, the debug values, and the sketch curves on top. The display style decides about faces and edges: shaded with edges draws both,
 // shaded with edges and triangles also the sides of the triangles under the edges, shaded only the emphasized edges, a
 // wireframe no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
 //
@@ -50,6 +50,11 @@ import {
   FACE_TINT,
   FACE_TINT_GRAZING,
   FACE_TINT_WEIGHT,
+  GHOST_COLOR,
+  GHOST_EDGE,
+  GHOST_EDGE_WIDTH,
+  GHOST_OPACITY_FACING,
+  GHOST_OPACITY_GRAZING,
   opaque,
   REGION_FILL,
   SKETCH_STROKE,
@@ -62,6 +67,7 @@ import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
 import { LINE_FRAGMENT, LINE_VERTEX } from './shaders/line';
 import {
+  GHOST_FRAGMENT,
   SHADOW_MAP_SIZE,
   SURFACE_FRAGMENT,
   SURFACE_VERTEX,
@@ -120,6 +126,10 @@ export interface FrameInput {
   readonly style: DisplayStyle;
   /** The active view, shaded, and the box around its faces. */
   readonly active: { readonly buffers: ViewBuffers; readonly faceBounds: Bounds | null } | null;
+  /** The ghost of an unapplied change, or none; it does not enter shadows or occlusion. */
+  readonly ghost: ViewBuffers | null;
+  /** Objects drawn from other views over the model, each with its emphasis. */
+  readonly references: readonly ViewBuffers[];
   /** The base planes. */
   readonly planes: PlaneBuffers | null;
   /** The debug values, or none. */
@@ -238,6 +248,7 @@ export class Renderer {
   private readonly background: Program<'uTop' | 'uBottom' | 'uHeight'>;
   private readonly surface: Program<SurfaceUniforms>;
   private readonly translucent: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
+  private readonly ghost: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacityFacing' | 'uOpacityGrazing'>;
   private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors'>;
   private readonly line: Program<LineUniforms>;
   /**
@@ -252,6 +263,7 @@ export class Renderer {
    */
   private readonly triangleSideStyle = lineStyle(uniformTable(TRIANGLE_SIDE_COLOR), uniformTable(TRIANGLE_SIDE_WIDTH));
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
+  private readonly ghostEdgeStyle = lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH));
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
   private readonly regionColors = packColors(REGION_FILL);
@@ -279,6 +291,13 @@ export class Renderer {
       'uView',
       'uColor',
       'uOpacity',
+    ]);
+    this.ghost = createProgram(gl, TRANSLUCENT_VERTEX, GHOST_FRAGMENT, [
+      'uViewProjection',
+      'uView',
+      'uColor',
+      'uOpacityFacing',
+      'uOpacityGrazing',
     ]);
     this.flat = createProgram(gl, FLAT_VERTEX, FLAT_FRAGMENT, ['uViewProjection', 'uSlotStates', 'uColors']);
     this.line = createProgram(gl, LINE_VERTEX, LINE_FRAGMENT, LINE_UNIFORMS);
@@ -335,6 +354,11 @@ export class Renderer {
     }
     if (active !== null) {
       this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection);
+    }
+    if (frame.ghost !== null) {
+      this.drawGhost(frame.ghost, shaded ? (active?.buffers.faces ?? null) : null, view, lines);
+    }
+    if (active !== null) {
       const scale =
         active.faceBounds === null ? 1 : edgeWidthScale(boundsDiagonal(active.faceBounds), frame.pose.height);
       for (const [code, width] of edgeWidths(frame.style).entries()) {
@@ -355,6 +379,14 @@ export class Renderer {
         gl.depthMask(false);
       }
     }
+    for (const buffers of frame.references) {
+      gl.disable(gl.DEPTH_TEST);
+      this.drawFlat(buffers.faces, buffers.states, this.regionColors, viewProjection);
+      this.drawFlat(buffers.regions, buffers.states, this.regionColors, viewProjection);
+      this.drawLines(buffers.edges, buffers.states, this.edgeStyle, lines, 'over');
+      this.drawLines(buffers.curves, buffers.states, this.curveStyle, lines, 'over');
+      gl.enable(gl.DEPTH_TEST);
+    }
     if (frame.debug !== null) {
       this.drawDebug(frame.debug, view, lines);
     }
@@ -365,6 +397,58 @@ export class Renderer {
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+  }
+
+  /**
+   * The ghost, over the shaded model: its faces and edges meet only its own depth, never that of the model. So a change
+   * inside the material of the input shows (a blend, a pocket), and no line is left where the ghost passes through the
+   * model or touches it tangentially, where a depth test against the model would fight along a jagged line. Only its
+   * nearest layer is drawn, so that overlapping faces do not add up. The depth of the model is restored afterwards for
+   * its edges, which thus stay on top of the ghost.
+   *
+   * # Preconditions
+   * Blending is on and depth writes are off, as they are in this part of a frame.
+   *
+   * # Cost
+   * Two draws of the ghost's faces, one of its edges and one of the active view's faces (`modelFaces`, none in a
+   * wireframe), which writes depth only.
+   */
+  private drawGhost(ghost: ViewBuffers, modelFaces: VertexBuffer | null, view: Mat4, lines: LineFrame): void {
+    const gl = this.gl;
+    gl.depthMask(true);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.drawDepth(ghost.faces, view, lines);
+    const g = this.ghost;
+    gl.useProgram(g.handle);
+    gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
+    gl.uniformMatrix4fv(g.uniforms.uView, false, view);
+    gl.uniform3fv(g.uniforms.uColor, GHOST_COLOR);
+    gl.uniform1f(g.uniforms.uOpacityFacing, GHOST_OPACITY_FACING);
+    gl.uniform1f(g.uniforms.uOpacityGrazing, GHOST_OPACITY_GRAZING);
+    gl.depthMask(false);
+    ghost.faces.draw(gl.TRIANGLES);
+    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
+    gl.depthMask(true);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    if (modelFaces !== null) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
+      this.drawDepth(modelFaces, view, lines);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+    gl.depthMask(false);
+  }
+
+  /** Writes only the depth of triangles (corner records). */
+  private drawDepth(faces: VertexBuffer, view: Mat4, lines: LineFrame): void {
+    const gl = this.gl;
+    const t = this.translucent;
+    gl.useProgram(t.handle);
+    gl.uniformMatrix4fv(t.uniforms.uViewProjection, false, lines.viewProjection);
+    gl.uniformMatrix4fv(t.uniforms.uView, false, view);
+    gl.colorMask(false, false, false, false);
+    faces.draw(gl.TRIANGLES);
+    gl.colorMask(true, true, true, true);
   }
 
   /** The shadow, the occlusion and the shaded faces of the active view. */
@@ -576,7 +660,7 @@ export class Renderer {
     this.studio.dispose();
     this.occlusion.dispose();
     this.shadowMap.dispose();
-    for (const program of [this.background, this.surface, this.translucent, this.flat, this.line]) {
+    for (const program of [this.background, this.surface, this.translucent, this.ghost, this.flat, this.line]) {
       this.gl.deleteProgram(program.handle);
     }
   }

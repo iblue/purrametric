@@ -27,7 +27,7 @@ import type { CommandContext } from '../commands/command';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
-import { fieldBasePlanes, placementCommands } from '../features/registry';
+import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/registry';
 import { MODES } from '../modes/registry';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
@@ -111,11 +111,15 @@ function useViewerState(viewer: Viewer | null) {
     [report, applied],
   );
   const hover = useAppState((state) => state.hover);
+  const hoverReference = useAppState((state) => state.hoverReference);
   const views = useAppState((state) => state.views);
   const part = useAppState((state) => state.part);
   const names = useAppState((state) => state.names);
   // A hovered feature or body (e.g. a row of the tree) stands for the objects it consists of.
-  const hovered = useMemo(() => hoveredObjects({ hover, views, part, mode, names }), [hover, views, part, mode, names]);
+  const hovered = useMemo(
+    () => hoveredObjects({ hover, hoverReference, views, part, mode, names }),
+    [hover, hoverReference, views, part, mode, names],
+  );
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
@@ -132,20 +136,36 @@ function useViewerState(viewer: Viewer | null) {
   }, [viewer, views]);
   useEffect(() => {
     viewer?.setActiveView(activeView(mode));
+    viewer?.setPickView(mode.kind === 'editFeature' ? mode.draft.reference : null);
+    viewer?.setReferenceView(mode.kind === 'editFeature' ? mode.draft.reference : null);
+    const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
+    viewer?.setGhost(
+      mode.kind === 'editFeature' && mode.draft.previewMode === 'ghost' && answer?.status === 'shown'
+        ? answer.changedObjects
+        : [],
+    );
   }, [viewer, mode]);
-  // The base planes in the fields of a draft, e.g. the plane a new sketch is placed on, show as selected.
+  // What the fields of a draft hold shows as selected: the plane a new sketch is placed on, the edges of a fillet. From
+  // the source view of the draft where the result shown no longer has them, see the reference overlays of the viewer.
   const placedOn = useMemo(() => (mode.kind === 'editFeature' ? fieldBasePlanes(mode.draft.spec) : []), [mode]);
+  const inFields = useMemo(() => (mode.kind === 'editFeature' ? SPEC_NAMES.names(mode.draft.spec) : []), [mode]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
-      { emphasis: 'selected', names: [...selection], basePlanes: placedOn },
+      { emphasis: 'selected', names: [...selection, ...inFields], basePlanes: placedOn },
       { emphasis: 'error', names: [...errorObjects] },
-      { emphasis: 'hover', names: hovered, basePlanes: hoverPlane === null ? [] : [hoverPlane] },
+      {
+        emphasis: 'hover',
+        names: hovered,
+        basePlanes: hoverPlane === null ? [] : [hoverPlane],
+        ...(hoverReference && mode.kind === 'editFeature' ? { view: mode.draft.reference } : {}),
+      },
     ];
     viewer?.setEmphasis(sets);
-  }, [viewer, selection, hovered, hoverPlane, errorObjects, placedOn]);
+  }, [viewer, selection, hovered, hoverPlane, errorObjects, placedOn, inFields, hoverReference, mode]);
   useEffect(() => {
-    viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? basePlanesOf(connection) : []);
-  }, [viewer, connection, basePlanesShown, mode.kind]);
+    const planes = mode.kind === 'sketch' ? [] : basePlanesOf(connection);
+    viewer?.setBasePlanes(basePlanesShown ? planes : planes.filter((plane) => plane.plane === hoverPlane));
+  }, [viewer, connection, basePlanesShown, mode.kind, hoverPlane]);
   // The construction planes leave the view with the base planes while a sketch is edited; a plane in the plane of the
   // sketch would lie over it.
   useEffect(() => {

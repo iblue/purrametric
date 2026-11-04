@@ -21,6 +21,12 @@ export function appUrl(kernel: KernelOption['kernel']): string {
   return kernel === 'http' ? '/?kernel=http' : '/?kernel=worker';
 }
 
+/** Chooses a preview mode on the open page of a feature, by the label the list shows in English. */
+export async function choosePreviewMode(page: Page, label: 'None' | 'Ghost' | 'Full'): Promise<void> {
+  await page.getByRole('combobox', { name: 'Preview', exact: true }).click();
+  await page.getByRole('option', { name: label, exact: true }).click();
+}
+
 /** What a test reads of the store: plain data, so that it crosses from the page to the test. */
 export interface Snapshot {
   readonly connection: string;

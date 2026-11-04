@@ -299,6 +299,41 @@ void main() {
 }
 `;
 
+/**
+ * The fragment shader of a ghost, on the vertices of the translucent triangles: a colour lit softly from the view, more
+ * opaque towards the silhouette like a glass, with a soft highlight. It does not depend on what lies behind the ghost,
+ * so that it has no line where it passes through the model.
+ */
+export const GHOST_FRAGMENT = `${HEADER}
+${QUADRATIC_NORMAL}
+in vec3 vNormal;
+in vec3 vBarycentric;
+flat in vec3 vSide0;
+flat in vec3 vSide1;
+flat in vec3 vSide2;
+uniform vec3 uColor;
+uniform float uOpacityFacing;
+uniform float uOpacityGrazing;
+out vec4 outColor;
+// The light upper left in front. The colour keeps its full strength where the light falls in, and most of it elsewhere,
+// so that the hue stays clean; the highlight is its reflection (Blinn-Phong exponent, strength).
+const vec3 LIGHT = vec3(-0.35, 0.55, 0.75);
+const float SHADED_STRENGTH = 0.78;
+const float HIGHLIGHT_EXPONENT = 32.0;
+const float HIGHLIGHT_STRENGTH = 0.28;
+// How fast the opacity rises towards the silhouette: only near it, so that most of a face stays clear.
+const float GRAZING_EXPONENT = 2.5;
+void main() {
+  vec3 n = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  if (!gl_FrontFacing) n = -n;
+  vec3 light = normalize(LIGHT);
+  float lit = mix(SHADED_STRENGTH, 1.0, max(dot(n, light), 0.0));
+  float highlight = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), HIGHLIGHT_EXPONENT);
+  float grazing = pow(1.0 - abs(n.z), GRAZING_EXPONENT);
+  outColor = vec4(uColor * lit + vec3(highlight * HIGHLIGHT_STRENGTH), mix(uOpacityFacing, uOpacityGrazing, grazing));
+}
+`;
+
 /** The vertex shader of the view-space normals for the ambient occlusion. */
 export const NORMAL_VERTEX = `${HEADER}
 ${ATTRIBUTES}

@@ -2,7 +2,7 @@
 // the field of the regions, and the result kind with its scope (a new body, or added to, removed from or intersected
 // with bodies). The kernel shares the same result kind among the three.
 import type { NameId, Revived, ToolOperation } from '@purrametric/protocol';
-import { type AppState, bodyNames, sketchOfRegion } from '@purrametric/store';
+import { inputView, type AppState, bodyNames, sketchOfRegion } from '@purrametric/store';
 
 import { useUiContext } from '../context';
 import { type IconChoiceOption, IconChoiceField, Section, SelectionBox } from './fields';
@@ -72,7 +72,7 @@ export function newOperation(state: AppState, kind: 'newBody' | 'remove'): Opera
  * None.
  */
 export function selectedRegions(state: AppState): readonly NameId[] {
-  return state.selection.filter((name) => sketchOfRegion(state.views.Main, name) !== null);
+  return state.selection.filter((name) => sketchOfRegion(inputView(state), name) !== null);
 }
 
 /** Whether the scope of the operation is set where it needs one. */

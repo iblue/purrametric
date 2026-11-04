@@ -43,10 +43,31 @@ export class ViewState {
   private view: ComposedView = EMPTY_VIEW;
   private faceEntries: ReadonlyMap<NameId, FaceEntry> = new Map();
   private revisionNumber = 0;
+  private objectNames: ReadonlySet<NameId> | null = null;
 
   /** The faces, in the order they first arrived. */
   get faces(): ReadonlyMap<NameId, FaceEntry> {
     return this.faceEntries;
+  }
+
+  /** Drawable names, indexed lazily once per revision. Cost: O(objects), one set entry per name. */
+  get names(): ReadonlySet<NameId> {
+    if (this.objectNames === null) {
+      const names = new Set<NameId>();
+      for (const { mesh } of this.faceEntries.values()) {
+        names.add(mesh.face);
+        for (const edge of mesh.edges) names.add(edge.edge);
+        for (const vertex of mesh.vertices) names.add(vertex.vertex);
+      }
+      for (const sketch of this.view.sketches) {
+        names.add(sketch.feature);
+        for (const curve of sketch.curves) names.add(curve.entity);
+        for (const region of sketch.regions) names.add(region.name);
+      }
+      for (const plane of this.view.planes) names.add(plane.name);
+      this.objectNames = names;
+    }
+    return this.objectNames;
   }
 
   /** The bodies, in the state's order. */
@@ -93,6 +114,7 @@ export class ViewState {
       entries.set(name, known?.mesh === mesh ? known : faceEntry(mesh));
     }
     this.view = view;
+    this.objectNames = null;
     this.faceEntries = entries;
     this.revisionNumber++;
   }
@@ -104,6 +126,7 @@ export class ViewStates {
     Main: new ViewState(),
     Preview: new ViewState(),
     Base: new ViewState(),
+    Reference: new ViewState(),
   };
 
   /** The view of a kind. */

@@ -1,7 +1,7 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, whether edges that
 // continue a chosen edge tangentially are taken along, and what a round does where it overflows a sharp edge.
 import type { FilletSet, Overflow, Revived } from '@purrametric/protocol';
-import { type AppState, viewObjects } from '@purrametric/store';
+import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { useTranslate, useUiContext } from '../context';
@@ -78,7 +78,7 @@ function complete(spec: FilletSpec): boolean {
  * None.
  */
 export function newFillet(state: AppState, on: PickedObject | null = null): FilletSpec {
-  const objects = viewObjects(state.views.Main);
+  const objects = viewObjects(inputView(state));
   const targets =
     on?.kind === 'edge'
       ? [on.name]
@@ -161,6 +161,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   label: 'token.Fillet',
   fields: (spec) => spec.sets.map((_, index) => setField(index)),
   previewable: complete,
+  previewModes: true,
   complete,
   Page: FilletPage,
   measures: FILLET_MEASURES,

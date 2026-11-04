@@ -33,13 +33,18 @@ export interface ComposedView {
 export type ModelViews = Readonly<Record<ViewKind, ComposedView>>;
 
 /** The view kinds, in a fixed order. */
-export const VIEW_KINDS: readonly ViewKind[] = ['Main', 'Preview', 'Base'];
+export const VIEW_KINDS: readonly ViewKind[] = ['Main', 'Preview', 'Base', 'Reference'];
 
 /** A view with nothing in it. */
 export const EMPTY_VIEW: ComposedView = { bodies: [], faces: new Map(), sketches: [], planes: [] };
 
 /** The views before the kernel sent any. */
-export const EMPTY_VIEWS: ModelViews = { Main: EMPTY_VIEW, Preview: EMPTY_VIEW, Base: EMPTY_VIEW };
+export const EMPTY_VIEWS: ModelViews = {
+  Main: EMPTY_VIEW,
+  Preview: EMPTY_VIEW,
+  Base: EMPTY_VIEW,
+  Reference: EMPTY_VIEW,
+};
 
 /**
  * Applies a change to a view: drops everything first if the change resets the view, removes the removed faces, adds

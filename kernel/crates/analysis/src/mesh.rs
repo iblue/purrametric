@@ -1,7 +1,6 @@
 //! The meshes of the faces of a world, incremental from version to version.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_arena::{ArenaChange, PersistentMap};
@@ -178,42 +177,19 @@ impl Tessellation {
         if quality != self.quality {
             return Tessellation::new(new, quality);
         }
-        let mut touched = BTreeSet::new();
+        let touched = new.changed_faces(old);
         let mut removed_faces = Vec::new();
         let mut removed_edges = Vec::new();
         let mut map = self.faces.clone();
         for change in new.faces().diff(old.faces()) {
-            match change {
-                ArenaChange::Added(f) | ArenaChange::Changed(f) => {
-                    touched.insert(f);
-                }
-                ArenaChange::Removed(f) => {
-                    map.remove(&f);
-                    removed_faces.push(f);
-                }
-            }
-        }
-        for change in new.loops().diff(old.loops()) {
-            if let ArenaChange::Added(l) | ArenaChange::Changed(l) = change {
-                touched.insert(new.r#loop(l).face().id());
-            }
-        }
-        for change in new.lanes().diff(old.lanes()) {
-            if let ArenaChange::Added(l) | ArenaChange::Changed(l) = change {
-                touched.insert(new.lane(l).face().id());
+            if let ArenaChange::Removed(face) = change {
+                map.remove(&face);
+                removed_faces.push(face);
             }
         }
         for change in new.edges().diff(old.edges()) {
-            match change {
-                ArenaChange::Added(e) | ArenaChange::Changed(e) => {
-                    touched.extend(new.edge(e).faces().map(|f| f.id()));
-                }
-                ArenaChange::Removed(e) => removed_edges.push(e),
-            }
-        }
-        for change in new.vertices().diff(old.vertices()) {
-            if let ArenaChange::Added(v) | ArenaChange::Changed(v) = change {
-                touched.extend(new.vertex(v).faces().map(|f| f.id()));
+            if let ArenaChange::Removed(edge) = change {
+                removed_edges.push(edge);
             }
         }
         Trace::span(Span::Tessellation, Module::Analysis, || {

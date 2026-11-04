@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, type Snapshot, snapshot, test } from './fixtures';
+import { choosePreviewMode, appUrl, expect, type Snapshot, snapshot, test } from './fixtures';
 
 /** The length of the extrusion as the page proposes it, in mm. */
 const FIRST_LENGTH = 10;
@@ -142,6 +142,32 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   const previewed = await settled(page);
   expect(previewed.previewFaces).toBe(BOX_FACES);
   expect(previewed.features[1]?.length).toBe(FIRST_LENGTH);
+  // Ghost is an overlay on the applied box; None makes no preview requests and Full renders the proposed box.
+  const previewMode = page.getByRole('combobox', { name: 'Preview', exact: true });
+  await expect(previewMode).toHaveText('Ghost');
+  const modelCanvas = page.locator('section.viewport canvas').first();
+  await page.addStyleTag({ content: 'section.viewport canvas.overlay { opacity: 0; }' });
+  const ghostImage = await modelCanvas.screenshot({ path: testInfo.outputPath('ghost.png') });
+  await choosePreviewMode(page, 'None');
+  const previewRequests = () =>
+    page.evaluate(
+      () => window.purrametric?.store.getState().requestLog.filter((entry) => entry.type === 'preview').length ?? 0,
+    );
+  const beforeNone = await previewRequests();
+  await depth.fill(String(SECOND_LENGTH + 1));
+  await depth.fill(String(SECOND_LENGTH));
+  expect(await previewRequests()).toBe(beforeNone);
+  expect((await snapshot(page)).preview).toBe('none');
+  const noneImage = await modelCanvas.screenshot({ path: testInfo.outputPath('none.png') });
+  expect(ghostImage.equals(noneImage)).toBe(false);
+  await choosePreviewMode(page, 'Full');
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  const fullImage = await modelCanvas.screenshot({ path: testInfo.outputPath('full.png') });
+  expect(fullImage.equals(noneImage)).toBe(false);
+  expect(fullImage.equals(ghostImage)).toBe(false);
+  await testInfo.attach('ghost-preview', { body: ghostImage, contentType: 'image/png' });
+  await testInfo.attach('full-preview', { body: fullImage, contentType: 'image/png' });
+  await choosePreviewMode(page, 'Ghost');
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
   const changed = await settled(page);
@@ -164,6 +190,25 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   const hidden = await settled(page);
   expect(hidden.regions).toEqual([]);
   expect(hidden.faces).toBe(BOX_FACES);
+
+  // A consumed, hidden sketch region is still highlighted from the source view while editing its extrusion.
+  await row.dblclick();
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  const sourceRegion = page.getByRole('listbox', { name: 'Regions', exact: true }).getByRole('option');
+  // The pointer leaves the row first: a hovered row lights what its feature was made from, the region included.
+  await page
+    .getByRole('listbox', { name: 'Regions', exact: true })
+    .locator('..')
+    .hover({ position: { x: 0, y: 0 } });
+  await expect.poll(() => page.evaluate(() => window.purrametric?.store.getState().hover ?? null)).toBeNull();
+  const beforeHover = await modelCanvas.screenshot();
+  await sourceRegion.hover();
+  await expect.poll(() => page.evaluate(() => window.purrametric?.store.getState().hover ?? null)).not.toBeNull();
+  const hoveredImage = await modelCanvas.screenshot({ path: testInfo.outputPath('hover.png') });
+  expect(hoveredImage.equals(beforeHover)).toBe(false);
+  await testInfo.attach('hidden-region-hover', { body: hoveredImage, contentType: 'image/png' });
+  await page.locator('.pm-cancel').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
 
   // Saved as a file.
   const download = page.waitForEvent('download');

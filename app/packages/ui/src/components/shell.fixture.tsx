@@ -209,9 +209,20 @@ export function answer(request: Request): ScriptedAnswer {
     case 'finishSketch':
     case 'cancelSketch':
       return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [] } };
+    case 'featureInput':
+      return { kind: 'ok', body: { type: 'views', views: [{ ...MAIN_VIEW, kind: 'Base' }] } };
     case 'edit':
     case 'preview':
-      return { kind: 'ok', body: { type: 'previewed', part: PART, views: [], parameters: [...PREVIEWED_PARAMETERS] } };
+      return {
+        kind: 'ok',
+        body: {
+          type: 'previewed',
+          changedObjects: [13],
+          part: PART,
+          views: [{ ...MAIN_VIEW, kind: 'Base' }],
+          parameters: [...PREVIEWED_PARAMETERS],
+        },
+      };
     case 'endPreview':
     case 'undo':
     case 'redo':
@@ -284,8 +295,22 @@ export class ViewerDouble implements Viewer {
     this.modelShown = shown;
   }
 
-  setActiveView(): void {
+  activeView: Parameters<Viewer['setActiveView']>[0] = 'Main';
+  pickView: Parameters<Viewer['setPickView']>[0] = null;
+  setPickView(kind: Parameters<Viewer['setPickView']>[0]): void {
+    this.pickView = kind;
+  }
+  setActiveView(kind: Parameters<Viewer['setActiveView']>[0]): void {
+    this.activeView = kind;
     this.calls.push('setActiveView');
+  }
+  ghost: readonly number[] = [];
+  reference: Parameters<Viewer['setReferenceView']>[0] = null;
+  setGhost(names: readonly number[]): void {
+    this.ghost = names;
+  }
+  setReferenceView(kind: Parameters<Viewer['setReferenceView']>[0]): void {
+    this.reference = kind;
   }
   /** The emphasized objects, as the last call of `setEmphasis` left them. */
   emphasis: readonly EmphasisSet[] = [];

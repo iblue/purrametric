@@ -109,7 +109,14 @@ const PART: Revived<PartView> = {
 };
 
 function source(hover: number | null): HoverSource {
-  return { hover, views: { ...EMPTY_VIEWS, Main: VIEW }, part: PART, mode: MODEL_MODE, names: TABLE };
+  return {
+    hover,
+    hoverReference: false,
+    views: { ...EMPTY_VIEWS, Main: VIEW },
+    part: PART,
+    mode: MODEL_MODE,
+    names: TABLE,
+  };
 }
 
 describe('makersOf', () => {

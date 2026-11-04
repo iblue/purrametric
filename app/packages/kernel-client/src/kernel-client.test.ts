@@ -120,6 +120,25 @@ describe('KernelClient', () => {
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
   });
 
+  it('discards only a tagged waiting request without sending or cancelling anything', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    await client.connect();
+    expect(client.discardPending('preview')).toBe(false);
+    const running = client.request({ type: 'undoSketch' });
+    const dropped = client.request({ type: 'endPreview' }, { replace: 'preview' });
+    const kept = client.request({ type: 'redoSketch' });
+    expect(client.discardPending('preview')).toBe(true);
+    expect(await dropped).toEqual({ kind: 'superseded' });
+    expect(client.discardPending('preview')).toBe(false);
+    expect(client.discardPending('not-waiting')).toBe(false);
+    transport.release();
+    await running;
+    await kept;
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
+  });
+
   it('reports the names of a reply before the reply itself', async () => {
     const names = [{ id: 7, body: { type: 'numbered' as const, owner: null, kind: 'Sketch', number: 1 } }];
     const { client, events } = setup((request) =>

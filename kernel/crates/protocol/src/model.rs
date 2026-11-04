@@ -20,8 +20,10 @@ pub enum ViewKind {
     Main,
     /// The part with an edit that is not applied yet (a feature's page is open).
     Preview,
-    /// The part before the feature whose page or sketch is open: what that feature builds on.
+    /// The visible part before the feature whose page or sketch is open: its original input, drawn and picked.
     Base,
+    /// Sketches and planes of the input, including hidden ones, available only for explicit reference hover.
+    Reference,
 }
 
 /// The quality a request asks the meshes and polylines of the views it changes to have: of the faces, and of the

@@ -94,6 +94,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
   fields: () => [BASE],
   previewable: () => true,
   // The base falls back to the default plane and the page passes only valid distances: the parameters are complete.
+  previewModes: true,
   complete: () => true,
   Page: PlanePage,
   measures: PLANE_MEASURES,

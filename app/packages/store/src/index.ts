@@ -81,7 +81,15 @@ export {
   WORLD_TYPE,
   worldAmong,
 } from './debug-drawing';
-export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
+export {
+  type FeatureDraft,
+  type Mode,
+  MODEL_MODE,
+  type PreviewAnswer,
+  type PreviewState,
+  type PreviewMode,
+  type Spec,
+} from './mode';
 export {
   addNames,
   EMPTY_NAMES,
@@ -95,6 +103,7 @@ export {
 export type { Notice, NoticeMessage } from './notices';
 export {
   activeView,
+  inputView,
   basePlanesOf,
   bodyNames,
   isReady,

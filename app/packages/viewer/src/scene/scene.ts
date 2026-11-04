@@ -1,9 +1,16 @@
 // What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
 // objects, the base planes and the construction planes, the debug values, and the extents derived from them for the
 // camera.
-import type { BasePlaneView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
+import {
+  type BasePlaneView,
+  type ModelViews,
+  type NameId,
+  type Revived,
+  VIEW_KINDS,
+  type ViewKind,
+} from '@purrametric/protocol';
 
-import type { EmphasisSet, ShownDebugValue, Vec3 } from '../api';
+import type { Emphasis, EmphasisSet, ShownDebugValue, Vec3 } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
@@ -20,6 +27,19 @@ import { ViewState, ViewStates } from './view-state';
 const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
 
 /**
+ * Objects drawn from another view than the active one, over the model: what is emphasized but absent from the active
+ * view (e.g. a selected edge the shown result has rounded away), or hovered explicitly behind it. One per source view,
+ * so that the keys bound the GPU copies regardless of how many edits are made.
+ */
+export interface ReferenceOverlay {
+  readonly key: `reference${ViewKind}`;
+  readonly geometry: ViewGeometry;
+}
+
+/** Shared empty result: ordinary model frames do not allocate or index overlay geometry. */
+const NO_OVERLAYS: readonly ReferenceOverlay[] = [];
+
+/**
  * The scene. Invariant: the cached geometry of a view is that of its current revision; `revision` grows with every
  * change of what is shown, so that the GPU copies can tell whether they are current.
  */
@@ -28,7 +48,17 @@ export class Scene {
   private readonly cache = new Map<ViewKind, { readonly revision: number; readonly geometry: ViewGeometry }>();
   /** The view drawn shaded and picked: the main view until the UI chooses another. */
   private active: ViewKind = 'Main';
+  private pickView: ViewKind | null = null;
   private modelShown = true;
+  private ghost: readonly NameId[] = [];
+  private ghostCache: {
+    readonly names: readonly NameId[];
+    readonly revision: number;
+    readonly geometry: ViewGeometry | null;
+  } | null = null;
+  private explicitViews: ReadonlyMap<NameId, ViewKind> = new Map();
+  private reference: ViewKind | null = null;
+  private referenceCache: { readonly key: string; readonly layers: readonly ReferenceOverlay[] } | null = null;
   private emphasis: ResolvedEmphasis = resolveEmphasis([]);
   private planes: readonly Revived<BasePlaneView>[] = [];
   private constructionPlanesShown = true;
@@ -45,7 +75,10 @@ export class Scene {
    * Throws `ViewerBug` for an inconsistent face mesh.
    */
   setModelViews(views: ModelViews): void {
+    const preview = this.views.get('Preview').revision;
     this.views.set(views);
+    // The planes among the ghost come from the preview view.
+    if (preview !== this.views.get('Preview').revision && this.ghost.length > 0) this.planeRevisionNumber++;
   }
 
   /** The view drawn shaded and picked. */
@@ -56,6 +89,99 @@ export class Scene {
   /** Chooses the view drawn shaded and picked. */
   setActiveView(kind: ViewKind): void {
     this.active = kind;
+  }
+
+  /** Chooses the original geometry for picking independently of the displayed result. */
+  setPickView(kind: ViewKind | null): void {
+    this.pickView = kind;
+  }
+
+  /** Only the original source is picked while editing. No overlay or preview-only object enters this geometry. */
+  pickingGeometry(): ViewGeometry {
+    return this.modelShown ? this.geometry(this.pickView ?? this.active) : HIDDEN_MODEL;
+  }
+
+  /** The planes that can be picked: those of the picked view, without the planes of a ghost. */
+  pickingPlaneShapes(): readonly PlaneShape[] {
+    const geometry = this.pickingGeometry();
+    const halfSize = planeHalfSize(geometry.faceBounds);
+    return [
+      ...this.planes.map((view) => basePlaneShape(view, halfSize)),
+      ...(this.constructionPlanesShown ? geometry.planes.map((plane) => constructionPlaneShape(plane, halfSize)) : []),
+    ];
+  }
+
+  /** Shows the named objects of the preview view as a ghost over the active view; an empty list hides it. */
+  setGhost(names: readonly NameId[]): void {
+    if (names === this.ghost || (names.length === 0 && this.ghost.length === 0)) return;
+    this.ghost = names;
+    this.planeRevisionNumber++;
+  }
+
+  /**
+   * The geometry of the ghost, or none if nothing of it is in the preview view. A ghost never enters the picking
+   * geometry, the occlusion or the shadows.
+   *
+   * # Cost
+   * O(1) until the preview view or the names change, else O(objects of the preview view + geometry of the ghost).
+   */
+  ghostGeometry(): ViewGeometry | null {
+    if (!this.modelShown || this.ghost.length === 0) return null;
+    const view = this.views.get('Preview');
+    if (this.ghostCache?.names !== this.ghost || this.ghostCache.revision !== view.revision) {
+      const present = new Set(this.ghost.filter((name) => view.names.has(name)));
+      this.ghostCache = {
+        names: this.ghost,
+        revision: view.revision,
+        geometry: present.size === 0 ? null : assembleViewGeometry(view, present),
+      };
+    }
+    return this.ghostCache.geometry;
+  }
+
+  /** The source view of an open edit's references; none when no edit is open. */
+  setReferenceView(kind: ViewKind | null): void {
+    this.reference = kind;
+  }
+
+  /**
+   * The reference overlays (see `ReferenceOverlay`). A name is taken from the view its emphasis set asks for, else
+   * from the source view of the edit, else from the hidden geometry of the input; hovered, also from the main view.
+   *
+   * # Cost
+   * Cached until a view, the emphasis or the shown view changes; otherwise O(emphasized names + selected geometry).
+   */
+  referenceOverlays(): readonly ReferenceOverlay[] {
+    if (!this.modelShown || this.emphasis.names.size === 0) return NO_OVERLAYS;
+    const revisions = VIEW_KINDS.map((kind) => this.views.get(kind).revision).join();
+    const key = `${revisions}:${this.emphasisRevisionNumber}:${this.reference}:${this.active}`;
+    if (this.referenceCache?.key === key) return this.referenceCache.layers;
+    const active = this.views.get(this.active).names;
+    const wanted = new Map<ViewKind, Set<NameId>>();
+    for (const [name, emphasis] of this.emphasis.names) {
+      const explicit = this.explicitViews.get(name);
+      if (explicit === undefined && active.has(name)) continue;
+      const source = this.referenceSource(name, explicit, emphasis);
+      if (source !== null) {
+        const group = wanted.get(source) ?? new Set<NameId>();
+        wanted.set(source, group.add(name));
+      }
+    }
+    const layers = [...wanted].map(([kind, names]): ReferenceOverlay => ({
+      key: `reference${kind}`,
+      geometry: assembleViewGeometry(this.views.get(kind), names),
+    }));
+    this.referenceCache = { key, layers };
+    return layers;
+  }
+
+  /** The view a reference overlay takes a name from, or none if no view has it. */
+  private referenceSource(name: NameId, explicit: ViewKind | undefined, emphasis: Emphasis): ViewKind | null {
+    const has = (kind: ViewKind) => this.views.get(kind).names.has(name);
+    if (explicit !== undefined && has(explicit)) return explicit;
+    if (this.reference !== null && has(this.reference)) return this.reference;
+    if (this.reference !== null && has('Reference')) return 'Reference';
+    return explicit === undefined && emphasis === 'hover' && has('Main') ? 'Main' : null;
   }
 
   /**
@@ -69,6 +195,13 @@ export class Scene {
   /** Replaces the emphasized objects. */
   setEmphasis(sets: readonly EmphasisSet[]): void {
     this.emphasis = resolveEmphasis(sets);
+    const explicitViews = new Map<NameId, ViewKind>();
+    for (const set of sets) {
+      if (set.view !== undefined) {
+        for (const name of set.names) explicitViews.set(name, set.view);
+      }
+    }
+    this.explicitViews = explicitViews;
     this.emphasisRevisionNumber++;
   }
 
@@ -176,6 +309,7 @@ export class Scene {
     const halfSize = this.planeHalfSize();
     const construction = this.constructionPlanesShown ? this.activeGeometry().planes : [];
     return [
+      ...(this.ghostGeometry()?.planes ?? []).map((display) => constructionPlaneShape(display, halfSize)),
       ...this.planes.map((view) => basePlaneShape(view, halfSize)),
       ...construction.map((display) => constructionPlaneShape(display, halfSize)),
     ];
@@ -185,6 +319,7 @@ export class Scene {
   private modelBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.activeGeometry().bounds);
+    builder.addBounds(this.ghostGeometry()?.bounds ?? null);
     builder.addBounds(this.debugGeometry?.bounds ?? null);
     return builder.build();
   }
@@ -193,6 +328,7 @@ export class Scene {
   sceneBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.modelBounds());
+    for (const layer of this.referenceOverlays()) builder.addBounds(layer.geometry.bounds);
     for (const shape of this.planeShapes()) {
       for (const [x, y, z] of planeCorners(shape)) {
         builder.addPoint(x, y, z);

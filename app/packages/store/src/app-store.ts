@@ -38,7 +38,7 @@ import {
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import { type FeatureDraft, type Mode, MODEL_MODE, type Spec } from './mode';
+import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewMode, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
@@ -112,6 +112,8 @@ export interface AppState {
   readonly selection: readonly NameId[];
   /** The object under the pointer, or none. */
   readonly hover: NameId | null;
+  /** Whether hover comes from a reference field, whose source geometry must be visible through the result. */
+  readonly hoverReference: boolean;
   readonly mode: Mode;
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
@@ -164,7 +166,8 @@ export interface AppActions {
   select(names: readonly NameId[]): void;
   /** Adds an object to the selection, or removes it if it is selected. */
   toggleSelected(name: NameId): void;
-  setHover(name: NameId | null): void;
+  /** Sets hover without a kernel request; reference fields request visible source geometry even behind the model. */
+  setHover(name: NameId | null, reference?: boolean): void;
   /** What the application holds by name now, with the nodes of the names (see `held`). */
   held(): Held;
   /**
@@ -180,7 +183,15 @@ export interface AppActions {
    * Opens the page of a feature with a draft that awaits the fields `awaiting` (none if not given); previews it if
    * `preview` is set and it awaits no field.
    */
-  beginFeature(spec: Spec, target: NameId | null, preview: boolean, awaiting?: readonly string[]): void;
+  beginFeature(
+    spec: Spec,
+    target: NameId | null,
+    preview: boolean,
+    awaiting?: readonly string[],
+    previewMode?: PreviewMode,
+  ): void;
+  /** Changes the display mode of the current edit. None drops queued previews locally and sends no request. */
+  setPreviewMode(mode: PreviewMode): void;
   /**
    * Changes the draft of the open page, and the fields it awaits if `awaiting` is given; previews it if `preview` is
    * set and it awaits no field, else ends the preview.
@@ -282,6 +293,7 @@ const INITIAL_STATE: AppState = {
   names: EMPTY_NAMES,
   selection: [],
   hover: null,
+  hoverReference: false,
   mode: MODEL_MODE,
   sketch: null,
   notices: [],
@@ -301,6 +313,7 @@ export function createApp(dependencies: AppDependencies): App {
   let nextNotice = 1;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
+  let featurePageNumber = 0;
   /** The size of a CSS pixel on the model in mm, as the UI last told it; none before the viewer measured one. */
   let pixel: number | null = null;
   /**
@@ -348,6 +361,7 @@ export function createApp(dependencies: AppDependencies): App {
       views: EMPTY_VIEWS,
       selection: [],
       hover: null,
+      hoverReference: false,
       mode: MODEL_MODE,
       sketch: null,
       part: null,
@@ -373,7 +387,8 @@ export function createApp(dependencies: AppDependencies): App {
             spec: mode.draft.spec,
             target: mode.draft.target,
             awaiting: mode.draft.awaiting,
-            preview: mode.draft.preview.status !== 'none',
+            preview: mode.draft.previewable,
+            previewMode: mode.draft.previewMode,
           }
         : mode;
     return heldNames(held, selection, names, dependencies.specNames);
@@ -556,7 +571,7 @@ export function createApp(dependencies: AppDependencies): App {
 
   /** Returns to the model: no sketch, no page, nothing selected or hovered. */
   const toModel = () => {
-    store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
+    store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null, hoverReference: false });
   };
 
   /**
@@ -574,7 +589,13 @@ export function createApp(dependencies: AppDependencies): App {
     if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
       return false;
     }
-    store.setState({ mode: { kind: 'sketch', feature }, sketch: outcome.body.sketch, selection: [], hover: null });
+    store.setState({
+      mode: { kind: 'sketch', feature },
+      sketch: outcome.body.sketch,
+      selection: [],
+      hover: null,
+      hoverReference: false,
+    });
     return true;
   };
 
@@ -595,9 +616,30 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /** Reads an existing feature's original input without constructing a preview. Later draft edits do not invalidate it. */
+  const readFeatureInput = async (target: NameId, page: number) => {
+    const outcome = await send(
+      { type: 'featureInput', feature: target, quality: shown },
+      { replace: 'featureInput' },
+      false,
+    );
+    const draft = currentDraft();
+    if (page !== featurePageNumber || draft?.target !== target) return;
+    if (outcome.kind === 'ok' && outcome.body.type === 'views') {
+      setDraft({ ...draft, reference: 'Base' });
+    }
+  };
+
   /** Requests the preview of the current draft, or ends the preview. */
   const preview = async (draft: FeatureDraft, wanted: boolean) => {
     const number = ++draftNumber;
+    if (draft.previewMode === 'none') {
+      client.discardPending(PREVIEW_TAG);
+      if (draft.preview.status !== 'none') {
+        setDraft({ ...draft, preview: { status: 'none' } });
+      }
+      return;
+    }
     if (!wanted || draft.awaiting.length > 0) {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
@@ -614,8 +656,12 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     if (outcome.kind === 'ok' && outcome.body.type === 'previewed') {
-      const { part, parameters } = outcome.body;
-      setDraft({ ...current, preview: { status: 'shown', feature: previewedFeature(current, part), parameters } });
+      const { part, parameters, changedObjects, views } = outcome.body;
+      setDraft({
+        ...current,
+        reference: views.some((view) => view.kind === 'Base') ? 'Base' : current.reference,
+        preview: { status: 'shown', feature: previewedFeature(current, part), parameters, changedObjects },
+      });
     } else if (outcome.kind === 'failed') {
       setDraft({ ...current, preview: { status: 'refused', error: outcome.error } });
     }
@@ -734,22 +780,40 @@ export function createApp(dependencies: AppDependencies): App {
       store.setState((state) => ({ selection: toggled(state.selection, name) }));
     },
 
-    setHover(name) {
-      if (store.getState().hover !== name) {
-        store.setState({ hover: name });
+    setHover(name, reference = false) {
+      const hoverReference = name !== null && reference;
+      if (store.getState().hover !== name || store.getState().hoverReference !== hoverReference) {
+        store.setState({ hover: name, hoverReference });
       }
     },
 
-    beginFeature(spec, target, wanted, awaiting = []) {
+    beginFeature(spec, target, wanted, awaiting = [], previewMode = 'ghost') {
       const draft: FeatureDraft = {
         target,
         spec,
         awaiting,
+        previewable: wanted,
+        previewMode,
+        reference: 'Main',
         preview: { status: 'none' },
       };
+      const page = ++featurePageNumber;
       setDraft(draft);
-      store.setState({ selection: [], hover: null });
+      store.setState({ selection: [], hover: null, hoverReference: false });
+      if (target !== null) void readFeatureInput(target, page);
       void preview(draft, wanted);
+    },
+
+    setPreviewMode(previewMode) {
+      const draft = currentDraft();
+      if (draft === null || draft.previewMode === previewMode) {
+        return;
+      }
+      const next = { ...draft, previewMode };
+      setDraft(next);
+      if (previewMode === 'none' || draft.previewMode === 'none') {
+        void preview(next, next.previewable);
+      }
     },
 
     updateDraft(spec, wanted, awaiting) {
@@ -757,7 +821,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (!draft) {
         return;
       }
-      const next = { ...draft, spec, awaiting: awaiting ?? draft.awaiting };
+      const next = { ...draft, spec, previewable: wanted, awaiting: awaiting ?? draft.awaiting };
       setDraft(next);
       void preview(next, wanted);
     },
@@ -794,7 +858,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'sketch') {
         await openSketch(mode.feature);
       } else if (mode.kind === 'editFeature') {
-        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting);
+        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting, mode.previewMode);
       }
       store.setState({ selection: renamed.selection });
     },

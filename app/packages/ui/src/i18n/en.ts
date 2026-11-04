@@ -28,6 +28,14 @@ export const en = {
   'plane.Front': 'Front plane',
   'plane.Right': 'Right plane',
 
+  'preview.label': 'Preview',
+  'preview.none': 'None',
+  'preview.ghost': 'Ghost',
+  'preview.full': 'Full',
+  'preview.noneTip': 'Show the model without the change',
+  'preview.ghostTip': 'Show only the new faces, as a ghost over the model',
+  'preview.fullTip': 'Show the model with the change applied',
+
   'pm.empty': 'Choose a command or double-click a feature in the tree to edit it.',
   'pm.removeItem': 'Remove',
   'pm.removeSymbol': '×',
@@ -435,6 +443,7 @@ export const en = {
   'log.request.dragSketchEntity': 'Drag entity',
   'log.request.openPart': 'Open part',
   'log.request.edit': 'Edit',
+  'log.request.featureInput': 'Read feature input',
   'log.request.preview': 'Preview',
   'log.request.endPreview': 'End preview',
   'log.request.undo': 'Undo',

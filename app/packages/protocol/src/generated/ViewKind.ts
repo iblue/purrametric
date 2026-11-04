@@ -3,4 +3,4 @@
 /**
  * Which view a [`ModelView`] updates. The UI keeps one set of meshes per kind.
  */
-export type ViewKind = "Main" | "Preview" | "Base";
+export type ViewKind = "Main" | "Preview" | "Base" | "Reference";

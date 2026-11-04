@@ -2,7 +2,7 @@
 // (one side, symmetric, or two sides, each by an angle), the direction of the turn, and what happens to the bodies (a
 // new body, added to, removed from or intersected with bodies of a scope).
 import type { FeatureParameter, NameId, Revived, RevolveExtent } from '@purrametric/protocol';
-import { type AppState, viewObjects } from '@purrametric/store';
+import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
@@ -113,7 +113,7 @@ function validExtent(extent: Extent): boolean {
  * None.
  */
 export function isAxis(state: AppState, name: NameId): boolean {
-  const object = viewObjects(state.views.Main).get(name);
+  const object = viewObjects(inputView(state)).get(name);
   return object !== undefined && object.kind !== 'face' && object.kind !== 'vertex' && object.curve === 'line';
 }
 
@@ -226,6 +226,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   label: 'token.Revolve',
   fields: () => [REGIONS, AXIS, SCOPE],
   previewable: complete,
+  previewModes: true,
   complete,
   Page: RevolvePage,
   measures: REVOLVE_MEASURES,

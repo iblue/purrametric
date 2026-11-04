@@ -40,6 +40,14 @@ edit: FeatureEdit,
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.
  */
+quality: MeshQualityView | null, } | { "type": "featureInput", 
+/**
+ * The feature whose original input is requested.
+ */
+feature: NameId, 
+/**
+ * The display quality; none for the default.
+ */
 quality: MeshQualityView | null, } | { "type": "endPreview" } | { "type": "undo", 
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.

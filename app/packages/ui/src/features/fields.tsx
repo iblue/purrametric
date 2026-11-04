@@ -1,7 +1,7 @@
 // The reusable fields the pages of the feature settings are built from: sections, lengths and angles with their unit
-// in the field (stepped by the wheel), toggle buttons, check boxes, choices as a list or as icons, and selection boxes
+// in the field (stepped by the wheel), toggle buttons, check boxes, choices as a list, as icons or as a list with icons, and selection boxes
 // that take objects picked in the 3D view.
-import { type ReactNode, useEffect, useEffectEvent, useId, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useId, useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
@@ -263,6 +263,120 @@ export function IconChoiceField<T extends string>({ label, value, options, chang
   );
 }
 
+/** An option of a list with icons. */
+export interface IconSelectOption<T extends string> extends IconChoiceOption<T> {
+  /** What choosing the option does, as its tooltip. */
+  readonly tip: MessageKey;
+}
+
+/** Properties of a list with icons. */
+export interface IconSelectFieldProps<T extends string> {
+  readonly label: MessageKey;
+  readonly value: T;
+  readonly options: readonly IconSelectOption<T>[];
+  readonly change: (value: T) => void;
+}
+
+/**
+ * One of several options, as a drop-down list with an icon at every option; a list of the browser cannot show icons.
+ * Works as a combo box: the arrow keys move through the open list (or open it), Enter or Space chooses, Escape closes,
+ * leaving the field closes.
+ *
+ * # Preconditions
+ * `value` is one of `options`.
+ */
+export function IconSelectField<T extends string>({ label, value, options, change }: IconSelectFieldProps<T>) {
+  const t = useTranslate();
+  const id = useId();
+  const chosen = options.findIndex((option) => option.value === value);
+  const [open, setOpen] = useState(false);
+  const [marked, setMarked] = useState(chosen);
+  const current = options[chosen];
+  const openList = () => {
+    setMarked(chosen);
+    setOpen(true);
+  };
+  const choose = (index: number) => {
+    const option = options[index];
+    if (option !== undefined && option.value !== value) {
+      change(option.value);
+    }
+    setOpen(false);
+  };
+  const keyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const moves: Readonly<Record<string, number>> = {
+      ArrowDown: Math.min(marked + 1, options.length - 1),
+      ArrowUp: Math.max(marked - 1, 0),
+      Home: 0,
+      End: options.length - 1,
+    };
+    const move = moves[event.key];
+    if (move !== undefined) {
+      event.preventDefault();
+      if (open) {
+        setMarked(move);
+      } else {
+        openList();
+      }
+    } else if (open && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      choose(marked);
+    } else if (open && event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false);
+    }
+  };
+  return (
+    <div className="pm-row">
+      <span className="pm-label" id={`${id}-label`}>
+        {t(label)}
+      </span>
+      <div className="pm-field pm-select">
+        <button
+          type="button"
+          className="pm-input pm-select-button"
+          role="combobox"
+          aria-labelledby={`${id}-label`}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={`${id}-list`}
+          aria-activedescendant={open ? `${id}-${marked}` : undefined}
+          title={current && t(current.tip)}
+          onClick={() => (open ? setOpen(false) : openList())}
+          onBlur={() => setOpen(false)}
+          onKeyDown={keyDown}
+        >
+          {current && <Icon name={current.icon} />}
+          <span className="pm-select-text">{current && t(current.label)}</span>
+        </button>
+        {open && (
+          <ul className="pm-select-list" id={`${id}-list`} role="listbox" aria-labelledby={`${id}-label`}>
+            {options.map((option, index) => (
+              <li
+                key={option.value}
+                id={`${id}-${index}`}
+                className={`pm-select-option${index === marked ? ' marked' : ''}`}
+                role="option"
+                aria-selected={index === chosen}
+                title={t(option.tip)}
+                // Not on click: the press would take the focus from the button and close the list first.
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  choose(index);
+                }}
+                onPointerEnter={() => setMarked(index)}
+              >
+                <Icon name={option.icon} />
+                <span className="pm-select-text">{t(option.label)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Properties of a selection box. */
 export interface SelectionBoxProps<S> {
   readonly field: SpecField<S>;
@@ -286,6 +400,14 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
   const { ui, app } = useUiContext();
   const active = useUi((state) => state.activeField === field.id);
   const hover = useAppState((state) => state.hover);
+  const hoverPlane = useUi((state) => state.hoverPlane);
+  useEffect(
+    () => () => {
+      app.actions.setHover(null);
+      ui.setState({ hoverPlane: null });
+    },
+    [app, ui],
+  );
   const text = useItemText();
   const items = field.items(spec);
   return (
@@ -303,11 +425,17 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
           return (
             <div
               key={item.kind === 'name' ? item.name : item.plane}
-              className={`pm-selitem${name !== null && name === hover ? ' hover' : ''}`}
+              className={`pm-selitem${(name !== null && name === hover) || (item.kind === 'basePlane' && item.plane === hoverPlane) ? ' hover' : ''}`}
               role="option"
               aria-selected="true"
-              onPointerEnter={() => app.actions.setHover(name)}
-              onPointerLeave={() => app.actions.setHover(null)}
+              onPointerEnter={() => {
+                app.actions.setHover(name, true);
+                ui.setState({ hoverPlane: item.kind === 'basePlane' ? item.plane : null });
+              }}
+              onPointerLeave={() => {
+                app.actions.setHover(null);
+                ui.setState({ hoverPlane: null });
+              }}
             >
               <span>{text(item)}</span>
               <button
@@ -316,6 +444,8 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
                 aria-label={t('pm.removeItem')}
                 onClick={(event) => {
                   event.stopPropagation();
+                  app.actions.setHover(null);
+                  ui.setState({ hoverPlane: null });
                   change(field.remove(spec, item));
                 }}
               >

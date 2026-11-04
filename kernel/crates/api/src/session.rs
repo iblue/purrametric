@@ -30,6 +30,13 @@ use crate::sketch::{
 };
 use crate::views::{ViewCache, mesh_quality};
 
+/// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
+#[derive(Clone, Copy)]
+enum RegenerationScope {
+    Part,
+    EditedFeature,
+}
+
 /// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
 /// answers none of them, and the UI treats the reply as a broken exchange.
 pub const UNKNOWN_REQUEST_ID: u32 = 0;
@@ -371,7 +378,7 @@ impl SessionState {
             RequestBody::Edit { edit, quality } => {
                 let quality = mesh_quality(*quality)?;
                 self.closed()?;
-                let step = self.edited(edit)?;
+                let step = self.edited(edit, RegenerationScope::Part)?;
                 self.history.push(step);
                 Ok(self.part_changed(quality, writer))
             }
@@ -379,6 +386,20 @@ impl SessionState {
                 let quality = mesh_quality(*quality)?;
                 self.closed()?;
                 self.preview(edit, quality, writer)
+            }
+            RequestBody::FeatureInput { feature, quality } => {
+                self.closed()?;
+                let quality = mesh_quality(*quality)?;
+                let part = &self.history.current().part;
+                let at = feature_at(part, *feature, &self.names)?;
+                let input = part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?;
+                let base = self
+                    .base
+                    .update(input, &part.hidden(), quality, &mut self.names, writer);
+                let references = crate::views::reference_view(input, quality, &mut self.names, writer);
+                Ok(ReplyBody::Views {
+                    views: vec![base, references],
+                })
             }
             RequestBody::EndPreview => Ok(self.part_body(Vec::new())),
             RequestBody::Undo { quality } => {
@@ -583,9 +604,15 @@ impl SessionState {
     }
 
     /// The current part with `edit` applied and regenerated.
-    fn edited(&self, edit: &FeatureEdit) -> Result<Step, Refusal> {
+    fn edited(&self, edit: &FeatureEdit, scope: RegenerationScope) -> Result<Step, Refusal> {
         let mut part = self.history.current().part.clone();
         apply_edit(&mut part, edit, &self.names)?;
+        if let RegenerationScope::EditedFeature = scope
+            && let FeatureEdit::Replace { feature, .. } = edit
+        {
+            let at = feature_at(&part, *feature, &self.names)?;
+            part.set_rollback(at + 1);
+        }
         let failure = regenerate(&mut part);
         Ok(Step { part, failure })
     }
@@ -628,7 +655,8 @@ impl SessionState {
     }
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
-    /// change of an existing feature also the state before it in the base view. Both views at `quality`.
+    /// change of an existing feature also the state before it in the base view; and the hidden reference geometry of
+    /// the input for hover. All views at `quality`.
     ///
     /// # Cost
     /// The regeneration of the edit and the updates of the views ([`ViewCache::update`]). The base view does not
@@ -642,20 +670,27 @@ impl SessionState {
         quality: MeshQuality,
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
-        let step = self.edited(edit)?;
+        let step = self.edited(edit, RegenerationScope::EditedFeature)?;
         let hidden = step.part.hidden();
+        // A replaced feature's input lies before it; the input of an inserted one is what the main view shows already.
+        let replaced = match edit {
+            FeatureEdit::Replace { feature, .. } => feature_at(&step.part, *feature, &self.names)
+                .ok()
+                .and_then(|at| step.part.state_before(at)),
+            _ => None,
+        };
+        let input = replaced.unwrap_or_else(|| self.history.current().part.current());
         let mut views = vec![
             self.preview
                 .update(step.part.current(), &hidden, quality, &mut self.names, writer),
         ];
-        if let FeatureEdit::Replace { feature, .. } = edit
-            && let Some(base) = feature_at(&step.part, *feature, &self.names)
-                .ok()
-                .and_then(|at| step.part.state_before(at))
-        {
+        if let Some(base) = replaced {
             views.push(self.base.update(base, &hidden, quality, &mut self.names, writer));
         }
+        views.push(crate::views::reference_view(input, quality, &mut self.names, writer));
+        let changed_objects = crate::views::changed_preview_objects(input, step.part.current(), &mut self.names);
         Ok(ReplyBody::Previewed {
+            changed_objects,
             part: step_view(&step, &self.history, &mut self.names),
             views,
             parameters: parameter_views(&step.part, edit, &self.names),

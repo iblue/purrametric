@@ -1,8 +1,19 @@
 // What the user is doing: looking at the model, editing a sketch, or editing a feature's parameters on its page.
-import type { FeatureSpec, FeatureView, NameId, ParameterView, RequestError, Revived } from '@purrametric/protocol';
+import type {
+  FeatureSpec,
+  FeatureView,
+  NameId,
+  ParameterView,
+  RequestError,
+  Revived,
+  ViewKind,
+} from '@purrametric/protocol';
 
 /** The parameters of a feature as the store holds them: deeply readonly, as received from the kernel. */
 export type Spec = Revived<FeatureSpec>;
+
+/** How a draft is displayed; scoped to the open edit and never part of the model. */
+export type PreviewMode = 'none' | 'ghost' | 'full';
 
 /** The kernel's answer to the preview of a draft. */
 export type PreviewAnswer =
@@ -12,6 +23,8 @@ export type PreviewAnswer =
    */
   | {
       readonly status: 'shown';
+      /** Changed faces and construction planes, as reported by the kernel. */
+      readonly changedObjects: readonly NameId[];
       readonly feature: Revived<FeatureView> | null;
       readonly parameters: readonly Revived<ParameterView>[];
     }
@@ -42,6 +55,11 @@ export interface FeatureDraft {
    * field is awaited, the draft is neither previewed nor applied.
    */
   readonly awaiting: readonly string[];
+  /** Whether the feature module can preview these parameters, independent of the chosen display mode. */
+  readonly previewable: boolean;
+  readonly previewMode: PreviewMode;
+  /** The visible original input used for drawing and picking; Main until the kernel supplies Base. */
+  readonly reference: ViewKind;
   readonly preview: PreviewState;
 }
 

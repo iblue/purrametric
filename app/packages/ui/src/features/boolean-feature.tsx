@@ -1,7 +1,7 @@
 // The boolean feature: bodies united, subtracted or intersected. Unite and intersect treat all bodies alike; subtract
 // removes the tools from every target and can keep the tools as bodies. Bodies are picked by one of their faces.
 import type { BooleanOperation, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, bodyOfFace } from '@purrametric/store';
+import { inputView, type AppState, bodyOfFace } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { CheckField, IconChoiceField, type IconChoiceOption, Section, SelectionBox } from './fields';
@@ -100,7 +100,7 @@ export function complete(spec: BooleanSpec): boolean {
  * None.
  */
 export function newBoolean(state: AppState): BooleanSpec {
-  const view = state.views.Main;
+  const view = inputView(state);
   const bodies = state.selection.map((name) => bodyOfFace(view, name)).filter((body): body is NameId => body !== null);
   return { type: 'boolean', operation: { type: 'unite', bodies: [...new Set(bodies)] } };
 }
@@ -140,6 +140,7 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   label: 'token.Boolean',
   fields: (spec) => (spec.operation.type === 'subtract' ? [TARGETS, TOOLS] : [BODIES]),
   previewable: complete,
+  previewModes: true,
   complete,
   Page: BooleanPage,
   measures: null,

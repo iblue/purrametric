@@ -9,6 +9,8 @@
 // - The operations of features on bodies are flat Venn diagrams: the bodies as circles, the result filled in the
 //   accent.
 // - A standard view shows the cube with the face it looks at in the middle tone of the accent, whatever its lighting.
+// - A preview mode shows the cube as it is shown then: grey without the change, in the accent with it, as a ghost dashed
+//   in the teal of the ghosts in the 3D view.
 // - States have fixed colours (confirm, cancel or error, warning).
 // The coordinates in the bodies are the artwork; the colours and widths the set shares are the constants below. The
 // bodies are constant markup of this module, never user data.
@@ -35,6 +37,15 @@ const ACCENT_MID = '#69a9ee';
 
 /** The screen-right face of the geometry a command makes: a dark tone of the accent. */
 const ACCENT_DARK = '#2b7fd4';
+
+/** The light faces of a ghost: a pale tone of the teal the 3D view draws a ghost in. */
+const GHOST_LIGHT = '#bfeee9';
+
+/** The face of a ghost turned away from the light: a middle tone of that teal. */
+const GHOST_MID = '#7ddbd2';
+
+/** The dashed outline of a ghost: a dark tone of that teal. */
+const GHOST_DARK = '#06756b';
 
 /** Reference geometry of sketch icons (what a sketch command starts from): a grey lighter than ink. */
 const REFERENCE = '#7f8a99';
@@ -356,6 +367,26 @@ const BODIES = {
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   viewIsometric:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  previewNone:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  previewGhost:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${GHOST_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GHOST_LIGHT}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GHOST_MID}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${GHOST_DARK}" stroke-width="${LINE_WIDTH}" ` +
+    `stroke-dasharray="2.6 2"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${GHOST_DARK}" stroke-width="${OUTLINE}" ` +
+    `stroke-dasharray="2.6 2"/>`,
+  previewFull:
     `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
     `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${ACCENT_MID}" stroke="none"/>` +
     `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>` +

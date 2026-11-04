@@ -148,6 +148,7 @@ fn previewed(body: ReplyBody) -> (PartView, Vec<ModelView>, Vec<ParameterView>) 
             part,
             views,
             parameters,
+            ..
         } => (part, views, parameters),
         other => panic!("not a preview: {other:?}"),
     }
@@ -404,6 +405,150 @@ fn every_name_a_reply_refers_to_is_sent_once() {
 }
 
 #[test]
+fn previews_report_changed_objects_independently_of_quality_and_leave_other_bodies_out() {
+    let mut ui = Ui::new();
+    let (region, _, first) = block(&mut ui, 10.0);
+    let unchanged = first[0].bodies[0].faces.clone();
+    let (part, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 20.0),
+        },
+        quality: None,
+    }));
+    let target = part.features[2].name;
+    let expected = views[0].bodies[1].faces.clone();
+    for quality in [None, Some(MeshQualityView { chord: 0.5, angle: 0.5 })] {
+        let reply = ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Replace {
+                feature: target,
+                spec: blind(vec![region], 30.0),
+            },
+            quality,
+        });
+        let ReplyBody::Previewed { changed_objects, .. } = reply else {
+            panic!("a preview reply")
+        };
+        assert!(unchanged.iter().all(|face| !changed_objects.contains(face)));
+        assert!(expected.iter().all(|face| changed_objects.contains(face)));
+        assert_eq!(changed_objects.len(), expected.len());
+    }
+}
+
+#[test]
+fn a_fillet_preview_keeps_the_original_sharp_input_and_leaves_its_bottom_unchanged() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (part, _) = part(ui.send(RequestBody::OpenPart {
+        content: include_str!("../../../parts/fillet/lid-of-a-block.part.json").to_string(),
+        quality: None,
+    }));
+    let feature = part.features[2].clone();
+    let before = ui.send(RequestBody::SavePart);
+    let ReplyBody::Views { views } = ui.send(RequestBody::FeatureInput {
+        feature: feature.name,
+        quality: None,
+    }) else {
+        panic!("input views")
+    };
+    assert_eq!(views[0].kind, ViewKind::Base);
+    assert_eq!(
+        views[0].bodies[0].faces.len(),
+        6,
+        "the original sharp block, not the applied fillet"
+    );
+    let bottom = views[0].bodies[0]
+        .faces
+        .iter()
+        .copied()
+        .find(|&face| ui.text(face).contains("Start("))
+        .expect("the bottom cap");
+    assert_eq!(
+        ui.send(RequestBody::SavePart),
+        before,
+        "reading the input changes no model or history"
+    );
+    let ReplyBody::Previewed {
+        changed_objects, views, ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: feature.name,
+            spec: feature.spec,
+        },
+        quality: None,
+    })
+    else {
+        panic!("preview")
+    };
+    assert!(
+        !changed_objects.contains(&bottom),
+        "the untouched bottom must not be a ghost"
+    );
+    let mut blends: Vec<_> = views[0].bodies[0]
+        .faces
+        .iter()
+        .copied()
+        .filter(|&face| !views[1].bodies[0].faces.contains(&face))
+        .collect();
+    assert!(!blends.is_empty());
+    blends.sort();
+    assert_eq!(
+        changed_objects, blends,
+        "only the blends are new geometry, not the side and top faces they trim"
+    );
+}
+
+#[test]
+fn a_preview_without_a_new_surface_reports_the_faces_whose_boundary_changes() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (part, _) = part(ui.send(RequestBody::OpenPart {
+        content: include_str!("../../../parts/boolean-feature/intersect-three-cylinders.part.json").to_string(),
+        quality: None,
+    }));
+    let feature = part.features.last().expect("the boolean").clone();
+    let ReplyBody::Previewed { changed_objects, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: feature.name,
+            spec: feature.spec,
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    assert!(!changed_objects.is_empty(), "the trimmed faces are all there is to see");
+}
+
+#[test]
+fn previewing_an_earlier_feature_does_not_build_or_show_later_features() {
+    let mut ui = Ui::new();
+    let (region, first, _) = block(&mut ui, 10.0);
+    ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 20.0),
+        },
+        quality: None,
+    });
+    let (preview, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: first,
+            spec: blind(vec![region], 15.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(preview.rollback, 2);
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(preview.features[2].status, FeatureStatus::NotComputed);
+    let (actual, views) = part(ui.send(RequestBody::EndPreview));
+    assert_eq!(actual.rollback, 3);
+    assert_eq!(actual.features[2].status, FeatureStatus::Ok);
+    assert!(views.is_empty());
+}
+
+#[test]
 fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
     let mut ui = Ui::new();
     let (region, extrude, views) = block(&mut ui, 10.0);
@@ -557,10 +702,21 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         FeatureStatus::Ok,
         "the hidden region still extrudes"
     );
-    assert_eq!(views.len(), 2);
+    assert_eq!(views.len(), 3);
+    assert!(views[0].sketches.is_empty(), "the preview keeps the sketch hidden");
     assert!(
-        views.iter().all(|v| v.sketches.is_empty()),
-        "preview and base leave the sketch out too"
+        views[1].sketches.is_empty(),
+        "the visible original input keeps the sketch hidden"
+    );
+    assert_eq!(views[2].kind, ViewKind::Reference);
+    assert_eq!(
+        views[2].sketches.len(),
+        1,
+        "only the reference overlay has the hidden region"
+    );
+    assert!(
+        views[2].faces.is_empty(),
+        "reference overlays reuse visible input topology"
     );
     ui.send(RequestBody::EndPreview);
 

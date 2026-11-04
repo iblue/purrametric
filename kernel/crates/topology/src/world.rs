@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_arena::Arena;
+use pm_arena::{Arena, ArenaChange};
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Curve, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -168,6 +168,89 @@ impl World {
             && self.lanes.same_version(&other.lanes)
             && self.edges.same_version(&other.edges)
             && self.vertices.same_version(&other.vertices)
+    }
+
+    /// The surviving faces whose surface, boundary or boundary names may differ from `previous`, including new
+    /// faces. Follows changes of loops, lanes, edges and vertices to their incident faces; removed faces are absent.
+    /// A face can be reported even when a mutation restored its former value.
+    ///
+    /// # Preconditions
+    /// Both worlds belong to the same family and satisfy their local topology invariants.
+    ///
+    /// # Cost
+    /// O(changes · incident faces · log affected faces), one ordered set entry per affected face.
+    pub fn changed_faces(&self, previous: &World) -> BTreeSet<FaceId> {
+        assert!(
+            self.faces.same_family(&previous.faces),
+            "face changes compare worlds of the same family"
+        );
+        let mut touched = BTreeSet::new();
+        for change in self.faces.diff(&previous.faces) {
+            if let ArenaChange::Added(face) | ArenaChange::Changed(face) = change {
+                touched.insert(face);
+            }
+        }
+        for change in self.loops.diff(&previous.loops) {
+            if let ArenaChange::Added(lane_loop) | ArenaChange::Changed(lane_loop) = change {
+                touched.insert(self.r#loop(lane_loop).face().id());
+            }
+        }
+        for change in self.lanes.diff(&previous.lanes) {
+            if let ArenaChange::Added(lane) | ArenaChange::Changed(lane) = change {
+                touched.insert(self.lane(lane).face().id());
+            }
+        }
+        for change in self.edges.diff(&previous.edges) {
+            if let ArenaChange::Added(edge) | ArenaChange::Changed(edge) = change {
+                touched.extend(self.edge(edge).faces().map(|face| face.id()));
+            }
+        }
+        for change in self.vertices.diff(&previous.vertices) {
+            if let ArenaChange::Added(vertex) | ArenaChange::Changed(vertex) = change {
+                touched.extend(self.vertex(vertex).faces().map(|face| face.id()));
+            }
+        }
+        touched
+    }
+
+    /// The surviving faces that carry geometry `previous` does not have: new faces and faces whose surface or facing
+    /// differs. A face that was only trimmed is absent, and so is a face split off an existing face, which lies on a
+    /// surface its body already has. A face of a body new to the world is always present, even if it coincides with a
+    /// face of another body. So this is a subset of [`World::changed_faces`], without the faces that merely adapted
+    /// their boundary to their new neighbours.
+    ///
+    /// # Preconditions
+    /// Both worlds belong to the same family and satisfy their local topology invariants.
+    ///
+    /// # Cost
+    /// O(changed faces + new faces · faces of their body), no allocation per comparison.
+    pub fn faces_on_new_surfaces(&self, previous: &World) -> BTreeSet<FaceId> {
+        assert!(
+            self.faces.same_family(&previous.faces),
+            "face changes compare worlds of the same family"
+        );
+        let same = |a: FaceRef<'_>, b: FaceRef<'_>| a.facing() == b.facing() && a.surface() == b.surface();
+        let mut new = BTreeSet::new();
+        for change in self.faces.diff(&previous.faces) {
+            match change {
+                ArenaChange::Added(id) => {
+                    let face = self.face(id);
+                    let body = face.body().id();
+                    let inherited = previous.bodies.try_get(body).is_some()
+                        && previous.body(body).faces().any(|old| same(old, face));
+                    if !inherited {
+                        new.insert(id);
+                    }
+                }
+                ArenaChange::Changed(id) => {
+                    if !same(previous.face(id), self.face(id)) {
+                        new.insert(id);
+                    }
+                }
+                ArenaChange::Removed(_) => {}
+            }
+        }
+        new
     }
 
     /// The reading handle of a body. Every access looks the body up; one of a removed body raises

@@ -1,6 +1,7 @@
 // The choice of a plane something stands on, as the pages of features hold it: a base plane, a planar face or a
 // construction plane. A sketch lies on one, a construction plane is offset from one; both take it from the same
 // selection field, the same picks and the same context menu, defined once here.
+import { inputView } from '@purrametric/store';
 import type { PlaneChoice, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
@@ -34,7 +35,7 @@ export function pickedChoice(on: PickedObject): Choice | null {
  * O(1) for a base plane or a face, O(planes) for a construction plane.
  */
 export function canStandOn(state: AppState, on: PickedObject): boolean {
-  const main = state.views.Main;
+  const main = inputView(state);
   switch (on.kind) {
     case 'basePlane':
       return true;
@@ -62,7 +63,7 @@ function selectedChoice(state: AppState): Choice | null {
   if (state.selection.length !== 1 || name === undefined) {
     return null;
   }
-  const main = state.views.Main;
+  const main = inputView(state);
   const known = main.faces.has(name) || main.planes.some((plane) => plane.name === name);
   return known ? { type: 'on', reference: name } : null;
 }

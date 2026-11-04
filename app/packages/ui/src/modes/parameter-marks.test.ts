@@ -156,7 +156,15 @@ describe('the marks of the open page', () => {
   };
   const editing = (parameters: readonly Revived<ParameterView>[]): Mode => ({
     kind: 'editFeature',
-    draft: { target: null, spec, awaiting: [], preview: { status: 'shown', feature: null, parameters } },
+    draft: {
+      target: null,
+      spec,
+      awaiting: [],
+      previewable: true,
+      previewMode: 'ghost',
+      reference: 'Main',
+      preview: { status: 'shown', feature: null, parameters, changedObjects: [] },
+    },
   });
 
   it('are the numbers the kernel located that the draft has, at the values of the draft', () => {
@@ -171,7 +179,15 @@ describe('the marks of the open page', () => {
     expect(pageMarks({ mode: { kind: 'model' } })).toEqual([]);
     const pending: Mode = {
       kind: 'editFeature',
-      draft: { target: null, spec, awaiting: [], preview: { status: 'none' } },
+      draft: {
+        target: null,
+        spec,
+        awaiting: [],
+        previewable: true,
+        previewMode: 'ghost',
+        reference: 'Main',
+        preview: { status: 'none' },
+      },
     };
     expect(pageMarks({ mode: pending })).toEqual([]);
   });

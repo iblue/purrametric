@@ -61,6 +61,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   fields: () => [PLACEMENT],
   // A sketch's geometry comes from its content, which the page does not change; there is nothing to preview.
   previewable: () => false,
+  previewModes: false,
   complete: () => true,
   Page: SketchPage,
   measures: null,

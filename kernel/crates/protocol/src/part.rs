@@ -63,6 +63,14 @@ pub enum RequestBody {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
+    /// Read the visible input of an existing feature, without applying or previewing an edit. The reply carries the
+    /// Base view and hidden reference geometry. Reading this input creates no history step and regenerates nothing.
+    FeatureInput {
+        /// The feature whose original input is requested.
+        feature: NameId,
+        /// The display quality; none for the default.
+        quality: Option<MeshQualityView>,
+    },
     /// Drop the preview: the UI shows the main view again.
     EndPreview,
     /// Go back one step in the session's history of the part.
@@ -322,6 +330,10 @@ pub enum ReplyBody {
     /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
     /// changed or inserted feature lie.
     Previewed {
+        /// The objects that show what the edited feature adds to its input: faces on new surfaces and new construction
+        /// planes, or the faces whose boundary changed if it adds no surface. A face that is only trimmed is absent if
+        /// the feature adds a surface. Later features are outside this preview. Mesh quality has no influence.
+        changed_objects: Vec<NameId>,
         /// The part with the change, as the feature tree shows it.
         part: PartView,
         /// The changes of the views: the preview view, and for a change of an existing feature the base view.

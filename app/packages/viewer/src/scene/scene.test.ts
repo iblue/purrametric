@@ -410,3 +410,171 @@ describe('Scene', () => {
     expect(scene.codeOfPlane({ kind: 'plane', name: 11 })).toBe(EMPHASIS_NONE);
   });
 });
+
+describe('preview and reference overlays', () => {
+  const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
+  it('filters exact named objects, keeping a face boundary but only a requested edge or vertex otherwise', () => {
+    const state = new ViewState();
+    state.set(composedView({ bodies: [box], faces }));
+    const face = faces[0];
+    if (face === undefined) throw new Error('a cube has faces');
+    const edge = face.edges[0];
+    const vertex = face.vertices[0];
+    if (edge === undefined || vertex === undefined) throw new Error('a cube face has a boundary');
+    const selectedFace = assembleViewGeometry(state, new Set([face.face]));
+    expect(selectedFace.faces.map((mesh) => mesh.name)).toEqual([face.face]);
+    expect(selectedFace.edges).toHaveLength(4);
+    const selectedEdge = assembleViewGeometry(state, new Set([edge.edge]));
+    expect(selectedEdge.faces).toHaveLength(0);
+    expect(selectedEdge.edges.map((line) => line.name)).toEqual([edge.edge]);
+    expect(selectedEdge.bounds).not.toBeNull();
+    const selectedVertex = assembleViewGeometry(state, new Set([vertex.vertex]));
+    expect(selectedVertex.faces).toHaveLength(0);
+    expect(selectedVertex.edges).toHaveLength(0);
+    expect(selectedVertex.vertices.map((point) => point.name)).toEqual([vertex.vertex]);
+    expect(assembleViewGeometry(state, new Set()).cornerCount).toBe(0);
+  });
+
+  it('draws only surviving changed faces without tinting the original or its removed faces', () => {
+    const scene = new Scene();
+    scene.setModelViews(
+      modelViews({
+        Main: composedView({ bodies: [box], faces }),
+        Preview: composedView({ bodies: [box], faces: faces.slice(0, 2) }),
+      }),
+    );
+    const main = scene.activeGeometry();
+    const survivor = faces[0]?.face;
+    const removed = faces[2]?.face;
+    if (survivor === undefined || removed === undefined) throw new Error('cube faces');
+    scene.setGhost([survivor, removed]);
+    const ghost = scene.ghostGeometry();
+    expect(ghost?.faces.map((face) => face.name)).toEqual([survivor]);
+    expect(scene.activeGeometry()).toBe(main);
+    expect(scene.ghostGeometry()).toBe(ghost);
+    scene.setEmphasis([{ emphasis: 'hover', names: [survivor] }]);
+    expect(scene.ghostGeometry()).toBe(ghost);
+    scene.setGhost([]);
+    expect(scene.ghostGeometry()).toBeNull();
+  });
+
+  it('highlights consumed edges, vertices and regions from the reference view and drops them on leave', () => {
+    const scene = new Scene();
+    const sketch = squareSketch(80, 81, [82, 83, 84, 85], 1, 0);
+    scene.setModelViews(modelViews({ Base: composedView({ bodies: [box], faces, sketches: [sketch] }) }));
+    scene.setActiveView('Preview');
+    scene.setReferenceView('Base');
+    const edge = faces[0]?.edges[0]?.edge;
+    const vertex = faces[0]?.vertices[0]?.vertex;
+    if (edge === undefined || vertex === undefined) throw new Error('cube boundary');
+    scene.setEmphasis([{ emphasis: 'hover', names: [edge, vertex, 81] }]);
+    const [layer] = scene.referenceOverlays();
+    expect(layer?.key).toBe('referenceBase');
+    expect(layer?.geometry.faces).toHaveLength(0);
+    expect(layer?.geometry.edges.map((line) => line.name)).toEqual([edge]);
+    expect(layer?.geometry.vertices.map((point) => point.name)).toEqual([vertex]);
+    expect(layer?.geometry.regions.map((region) => region.name)).toEqual([81]);
+    expect(scene.activeGeometry().edges).toHaveLength(0);
+    scene.setEmphasis([]);
+    expect(scene.referenceOverlays()).toHaveLength(0);
+    scene.setEmphasis([{ emphasis: 'hover', names: [edge] }]);
+    scene.setModelShown(false);
+    expect(scene.referenceOverlays()).toHaveLength(0);
+  });
+
+  it('keeps a selected edge the shown result has consumed, drawn from the source view', () => {
+    const scene = new Scene();
+    const edge = faces[0]?.edges[0]?.edge;
+    if (edge === undefined) throw new Error('cube boundary');
+    scene.setModelViews(modelViews({ Base: composedView({ bodies: [box], faces }) }));
+    scene.setReferenceView('Base');
+    scene.setEmphasis([{ emphasis: 'selected', names: [edge] }]);
+    scene.setActiveView('Base');
+    expect(scene.referenceOverlays()).toHaveLength(0);
+    scene.setActiveView('Preview');
+    const [layer] = scene.referenceOverlays();
+    expect(layer?.key).toBe('referenceBase');
+    expect(layer?.geometry.edges.map((line) => line.name)).toEqual([edge]);
+  });
+
+  it('does not fit the camera to what is only hovered from another view, but keeps it within the depth reach', () => {
+    const scene = new Scene();
+    const edge = faces[0]?.edges[0]?.edge;
+    if (edge === undefined) throw new Error('cube boundary');
+    scene.setModelViews(modelViews({ Base: composedView({ bodies: [box], faces }) }));
+    scene.setReferenceView('Base');
+    scene.setActiveView('Preview');
+    scene.setEmphasis([{ emphasis: 'hover', names: [edge] }]);
+    expect(scene.pivot()).toBeNull();
+    expect(scene.sceneBounds()).not.toBeNull();
+  });
+
+  it('draws explicitly hovered source faces over the model even when their names are also active', () => {
+    const scene = new Scene();
+    const main = composedView({ bodies: [box], faces });
+    scene.setModelViews(modelViews({ Main: main, Base: main, Preview: main }));
+    const first = faces[0]?.face;
+    const second = faces[1]?.face;
+    if (first === undefined || second === undefined) throw new Error('cube faces');
+    scene.setEmphasis([
+      { emphasis: 'hover', names: [first], view: 'Base' },
+      { emphasis: 'hover', names: [second], view: 'Preview' },
+    ]);
+    expect(
+      scene.referenceOverlays().map((layer) => [layer.key, layer.geometry.faces.map((face) => face.name)]),
+    ).toEqual([
+      ['referenceBase', [first]],
+      ['referencePreview', [second]],
+    ]);
+    scene.setEmphasis([{ emphasis: 'hover', names: [first] }]);
+    expect(scene.referenceOverlays()).toHaveLength(0);
+  });
+
+  it('picks only original edges and planes even while a different result and ghost are displayed', () => {
+    const scene = new Scene();
+    const original = composedView({ bodies: [box], faces });
+    const previewFaces = faces.map((face) => ({
+      ...face,
+      face: face.face + 100,
+      edges: face.edges.map((edge) => ({ ...edge, edge: edge.edge + 100 })),
+    }));
+    const previewBody = { ...box, faces: previewFaces.map((face) => face.face) };
+    const plane = { name: 90, frame: basePlaneView('Front').frame };
+    scene.setModelViews(
+      modelViews({
+        Base: original,
+        Preview: composedView({ bodies: [previewBody], faces: previewFaces, planes: [plane] }),
+      }),
+    );
+    scene.setPickView('Base');
+    scene.setReferenceView('Base');
+    scene.setActiveView('Base');
+    scene.setGhost([...previewBody.faces, 90]);
+    expect(scene.activeGeometry()).toBe(scene.geometry('Base'));
+    expect(scene.pickingGeometry()).toBe(scene.geometry('Base'));
+    expect(scene.pickingGeometry().edges.every((edge) => edge.name < 100)).toBe(true);
+    expect(scene.planeShapes()).toHaveLength(1);
+    expect(scene.pickingPlaneShapes()).toHaveLength(0);
+    scene.setActiveView('Preview');
+    expect(scene.activeGeometry()).toBe(scene.geometry('Preview'));
+    expect(scene.pickingGeometry()).toBe(scene.geometry('Base'));
+    scene.setPickView(null);
+    expect(scene.pickingGeometry()).toBe(scene.geometry('Preview'));
+  });
+
+  it('updates filtered overlays when meshes change and shows a newly previewed plane', () => {
+    const scene = new Scene();
+    const name = faces[0]?.face;
+    if (name === undefined) throw new Error('cube faces');
+    scene.setGhost([name]);
+    scene.setModelViews(modelViews({ Preview: composedView({ bodies: [box], faces }) }));
+    expect(scene.ghostGeometry()?.faces).toHaveLength(1);
+    scene.setModelViews(modelViews({ Preview: composedView({}) }));
+    expect(scene.ghostGeometry()).toBeNull();
+    const plane = { name: 90, frame: basePlaneView('Front').frame };
+    scene.setGhost([90]);
+    scene.setModelViews(modelViews({ Preview: composedView({ planes: [plane] }) }));
+    expect(scene.planeShapes()).toHaveLength(1);
+    expect(scene.activeGeometry().planes).toHaveLength(0);
+  });
+});

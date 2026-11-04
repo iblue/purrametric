@@ -3,7 +3,7 @@
 // marks to drag, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
 // one opens. The frame knows no single feature, only the registry.
 import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
-import { type App, type AppState, bodyOfFace, type Spec, toggled } from '@purrametric/store';
+import { inputView, type App, type AppState, bodyOfFace, type Spec, toggled } from '@purrametric/store';
 import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
@@ -106,6 +106,11 @@ export interface FeatureModule<K extends FeatureKind> {
   /** Whether the kernel can preview the parameters. */
   previewable(spec: SpecOf<K>): boolean;
   /**
+   * Whether the page offers the preview modes: whether the feature has a result to show in them at all, once its
+   * parameters are complete. Independent of the parameters, so that the page does not jump while they change.
+   */
+  readonly previewModes: boolean;
+  /**
    * Whether the parameters are complete, so that the page can be confirmed once the draft awaits no field (see
    * `draftComplete`).
    */
@@ -176,7 +181,7 @@ function namedOfKinds(kinds: readonly PickKind[]): (hit: PickedObject) => NameId
  * None.
  */
 export function pickedBody(hit: PickedObject, state: AppState): NameId | null {
-  return hit.kind === 'face' ? bodyOfFace(state.views.Main, hit.name) : null;
+  return hit.kind === 'face' ? bodyOfFace(inputView(state), hit.name) : null;
 }
 
 /**

@@ -119,6 +119,7 @@ export function FeatureTree() {
   const mode = useAppState((state) => state.mode);
   const modeKind = mode.kind;
   const hover = useAppState((state) => state.hover);
+  const hoverReference = useAppState((state) => state.hoverReference);
   const names = useAppState((state) => state.names);
   const views = useAppState((state) => state.views);
   const hoverPlane = useUi((state) => state.hoverPlane);
@@ -129,7 +130,10 @@ export function FeatureTree() {
   const rollbackDrag = useRef<RollbackDrag | null>(null);
   const features = part?.features ?? [];
   const rollback = part?.rollback ?? 0;
-  const lit = useMemo(() => hoveredRows({ hover, views, part, mode, names }), [hover, views, part, mode, names]);
+  const lit = useMemo(
+    () => hoveredRows({ hover, hoverReference, views, part, mode, names }),
+    [hover, hoverReference, views, part, mode, names],
+  );
   const hoverRow = (name: NameId) => ({
     hovered: lit.has(name),
     onPointerEnter: () => app.actions.setHover(name),

@@ -197,6 +197,9 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * from the first face that has it; the polylines of its other face lie at the same place within the edge's tolerance. A
  * vertex likewise.
  *
+ * With `selected`, only the named objects are assembled; a named face includes its boundary and a named sketch its
+ * curves and regions. This selects received geometry, without recomputing any model geometry.
+ *
  * # Preconditions
  * Every face's body is among the view's bodies, and the edge and vertex indices lie within their face's points.
  *
@@ -207,14 +210,16 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * O(c + e + r) for c corner records, e points of edges and sketch curves and r region triangles: one copy of the
  * corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object.
  */
-export function assembleViewGeometry(view: ViewState): ViewGeometry {
+export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<NameId>): ViewGeometry {
   const solid = new Map(view.bodies.map((body) => [body.name, body.solid]));
   const names: NameId[] = [];
   const materials: number[] = [];
 
   let cornerFloats = 0;
   for (const entry of view.faces.values()) {
-    cornerFloats += entry.corners.length;
+    if (selected === undefined || selected.has(entry.mesh.face)) {
+      cornerFloats += entry.corners.length;
+    }
   }
   const corners = new Float32Array(cornerFloats);
   const faces: PickMesh[] = [];
@@ -227,24 +232,27 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
     const { mesh } = entry;
     const isSolid = solid.get(mesh.body);
     check(isSolid !== undefined, `face ${mesh.face} of body ${mesh.body}, which the view does not list`);
-    const slot = names.length;
-    names.push(mesh.face);
-    materials.push(isSolid ? SOLID_MATERIAL_INDEX : SHEET_MATERIAL_INDEX);
-    corners.set(entry.corners, offset);
-    for (let record = offset; record < offset + entry.corners.length; record += CORNER_STRIDE) {
-      corners[record + CORNER_SLOT] = slot;
+    const faceShown = selected === undefined || selected.has(mesh.face);
+    if (faceShown) {
+      const slot = names.length;
+      names.push(mesh.face);
+      materials.push(isSolid ? SOLID_MATERIAL_INDEX : SHEET_MATERIAL_INDEX);
+      corners.set(entry.corners, offset);
+      for (let record = offset; record < offset + entry.corners.length; record += CORNER_STRIDE) {
+        corners[record + CORNER_SLOT] = slot;
+      }
+      offset += entry.corners.length;
+      faces.push({ name: mesh.face, positions: mesh.positions, triangles: mesh.triangles, bounds: entry.bounds });
+      faceBounds.addBounds(entry.bounds);
     }
-    offset += entry.corners.length;
-    faces.push({ name: mesh.face, positions: mesh.positions, triangles: mesh.triangles, bounds: entry.bounds });
-    faceBounds.addBounds(entry.bounds);
     for (const edge of mesh.edges) {
-      if (!seen.has(edge.edge)) {
+      if (!seen.has(edge.edge) && (faceShown || selected.has(edge.edge))) {
         seen.add(edge.edge);
         edges.push({ name: edge.edge, points: gather(mesh.positions, edge.indices) });
       }
     }
     for (const vertex of mesh.vertices) {
-      if (!seen.has(vertex.vertex)) {
+      if (!seen.has(vertex.vertex) && (faceShown || selected.has(vertex.vertex))) {
         seen.add(vertex.vertex);
         vertices.push({ name: vertex.vertex, point: pointAt(mesh.positions, vertex.index) });
       }
@@ -255,11 +263,18 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
 
   const bounds = new BoundsBuilder();
   bounds.addBounds(faceBounds.build());
+  if (selected !== undefined) {
+    for (const edge of edges) bounds.addPoints(edge.points);
+    for (const vertex of vertices) bounds.addPoint(...vertex.point);
+  }
   const regions: PickMesh[] = [];
   const curves: PickPolyline[] = [];
   let regionCorners = 0;
   for (const sketch of view.sketches) {
     for (const region of sketch.regions) {
+      if (selected !== undefined && !selected.has(sketch.feature) && !selected.has(region.name)) {
+        continue;
+      }
       const regionBounds = boundsOf(region.positions);
       regions.push({
         name: region.name,
@@ -271,6 +286,9 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
       regionCorners += region.triangles.length;
     }
     for (const curve of sketch.curves) {
+      if (selected !== undefined && !selected.has(sketch.feature) && !selected.has(curve.entity)) {
+        continue;
+      }
       curves.push({ name: curve.entity, points: curve.polyline });
       bounds.addPoints(curve.polyline);
     }
@@ -308,7 +326,7 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
     regions,
     curves,
     slots: new SlotTable(names, Uint8Array.from(materials)),
-    planes: view.planes,
+    planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),
   };

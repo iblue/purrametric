@@ -5,7 +5,7 @@
 // The names in the draft of a feature come from the feature's fields in the UI (`SpecNames`).
 import type { NameId, NameNode, Revived } from '@purrametric/protocol';
 
-import type { Spec } from './mode';
+import type { PreviewMode, Spec } from './mode';
 import type { NameTable } from './names';
 
 /** What the mode holds by name. */
@@ -18,8 +18,10 @@ export type HeldMode =
       readonly target: NameId | null;
       /** The selection fields the draft awaits (see `FeatureDraft.awaiting`). */
       readonly awaiting: readonly string[];
-      /** Whether the draft was previewed. */
+      /** Whether the feature module can preview the held parameters. */
       readonly preview: boolean;
+      /** The mode of the open edit; absent in previously saved UI state, which opens with Ghost. */
+      readonly previewMode?: PreviewMode;
     };
 
 /**
