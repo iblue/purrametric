@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00297161: a block with a pad 2 high flush with its sides, the rim of the pad rounded with r = 10 keeping the edges. The side rounds run on beyond the pad, whose foot the bottom round consumes, to the far end of the block: the contact curve on the side of the block leaves it only there, far beyond the first estimate of the reach."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 239
+edges = 517
+vertices = 312
+genus = 0
+volume = 305786.6212109796
+area = 30528.321730081596
+centroid = [0.0001206217258966754, -25.784753408861015, 0.27285910526975343]

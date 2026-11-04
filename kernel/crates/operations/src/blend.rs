@@ -540,7 +540,9 @@ fn phase_b(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tr
 
 /// Phase C of a round.
 fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
-    Trace::span(Span::BlendSew, Module::Operations, || stitch::sew(world, traced, names))
+    Trace::span(Span::BlendSew, Module::Operations, || {
+        stitch::sew(world, traced, names).map_err(|failure| traced.reached_farther.clone().unwrap_or(failure))
+    })
 }
 
 /// The traced sheet of a round whose chains have one convexity, where no strips of different convexity can overlap.

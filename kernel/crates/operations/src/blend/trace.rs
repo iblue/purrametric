@@ -646,6 +646,9 @@ pub(super) struct Traced {
     pub pieces: Vec<TracedPiece>,
     /// Per piece what lies at the start and the end of its range.
     pub ends: Vec<[PieceEnd; 2]>,
+    /// Why an end found no cap, where the sheet reached farther than the first estimate because of it ([`trace`]): the
+    /// failure that stands if the sewing of that sheet fails too.
+    pub reached_farther: Option<BlendError>,
     /// Per corner face (B5), in the order of the pieces of the sheet after the blends.
     pub corners: Vec<SphereCorner>,
     /// Per end face, in the order of the pieces of the sheet after the corner faces.
@@ -1833,6 +1836,73 @@ pub(super) enum Tracing {
 /// # Cost
 /// Per edge B1, two contact curves over its piece and their crossings with the loops of their supports.
 pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
+    let mut farther = BTreeMap::new();
+    let mut first = None;
+    loop {
+        match trace_reaching(world, chains, options, &farther) {
+            Ok(Attempt::Done(mut tracing)) => {
+                if let Tracing::Traced(traced) = &mut tracing {
+                    traced.reached_farther = first;
+                }
+                return Ok(tracing);
+            }
+            Ok(Attempt::Farther(end, length, failure)) => {
+                first.get_or_insert(failure);
+                farther.insert(end, length);
+            }
+            // The sheet reaching farther is one more try: its failure says less than why the end found no cap.
+            Err(failure) => return Err(first.unwrap_or(failure)),
+        }
+    }
+}
+
+/// How one pass of [`trace_reaching`] ended.
+enum Attempt {
+    /// With what phase B found.
+    Done(Tracing),
+    /// An end of a chain whose contact curve stays on its support up to the end of its extension, and that neither a
+    /// cap nor the end at the cross section closes: the phase runs again with the sheet reaching this length beyond it.
+    /// With the failure of the search for a cap, which stands if that fails too.
+    Farther((EdgeId, usize), f64, BlendError),
+}
+
+/// The longest way a contact curve can run on the supports of the piece `piece` from the vertex `v`, to where it has
+/// left them for good: from `v` to the farthest corner of the boxes of the edges of its supports, and one width beyond,
+/// so that the cut across the band lies inside the sheet. An estimate for a curved contact curve, as the reach itself.
+///
+/// # Cost
+/// O(edges of the two supports).
+fn support_span(world: &World, piece: &TracedPiece, v: VertexId) -> f64 {
+    let origin = world.vertex(v).point();
+    let far = piece
+        .supports
+        .iter()
+        .flat_map(|&support| world.face(support).edges())
+        .flat_map(|e| {
+            let b = e.space_box();
+            [origin.dist(b.min), origin.dist(b.max)]
+        });
+    largest_exact(
+        far,
+        0.0,
+        "distances to corners of boxes, the largest of which bounds the way; a tie changes nothing",
+    ) + piece.width
+}
+
+/// The phase B of [`trace`] with the sheet reaching at least `farther` beyond the ends of chains named there.
+///
+/// # Errors
+/// Those of [`trace`].
+///
+/// # Cost
+/// That of [`trace`].
+#[allow(clippy::too_many_lines, reason = "the steps of phase B in their order")]
+fn trace_reaching(
+    world: &World,
+    chains: &[Chain],
+    options: &BlendOptions,
+    farther: &BTreeMap<(EdgeId, usize), f64>,
+) -> Result<Attempt, BlendError> {
     let mut edges: Vec<(usize, EdgeId)> = Vec::new();
     for (c, chain) in chains.iter().enumerate() {
         for &edge in &chain.edges {
@@ -1937,6 +2007,10 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             // A next edge almost tangent to the chain caps nothing; the segments decide that end as any other.
             let at_end = cap_reach(world, edge, k, &blends[i], widest)?;
             (need[k], reach[k]) = (at_end.need, at_end.reach);
+            if let Some(&length) = farther.get(&(edge, k)) {
+                need[k] = larger_exact(need[k], length, "lengths beyond the end; a tie changes nothing");
+                reach[k] = larger_exact(reach[k], length, "lengths beyond the end; a tie changes nothing");
+            }
             builder.tangent.extend(at_end.tangent.into_iter().map(|x| (edge, k, x)));
             builder.reaches.insert((edge, k), reach[k]);
         }
@@ -1956,7 +2030,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     )?;
     let (crossed, overlapping) = builder.crossed(&traced, &ends)?;
     if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
-        return Ok(Tracing::Overlap(traced[i].edge, traced[j].edge));
+        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge, traced[j].edge)));
     }
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let meets = builder.meets(&traced, &ends, &crossed);
@@ -2022,8 +2096,24 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 };
                 let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
                     Ok(Some(section)) => section,
-                    // The end face cannot close the blend either: the failure of the search for a cap stands.
-                    Ok(None) | Err(BlendError::NoCap(_)) => return Err(failure),
+                    // The end face cannot close the blend either. Where the contact curve stays on its support up to
+                    // the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to where
+                    // the contact curve has left its supports ([`support_span`]). Otherwise the failure of the search
+                    // for a cap stands. Decision: only after the end face: its plane is the nearer end, and a sheet
+                    // that reached farther first would cut what the end face keeps.
+                    Ok(None) | Err(BlendError::NoCap(_)) => {
+                        let span = support_span(world, &traced[i], v);
+                        let no_farther = refused.is_some()
+                            || tangent
+                            || builder.bounded.contains_key(&(edge, k))
+                            || farther.contains_key(&(edge, k))
+                            || compare_exact(span, builder.reaches[&(edge, k)], "lengths beyond the end of the chain")
+                                != Ordering::Greater;
+                        if no_farther {
+                            return Err(failure);
+                        }
+                        return Ok(Attempt::Farther((edge, k), span, failure));
+                    }
                     Err(other) => return Err(other),
                 };
                 end_at_section(world, &mut traced[i], &mut ends[i][k], k);
@@ -2072,7 +2162,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             grows: section.grows,
         });
     }
-    Ok(Tracing::Traced(Box::new(Traced {
+    Ok(Attempt::Done(Tracing::Traced(Box::new(Traced {
         sheet: Sheet {
             pieces,
             curves: builder.curves,
@@ -2101,9 +2191,10 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         ends,
         corners: spheres,
         end_faces,
+        reached_farther: None,
         mitres: builder.free_mitres.into_iter().collect(),
         inner: builder.inner.into_iter().collect(),
-    })))
+    }))))
 }
 
 /// The pieces of different convexity whose strips overlap (B6): their contact curves cross on a common support, or
