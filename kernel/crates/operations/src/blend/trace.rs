@@ -4937,7 +4937,14 @@ impl<'w> Builder<'w> {
             .map(|m| (m.t, m.t, m.corner, m.corner, None))
             .collect();
         for crossing in &crossings {
-            if !crosses_within(crossing, (a, b)) || beyond(crossing.t0, crossing.t1) {
+            // A run along an edge up to a joint of the chain is a place of this piece: the blend beyond the joint goes
+            // on along the boundary, and the corner of the joint is its far end. Decision: only for a joint: at an end
+            // of the range beyond the end of the chain no ball stands ([`left_along_edge`]).
+            let to_joint = !in_a_point(crossing)
+                && [(crossing.t0, a, 0), (crossing.t1, b, 1)]
+                    .iter()
+                    .any(|&(t, end, k)| same_parameter(t, end) && matches!(piece_ends[k], PieceEnd::Joint(..)));
+            if (!crosses_within(crossing, (a, b)) && !to_joint) || beyond(crossing.t0, crossing.t1) {
                 continue;
             }
             let crossed = self.crossed_edge(support, contact, crossing, piece.width);

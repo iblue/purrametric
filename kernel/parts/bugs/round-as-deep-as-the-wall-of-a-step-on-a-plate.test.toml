@@ -1,19 +1,18 @@
-description = "Library part 00740955 up to Fillet 1: the round of r = 5.08 of the top of a rim 6.35 high on a plate 1.27 thick reaches exactly down to the plate, so its contact curve on the wall runs along the edge of the wall at the plate and past its end. The sewing left a face of no width between them, which no check found and every measurement aborted on. Expected for now: the clean failure Operation.Blend.Unsupported.Strip. The reference has the part; the failure gives way to checked bodies when the round joins the edge of its support."
+description = "Library part 00740955 up to Fillet 1: the round of r = 5.08 of the top of a rim 6.35 high on a plate 1.27 thick reaches exactly down to the plate, so its contact curve on the wall runs along the edge of the wall at the plate and past its end. The sewing left a face of no width between them, which no check found and every measurement aborted on. Now the run along the edge up to a joint of the chain is a place of the piece, and the blend replaces the wall up to that edge."
 
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Strip"
+# Checked: the full check passes, and the volume falls by 1209.6, the spandrel (1 - pi/4) * 5.08^2 = 5.54 over about 218 of
+# the rim. The reference of the library part cannot be imported to compare (a vertex 0.0015 off its curve).
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 38
-edges = 103
-vertices = 68
+faces = 40
+edges = 107
+vertices = 70
 genus = 0
-volume = 61265.07314582109
-area = 31173.44813455218
-centroid = [-4.91265670278708, 12.908651960967305, 2.909063655977341]
+volume = 60055.44906382931
+area = 30679.377755239144
+centroid = [-4.525767470227845, 12.493249835197894, 2.8626895279480076]
 
 [budget.time_ms]
 "Fillet 1" = 30
