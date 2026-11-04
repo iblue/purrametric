@@ -5,12 +5,13 @@
 //! pm-testing approve [--parts <directory>] [<prefix>…]          run them and write the snapshots that changed
 //! pm-testing list [--parts <directory>]                         the names of the tests
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
-//! pm-testing translate                                           the part file of the FeatureScript program on standard
-//!                                                                 input, on standard output
+//! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
+//!                                                             input, on standard output, preserving source directions
 //!
 //! pm-testing library fetch --data <directory>                    download the archives of the library and check them
 //! pm-testing library verify --data <directory>                   check the archives of the library
-//! pm-testing library run --data <directory> [--limit <n> | --unlimited] [--jobs <n>] [--out <directory>] [<id>…]
+//! pm-testing library run --data <directory> [--limit <n> | --unlimited] [--jobs <n>] [--out <directory>]
+//!                         [--manifest <file>] [<id>…]
 //!                                                                 build parts of the library and write the results
 //! ```
 //!
@@ -32,8 +33,9 @@
 //! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts,
 //! or at most `--limit` of them spread evenly (by default [`library_run::DEFAULT_LIMIT`]), or with `--unlimited` all,
 //! which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the
-//! files of their chunks in `--out` (by default the library of the repository) and writes and prints the report. The
-//! worker is the hidden command `library worker`.
+//! files of their chunks in `--out` (by default beside the selected manifest) and writes and prints the report. The
+//! worker is the hidden command `library worker`. `--manifest` selects a different input/reference pair and defaults
+//! its results to that manifest's directory, keeping original-model audits separate from processed-program audits.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 use std::io::Read;
@@ -43,7 +45,7 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
     BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryManifest, MANIFEST_FILE, PERF_MIN_TIME,
-    PartTest, TestRunner, Timing, repository_library, repository_parts,
+    PartTest, SketchSources, TestRunner, Timing, repository_library, repository_parts,
 };
 
 mod library_run;
@@ -197,15 +199,17 @@ fn text(report: &PartTestReport) -> String {
 /// The commands of the library, after `library`.
 fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let usage = "usage: pm-testing library fetch|verify|run --data <directory> [--limit <n> | --unlimited] \
-                 [--jobs <n>] [--out <directory>] [<id>…]";
+                 [--jobs <n>] [--out <directory>] [--manifest <file>] [<id>…]";
     let command = args.next().ok_or(usage)?;
     let (mut data, mut limit, mut unlimited, mut jobs) = (None, None, false, None);
-    let (mut out, mut ids) = (repository_library(), Vec::new());
+    let (mut out, mut ids) = (None, Vec::new());
+    let mut manifest_path = repository_library().join(MANIFEST_FILE);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{arg} needs {what}"));
         match arg.as_str() {
             "--data" => data = Some(PathBuf::from(value("a directory")?)),
-            "--out" => out = PathBuf::from(value("a directory")?),
+            "--out" => out = Some(PathBuf::from(value("a directory")?)),
+            "--manifest" => manifest_path = PathBuf::from(value("a file")?),
             "--limit" => limit = Some(value("a number")?.parse().map_err(|_| "--limit needs a number")?),
             "--unlimited" => unlimited = true,
             "--jobs" => jobs = Some(value("a number")?.parse().map_err(|_| "--jobs needs a number")?),
@@ -214,7 +218,13 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         }
     }
     let data = data.ok_or(usage)?;
-    let manifest = LibraryManifest::read(&repository_library().join(MANIFEST_FILE))?;
+    let manifest = LibraryManifest::read(&manifest_path)?;
+    let out = out.unwrap_or_else(|| {
+        manifest_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .to_path_buf()
+    });
     match command.as_str() {
         "fetch" => {
             let status = manifest
@@ -250,7 +260,7 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             let selected = library_run::select(&all, &ids, limit);
             let jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
             let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
-            let results = library_run::run(&exe, &data, selected, jobs);
+            let results = library_run::run(&exe, &data, &manifest_path, selected, jobs);
             print!("{}", library_run::write(&out, &results)?);
             Ok(())
         }
@@ -270,6 +280,21 @@ const TRANSLATE_BUG_DIRECTORY: &str = "purrametric-translate-bugs";
 /// # Errors
 /// A text for the developer if the program cannot be read or translated.
 fn translate() -> Result<(String, Option<String>), String> {
+    let mut args = std::env::args().skip(2);
+    let sketches = match args.next().as_deref() {
+        None => None,
+        Some("--sketches") => {
+            let path = args
+                .next()
+                .ok_or("translate --sketches requires a sketch-info JSON file")?;
+            if args.next().is_some() {
+                return Err("usage: pm-testing translate [--sketches <file>]".to_string());
+            }
+            let json = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+            Some(SketchSources::read(&json)?)
+        }
+        Some(_) => return Err("usage: pm-testing translate [--sketches <file>]".to_string()),
+    };
     let mut program = String::new();
     std::io::stdin()
         .read_to_string(&mut program)
@@ -278,7 +303,7 @@ fn translate() -> Result<(String, Option<String>), String> {
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate".to_string()));
     let translation = FeatureScriptTranslator
         // Translating a program by hand needs no timeout, so the start of each feature is not reported.
-        .translate(&program, sink, &mut |_| {})
+        .translate_with_sketches(&program, sketches.as_ref(), sink, &mut |_| {})
         .map_err(|e| format!("the program cannot be translated: {e:?}"))?;
     let failure = translation
         .result

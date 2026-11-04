@@ -1,0 +1,27 @@
+# Original-model audit: the same flattened programs, restored circle directions and original STEP references.
+# Keep its results separate from the processed-program audit in the parent directory.
+# The library of real parts (see the module `library` of pm-testing): the data set, its fixed revision, and the files
+# the library reads with their SHA-256. The files are not in the repository; `pm-testing library fetch --data
+# <directory>` downloads them, and <directory> goes to every command of `pm-testing library`. Changing the revision
+# is a change of its own with its own approval.
+dataset = "VladPyatov/CADFS"
+revision = "dd76a9b891a6921815fd13c0452afb2d61e5f833"
+
+[programs]
+path = "cadfs/dataset/featurescript_fp.zip"
+sha256 = "f6c644f37e385f08f5eefd46af0416aea5aafeb92584aa9862821bf7adb560b4"
+
+[references]
+# Compare restored source directions with the original model, not the export of the flattened program.
+path = "cadfs/raw/step_abc.zip"
+sha256 = "3b92c86195e645840f924a8ef89bdee79b9cc5a2d3a56c06416125a24cd2d618"
+root = "step_abc"
+
+[unique]
+path = "cadfs/misc/unique_models.json"
+sha256 = "c5cb578e67678288073611130dda9f188353b6ea8647947faaebc5e7ea6a2b27"
+
+# Directions and original primitive geometry: flattened programs omit clockwise circle parameters.
+[sketches]
+path = "cadfs/raw/sketch_raw.zip"
+sha256 = "37c91489c4ae471e14b2880e31771a3ad839927264b2a0d5a097a0bc055743fc"

@@ -214,7 +214,9 @@ fn parts(mode: &str, mut args: impl Iterator<Item = String>) -> Vec<(String, Par
             let mut library = Library::open(&manifest, &data).expect("the library opens");
             for id in args {
                 let Ok(program) = library.program(&id) else { continue };
-                if let Ok(t) = FeatureScriptTranslator.translate(&program, sink(), &mut |_| {})
+                let Ok(sketches) = library.sketches(&id) else { continue };
+                if let Ok(t) =
+                    FeatureScriptTranslator.translate_with_sketches(&program, sketches.as_ref(), sink(), &mut |_| {})
                     && t.result.is_ok()
                 {
                     parts.push((id, t.part));

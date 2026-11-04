@@ -168,6 +168,16 @@ cargo run --release -p pm-testing -- library run --data <daten> <id>…       # 
 
 Der Lauf schreibt die Ergebnisse pro Chunk nach `kernel/library/results/` und den Bericht nach `kernel/library/report.md`; beides wird mit dem Code committet.
 
+Die aufbereiteten Programme können sich von den ursprünglichen Modellen unterscheiden: Beispielsweise fehlt bei gespiegelten Kreisen die ursprüngliche Laufrichtung, obwohl deren Queries den alten Sense behalten. Für den Vergleich mit den ursprünglichen Modellen gibt es deshalb ein getrenntes Manifest. Es ergänzt die Sketch-Metadaten, stellt Kreisrichtungen für Queries wieder her und verwendet die ursprünglichen STEP-Referenzen. Fehlende oder mehrdeutige Richtungen werden bei ihrer Verwendung als `Unsupported` abgelehnt. Die Geometrie primitiver Sketch-Elemente dient zur Zuordnung; generierte Namen und Suffixe bestimmen keine Richtung.
+
+```sh
+cargo run --release -p pm-testing -- library fetch --data <daten> --manifest library/original/manifest.toml
+cargo run --release -p pm-testing -- library verify --data <daten> --manifest library/original/manifest.toml
+cargo run --release -p pm-testing -- library run --data <daten> --manifest library/original/manifest.toml --limit 10000
+```
+
+Dieser Lauf schreibt neben sein Manifest nach `kernel/library/original/`, unabhängig vom bisherigen Vergleich aufbereiteter Programme. Beide verwenden dieselbe feste Dataset-Revision und dieselbe ID-Auswahl. Der ursprüngliche Vergleich benötigt vier Dateien (etwa 13,4 GB, teilweise gemeinsam mit dem aufbereiteten Vergleich). Seine Kennzahlen sind wegen der anderen Eingangsdaten und Referenzen nicht direkt mit denen des aufbereiteten Vergleichs vergleichbar. `--out <verzeichnis>` überschreibt für beide das Ausgabeziel. Ein einzelnes Programm mit ursprünglichen Sketch-Daten lässt sich mit `cargo run --release -p pm-testing -- translate --sketches sketch-info.json < programm.fs > teil.purr` exportieren.
+
 `cargo test -p pm-protocol` schreibt dabei die TypeScript-Typen des Protokolls nach `app/packages/protocol/src/generated`; `npm run generate` in `app/` erzeugt sie samt Index neu.
 
 UI, im Verzeichnis `app/`:

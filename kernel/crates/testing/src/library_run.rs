@@ -55,17 +55,22 @@ pub fn worker(manifest: &LibraryManifest, data: &Path) -> Result<(), String> {
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
         let id = line.map_err(|e| format!("cannot read an id: {e}"))?;
-        let result = match (library.program(&id), library.reference(&id)) {
-            (Ok(program), Ok(reference)) => {
+        let result = match (library.program(&id), library.reference(&id), library.sketches(&id)) {
+            (Ok(program), Ok(reference), Ok(sketches)) => {
                 // A report that cannot be written only costs the parent its patience: it times the part out.
                 let mut started = |stage: BuildStage| {
                     let _ = writeln!(stdout, "{STAGE}{stage:?}").and_then(|()| stdout.flush());
                 };
-                build(&id, &program, &reference, &bugs, &mut started)
+                build(&id, &program, sketches.as_ref(), &reference, &bugs, &mut started)
             }
-            (Err(reason), _) | (_, Err(reason)) => LibraryResult {
+            (Err(reason), _, _) | (_, Err(reason), _) => LibraryResult {
                 id: id.clone(),
                 outcome: LibraryOutcome::Crash { reason },
+                time: 0.0,
+            },
+            (_, _, Err(reason)) => LibraryResult {
+                id: id.clone(),
+                outcome: LibraryOutcome::TranslationFailed { reason },
                 time: 0.0,
             },
         };
@@ -94,16 +99,17 @@ pub fn select(all: &[String], given: &[String], limit: Option<usize>) -> Vec<Str
 }
 
 /// Runs `ids` in `jobs` workers of the executable `exe` on the data in `data` and returns the results in the order
-/// of the ids; prints the progress to standard error.
-pub fn run(exe: &Path, data: &Path, ids: Vec<String>, jobs: usize) -> Vec<LibraryResult> {
+/// of the ids; prints the progress to standard error. Every worker reads the same explicit `manifest`, including its
+/// optional source metadata, so a custom audit cannot silently use the default references.
+pub fn run(exe: &Path, data: &Path, manifest: &Path, ids: Vec<String>, jobs: usize) -> Vec<LibraryResult> {
     let total = ids.len();
     let queue = Arc::new(Mutex::new(ids.into_iter().collect::<VecDeque<String>>()));
     let results = Arc::new(Mutex::new(Vec::with_capacity(total)));
     let threads: Vec<_> = (0..jobs.max(1))
         .map(|_| {
             let (queue, results) = (queue.clone(), results.clone());
-            let (exe, data) = (exe.to_path_buf(), data.to_path_buf());
-            thread::spawn(move || serve(&exe, &data, &queue, &results, total))
+            let (exe, data, manifest) = (exe.to_path_buf(), data.to_path_buf(), manifest.to_path_buf());
+            thread::spawn(move || serve(&exe, &data, &manifest, &queue, &results, total))
         })
         .collect();
     for t in threads {
@@ -124,10 +130,12 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(exe: &Path, data: &Path) -> Option<Worker> {
+    fn start(exe: &Path, data: &Path, manifest: &Path) -> Option<Worker> {
         let mut child = Command::new(exe)
             .args(["library", "worker", "--data"])
             .arg(data)
+            .arg("--manifest")
+            .arg(manifest)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -212,7 +220,14 @@ fn await_result(lines: &Receiver<String>, timeout: Duration) -> Awaited {
 
 /// Takes parts from the queue until it is empty, each in the current worker, starting a new one after a timeout or a
 /// crash.
-fn serve(exe: &Path, data: &Path, queue: &Mutex<VecDeque<String>>, results: &Mutex<Vec<LibraryResult>>, total: usize) {
+fn serve(
+    exe: &Path,
+    data: &Path,
+    manifest: &Path,
+    queue: &Mutex<VecDeque<String>>,
+    results: &Mutex<Vec<LibraryResult>>,
+    total: usize,
+) {
     let mut worker: Option<Worker> = None;
     loop {
         let Some(id) = queue.lock().unwrap_or_else(PoisonError::into_inner).pop_front() else {
@@ -220,7 +235,7 @@ fn serve(exe: &Path, data: &Path, queue: &Mutex<VecDeque<String>>, results: &Mut
         };
         let current = match worker.take() {
             Some(w) => Some(w),
-            None => Worker::start(exe, data),
+            None => Worker::start(exe, data, manifest),
         };
         let result = match current {
             Some(mut w) => {

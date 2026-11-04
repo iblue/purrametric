@@ -11,6 +11,11 @@
 //! ([`crate::FeatureScriptTranslator`]), every body checked in full, the STEP read as the reference, and the bodies
 //! compared with the reference by count, volume, area and centroid, with the tolerances of the part tests. The
 //! outcome is one of [`LibraryOutcome`].
+//!
+//! Input/reference pairs are explicit manifests: the default audits processed programs against their processed STEP
+//! exports. The original-model audit adds the source sketches that restore omitted circle directions and compares
+//! against original STEP files. These audits keep separate results; changing one does not reclassify the other's
+//! baseline. Missing or conflicting source directions are unsupported when a query needs them.
 
 use std::cmp::Ordering;
 use std::fs::{self, File};
@@ -32,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
+use crate::SketchSources;
 use crate::runner::{AREA_TOLERANCE, BugFiles, FailedFeature, SHAPE_DISTANCE, failure, figures, violation};
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, TranslationError};
@@ -76,6 +82,10 @@ pub struct LibraryManifest {
     pub references: LibraryFile,
     /// The list of the parts without duplicates, as a JSON array of ids.
     pub unique: LibraryFile,
+    /// Original sketch metadata retaining the circle directions omitted from flattened programs. Optional for
+    /// libraries whose programs already use canonical directions; the original-model audit includes it.
+    #[serde(default)]
+    pub sketches: Option<LibraryFile>,
 }
 
 /// A file of the data set: its path in the data set and the SHA-256 of its content in hexadecimal.
@@ -86,6 +96,10 @@ pub struct LibraryFile {
     pub path: String,
     /// The SHA-256 of the file, 64 hexadecimal digits in lower case.
     pub sha256: String,
+    /// The root directory of entries inside an archive, if different from the default for its input kind.
+    /// Has no effect for a file that is not an archive.
+    #[serde(default)]
+    pub root: Option<String>,
 }
 
 impl LibraryManifest {
@@ -104,10 +118,17 @@ impl LibraryManifest {
         let mut command = Command::new(DOWNLOADER);
         command
             .args(["download", &self.dataset])
-            .args([&self.programs, &self.references, &self.unique].map(|f| &f.path))
+            .args(self.files().map(|f| &f.path))
             .args(["--repo-type", "dataset", "--revision", &self.revision, "--local-dir"])
             .arg(data);
         command
+    }
+
+    /// Every input of this fixed dataset revision, including optional source metadata when configured.
+    fn files(&self) -> impl Iterator<Item = &LibraryFile> {
+        [&self.programs, &self.references, &self.unique]
+            .into_iter()
+            .chain(self.sketches.iter())
     }
 
     /// Checks the files of the manifest in `data` against their checksums.
@@ -118,7 +139,7 @@ impl LibraryManifest {
     /// # Cost
     /// Reads every file once: about a minute for the archives of the library.
     pub fn verify(&self, data: &Path) -> Result<(), String> {
-        for file in [&self.programs, &self.references, &self.unique] {
+        for file in self.files() {
             let path = data.join(&file.path);
             let mut reader = File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
             let mut hasher = Sha256::new();
@@ -145,10 +166,57 @@ impl LibraryManifest {
     }
 }
 
-/// The archives of the library opened for reading the parts.
+/// One opened archive with its declared entry root. Byte reads and missing-record handling are shared by the
+/// program, reference and metadata readers, so that selecting an original source never guesses an archive layout.
+/// Invariant: `root` identifies the directory containing the chunk directories. Established by `open`.
+struct LibraryArchive {
+    archive: ZipArchive<BufReader<File>>,
+    root: String,
+}
+
+impl LibraryArchive {
+    /// Opens the archive, using its manifest root or the standard layout of this input kind.
+    fn open(file: &LibraryFile, data: &Path, default_root: &str) -> Result<Self, String> {
+        let path = data.join(&file.path);
+        let reader = File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let archive =
+            ZipArchive::new(BufReader::new(reader)).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Ok(Self {
+            archive,
+            root: file.root.as_deref().unwrap_or(default_root).to_string(),
+        })
+    }
+
+    /// Reads one entry; a missing record is distinct from an archive or read error.
+    fn bytes(&mut self, id: &str, extension: &str) -> Result<Option<Vec<u8>>, String> {
+        let path = format!("{}/{}/{id}.{extension}", self.root, chunk(id));
+        let mut entry = match self.archive.by_name(&path) {
+            Ok(entry) => entry,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(format!("cannot open {path}: {e}")),
+        };
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("cannot read {path}: {e}"))?;
+        Ok(Some(bytes))
+    }
+
+    /// Reads UTF-8 text without copying the byte buffer; invalid text remains a read error.
+    fn text(&mut self, id: &str, extension: &str) -> Result<Option<String>, String> {
+        self.bytes(id, extension)?
+            .map(|bytes| String::from_utf8(bytes).map_err(|e| format!("invalid text for {id}: {e}")))
+            .transpose()
+    }
+}
+
+/// The archives of the library opened for reading the parts. Entries use their manifest's archive roots and the
+/// library's chunked identifiers; absent optional metadata stays distinct from a missing record in a declared source.
+/// Established by [`Library::open`].
 pub struct Library {
-    programs: ZipArchive<BufReader<File>>,
-    references: ZipArchive<BufReader<File>>,
+    programs: LibraryArchive,
+    references: LibraryArchive,
+    sketches: Option<LibraryArchive>,
     ids: Vec<String>,
 }
 
@@ -159,21 +227,21 @@ impl Library {
     /// A text for the developer if a file cannot be opened or read.
     ///
     /// # Cost
-    /// Reads the directories of the two archives and the list of parts: a few hundred milliseconds.
+    /// Reads the directories of the archives and the list of parts: a few hundred milliseconds.
     pub fn open(manifest: &LibraryManifest, data: &Path) -> Result<Library, String> {
-        let archive = |file: &LibraryFile| {
-            let path = data.join(&file.path);
-            let reader = File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-            ZipArchive::new(BufReader::new(reader)).map_err(|e| format!("cannot read {}: {e}", path.display()))
-        };
         let unique = data.join(&manifest.unique.path);
         let text = fs::read_to_string(&unique).map_err(|e| format!("cannot read {}: {e}", unique.display()))?;
         let mut ids: Vec<String> =
             serde_json::from_str(&text).map_err(|e| format!("{} is no list of ids: {e}", unique.display()))?;
         ids.sort();
         Ok(Library {
-            programs: archive(&manifest.programs)?,
-            references: archive(&manifest.references)?,
+            programs: LibraryArchive::open(&manifest.programs, data, "featurescript_fp")?,
+            references: LibraryArchive::open(&manifest.references, data, "step")?,
+            sketches: manifest
+                .sketches
+                .as_ref()
+                .map(|file| LibraryArchive::open(file, data, "sketch_raw"))
+                .transpose()?,
             ids,
         })
     }
@@ -188,13 +256,28 @@ impl Library {
     /// # Errors
     /// A text for the developer if the archive has no such program or it is no text.
     pub fn program(&mut self, id: &str) -> Result<String, String> {
-        let mut text = String::new();
-        self.programs
-            .by_name(&format!("featurescript_fp/{}/{id}.txt", chunk(id)))
-            .map_err(|e| format!("no program {id}: {e}"))?
-            .read_to_string(&mut text)
-            .map_err(|e| format!("cannot read the program {id}: {e}"))?;
-        Ok(text)
+        self.programs.text(id, "txt")?.ok_or_else(|| format!("no program {id}"))
+    }
+
+    /// The original sketch metadata of `id`, or none when the manifest declares no source archive. A missing
+    /// record is an empty source: queries requiring an omitted direction are then explicitly unsupported.
+    ///
+    /// # Preconditions
+    /// `id` is an identifier of the library.
+    ///
+    /// # Errors
+    /// A text for the developer if a record cannot be read or its JSON is invalid.
+    ///
+    /// # Cost
+    /// Reads and deserializes the metadata of one model, with one allocation per source primitive.
+    pub fn sketches(&mut self, id: &str) -> Result<Option<SketchSources>, String> {
+        let Some(archive) = self.sketches.as_mut() else {
+            return Ok(None);
+        };
+        match archive.text(id, "json")? {
+            Some(text) => SketchSources::read(&text).map(Some),
+            None => Ok(Some(SketchSources::default())),
+        }
     }
 
     /// The STEP file of the part `id`.
@@ -202,13 +285,9 @@ impl Library {
     /// # Errors
     /// A text for the developer if the archive has no such file.
     pub fn reference(&mut self, id: &str) -> Result<Vec<u8>, String> {
-        let mut bytes = Vec::new();
         self.references
-            .by_name(&format!("step/{}/{id}.step", chunk(id)))
-            .map_err(|e| format!("no reference {id}: {e}"))?
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("cannot read the reference {id}: {e}"))?;
-        Ok(bytes)
+            .bytes(id, "step")?
+            .ok_or_else(|| format!("no reference {id}"))
     }
 }
 
@@ -330,6 +409,11 @@ pub enum BuildStage {
 /// Builds the part `id` from `program`, checks it and compares it with the STEP `reference`; the reproduction files
 /// of bugs go to the directory `bugs`. Panics outside the boundary of a feature (in the translator, the reading of
 /// the reference or the measuring) are caught and become the outcome. `started` gets every stage when it begins.
+/// With `sketches`, omitted circle directions are restored before resolving queries.
+///
+/// # Preconditions
+/// `reference` describes the same input version as `program` and `sketches`: original metadata is paired with an
+/// original reference, or neither is used for an audit of processed programs.
 ///
 /// # Cost
 /// The translation with one regeneration per feature, the full check and the mass properties of every body of the
@@ -337,12 +421,15 @@ pub enum BuildStage {
 pub fn build(
     id: &str,
     program: &str,
+    sketches: Option<&SketchSources>,
     reference: &[u8],
     bugs: &Path,
     started: &mut dyn FnMut(BuildStage),
 ) -> LibraryResult {
     let start = Instant::now();
-    let outcome = match catch_unwind(AssertUnwindSafe(|| outcome(id, program, reference, bugs, started))) {
+    let outcome = match catch_unwind(AssertUnwindSafe(|| {
+        outcome(id, program, sketches, reference, bugs, started)
+    })) {
         Ok(outcome) => outcome,
         Err(panic) => LibraryOutcome::Crash {
             reason: format!("panic: {}", panic_text(panic.as_ref())),
@@ -376,12 +463,15 @@ pub fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
 fn outcome(
     id: &str,
     program: &str,
+    sketches: Option<&SketchSources>,
     reference: &[u8],
     bugs: &Path,
     started: &mut dyn FnMut(BuildStage),
 ) -> LibraryOutcome {
     let sink = Arc::new(BugFiles::new(bugs.to_path_buf(), id.to_string()));
-    let translation = match FeatureScriptTranslator.translate(program, sink, &mut |f| started(BuildStage::Feature(f))) {
+    let translation = match FeatureScriptTranslator
+        .translate_with_sketches(program, sketches, sink, &mut |f| started(BuildStage::Feature(f)))
+    {
         Ok(translation) => translation,
         Err(TranslationError::Unsupported(reason)) => return LibraryOutcome::Unsupported { reason },
         Err(TranslationError::Query(reason) | TranslationError::Syntax(reason)) => {
@@ -874,7 +964,7 @@ mod tests {
     fn a_part_is_correct_built_or_failed_by_how_it_compares_with_its_reference() {
         let bugs = directory("build");
         let outcome =
-            |program: &str, reference: &[u8]| build("00010001", program, reference, &bugs, &mut |_| {}).outcome;
+            |program: &str, reference: &[u8]| build("00010001", program, None, reference, &bugs, &mut |_| {}).outcome;
         assert_eq!(outcome(&block(5.0, ""), BOX), LibraryOutcome::Correct);
         assert!(
             matches!(outcome(&block(6.0, ""), BOX), LibraryOutcome::Built { reason } if reason.starts_with("volume")),
@@ -911,7 +1001,9 @@ mod tests {
             }
         );
         let mut stages = Vec::new();
-        let result = build("00010001", &block(5.0, ""), BOX, &bugs, &mut |stage| stages.push(stage));
+        let result = build("00010001", &block(5.0, ""), None, BOX, &bugs, &mut |stage| {
+            stages.push(stage)
+        });
         assert_eq!(result.id, "00010001");
         assert!(result.time >= 0.0);
         assert_eq!(
@@ -920,7 +1012,9 @@ mod tests {
             "the sketch, the extrude, the comparison"
         );
         let mut stages = Vec::new();
-        build("00010001", &block(0.0, ""), BOX, &bugs, &mut |stage| stages.push(stage));
+        build("00010001", &block(0.0, ""), None, BOX, &bugs, &mut |stage| {
+            stages.push(stage)
+        });
         assert_eq!(
             stages,
             [BuildStage::Feature(0), BuildStage::Feature(1)],
@@ -961,6 +1055,7 @@ mod tests {
         let file = |path: &str| LibraryFile {
             path: path.to_string(),
             sha256: sha256(&fs::read(data.join(path)).expect("reads")),
+            root: None,
         };
         LibraryManifest {
             dataset: "owner/set".to_string(),
@@ -968,6 +1063,7 @@ mod tests {
             programs: file("programs.zip"),
             references: file("references.zip"),
             unique: file("unique.json"),
+            sketches: None,
         }
     }
 
@@ -1010,6 +1106,69 @@ mod tests {
         assert!(Library::open(&manifest, &data).is_err(), "no list of ids");
         fs::remove_file(data.join("programs.zip")).expect("removes");
         assert!(Library::open(&manifest, &data).is_err(), "no archive");
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn original_archives_use_their_declared_roots_and_missing_or_invalid_metadata_is_explicit() {
+        let data = directory("original-sources");
+        let mut manifest = data_set(&data);
+        let mut flat = Library::open(&manifest, &data).expect("opens without metadata");
+        assert!(flat.sketches("00010001").expect("no archive").is_none());
+        archive(&data.join("references.zip"), &[("step_abc/0001/00010001.step", BOX)]);
+        manifest.references.root = Some("step_abc".to_string());
+        manifest.references.sha256 = sha256(&fs::read(data.join("references.zip")).expect("reference archive"));
+        let metadata = br#"{"sketches":[{"entities":[{"sketchEntityType":"skCircle","isConstruction":false,
+            "geometry":{"center2d":{"x":0.0,"y":0.0},"radius":0.001,"clockWise":true}}]}]}"#;
+        archive(
+            &data.join("sketches.zip"),
+            &[
+                ("original_sketches/0001/00010001.json", metadata),
+                ("original_sketches/0002/00020001.json", b"not JSON"),
+            ],
+        );
+        manifest.sketches = Some(LibraryFile {
+            path: "sketches.zip".to_string(),
+            root: Some("original_sketches".to_string()),
+            sha256: sha256(&fs::read(data.join("sketches.zip")).expect("source archive")),
+        });
+        assert_eq!(manifest.verify(&data), Ok(()));
+        let mut library = Library::open(&manifest, &data).expect("all archives open");
+        assert_eq!(
+            library.reference("00010001"),
+            Ok(BOX.to_vec()),
+            "original root selected explicitly"
+        );
+        let calls = crate::read_program(
+            r#"precondition{}{
+            var sketch = newSketch(context, id + "F0", {"sketchPlane":qUnion([])});
+            skCircle(sketch, "E0", {"center":v(0,0)*mm,"radius":1*mm}); skSolve(sketch);
+        }"#,
+        )
+        .expect("program");
+        let sources = library
+            .sketches("00010001")
+            .expect("valid source")
+            .expect("declared archive");
+        assert_eq!(sources.directions(&calls)["F0"]["E0"], Some(true));
+        let missing = library
+            .sketches("00030001")
+            .expect("missing is unknown")
+            .expect("declared archive");
+        assert_eq!(missing.directions(&calls)["F0"]["E0"], None);
+        assert!(
+            library
+                .sketches("00020001")
+                .expect_err("invalid JSON")
+                .starts_with("invalid sketch metadata")
+        );
+        manifest.sketches.as_mut().expect("declared").sha256 = sha256(b"changed");
+        assert!(
+            manifest
+                .verify(&data)
+                .expect_err("metadata is verified too")
+                .contains("sketches.zip has the checksum")
+        );
         let _ = fs::remove_dir_all(&data);
     }
 
@@ -1165,6 +1324,7 @@ mod tests {
         let file = |path: &str| LibraryFile {
             path: path.to_string(),
             sha256: String::new(),
+            root: None,
         };
         let manifest = LibraryManifest {
             dataset: "owner/set".to_string(),
@@ -1172,7 +1332,10 @@ mod tests {
             programs: file("p.zip"),
             references: file("r.zip"),
             unique: file("u.json"),
+            sketches: None,
         };
+        let mut manifest = manifest;
+        manifest.sketches = Some(file("s.zip"));
         let command = manifest.download(Path::new("/data"));
         assert_eq!(command.get_program(), DOWNLOADER);
         let args: Vec<&str> = command.get_args().filter_map(|a| a.to_str()).collect();
@@ -1184,6 +1347,7 @@ mod tests {
                 "p.zip",
                 "r.zip",
                 "u.json",
+                "s.zip",
                 "--repo-type",
                 "dataset",
                 "--revision",

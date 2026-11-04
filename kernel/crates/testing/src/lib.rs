@@ -22,6 +22,7 @@ mod featurescript;
 mod intersection;
 mod library;
 mod runner;
+mod sketch_sources;
 mod test;
 mod translator;
 
@@ -35,6 +36,7 @@ pub use library::{
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
 pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
+pub use sketch_sources::SketchSources;
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,
 };

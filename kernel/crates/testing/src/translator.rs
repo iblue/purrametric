@@ -72,6 +72,7 @@ use pm_sketch::{
 use pm_topology::BodyRef;
 
 use crate::featurescript::{Call, Expr, read_program};
+use crate::sketch_sources::{CircleDirections, SketchSources};
 
 /// The most orders of the intersections named by their order in the queries of one extrude that the translation
 /// tries (see `Builder::regions`): 4! for four intersections of one pair, or two pairs of two and one of three. The
@@ -81,7 +82,7 @@ const MAX_INTERSECTION_ORDERS: usize = 24;
 /// The distance within which two ends of entities of a program are one point of its sketch: the minimum size of an
 /// edge at the linear resolution, `MIN_FEATURE_FACTOR` · `LINEAR_RESOLUTION`, 10⁻⁴ mm. A gap narrower than that is no
 /// edge the kernel could build between them; see `OpenSketch::end`.
-const JOIN_DISTANCE: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+pub(crate) const JOIN_DISTANCE: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// Why a program cannot be translated.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,7 +118,12 @@ impl FeatureScriptTranslator {
     /// takes in the part, e.g. so that a caller can give every feature its own timeout.
     ///
     /// Decision: a callback, not a translation that returns after each feature. The caller only watches; the
-    /// translation stays one call that the library and the tests use alike.
+    /// translation stays one call that the library and the tests use alike. Circles and their query senses are those
+    /// supplied by the program, using canonical counterclockwise circles. To restore directions omitted while
+    /// flattening an original model, use [`Self::translate_with_sketches`].
+    ///
+    /// # Preconditions
+    /// None.
     ///
     /// # Errors
     /// [`TranslationError`] for a program that is not supported, a query that does not resolve, or a program that
@@ -128,6 +134,28 @@ impl FeatureScriptTranslator {
     pub fn translate(
         &self,
         program: &str,
+        sink: Arc<dyn BugSink>,
+        started: &mut dyn FnMut(usize),
+    ) -> Result<Translation, TranslationError> {
+        self.translate_with_sketches(program, None, sink, started)
+    }
+
+    /// Translates a flattened program with the original sketch metadata, preserving the circle directions that
+    /// flattening omitted. The kernel's circles stay canonical; query sides and ends are mapped to that direction.
+    ///
+    /// # Preconditions
+    /// `sources`, when supplied, describes the original sketches of this program.
+    ///
+    /// # Errors
+    /// Those of [`Self::translate`]; [`TranslationError::Unsupported`] if a query needs a circle direction whose
+    /// source is missing or ambiguous. No direction is inferred from an entity's generated name.
+    ///
+    /// # Cost
+    /// That of [`Self::translate`], plus matching source primitives once before translating the features.
+    pub fn translate_with_sketches(
+        &self,
+        program: &str,
+        sources: Option<&SketchSources>,
         sink: Arc<dyn BugSink>,
         started: &mut dyn FnMut(usize),
     ) -> Result<Translation, TranslationError> {
@@ -149,6 +177,8 @@ impl FeatureScriptTranslator {
             }
         }
         let mut builder = Builder {
+            circle_directions: sources.map(|s| s.directions(&calls)),
+            entity_directions: BTreeMap::new(),
             imprinted,
             part: Part::new(sink),
             features: BTreeMap::new(),
@@ -198,6 +228,11 @@ struct OpenSketch {
 /// The state of a translation.
 struct Builder<'a> {
     part: Part,
+    /// Original circle directions, before canonicalization, by the ids in the flattened program.
+    circle_directions: Option<CircleDirections>,
+    /// The same direction by the kernel entity name, for edges inherited from earlier features. Missing entries
+    /// are non-circular entities; an unknown circle stays `None` and is refused when a query needs its direction.
+    entity_directions: BTreeMap<Name, Option<bool>>,
     /// Per id of a feature of the program the name of the feature of the kernel.
     features: BTreeMap<String, Name>,
     /// Per id of a feature of the program the names of the further features of the kernel it became, e.g. the
@@ -367,11 +402,18 @@ impl Builder<'_> {
                 }));
             }
         };
-        let entities = open
+        let entities: BTreeMap<String, Name> = open
             .entities
             .into_iter()
             .map(|(id, edit)| (id, names[edit][0].clone()))
             .collect();
+        if let Some(directions) = self.circle_directions.as_ref().and_then(|d| d.get(&open.id)) {
+            for (id, direction) in directions {
+                if let Some(entity) = entities.get(id) {
+                    self.entity_directions.insert(entity.clone(), *direction);
+                }
+            }
+        }
         self.sketches.insert(open.id.clone(), entities);
         if let Some(own) = own {
             self.own_regions.insert(open.id.clone(), own);
@@ -428,6 +470,7 @@ impl Builder<'_> {
                     curve: edge.curve().clone(),
                     t0: edge.t0(),
                     t1: edge.t1(),
+                    source_reversed: self.swept_edge_direction(edge),
                 });
             }
         }
@@ -438,6 +481,16 @@ impl Builder<'_> {
             derived,
         };
         Some((edit, FaceEdges { frame, edges: pieces }))
+    }
+
+    /// The source's direction against the kernel's canonical direction. Non-circular entities and programs without
+    /// source metadata keep their supplied direction; an unresolved source circle cannot decide a query's side.
+    fn source_reversed(&self, entity: &Name) -> Result<bool, TranslationError> {
+        self.entity_directions
+            .get(entity)
+            .copied()
+            .unwrap_or(Some(false))
+            .ok_or_else(|| unsupported("a circle direction missing or ambiguous in the source sketches"))
     }
 
     /// The entity of the sketch `id` that its imprint ([`Builder::imprint`]) projected from the one edge of the model
@@ -466,6 +519,31 @@ impl Builder<'_> {
         }
     }
 
+    /// The common source direction of the entities whose side faces border a swept cap edge. The orientation of
+    /// these edges is inherited from the sketch curves. A disagreement remains unknown rather than selecting one.
+    fn swept_edge_direction(&self, edge: pm_topology::EdgeRef<'_>) -> Option<bool> {
+        let mut direction = None;
+        for face in edge.faces() {
+            for part in face_parts(face.name()) {
+                if let NameBody::Created {
+                    role: Token::Side,
+                    sources,
+                    ..
+                } = part.body()
+                {
+                    for source in sources {
+                        let next = self.entity_directions.get(source).copied().unwrap_or(Some(false))?;
+                        if direction.is_some_and(|previous| previous != next) {
+                            return None;
+                        }
+                        direction = Some(next);
+                    }
+                }
+            }
+        }
+        direction.or(Some(false))
+    }
+
     /// True if the segment `segment` of a region of the sketch `id` lies on an edge of the face the sketch imprints
     /// ([`Builder::imprint`]), swept from an entity by an extrude or a revolve, whose curve runs against the entity of
     /// the segment.
@@ -484,29 +562,39 @@ impl Builder<'_> {
     ///
     /// # Cost
     /// Per edge of the face a projection of the middle of the segment.
-    fn runs_against_face(&self, id: &str, segment: &SketchSegment) -> bool {
+    fn runs_against_face(&self, id: &str, segment: &SketchSegment) -> Result<bool, TranslationError> {
         let Some(face) = self.face_edges.get(id) else {
-            return false;
+            return Ok(false);
         };
         let t = 0.5 * (segment.t0 + segment.t1);
         let middle = face.frame.global(segment.curve.eval(t));
         let Some(direction) = segment.curve.derivative(t).normalized() else {
-            return false;
+            return Ok(false);
         };
-        face.edges.iter().any(|edge| {
+        for edge in &face.edges {
             let (s, distance) = edge.curve.project(middle, edge.t0, edge.t1);
             let on = match compare_with_tolerance(distance, 0.0, MAX_LOCAL_TOL) {
                 Comparison::Less | Comparison::Within => true,
                 Comparison::Greater => false,
             };
+            if !on {
+                continue;
+            }
             let Some(tangent) = face.frame.local_vector(edge.curve.derivative(s)).normalized() else {
-                return false;
+                continue;
             };
-            on && match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
+            let against = match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
                 Comparison::Less => true,
                 Comparison::Greater | Comparison::Within => false,
+            };
+            let inherited = edge
+                .source_reversed
+                .ok_or_else(|| unsupported("an inherited circle direction ambiguous in the source sketches"))?;
+            if (against != inherited) != self.source_reversed(&segment.entity)? {
+                return Ok(true);
             }
-        })
+        }
+        Ok(false)
     }
 
     fn extrude(&mut self, args: &[Expr]) -> Step {
@@ -1490,10 +1578,19 @@ impl Builder<'_> {
     fn imprint_region(&self, id: &str, edges: &[ImprintEdge]) -> Result<Vec<Name>, TranslationError> {
         let regions = self.sketch_regions(id)?;
         let against = |s: &SketchSegment| self.runs_against_face(id, s);
-        let matching: Vec<&Region> = regions
-            .iter()
-            .filter(|r| edges.iter().all(|e| e.bounds(r, &against)))
-            .collect();
+        let mut matching = Vec::new();
+        for region in regions {
+            let mut matches = true;
+            for edge in edges {
+                if !edge.bounds(region, &against)? {
+                    matches = false;
+                    break;
+                }
+            }
+            if matches {
+                matching.push(region);
+            }
+        }
         match matching.as_slice() {
             [one] => return Ok(vec![one.name.clone()]),
             [first, rest @ ..] => {
@@ -1695,6 +1792,7 @@ impl Builder<'_> {
             let Some(entity) = entities.get(entity).cloned() else {
                 return Ok(None);
             };
+            let reversed = self.source_reversed(&entity)?;
             let edge_data = match edge {
                 Expr::Call(_, args) => args.get(3),
                 _ => None,
@@ -1786,20 +1884,22 @@ impl Builder<'_> {
                 }
                 vertices.push(ImprintVertex {
                     points,
-                    at_end: compare_exact(
+                    at_end: (compare_exact(
                         vertex_sense,
                         0.0,
                         "a value as the program gives it: its sign is a datum of the program, not a measurement",
-                    ) == Ordering::Greater,
+                    ) == Ordering::Greater)
+                        != reversed,
                 });
             }
             edges.push(ImprintEdge {
                 entity,
-                side: if compare_exact(
+                side: if (compare_exact(
                     sense,
                     0.0,
                     "a value as the program gives it: its sign is a datum of the program, not a measurement",
-                ) == Ordering::Greater
+                ) == Ordering::Greater)
+                    != reversed
                 {
                     RegionSide::Left
                 } else {
@@ -2090,6 +2190,8 @@ struct FaceEdge {
     t0: f64,
     /// The end of the range of the edge.
     t1: f64,
+    /// The orientation of its original source curve against the kernel's canonical curve.
+    source_reversed: Option<bool>,
 }
 
 /// A piece of an entity that an imprint face query names as a boundary of its region.
@@ -2115,25 +2217,37 @@ impl ImprintEdge {
     /// True if a loop of `region` runs along a piece of the entity with the region on the side, with the vertices
     /// at the ends of the piece; the side seen in the direction of the edge of the face the piece lies on where
     /// `against` says that runs against the entity.
-    fn bounds(&self, region: &Region, against: &impl Fn(&SketchSegment) -> bool) -> bool {
-        region.loops.iter().any(|l| {
-            l.segments.iter().enumerate().any(|(i, s)| {
-                // The region lies to the left of its loops: on the left of the entity where the loop runs along it,
-                // or of the edge of the face it lies on where that runs against it (`against`).
-                if s.entity != self.entity || s.reversed != ((self.side == RegionSide::Right) != against(s)) {
-                    return false;
+    fn bounds(
+        &self,
+        region: &Region,
+        against: &impl Fn(&SketchSegment) -> Result<bool, TranslationError>,
+    ) -> Result<bool, TranslationError> {
+        for lane in &region.loops {
+            for (i, segment) in lane.segments.iter().enumerate() {
+                if segment.entity != self.entity
+                    || segment.reversed != ((self.side == RegionSide::Right) != against(segment)?)
+                {
+                    continue;
                 }
-                self.vertices.iter().all(|v| {
-                    let Some(&first) = l.corners.get(i) else {
+                let matches = self.vertices.iter().all(|vertex| {
+                    let Some(&first) = lane.corners.get(i) else {
                         return false;
                     };
-                    let second = l.corners[(i + 1) % l.corners.len()];
-                    let (start, end) = if s.reversed { (second, first) } else { (first, second) };
-                    let corner = if v.at_end { end } else { start };
-                    v.points.iter().any(|p| p.coincides(corner, LINEAR_RESOLUTION))
-                })
-            })
-        })
+                    let second = lane.corners[(i + 1) % lane.corners.len()];
+                    let (start, end) = if segment.reversed {
+                        (second, first)
+                    } else {
+                        (first, second)
+                    };
+                    let corner = if vertex.at_end { end } else { start };
+                    vertex.points.iter().any(|p| p.coincides(corner, LINEAR_RESOLUTION))
+                });
+                if matches {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -3593,6 +3707,133 @@ mod tests {
             let mut volumes = vec![expected, cylinder];
             volumes.sort_by(f64::total_cmp);
             assert_volumes(&translation, &volumes);
+        }
+    }
+
+    /// Original source sketches consisting of circles; their coordinates in the source schema are metres.
+    fn circle_sources(sketches: &[&[(f64, f64, f64, bool)]]) -> SketchSources {
+        let sketches: Vec<_> = sketches
+            .iter()
+            .map(|circles| {
+                let entities: Vec<_> = circles
+                    .iter()
+                    .map(|&(x, y, radius, clockwise)| {
+                        serde_json::json!({
+                            "sketchEntityType": "skCircle", "isConstruction": false,
+                            "geometry": {"center2d": {"x": x / 1000.0, "y": y / 1000.0},
+                                "radius": radius / 1000.0, "clockWise": clockwise}
+                        })
+                    })
+                    .collect();
+                serde_json::json!({"entities": entities})
+            })
+            .collect();
+        SketchSources::read(&serde_json::json!({"sketches": sketches}).to_string()).expect("source metadata")
+    }
+
+    #[test]
+    fn opposite_source_circle_directions_cut_two_holes_instead_of_the_surrounding_region() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let circles = "skCircle(sketch, \"E4\", {\"center\": v(5, 5) * mm, \"radius\": 1 * mm});\n\
+                       skCircle(sketch, \"E5\", {\"center\": v(15, 5) * mm, \"radius\": 1 * mm});";
+        let source = circle_sources(&[&[(5.0, 5.0, 1.0, false), (15.0, 5.0, 1.0, true)]]);
+        let entities = union(&[imprint_face("E4", 1.0, ""), imprint_face("E5", -1.0, "")]).replace("F0.", "F2.");
+        let statements = format!(
+            "{}\nextrude(context, id + \"F3\", {{\"entities\": {entities}, \
+            \"operationType\": NewBodyOperationType.REMOVE, \"oppositeDirection\": true, \"depth\": 5 * mm}});",
+            on_cap(&base, false, circles)
+        );
+        let got = FeatureScriptTranslator
+            .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
+            .expect("translated");
+        assert!(got.result.is_ok(), "{:?}", got.result);
+        assert_volumes(&got, &[1000.0 - 10.0 * std::f64::consts::PI]);
+        let canonical = translate(&statements.replace("-1.0", "1.0")).expect("canonical queries");
+        assert_eq!(
+            volumes(&canonical),
+            volumes(&got),
+            "canonical circles describe the same two holes"
+        );
+        let failure = FeatureScriptTranslator.translate_with_sketches(
+            &program(&statements),
+            Some(&SketchSources::default()),
+            Arc::new(NoBugs),
+            &mut |_| {},
+        );
+        assert!(
+            matches!(failure, Err(TranslationError::Unsupported(reason)) if reason.contains("circle direction")),
+            "missing source is refused"
+        );
+    }
+
+    #[test]
+    fn reversing_a_circle_maps_both_query_side_and_endpoint_without_forcing_the_inside() {
+        // The circle touches the top and bottom of the rectangle, separating its outside into two crescents.
+        // The endpoint at the lower touch distinguishes them; their equal volumes alone would miss a wrong end.
+        let sketch = rectangle("skCircle(sketch, \"E4\", {\"center\":v(10,5)*mm,\"radius\":5*mm});");
+        let points = [(0.0, 0.0), (0.020, 0.0), (0.020, 0.010), (0.0, 0.010)];
+        let mut entities: Vec<_> = (0..points.len())
+            .map(|i| {
+                let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                serde_json::json!({"sketchEntityType":"skLineSegment","isConstruction":false,
+                "startPosition2d":{"x":a.0,"y":a.1},"endPosition2d":{"x":b.0,"y":b.1}})
+            })
+            .collect();
+        entities.push(serde_json::json!({"sketchEntityType":"skCircle","isConstruction":false,
+            "geometry":{"center2d":{"x":0.010,"y":0.005},"radius":0.005,"clockWise":true}}));
+        let source =
+            SketchSources::read(&serde_json::json!({"sketches":[{"entities":entities}]}).to_string()).expect("source");
+        let canonical = imprint_face("E4", -1.0, &vertex("E4", "E0", None, 1.0));
+        let original = imprint_face("E4", 1.0, &vertex("E4", "E0", None, -1.0));
+        let expected =
+            translate(&format!("{sketch}\n{}", extrude("F1", &union(&[canonical]), 1.0))).expect("canonical query");
+        let statements = format!("{sketch}\n{}", extrude("F1", &union(&[original]), 1.0));
+        let got = FeatureScriptTranslator
+            .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
+            .expect("original query");
+        assert!(got.result.is_ok());
+        assert_volumes(&got, &[100.0 - std::f64::consts::PI * 25.0 / 2.0]);
+        assert!(
+            centroid(&got).coincides(centroid(&expected), LINEAR_RESOLUTION),
+            "the correct crescent, not its twin"
+        );
+    }
+
+    #[test]
+    fn an_inherited_rim_keeps_its_source_direction_while_the_new_circle_changes_direction() {
+        let base = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\": qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skCircle(sketch, \"E0\", {{\"center\": v(0, 0) * mm, \"radius\": 2 * mm}});\nskSolve(sketch);\n{}",
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let circles = "skCircle(sketch, \"E10\", {\"center\": v(0, 0) * mm, \"radius\": 2 * mm});\n\
+                       skCircle(sketch, \"E11\", {\"center\": v(0, 0) * mm, \"radius\": 4 * mm});";
+        for first in [false, true] {
+            for second in [false, true] {
+                let source = circle_sources(&[
+                    &[(0.0, 0.0, 2.0, first)],
+                    &[(0.0, 0.0, 2.0, second), (0.0, 0.0, 4.0, false)],
+                ]);
+                for start in [false, true] {
+                    // A rim inherits its orientation from the earlier extrusion, irrespective of the new circle.
+                    let canonical = format!(
+                        "{}\n{}",
+                        on_cap(&base, start, circles),
+                        extrude("F3", &imprint_of_f2("E10", if first { -1.0 } else { 1.0 }), 1.0)
+                    );
+                    let statements = format!(
+                        "{}\n{}",
+                        on_cap(&base, start, circles),
+                        extrude("F3", &imprint_of_f2("E10", 1.0), 1.0)
+                    );
+                    let expected = translate(&canonical).expect("canonical translation");
+                    let got = FeatureScriptTranslator
+                        .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
+                        .expect("source translation");
+                    assert_volumes(&got, &volumes(&expected));
+                }
+            }
         }
     }
 
