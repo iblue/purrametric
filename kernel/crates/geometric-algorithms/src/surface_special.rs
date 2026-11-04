@@ -307,6 +307,12 @@ fn plane_cone(
         .filter_map(|sign| {
             let w = w? * sign;
             let generator = z * cos + w * sin;
+            // A generator along the plane meets it at no point: the one of a parabola that runs off to infinity, whose
+            // other generator holds its vertex. Decision: by the rule for directions, not by a λ that comes out
+            // infinite: g · n of 10⁻¹⁶ by rounding gave a vertex 10¹⁵ away and failed the trace from there.
+            if generator.is_perpendicular_within(n, s, tol) {
+                return None;
+            }
             // top + λ · generator in the plane: (top + λ g − p0) · n = 0.
             let lambda = (plane.frame().origin() - top).dot(n) / generator.dot(n);
             // The distance of the apex from the plane is beyond the tolerance, and |g · n| ≤ 1: λ is too, so its sign
@@ -585,6 +591,19 @@ mod tests {
         // The same plane through (1, 0, 0) meets only the other half of the cone.
         let other = plane(Vec3::new(1.0, 0.0, 0.0), Vec3::new(c, 0.0, -s));
         assert!(intersect(&other, &k).branches.is_empty());
+    }
+
+    #[test]
+    fn a_parabola_has_no_vertex_on_the_generator_along_its_plane() {
+        let k = cone();
+        let (s, c) = sin_cos(std::f64::consts::FRAC_PI_6);
+        // Turned about the axis, the normal is perpendicular to the generator only up to a rounding, which makes the
+        // meeting of that generator with the plane a point at some 10¹⁵.
+        for step in 0..32 {
+            let (sa, ca) = sin_cos(f64::from(step) * TAU / 32.0);
+            let parallel = plane(Vec3::new(-ca, -sa, 0.0), Vec3::new(c * ca, c * sa, -s));
+            assert_eq!(intersect(&parallel, &k).branches.len(), 1, "at step {step}");
+        }
     }
 
     #[test]
