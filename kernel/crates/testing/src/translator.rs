@@ -2013,7 +2013,8 @@ impl Builder<'_> {
     /// The names of the faces in the current state that a query of a face names, at least one, sorted, for a sketch
     /// plane: any piece of a face lies in its plane.
     ///
-    /// - `COPY`, `MERGE`, `SPLIT` of a boolean: the faces the first face it derives from names.
+    /// - `COPY`, `MERGE`, `SPLIT` of a boolean: the faces the first face it derives from names; of a `SPLIT` only the
+    ///   pieces beside the faces its disambiguation names ([`Builder::pieces_beside`]).
     /// - `SWEPT_FACE` of an extrude or a revolve from entities: the faces `Side` of the feature from them.
     /// - `CAP_FACE` of an extrude or a revolve from entities, `isStart`: the faces `Start` or `End` whose regions
     ///   most of the entities bound.
@@ -2045,7 +2046,12 @@ impl Builder<'_> {
                 Expr::List(list) => list.first().ok_or_else(|| query_error("a derived face", query))?,
                 one => one,
             };
-            return self.face_names(first);
+            let pieces = self.face_names(first)?;
+            return Ok(if kind == Some("SPLIT") {
+                self.pieces_beside(pieces, data)
+            } else {
+                pieces
+            });
         }
         let criterion = self.swept_face(query)?;
         let scored: Vec<(usize, Name)> = self
@@ -2067,6 +2073,45 @@ impl Builder<'_> {
             return Err(query_error("a face named so", query));
         }
         Ok(names)
+    }
+
+    /// Of the pieces `pieces` of a face a boolean split, those beside every face the disambiguation `data` of the query
+    /// names (`TD([face, …])`): beside means sharing an edge. All pieces if the data names no face the part has, or no
+    /// piece lies beside them, since such a neighbour tells nothing about the pieces.
+    ///
+    /// Why: a sketch on a piece imprints the edges of that piece, so the regions of the sketch depend on which it is;
+    /// any piece gives the same plane, but not the same regions. Measured on the library: in 00863512 a ring added on
+    /// a cap splits it into a disc and an outer piece, and a sketch on the disc cuts a ring around it; on the outer
+    /// piece it cut the disc away with the ring. Rejected: telling the pieces by a point of the sketch, which the
+    /// query does not name.
+    ///
+    /// # Cost
+    /// The resolution of the neighbours, and per piece a search of the faces of the part and a visit of its edges.
+    fn pieces_beside(&self, pieces: Vec<Name>, data: Option<&Expr>) -> Vec<Name> {
+        let neighbours: Vec<Vec<Name>> = adjacent_queries(data)
+            .into_iter()
+            .filter_map(|q| self.face_names(q).ok())
+            .collect();
+        if neighbours.is_empty() {
+            return pieces;
+        }
+        let world = self.state().world();
+        let beside: Vec<Name> = pieces
+            .iter()
+            .filter(|&piece| {
+                world.faces().iter().any(|(id, face)| {
+                    face.name() == piece
+                        && neighbours.iter().all(|names| {
+                            world
+                                .face(id)
+                                .edges()
+                                .any(|edge| edge.faces().any(|other| names.contains(other.name())))
+                        })
+                })
+            })
+            .cloned()
+            .collect();
+        if beside.is_empty() { pieces } else { beside }
     }
 
     /// The criterion of the faces a face query of an extrude or a revolve names: `SWEPT_FACE` the face `Side` from its
@@ -2857,6 +2902,24 @@ fn order(data: Option<&Expr>) -> Option<usize> {
         },
         _ => None,
     })
+}
+
+/// The queries of the adjacent objects a topology disambiguation without senses names in the data of a query,
+/// `{"disambiguationData": [TD([q, …]), …]}`; the pairs with a sense are those of [`topology`].
+fn adjacent_queries(data: Option<&Expr>) -> Vec<&Expr> {
+    let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+        return Vec::new();
+    };
+    let mut queries = Vec::new();
+    for item in items {
+        if let Expr::Call(td, args) = item
+            && td == "TD"
+            && let [Expr::List(list)] = args.as_slice()
+        {
+            queries.extend(list.iter().filter(|q| matches!(q, Expr::Call(..))));
+        }
+    }
+    queries
 }
 
 /// The stems of the names a face has from the features that created it: of its name, or for a face a boolean merged
@@ -4302,6 +4365,51 @@ mod tests {
             "revolve(context, id + \"{id}\", {{\"entities\" : {entities}, \"axis\" : qUnion([{axis}]), \
              \"revolveType\" : {more}}});"
         )
+    }
+
+    /// A disc of radius 50 and height 10 from the circle `E0`, a ring of the radii 20 and 30 and height 5 added on its
+    /// cap, a sketch on the piece of the cap beside the side of the ring from `neighbour` with a circle of radius 25,
+    /// and a removal of what that circle bounds through the disc.
+    fn cut_on_a_piece_of_a_split_cap(neighbour: &str) -> String {
+        let cap = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false");
+        format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skCircle(sketch, \"E0\", {{\"center\": v(0, 0) * mm, \"radius\": 50 * mm}});\n\
+             skSolve(sketch);\n{}\n\
+             var sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{cap}])}});\n\
+             skCircle(sketch, \"E5\", {{\"center\": v(0, 0) * mm, \"radius\": 30 * mm}});\n\
+             skCircle(sketch, \"E6\", {{\"center\": v(0, 0) * mm, \"radius\": 20 * mm}});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : {}, \"operationType\" : NewBodyOperationType.ADD, \
+             \"depth\" : 5 * mm}});\n\
+             var sketch = newSketch(context, id + \"F4\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+             \"F3.boolean.opBoolean\", \"SPLIT\", FACE, {{\"disambiguationData\" : [TD([makeQuery(id + \"F3.opExtrude\", \
+             \"SWEPT_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F2.wireOp\", EDGE, \"{neighbour}\")])]}})])], \
+             \"derivedFrom\" : {cap}}})])}});\n\
+             skCircle(sketch, \"E7\", {{\"center\": v(0, 0) * mm, \"radius\": 25 * mm}});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F5\", {{\"entities\" : {}, \"operationType\" : NewBodyOperationType.REMOVE, \
+             \"oppositeDirection\" : true, \"depth\" : 15 * mm}});",
+            extrude("F1", ALL_REGIONS, 10.0),
+            imprint_of_f2("E5", 1.0),
+            imprint_of_f2("E7", 1.0).replace("F2.", "F4."),
+        )
+    }
+
+    #[test]
+    fn a_split_face_is_the_piece_beside_the_face_its_query_names() {
+        use std::f64::consts::PI;
+        // What stays of the disc beside the cut, with the ring on it.
+        let rest = PI * (2500.0 - 625.0) * 10.0 + PI * (900.0 - 400.0) * 5.0;
+        // On the inner piece, whose edge divides the circle's region: the cut is the ring from 20 to 25 and leaves a core.
+        let inner = translate(&cut_on_a_piece_of_a_split_cap("E6")).expect("resolves");
+        assert!(inner.result.is_ok());
+        assert_volumes(&inner, &[PI * 400.0 * 10.0, rest]);
+        // On the outer piece, the circle lies off the face: the cut is the whole disc inside it.
+        let outer = translate(&cut_on_a_piece_of_a_split_cap("E5")).expect("resolves");
+        assert!(outer.result.is_ok());
+        assert_volumes(&outer, &[rest]);
     }
 
     #[test]

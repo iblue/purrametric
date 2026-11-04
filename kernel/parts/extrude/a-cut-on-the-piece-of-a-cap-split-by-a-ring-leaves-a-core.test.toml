@@ -1,0 +1,26 @@
+description = "A disc of radius 50 and height 10, a ring of the radii 20 and 30 and height 5 added on its cap, which splits the cap into a disc and an outer piece. A sketch on the piece beside the inner side of the ring has a circle of radius 25; the face inside the circle is the ring from 20 to 25, as the edge of the piece divides it, and its removal through the disc leaves a core of radius 20 as a body of its own."
+
+# Checked by hand: core π · 20² · 10 = 12566.3706, area 2π · 400 + 2π · 20 · 10 = 3769.9112;
+# rest π · (2500 − 625) · 10 + π · (900 − 400) · 5 = 66758.8439, area 19477.8745 from its nine pieces of face.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 12566.37061435917
+area = 3769.911184307749
+centroid = [-0.00000000000000140935223311921, 0.0000000000000013623738253485696, 5.0]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left, Sketch 2 / Circle 2 Right)›), Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left, Sketch 3 / Convert 1 · Projected(Edge(Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 2))›)) Right)›), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 3 · Side(Sketch 3 / Circle 1))›, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 1))›)›"
+shells = 1
+faces = 8
+edges = 8
+vertices = 0
+genus = 1
+volume = 66758.84388878307
+area = 19477.874452256725
+centroid = [-0.000000000000002231706162112213, 0.00000000000000004671012897444166, 5.882352941176469]
