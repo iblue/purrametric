@@ -1,28 +1,28 @@
 # Library
 
-10000 parts, 5196 supported.
+10000 parts, 5206 supported.
 
 | Outcome | Parts |
 |---|---|
-| Built | 40 |
-| Correct | 4689 |
+| Built | 39 |
+| Correct | 4699 |
 | FeatureFailed | 157 |
 | ReferenceFailed | 136 |
-| TranslationFailed | 174 |
-| Unsupported | 4804 |
+| TranslationFailed | 175 |
+| Unsupported | 4794 |
 
-Correct among the supported parts: 90.2 %.
+Correct among the supported parts: 90.3 %.
 
 ## Regressions
 
 
-0 regressions, 2 improvements.
+0 regressions, 10 improvements.
 
 ## Unsupported
 
 | Parts | Reason | Example |
 |---|---|---|
-| 537 | chamfer | 00001183 |
+| 538 | chamfer | 00001183 |
 | 521 | cPlane | 00002062 |
 | 512 | skFitSpline | 00004129 |
 | 376 | hole | 00010527 |
@@ -30,7 +30,7 @@ Correct among the supported parts: 90.2 %.
 | 257 | skText | 00012224 |
 | 221 | face query makeQuery IMPRINT | 00003810 |
 | 182 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
-| 168 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
+| 169 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
 | 135 | an imprint face that names several regions | 00008265 |
 | 135 | extrude surfaceEntities qUnion | 00002418 |
 | 131 | assignVariable | 00033645 |
@@ -42,18 +42,18 @@ Correct among the supported parts: 90.2 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 138 | an edge or a face named so | 00004952 |
+| 139 | an edge or a face named so | 00004952 |
 | 15 | an entity a sketch has | 00039647 |
 | 6 | a region | 00074927 |
-| 5 | a face named so | 00187844 |
+| 4 | a face named so | 00187844 |
 | 3 | the plane of a sketch | 00262884 |
+| 2 | no point inside the region Sketch | 00740556 |
 | 1 | ')' at | 00903030 |
 | 1 | a single plane named so | 00715831 |
 | 1 | no feature F | 00157960 |
 | 1 | no feature FblKMbQ | 00668220 |
 | 1 | no feature FcdIcV | 00152712 |
 | 1 | no feature FrM | 00212224 |
-| 1 | no point inside the region Sketch | 00740556 |
 
 ## FeatureFailed
 
@@ -90,7 +90,7 @@ Correct among the supported parts: 90.2 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 18 | volume | 00009032 |
+| 17 | volume | 00036976 |
 | 7 | area | 00004241 |
 | 4 | 2 bodies (2 solids) instead of 1 solids | 00160388 |
 | 1 | 1 bodies (1 solids) instead of 2 solids | 00863512 |
@@ -109,18 +109,18 @@ Correct among the supported parts: 90.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 10400 | Correct |
-| 00380763 | 6720 | ReferenceFailed |
-| 00751904 | 6083 | Unsupported |
-| 00229646 | 5269 | Unsupported |
-| 00620643 | 4941 | Built |
-| 00646310 | 2995 | ReferenceFailed |
-| 00898553 | 2927 | Correct |
-| 00945693 | 2817 | ReferenceFailed |
-| 00297916 | 2741 | Unsupported |
-| 00888582 | 2583 | Correct |
-| 00126918 | 2475 | Correct |
-| 00730930 | 2380 | FeatureFailed |
-| 00010215 | 2088 | Correct |
-| 00372350 | 2051 | FeatureFailed |
-| 00013409 | 2015 | Unsupported |
+| 00546993 | 9461 | Correct |
+| 00751904 | 5922 | Unsupported |
+| 00380763 | 5870 | ReferenceFailed |
+| 00620643 | 4332 | Built |
+| 00229646 | 4126 | Unsupported |
+| 00898553 | 2822 | Correct |
+| 00646310 | 2714 | ReferenceFailed |
+| 00945693 | 2563 | ReferenceFailed |
+| 00888582 | 2449 | Correct |
+| 00126918 | 2400 | Correct |
+| 00730930 | 2059 | FeatureFailed |
+| 00010215 | 1925 | Correct |
+| 00372350 | 1814 | FeatureFailed |
+| 00839344 | 1763 | Unsupported |
+| 00061682 | 1748 | Unsupported |

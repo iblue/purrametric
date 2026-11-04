@@ -456,21 +456,28 @@ impl Builder<'_> {
             let Located::Face(f) = *hit else {
                 continue;
             };
-            // Only an edge swept from an entity runs as the entity did in both kernels, and not on a face a boolean
-            // merged from caps; see `Builder::runs_against_face`.
+            // Inherit only sweep edges with a known source direction. A face merged from caps no longer identifies
+            // a single sweep; see `Builder::runs_against_face`.
             let face = state.world().face(f);
             if matches!(face.name().stem().body(), NameBody::Merged { .. }) {
                 continue;
             }
-            for edge in face.edges().filter(|e| {
-                e.faces().any(|g| swept(g.name(), &[Token::Side]))
-                    && e.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]))
-            }) {
+            for edge in face.edges() {
+                let cap = edge.faces().any(|g| swept(g.name(), &[Token::Side]))
+                    && edge.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]));
+                let rail = Self::extruded_rail(edge);
+                if !cap && !rail {
+                    continue;
+                }
                 pieces.push(FaceEdge {
                     curve: edge.curve().clone(),
                     t0: edge.t0(),
                     t1: edge.t1(),
-                    source_reversed: self.swept_edge_direction(edge),
+                    source_reversed: if rail {
+                        Some(true)
+                    } else {
+                        self.swept_edge_direction(edge)
+                    },
                 });
             }
         }
@@ -481,6 +488,43 @@ impl Builder<'_> {
             derived,
         };
         Some((edit, FaceEdges { frame, edges: pieces }))
+    }
+
+    /// A straight rail between two sides of the same extrusion. Kernel rails follow the sweep from start to end;
+    /// the source's imprinted rail runs from end to start. Edges of unrelated sides and rails of revolves do not
+    /// have this construction and cannot inherit that orientation.
+    ///
+    /// # Cost
+    /// O(a * b) name comparisons for a and b source parts of the adjacent faces; two temporary vectors of names.
+    fn extruded_rail(edge: pm_topology::EdgeRef<'_>) -> bool {
+        if !matches!(edge.curve(), Curve::Line(_)) {
+            return false;
+        }
+        let mut faces = edge.faces();
+        let (Some(a), Some(b)) = (faces.next(), faces.next()) else {
+            return false;
+        };
+        let a = face_parts(a.name());
+        let b = face_parts(b.name());
+        a.iter().any(|a| {
+            let NameBody::Created {
+                creator,
+                role: Token::Side,
+                ..
+            } = a.body()
+            else {
+                return false;
+            };
+            matches!(
+                creator.body(),
+                NameBody::Numbered {
+                    kind: Token::Extrude,
+                    ..
+                }
+            ) && b.iter().any(
+                |b| matches!(b.body(), NameBody::Created { creator: other, role: Token::Side, .. } if creator == other),
+            )
+        })
     }
 
     /// The source's direction against the kernel's canonical direction. Non-circular entities and programs without
@@ -544,21 +588,20 @@ impl Builder<'_> {
         direction.or(Some(false))
     }
 
-    /// True if the segment `segment` of a region of the sketch `id` lies on an edge of the face the sketch imprints
-    /// ([`Builder::imprint`]), swept from an entity by an extrude or a revolve, whose curve runs against the entity of
-    /// the segment.
+    /// True if a segment of the sketch `id` lies on an imprinted sweep edge whose source direction runs against
+    /// the segment's source entity. Both the side and the endpoints of a query inherit this direction.
     ///
     /// Onshape's imprint keeps the edge of the face where an entity lies on it, and the sense of an imprint face query
     /// of such an entity refers to the direction of that edge. Measured on the library: of the 6 parts that built but
     /// differed with such a query (circles drawn on the rims of a face, a line on its side), the direction of the
     /// curve of the edge builds 4 right (00409914, 00430890, 00622325, 00814838), that of the entity none. Rejected:
     /// the direction of the loop of the face (its outer loop counterclockwise, its holes clockwise), which builds 2
-    /// right. Only the edges between the side and a cap of an extrude or a revolve count, swept from an entity: they
-    /// run as that entity in both kernels, while the direction of the other edges is each kernel's own; taking every
-    /// edge of the face turned the circle on the rim a round left on a cap (library part 00000716), and the edges
-    /// between two sides, swept from a vertex, the lines on the ends of a bar (00307156), and 7 more parts that built
-    /// right; the edges of a face a boolean merged from the caps of two features turned the lines on the rim of a
-    /// rectangle added to a cylinder (00180094).
+    /// right. A cap edge inherits its swept entity's direction; a straight rail between two sides of the same
+    /// extrusion inherits the reverse of the kernel's start-to-end direction. Using the native rail direction
+    /// instead loses one of the two middle cut regions in 00009032 and reverses queries in 00307156. Rejected:
+    /// inheriting every edge's native direction, which also turns a circle on the rim of a round left on a cap
+    /// (00000716). Revolve rails have no established source convention. Faces merged from caps also remain excluded:
+    /// their rim no longer identifies a single sweep (00180094).
     ///
     /// # Cost
     /// Per edge of the face a projection of the middle of the segment.
@@ -2215,8 +2258,8 @@ struct ImprintVertex {
 
 impl ImprintEdge {
     /// True if a loop of `region` runs along a piece of the entity with the region on the side, with the vertices
-    /// at the ends of the piece; the side seen in the direction of the edge of the face the piece lies on where
-    /// `against` says that runs against the entity.
+    /// at the ends of the piece. Both side and endpoints follow the source direction of an inherited face edge
+    /// where `against` says it runs against the segment's entity.
     fn bounds(
         &self,
         region: &Region,
@@ -2224,9 +2267,11 @@ impl ImprintEdge {
     ) -> Result<bool, TranslationError> {
         for lane in &region.loops {
             for (i, segment) in lane.segments.iter().enumerate() {
-                if segment.entity != self.entity
-                    || segment.reversed != ((self.side == RegionSide::Right) != against(segment)?)
-                {
+                if segment.entity != self.entity {
+                    continue;
+                }
+                let inherited_reversal = against(segment)?;
+                if segment.reversed != ((self.side == RegionSide::Right) != inherited_reversal) {
                     continue;
                 }
                 let matches = self.vertices.iter().all(|vertex| {
@@ -2239,7 +2284,13 @@ impl ImprintEdge {
                     } else {
                         (first, second)
                     };
-                    let corner = if vertex.at_end { end } else { start };
+                    // A coincident imprint edge inherits both its side and its endpoints from the earlier rim.
+                    // Reversing only the side can select the neighbouring piece, or lose the requested piece.
+                    let corner = if vertex.at_end != inherited_reversal {
+                        end
+                    } else {
+                        start
+                    };
                     vertex.points.iter().any(|p| p.coincides(corner, LINEAR_RESOLUTION))
                 });
                 if matches {
@@ -3679,6 +3730,75 @@ mod tests {
         assert_volumes(&built("qUnion([qSketchRegion(id + \"F2\", false)])"), &[120.0, 1000.0]);
         // Left of E4 lies the rest of the top, a face of the imprint closed by the edges of the top.
         assert_volumes(&built(&imprint_of_f2("E4", 1.0)), &[340.0, 1000.0]);
+    }
+
+    #[test]
+    fn an_imprint_on_a_straight_rail_follows_the_source_sweep_direction_for_both_ends_and_sides() {
+        for flipped in [false, true] {
+            let (length, low, high, sense) = if flipped {
+                (-5.0, -4.0, -1.0, -1.0)
+            } else {
+                (5.0, 1.0, 4.0, 1.0)
+            };
+            let sweep = extrude("F1", ALL_REGIONS, 5.0).replace(
+                "\"depth\" :",
+                &format!("\"oppositeDirection\" : {flipped}, \"depth\" :"),
+            );
+            let base = format!("{}\n{sweep}", rectangle(""));
+            let plane = extrude_query("SWEPT_FACE", "FACE", &["E0"], "");
+            for reversed in [false, true] {
+                let (start, end) = if reversed { (length, 0.0) } else { (0.0, length) };
+                let sketch = format!(
+                    "{base}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\":qUnion([{plane}])}});\n\
+                     skLineSegment(sketch, \"E10\", {{\"start\":v(0,{start})*mm,\"end\":v(0,{end})*mm}});\n\
+                     skLineSegment(sketch, \"E11\", {{\"start\":v(-2,{low})*mm,\"end\":v(2,{low})*mm}});\n\
+                     skLineSegment(sketch, \"E12\", {{\"start\":v(2,{low})*mm,\"end\":v(2,{high})*mm}});\n\
+                     skLineSegment(sketch, \"E13\", {{\"start\":v(2,{high})*mm,\"end\":v(-2,{high})*mm}});\n\
+                     skLineSegment(sketch, \"E14\", {{\"start\":v(-2,{high})*mm,\"end\":v(-2,{low})*mm}});\n\
+                     skSolve(sketch);"
+                );
+                let query = imprint_face("E10", sense, &vertex("E10", "E11", None, sense)).replace("F0.", "F2.");
+                let translated = translate(&format!("{sketch}\n{}", extrude("F3", &union(&[query]), 1.0)))
+                    .expect("the rail query resolves");
+                assert!(translated.result.is_ok());
+                assert_volumes(&translated, &[6.0, 1000.0]);
+                let state = translated.part.current();
+                let tool = state
+                    .bodies()
+                    .iter()
+                    .map(|&b| figures(state.world().body(b)).expect("measurable"))
+                    .find(|body| (body.volume - 6.0).abs() < 1e-6)
+                    .expect("the selected half-window was extruded");
+                assert!((tool.centroid[0] - 1.0).abs() < 1e-6, "{tool:?}");
+                assert!((tool.centroid[2] - (low + high) / 2.0).abs() < 1e-6, "{tool:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_imprint_edge_inherited_from_a_cap_maps_its_endpoint_as_well_as_its_side() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        // The window straddles the front rim. Its upper half is 6 by 2. The rim inherits the earlier edge's +x
+        // direction even when the new sketch draws its coincident line against x. Its start at the left crossing
+        // must select the half-window, rather than the surrounding area on the cap.
+        for (start, end) in [(20.0, 0.0), (0.0, 20.0)] {
+            let lines = format!(
+                "skLineSegment(sketch, \"E10\", {{\"start\":v({start},0)*mm,\"end\":v({end},0)*mm}});\n\
+                 skLineSegment(sketch, \"E11\", {{\"start\":v(2,-2)*mm,\"end\":v(2,2)*mm}});\n\
+                 skLineSegment(sketch, \"E12\", {{\"start\":v(2,2)*mm,\"end\":v(8,2)*mm}});\n\
+                 skLineSegment(sketch, \"E13\", {{\"start\":v(8,2)*mm,\"end\":v(8,-2)*mm}});\n\
+                 skLineSegment(sketch, \"E14\", {{\"start\":v(8,-2)*mm,\"end\":v(2,-2)*mm}});"
+            );
+            let query = imprint_face("E10", 1.0, &vertex("E10", "E11", None, -1.0)).replace("F0.", "F2.");
+            let translated = translate(&format!(
+                "{}\n{}",
+                on_cap(&base, false, &lines),
+                extrude("F3", &union(&[query]), 1.0)
+            ))
+            .expect("translated");
+            assert!(translated.result.is_ok());
+            assert_volumes(&translated, &[12.0, 1000.0]);
+        }
     }
 
     #[test]

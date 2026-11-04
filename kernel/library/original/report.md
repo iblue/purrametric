@@ -1,28 +1,28 @@
 # Library
 
-10000 parts, 5200 supported.
+10000 parts, 5210 supported.
 
 | Outcome | Parts |
 |---|---|
 | Built | 183 |
-| Correct | 4310 |
+| Correct | 4317 |
 | FeatureFailed | 157 |
-| ReferenceFailed | 376 |
-| TranslationFailed | 174 |
-| Unsupported | 4800 |
+| ReferenceFailed | 378 |
+| TranslationFailed | 175 |
+| Unsupported | 4790 |
 
 Correct among the supported parts: 82.9 %.
 
 ## Regressions
 
 
-0 regressions, 0 improvements.
+0 regressions, 7 improvements.
 
 ## Unsupported
 
 | Parts | Reason | Example |
 |---|---|---|
-| 537 | chamfer | 00001183 |
+| 538 | chamfer | 00001183 |
 | 521 | cPlane | 00002062 |
 | 512 | skFitSpline | 00004129 |
 | 376 | hole | 00010527 |
@@ -30,7 +30,7 @@ Correct among the supported parts: 82.9 %.
 | 257 | skText | 00012224 |
 | 221 | face query makeQuery IMPRINT | 00003810 |
 | 182 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
-| 168 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
+| 169 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
 | 136 | extrude surfaceEntities qUnion | 00002418 |
 | 135 | an imprint face that names several regions | 00008265 |
 | 131 | assignVariable | 00033645 |
@@ -42,18 +42,18 @@ Correct among the supported parts: 82.9 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 138 | an edge or a face named so | 00004952 |
+| 139 | an edge or a face named so | 00004952 |
 | 15 | an entity a sketch has | 00039647 |
 | 6 | a region | 00074927 |
-| 5 | a face named so | 00187844 |
+| 4 | a face named so | 00187844 |
 | 3 | the plane of a sketch | 00262884 |
+| 2 | no point inside the region Sketch | 00740556 |
 | 1 | ')' at | 00903030 |
 | 1 | a single plane named so | 00715831 |
 | 1 | no feature F | 00157960 |
 | 1 | no feature FblKMbQ | 00668220 |
 | 1 | no feature FcdIcV | 00152712 |
 | 1 | no feature FrM | 00212224 |
-| 1 | no point inside the region Sketch | 00740556 |
 
 ## FeatureFailed
 
@@ -80,7 +80,7 @@ Correct among the supported parts: 82.9 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 219 | Unsupported( | 00001406 |
-| 137 | Nurbs( | 00000716 |
+| 139 | Nurbs( | 00000716 |
 | 9 | Import(Fit { face | 00206306 |
 | 9 | Import(VertexOffCurve { edge | 00085200 |
 | 2 | Import(OutOfTolerance { cell | 00367231 |
@@ -109,18 +109,18 @@ Correct among the supported parts: 82.9 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 20506 | Correct |
-| 00600312 | 14947 | Correct |
-| 00751904 | 12210 | Unsupported |
-| 00229646 | 11786 | Unsupported |
-| 00898553 | 5835 | Correct |
-| 00297916 | 5482 | Unsupported |
-| 00730930 | 4694 | FeatureFailed |
-| 00010215 | 4296 | Correct |
-| 00061682 | 3917 | Unsupported |
-| 00013409 | 3834 | Unsupported |
-| 00839344 | 3653 | Unsupported |
-| 00126918 | 3611 | Built |
-| 00372350 | 3592 | FeatureFailed |
-| 00825783 | 3532 | Correct |
-| 00925893 | 3532 | Correct |
+| 00546993 | 6203 | Correct |
+| 00600312 | 4564 | Correct |
+| 00751904 | 3456 | Unsupported |
+| 00229646 | 3327 | Unsupported |
+| 00898553 | 1994 | Correct |
+| 00297916 | 1405 | Unsupported |
+| 00730930 | 1357 | FeatureFailed |
+| 00372350 | 1266 | FeatureFailed |
+| 00839344 | 1138 | Unsupported |
+| 00010215 | 1056 | Correct |
+| 00013409 | 1041 | Unsupported |
+| 00061682 | 1034 | Unsupported |
+| 00925893 | 980 | Correct |
+| 00825783 | 926 | Correct |
+| 00124464 | 890 | FeatureFailed |
