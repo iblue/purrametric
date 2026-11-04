@@ -50,7 +50,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, Crossing, Transition};
+use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
@@ -4576,9 +4576,16 @@ impl<'w> Builder<'w> {
             return Ok(self.cliff_segments(piece, side, edge, ends));
         }
         let face = self.world.face(support);
-        let crossings = self.contact_crossings((index, piece), side)?;
+        let mut crossings = self.contact_crossings((index, piece), side)?;
         let e = self.world.edge(piece.edge);
         let (t0, t1) = piece.edge_range(self.world);
+        // Where the contact curve runs along an edge of its support from the end of the chain out to the end of the
+        // range, it has left the support at the end of the chain ([`left_along_edge`]).
+        let along_beyond = [0, 1].map(|k| {
+            matches!(piece_ends[k], PieceEnd::Open(_))
+                .then(|| left_along_edge(&mut crossings, (a, b), if k == 0 { t0 } else { t1 }, k))
+                .flatten()
+        });
         let chain = &self.chains[piece.chain];
         let chain_ends: Vec<VertexId> = chain.end_vertices(self.world);
         // Per extended end the meeting with the contact curve of the other blend of a mitre at its vertex nearest to
@@ -4752,6 +4759,9 @@ impl<'w> Builder<'w> {
             };
             if mitres[k].is_some() || capped[k].is_some() {
                 return None;
+            }
+            if along_beyond[k].is_some() {
+                return along_beyond[k];
             }
             let end = if k == 0 { t0 } else { t1 };
             let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
@@ -7151,6 +7161,52 @@ fn crosses_within(crossing: &Crossing, (a, b): (f64, f64)) -> bool {
         && compare_parameters(crossing.t0, b) == Comparison::Less
 }
 
+/// Replaces the place of `crossings` where a contact curve lies along an edge of its support from the end `end` of its
+/// chain (at the parameter `chain_end`, `k` 0 for the start of the chain, 1 for its end) out to the end of the range
+/// (a, b), by a hit in a point at that end of the chain, and returns its parameter.
+///
+/// No ball of the blend stands beyond the end of the chain, so such a run bounds nothing: the contact curve leaves its
+/// support there, at the vertex or on the edge, as if it crossed the edge (a wall as high as the radius that rises from
+/// a floor: the contact curve on the end face of the wall runs on along the edge of the floor, beyond the wall). The
+/// face that caps the blend is the one in whose plane the blend ends, as for any contact curve that leaves its support.
+/// A run that begins inside the chain lies along the edge where a ball stands, and stays.
+///
+/// Rejected: taking the run as a place within the range, whose far end would become a corner of the sheet beyond the
+/// cap at the end of the range.
+///
+/// # Cost
+/// O(crossings).
+fn left_along_edge(crossings: &mut [Crossing], (a, b): (f64, f64), chain_end: f64, k: usize) -> Option<f64> {
+    crossings.iter_mut().find_map(|c| {
+        if in_a_point(c) || !matches!(c.kind, Transition::Entering | Transition::Leaving) {
+            return None;
+        }
+        let (range_end, near, outwards) = if k == 0 {
+            (c.t0, c.t1, Comparison::Less)
+        } else {
+            (c.t1, c.t0, Comparison::Greater)
+        };
+        let reaches = same_parameter(range_end, if k == 0 { a } else { b });
+        let beyond_chain = matches!(compare_parameters(near, chain_end), Comparison::Within)
+            || compare_parameters(near, chain_end) == outwards;
+        if !reaches || !beyond_chain {
+            return None;
+        }
+        let span = if k == 0 { *c.lanes.last()? } else { *c.lanes.first()? };
+        let lane_t = if k == 0 { span.lane_t1 } else { span.lane_t0 };
+        c.t0 = near;
+        c.t1 = near;
+        c.lanes = vec![LaneSpan {
+            t0: near,
+            t1: near,
+            lane_t0: lane_t,
+            lane_t1: lane_t,
+            ..span
+        }];
+        Some(near)
+    })
+}
+
 /// The transition by which a contact curve that lies on an edge of its support from the end `end` of the range of its
 /// piece (0 at its start, 1 at its end) passes off that edge to the far side of the support: leaving it after the
 /// start, entering it before the end, in the order of the parameter.
@@ -7622,7 +7678,7 @@ mod tests {
     use super::{
         Builder, Change, Containment, CornerOn, Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced,
         TracedPiece, Tracing, blend_of_edge, cap_reach, caps_beyond_end, change_place, cliff_support, end_widths,
-        first_change, is_own_end, on_edge_within, support_change, trace,
+        first_change, in_a_point, is_own_end, left_along_edge, on_edge_within, support_change, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
@@ -8274,6 +8330,30 @@ mod tests {
             lanes: vec![span],
             kind,
         }
+    }
+
+    #[test]
+    fn a_run_along_an_edge_beyond_the_end_of_the_chain_leaves_the_support_at_that_end() {
+        let range = (100.0, 200.0);
+        // From the end of the chain at 150 out to the end of the range: a hit in a point at 150.
+        let mut crossings = vec![crossing_on_one_lane(150.0, 200.0, Transition::Leaving)];
+        assert_eq!(left_along_edge(&mut crossings, range, 150.0, 1), Some(150.0));
+        assert_eq!((crossings[0].t0, crossings[0].t1), (150.0, 150.0));
+        assert_eq!(crossings[0].lanes[0].lane_t0, 1500.0);
+        assert!(in_a_point(&crossings[0]));
+        // The same at the start of the chain: the end of the run towards the chain counts.
+        let mut crossings = vec![crossing_on_one_lane(100.0, 120.0, Transition::Entering)];
+        assert_eq!(left_along_edge(&mut crossings, range, 120.0, 0), Some(120.0));
+        assert_eq!(crossings[0].lanes[0].lane_t1, 1200.0);
+        // A run that begins inside the chain lies along the edge where a ball stands, and stays.
+        let mut crossings = vec![crossing_on_one_lane(140.0, 200.0, Transition::Leaving)];
+        assert_eq!(left_along_edge(&mut crossings, range, 150.0, 1), None);
+        assert_eq!((crossings[0].t0, crossings[0].t1), (140.0, 200.0));
+        // A run that ends before the end of the range bounds the support farther out, and a point is no run.
+        let mut crossings = vec![crossing_on_one_lane(150.0, 180.0, Transition::Leaving)];
+        assert_eq!(left_along_edge(&mut crossings, range, 150.0, 1), None);
+        let mut crossings = vec![crossing_on_one_lane(150.0, 150.0, Transition::Leaving)];
+        assert_eq!(left_along_edge(&mut crossings, range, 150.0, 1), None);
     }
 
     #[test]
