@@ -6727,8 +6727,7 @@ impl<'w> Builder<'w> {
     ///
     /// # Errors
     /// [`BlendUnsupported::Overflow`] if it lies along more than one edge (the spans of single points at its ends, the
-    /// vertices where it meets the edges beyond, aside), along an edge the round blends itself, or the parameters are
-    /// not related affinely.
+    /// vertices where it meets the edges beyond, aside) or the parameters are not related affinely.
     fn along_edge(
         &self,
         face: pm_topology::FaceRef<'_>,
@@ -6756,8 +6755,19 @@ impl<'w> Builder<'w> {
         let unsupported = BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, edge.id()));
         // Along an edge that is rounded itself (a lid as wide as the radius of the round of its rim) the contact curve
         // bounds no face: the edge goes with its own round, and the blend meets that round where the two blends cross.
+        // So the segment lies off the support as the strip of a wider round does, and the sheets cut each other.
         let rounded = self.chains.iter().any(|c| c.edges.contains(&edge.id()));
-        if rounded || runs.len() != 1 || !matches!(contact.on_blend, PCurve::Line2(_)) {
+        if rounded {
+            return Ok(Segment {
+                t0: from.0,
+                t1: to.0,
+                start: from.1,
+                end: to.1,
+                kind: SheetCurveKind::Off(face.id(), contact.on_support.clone()),
+                on_edge: None,
+            });
+        }
+        if runs.len() != 1 || !matches!(contact.on_blend, PCurve::Line2(_)) {
             return Err(unsupported);
         }
         let span = first;
@@ -6848,6 +6858,22 @@ impl<'w> Builder<'w> {
         if let Some(beside) = beside
             && !segments.iter().any(|s| touches_within(s, beside))
         {
+            // Where a contact curve lies along an edge that is rounded itself, the ball does fit (a lid as wide as the
+            // radius of the round of its rim): all that is left are hips and ridges of the blends, whose points where
+            // three blends meet the sheet does not resolve.
+            for side in 0..2 {
+                let crossings = self.contact_crossings((index, piece), side)?;
+                let face = self.world.face(piece.supports[side]);
+                let along_rounded = crossings
+                    .iter()
+                    .filter(|c| !in_a_point(c))
+                    .flat_map(|c| &c.lanes)
+                    .map(|l| face.lane_at(l.lane).edge().id())
+                    .find(|e| self.chains.iter().any(|c| c.edges.contains(e)));
+                if let Some(rounded) = along_rounded {
+                    return Err(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, rounded)));
+                }
+            }
             return Err(BlendError::TooBig(piece.edge, (beside.lo() + beside.hi()) / 2.0));
         }
         let mut sides: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
