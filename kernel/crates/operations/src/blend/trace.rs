@@ -3103,6 +3103,11 @@ enum Overflowed {
     Refused,
 }
 
+/// Whether the options ask to keep edges and allow a notch where that cannot be done.
+fn keep_or_notch(options: &BlendOptions) -> bool {
+    options.overflow.keep && options.overflow.notch
+}
+
 /// Whether the entry of the table has the ball roll along the edge.
 fn rolls_along(entry: Overflowed) -> bool {
     matches!(entry, Overflowed::Cliff | Overflowed::Kept)
@@ -5065,7 +5070,18 @@ impl<'w> Builder<'w> {
             if let Some(crossed) = self.strip_crossing(piece, side, (over_edge.lo() + over_edge.hi()) / 2.0)? {
                 let crossed = self.world.edge(crossed);
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
-                self.overflow(piece, chain, crossed, at_chain_end)?;
+                // Keeping the edges is a wish ([`overflowed`]): where the contact curve only touches the edge in a
+                // point and lies beyond it on both sides, no ball leaves the support across it to roll along it, and
+                // the blend notches. Rejected: the notch at every cliff that cannot be built, which builds a wrong body
+                // where a ball rolls along the edges on both sides.
+                let touched = keep_or_notch(self.options)
+                    && crossings.iter().any(|c| {
+                        c.kind == Transition::Touching
+                            && self.crossed_edge(support, contact, c, piece.width).id() == crossed.id()
+                    });
+                if !touched {
+                    self.overflow(piece, chain, crossed, at_chain_end)?;
+                }
                 self.grow_beyond((index, piece), side, crossed)?;
             }
         }

@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00776165: a slot in a cylinder, the foot of its end wall rounded with r = 2.54, keeping the edges. The contact curve on the floor touches the arc of the rim of the cylinder in one point and lies beyond it on both sides: no ball leaves the floor across the rim to roll along it, and the blend notches."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 13
+vertices = 8
+genus = 0
+volume = 781.3278474642652
+area = 596.4164979792757
+centroid = [-0.057691454894306195, 0.00000000000000005710930980572246, 12.411419783804678]
