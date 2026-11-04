@@ -433,7 +433,8 @@ pub trait OperationsWorld {
     ///    minimum size, the same convexity all along), and with `options.propagate` every chain grows along the edges
     ///    that continue it tangentially at a vertex; chains that meet so are united.
     /// 2. **Geometry:** per edge the blend surface and its contact curves on both supports, per vertex the end of the
-    ///    sheet (a cap, a mitre, a sphere corner or a joint), all before anything is written.
+    ///    sheet (a cap, a mitre, a sphere corner or a joint), all before anything is written. A corner also includes
+    ///    two earlier cylindrical rounds of the same circular section when the final edge completes it.
     /// 3. **Sewing:** the rim of the sheet becomes edges, the supports are imprinted with it, the strips between the
     ///    contact curves are removed with the blended edges, the faces that cap a chain are rerouted to its rim, and
     ///    the pieces of the sheet are added as faces named by `name`.

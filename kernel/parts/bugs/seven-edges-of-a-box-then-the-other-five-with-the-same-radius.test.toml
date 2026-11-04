@@ -1,15 +1,19 @@
-description = "Library part 00277926: a box 200 × 200 × 200, seven edges rounded with r = 12.7 (Fillet 1), the other five with the same radius (Fillet 2). The rounds of Fillet 2 end on the rounds of Fillet 1, tangentially, and their cuts with them lie beyond their contact curves, from the corner where the contact curve leaves its support on. Those cuts had to anchor: taken for cuts of nothing, the round of a face of Fillet 1 found no way around (Operation.Blend.Unclosed). Not by hand: the figures are those the part had before."
+description = "Library part 00277926: a cube of side 200, seven edges rounded with r = 12.7 in Fillet 1, the other five with the same radius in Fillet 2. All eight corners must be spherical, as when rounding all twelve edges together."
 
+# The rounded cube is the offset by r of the inner cube of side h = 200 - 2r: six planes, twelve quarter cylinders,
+# eight sphere octants. Volume h^3 + 6rh^2 + 3πr^2h + 4πr^3/3; area 6h^2 + 6πrh + 4πr^2.
+# Each of the eight spherical triangles has three vertices and three edges; the twelve cylinders each have four
+# edges, shared with the planes and spheres. V - E + F = 24 - 48 + 26 = 2.
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 22
+faces = 26
 edges = 48
-vertices = 28
+vertices = 24
 genus = 0
-volume = 7920181.2888250435
-area = 226855.53518475484
-centroid = [-0.0000000000000003572857194796561, -100.0, -0.00000000000000020944335279841912]
+volume = 7919671.752197319
+area = 226735.17220792844
+centroid = [0.0, -100.0, 0.0]
 
 [budget.time_ms]
 "Fillet 1" = 30

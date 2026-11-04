@@ -97,6 +97,62 @@ fn the_lid_of_the_block_is_rounded_with_mitres_at_its_corners() {
 }
 
 #[test]
+fn equal_radius_fillets_in_separate_features_match_one_feature_after_regeneration() {
+    let mut together = block().part;
+    let targets = {
+        let state = together.current();
+        state
+            .world()
+            .body(state.bodies()[0])
+            .edges()
+            .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(targets.len(), 12);
+    let mut separate = block().part;
+    fillet(&mut together, vec![(targets.clone(), 1.0)]).expect("one fillet of all twelve edges");
+    fillet(&mut separate, vec![(targets[..6].to_vec(), 1.0)]).expect("the first six edges");
+    let remaining = {
+        let state = separate.current();
+        state
+            .world()
+            .body(state.bodies()[0])
+            .edges()
+            .filter(|e| e.faces().all(|f| matches!(f.surface(), pm_geometry::Surface::Plane(_))))
+            .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(remaining.len(), 6);
+    fillet(&mut separate, vec![(remaining, 1.0)]).expect("the second six edges");
+    let expected = {
+        let state = together.current();
+        state
+            .world()
+            .body(state.bodies()[0])
+            .area_and_mass_properties(LINEAR_RESOLUTION, LINEAR_RESOLUTION)
+            .expect("measurable")
+    };
+    // Rebuilding the whole history must reproduce the corner completion and its persistent names as well.
+    separate.regenerate(0).expect("both fillets regenerate");
+    let state = separate.current();
+    assert_eq!(state.bodies().len(), 1);
+    let body = state.world().body(state.bodies()[0]);
+    assert_eq!(state.world().deep_check(Some(body.id())), vec![]);
+    assert_eq!(
+        body.faces()
+            .filter(|f| matches!(f.surface(), pm_geometry::Surface::Sphere(_)))
+            .count(),
+        8
+    );
+    let actual = body
+        .area_and_mass_properties(LINEAR_RESOLUTION, LINEAR_RESOLUTION)
+        .expect("measurable");
+    assert!((actual.0 - expected.0).abs() < 1e-6, "the same area");
+    assert!((actual.1.volume - expected.1.volume).abs() < 1e-6, "the same volume");
+    assert!(actual.1.centroid.coincides(expected.1.centroid, LINEAR_RESOLUTION));
+}
+
+#[test]
 fn a_chosen_edge_is_rounded_again_after_a_new_length() {
     // One edge between a side and the lid with r = 1: the block loses the spandrel over the length of the edge.
     let mut block = block();

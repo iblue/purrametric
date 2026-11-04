@@ -8,6 +8,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, Law, Line, NurbsSurface, Plane, Surface, SurfaceEval,
 };
@@ -2318,6 +2319,94 @@ fn all_edges_of_a_cube_end_in_spheres_at_every_corner() {
     let r: f64 = 2.0;
     let removed = 12.0 * spandrel(r) * (10.0 - 2.0 * r) + 8.0 * r * r * r * (1.0 - PI / 6.0);
     assert_valid_with_volume(&mut world, body, 1000.0 - removed);
+}
+
+/// Compares a cube rounded in several calls with the same twelve rounds made together, including its eight
+/// spherical corners. The surviving original edges are the sharp edges between the original planar supports.
+fn assert_cube_rounds_in_batches(batches: &[Vec<usize>]) {
+    let mut together = World::new();
+    let body = cube(&mut together);
+    let edges: Vec<_> = together.body(body).edges().map(|e| e.id()).collect();
+    let originals: Vec<_> = edges
+        .iter()
+        .map(|&e| {
+            let e = together.edge(e);
+            (e.curve().clone(), e.t0(), e.t1())
+        })
+        .collect();
+    let mut separate = together.clone();
+    fillet(&mut together, body, &[(edges, 2.0)]).expect("all twelve edges");
+    for batch in batches {
+        let selected: Vec<_> = separate
+            .body(body)
+            .edges()
+            .filter(|e| {
+                e.faces().all(|f| matches!(f.surface(), Surface::Plane(_)))
+                    && batch.iter().any(|&i| {
+                        let (curve, t0, t1) = &originals[i];
+                        curve.project(e.middle(), *t0, *t1).1 < 1e-8
+                    })
+            })
+            .map(|e| e.id())
+            .collect();
+        if batch.len() == 6 {
+            assert_eq!(selected.len(), batch.len(), "the requested original edges: {batches:?}");
+        }
+        // Propagation can already have rounded a later original edge while going around an earlier round's cap.
+        if selected.is_empty() {
+            continue;
+        }
+        name_all(&mut separate);
+        fillet(&mut separate, body, &[(selected, 2.0)])
+            .unwrap_or_else(|e| panic!("batch {batch:?} of {batches:?}: {e:?}"));
+    }
+    name_all(&mut separate);
+    assert_eq!(separate.deep_check(Some(body)), vec![], "{batches:?}");
+    let spheres = separate
+        .body(body)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+        .count();
+    assert_eq!(
+        spheres, 8,
+        "every corner has the same spherical transition: {batches:?}"
+    );
+    let expected = together
+        .body(body)
+        .area_and_mass_properties(VOLUME_TARGET, VOLUME_TARGET)
+        .expect("measurable");
+    let actual = separate
+        .body(body)
+        .area_and_mass_properties(VOLUME_TARGET, VOLUME_TARGET)
+        .expect("measurable");
+    assert!(
+        (expected.0 - actual.0).abs() < 1e-6,
+        "equal area: {expected:?}, {actual:?}, {batches:?}"
+    );
+    assert!(
+        (expected.1.volume - actual.1.volume).abs() < 1e-6,
+        "equal volume: {expected:?}, {actual:?}, {batches:?}"
+    );
+}
+
+#[test]
+fn equal_radius_cube_rounds_are_independent_of_every_six_plus_six_partition() {
+    // All 924 subsets of six original edges, including the opposite order of each partition.
+    for mask in 0u16..(1 << 12) {
+        if mask.count_ones() != 6 {
+            continue;
+        }
+        let first = (0..12).filter(|i| mask & (1 << i) != 0).collect();
+        let second = (0..12).filter(|i| mask & (1 << i) == 0).collect();
+        assert_cube_rounds_in_batches(&[first, second]);
+    }
+}
+
+#[test]
+fn equal_radius_cube_rounds_also_complete_corners_over_many_calls() {
+    assert_cube_rounds_in_batches(&(0..12).map(|i| vec![i]).collect::<Vec<_>>());
+    assert_cube_rounds_in_batches(&(0..12).rev().map(|i| vec![i]).collect::<Vec<_>>());
+    assert_cube_rounds_in_batches(&[vec![0, 2, 6], vec![1, 3, 7], vec![4, 8, 10], vec![5, 9, 11]]);
 }
 
 #[test]

@@ -1,22 +1,22 @@
 # Library
 
-10000 parts, 5195 supported.
+10000 parts, 5196 supported.
 
 | Outcome | Parts |
 |---|---|
-| Built | 42 |
-| Correct | 4687 |
-| FeatureFailed | 156 |
+| Built | 40 |
+| Correct | 4689 |
+| FeatureFailed | 157 |
 | ReferenceFailed | 136 |
 | TranslationFailed | 174 |
-| Unsupported | 4805 |
+| Unsupported | 4804 |
 
 Correct among the supported parts: 90.2 %.
 
 ## Regressions
 
 
-0 regressions, 1 improvements.
+0 regressions, 2 improvements.
 
 ## Unsupported
 
@@ -28,7 +28,7 @@ Correct among the supported parts: 90.2 %.
 | 376 | hole | 00010527 |
 | 268 | shell | 00000316 |
 | 257 | skText | 00012224 |
-| 222 | face query makeQuery IMPRINT | 00003810 |
+| 221 | face query makeQuery IMPRINT | 00003810 |
 | 182 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
 | 168 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
 | 135 | an imprint face that names several regions | 00008265 |
@@ -59,7 +59,7 @@ Correct among the supported parts: 90.2 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 28 | Fillet Operation.Blend.Unclosed | 00051416 |
+| 27 | Fillet Operation.Blend.Unclosed | 00051416 |
 | 16 | Fillet Operation.Blend.IntersectionFailed | 00032662 |
 | 15 | Fillet Operation.Blend.Unsupported.Strip | 00229964 |
 | 14 | Fillet Operation.Blend.TooBig | 00014088 |
@@ -91,7 +91,7 @@ Correct among the supported parts: 90.2 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 18 | volume | 00009032 |
-| 9 | area | 00004241 |
+| 7 | area | 00004241 |
 | 4 | 2 bodies (2 solids) instead of 1 solids | 00160388 |
 | 1 | 1 bodies (1 solids) instead of 2 solids | 00863512 |
 | 1 | 1 bodies (1 solids) instead of 4 solids | 00481651 |
@@ -109,18 +109,18 @@ Correct among the supported parts: 90.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 9536 | Correct |
-| 00380763 | 6133 | ReferenceFailed |
-| 00751904 | 5503 | Unsupported |
-| 00229646 | 4940 | Unsupported |
-| 00620643 | 4596 | Built |
-| 00646310 | 2732 | ReferenceFailed |
-| 00898553 | 2615 | Correct |
-| 00945693 | 2553 | ReferenceFailed |
-| 00888582 | 2437 | Correct |
-| 00297916 | 2268 | Unsupported |
-| 00126918 | 2211 | Correct |
-| 00730930 | 2137 | FeatureFailed |
-| 00010215 | 1931 | Correct |
-| 00013409 | 1843 | Unsupported |
-| 00372350 | 1824 | FeatureFailed |
+| 00546993 | 10400 | Correct |
+| 00380763 | 6720 | ReferenceFailed |
+| 00751904 | 6083 | Unsupported |
+| 00229646 | 5269 | Unsupported |
+| 00620643 | 4941 | Built |
+| 00646310 | 2995 | ReferenceFailed |
+| 00898553 | 2927 | Correct |
+| 00945693 | 2817 | ReferenceFailed |
+| 00297916 | 2741 | Unsupported |
+| 00888582 | 2583 | Correct |
+| 00126918 | 2475 | Correct |
+| 00730930 | 2380 | FeatureFailed |
+| 00010215 | 2088 | Correct |
+| 00372350 | 2051 | FeatureFailed |
+| 00013409 | 2015 | Unsupported |

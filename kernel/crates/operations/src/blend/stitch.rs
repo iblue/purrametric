@@ -802,6 +802,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             owner.entry(u.curve).or_insert(blend);
         }
     }
+    for corner in traced.corners.iter().filter(|c| c.inherited.is_some()) {
+        let piece = *corner.pieces.last().expect("the corner's own piece follows its blends");
+        for u in sheet.pieces[piece].loops.iter().flatten() {
+            owner.entry(u.curve).or_insert(corner.pieces[0]);
+        }
+    }
     let mut contact_edges: BTreeMap<EdgeId, usize> = BTreeMap::new();
     // A contact curve that two blends share (a full round) is not imprinted: its support lies whole in the strips of
     // both and goes whole, and the curve stays an edge between the two blends alone.
@@ -2678,19 +2684,30 @@ fn strips(
     let run_of = runs.labels();
     let mut out = BTreeSet::new();
     for (run, members) in runs.groups().iter().enumerate() {
+        let inherited: Vec<_> = traced
+            .corners
+            .iter()
+            .filter(|c| members.contains(&c.pieces[0]))
+            .filter_map(|c| c.inherited.as_ref())
+            .collect();
         let allowed: BTreeSet<FaceId> = members
             .iter()
             .flat_map(|&p| traced.pieces[p].supports)
+            .chain(inherited.iter().flat_map(|i| i.faces))
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())
             .filter(|&f| world.faces().try_get(f).is_some())
             .collect();
         let blended: BTreeSet<EdgeId> = members
             .iter()
-            .flat_map(|&p| pieces_of(split_pieces, traced.pieces[p].edge))
+            .map(|&p| traced.pieces[p].edge)
+            .chain(inherited.iter().map(|i| i.edge))
+            .flat_map(|e| pieces_of(split_pieces, e))
             .collect();
         let mut stack: Vec<FaceId> = members
             .iter()
-            .flat_map(|&p| world.edge(traced.pieces[p].edge).faces().map(|f| f.id()))
+            .map(|&p| traced.pieces[p].edge)
+            .chain(inherited.iter().map(|i| i.edge))
+            .flat_map(|e| world.edge(e).faces().map(|f| f.id()))
             .collect();
         let mut seen: BTreeSet<FaceId> = BTreeSet::new();
         while let Some(f) = stack.pop() {

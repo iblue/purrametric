@@ -29,7 +29,9 @@
 //! a wrong body:
 //!
 //! - **Corner faces** only where a sphere fits: three or more blends of the same convexity and one constant radius at a
-//!   vertex whose sharp edges are all blended, the point at the radius from all its faces. Where none fits the corner
+//!   vertex whose sharp edges are all blended, the point at the radius from all its faces. The final edge can complete
+//!   two earlier cylindrical rounds of the same circular section: their axes determine the sphere, and its contact
+//!   arcs replace their mitre through the same imprint and strip selection. Where none fits the corner
 //!   needs the setback patch ([`BlendUnsupported::Vertex`]), unless the options ask for mitres there.
 //! - **Support:** a contact curve that crosses a smooth edge changes its support there, on the edge or in the
 //!   extension beyond the end of the chain: the piece goes on on the face beyond; through a vertex of the support on

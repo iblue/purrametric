@@ -11,8 +11,10 @@
 //! the places are fixed where the contact curves leave their supports, which become corners of the sheet and the hints
 //! of those cuts.
 //!
-//! A vertex where three or more chains of one convexity and one constant radius end and every sharp edge is blended
-//! gets a piece of a sphere (B5, [`SphereCorner`]); the blends there end at their cross sections through its centre.
+//! A vertex where three or more rounds of one convexity and one constant radius meet gets a piece of a sphere
+//! (B5, [`SphereCorner`]); new blends end at their cross sections through its centre. Two earlier cylindrical rounds
+//! are included when the last edge completes their corner: the sphere touches their axes and replaces their mitre
+//! with its two exact contact arcs, imprinted and sewn as the contact curves of new rounds are.
 //!
 //! A contact curve that leaves its support over a sharp edge the table of overflows gives as a cliff edge turns into a
 //! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball reaches the face beyond the edge or
@@ -55,13 +57,13 @@ use pm_geometric_algorithms::{
     SurfaceIntersection,
 };
 use pm_geometry::{
-    BLEND_MARCH_HALVINGS, BandApex, BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve,
-    CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface,
-    SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
+    BLEND_MARCH_HALVINGS, BandApex, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Circle,
+    ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere,
+    SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2,
-    Vec3, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
+    Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
     floored_tolerance, larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds,
     same_parameter, smaller_exact, smallest_exact,
 };
@@ -1353,8 +1355,9 @@ fn fold_at(pieces: &[TracedPiece], ends: &[[PieceEnd; 2]], i: usize, k: usize) -
 /// from every face at the vertex. Each blend ends at its cross section through that point, a great circle of the
 /// sphere; the contact curves of neighbouring blends end where the sphere touches their common face.
 ///
-/// Invariant: `touches` holds every support of the blends at the vertex once, ascending, with the point where the
-/// sphere touches it, at the radius from the centre within the linear resolution. Established by [`sphere_corner`].
+/// Invariant: `touches` holds every original support once with its touch point at the sphere's radius from the
+/// centre within the linear resolution. New rounds end at their cross section through the centre. Earlier rounds,
+/// when `inherited` is set, touch the sphere along great-circle arcs. Established by [`sphere_corner`].
 #[derive(Clone, Debug)]
 pub(super) struct SphereCorner {
     /// The vertex.
@@ -1367,11 +1370,30 @@ pub(super) struct SphereCorner {
     pub touches: Vec<(FaceId, Vec3)>,
     /// The pieces of the sheet that end at it, ascending: the blends and the corner face itself.
     pub pieces: Vec<usize>,
+    /// A mitre between earlier blends completed by this corner. Its two contact arcs bound strips on those faces.
+    pub inherited: Option<InheritedCorner>,
+}
+
+/// Two earlier rounds of the same circular section meeting in a sharp mitre. The remaining edge ends at `vertex`
+/// of its corner; `far` is the other end of the mitre, where the sphere touches the third support.
+///
+/// Invariant: both faces carry the same circular section as the new round; their cylinder axes pass through the
+/// corner's centre. `far` lies on the sphere and its third support. Established by [`inherited_corner`].
+/// Stored only while this operation is traced and sewn: two face IDs, one edge ID and one vertex ID per corner.
+#[derive(Clone, Debug)]
+pub(super) struct InheritedCorner {
+    /// The earlier cylindrical blend faces.
+    pub faces: [FaceId; 2],
+    /// Their sharp common edge, replaced by the corner.
+    pub edge: EdgeId,
+    /// The endpoint of the mitre on the third support.
+    pub far: VertexId,
 }
 
 /// The sphere at the vertex `v` where the ends `here` (piece, end) of the blends `blends` of `edges` end, if the vertex
 /// is a corner (B5): three or more chains of one convexity end there, every sharp edge at it is blended, and the
-/// options do not ask for mitres. With per end of `here` the parameter u of its blend at which it ends: its cross
+/// options do not ask for mitres. Also includes two earlier rounds of the same section when the final edge
+/// completes their corner ([`inherited_corner`]). With per end of `here` the parameter u of its blend at which it ends: its cross
 /// section through the centre ([`Blended::section_through`]). None if the vertex is no corner; chains of different
 /// convexity never end at a vertex of one round (phase A puts them into two).
 ///
@@ -1399,7 +1421,11 @@ fn sphere_corner(
     options: &BlendOptions,
 ) -> Result<Option<(SphereCorner, Vec<f64>)>, BlendError> {
     if here.len() < CORNER_MIN_CHAINS || options.corner == Some(super::CornerStyle::Mitre) {
-        return Ok(None);
+        return if options.corner == Some(super::CornerStyle::Mitre) {
+            Ok(None)
+        } else {
+            inherited_corner(world, v, here, edges, blends, chains)
+        };
     }
     let chain_of = |i: usize| &chains[edges[i].0];
     let convex = chain_of(here[0].0).convex;
@@ -1488,8 +1514,140 @@ fn sphere_corner(
             convex,
             touches,
             pieces: Vec::new(),
+            inherited: None,
         },
         at,
+    )))
+}
+
+/// Completes the spherical corner when the last edge reaches the mitre of two earlier circular rounds of the same
+/// section. The centre of the new round must lie on both cylinder axes; the far end of their mitre must be the
+/// sphere's touch point on a third planar support. These are geometric incidence tests, independent of feature
+/// names, edge order, placement and the number of earlier calls. The old mitre becomes part of the removed strip.
+///
+/// A different section stays an ordinary cap. An equal-section mitre whose incidences do not admit this sphere
+/// fails as an unsupported corner rather than retaining a sharp transition in an otherwise completed round.
+///
+/// # Cost
+/// O(edges at the vertex), then a constant number of projections. No body geometry is changed.
+fn inherited_corner(
+    world: &World,
+    vertex: VertexId,
+    here: &[(usize, usize)],
+    edges: &[(usize, EdgeId)],
+    blends: &[EdgeBlended],
+    chains: &[Chain],
+) -> Result<Option<(SphereCorner, Vec<f64>)>, BlendError> {
+    let [(i, end)] = *here else { return Ok(None) };
+    let chain = &chains[edges[i].0];
+    if !matches!(&*chain.section, BlendSection::Circular(_)) {
+        return Ok(None);
+    }
+    let Some(radius) = chain.section.constant_size() else {
+        return Ok(None);
+    };
+    let candidates: Vec<_> = world
+        .vertex(vertex)
+        .edges()
+        .filter(|e| {
+            e.id() != edges[i].1
+                && !e.is_smooth()
+                && e.faces().count() == 2
+                && e.faces()
+                    .all(|f| matches!(f.blend(), Some(BlendKind::Section(section)) if section == &chain.section))
+        })
+        .collect();
+    let [mitre] = candidates.as_slice() else {
+        return Ok(None);
+    };
+    let unsupported = || BlendError::Unsupported(BlendUnsupported::Vertex(vertex));
+    if world
+        .vertex(vertex)
+        .edges()
+        .any(|e| e.id() != edges[i].1 && e.id() != mitre.id() && !e.is_smooth())
+    {
+        return Err(unsupported());
+    }
+    let e = world.edge(edges[i].1);
+    let u = if end == 0 { e.t0() } else { e.t1() };
+    let centre = blends[i].blended.centre_at(u);
+    let expected_facing = if chain.convex { Facing::Outward } else { Facing::Inward };
+    let old: Vec<_> = mitre.faces().collect();
+    for face in &old {
+        let Surface::Cylinder(cylinder) = face.surface() else {
+            return Err(unsupported());
+        };
+        if face.facing() != expected_facing {
+            return Err(unsupported());
+        }
+        let off_axis = (centre - cylinder.frame().origin())
+            .perpendicular_to(cylinder.frame().z())
+            .length();
+        match classify(off_axis, LINEAR_RESOLUTION) {
+            Comparison::Within => {}
+            Comparison::Less | Comparison::Greater => return Err(unsupported()),
+        }
+        match compare_with_tolerance(cylinder.radius(), radius, LINEAR_RESOLUTION) {
+            Comparison::Within => {}
+            Comparison::Less | Comparison::Greater => return Err(unsupported()),
+        }
+    }
+    let far = mitre.vertices().find(|v| v.id() != vertex).ok_or_else(unsupported)?;
+    let third = far
+        .faces()
+        .find(|f| {
+            if f.blend().is_some() {
+                return false;
+            }
+            let Surface::Plane(plane) = f.surface() else {
+                return false;
+            };
+            let local = plane.frame().local(centre);
+            let projected = plane.eval(local.x, local.y);
+            projected.coincides(far.point(), LINEAR_RESOLUTION)
+        })
+        .ok_or_else(unsupported)?;
+    match compare_with_tolerance(centre.dist(far.point()), radius, LINEAR_RESOLUTION) {
+        Comparison::Within => {}
+        Comparison::Less | Comparison::Greater => return Err(unsupported()),
+    }
+    let mut touches = Vec::with_capacity(CORNER_MIN_CHAINS);
+    for (side, &face) in blends[i].faces.iter().enumerate() {
+        let point = blends[i]
+            .blended
+            .contact_at(
+                if side == 0 {
+                    SupportSide::Left
+                } else {
+                    SupportSide::Right
+                },
+                u,
+            )
+            .map_err(|_| unsupported())?;
+        touches.push((face, point));
+    }
+    touches.push((third.id(), far.point()));
+    let mean = touches
+        .iter()
+        .map(|&(_, p)| p - centre)
+        .fold(Vec3::ZERO, |s, d| s + d)
+        .normalized()
+        .ok_or_else(unsupported)?;
+    let frame = Frame::new(centre, mean.any_perpendicular(), mean).ok_or_else(unsupported)?;
+    Ok(Some((
+        SphereCorner {
+            vertex,
+            sphere: Sphere::new(frame, radius),
+            convex: chain.convex,
+            touches,
+            pieces: Vec::new(),
+            inherited: Some(InheritedCorner {
+                faces: [old[0].id(), old[1].id()],
+                edge: mitre.id(),
+                far: far.id(),
+            }),
+        },
+        vec![u],
     )))
 }
 
@@ -1921,11 +2079,19 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             corners: builder.corners.corners,
             blended: {
                 let mut e: Vec<EdgeId> = edges.iter().map(|&(_, e)| e).collect();
+                e.extend(spheres.iter().filter_map(|c| c.inherited.as_ref().map(|i| i.edge)));
+                e.sort_unstable();
                 e.dedup();
                 e
             },
             supports: {
                 let mut s: Vec<FaceId> = traced.iter().flat_map(|p| p.supports).collect();
+                s.extend(
+                    spheres
+                        .iter()
+                        .filter_map(|c| c.inherited.as_ref())
+                        .flat_map(|i| i.faces),
+                );
                 s.sort_unstable();
                 s.dedup();
                 s
@@ -3900,6 +4066,19 @@ impl<'w> Builder<'w> {
                             }
                         }
                         PieceEnd::Section => sections[&(i, k)].on[side],
+                        PieceEnd::Corner(c) if spheres[c].inherited.is_some() => {
+                            let inherited = spheres[c].inherited.as_ref().expect("the corner has earlier rounds");
+                            inherited
+                                .faces
+                                .iter()
+                                .find_map(|&f| {
+                                    let face = self.world.face(f);
+                                    let (uv, _) = face.surface().project(p, face.uv_box());
+                                    support_change(self.world, piece.contact_at_end(side, k), (f, uv), p, tol)
+                                        .filter(|on| !matches!(on, CornerOn::Nothing))
+                                })
+                                .ok_or(BlendError::CornerFailed(spheres[c].vertex))?
+                        }
                         PieceEnd::Open(_) | PieceEnd::Corner(_) | PieceEnd::Around => CornerOn::Nothing,
                     };
                     let at = match (on, ends[i][k]) {
@@ -6247,6 +6426,69 @@ impl<'w> Builder<'w> {
                 pcurve,
             });
         }
+        if let Some(inherited) = &corner.inherited {
+            let cross = &self.curves[joints[&arcs[0]]];
+            let candidates = [cross.start, cross.end].map(|c| c.expect("the cross section has two ends"));
+            let far = self.world.vertex(inherited.far);
+            let far_corner = self
+                .corners
+                .add(far.point(), far.tolerance(), CornerOn::Vertex(far.id()));
+            for face_id in inherited.faces {
+                let face = self.world.face(face_id);
+                let Surface::Cylinder(cylinder) = face.surface() else {
+                    unreachable!("the earlier rounds of an inherited corner are cylinders")
+                };
+                let centre = corner.sphere.frame().origin();
+                let axis = cylinder.frame().z();
+                let on_contact: Vec<_> = candidates
+                    .into_iter()
+                    .filter(|&c| {
+                        match classify((self.corners.corners[c].position - centre).dot(axis), LINEAR_RESOLUTION) {
+                            Comparison::Within => true,
+                            Comparison::Less | Comparison::Greater => false,
+                        }
+                    })
+                    .collect();
+                let [target] = on_contact[..] else {
+                    return Err(BlendError::CornerFailed(v));
+                };
+                let start = far.point() - centre;
+                let end = self.corners.corners[target].position - centre;
+                let angle = atan2(axis.dot(start.cross(end)), start.dot(end));
+                let (axis, angle) = match classify(angle * corner.sphere.radius(), LINEAR_RESOLUTION) {
+                    Comparison::Less => (-axis, -angle),
+                    Comparison::Greater => (axis, angle),
+                    Comparison::Within => return Err(BlendError::CornerFailed(v)),
+                };
+                let frame = Frame::new(centre, axis, start).ok_or(BlendError::CornerFailed(v))?;
+                let curve = Curve::Circle(Circle::new(frame, corner.sphere.radius()));
+                let failed =
+                    |why| BlendError::IntersectionFailed(BlendCell::Corner(v), super::SewPartner::Face(face_id), why);
+                let (on_support, support_deviation) =
+                    curve.pcurve_on(face.surface(), 0.0, angle, false).map_err(failed)?;
+                let (on_sphere, sphere_deviation) = curve.pcurve_on(&sphere, 0.0, angle, false).map_err(failed)?;
+                let tol = floored_tolerance(larger_tolerance(support_deviation, sphere_deviation));
+                let midpoint = on_support.eval(angle / 2.0);
+                if face.classify(midpoint) == Containment::Outside {
+                    return Err(BlendError::CornerFailed(v));
+                }
+                let index = self.curves.len();
+                self.curves.push(SheetCurve {
+                    curve,
+                    t0: 0.0,
+                    t1: angle,
+                    start: Some(far_corner),
+                    end: Some(target),
+                    tol,
+                    kind: SheetCurveKind::Contact(face_id, on_support),
+                });
+                uses.push(SheetUse {
+                    curve: index,
+                    direction: Direction::Along,
+                    pcurve: on_sphere,
+                });
+            }
+        }
         let ends_of = |u: &SheetUse| {
             let c = &self.curves[u.curve];
             match u.direction {
@@ -6257,9 +6499,12 @@ impl<'w> Builder<'w> {
         for n in 1..uses.len() {
             let (_, end) = ends_of(&uses[n - 1]);
             let next = (n..uses.len())
-                .find(|&m| ends_of(&uses[m]).0 == end)
+                .find(|&m| ends_of(&uses[m]).0 == end || ends_of(&uses[m]).1 == end)
                 .ok_or(BlendError::CornerFailed(v))?;
             uses.swap(n, next);
+            if ends_of(&uses[n]).0 != end {
+                uses[n].direction = uses[n].direction.reversed();
+            }
         }
         let first = ends_of(&uses[0]).0;
         if ends_of(&uses[uses.len() - 1]).1 != first {
