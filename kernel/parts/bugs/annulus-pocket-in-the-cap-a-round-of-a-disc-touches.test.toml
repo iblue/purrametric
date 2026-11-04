@@ -1,0 +1,14 @@
+# Checked by hand: the rounded disc without the pocket has the volume of its own features, 1 732 139.008, as far as the
+# fillet goes, and the pocket takes 7.5·π·(110.49² − 29²) = 267 829.57 out of it.
+description = "A disc of radius 158.75 and height 23.495 rounded with radius 25 at one end, so that the round runs beyond the height and touches the plane of the far cap, and an annulus of 110.49 and 29 pocketed 7.5 deep from there. The round touches the plane of the pocket along a circle that lies in the box of the annulus but outside it: the search halved along that touch up to its limit and failed as not converged."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 1464309.4358778577
+area = 177421.91563954295
+centroid = [-0.000000000005639653732001073, -13.7464868795424, 0.000000000000005704593179359573]

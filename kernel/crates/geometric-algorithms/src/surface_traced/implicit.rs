@@ -12,8 +12,8 @@ use pm_numerics::{
 };
 
 use super::{
-    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimWay, SUBDIVISION_MAX_PAIRS, Search, below_minimum_size,
-    halves, rims_on, swapped,
+    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimWay, SUBDIVISION_MAX_PAIRS,
+    SUBDIVISION_MAX_WITH_TOUCHES, Search, below_minimum_size, halves, rims_on, swapped,
 };
 use crate::curve_surface::closed_form;
 use crate::surface_surface::Raw;
@@ -73,14 +73,19 @@ impl Search<'_> {
     /// - It is a suspicious leaf where its box is below the minimum size: its candidate as in the general way
     ///   ([`Search::suspicious`]), from the centre of its box and the foot of that on the implicit side, and classified
     ///   at once where it is a touch along a curve ([`Search::bottom_touch`]).
-    /// - Otherwise it is halved ([`halves`]), both halves at the end of the list; at most [`SUBDIVISION_MAX_PAIRS`]
-    ///   pieces.
+    /// - Otherwise it is halved ([`halves`]), both halves at the end of the list. At [`SUBDIVISION_MAX_PAIRS`] pieces
+    ///   the touches the geometry knows are looked for ([`Search::search_known_touches`]); with one, the strips about
+    ///   them take away what lies along them, and the search goes on up to [`SUBDIVISION_MAX_WITH_TOUCHES`]. A long
+    ///   touch spends the breadth long before a piece reaches the minimum size, and a fitted blend, whose curvature
+    ///   along its contact curve is noise of 10⁻⁸, does not show its touch flat across the region at the bottom
+    ///   either: a round against a plane that lies on its support, along a circle of 840 mm. Rejected: looking for
+    ///   them before every subdivision, which every pair without a touch would pay for.
     ///
     /// Then the rims of the leaves are searched per line ([`Search::isolated_starts`]), and the bounds of the range of
     /// the implicit side where leaves reach them ([`Search::range_starts`]).
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] beyond [`SUBDIVISION_MAX_PAIRS`] pieces, and where a root along a rim is
+    /// [`IntersectionError::NotConverged`] beyond the limits of the pieces above, and where a root along a rim is
     /// not found; those of a candidate at the bottom ([`Search::bottom_touch`]) and of the general intersection of a
     /// line ([`Search::line_starts`]).
     ///
@@ -173,7 +178,10 @@ impl Search<'_> {
                 continue;
             }
             if pieces.len() + 2 > SUBDIVISION_MAX_PAIRS {
-                return Err(IntersectionError::NotConverged(space.center()));
+                self.search_known_touches(touches, found)?;
+                if found.strips.is_empty() || pieces.len() + 2 > SUBDIVISION_MAX_WITH_TOUCHES {
+                    return Err(IntersectionError::NotConverged(space.center()));
+                }
             }
             note(PieceOutcome::Split);
             let (x, y) = halves(surface, piece);
