@@ -2675,6 +2675,107 @@ fn two_rounds_on_a_face_too_narrow_for_both_cut_each_other() {
 }
 
 #[test]
+fn keeping_a_smooth_rim_preserves_the_first_round_of_a_thin_pipe() {
+    for normal in [Vec3::Z, -Vec3::Y] {
+        for inner in [5.0, 35.0] {
+            for seam in [0.0, 0.37, 1.33] {
+                let outer = inner + 5.0;
+                let mut world = World::new();
+                let frame = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("orthogonal axes");
+                let body = boolean_tests::pipe_on(&mut world, 1, frame, outer, inner, 20.0, seam);
+                name_all(&mut world);
+                let ring = |world: &World, radius: f64, height: f64| {
+                    world
+                        .body(body)
+                        .edges()
+                        .find_map(|edge| match edge.curve() {
+                            Curve::Circle(circle)
+                                if (circle.radius() - radius).abs() < 1e-9
+                                    && circle.frame().origin().dist(normal * height) < 1e-9 =>
+                            {
+                                Some(edge.id())
+                            }
+                            _ => None,
+                        })
+                        .expect("the requested rim exists")
+                };
+                let edge = ring(&world, inner, 20.0);
+                fillet(&mut world, body, &[(vec![edge], 4.0)]).expect("the inner round");
+                let kept = world.edge(ring(&world, inner + 4.0, 20.0)).curve().clone();
+                let edge = ring(&world, outer, 20.0);
+                let options = BlendOptions {
+                    overflow: OverflowPolicy {
+                        keep: true,
+                        ..OverflowPolicy::default()
+                    },
+                    ..BlendOptions::default()
+                };
+                fillet_with(&mut world, body, &[(vec![edge], 4.0)], options)
+                    .expect("the outer round keeps the smooth rim");
+                assert!(
+                    world.body(body).edges().any(|edge| *edge.curve() == kept),
+                    "the first round's complete rim stays: normal {normal:?}, inner {inner}"
+                );
+                let drop = sqrt(7.0);
+                let expected = (outer * outer - inner * inner) * 20.0 * PI
+                    - PI * integral(
+                        |depth| {
+                            let d = 4.0 - depth;
+                            let radius = inner + 4.0 - sqrt(16.0 - d * d);
+                            radius * radius - inner * inner
+                        },
+                        0.0,
+                        4.0,
+                    )
+                    - PI * integral(
+                        |depth| {
+                            let d = drop - depth;
+                            let radius = outer - 4.0 + sqrt(16.0 - d * d);
+                            outer * outer - radius * radius
+                        },
+                        0.0,
+                        drop,
+                    );
+                assert_valid_with_volume(&mut world, body, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn keeping_a_smooth_line_preserves_the_first_round_of_a_narrow_face() {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(5.0, 10.0, 20.0));
+    name_all(&mut world);
+    let first = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 20.0));
+    fillet(&mut world, body, &[(vec![first], 4.0)]).expect("the first round");
+    let second = edge_between(&world, body, Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 20.0));
+    let options = BlendOptions {
+        overflow: OverflowPolicy {
+            keep: true,
+            ..OverflowPolicy::default()
+        },
+        ..BlendOptions::default()
+    };
+    fillet_with(&mut world, body, &[(vec![second], 4.0)], options).expect("the second round keeps the smooth line");
+    let retained = edge_between(&world, body, Vec3::new(4.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 20.0));
+    assert!(
+        !world.edge(retained).is_smooth(),
+        "a kept transition may become a crease"
+    );
+    let drop = sqrt(7.0);
+    let outer_cut = integral(
+        |depth| {
+            let d = drop - depth;
+            4.0 - sqrt(16.0 - d * d)
+        },
+        0.0,
+        drop,
+    );
+    assert_valid_with_volume(&mut world, body, 20.0 * (50.0 - spandrel(4.0) - outer_cut));
+}
+
+#[test]
 fn two_rounds_that_meet_in_the_middle_of_a_face_make_a_full_round() {
     // The same face with r = 3, half its width: both contact curves lie on the line x = 3 and share it; the face
     // vanishes in the two strips, and the caps of both blends on the top and bottom faces meet at (3, 0). The block

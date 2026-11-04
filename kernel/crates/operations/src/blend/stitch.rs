@@ -1260,13 +1260,19 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }
     }
     for (i, c) in sheet.curves.iter().enumerate() {
-        if matches!(
-            c.kind,
-            SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::Cross
-        ) {
+        let smooth = match c.kind {
+            SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::Cross => Some(true),
+            SheetCurveKind::OnEdge(edge) if traced.pieces.iter().any(|piece| piece.rolls_on.contains(&Some(edge))) => {
+                // A cliff edge constrains the contact point, not the tangent plane. Keeping a formerly smooth
+                // edge may create a crease; its earlier smooth flag no longer describes the new pair of faces.
+                Some(false)
+            }
+            _ => None,
+        };
+        if let Some(smooth) = smooth {
             for e in pieces_of(&split_pieces, curve_edges[i]) {
                 if world.edges().try_get(e).is_some() {
-                    world.edge_mut(e).set_smooth(true);
+                    world.edge_mut(e).set_smooth(smooth);
                 }
             }
         }

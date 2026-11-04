@@ -73,13 +73,16 @@ pub(crate) struct CurvePoint {
 impl CurveSupport {
     /// The support by `curve`, a piece of an edge of a face on `surface` with the curve `pcurve` on it, for a blend over
     /// the parameters `range` of `curve`. The frame refers to the axis of a planar curve, which the tangent stands
-    /// across everywhere: the normal of the plane through the tangents at both ends of the range, or a direction across
-    /// the tangent where those are parallel.
+    /// across everywhere. Circles and ellipses use their plane's normal, independent of the parameter seam. Endpoint
+    /// tangents of a whole turn are parallel and cannot determine that plane: an arbitrary perpendicular there can
+    /// become tangent a quarter turn later and make the moving frame singular. Other curves use the normal through
+    /// their endpoint tangents, or a perpendicular when those are parallel.
     ///
     /// The reach of the curve ([`Self::reach`]) is taken here, once per support.
     ///
     /// # Preconditions
-    /// The tangent of `curve` does not vanish on `range`; `range` lies in the domain of `curve`.
+    /// The tangent of `curve` does not vanish on `range`; `range` lies in the domain of `curve`. The curve accepts a
+    /// domain query over all parameters; a surface curve, which requires a finite window, is not such a curve.
     ///
     /// # Cost
     /// The domain of `curve` over all parameters: for an intersection curve the tracing of its branch up to its ends,
@@ -91,11 +94,17 @@ impl CurveSupport {
                 .normalized()
                 .expect("the tangent of a curve a blend rolls on does not vanish, the precondition")
         };
-        let (start, end) = (tangent(range.start), tangent(range.end));
-        let across = start.cross(end);
-        let reference = match classify(across.length(), ANGULAR_RESOLUTION) {
-            Comparison::Greater => across,
-            Comparison::Less | Comparison::Within => start.any_perpendicular(),
+        let reference = match &curve {
+            Curve::Circle(circle) => circle.frame().z(),
+            Curve::Ellipse(ellipse) => ellipse.frame().z(),
+            _ => {
+                let (start, end) = (tangent(range.start), tangent(range.end));
+                let across = start.cross(end);
+                match classify(across.length(), ANGULAR_RESOLUTION) {
+                    Comparison::Greater => across,
+                    Comparison::Less | Comparison::Within => start.any_perpendicular(),
+                }
+            }
         };
         let reach = curve
             .domain(f64::NEG_INFINITY, f64::INFINITY)
@@ -226,6 +235,31 @@ mod tests {
             let p = support.at(s, phi);
             assert!((p.normal.length() - 1.0).abs() < 1e-14);
             assert!(p.normal.dot(p.su).abs() < 1e-13);
+        }
+    }
+
+    #[test]
+    fn closed_planar_supports_have_regular_frames_for_every_seam() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0), Vec3::X).expect("nonparallel axes");
+        for curve in [
+            Curve::Circle(Circle::new(frame, 2.0)),
+            Curve::Ellipse(crate::Ellipse::new(frame, 3.0, 2.0)),
+        ] {
+            for seam in [0.0, 0.37, 1.33] {
+                let support = CurveSupport::new(
+                    curve.clone(),
+                    Surface::Plane(Plane::new(frame)),
+                    PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+                    seam..seam + 2.0 * PI,
+                );
+                for step in 0..=16 {
+                    let s = seam + (step as f64 / 16.0) * 2.0 * PI;
+                    let at = support.at(s, 0.7);
+                    assert!((at.normal.length() - 1.0).abs() < 1e-12, "seam {seam}, s {s}");
+                    assert!(at.normal.dot(at.su).abs() < 1e-12);
+                    assert!(at.nu.length().is_finite() && at.nuu.length().is_finite());
+                }
+            }
         }
     }
 

@@ -16,7 +16,7 @@
 //! are included when the last edge completes their corner: the sphere touches their axes and replaces their mitre
 //! with its two exact contact arcs, imprinted and sewn as the contact curves of new rounds are.
 //!
-//! A contact curve that leaves its support over a sharp edge the table of overflows gives as a cliff edge turns into a
+//! A contact curve that leaves its support over an edge the table of overflows gives as a cliff edge turns into a
 //! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball reaches the face beyond the edge or
 //! rolls back onto the support ([`cliff_end`]); the contact curve of that piece is the edge itself, and free beyond a
 //! vertex of the edge, where a piece that rolls along the edge over the whole chain reaches beyond the ends of the
@@ -2556,7 +2556,9 @@ fn walk_beyond(
         supports[at.side] = at.beyond;
         rolls_on[at.side] = at.rolls_on;
         let support = |side: usize| match rolls_on[side] {
-            Some(edge) => BlendSupport::Curve(Arc::new(cliff_support(world, supports[side], edge))),
+            Some(edge) => BlendSupport::Curve(Arc::new(
+                cliff_support(world, supports[side], edge).expect("a rolled piece has a supported cliff curve"),
+            )),
             None => {
                 let face = world.face(supports[side]);
                 BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
@@ -2822,7 +2824,8 @@ fn strip_crossing(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Re
 /// and leaves the edge where [`cliff_end`] says. Empty where nothing of this holds or no such ball exists.
 ///
 /// # Errors
-/// [`BlendError::IntersectionFailed`] if the crossings of the strip fail; those of [`rolled_part`].
+/// [`BlendError::IntersectionFailed`] if the crossings of the strip fail; [`BlendUnsupported::Overflow`] if the
+/// cliff curve has no supported unbounded continuation; those of [`rolled_part`].
 ///
 /// # Cost
 /// The crossings of a line in a parameter plane, and the fit of a blend surface over the piece.
@@ -2853,10 +2856,14 @@ fn cliff_from_start(
         let ends = chain.end_vertices(world);
         let at_chain_end = edge.vertices().any(|v| ends.contains(&v.id()));
         let rounded = chains.iter().any(|c| c.edges.contains(&crossed));
-        if edge.is_smooth() || rounded || !rolls_along(overflowed(options, piece.convex, edge, at_chain_end)) {
+        if (edge.is_smooth() && !options.overflow.keep)
+            || rounded
+            || !rolls_along(overflowed(options, piece.convex, edge, at_chain_end))
+        {
             continue;
         }
-        let curve = cliff_support(world, support, crossed);
+        let curve = cliff_support(world, support, crossed)
+            .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, crossed)))?;
         let centre = piece.blended.centre_at(u);
         // Beside the blended edge at u: the centre may lie on an axis, as far from every point of a circle.
         let (s, _) = edge.curve().project(e.curve().eval(u), edge.t0(), edge.t1());
@@ -2957,29 +2964,39 @@ fn support_place(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Vec
         Some(edge) => {
             let e = world.edge(edge);
             let (s, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-            cliff_support(world, piece.supports[side], edge).place(s, piece.blended.centre_at(u))
+            cliff_support(world, piece.supports[side], edge)
+                .expect("a rolled piece has a supported cliff curve")
+                .place(s, piece.blended.centre_at(u))
         }
     }
 }
 
 /// The support by the edge `edge` of the face `face`.
 ///
+/// Empty for a surface curve, whose domain cannot be queried over an
+/// unbounded parameter window and therefore cannot bound the continuation of a rolling contact.
+///
 /// # Preconditions
 /// `edge` bounds `face`.
 ///
 /// # Cost
 /// The tangents of the edge at its ends.
-fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> CurveSupport {
+fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> Option<CurveSupport> {
     let (face, e) = (world.face(face), world.edge(edge));
+    // A surface curve supplies its domain only over a finite window. Rolling on it needs the full continuation
+    // to bound Newton; requesting an unbounded window would violate the curve's domain contract.
+    if matches!(e.curve(), Curve::Surface(_)) {
+        return None;
+    }
     let lane = e
         .lane_in(face.id())
         .expect("an edge a ball rolls along bounds its support, the precondition");
-    CurveSupport::new(
+    Some(CurveSupport::new(
         e.curve().clone(),
         face.surface().clone(),
         lane.pcurve().clone(),
         e.t0()..e.t1(),
-    )
+    ))
 }
 
 /// How the table of overflows resolves a blend of the convexity `convex` that overflows the edge `crossed`.
@@ -3004,7 +3021,9 @@ fn rolls_along(entry: Overflowed) -> bool {
 /// middle of a chain, over an edge of the opposite convexity a cliff edge if the options allow it, else a notch if they
 /// allow it, else a cliff edge if the edge is named one.
 ///
-/// Addition: the option `keep` asks for a cliff edge over an edge of the same convexity too, as far as one can be built.
+/// Addition: the option `keep` asks for a cliff edge over an edge of the same convexity or a smooth edge too, as far
+/// as one can be built. A smooth boundary of an earlier blend still constrains an explicitly kept contact; its G1
+/// status must not select a different overflow policy.
 /// Where none can, the blend notches as without it. Measured on the library, whose programs say to keep edges: over 7
 /// parts the notch gives what their references hold, so such a program does not rule the notch out.
 ///
@@ -3042,7 +3061,7 @@ fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
     }
 }
 
-/// The change of support of `piece` where the contact curve on `side` crosses a sharp edge that the table of overflows
+/// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows
 /// resolves by a cliff edge ([`overflowed`]): beyond it the ball rolls along that edge. Empty for any other crossing: at
 /// or beyond an end of the blended edge, through a vertex, along an edge, or over an edge rounded itself.
 ///
@@ -3073,7 +3092,7 @@ fn cliff_at(
         edge.vertices().any(|v| ends.contains(&v.id()))
     };
     let rounded = chains.iter().any(|c| c.edges.contains(&edge.id()));
-    if edge.is_smooth()
+    if (edge.is_smooth() && !options.overflow.keep)
         || !in_a_point(crossing)
         || !on_blended_edge
         || at_chain_end
@@ -3090,7 +3109,7 @@ fn cliff_at(
     if at_end(piece.range.0) || at_end(piece.range.1) {
         return None;
     }
-    let curve = cliff_support(world, support, edge.id());
+    let curve = cliff_support(world, support, edge.id())?;
     Some(Change {
         side,
         t,
@@ -3364,9 +3383,12 @@ fn changes(
             let Some((t, lane_t)) = change_place(crossing, from_end, piece.range) else {
                 continue;
             };
+            if let Some(change) = cliff_at(world, rules, piece, side, crossing, (t, lane_t)) {
+                out.push(change);
+                continue;
+            }
             let Some((beyond, uv_beyond)) = smooth_beyond(world, support, contact, crossing, piece.width, lane_t)
             else {
-                out.extend(cliff_at(world, rules, piece, side, crossing, (t, lane_t)));
                 continue;
             };
             if caps_beyond_end(world, piece, crossing, beyond) {
@@ -7593,14 +7615,14 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
 mod tests {
     use std::sync::Arc;
 
-    use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
+    use pm_geometry::{BlendSection, Curve, CurveEval, Law, Line2, PCurve, Surface, SurfaceCurve, SurfaceEval};
     use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
         Builder, Change, Containment, CornerOn, Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced,
-        TracedPiece, Tracing, blend_of_edge, cap_reach, caps_beyond_end, change_place, end_widths, first_change,
-        is_own_end, on_edge_within, support_change, trace,
+        TracedPiece, Tracing, blend_of_edge, cap_reach, caps_beyond_end, change_place, cliff_support, end_widths,
+        first_change, is_own_end, on_edge_within, support_change, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
@@ -7617,6 +7639,66 @@ mod tests {
     /// The tolerance of the points located: ten times the linear resolution, so that the tolerance of the point and
     /// that of the curve of the rim (the linear resolution, the curves of a folded blend are exact) differ.
     const TOL: f64 = 10.0 * LINEAR_RESOLUTION;
+
+    #[test]
+    fn a_cliff_on_a_surface_curve_is_refused_before_querying_its_unbounded_domain() {
+        let mut world = World::new();
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let body = world.add_body(
+            pm_topology::BodyKind::Sheet,
+            pm_naming::Name::numbered(None, pm_naming::Token::Body, 1),
+        );
+        let shell = world.add_shell(body);
+        let vertices = corners.map(|p| world.add_vertex(p, None, None));
+        let surface = Surface::Plane(crate::tests::ground());
+        let lanes = (0..3)
+            .map(|i| {
+                let start = corners[i];
+                let end = corners[(i + 1) % 3];
+                let segment = crate::tests::segment(start, end, i as u32 + 1);
+                let d = (end - start).normalized().expect("distinct corners");
+                let pcurve = PCurve::Line2(Line2::new(Vec2::new(start.x, start.y), Vec2::new(d.x, d.y)));
+                let curve = if i == 0 {
+                    Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())))
+                } else {
+                    segment.curve
+                };
+                let edge = world.add_edge(
+                    curve,
+                    segment.t0,
+                    segment.t1,
+                    Some(vertices[i]),
+                    Some(vertices[(i + 1) % 3]),
+                    None,
+                    None,
+                );
+                pm_topology::LaneSpec {
+                    edge,
+                    direction: pm_topology::Direction::Along,
+                    pcurve,
+                }
+            })
+            .collect();
+        let face = world.add_face(
+            shell,
+            surface,
+            pm_topology::Facing::Outward,
+            pm_naming::Name::numbered(None, pm_naming::Token::Face, 1),
+            None,
+            vec![pm_topology::LoopSpec { lanes }],
+        );
+        let face = world.face(face);
+        let edge = face
+            .edges()
+            .find(|edge| matches!(edge.curve(), Curve::Surface(_)))
+            .expect("the surface curve");
+        assert!(cliff_support(&world, face.id(), edge.id()).is_none());
+        let line = face
+            .edges()
+            .find(|edge| matches!(edge.curve(), Curve::Line(_)))
+            .expect("a regular line");
+        assert!(cliff_support(&world, face.id(), line.id()).is_some());
+    }
 
     /// Phase B of the round of radius [`RADIUS`] of the top edge along x at y = 0 of the cube of edge 10: one piece, a
     /// quarter cylinder, extended beyond both ends of the edge.

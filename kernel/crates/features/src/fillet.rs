@@ -32,7 +32,7 @@ pub struct FilletSet {
     pub radius: f64,
 }
 
-/// What a fillet does where a round overflows a sharp edge of its support, e.g. the round of the foot of a boss
+/// What a fillet does where a round overflows an edge of its support, e.g. the round of the foot of a boss
 /// standing nearer to the rim of the block than the radius, whose contact curve on the top runs past that rim, or the
 /// round of the rim of a wall lower than the radius, whose contact line on the wall would lie below its foot.
 ///
@@ -56,7 +56,8 @@ pub enum Overflow {
     /// convexity in the middle of the chain, a notch otherwise; the default.
     #[default]
     ByConvexity,
-    /// The ball rolls along every overflowed sharp edge, which stays (a cliff edge), whatever its convexity. Where no
+    /// The ball rolls along every overflowed boundary edge, which stays (a cliff edge), whatever its convexity or
+    /// earlier G1 status. A smooth rim of an earlier blend remains a constraint and may become a crease. Where no
     /// cliff edge can be built over an edge of the same convexity (the ball would leave the edge at once, or its blend
     /// has no cross section), the blend notches there as with [`Overflow::KeepSurface`]; where the blend fails with
     /// the edges kept, the fillet overflows by convexity ([`FilletFeature::regenerate`]).

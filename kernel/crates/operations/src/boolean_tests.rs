@@ -852,12 +852,20 @@ fn a_bore_touching_the_wall_from_inside_crosses_its_own_intersection() {
 }
 
 /// A pipe of radii `outer` and `inner` about the z axis of `frame`, from its origin `height` along that axis.
-fn pipe_on(world: &mut World, n: u32, frame: Frame, outer: f64, inner: f64, height: f64) -> BodyId {
+pub(crate) fn pipe_on(
+    world: &mut World,
+    n: u32,
+    frame: Frame,
+    outer: f64,
+    inner: f64,
+    height: f64,
+    seam: f64,
+) -> BodyId {
     let ring = |r: f64, direction: Direction, k: u32| ProfileLoop {
         segments: vec![ProfileSegment {
             curve: Curve::Circle(Circle::new(frame, r)),
-            t0: 0.0,
-            t1: TAU,
+            t0: seam,
+            t1: seam + TAU,
             direction,
             name: Name::numbered(None, Token::Circle, k),
         }],
@@ -881,8 +889,8 @@ fn two_pipes_of_equal_radii_crossing_enclose_a_cavity() {
     let mut world = World::new();
     let z = Frame::new(Vec3::new(0.0, 0.0, -20.0), Vec3::Z, Vec3::X).expect("not parallel");
     let x = Frame::new(Vec3::new(-20.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
-    let a = pipe_on(&mut world, 1, z, 10.0, 8.0, 40.0);
-    let b = pipe_on(&mut world, 2, x, 10.0, 8.0, 40.0);
+    let a = pipe_on(&mut world, 1, z, 10.0, 8.0, 40.0, 0.0);
+    let b = pipe_on(&mut world, 2, x, 10.0, 8.0, 40.0, 0.0);
     let result = run(
         &mut world,
         a,
@@ -1691,7 +1699,7 @@ fn a_tube_on_a_face_touching_its_edge_meets_it_at_a_vertex() {
         let mut world = World::new();
         let rib = block(&mut world, 1, Vec3::new(0.0, -6.0, -30.0), Vec3::new(92.0, 6.0, 30.0));
         let foot = Frame::new(Vec3::new(81.0 + shift, -6.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
-        let tube = pipe_on(&mut world, 2, foot, 11.0, 8.0, 28.0);
+        let tube = pipe_on(&mut world, 2, foot, 11.0, 8.0, 28.0, 0.0);
         let result = run(
             &mut world,
             rib,

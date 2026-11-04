@@ -181,7 +181,7 @@ impl MixedOrder {
     }
 }
 
-/// The allowed resolutions of an overflow of a contact curve over a sharp edge of its support.
+/// The allowed resolutions of an overflow of a contact curve over an edge of its support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverflowPolicy {
     /// Cliff edge allowed: the ball rolls along the overflowed edge, which stays.
@@ -255,7 +255,8 @@ pub enum BlendUnsupported {
     Surface(EdgeId),
     /// The contact curve of the blend along the edge leaves its support over the other edge before the chain ends, or
     /// lies on it in a way the sheet does not resolve: a cliff edge asked for at the end of a piece, or along a whole
-    /// edge, where the ball rolls along no stretch that begins on the support.
+    /// edge, where the ball rolls along no stretch that begins on the support; or its curve has no supported
+    /// unbounded continuation for the rolling contact.
     Overflow(EdgeId, EdgeId),
     /// The contact curve of the blend along the edge crosses the other edge, which is smooth or joins the supports of
     /// two pieces of a chain: a change of support, which needs a new piece on the face beyond.
