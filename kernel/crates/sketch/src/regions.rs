@@ -245,6 +245,7 @@ impl Region {
     /// or the side of a rectangle on the side of another), in the order of the bounds. Every entity of an edge bounds
     /// the regions on its sides (step 11), so the candidates are the bounds of this region; each is measured by the
     /// largest distance of the segment from the range of its curve, the measurement of step 4.
+    /// Enumeration is lazy and borrows the names; it allocates no list of coincident sources.
     ///
     /// # Preconditions
     /// `segment` is a segment of a loop of this region, and this region one of the regions of `sketch`.
@@ -252,42 +253,40 @@ impl Region {
     /// # Cost
     /// Per other entity among the bounds whose box meets that of the segment its curve and a measurement of the
     /// largest distance ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
-    pub fn entities_on(&self, segment: &SketchSegment, sketch: &Sketch) -> Vec<Name> {
+    pub fn entities_on<'a>(&'a self, segment: &'a SketchSegment, sketch: &'a Sketch) -> impl Iterator<Item = &'a Name> {
         let reach = segment.bounding_box().expanded(LINEAR_RESOLUTION);
-        let mut on = vec![segment.entity.clone()];
         // The bounds are sorted by entity: an entity bounding on both sides comes twice in a row.
-        for bounds in self.bounds.chunk_by(|a, b| a.entity == b.entity) {
-            let entity = &bounds[0].entity;
-            if *entity == segment.entity {
-                continue;
-            }
-            let Ok(SketchObject::Entity(id)) = sketch.object(entity) else {
-                panic!(
-                    "the bound {} of a region of the sketch is no entity of it",
-                    entity.to_text()
+        std::iter::once(&segment.entity).chain(self.bounds.chunk_by(|a, b| a.entity == b.entity).filter_map(
+            move |bounds| {
+                let entity = &bounds[0].entity;
+                if *entity == segment.entity {
+                    return None;
+                }
+                let Ok(SketchObject::Entity(id)) = sketch.object(entity) else {
+                    panic!(
+                        "the bound {} of a region of the sketch is no entity of it",
+                        entity.to_text()
+                    );
+                };
+                let curve = sketch
+                    .entity_curve(id)
+                    .ok()
+                    .flatten()
+                    .expect("an entity that bounds a region has a curve: the regions fail for a degenerate one");
+                if !curve.curve.bounding_box(curve.t0, curve.t1).intersects(&reach) {
+                    return None;
+                }
+                let distance = segment.curve.max_distance_to_piece(
+                    &curve.curve,
+                    segment.t0,
+                    segment.t1,
+                    curve.t0,
+                    curve.t1,
+                    LINEAR_RESOLUTION,
                 );
-            };
-            let curve = sketch
-                .entity_curve(id)
-                .ok()
-                .flatten()
-                .expect("an entity that bounds a region has a curve: the regions fail for a degenerate one");
-            if !curve.curve.bounding_box(curve.t0, curve.t1).intersects(&reach) {
-                continue;
-            }
-            let distance = segment.curve.max_distance_to_piece(
-                &curve.curve,
-                segment.t0,
-                segment.t1,
-                curve.t0,
-                curve.t1,
-                LINEAR_RESOLUTION,
-            );
-            if matches!(distance, DistanceCheck::Within(_)) {
-                on.push(entity.clone());
-            }
-        }
-        on
+                matches!(distance, DistanceCheck::Within(_)).then_some(entity)
+            },
+        ))
     }
 }
 

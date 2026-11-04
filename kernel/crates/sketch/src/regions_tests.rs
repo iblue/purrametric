@@ -554,7 +554,12 @@ fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
         .segments
         .iter()
         .filter(|seg| seg.entity == *bottom)
-        .map(|seg| (seg.t1 - seg.t0, region.entities_on(seg, &s)))
+        .map(|seg| {
+            (
+                seg.t1 - seg.t0,
+                region.entities_on(seg, &s).cloned().collect::<Vec<_>>(),
+            )
+        })
         .collect();
     assert_eq!(along.len(), 3, "the bottom side in three pieces");
     for (length, entities) in along {
@@ -566,6 +571,9 @@ fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
     }
     // The other sides carry no other entity.
     for seg in region.loops[0].segments.iter().filter(|seg| seg.entity != *bottom) {
-        assert_eq!(region.entities_on(seg, &s), vec![seg.entity.clone()]);
+        assert_eq!(
+            region.entities_on(seg, &s).cloned().collect::<Vec<_>>(),
+            vec![seg.entity.clone()]
+        );
     }
 }

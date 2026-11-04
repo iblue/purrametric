@@ -38,8 +38,9 @@
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a face Onshape names by the order of
 //! intersections where that order decides, a face several regions match that are not the pieces of one region the
-//! edges of the face of the sketch divide. A piece of entities lying on each other is named by the entity the kernel's region names it by; a
-//! query of another of them names nothing. A query that does not resolve otherwise makes the translation fail.
+//! edges of the face of the sketch divide. Every coincident source of a boundary can name its shared pieces;
+//! the representative entity of the arrangement does not decide a query's identity, side or endpoints. A query
+//! that does not resolve otherwise makes the translation fail.
 //!
 //! Where Onshape's extrude or revolve does more than the kernel's, the translation builds what Onshape builds from
 //! features of the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are
@@ -588,8 +589,8 @@ impl Builder<'_> {
         direction.or(Some(false))
     }
 
-    /// True if a segment of the sketch `id` lies on an imprinted sweep edge whose source direction runs against
-    /// the segment's source entity. Both the side and the endpoints of a query inherit this direction.
+    /// The reversal of a segment of the sketch `id` against an inherited sweep edge, relative to a query of
+    /// `entity`. Empty if no sweep edge supplies an inherited direction. Both query side and endpoints inherit it.
     ///
     /// Onshape's imprint keeps the edge of the face where an entity lies on it, and the sense of an imprint face query
     /// of such an entity refers to the direction of that edge. Measured on the library: of the 6 parts that built but
@@ -603,17 +604,27 @@ impl Builder<'_> {
     /// (00000716). Revolve rails have no established source convention. Faces merged from caps also remain excluded:
     /// their rim no longer identifies a single sweep (00180094).
     ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] if the source direction is unknown, coincident sweep edges disagree, or
+    /// the angular resolution cannot decide the alignment.
+    ///
     /// # Cost
     /// Per edge of the face a projection of the middle of the segment.
-    fn runs_against_face(&self, id: &str, segment: &SketchSegment) -> Result<bool, TranslationError> {
+    fn runs_against_face(
+        &self,
+        id: &str,
+        segment: &SketchSegment,
+        entity: &Name,
+    ) -> Result<Option<bool>, TranslationError> {
         let Some(face) = self.face_edges.get(id) else {
-            return Ok(false);
+            return Ok(None);
         };
         let t = 0.5 * (segment.t0 + segment.t1);
         let middle = face.frame.global(segment.curve.eval(t));
         let Some(direction) = segment.curve.derivative(t).normalized() else {
-            return Ok(false);
+            return Ok(None);
         };
+        let mut reversal = None;
         for edge in &face.edges {
             let (s, distance) = edge.curve.project(middle, edge.t0, edge.t1);
             let on = match compare_with_tolerance(distance, 0.0, MAX_LOCAL_TOL) {
@@ -628,16 +639,21 @@ impl Builder<'_> {
             };
             let against = match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
                 Comparison::Less => true,
-                Comparison::Greater | Comparison::Within => false,
+                Comparison::Greater => false,
+                Comparison::Within => {
+                    return Err(unsupported("an inherited edge direction within the angular resolution"));
+                }
             };
             let inherited = edge
                 .source_reversed
                 .ok_or_else(|| unsupported("an inherited circle direction ambiguous in the source sketches"))?;
-            if (against != inherited) != self.source_reversed(&segment.entity)? {
-                return Ok(true);
+            let next = (against != inherited) != self.source_reversed(entity)?;
+            if reversal.is_some_and(|previous| previous != next) {
+                return Err(unsupported("conflicting inherited edge directions"));
             }
+            reversal = Some(next);
         }
-        Ok(false)
+        Ok(reversal)
     }
 
     fn extrude(&mut self, args: &[Expr]) -> Step {
@@ -1607,25 +1623,28 @@ impl Builder<'_> {
     /// line of which only one bounds a region): it selects nothing. Measured on the library, those parts build
     /// right where they build at all (4 of 5); the extrude still needs a region from its other queries.
     ///
-    /// Decision for entities lying on each other where the region is bounded: the kernel's region names the piece
-    /// they share by one of them (the entity of the smallest name, see the arrangement of the sketch), and a query
-    /// of another of them names no face, as Onshape derives the edge of the shared piece from one entity only and
-    /// finds no edge derived from the other. Measured on the library: of the 28 parts the classification traced to
-    /// such a query, 27 build right, the other wrong by an extrude elsewhere; of 480 parts that failed or differed
-    /// otherwise, 4 more build right and 1 wrong, where a line lies on two others, one of them a rectangle of no
-    /// height. Rejected: refusing these queries as unsupported, which left all these parts unbuilt; and naming no face
-    /// also for a query of the entity the region keeps, which builds none of the 28 right.
+    /// Coincident entities remain sources of their shared boundary. The arrangement's representative curve is a
+    /// storage choice, not the identity of an imported edge. Matching uses the complete piece, and maps the query's
+    /// side and endpoints to its own direction or a known inherited sweep direction. Rejected: discarding a query
+    /// of a non-representative entity, which loses regions when the representative changes with insertion order.
+    /// Comparisons against regenerated, processed references concealed this error; original references expose it.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
+    ///
+    /// # Cost
+    /// Per queried edge visits the regions' loop segments. Coincident sources are enumerated lazily by
+    /// [`Region::entities_on`], with one additional projection for their direction when no sweep is inherited.
+    /// One result vector per query; no temporary source list per segment.
     fn imprint_region(&self, id: &str, edges: &[ImprintEdge]) -> Result<Vec<Name>, TranslationError> {
-        let regions = self.sketch_regions(id)?;
-        let against = |s: &SketchSegment| self.runs_against_face(id, s);
+        let entry = self.sketch_entry(id)?;
+        let regions = &entry.regions;
+        let against = |s: &SketchSegment, entity: &Name| self.runs_against_face(id, s, entity);
         let mut matching = Vec::new();
         for region in regions {
             let mut matches = true;
             for edge in edges {
-                if !edge.bounds(region, &against)? {
+                if !edge.bounds(region, &entry.sketch, &against)? {
                     matches = false;
                     break;
                 }
@@ -1652,16 +1671,6 @@ impl Builder<'_> {
         let sided = |e: &ImprintEdge, r: &Region| r.bounds.iter().any(|b| b.entity == e.entity && b.side == e.side);
         if self.on_face(id) && edges.iter().any(|e| !regions.iter().any(|r| sided(e, r))) {
             return Err(unsupported("a region closed by the face of the sketch"));
-        }
-        // An entity on the side of a region whose loops do not run along it lies on another entity there, which
-        // the region names for the shared piece: the query names no face.
-        let overlapped = edges.iter().any(|e| {
-            regions
-                .iter()
-                .any(|r| sided(e, r) && !r.loops.iter().flat_map(|l| &l.segments).any(|s| s.entity == e.entity))
-        });
-        if overlapped {
-            return Ok(Vec::new());
         }
         if edges
             .iter()
@@ -1753,14 +1762,6 @@ impl Builder<'_> {
             .filter(|&(i, r)| !on_outline.contains(&i) && !r.loops.iter().flat_map(|l| &l.corners).any(at_outer_corner))
             .map(|(_, r)| r.name.clone())
             .collect())
-    }
-
-    /// The regions of the sketch with the id `id` in the program, in the current state.
-    ///
-    /// # Errors
-    /// [`TranslationError::Query`] if `id` names no feature or no sketch.
-    fn sketch_regions(&self, id: &str) -> Result<&[Region], TranslationError> {
-        Ok(self.sketch_entry(id)?.regions.as_slice())
     }
 
     /// True if the sketch with the id `id` in the program lies on a face of the part.
@@ -2258,19 +2259,60 @@ struct ImprintVertex {
 
 impl ImprintEdge {
     /// True if a loop of `region` runs along a piece of the entity with the region on the side, with the vertices
-    /// at the ends of the piece. Both side and endpoints follow the source direction of an inherited face edge
-    /// where `against` says it runs against the segment's entity.
+    /// at the ends of the piece. Every coincident source of the entire piece can name it. Both side and endpoints
+    /// follow that source's direction, or the inherited sweep direction supplied by `against`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] if a coincident source or inherited sweep has no resolved direction;
+    /// [`TranslationError::Query`] if a boundary's source cannot be read from the solved sketch.
     fn bounds(
         &self,
         region: &Region,
-        against: &impl Fn(&SketchSegment) -> Result<bool, TranslationError>,
+        sketch: &Sketch,
+        against: &impl Fn(&SketchSegment, &Name) -> Result<Option<bool>, TranslationError>,
     ) -> Result<bool, TranslationError> {
+        if !region.bounds.iter().any(|bound| bound.entity == self.entity) {
+            return Ok(false);
+        }
         for lane in &region.loops {
             for (i, segment) in lane.segments.iter().enumerate() {
-                if segment.entity != self.entity {
+                if !region.entities_on(segment, sketch).any(|entity| *entity == self.entity) {
                     continue;
                 }
-                let inherited_reversal = against(segment)?;
+                let inherited_reversal = match against(segment, &self.entity)? {
+                    Some(reversal) => reversal,
+                    None if segment.entity == self.entity => false,
+                    None => {
+                        let Ok(SketchObject::Entity(id)) = sketch.object(&self.entity) else {
+                            return Err(TranslationError::Query(format!("no entity {}", self.entity.to_text())));
+                        };
+                        let curve = sketch
+                            .entity_curve(id)
+                            .map_err(|e| TranslationError::Query(format!("{e:?}")))?
+                            .expect("an entity of a region's boundary has a curve");
+                        let t = 0.5 * (segment.t0 + segment.t1);
+                        let (s, _) = curve.curve.project(segment.curve.eval(t), curve.t0, curve.t1);
+                        let tangent = curve
+                            .curve
+                            .derivative(s)
+                            .normalized()
+                            .expect("a boundary entity has a regular curve");
+                        let direction = segment
+                            .curve
+                            .derivative(t)
+                            .normalized()
+                            .expect("a region's segment has a regular curve");
+                        match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
+                            Comparison::Less => true,
+                            Comparison::Greater => false,
+                            Comparison::Within => {
+                                return Err(unsupported(
+                                    "an overlapping entity direction within the angular resolution",
+                                ));
+                            }
+                        }
+                    }
+                };
                 if segment.reversed != ((self.side == RegionSide::Right) != inherited_reversal) {
                     continue;
                 }
@@ -3526,18 +3568,120 @@ mod tests {
     }
 
     #[test]
-    fn an_imprint_edge_of_an_entity_lying_on_the_one_the_region_keeps_names_nothing() {
-        // E4 lies on the first half of E0; the region names E0 for that piece, so a query of E4 names nothing and a
-        // query of E0 the rectangle.
+    fn an_imprint_edge_of_an_entity_lying_on_another_names_the_same_boundary() {
+        // E4 lies on the first half of E0. The arrangement keeps E0 as the representative curve, but both
+        // entities are sources of the shared boundary and select the rectangle independently.
         let on = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});");
         let kept = translate(&format!("{on}\n{}", extrude("F1", &imprint("E0", 1.0), 2.0))).expect("ok");
         assert_volumes(&kept, &[400.0]);
         let both = union(&[imprint_face("E4", 1.0, ""), imprint_face("E0", 1.0, "")]);
         let with_other = translate(&format!("{on}\n{}", extrude("F1", &both, 2.0))).expect("ok");
         assert_volumes(&with_other, &[400.0]);
-        // Alone, the query of E4 leaves the extrude without a region.
-        let only = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
-        assert!(matches!(only.err(), Some(TranslationError::Query(_))));
+        let only = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0))).expect("translated");
+        assert_volumes(&only, &[400.0]);
+    }
+
+    #[test]
+    fn coincident_boundaries_keep_query_sides_and_endpoints_independently_of_insertion_order() {
+        for reversed in [false, true] {
+            let (start, end, side) = if reversed { (20, 0, -1.0) } else { (0, 20, 1.0) };
+            let alias =
+                format!("skLineSegment(sketch, \"E4\", {{\"start\": v({start},0)*mm,\"end\": v({end},0)*mm}});");
+            for first in [false, true] {
+                let mut sketch = rectangle(&format!(
+                    "{alias}\n\
+                     skLineSegment(sketch, \"E5\", {{\"start\":v(7,0)*mm,\"end\":v(7,10)*mm}});"
+                ));
+                if first {
+                    sketch = sketch.replace(&alias, "").replace(
+                        "skLineSegment(sketch, \"E0\"",
+                        &format!("{alias}\nskLineSegment(sketch, \"E0\""),
+                    );
+                }
+                for left in [false, true] {
+                    let sense = if left { side } else { -side };
+                    let query = imprint_face("E4", side, &vertex("E4", "E5", None, sense));
+                    let translated = translate(&format!("{sketch}\n{}", extrude("F1", &union(&[query]), 2.0)))
+                        .expect("the coincident boundary resolves");
+                    assert!(translated.result.is_ok());
+                    let (volume, x) = if left { (140.0, 3.5) } else { (260.0, 13.5) };
+                    assert_volumes(&translated, &[volume]);
+                    assert!(centroid(&translated).coincides(Vec3::new(x, 5.0, 1.0), LINEAR_RESOLUTION));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coincident_boundaries_do_not_choose_between_regions_without_a_distinguishing_endpoint() {
+        let sketch = rectangle(
+            "skLineSegment(sketch, \"E4\", {\"start\":v(20,0)*mm,\"end\":v(0,0)*mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\":v(7,0)*mm,\"end\":v(7,10)*mm});",
+        );
+        let ambiguous = translate(&format!("{sketch}\n{}", extrude("F1", &imprint("E4", -1.0), 2.0)));
+        assert!(matches!(ambiguous, Err(TranslationError::Unsupported(_))));
+        let pieces = union(&[
+            imprint_face("E4", -1.0, &vertex("E4", "E5", None, -1.0)),
+            imprint_face("E4", -1.0, &vertex("E4", "E5", None, 1.0)),
+        ]);
+        let resolved = translate(&format!("{sketch}\n{}", extrude("F1", &pieces, 2.0))).expect("both pieces resolve");
+        assert_volumes(&resolved, &[400.0]);
+    }
+
+    #[test]
+    fn coincident_rectangle_sides_do_not_leave_a_hole_when_all_frame_regions_are_selected() {
+        // A frame on a beam's top side, with two extra copies of its bottom side. The six explicit cells of the
+        // upper rectangle must fill a plate; choosing a different representative of the shared bottom changes none.
+        let sketch = rectangle(
+            "skLineSegment(sketch, \"E4\", {\"start\":v(18,10)*mm,\"end\":v(2,10)*mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\":v(18,10)*mm,\"end\":v(2,10)*mm});\n\
+             skLineSegment(sketch, \"E6\", {\"start\":v(2,10)*mm,\"end\":v(18,10)*mm});\n\
+             skLineSegment(sketch, \"E7\", {\"start\":v(2,10)*mm,\"end\":v(2,30)*mm});\n\
+             skLineSegment(sketch, \"E8\", {\"start\":v(2,30)*mm,\"end\":v(18,30)*mm});\n\
+             skLineSegment(sketch, \"E9\", {\"start\":v(18,10)*mm,\"end\":v(18,30)*mm});\n\
+             skLineSegment(sketch, \"E10\", {\"start\":v(4,10)*mm,\"end\":v(4,30)*mm});\n\
+             skLineSegment(sketch, \"E11\", {\"start\":v(16,10)*mm,\"end\":v(16,30)*mm});\n\
+             skLineSegment(sketch, \"E12\", {\"start\":v(2,28)*mm,\"end\":v(18,28)*mm});",
+        );
+        let cells = union(&[
+            imprint_face("E8", -1.0, &vertex("E8", "E7", None, -1.0)),
+            imprint_face("E8", -1.0, &vertex("E8", "E10", None, -1.0)),
+            imprint_face("E8", -1.0, &vertex("E8", "E9", None, 1.0)),
+            imprint_face("E10", 1.0, &vertex("E10", "E6", None, -1.0)),
+            imprint_face("E11", -1.0, &vertex("E11", "E6", None, -1.0)),
+            imprint_face("E6", 1.0, &vertex("E6", "E11", None, 1.0)),
+        ]);
+        let translated = translate(&format!("{sketch}\n{}", extrude("F1", &cells, 3.0)))
+            .expect("all coincident sources remain addressable");
+        assert!(translated.result.is_ok());
+        assert_volumes(&translated, &[960.0]);
+        assert!(centroid(&translated).coincides(Vec3::new(10.0, 20.0, 1.5), LINEAR_RESOLUTION));
+    }
+
+    #[test]
+    fn coincident_circles_and_arcs_keep_all_sources_of_the_boundary() {
+        let circles = rectangle(
+            "skCircle(sketch, \"E4\", {\"center\":v(10,5)*mm,\"radius\":2*mm});\n\
+             skCircle(sketch, \"E5\", {\"center\":v(10,5)*mm,\"radius\":2*mm});",
+        );
+        for entity in ["E4", "E5"] {
+            let translated = translate(&format!("{circles}\n{}", extrude("F1", &imprint(entity, 1.0), 1.0)))
+                .expect("either source names the disc");
+            assert_volumes(&translated, &[4.0 * std::f64::consts::PI]);
+        }
+        for (start, end) in [("20,0", "0,0"), ("0,0", "20,0")] {
+            let arcs = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\":qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+                 skLineSegment(sketch, \"E0\", {{\"start\":v(0,0)*mm,\"end\":v(20,0)*mm}});\n\
+                 skArc(sketch, \"E1\", {{\"start\":v(20,0)*mm,\"mid\":v(10,10)*mm,\"end\":v(0,0)*mm}});\n\
+                 skArc(sketch, \"E2\", {{\"start\":v({start})*mm,\"mid\":v(10,10)*mm,\"end\":v({end})*mm}});\n\
+                 skSolve(sketch);"
+            );
+            let translated = translate(&format!("{arcs}\n{}", extrude("F1", &imprint("E2", 1.0), 1.0)))
+                .expect("the coincident arc names the half-disc");
+            assert_volumes(&translated, &[50.0 * std::f64::consts::PI]);
+        }
     }
 
     #[test]
@@ -3787,17 +3931,20 @@ mod tests {
                  skLineSegment(sketch, \"E11\", {{\"start\":v(2,-2)*mm,\"end\":v(2,2)*mm}});\n\
                  skLineSegment(sketch, \"E12\", {{\"start\":v(2,2)*mm,\"end\":v(8,2)*mm}});\n\
                  skLineSegment(sketch, \"E13\", {{\"start\":v(8,2)*mm,\"end\":v(8,-2)*mm}});\n\
-                 skLineSegment(sketch, \"E14\", {{\"start\":v(8,-2)*mm,\"end\":v(2,-2)*mm}});"
+                 skLineSegment(sketch, \"E14\", {{\"start\":v(8,-2)*mm,\"end\":v(2,-2)*mm}});\n\
+                 skLineSegment(sketch, \"E15\", {{\"start\":v({end},0)*mm,\"end\":v({start},0)*mm}});"
             );
-            let query = imprint_face("E10", 1.0, &vertex("E10", "E11", None, -1.0)).replace("F0.", "F2.");
-            let translated = translate(&format!(
-                "{}\n{}",
-                on_cap(&base, false, &lines),
-                extrude("F3", &union(&[query]), 1.0)
-            ))
-            .expect("translated");
-            assert!(translated.result.is_ok());
-            assert_volumes(&translated, &[12.0, 1000.0]);
+            for entity in ["E10", "E15"] {
+                let query = imprint_face(entity, 1.0, &vertex(entity, "E11", None, -1.0)).replace("F0.", "F2.");
+                let translated = translate(&format!(
+                    "{}\n{}",
+                    on_cap(&base, false, &lines),
+                    extrude("F3", &union(&[query]), 1.0)
+                ))
+                .expect("translated");
+                assert!(translated.result.is_ok());
+                assert_volumes(&translated, &[12.0, 1000.0]);
+            }
         }
     }
 
