@@ -244,6 +244,8 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// them times the lever L = r / cos(φ/2) at most the tolerance of `v`, at least the angular resolution, with φ the
 /// opening there: by that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
 /// joins one across a smooth edge at `v`; and every other edge at `v` is smooth, a change of support and not an end.
+/// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
+/// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
 fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
     let (ea, fa) = (world.edge(e), world.edge(f));
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
@@ -268,24 +270,30 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
         Comparison::Greater => return false,
     }
     let (fe, ff) = (faces(ea), faces(fa));
+    // Boolean assembly may conservatively leave the smooth flag unset. At a chain joint the geometric opening
+    // at this vertex decides whether the supports join tangentially, as it does for the other incident edges.
+    let smooth_at_joint = |edge: EdgeRef<'_>| {
+        edge.is_smooth() || {
+            let (t, _) = edge.leaving(v);
+            edge.lanes().count() == 2 && !edge.is_slit() && edge.convexity(t) == Convexity::Smooth
+        }
+    };
     let smooth_neighbours = |face: FaceId| {
         world.vertex(v).edges().any(|x| {
             x.id() != e
                 && x.id() != f
-                && x.is_smooth()
-                && faces(x).contains(&face)
-                && faces(x).iter().any(|g| fe.contains(g))
+                && x.faces().any(|g| g.id() == face)
+                && x.faces().any(|g| fe.contains(&g.id()))
+                && smooth_at_joint(x)
         })
     };
     if !ff.iter().all(|&g| fe.contains(&g) || smooth_neighbours(g)) {
         return false;
     }
-    world.vertex(v).edges().all(|x| {
-        x.id() == e || x.id() == f || x.is_smooth() || {
-            let (t, _) = x.leaving(v);
-            x.lanes().count() == 2 && !x.is_slit() && x.convexity(t) == Convexity::Smooth
-        }
-    })
+    world
+        .vertex(v)
+        .edges()
+        .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
 }
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,

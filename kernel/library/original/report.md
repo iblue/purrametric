@@ -16,7 +16,7 @@ Correct among the supported parts: 84.2 %.
 ## Regressions
 
 
-0 regressions, 3 improvements.
+0 regressions, 0 improvements.
 
 ## Unsupported
 
@@ -109,18 +109,18 @@ Correct among the supported parts: 84.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00546993 | 12022 | Correct |
-| 00600312 | 8830 | Correct |
-| 00229646 | 6823 | Unsupported |
-| 00751904 | 6364 | Unsupported |
-| 00898553 | 3408 | Correct |
-| 00730930 | 2696 | FeatureFailed |
-| 00297916 | 2375 | Unsupported |
-| 00372350 | 2365 | FeatureFailed |
-| 00010215 | 2336 | Correct |
-| 00839344 | 2266 | Unsupported |
-| 00124464 | 2025 | FeatureFailed |
-| 00061682 | 1921 | Unsupported |
-| 00013409 | 1830 | Unsupported |
-| 00100012 | 1770 | Unsupported |
-| 00184386 | 1741 | Correct |
+| 00546993 | 10310 | Correct |
+| 00600312 | 7595 | Correct |
+| 00229646 | 5823 | Unsupported |
+| 00751904 | 4996 | Unsupported |
+| 00124464 | 3715 | FeatureFailed |
+| 00898553 | 3645 | Correct |
+| 00010215 | 3082 | Correct |
+| 00100012 | 2978 | Unsupported |
+| 00061682 | 2572 | Unsupported |
+| 00013409 | 2508 | Unsupported |
+| 00297916 | 2141 | Unsupported |
+| 00106174 | 2013 | Correct |
+| 00730930 | 1964 | FeatureFailed |
+| 00839344 | 1878 | Unsupported |
+| 00372350 | 1803 | FeatureFailed |

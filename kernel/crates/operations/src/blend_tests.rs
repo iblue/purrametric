@@ -681,6 +681,35 @@ fn rounded_block_volume() -> f64 {
 }
 
 #[test]
+fn tangent_propagation_uses_the_geometry_when_smooth_flags_are_unset() {
+    // The same rim with and without the construction flags of its smooth side joins. Booleans and imported
+    // boundaries may conservatively leave those flags unset; their normals still define the same eight-piece rim.
+    for r in [1.0, 2.5] {
+        for clear_flags in [false, true] {
+            let mut world = World::new();
+            let body = rounded_block(&mut world);
+            if clear_flags {
+                let smooth: Vec<_> = world
+                    .body(body)
+                    .edges()
+                    .filter(|edge| edge.is_smooth())
+                    .map(|edge| edge.id())
+                    .collect();
+                assert!(!smooth.is_empty());
+                for edge in smooth {
+                    world.edge_mut(edge).set_smooth(false);
+                }
+            }
+            let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+            let result = fillet(&mut world, body, &[(vec![edge], r)]).expect("the complete tangential rim");
+            assert_eq!(result.faces.len(), 8, "radius {r}, cleared flags {clear_flags}");
+            let removed = spandrel(r) * 36.0 + 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r);
+            assert_valid_with_volume(&mut world, body, rounded_block_volume() - removed);
+        }
+    }
+}
+
+#[test]
 fn one_edge_of_a_rounded_rim_propagates_around_it() {
     // One straight top edge with r = 1 propagates over the tangential arcs around the whole rim: the spandrel along
     // the straight pieces 2·14 + 2·4 = 36, and around the arcs (a whole turn together) at the distance
