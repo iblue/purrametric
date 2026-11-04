@@ -232,7 +232,7 @@ fn body_of_edge(world: &World, edge: EdgeId) -> Option<BodyId> {
 }
 
 /// The body of a vertex through the lanes of its edges; empty for a vertex without lanes at it.
-fn body_of_vertex(world: &World, vertex: VertexId) -> Option<BodyId> {
+pub(crate) fn body_of_vertex(world: &World, vertex: VertexId) -> Option<BodyId> {
     world
         .vertex(vertex)
         .edges()

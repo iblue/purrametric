@@ -252,7 +252,7 @@ pub(crate) fn boolean(
         }
     }
     let mut bodies = vec![target];
-    let mut overlaps = Vec::with_capacity(tools.len());
+    let mut overlaps = vec![false; tools.len()];
     let mut edges = BTreeSet::new();
     let batched = op != BoolOp::Intersect && !sheet(target) && !tools.iter().any(|&t| sheet(t));
     let (batches, boxes) = if batched {
@@ -263,27 +263,37 @@ pub(crate) fn boolean(
     } else {
         ((0..tools.len()).map(|i| i..i + 1).collect(), Vec::new())
     };
+    let mut progress = Progress {
+        overlaps: &mut overlaps,
+        edges: &mut edges,
+        set_aside: Vec::new(),
+    };
     for batch in batches {
-        let tool = tools[batch.start];
-        if sheet(tool) && rim_inside(world, &bodies, tool) {
-            return Err(BooleanError::NotDividing(tool));
-        }
-        let operands = Operands::new(world, &bodies, &tools[batch.clone()]);
-        let table = table::Table::build(world, &operands)?;
-        let stamped = stamp::stamp(world, &operands, &table)?;
-        let classes = regions::classify(world, &operands, &table, &stamped)?;
-        overlaps.extend(tool_overlaps(
-            world,
-            &operands,
-            &stamped,
-            &classes,
-            boxes.get(batch).unwrap_or_default(),
-        ));
-        let assembled = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
-        bodies = assembled.bodies;
-        edges.extend(assembled.edges);
-        edges.extend(stamped.touched(world));
+        let round = Round {
+            tools: &tools[batch.clone()],
+            boxes: boxes.get(batch.clone()).unwrap_or_default(),
+            at: Some(batch.start),
+        };
+        step(world, &mut bodies, &round, op, &mut progress)?;
     }
+    // Bodies set aside join when what they touched has grown, one at a time; a full turn without a union ends it.
+    let mut stalled = 0;
+    while !progress.set_aside.is_empty() && stalled <= bodies.len() + progress.set_aside.len() {
+        let count = bodies.len() + progress.set_aside.len();
+        let tool = progress.set_aside.remove(0);
+        let round = Round {
+            tools: &[tool],
+            boxes: &[],
+            at: tools.iter().position(|&t| t == tool),
+        };
+        step(world, &mut bodies, &round, op, &mut progress)?;
+        stalled = if bodies.len() + progress.set_aside.len() < count {
+            0
+        } else {
+            stalled + 1
+        };
+    }
+    bodies.append(&mut progress.set_aside);
     let errors = world.check_topology(CheckScope::Operation);
     if !errors.is_empty() {
         Bug::raise(
@@ -302,6 +312,84 @@ pub(crate) fn boolean(
         overlaps,
         edges,
     })
+}
+
+/// The tools of one step of a boolean.
+struct Round<'a> {
+    /// The tools.
+    tools: &'a [BodyId],
+    /// The box per tool, apart from each other; may be empty for a single tool.
+    boxes: &'a [Box3],
+    /// The index of the first of them among the tools of the boolean; empty for a body that is none of them.
+    at: Option<usize>,
+}
+
+/// What the steps of a boolean collect.
+struct Progress<'a> {
+    /// Per tool of the boolean whether it shares volume with what it was processed against.
+    overlaps: &'a mut [bool],
+    /// The edges of the result.
+    edges: &'a mut BTreeSet<EdgeId>,
+    /// The bodies of the target set aside, see [`step`].
+    set_aside: Vec<BodyId>,
+}
+
+/// One step of a boolean: `bodies`, the target so far, with the tools of `round`; `bodies` becomes what remains.
+///
+/// A union can leave several bodies that only touch, and those then share a point where the next tool meets them: two
+/// vertices of the target side in one group, of different bodies, are no detail below the minimum size. Decision: such
+/// a body is set aside until the others have been united, and is then united like a tool, so that the target side has
+/// one vertex at every point, the premise of the groups. Rejected: an owner per body in the groups, which leaves a
+/// group with several vertices per side in every phase after them; and uniting all bodies in turn from the start,
+/// which runs every union of touching tools twice. For a subtraction the error stands: a body set aside would still
+/// have to meet the tool, which is used up by then.
+///
+/// # Errors
+/// Those of the phases.
+///
+/// # Cost
+/// The phases, and per body set aside another building of the table.
+fn step(
+    world: &mut World,
+    bodies: &mut Vec<BodyId>,
+    round: &Round<'_>,
+    op: BoolOp,
+    progress: &mut Progress<'_>,
+) -> Result<(), BooleanError> {
+    let tool = round.tools[0];
+    if world.body(tool).kind() == BodyKind::Sheet && rim_inside(world, bodies, tool) {
+        return Err(BooleanError::NotDividing(tool));
+    }
+    let (operands, table) = loop {
+        let operands = Operands::new(world, bodies, round.tools);
+        match table::Table::build(world, &operands) {
+            Ok(table) => break (operands, table),
+            Err(BooleanError::BelowMinimumSize(a, b)) if op == BoolOp::Unite => {
+                let (of_a, of_b) = (assemble::body_of_vertex(world, a), assemble::body_of_vertex(world, b));
+                match of_b.filter(|&body| Some(body) != of_a && bodies.contains(&body)) {
+                    Some(body) => {
+                        bodies.retain(|&x| x != body);
+                        progress.set_aside.push(body);
+                    }
+                    None => return Err(BooleanError::BelowMinimumSize(a, b)),
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let stamped = stamp::stamp(world, &operands, &table)?;
+    let classes = regions::classify(world, &operands, &table, &stamped)?;
+    let shared = tool_overlaps(world, &operands, &stamped, &classes, round.boxes);
+    if let Some(at) = round.at {
+        for (slot, overlap) in progress.overlaps[at..].iter_mut().zip(shared) {
+            *slot |= overlap;
+        }
+    }
+    let assembled = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
+    *bodies = assembled.bodies;
+    progress.edges.extend(assembled.edges);
+    progress.edges.extend(stamped.touched(world));
+    Ok(())
 }
 
 /// How far apart, at least, the boxes of the tools of a batch lie: each box is grown by it. The largest local

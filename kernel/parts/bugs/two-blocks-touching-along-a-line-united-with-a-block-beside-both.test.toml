@@ -1,0 +1,13 @@
+# Checked by hand: an L of three squares of 10, 10 high: volume 3000, area 2·300 + 80·10 = 1400, centroid (35/3, 25/3, 5).
+description = "Two blocks touching along a vertical line stay two bodies, and a third block added to both meets them where they touch, an L of three: the second union found two vertices of the target side at one point and failed as a detail below the minimum size."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 3000.0
+area = 1400.0000000000011
+centroid = [11.666666666666666, 8.333333333333334, 5.0]
