@@ -5,7 +5,9 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Curve, CurveEval, representative_from};
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, compare_exact, compare_with_tolerance};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, is_tangent_within,
+};
 
 use crate::CURVATURE_RESOLUTION;
 
@@ -39,15 +41,23 @@ pub(crate) fn departure(curve: &Curve, t: f64, forward: bool) -> Departure {
     Departure { angle, curvature }
 }
 
-/// The indices of `departures` in counterclockwise order from the x axis. Departures whose angles agree within the
-/// angular resolution are ordered by curvature: the one that bends more to the left lies further counterclockwise.
+/// The indices of `departures` in counterclockwise order, starting at the x axis, or before it at a group of
+/// departures in one direction that spans it (the order at a node is cyclic). Departures whose angles agree are ordered
+/// by curvature: the one that bends more to the left lies further counterclockwise.
+///
+/// Two angles agree within [`is_tangent_within`] at the linear resolution, the resolution of the decisions about the
+/// position of the regions, not merely within the angular resolution: a point of contact of two curves is only found
+/// to within the linear resolution, so its parameters are good to about the square root of that (a circle touching an
+/// ellipse: 4·10⁻⁹ in the parameter, 10² times the angular resolution), and the angles there are noise. Within that
+/// opening the curves cross back within the zone of the touch, closer to each other than the resolution, so only the
+/// curvatures tell which lies where. Two neighbours in the sorted order form a group, so a chain joins.
 ///
 /// # Errors
 /// The indices of two departures that agree in angle and in curvature (within [`CURVATURE_RESOLUTION`]): the curves
 /// touch there to second order and cannot be ordered.
 ///
 /// # Cost
-/// O(k log k) for k departures, one allocation.
+/// O(k log k) for k departures, two allocations.
 pub(crate) fn counterclockwise(departures: &[Departure]) -> Result<Vec<usize>, (usize, usize)> {
     let mut order: Vec<usize> = (0..departures.len()).collect();
     order.sort_by(|&i, &j| {
@@ -58,21 +68,29 @@ pub(crate) fn counterclockwise(departures: &[Departure]) -> Result<Vec<usize>, (
         )
         .then(i.cmp(&j))
     });
+    let mut angles: Vec<f64> = departures.iter().map(|d| d.angle).collect();
+    let same_direction = |angles: &[f64], i: usize, j: usize, turn: f64| {
+        is_tangent_within(
+            angles[j] + turn - angles[i],
+            departures[j].curvature - departures[i].curvature,
+            LINEAR_RESOLUTION,
+        )
+    };
+    // A group across the x axis: the departures just above it join those just below, a full turn on.
+    if let (Some(&first), Some(&last)) = (order.first(), order.last())
+        && first != last
+        && same_direction(&angles, last, first, TAU)
+        && let Some(split) = (1..order.len()).find(|&k| !same_direction(&angles, order[k - 1], order[k], 0.0))
+    {
+        for &i in &order[..split] {
+            angles[i] += TAU;
+        }
+        order.rotate_left(split);
+    }
     let mut start = 0;
     while start < order.len() {
         let mut end = start + 1;
-        // A departure within the angular resolution of the one before leaves in the same direction; sorted, it never
-        // lies before it.
-        while end < order.len()
-            && match compare_with_tolerance(
-                departures[order[end]].angle,
-                departures[order[end - 1]].angle,
-                ANGULAR_RESOLUTION,
-            ) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            }
-        {
+        while end < order.len() && same_direction(&angles, order[end - 1], order[end], 0.0) {
             end += 1;
         }
         let group = &mut order[start..end];
@@ -148,5 +166,37 @@ mod tests {
         assert_eq!(counterclockwise(&d), Ok(vec![1, 2, 0, 3]));
         let twice = [d[0], d[0]];
         assert_eq!(counterclockwise(&twice), Err((0, 1)));
+    }
+
+    /// A departure at this angle, with this curvature.
+    fn at(angle: f64, curvature: f64) -> Departure {
+        Departure { angle, curvature }
+    }
+
+    #[test]
+    fn a_touch_is_ordered_by_curvature_when_its_angles_are_noise() {
+        // Two circles touching from opposite sides, as found by an intersection: the angles differ by much more than
+        // the angular resolution and by far less than the opening of the zone of the touch.
+        let noise = 5e-9;
+        let d = [at(PI / 2.0 + noise, 0.02), at(PI / 2.0, -0.01)];
+        assert_eq!(counterclockwise(&d), Ok(vec![1, 0]));
+        let d = [at(PI / 2.0 - noise, 0.02), at(PI / 2.0, -0.01)];
+        assert_eq!(counterclockwise(&d), Ok(vec![1, 0]), "the noise can have either sign");
+    }
+
+    #[test]
+    fn a_crossing_is_ordered_by_angle_against_the_curvature() {
+        // The same curvatures with an angle far beyond the opening: they surely part in the order of their angles.
+        let d = [at(PI / 2.0 + 0.1, -0.01), at(PI / 2.0, 0.02)];
+        assert_eq!(counterclockwise(&d), Ok(vec![1, 0]));
+    }
+
+    #[test]
+    fn a_touch_across_the_x_axis_stays_one_group_in_cyclic_order() {
+        let noise = 5e-9;
+        let d = [at(noise, -0.01), at(1.0, 0.0), at(TAU - noise, 0.02), at(3.0, 0.0)];
+        // From the group across the axis on: first the one that bends less, then the other, then the rest by angle.
+        let order = counterclockwise(&d).expect("orderable");
+        assert_eq!(order, vec![1, 3, 0, 2]);
     }
 }

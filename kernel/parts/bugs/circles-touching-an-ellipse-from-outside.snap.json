@@ -1,0 +1,126 @@
+{
+  "test": "bugs/circles-touching-an-ellipse-from-outside",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "243147bd5e032be3",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 176714.58676442588,
+      "area": 40055.306333269866,
+      "centroid": [
+        275.0,
+        1.8718981561468774e-15,
+        5.0
+      ],
+      "min": [
+        200.0,
+        -75.0,
+        0.0
+      ],
+      "max": [
+        350.0,
+        75.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›))›",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 176714.58676442597,
+      "area": 40055.30633326988,
+      "centroid": [
+        -275.0,
+        4.991728416391671e-15,
+        5.0
+      ],
+      "min": [
+        -350.0,
+        -75.0,
+        0.0
+      ],
+      "max": [
+        -200.0,
+        75.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Ellipse 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 942477.7960769376,
+      "area": 199547.30529574232,
+      "centroid": [
+        1.7044105843803292e-14,
+        5.396693986845972e-15,
+        5.0
+      ],
+      "min": [
+        -200.0,
+        -150.0,
+        0.0
+      ],
+      "max": [
+        200.0,
+        150.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Ellipse 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4639,
+        "NewtonSolves": 389,
+        "NewtonSteps": 343,
+        "Projections": 453,
+        "RootSteps": 147
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 5235,
+        "NewtonSolves": 389,
+        "NewtonSteps": 343,
+        "Projections": 453,
+        "QuadratureIntervals": 39,
+        "RootSteps": 147,
+        "SurfaceEvaluations": 492
+      }
+    }
+  ]
+}
