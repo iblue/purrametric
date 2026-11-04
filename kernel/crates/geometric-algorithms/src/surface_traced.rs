@@ -827,10 +827,12 @@ pub(crate) fn traced(
 
 /// The same from the given start points instead of the search for them: for a pair whose closed form knows a point
 /// on every branch (the vertex of a parabola or a hyperbola of a plane and a cone). The start points are pulled onto
-/// both surfaces like those of the hints `through`.
+/// both surfaces like those of the hints `through`. A branch can cross the region without its start point lying in it
+/// (a hyperbola of a plane near the axis of a nearly flat cone, with its vertex next to the apex and the face far
+/// out), where it is pulled to the rim of the range and meets nothing: then the search for start points takes over.
 ///
 /// # Preconditions
-/// As for [`traced`]; every branch in the region runs through one of `starts`.
+/// As for [`traced`]; every branch runs through one of `starts`.
 ///
 /// # Errors
 /// As for [`traced`].
@@ -845,7 +847,10 @@ pub(crate) fn traced_from(
     let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
-    let starts = starts.iter().map(|&p| search.through(p)).collect();
+    let starts: Vec<GuidePoint> = starts.iter().map(|&p| search.through(p)).collect();
+    if !starts.iter().all(|s| search.meets(s)) {
+        return search.traced(hints);
+    }
     search.trace(starts, Vec::new(), Vec::new(), hints, &[], false)
 }
 

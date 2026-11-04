@@ -538,6 +538,7 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use pm_geometry::Sphere;
+    use pm_numerics::{Box2, Box3};
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both, plane, region, same_as_traced};
@@ -604,6 +605,33 @@ mod tests {
             let parallel = plane(Vec3::new(-ca, -sa, 0.0), Vec3::new(c * ca, c * sa, -s));
             assert_eq!(intersect(&parallel, &k).branches.len(), 1, "at step {step}");
         }
+    }
+
+    #[test]
+    fn a_hyperbola_whose_vertex_lies_outside_the_range_of_the_cone_is_found_by_the_search() {
+        // A nearly flat cone of 127 at its base, cut in a ring around that radius, and a plane 0.127 beside its axis:
+        // the vertex of the hyperbola lies next to the apex, 100 mm inside the ring.
+        let half_angle = 1.5645787903345014;
+        let k = Surface::Cone(Cone::new(
+            frame(Vec3::new(0.0, 0.0, 0.12446), Vec3::Z),
+            127.0,
+            half_angle,
+        ));
+        let beside = plane(Vec3::new(0.127, 0.0, 0.0), Vec3::X);
+        let ring = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-200.0, -200.0), Vec2::new(200.0, 200.0)),
+            uv_b: Box2::new(Vec2::new(0.0, -25.4), Vec2::new(TAU, 5.77)),
+            space: Box3::new(Vec3::new(-200.0, -200.0, -2.0), Vec3::new(200.0, 200.0, 2.0)),
+        };
+        let x = beside
+            .intersect(&k, &ring, &Hints::default(), TOL)
+            .expect("the search finds the branches from the rims of the ring");
+        on_both(&beside, &k, &x);
+        assert_eq!(
+            x.branches.len(),
+            2,
+            "the plane crosses the ring on either side of the axis"
+        );
     }
 
     #[test]
