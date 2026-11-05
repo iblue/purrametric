@@ -1,0 +1,136 @@
+{
+  "test": "extrude/a-cut-on-the-piece-of-a-cap-split-by-a-ring-leaves-a-core",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "0b4ea62557db7e1f",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 12566.37061435917,
+      "area": 3769.911184307749,
+      "centroid": [
+        -1.40935223311921e-15,
+        1.3623738253485696e-15,
+        5.0
+      ],
+      "min": [
+        -20.0,
+        -20.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        20.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 2))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 3: Piece, Around(Extrude 3 · Side(Sketch 3 / Convert 1 · Projected(Edge(Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 2))›))))›",
+        "Extrude 3 · Side(Sketch 3 / Convert 1 · Projected(Edge(Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 2))›)))"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left, Sketch 2 / Circle 2 Right)›), Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left, Sketch 3 / Convert 1 · Projected(Edge(Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 2))›)) Right)›), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 3 · Side(Sketch 3 / Circle 1))›, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 1))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 8,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 66758.84388878307,
+      "area": 19477.874452256725,
+      "centroid": [
+        -2.231706162112213e-15,
+        4.671012897444166e-17,
+        5.882352941176469
+      ],
+      "min": [
+        -50.0,
+        -50.0,
+        0.0
+      ],
+      "max": [
+        50.0,
+        50.0,
+        15.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 1))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 3 · Side(Sketch 3 / Circle 1))›",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left, Sketch 2 / Circle 2 Right)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 2 · Side(Sketch 2 / Circle 2)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1)",
+        "Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left, Sketch 3 / Convert 1 · Projected(Edge(Extrude 2 · Side(Sketch 2 / Circle 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 2))›)) Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 42,
+        "LeafCopies": 2,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 15,
+        "Classifications": 123,
+        "CurveEvaluations": 1961,
+        "CurveSurfaceIntersections": 7,
+        "FaceIntersections": 5,
+        "LeafCopies": 4,
+        "Projections": 535,
+        "SurfaceEvaluations": 711,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 18,
+        "LeafCopies": 2,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 44,
+        "Classifications": 270,
+        "CurveEvaluations": 4737,
+        "CurveSurfaceIntersections": 25,
+        "FaceIntersections": 17,
+        "LeafCopies": 9,
+        "Projections": 1528,
+        "RootSteps": 29,
+        "SurfaceEvaluations": 1496,
+        "SurfaceIntersections": 17
+      }
+    }
+  ]
+}

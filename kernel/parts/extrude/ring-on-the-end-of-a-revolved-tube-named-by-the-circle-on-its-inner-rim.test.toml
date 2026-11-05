@@ -1,0 +1,26 @@
+description = "A tube of the radii 5 and 8 revolved about the sketch line along x, length 20; on its end at x = 20 two circles of the radii 5 and 12, and an extrude by 1 of the face on the side +1 of the circle on the inner rim. The rim of a revolve runs against the right hand about the axis, so that face is the ring from 5 to 8 on the end, not the disc inside the bore."
+
+# Checked by hand: tube π · (64 − 25) · 20 = 2450.4423, area 2 · π · 39 + 2π · 13 · 20 = 1878.6724;
+# ring π · 39 · 1 = 122.5221, area 2 · π · 39 + 2π · 13 · 1 = 326.7256, centroid at x = 20.5.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 2450.4422698000403
+area = 1878.6724068466958
+centroid = [10.0, -0.00000000000000023000405448884796, -0.0000000000000005198091631447963]
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 122.52211349000201
+area = 326.72563597333857
+centroid = [20.5, -0.0000000000000004693969463581977, 0.000000000000000021832416109683614]
