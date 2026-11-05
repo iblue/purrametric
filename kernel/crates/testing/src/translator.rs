@@ -1037,7 +1037,14 @@ impl Builder<'_> {
         if f != "qUnion" {
             return Err(syntax("the entities of a fillet"));
         }
+        // Decision: a query that names nothing drops out of the union, as Onshape evaluates a union: the edge it named
+        // is gone by this feature, e.g. merged away by a boolean. Only a union that names nothing at all fails. Measured
+        // on the library: of the 101 parts whose translation failed at such a query and now gets further, 41 build right,
+        // 16 differ from their references (a query that should have named an edge the translation does not find, which
+        // the audit reports) and 44 stop at something else; no correct part changes. Rejected: failing the translation
+        // at the first such query, which refused parts that build right with the rest of their edges.
         let mut names = Vec::new();
+        let mut missing = None;
         for query in queries {
             let hits = match query {
                 Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query)?,
@@ -1051,9 +1058,14 @@ impl Builder<'_> {
                 _ => return Err(query_error("an edge or a face", query)),
             };
             if hits.is_empty() {
-                return Err(query_error("an edge or a face named so", query));
+                missing.get_or_insert_with(|| query_error("an edge or a face named so", query));
             }
             names.extend(hits);
+        }
+        if names.is_empty()
+            && let Some(failure) = missing
+        {
+            return Err(failure);
         }
         names.sort();
         names.dedup();
@@ -4558,6 +4570,25 @@ mod tests {
             assert_eq!(translation.part.features().len(), 3);
             assert_volumes(&translation, &[volume]);
         }
+    }
+
+    #[test]
+    fn a_query_that_names_nothing_drops_out_of_the_union_of_a_fillet() {
+        // The block 20 × 10 × 5. The side edge between the opposite sides E0 and E2 does not exist. Beside the cap edge
+        // along E0 with r = 1 it changes nothing, (1 − π/4)·1 over 20 (see the test above); alone it is the failure of
+        // the translation.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let nothing = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E2"], "");
+        let translation =
+            translate(&format!("{base}\n{}", fillet(&[nothing.clone(), cap], 1.0, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
+        assert!(matches!(
+            translate(&format!("{base}\n{}", fillet(&[nothing], 1.0, ""))),
+            Err(TranslationError::Query(_))
+        ));
     }
 
     #[test]
