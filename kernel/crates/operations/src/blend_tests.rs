@@ -1056,22 +1056,16 @@ fn a_chain_whose_continuation_fails_its_check_ends_there_capped_by_the_face_of_t
         .id();
     world.vertex_mut(far).set_tol(MAX_LOCAL_TOL);
     const { assert!(BELOW_TOLERANCE_ROUND < MIN_FEATURE_FACTOR * MAX_LOCAL_TOL) };
-    let error = fillet(&mut world, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)]).expect_err("nothing caps the end");
-    assert_eq!(error, BlendError::TooSmall(arc));
-    // Without propagation the arc is not asked: the end fails with NoCap at the vertex, as before.
-    let spec = BlendChainSpec {
-        edges: vec![edge],
-        section: radius(BELOW_TOLERANCE_ROUND),
-        skip_unblendable: false,
-    };
+    let mut without = world.clone();
+    fillet(&mut world, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)]).expect("the corner caps the round");
+    // Without propagation the arc is not asked, and the end is the same.
     let options = BlendOptions {
         propagate: false,
         ..BlendOptions::default()
     };
-    match world.blend(body, &[spec], options, |_, _| None) {
-        Err(BlendError::NoCap(v)) => assert!(world.edge(edge).vertices().any(|x| x.id() == v)),
-        other => panic!("no face caps the blend, got {other:?}"),
-    }
+    fillet_with(&mut without, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)], options)
+        .expect("the corner caps the round");
+    assert_eq!(world.body(body).faces().count(), without.body(body).faces().count());
 }
 
 #[test]
