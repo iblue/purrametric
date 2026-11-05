@@ -167,7 +167,8 @@ pub(super) struct Tubes {
 impl Tubes {
     /// The tubes `a` and `b`, if they are such a pair by the rules for positions over the size `size` with the
     /// tolerance `tol`: axes parallel (a torus) or perpendicular (a cylinder to a torus) to the normal of the middle
-    /// plane, the centres or axes in it, the radii equal, and no circles about one centre. Two cylinders have their closed form.
+    /// plane, the centres or axes in it, the radii equal, and no circles about one centre. Two cylinders have their
+    /// closed form.
     ///
     /// # Cost
     /// O(1).
@@ -309,8 +310,8 @@ impl Tubes {
         ))
     }
 
-    /// Which parameter line of the tube `surface` is its circle over the point `q` of its middle curve, the line and the
-    /// value of the other parameter.
+    /// Which parameter line of the tube `surface` is its circle over the point `q` of its middle curve, the line and
+    /// the value of the other parameter.
     fn circle_line(&self, surface: &Surface, q: Vec2) -> (ParameterAxis, f64) {
         let p = self.plane.global(q.with_z(0.0));
         match surface {
@@ -326,8 +327,8 @@ impl Tubes {
         }
     }
 
-    /// The start points on a closed ellipse: on the line of the centres of two circles, where every such ellipse has its
-    /// vertices.
+    /// The start points on a closed ellipse: on the line of the centres of two circles, where every such ellipse has
+    /// its vertices.
     fn on_line_of_centres(&self, tol: f64, out: &mut Vec<Vec3>) {
         let [
             Middle::Circle { centre: c1, radius: r1 },
@@ -354,8 +355,8 @@ fn circle_pcurve((axis, at): (ParameterAxis, f64), start: f64, turn: f64) -> Lin
     }
 }
 
-/// The rims of a range: those across the middle curve as lines, those along it as one of their points in the coordinates
-/// of the plane, its offset and height being those of the whole rim.
+/// The rims of a range: those across the middle curve as lines, those along it as one of their points in the
+/// coordinates of the plane, its offset and height being those of the whole rim.
 struct RimLines {
     across: [Across; 2],
     along: [Vec3; 2],
@@ -395,8 +396,8 @@ fn rim_lines(surface: &Surface, range: Box2, plane: &Frame) -> RimLines {
 
 impl Search<'_> {
     /// The start points of the way of the tubes and the candidates for singular points where the middle curves cross,
-    /// see the module, and to `touches` the circle along which they touch. Nothing beyond the ranges: such a seed starts
-    /// no branch.
+    /// see the module, and to `touches` the circle along which they touch. Nothing beyond the ranges: such a seed
+    /// starts no branch.
     ///
     /// # Cost
     /// O(1): at most about a hundred points in closed form, per point a projection onto each surface.
@@ -445,14 +446,14 @@ impl Search<'_> {
     }
 
     /// The intersection by the way of the tubes: where the middle curves cross within the ranges, first from the
-    /// crossings alone, whose half branches reach what most pairs hold, and from the start points only where one of them
-    /// lies on none of those branches.
+    /// crossings alone, whose half branches reach what most pairs hold, and from the start points only where one of
+    /// them lies on none of those branches.
     ///
     /// Why: a start on a branch through a crossing traces it once, and the crossing replaces it by its halves, traced
-    /// again from beside the crossing. About the corner of a block most branches are of that kind, and tracing them twice
-    /// cost 60 % more marching steps than the implicit way, which finds the crossing from its hint and no start on such a
-    /// branch. Rejected: leaving out the starts where the middle curves cross within the ranges: a branch of the other
-    /// sign of the height, or one beyond a rim that cuts a conic in two, has no crossing to start from.
+    /// again from beside the crossing. About the corner of a block most branches are of that kind, and tracing them
+    /// twice cost 60 % more marching steps than the implicit way, which finds the crossing from its hint and no start
+    /// on such a branch. Rejected: leaving out the starts where the middle curves cross within the ranges: a branch of
+    /// the other sign of the height, or one beyond a rim that cuts a conic in two, has no crossing to start from.
     ///
     /// # Errors
     /// As for [`traced`](super::traced).

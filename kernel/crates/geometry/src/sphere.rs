@@ -88,9 +88,9 @@ impl Sphere {
     /// `rim`, the points of the boundary of a face around the direction `towards` from the centre: no curve in the
     /// parameter plane passes a pole, where u jumps. The axis is the one of the directions tried across `towards` whose
     /// poles lie farthest from the rim, with u = 0 at `towards`, so that the face lies away from the poles and the
-    /// seam; or `towards` itself where it is strictly better: every axis meets a hemisphere, so a face of that size has its
-    /// pole in its middle, with its rim a circle around it. The handedness of the frame stays, so the normal keeps its
-    /// direction. Empty if `towards` is zero.
+    /// seam; or `towards` itself where it is strictly better: every axis meets a hemisphere, so a face of that size has
+    /// its pole in its middle, with its rim a circle around it. The handedness of the frame stays, so the normal keeps
+    /// its direction. Empty if `towards` is zero.
     ///
     /// Addition: a sphere whose frame fits a face that the frame it came with does not fit, e.g. a lune of a full round
     /// through one of its poles.

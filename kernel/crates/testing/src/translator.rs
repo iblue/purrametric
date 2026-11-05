@@ -1038,12 +1038,12 @@ impl Builder<'_> {
             return Err(syntax("the entities of a fillet"));
         }
         // Decision: a query that names nothing drops out of the union, as Onshape evaluates a union: the edge it named
-        // is gone by this feature, e.g. merged away by a boolean. Only a union that names nothing at all fails. Measured
-        // on the library: of the 101 parts whose translation failed at such a query and now gets further, 41 build right,
-        // 16 differed from their references and 44 stop at something else; no correct part changes. Of those
-        // differences most were a query that should have named an edge, which [`Self::walls_of`] and [`entity_origins`]
-        // now find. Rejected: failing the translation at the first such query, which refused parts that build right
-        // with the rest of their edges.
+        // is gone by this feature, e.g. merged away by a boolean. Only a union that names nothing at all fails.
+        // Measured on the library: of the 101 parts whose translation failed at such a query and now gets further, 41
+        // build right, 16 differed from their references and 44 stop at something else; no correct part changes. Of
+        // those differences most were a query that should have named an edge, which [`Self::walls_of`] and
+        // [`entity_origins`] now find. Rejected: failing the translation at the first such query, which refused parts
+        // that build right with the rest of their edges.
         let mut names = Vec::new();
         let mut missing = None;
         for query in queries {
@@ -1259,9 +1259,9 @@ impl Builder<'_> {
 
     /// `pairs`, the criteria of the edges a boolean derives from what it split, with the face queries of the data
     /// `data` of the query that tell the pieces: `topologyDisambiguationEdgeConnected` names the face a piece bounds,
-    /// which takes the place of the swept face beside the piece where the boolean replaced it; `TD` names a face a piece
-    /// touches, at least at a vertex. Data of another kind (vertices with their senses) tells nothing here, and neither
-    /// does a face the state does not have or one no piece lies at: as a vertex a sketch does not have, it only
+    /// which takes the place of the swept face beside the piece where the boolean replaced it; `TD` names a face a
+    /// piece touches, at least at a vertex. Data of another kind (vertices with their senses) tells nothing here, and
+    /// neither does a face the state does not have or one no piece lies at: as a vertex a sketch does not have, it only
     /// disambiguates and takes no piece away (measured on the library: 00521602, 00651692 build right with all pieces).
     ///
     /// Decision: without these the query named every piece of the derived edge. Library part 00180610 rounded the
@@ -1274,8 +1274,8 @@ impl Builder<'_> {
     /// piece of the edge of the tool stays beside its own swept face and that face only tells which piece, the one that
     /// touches it. What the tool lost against that face is no edge of the tool any more: library part 00490262 adds a
     /// plate to the end face of a revolved body, and of the edge of the plate along that face its reference rounds the
-    /// piece beyond the rim of the end face, not the piece on it. Rejected: the piece on that face as for an edge of the
-    /// older body (00180610), which rounds the piece the reference leaves alone.
+    /// piece beyond the rim of the end face, not the piece on it. Rejected: the piece on that face as for an edge of
+    /// the older body (00180610), which rounds the piece the reference leaves alone.
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] if a piece the data keeps has no name.
@@ -1634,8 +1634,8 @@ impl Builder<'_> {
         self.part.regenerate(at)
     }
 
-    /// The references to the regions an extrude or a revolve takes: `qUnion([…])` of region queries, grouped by the sketch the
-    /// query names, the groups in the order in which the queries name their sketches first.
+    /// The references to the regions an extrude or a revolve takes: `qUnion([…])` of region queries, grouped by the
+    /// sketch the query names, the groups in the order in which the queries name their sketches first.
     ///
     /// Decision for imprint edges named by the order of an intersection (`OD(k)`): Onshape numbers the
     /// intersections of two entities in an order the program does not carry. Measured on the library, no rule
@@ -1795,8 +1795,8 @@ impl Builder<'_> {
         }
     }
 
-    /// The regions of the sketch `id` that `qSketchRegion` names, with the filter of inner loops if `filtered`: those of
-    /// the entities of the sketch. Where its feature imprints the edges of its face ([`Builder::imprint`]), each of
+    /// The regions of the sketch `id` that `qSketchRegion` names, with the filter of inner loops if `filtered`: those
+    /// of the entities of the sketch. Where its feature imprints the edges of its face ([`Builder::imprint`]), each of
     /// them is the union of the regions of the feature that lie in it, told by a point inside each
     /// ([`Region::interior_points`]); a region of the feature in none, closed by the edges of the face, is no region of
     /// the query.
@@ -2324,11 +2324,11 @@ impl Builder<'_> {
     ///
     /// Why: the faces around a piece decide, as they do in the query. A sketch on a piece imprints the edges of that
     /// piece, so the regions of the sketch depend on which it is; any piece gives the same plane, but not the same
-    /// regions. Measured on the library: in 00863512 a ring added on a cap splits it into a disc and an outer piece, and
-    /// a sketch on the disc cuts a ring around it; on the outer piece it cut the disc away with the ring. A top face
-    /// split in three by two walls has one name for all its pieces, and a fillet of two of them asked for all three: the
-    /// program of 00607187 names each by the side face at its end. Rejected: telling the pieces by a point of the sketch
-    /// or by the name of the piece, neither of which the query names.
+    /// regions. Measured on the library: in 00863512 a ring added on a cap splits it into a disc and an outer piece,
+    /// and a sketch on the disc cuts a ring around it; on the outer piece it cut the disc away with the ring. A top
+    /// face split in three by two walls has one name for all its pieces, and a fillet of two of them asked for all
+    /// three: the program of 00607187 names each by the side face at its end. Rejected: telling the pieces by a point
+    /// of the sketch or by the name of the piece, neither of which the query names.
     ///
     /// # Cost
     /// The resolution of the neighbours, and per piece a search of the faces of the part and a visit of its edges.
@@ -2649,8 +2649,8 @@ impl ImprintEdge {
     }
 }
 
-/// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of `roles`, whose
-/// sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
+/// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of
+/// `roles`, whose sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
 #[derive(Clone)]
 struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
@@ -2811,10 +2811,10 @@ impl OpenSketch {
     /// 1.04·10⁻⁵ mm apart) and 00693281 (up to 1.91·10⁻⁵ mm, the largest edge tolerance of its reference) built with
     /// their outlines closed, by tolerant edges, and built open here; part 00896431 built with a gap of 1.4·10⁻⁴ mm
     /// open. The minimum size of an edge lies between: joining the ends within it builds the first two right, and 4
-    /// parts more, with none changed that built right; within the largest local tolerance, 00896431 closed wrong. Only ends beyond the
-    /// linear resolution are joined: within it the kernel's sketch joins them into one node itself, and one point
-    /// for both moved an arc tangent to a circle of its radius by 2·10⁻⁶ mm into a touch of second order the regions
-    /// refuse (library part 00880762). Rejected: making a gap within the largest tolerance unsupported,
+    /// parts more, with none changed that built right; within the largest local tolerance, 00896431 closed wrong. Only
+    /// ends beyond the linear resolution are joined: within it the kernel's sketch joins them into one node itself, and
+    /// one point for both moved an arc tangent to a circle of its radius by 2·10⁻⁶ mm into a touch of second order the
+    /// regions refuse (library part 00880762). Rejected: making a gap within the largest tolerance unsupported,
     /// which also left 13 parts unbuilt that built right (their gaps close nothing or are closed either way).
     ///
     /// # Cost
@@ -4719,8 +4719,8 @@ mod tests {
 
     #[test]
     fn a_face_a_split_edge_bounds_names_the_piece_beside_that_face() {
-        // A bar 5 × 35 by 10 and, added along the upper 5 of its side from E5, a bar 25 × 5 by 20. The edge of the top of
-        // the first along E5 falls into a piece on its own side and one at the foot of the side of the second, which
+        // A bar 5 × 35 by 10 and, added along the upper 5 of its side from E5, a bar 25 × 5 by 20. The edge of the top
+        // of the first along E5 falls into a piece on its own side and one at the foot of the side of the second, which
         // the query names by that side: the round fills (1 − π/4)·1 over its length 5.
         let lines = [
             ("E4", (-5, -35), (0, -35)),
@@ -4859,9 +4859,9 @@ mod tests {
 
     #[test]
     fn a_cap_edge_leaves_out_an_entity_that_lies_on_another_and_bounds_no_face() {
-        // The block 20 × 10 × 5 of a rectangle with a line E8 lying on the first 8 of its side E0. The side of the block
-        // along E0 is one face of E0: E8 bounds no face. The query names the cap edge by both; the round of r = 1 along
-        // the whole side, 20, loses (1 − π/4)·1 per unit.
+        // The block 20 × 10 × 5 of a rectangle with a line E8 lying on the first 8 of its side E0. The side of the
+        // block along E0 is one face of E0: E8 bounds no face. The query names the cap edge by both; the round of r = 1
+        // along the whole side, 20, loses (1 − π/4)·1 per unit.
         let sketch = format!(
             "var sketch = newSketch(context, id + \"F0\", \
              {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{}skSolve(sketch);",
@@ -5021,9 +5021,9 @@ mod tests {
 
     #[test]
     fn a_tool_keeps_only_the_edges_it_did_not_lose_against_the_body_it_is_added_to() {
-        // The block A of x 0..10, y 0..10, height 10, and added to its side x = 0, from the same line E3, the plate B of
-        // x −5..0, y 2..15, height 5. Where they touch, the walls from E3 cancel. Of the cap edge of B along E3 only the
-        // piece y 10..15 stays an edge of B, between its cap and its own wall, as the reference of library part
+        // The block A of x 0..10, y 0..10, height 10, and added to its side x = 0, from the same line E3, the plate B
+        // of x −5..0, y 2..15, height 5. Where they touch, the walls from E3 cancel. Of the cap edge of B along E3 only
+        // the piece y 10..15 stays an edge of B, between its cap and its own wall, as the reference of library part
         // 00490262 rounds it; the piece along the wall of A is the foot of B on A. The side edge of B between E3 and E4
         // at y = 2 lost its wall the same way: it names nothing, also where the wall of A meets the wall of B from E4.
         let sketch = format!(
@@ -5078,9 +5078,9 @@ mod tests {
 
     #[test]
     fn a_split_of_a_face_names_the_piece_beside_the_face_of_its_disambiguation() {
-        // A wall across the middle of the top of the block splits it in two pieces, mirror images of each other. Rounding
-        // the piece beside one side face changes the volume half as much as rounding both pieces, which the query names
-        // without that face.
+        // A wall across the middle of the top of the block splits it in two pieces, mirror images of each other.
+        // Rounding the piece beside one side face changes the volume half as much as rounding both pieces, which the
+        // query names without that face.
         let base = format!(
             "{}\n{}\nvar sketch = newSketch(context, id + \"F5\", {{\"sketchPlane\" : qUnion([{}])}});\n{}skSolve(sketch);\n\
              extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F5\", false)]), \
@@ -5276,7 +5276,8 @@ mod tests {
         use std::f64::consts::PI;
         // What stays of the disc beside the cut, with the ring on it.
         let rest = PI * (2500.0 - 625.0) * 10.0 + PI * (900.0 - 400.0) * 5.0;
-        // On the inner piece, whose edge divides the circle's region: the cut is the ring from 20 to 25 and leaves a core.
+        // On the inner piece, whose edge divides the circle's region: the cut is the ring from 20 to 25 and leaves a
+        // core.
         let inner = translate(&cut_on_a_piece_of_a_split_cap("E6")).expect("resolves");
         assert!(inner.result.is_ok());
         assert_volumes(&inner, &[PI * 400.0 * 10.0, rest]);

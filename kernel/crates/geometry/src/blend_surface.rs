@@ -31,8 +31,9 @@
 //! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`]), the contact points fall
 //! together in the common point S of the supports and the system is singular, since all its columns lie in the common
 //! tangent plane. The cross section there is the limit: the centre S ± r·n in closed form with the common normal n, the
-//! full circle about it, and both contact points at the shoulder, so the surface stays regular and only the band between
-//! the contact curves closes in a point. The surface has no cross section beyond that end ([`DomainLimit::NoSection`]).
+//! full circle about it, and both contact points at the shoulder, so the surface stays regular and only the band
+//! between the contact curves closes in a point. The surface has no cross section beyond that end
+//! ([`DomainLimit::NoSection`]).
 //!
 //! Deviation: the cross sections `Chamfer` and `Conic` join with the operations that need them.
 
@@ -134,15 +135,15 @@ const RUN_OUT_END_RATE: [f64; 5] = [-25.0 / 12.0, 4.0, -3.0, 4.0 / 3.0, -1.0 / 4
 
 /// The step of [`RUN_OUT_END_RATE`] as a fraction of the span of the edge at a run-out. Its error falls with the fifth
 /// power of the step and the system is conditioned like the inverse of the opening, which grows with the distance from
-/// the end, so the cross sections lie where the fit would place its nodes after a few halvings; 32 gives a step of about
-/// 3 % of the span, where the opening of a span that closes linearly still is 3 % of its largest.
+/// the end, so the cross sections lie where the fit would place its nodes after a few halvings; 32 gives a step of
+/// about 3 % of the span, where the opening of a span that closes linearly still is 3 % of its largest.
 const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 
 /// The residual a cross section of a surface that runs out is corrected to, as far as the rounding of the supports
 /// allows, in mm: a thousandth of [`CORRECTOR_TARGET`]. The system is conditioned like the inverse of the opening, so
 /// that at [`CORRECTOR_TARGET`] the exact cross sections scatter by more than [`crate::FIT_ACCURACY`] where the opening
-/// is about a hundredth, as beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last span
-/// at 8 · 10⁻⁶ mm). A Newton step more costs little: Newton converges quadratically there.
+/// is about a hundredth, as beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last
+/// span at 8 · 10⁻⁶ mm). A Newton step more costs little: Newton converges quadratically there.
 const RUN_OUT_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 
 /// The largest deviation of a contact curve fitted through the contact points that the fit of the cross sections
@@ -156,7 +157,8 @@ const RUN_OUT_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 /// round of a crossing edge of two tori with r = 1, whose core carries them within 1.1 and 1.4 · 10⁻⁶ mm, to the
 /// exact contact points, 1,761 exact cross sections per side; over the part tests 91 % of the fits carry them within
 /// it and 94.5 % within twice it (both measured with the earlier fit by least squares, which did not check the
-/// contact points; the quintic fit checks them at the middle of its spans, see [`BlendSurface::fit_over`]). Depends on [`crate::FIT_ACCURACY`] and the linear resolution.
+/// contact points; the quintic fit checks them at the middle of its spans, see [`BlendSurface::fit_over`]). Depends on
+/// [`crate::FIT_ACCURACY`] and the linear resolution.
 pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * crate::FIT_ACCURACY;
 
 /// The cross section of a blend at u: the circle and the contact points on it.
@@ -541,7 +543,8 @@ pub struct BlendSurface {
 /// The limit of the cross section at a run-out, where the system of the cross section is singular.
 #[derive(Clone, Copy, Debug)]
 struct RunOutSection {
-    /// The solution with the closed form of its centre and contact points; its rates come from the cross sections beside.
+    /// The solution with the closed form of its centre and contact points; its rates come from the cross sections
+    /// beside.
     solution: Solution,
     /// The derivative of the point of the fit by u, from the cross sections beside.
     rate: SectionPoint,
@@ -862,11 +865,11 @@ impl BlendSurface {
         }
     }
 
-    /// Whether the ball at the run-out at `end` has no neighbours: at the point of the parameters `seeds` the offset of a
-    /// support by the radius there collapses to a curve, the centre of curvature of a cylinder or a sphere of the radius of the ball. A mitre
-    /// of two rounds of the radius of the blend has such an end, the offsets of both being their axes; every ball then
-    /// lies on one point of the axes, and there is no path of the centre to march along. Asked first, since it costs two
-    /// evaluations against the failed Newtons of the continuation in the radius.
+    /// Whether the ball at the run-out at `end` has no neighbours: at the point of the parameters `seeds` the offset of
+    /// a support by the radius there collapses to a curve, the centre of curvature of a cylinder or a sphere of the
+    /// radius of the ball. A mitre of two rounds of the radius of the blend has such an end, the offsets of both being
+    /// their axes; every ball then lies on one point of the axes, and there is no path of the centre to march along.
+    /// Asked first, since it costs two evaluations against the failed Newtons of the continuation in the radius.
     ///
     /// # Cost
     /// An evaluation of each support with its first derivatives.
@@ -903,9 +906,9 @@ impl BlendSurface {
     /// The limit of the cross section at the end `k` of [t0, t1], where the supports touch in the point of the
     /// parameters `seeds`: the system is singular there, its centre S + σ·r·n and contact points are known in closed
     /// form, and the motion of the centre, of the circle and of the contact points are the limits of those of the cross
-    /// sections that come up to it. All of these are analytic in u across the end, though the Jacobian is not invertible
-    /// there, so they follow from [`RUN_OUT_END_RATE`] over cross sections beside the end, inside the span of the edge
-    /// that ends there.
+    /// sections that come up to it. All of these are analytic in u across the end, though the Jacobian is not
+    /// invertible there, so they follow from [`RUN_OUT_END_RATE`] over cross sections beside the end, inside the span
+    /// of the edge that ends there.
     ///
     /// Decision: rates from differences at the run-out alone, against the rule of closed forms for the nodes of the fit
     /// ([`Self::fit_over`]). The second order of the singular system would need the second fundamental forms of both
@@ -926,8 +929,8 @@ impl BlendSurface {
         );
         let inner = if k == 0 { breaks[1] } else { breaks[breaks.len() - 2] };
         let step = (inner - end) / RUN_OUT_SPAN_DIVISOR;
-        // Through the breaks between the start and the end of the range, then the cross sections beside the end from the
-        // far one in.
+        // Through the breaks between the start and the end of the range, then the cross sections beside the end from
+        // the far one in.
         let mut towards: Vec<f64> = breaks
             .iter()
             .copied()
@@ -1325,20 +1328,20 @@ impl BlendSurface {
     /// more than the predictor moved it from `from`, within the linear resolution, and its parameters on periodic
     /// supports lie on the sheet of `from` as well as of the predictor.
     ///
-    /// Why: the balls along an edge are one branch among all balls that touch both supports, and a predictor over a long
-    /// step can lie nearer to another. The round of the edge of a spindle cut by a revolved arc, whose span of 0.64 in u
-    /// has its first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for r = 12,
-    /// though every step of 1/64 of the span stays on it. A fit through such a point does not converge at that place, and
-    /// the round failed as too big at the end of its edge, with a cross section everywhere along it. Rejected: a limit on
-    /// the step in u, which knows no length of the branch; asking only that a cross section exists, which that other ball
-    /// passes; the corrector measured against a length, which depends on the model, where this rule says that Newton
-    /// has to correct a predictor, not replace it.
+    /// Why: the balls along an edge are one branch among all balls that touch both supports, and a predictor over a
+    /// long step can lie nearer to another. The round of the edge of a spindle cut by a revolved arc, whose span of
+    /// 0.64 in u has its first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for
+    /// r = 12, though every step of 1/64 of the span stays on it. A fit through such a point does not converge at that
+    /// place, and the round failed as too big at the end of its edge, with a cross section everywhere along it.
+    /// Rejected: a limit on the step in u, which knows no length of the branch; asking only that a cross section
+    /// exists, which that other ball passes; the corrector measured against a length, which depends on the model, where
+    /// this rule says that Newton has to correct a predictor, not replace it.
     ///
-    /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor overshoots,
-    /// as it does from a place where the parameters move fast. At r = 20 of the same round the rate at the start of the
-    /// span led the predictor 2π off; the fit of the cross sections measures the circles, not the parameters, and so
-    /// carried contact points up to 203 mm off, from which [`Self::section_at`] found other balls. Where the sheets of
-    /// the start and of the predictor differ, the step is too long to tell.
+    /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor
+    /// overshoots, as it does from a place where the parameters move fast. At r = 20 of the same round the rate at the
+    /// start of the span led the predictor 2π off; the fit of the cross sections measures the circles, not the
+    /// parameters, and so carried contact points up to 203 mm off, from which [`Self::section_at`] found other balls.
+    /// Where the sheets of the start and of the predictor differ, the step is too long to tell.
     ///
     /// # Cost
     /// O(1), and the representative of a parameter per periodic support.
@@ -1668,16 +1671,17 @@ impl BlendSurface {
         (f.centre - e.centre).length() + sqrt(dx.dot(dx) + dy.dot(dy))
     }
 
-    /// The deviation of the fitted point `f` from the exact solution `s`: [`Self::deviation`], and on a surface that runs
-    /// out how far the fitted circle lies from the ball of `s`, at both contact points and between them.
+    /// The deviation of the fitted point `f` from the exact solution `s`: [`Self::deviation`], and on a surface that
+    /// runs out how far the fitted circle lies from the ball of `s`, at both contact points and between them.
     ///
     /// Decision: beside a run-out the band decides, not the whole circle. The motion of the ball is the solution of a
-    /// system conditioned like the inverse of the opening, so the plane of the circle turns freely about the common normal
-    /// of the supports as the band closes: within 10⁻⁵ of the end of a round of r = 2 the deviation of the circle grew to
-    /// 10⁻² mm, with the contact points it carries right within 10⁻⁹, and the fit halved its last span to its limit. On the
-    /// narrow band that turn moves nothing, since the band lies at the shoulder, where the axis of the turn pierces the
-    /// circle. The contact points are measured as anywhere ([`Self::contact_deviation`]). Rejected: the closed form of the
-    /// plane beside the end, which the differences at the end already give only at the end itself.
+    /// system conditioned like the inverse of the opening, so the plane of the circle turns freely about the common
+    /// normal of the supports as the band closes: within 10⁻⁵ of the end of a round of r = 2 the deviation of the
+    /// circle grew to 10⁻² mm, with the contact points it carries right within 10⁻⁹, and the fit halved its last span
+    /// to its limit. On the narrow band that turn moves nothing, since the band lies at the shoulder, where the axis of
+    /// the turn pierces the circle. The contact points are measured as anywhere ([`Self::contact_deviation`]).
+    /// Rejected: the closed form of the plane beside the end, which the differences at the end already give only at the
+    /// end itself.
     ///
     /// # Errors
     /// Those of the point of the fit of `s` ([`Self::fit_point`]).
@@ -1807,27 +1811,27 @@ impl BlendSurface {
     /// most [`crate::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline is
     /// solved again. The places are dyadic fractions of the spans of the edge ([`Place`]), so that an exact cross
     /// section of one round serves every later one. Every exact cross section is marched from the nearest one known, in
-    /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are known
-    /// from the start, so that no march goes further than to the nearest break.
+    /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
+    /// known from the start, so that no march goes further than to the nearest break.
     ///
     /// The error of the quintic interpolation of a span between two nodes is f⁽⁶⁾ / 720 · ((u − a)(u − b))³ inside,
     /// largest at the middle, so one check per span bounds it; the underestimation of a maximum measured at a place is
-    /// carried by the margin of [`crate::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk before it,
-    /// the joined end takes the value and the first two derivatives of the chunk before, so that both join C2; a free
-    /// end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its parameters
-    /// on periodic supports wound by the march once around.
+    /// carried by the margin of [`crate::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk before
+    /// it, the joined end takes the value and the first two derivatives of the chunk before, so that both join C2; a
+    /// free end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its
+    /// parameters on periodic supports wound by the march once around.
     ///
     /// With the fit, the largest distance of the contact points it carries from the exact ones
     /// ([`Self::contact_error`]), measured at the places of all its exact cross sections, which are at hand only here.
     ///
     /// Decision: interpolation with exact derivatives instead of least squares. The least squares takes
     /// [`FIT_SAMPLES_PER_SPAN`] exact cross sections per span and measures at as many more, each a Newton solve of four
-    /// unknowns; the interpolation takes one per node and one per check, and its quintic spans are about twice as long for the same accuracy. The
-    /// derivatives by u come in closed form from the implicit function theorem, the second order of the system for the
-    /// motion of the frame ([`Self::accelerations`]), not from differences, whose step decides the accuracy. Rejected:
-    /// Hermite pieces from the value and the first two derivatives at every node, which needs the second derivatives
-    /// of X and Y and so the third of the centre of the ball; the cubic spline through the points alone, which needs
-    /// about 1.7 times the exact cross sections.
+    /// unknowns; the interpolation takes one per node and one per check, and its quintic spans are about twice as long
+    /// for the same accuracy. The derivatives by u come in closed form from the implicit function theorem, the second
+    /// order of the system for the motion of the frame ([`Self::accelerations`]), not from differences, whose step
+    /// decides the accuracy. Rejected: Hermite pieces from the value and the first two derivatives at every node, which
+    /// needs the second derivatives of X and Y and so the third of the centre of the ball; the cubic spline through the
+    /// points alone, which needs about 1.7 times the exact cross sections.
     ///
     /// Deviation: the radius of a linear course has a kink at each inner sample, where r′ jumps and with it the offset
     /// c = −r·r′ / |M′| of the circle: the cross section itself jumps there, which no fit holds, and a range with such
@@ -1841,12 +1845,13 @@ impl BlendSurface {
     ///
     /// Addition: the end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
     /// points) has not fallen over [`crate::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the accuracy
-    /// fails the fit at once ([`crate::fit::Progress`]): beside a fold of the path of the centre the exact cross sections
-    /// scatter by about [`crate::FIT_ACCURACY`] (the system is badly conditioned there), and the halving went on down to
-    /// spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about 7,500 exact cross
-    /// sections per fit. The fits that fail so are those beyond the end of an edge that [`Self::shortened`] moves back:
-    /// on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase B of the round; such a fit now
-    /// ends after 92 to 725. The fits that converge are the same: none of them stalls that long (see the constant).
+    /// fails the fit at once ([`crate::fit::Progress`]): beside a fold of the path of the centre the exact cross
+    /// sections scatter by about [`crate::FIT_ACCURACY`] (the system is badly conditioned there), and the halving went
+    /// on down to spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about 7,500
+    /// exact cross sections per fit. The fits that fail so are those beyond the end of an edge that [`Self::shortened`]
+    /// moves back: on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase B of the round; such
+    /// a fit now ends after 92 to 725. The fits that converge are the same: none of them stalls that long (see the
+    /// constant).
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`crate::FIT_MAX_SPANS`] spans would be needed, the halving brings
@@ -2714,8 +2719,8 @@ impl BlendSurface {
     /// and evaluating the quintic costs less than that gains. Its bounds hold by the hull of its control points, like
     /// those of any NURBS. Rejected: a new variant of [`PCurve`] that reads the fit of the cross sections at every
     /// question, which saves as much, but which every place that knows a [`NurbsCurve2`] would have to learn, and which
-    /// would tie the curves of later faces to the blend; bounds sampled along it, which broke the Booleans that followed
-    /// with `VertexOffTolerance`.
+    /// would tie the curves of later faces to the blend; bounds sampled along it, which broke the Booleans that
+    /// followed with `VertexOffTolerance`.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
@@ -2773,8 +2778,8 @@ impl BlendSurface {
 
     /// The contact curves of [`Self::contact_pcurves`] from the contact points the fit of the cross sections carries,
     /// which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that of the
-    /// fits plus `carried_error`. The quintic on a support ([`Self::contact_quintic`]) is the spline of those points and
-    /// adds no deviation of its own.
+    /// fits plus `carried_error`. The quintic on a support ([`Self::contact_quintic`]) is the spline of those points
+    /// and adds no deviation of its own.
     ///
     /// # Errors
     /// As for [`Self::contact_pcurves`].
@@ -3157,12 +3162,12 @@ impl BlendSurface {
         patch
     }
 
-    /// The cone of the normals over `net` × `arc`: the numerator of the normal in Bernstein form of the degree (9, 4) in
-    /// u and the parameter t of the arc.
+    /// The cone of the normals over `net` × `arc`: the numerator of the normal in Bernstein form of the degree (9, 4)
+    /// in u and the parameter t of the arc.
     ///
-    /// With C(t), S(t), W(t) the numerators of the circle over the arc ([`QuarterArc`]), W · S_u = W · M′ + C · X′ + S ·
-    /// Y′ has the degree (4, 2) and W · S_v = C · Y − S · X the degree (5, 2), and W² · S_u × S_v is their product: the
-    /// normal times a positive factor, a sum of its coefficients with non-negative weights. The general way
+    /// With C(t), S(t), W(t) the numerators of the circle over the arc ([`QuarterArc`]), W · S_u = W · M′ + C · X′ + S
+    /// · Y′ has the degree (4, 2) and W · S_v = C · Y − S · X the degree (5, 2), and W² · S_u × S_v is their product:
+    /// the normal times a positive factor, a sum of its coefficients with non-negative weights. The general way
     /// ([`Patch::normal_coefficients`]) forms the numerator of a rational surface of the degree (14, 5) from three
     /// products of 90 coefficients, the same polynomial raised in degree, and holds the normals only a little more
     /// tightly, by 0.6 % of the half angle on average, for a fifth of all the instructions of the rounds of the part
@@ -3176,8 +3181,8 @@ impl BlendSurface {
     ///
     /// Rejected: the cones of S_u and of S_v and from them the cone of the cross product, which needs no product at all
     /// but opens a third wider (29.6° against 22.3° on average) and asks for 1.7 % more pairs of the subdivision; a
-    /// radial cone from X and Y, which proves nothing about S_u × S_v, while [`SurfaceEval::normal_cone`] answers for its
-    /// not vanishing to the search along the cross sections.
+    /// radial cone from X and Y, which proves nothing about S_u × S_v, while [`SurfaceEval::normal_cone`] answers for
+    /// its not vanishing to the search along the cross sections.
     ///
     /// # Cost
     /// 270 cross products, no allocation.
@@ -3392,8 +3397,8 @@ fn nearest_solution(known: &BTreeMap<i64, Solution>, u: f64) -> Solution {
 }
 
 /// The derivatives up to `order` at the place v of the surface whose cross section and its derivatives by u are
-/// `fitted` (as [`BlendSurface::fitted`] gives them): ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the point
-/// mapped by `point` and the derivatives by `vector` (the placement, or nothing in the space of the definition).
+/// `fitted` (as [`BlendSurface::fitted`] gives them): ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the
+/// point mapped by `point` and the derivatives by `vector` (the placement, or nothing in the space of the definition).
 ///
 /// # Preconditions
 /// `order` ≤ [`crate::derivatives::MAX_DERIVATIVE_ORDER`], the derivatives `fitted` holds.
@@ -3439,8 +3444,8 @@ impl SurfaceEval for BlendSurface {
         self.placement.apply_point(p.centre + p.x * cos(v) + p.y * sin(v))
     }
 
-    /// ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the derivatives of the fit in u and of the circle in v
-    /// ([`section_derivatives`]), with the placement.
+    /// ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the derivatives of the fit in u and of the circle in
+    /// v ([`section_derivatives`]), with the placement.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         section_derivatives(
             &self.fitted(u, order),
@@ -3868,9 +3873,9 @@ mod tests {
         }
     }
 
-    /// The surface along the half of the ellipse where two cylinders of radius `tube`, about the axes x and y, cross with
-    /// z ≥ 0 or z ≤ 0 on the side x, y > 0, from the top of one to its bottom: the supports touch at both ends, a T of two
-    /// tubes.
+    /// The surface along the half of the ellipse where two cylinders of radius `tube`, about the axes x and y, cross
+    /// with z ≥ 0 or z ≤ 0 on the side x, y > 0, from the top of one to its bottom: the supports touch at both ends, a
+    /// T of two tubes.
     fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
         let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
         let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
@@ -3910,8 +3915,8 @@ mod tests {
             assert!(c.ball.dist(touch) - r < LINEAR_RESOLUTION);
             assert!(c.contacts[0].v.abs() < ANGULAR_RESOLUTION && c.contacts[1].v.abs() < ANGULAR_RESOLUTION);
         }
-        // Everywhere the ball lies on the offset of both cylinders, in the plane of the ellipse, and the band between its
-        // contact points on the ball: the rolled surface, by its definition.
+        // Everywhere the ball lies on the offset of both cylinders, in the plane of the ellipse, and the band between
+        // its contact points on the ball: the rolled surface, by its definition.
         for i in 0..=32 {
             let u = t0 + (t1 - t0) * f64::from(i) / 32.0;
             let m = b.circle(u);
@@ -5609,8 +5614,8 @@ mod tests {
 
     #[test]
     fn the_cone_of_a_narrow_region_holds_its_normals() {
-        // Regions as narrow as a subdivision reaches, in u and in v, and without width: the normals and the point stay in
-        // the bounds.
+        // Regions as narrow as a subdivision reaches, in u and in v, and without width: the normals and the point stay
+        // in the bounds.
         for (b, us) in moving_blends() {
             for u in us {
                 for width in [1e-3, 1e-6, 1e-9] {
@@ -5769,8 +5774,8 @@ mod tests {
 
     #[test]
     fn a_ball_rolls_along_a_curve_as_the_tube_about_it_says() {
-        // A plane z = 0 and a line along x at height 1 above y = 0: a ball of radius 3 on the plane with the line on its
-        // surface has its centre at z = 3, at the distance 3 from the line, so y = √(9 − 4) = √5.
+        // A plane z = 0 and a line along x at height 1 above y = 0: a ball of radius 3 on the plane with the line on
+        // its surface has its centre at z = 3, at the distance 3 from the line, so y = √(9 − 4) = √5.
         let plane = Surface::Plane(crate::Plane::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
         ));

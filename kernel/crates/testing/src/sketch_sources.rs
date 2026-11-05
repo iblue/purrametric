@@ -163,21 +163,32 @@ impl SketchSources {
                     && s.iter().all(|e| primitives.iter().any(|(_, p)| e.primitive.matches(p)))
             })
             .collect();
+        // Not found in any source a circle stays unknown; an arc keeps the direction it is given. Found there without one,
+        // both stay unknown.
+        let none = |id: &String, p: &Primitive| match p.geometry {
+            Geometry::Arc(..) => None,
+            _ => Some((id.clone(), None)),
+        };
         primitives
             .iter()
             .filter(|(_, p)| matches!(p.geometry, Geometry::Circle(..) | Geometry::Arc(..)))
-            .map(|(id, p)| {
+            .filter_map(|(id, p)| {
                 let mut found = None;
                 for source in &candidates {
                     for entity in source.iter().filter(|e| e.primitive.matches(p)) {
                         match (found, entity.clockwise) {
-                            (_, None) => return (id.clone(), None),
-                            (Some(previous), Some(direction)) if previous != direction => return (id.clone(), None),
+                            (_, None) => return Some((id.clone(), None)),
+                            (Some(previous), Some(direction)) if previous != direction => {
+                                return Some((id.clone(), None));
+                            }
                             (_, Some(direction)) => found = Some(direction),
                         }
                     }
                 }
-                (id.clone(), found)
+                match found {
+                    Some(_) => Some((id.clone(), found)),
+                    None => none(id, p),
+                }
             })
             .collect()
     }
@@ -328,6 +339,12 @@ mod tests {
             let sources = source(sketches);
             assert_eq!(sources.directions(&program)["F7"]["arbitrary"], Some(true));
         }
+    }
+
+    #[test]
+    fn an_arc_without_a_direction_in_its_source_keeps_the_one_it_is_given() {
+        let program = calls(r#"skArc(sketch, "arc", {"start":v(1,0)*mm,"mid":v(0,1)*mm,"end":v(-1,0)*mm});"#);
+        assert!(!source(vec![]).directions(&program)["F7"].contains_key("arc"));
     }
 
     #[test]

@@ -18,10 +18,10 @@ use crate::regeneration::Regeneration;
 use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
 
 /// What an end through all adds to the diagonal of the box of the part and the profiles, in mm: the minimum size of an
-/// edge at the largest local tolerance ([`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`], 10⁻² mm). So the end lies apart from
-/// every face of the part by more than the sum of any two tolerances, also where the diagonal is exactly the distance
-/// to the far side (a part flat in the direction across the sketch), and the piece of a tool beyond the part has edges
-/// no check refuses. Its value is measured too, see [`EndCondition::ThroughAll`].
+/// edge at the largest local tolerance ([`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`], 10⁻² mm). So the end lies apart
+/// from every face of the part by more than the sum of any two tolerances, also where the diagonal is exactly the
+/// distance to the far side (a part flat in the direction across the sketch), and the piece of a tool beyond the part
+/// has edges no check refuses. Its value is measured too, see [`EndCondition::ThroughAll`].
 pub const THROUGH_ALL_MARGIN: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
 /// Where one side of an extrusion ends.
@@ -33,7 +33,8 @@ pub enum EndCondition {
     UpToVertex(Reference),
     /// Through every body the extrusion can reach: at the plane parallel to the sketch at the distance of the diagonal
     /// of the box of every body of the state before the feature and the regions of the feature, plus
-    /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the part.
+    /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the
+    /// part.
     ///
     /// Decision for the length: only a union or a new body keeps the piece of the tool beyond the part, and there the
     /// length is the shape, so it is the one the references of the library hold. Measured on the parts of the data set
@@ -397,10 +398,10 @@ struct Through<'a> {
     regions: &'a [Name],
 }
 
-/// L of an end through all (see [`EndCondition::ThroughAll`]): the diagonal of the box of every body of the state before
-/// the feature and the regions of `through`, plus [`THROUGH_ALL_MARGIN`]; [`SideLength::Nothing`] if the far side of the
-/// box of its bodies in the direction `side` lies behind the plane of the sketch in `frame` or within [`MAX_LOCAL_TOL`]
-/// of it.
+/// L of an end through all (see [`EndCondition::ThroughAll`]): the diagonal of the box of every body of the state
+/// before the feature and the regions of `through`, plus [`THROUGH_ALL_MARGIN`]; [`SideLength::Nothing`] if the far
+/// side of the box of its bodies in the direction `side` lies behind the plane of the sketch in `frame` or within
+/// [`MAX_LOCAL_TOL`] of it.
 ///
 /// # Errors
 /// [`ParameterError::NoBodyToGoThrough`] without bodies to go through.

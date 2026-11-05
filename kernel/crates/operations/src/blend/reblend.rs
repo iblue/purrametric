@@ -16,15 +16,15 @@
 //! back to an earlier body, since the blend must work on a body that came from anywhere and the features between would
 //! be lost; re-rolling only the end of the older round, sewn to the rest of it at a cross section, which needs a chain
 //! that ends tangentially on a blend of itself, a case of its own for what building the whole round again gives without
-//! one, and which leaves the mitre at the other end of a chain of faces unexplained; a torus patch fitted into the mitre
-//! as a corner face of the new round, which handles the single corner of a rim and not a round that overflows it.
+//! one, and which leaves the mitre at the other end of a chain of faces unexplained; a torus patch fitted into the
+//! mitre as a corner face of the new round, which handles the single corner of a rim and not a round that overflows it.
 //!
-//! Decision: asked only after the plain blend failed (`BlendError::may_reach_an_older_round`), and by the fillet feature
-//! only after every overflow failed, so that a body the blend closes keeps exactly that result. Rejected: asking first
-//! wherever the ball is larger than an older round at the chain. It changed no library part for the better, doubled the
-//! work of the rounds of 13 part tests, and changed rounds whose plain result their tests hold. A vertical round larger
-//! than the rim above it on a plate thicker than twice the radius closes on the plain path; whether a reference holds
-//! that shape is not known from the library.
+//! Decision: asked only after the plain blend failed (`BlendError::may_reach_an_older_round`), and by the fillet
+//! feature only after every overflow failed, so that a body the blend closes keeps exactly that result. Rejected:
+//! asking first wherever the ball is larger than an older round at the chain. It changed no library part for the
+//! better, doubled the work of the rounds of 13 part tests, and changed rounds whose plain result their tests hold. A
+//! vertical round larger than the rim above it on a plate thicker than twice the radius closes on the plain path;
+//! whether a reference holds that shape is not known from the library.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,9 +44,9 @@ use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, VertexId
 use super::definition::Chain;
 use super::stitch::{PlannedLane, align, merge_extension};
 
-/// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round: the
-/// sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and 64
-/// covers a turn of 178 degrees, the sharpest spike a round of a model is seen on. A sharper one fails as not found.
+/// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round:
+/// the sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and
+/// 64 covers a turn of 178 degrees, the sharpest spike a round of a model is seen on. A sharper one fails as not found.
 const SHARP_EDGE_REACH: f64 = 64.0;
 
 /// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
@@ -133,8 +133,8 @@ fn is_cross_curve(world: &World, f: FaceId, edge: EdgeId, radius: f64) -> bool {
 }
 
 /// The older rounds in the way of a new round of `chains`: at a vertex of a chain the faces of a constant circular
-/// section whose radius is at most that of the chain, which its ball cannot roll onto, or, where they meet in a mitre at
-/// that vertex, whose convexity is the opposite, as the chain ends on that mitre (a vertical concave edge below the
+/// section whose radius is at most that of the chain, which its ball cannot roll onto, or, where they meet in a mitre
+/// at that vertex, whose convexity is the opposite, as the chain ends on that mitre (a vertical concave edge below the
 /// mitre of two rim rounds, in the reference of library part 00794911 the rim rolled around the new round); and
 /// the rounds that end on those at a mitre or continue them at a cross curve, since each stands only with the other.
 /// Sorted by ID.
@@ -545,9 +545,9 @@ fn lane_from(
     ))
 }
 
-/// The runs of lanes of `face` on the rounds `out` as the path that replaces them: the growth of the edge before the run
-/// up to its sharp vertex, the sharp edge of each round the face supports, the growth of the edge after the run. None
-/// where the path does not close; a whole loop on rounds must have vertices: a ring round is not taken out.
+/// The runs of lanes of `face` on the rounds `out` as the path that replaces them: the growth of the edge before the
+/// run up to its sharp vertex, the sharp edge of each round the face supports, the growth of the edge after the run.
+/// None where the path does not close; a whole loop on rounds must have vertices: a ring round is not taken out.
 ///
 /// # Cost
 /// O(lanes of `face`), one alignment per run.

@@ -1319,8 +1319,20 @@ fn a_union_with_bodies_that_touch_where_the_next_tool_meets_them_sets_one_aside(
 }
 
 #[test]
+fn a_union_keeps_its_target_when_the_vertex_at_the_touch_is_the_target_s() {
+    // As above, with the target made last, so that of the two vertices at one point the higher is the target's.
+    let mut world = World::new();
+    let b = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+    let c = block(&mut world, 3, Vec3::new(10.0, 0.0, 0.0), Vec3::new(20.0, 10.0, 10.0));
+    let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let result = run(&mut world, a, &[b, c], BoolOp::Unite, &[3000.0]);
+    assert_eq!(result.bodies, vec![a]);
+}
+
+#[test]
 fn a_union_of_bodies_that_only_touch_at_one_point_ends_with_all_of_them() {
-    // The third touches the corners of the others from above, and shares no face with any: setting aside finds no union.
+    // The third touches the corners of the others from above, and shares no face with any: setting aside finds no
+    // union.
     let mut world = World::new();
     let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
     let b = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));

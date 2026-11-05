@@ -338,8 +338,9 @@ pub struct SupportFoot {
 }
 
 impl CurveSupport {
-    /// Whether the motion of `symmetry` moves the curve along itself all along a blend: a whole circle about the axis of
-    /// the rotation. An arc of it ends along the blend, whose ball leaves it there: the procedural surface says where.
+    /// Whether the motion of `symmetry` moves the curve along itself all along a blend: a whole circle about the axis
+    /// of the rotation. An arc of it ends along the blend, whose ball leaves it there: the procedural surface says
+    /// where.
     fn keeps_distance_under(&self, symmetry: &Symmetry) -> bool {
         match (self.curve(), symmetry) {
             (Curve::Circle(circle), Symmetry::Rotation(frame)) if self.is_whole_turn() => {
@@ -351,8 +352,8 @@ impl CurveSupport {
         }
     }
 
-    /// The point of the curve in the plane of the cross section of `symmetry` at `t`, for a curve that keeps its distance
-    /// from the edge ([`CurveSupport::keeps_distance_under`]); empty for another.
+    /// The point of the curve in the plane of the cross section of `symmetry` at `t`, for a curve that keeps its
+    /// distance from the edge ([`CurveSupport::keeps_distance_under`]); empty for another.
     fn point_in_plane_of(&self, symmetry: &Symmetry, t: f64) -> Option<Vec3> {
         match (self.curve(), symmetry) {
             (Curve::Circle(circle), Symmetry::Rotation(frame)) => {
@@ -799,15 +800,15 @@ impl Surface {
     ///    plane through the axis): every support is a line or a circle there, moved by r to the side `centre` of its
     ///    normal; the centre M is where both meet, of two such points the one nearer to E. Every contact point is the
     ///    foot of M on its support.
-    /// 3. **Surface:** for a translation the cylinder about the path of M with radius r, for a rotation the torus
-    ///    about the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where M lies on the
-    ///    axis within the linear resolution (then taken onto it); where M lies beyond the axis by less than r, the
-    ///    lemon torus with ρ(M) < 0, whose band folds beyond the axis ([`Blended::apex`]). A rotation with a contact
-    ///    point on the far side of the axis does not fold unless M lies there too, nor one with a contact point on the
-    ///    axis unless the surface is the sphere: such a blend is procedural. The frames are chosen so that u is the parameter of the edge and the contact and cross
-    ///    curves are lines of constant parameter: the cylinder with the frame (M − t0·d, −d, e) and the parameters
-    ///    (v, −u), the torus and the sphere with the frame (o + h(M)·z, z, x) and (u, v + β), β the angle of e in the
-    ///    half plane.
+    /// 3. **Surface:** for a translation the cylinder about the path of M with radius r, for a rotation the torus about
+    ///    the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where M lies on the axis
+    ///    within the linear resolution (then taken onto it); where M lies beyond the axis by less than r, the lemon
+    ///    torus with ρ(M) < 0, whose band folds beyond the axis ([`Blended::apex`]). A rotation with a contact point on
+    ///    the far side of the axis does not fold unless M lies there too, nor one with a contact point on the axis
+    ///    unless the surface is the sphere: such a blend is procedural. The frames are chosen so that u is the
+    ///    parameter of the edge and the contact and cross curves are lines of constant parameter: the cylinder with the
+    ///    frame (M − t0·d, −d, e) and the parameters (v, −u), the torus and the sphere with the frame (o + h(M)·z, z,
+    ///    x) and (u, v + β), β the angle of e in the half plane.
     /// 4. **Facing of the normal:** the normal of the surface at the shoulder point against e.
     ///
     /// # Parameters
@@ -915,8 +916,8 @@ impl Surface {
         start: BlendStart,
         opening: Option<Vec3>,
     ) -> Result<Blended, BlendSurfaceError> {
-        // A ball rolling along a curve that keeps its distance from the edge (the rim of a bore beside the outer rim of a
-        // ring) folds as well: the curve is a point in the plane of the cross section. Which of the two balls through
+        // A ball rolling along a curve that keeps its distance from the edge (the rim of a bore beside the outer rim of
+        // a ring) folds as well: the curve is a point in the plane of the cross section. Which of the two balls through
         // that point touches the other support the start tells.
         let on_a_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
         // A blend that folds keeps the opening of its edge along it, so the supports do not become tangent at its end.
@@ -1403,8 +1404,8 @@ impl Blended {
         }
     }
 
-    /// The place (u, v) of the blend of the point `p` on its surface, the inverse of [`Blended::on_surface`]: u unrolled
-    /// next to `near_u` where the surface is periodic along the edge, v in (−π, π] about the shoulder point.
+    /// The place (u, v) of the blend of the point `p` on its surface, the inverse of [`Blended::on_surface`]: u
+    /// unrolled next to `near_u` where the surface is periodic along the edge, v in (−π, π] about the shoulder point.
     ///
     /// Addition: whether a point of an intersection with the blend lies between its contact curves, v_left < v <
     /// v_right.
@@ -1603,7 +1604,8 @@ impl Blended {
         }
         // A contact point on the axis of a rotation has no angle about it (the pole where the ball of a sphere touches
         // the end of a rod): the other contact point tells where the cross section lies. From the pole, the place on an
-        // arc of a rim came out off by the angle of its reference, and a point beside the arc counted as inside its range.
+        // arc of a rim came out off by the angle of its reference, and a point beside the arc counted as inside its
+        // range.
         let reference = if self.pole(SupportSide::Left).is_some() {
             SupportSide::Right
         } else {
@@ -1713,8 +1715,8 @@ impl Blended {
     /// it built only up to r = 2.
     ///
     /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
-    /// ([`BlendSurface::contact_pcurves`]), on the support the parameters of the contact points; both over [u0, u1], their
-    /// deviation that of the curves from the exact contact points.
+    /// ([`BlendSurface::contact_pcurves`]), on the support the parameters of the contact points; both over [u0, u1],
+    /// their deviation that of the curves from the exact contact points.
     ///
     /// # Preconditions
     /// The side has no pole ([`Blended::pole`]).
@@ -2450,8 +2452,8 @@ mod tests {
 
     #[test]
     fn a_ball_along_the_rim_of_a_bore_beside_a_ring_folds_to_a_torus() {
-        // Checked by hand: the ball of radius 2 inside the wall of radius 20 has its centre at radius 18; through the rim
-        // of radius 19 in z = 0 it stands at z = -sqrt(2^2 - 1^2).
+        // Checked by hand: the ball of radius 2 inside the wall of radius 20 has its centre at radius 18; through the
+        // rim of radius 19 in z = 0 it stands at z = -sqrt(2^2 - 1^2).
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
         let wall = Surface::Cylinder(Cylinder::new(frame, 20.0));
         let edge = Curve::Circle(Circle::new(frame, 20.0));

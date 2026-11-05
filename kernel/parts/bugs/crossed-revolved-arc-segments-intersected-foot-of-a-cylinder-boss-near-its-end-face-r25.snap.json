@@ -120,7 +120,7 @@
       "feature": "Fillet 23",
       "counters": {
         "Classifications": 64,
-        "CurveEvaluations": 835802,
+        "CurveEvaluations": 835797,
         "Fits": 93,
         "MarchingSteps": 290,
         "NewtonSolves": 44208,

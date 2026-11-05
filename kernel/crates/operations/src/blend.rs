@@ -57,9 +57,9 @@
 //!   at corners around its period; a contact point at a pole outside its support, or a ball that rolls along a cliff
 //!   edge while another contact curve meets it, stays [`BlendUnsupported::Ring`]. A ring edge whose contact curves stay
 //!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
-//! - **Runouts** where the supports become tangent at an end of an edge (`PieceEnd::RunOut`): the contact curves meet in
-//!   the vertex, and the band closes there. An edge whose opening vanishes or changes its sign inside it would have to be
-//!   split at that point ([`BlendUnsupported::RunOut`]).
+//! - **Runouts** where the supports become tangent at an end of an edge (`PieceEnd::RunOut`): the contact curves meet
+//!   in the vertex, and the band closes there. An edge whose opening vanishes or changes its sign inside it would have
+//!   to be split at that point ([`BlendUnsupported::RunOut`]).
 //! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
 //!   lemon torus or a sphere between two joints of its chain (an arc more tightly curved than the radius): the band
 //!   ends at its apex on the axis and the blends beside it meet each other below it (`trace::trimmed_folds`). Where
@@ -292,9 +292,9 @@ pub enum BlendUnsupported {
     /// The contact curve of the blend along the edge crosses the other edge, which is smooth or joins the supports of
     /// two pieces of a chain: a change of support, which needs a new piece on the face beyond.
     Support(EdgeId, EdgeId),
-    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support along a stretch or over a
-    /// smooth edge, whose contact point at a pole lies outside its support, or whose ball rolls along a cliff edge where
-    /// the contact curve of another blend meets it.
+    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support along a stretch or over
+    /// a smooth edge, whose contact point at a pole lies outside its support, or whose ball rolls along a cliff edge
+    /// where the contact curve of another blend meets it.
     Ring(EdgeId),
     /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different radius,
     /// a change of support at an end, a corner of different radii, or a corner of the second round at a vertex that
@@ -350,8 +350,8 @@ pub enum BlendError {
     /// would be lost and rerouted at once.
     Unclosed(FaceId),
     /// The sheet passes through the face inside it, where both stay: the faces of the result would pass through each
-    /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel to
-    /// it, or a cavity of the body.
+    /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel
+    /// to it, or a cavity of the body.
     Breakthrough(FaceId),
     /// Every face of the body is lost to the blend along the edge: its strips, the faces it consumes and what hangs on
     /// them only. No face of the body is left to bound the result; the radius does not fit the body.
@@ -366,11 +366,11 @@ pub enum BlendError {
     /// The tracing fails a round whose contact curves touch their supports nowhere as `TooBig` (that round of r = 330
     /// among them). Where a contact curve lies on its support, the rest of the support beyond it bounds material the
     /// round keeps. What remains is a ball that touches every support in a pole: the rim of a lens rounded with its
-    /// inscribed ball, whose two faces lie whole in the strips and whose piece has no rim. It is also the second defence
-    /// for a wrong decision of C5 that loses the rest of a support with the faces it hangs on, so that an empty body
-    /// never passes for a result; the check that every lost face lies in a spandrel of the round names such a decision
-    /// first where it can. Where the regions of the sheet close by themselves along contact curves that lie on each
-    /// other (a ring as thick as wide, a cylinder as high as wide), they are the result and nothing fails.
+    /// inscribed ball, whose two faces lie whole in the strips and whose piece has no rim. It is also the second
+    /// defence for a wrong decision of C5 that loses the rest of a support with the faces it hangs on, so that an empty
+    /// body never passes for a result; the check that every lost face lies in a spandrel of the round names such a
+    /// decision first where it can. Where the regions of the sheet close by themselves along contact curves that lie on
+    /// each other (a ring as thick as wide, a cylinder as high as wide), they are the result and nothing fails.
     ConsumesBody(EdgeId),
     /// The round along the edge takes all the material that joins two parts of the body: the result falls apart into
     /// pieces that share no edge, more shells than the body had. A body is one connected piece, so the radius does not
@@ -566,10 +566,10 @@ fn blend_rounds(
         });
         // Decision: chains of different convexity that neither share a vertex nor overlap in their strips go in one
         // round; their sheets may still meet where the wedge of one holds an edge of the other: the frame of a wall
-        // thinner than the radius, whose outer round reaches beyond the corner of the cavity, which the inner round fills.
-        // Where that round fails, the two rounds decide as they do for a corner of mixed convexity, the given order
-        // first. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing for
-        // the rare case. The clone of a world is O(1), and only a failure pays for the second try.
+        // thinner than the radius, whose outer round reaches beyond the corner of the cavity, which the inner round
+        // fills. Where that round fails, the two rounds decide as they do for a corner of mixed convexity, the given
+        // order first. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing
+        // for the rare case. The clone of a world is O(1), and only a failure pays for the second try.
         let result = plain_blend(world, body, specs, &options, &chains, &input, &mut name);
         match result {
             Err(error) if options.older_rounds == OlderRounds::RebuildOnFailure && error.may_reach_an_older_round() => {
@@ -743,9 +743,9 @@ fn re_blend(
     Some(result)
 }
 
-/// The end cell at the edge `e` and the vertex `v` of a later world as a cell of `input`, if `vertices` takes `v` back to
-/// a vertex of it and it has `e`; none otherwise. The end of a rebuilt round lies on its spine, which `input` does not
-/// have, and is asked of the world that has it.
+/// The end cell at the edge `e` and the vertex `v` of a later world as a cell of `input`, if `vertices` takes `v` back
+/// to a vertex of it and it has `e`; none otherwise. The end of a rebuilt round lies on its spine, which `input` does
+/// not have, and is asked of the world that has it.
 pub(crate) fn end_in_input(
     input: &World,
     vertices: &BTreeMap<VertexId, VertexId>,
@@ -860,6 +860,11 @@ fn phase_b(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tr
 }
 
 /// Phase C of a round.
+///
+/// Decision: a sheet traced only after a retry fails with what made the retry necessary, whatever its sewing says,
+/// since that names the cause. The retries by arrangement (`BlendError::is_unsewn`) then do not run. Measured on the
+/// library with the failure of the sewing passed on: no part changes its outcome, five change only their error, and 16
+/// part tests get slower. Rejected: keeping both errors, one to report and one to decide by, which nothing asks for yet.
 fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
         stitch::sew(world, traced, names).map_err(|failure| traced.reached_farther.clone().unwrap_or(failure))

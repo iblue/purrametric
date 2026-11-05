@@ -425,12 +425,13 @@ fn paired_by_operand(world: &World, pair: &EdgePair) -> Option<bool> {
     }
 }
 
-/// Whether the lanes `p` and `q` of one edge, whose faces are tangent along it at the parameter `t` with their directions
-/// into the faces alike, bound a wedge of material of no angle (true) or of a full turn (false), as [`paired_by_operand`]
-/// asks. The tangent planes do not tell a knife from a crack. Their normals are opposite (else the directions into the
-/// faces would be), and the faces part to the side of the normal of p where the normal curvatures across the edge add up
-/// to less than zero: the wedge of empty space lies between them, and the material takes the full turn. Empty if the
-/// faces do not part within `tol` over the size `size` of the edge, or the normals are not opposite or do not exist.
+/// Whether the lanes `p` and `q` of one edge, whose faces are tangent along it at the parameter `t` with their
+/// directions into the faces alike, bound a wedge of material of no angle (true) or of a full turn (false), as
+/// [`paired_by_operand`] asks. The tangent planes do not tell a knife from a crack. Their normals are opposite (else
+/// the directions into the faces would be), and the faces part to the side of the normal of p where the normal
+/// curvatures across the edge add up to less than zero: the wedge of empty space lies between them, and the material
+/// takes the full turn. Empty if the faces do not part within `tol` over the size `size` of the edge, or the normals
+/// are not opposite or do not exist.
 fn wedge_of_a_cusp(p: LaneRef<'_>, q: LaneRef<'_>, t: f64, tol: f64, size: f64) -> Option<bool> {
     let normals = [p, q].map(|l| OrientedLaneRef::normal(l, t));
     match normals[0].side_within(normals[1], size, tol) {

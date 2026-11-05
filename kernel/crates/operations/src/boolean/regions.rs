@@ -254,11 +254,12 @@ fn region_class(
 
 /// Whether the seam of `lane` against the counterpart `other` says nothing about the piece: the direction into the
 /// piece is so close to the tangent plane of a face at the counterpart that the curvatures alone decide on which side
-/// the piece goes on. Within the tolerances a line can lie on a face that the surface of the piece touches only further on. At the distance d = √(2 · tol / Δκ) from the point of
-/// touch, with Δκ the difference of the curvatures, the surfaces part by the tolerance, at the angle Δκ · d =
-/// √(2 · Δκ · tol); at a smaller angle the seam can lie in that zone, and the piece heads for the tangent point without
-/// reaching the face behind it. That is what a crescent between a cylinder and a tangent circle does to a body ending
-/// just before the tangent point. The largest curvature of each surface in any direction bounds Δκ.
+/// the piece goes on. Within the tolerances a line can lie on a face that the surface of the piece touches only further
+/// on. At the distance d = √(2 · tol / Δκ) from the point of touch, with Δκ the difference of the curvatures, the
+/// surfaces part by the tolerance, at the angle Δκ · d = √(2 · Δκ · tol); at a smaller angle the seam can lie in that
+/// zone, and the piece heads for the tangent point without reaching the face behind it. That is what a crescent between
+/// a cylinder and a tangent circle does to a body ending just before the tangent point. The largest curvature of each
+/// surface in any direction bounds Δκ.
 ///
 /// Decision: asked only of a region whose seams contradict each other, so that a seam pays for the second order only
 /// where the first has failed, and a contradiction of firm seams stays the bug it is (a wrong imprint). Rejected:

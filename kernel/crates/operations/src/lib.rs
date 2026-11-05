@@ -381,10 +381,10 @@ pub trait OperationsWorld {
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
     /// Removes every face across `edges` that bounds nothing: one loop of two edges with the same ends that lie on each
-    /// other within their tolerances. The two edges become one, between the faces beyond them, and that edge is returned,
-    /// for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The corner of a box on a peg of the same
-    /// radius, rounded with that radius, leaves of its bottom only such a face between the rim of the peg and the rim of
-    /// the round, and the walls of peg and round, one cylinder, would stay apart across it.
+    /// other within their tolerances. The two edges become one, between the faces beyond them, and that edge is
+    /// returned, for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The corner of a box on a peg of
+    /// the same radius, rounded with that radius, leaves of its bottom only such a face between the rim of the peg and
+    /// the rim of the round, and the walls of peg and round, one cylinder, would stay apart across it.
     ///
     /// Decision: after a blend, whose rounds alone leave such faces. Rejected: within the merge for every operation,
     /// which would ask every face of two edges for nothing; consuming the face during the sewing, where the cut of the
@@ -487,8 +487,8 @@ pub trait OperationsWorld {
     ///
     /// # Cost
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
-    /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece of
-    /// the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
+    /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece
+    /// of the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
     ///
     /// # Examples
     /// ```

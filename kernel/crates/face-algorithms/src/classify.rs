@@ -97,9 +97,10 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
             let surface = source.surface();
             let range = source.uv_box().union(&Box2::from_points([uv]));
             let domain = surface.domain(range).range;
-            // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface that
-            // ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond it, by
-            // what the hull of a fitted lane overshoots: the bound over the part in the domain serves the paths in it.
+            // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface
+            // that ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond
+            // it, by what the hull of a fitted lane overshoots: the bound over the part in the domain serves the paths
+            // in it.
             if !domain.contains(uv) {
                 return None;
             }
@@ -314,7 +315,8 @@ pub(crate) struct UvHit {
     /// need not cross the lane, and a path through it is degenerate. The copies of such a ring lie on one line, which a
     /// path leaving the ring at a shallow angle does not cross again; its distance from the joint a period on may still
     /// be within the tolerance, where the end of the copy took the place of the crossing. On a cylinder of radius 2.5 a
-    /// path from the middle of a ring to a point 1.1 · 10⁻⁵ beside it, half a turn and more on, counted a crossing there.
+    /// path from the middle of a ring to a point 1.1 · 10⁻⁵ beside it, half a turn and more on, counted a crossing
+    /// there.
     pub(crate) at_vertex: bool,
     /// True if the lane was shifted by a period to meet the segment.
     pub(crate) shifted: bool,

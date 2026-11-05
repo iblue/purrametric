@@ -153,13 +153,13 @@
 //!   the general way as without it. Cost: on a branch that crosses the band of a blend at an angle, cells millimetres
 //!   wide and a closed form or an isolation per circle at the ends of the range, where the implicit way halves the
 //!   pieces until their normal cones separate and searches every rim. See the module [`sections`].
-//! - **The way of the tubes.** Where both sides are tubes of one radius about middle curves in one plane (two tori about
-//!   parallel axes in one middle plane, a torus and a cylinder whose axis lies in that plane: the rounds of two edges
-//!   of a planar profile), every common point lies over one of two conics, and the start points on the rims of the
-//!   ranges and the points where the tubes touch, over the crossings of the middle curves, have a closed form. No
+//! - **The way of the tubes.** Where both sides are tubes of one radius about middle curves in one plane (two tori
+//!   about parallel axes in one middle plane, a torus and a cylinder whose axis lies in that plane: the rounds of two
+//!   edges of a planar profile), every common point lies over one of two conics, and the start points on the rims of
+//!   the ranges and the points where the tubes touch, over the crossings of the middle curves, have a closed form. No
 //!   subdivision: the normals stay nearly parallel along the mitre of a shallow kink, where the implicit way needs a
-//!   number of pieces in proportion to the inverse of the kink. The special case of the implicit way, tested against the
-//!   general way. See the module [`tubes`].
+//!   number of pieces in proportion to the inverse of the kink. The special case of the implicit way, tested against
+//!   the general way. See the module [`tubes`].
 //! - A branch that leaves the ranges both ways within the minimum size of its seed falls away (step 4), not only one
 //!   that takes no step: a seed beside a bound where the surfaces meet at a small angle (a cone and a torus touching at
 //!   the rims of both faces) gave a branch 3·10⁻⁵ long between two points of the bound, which no edge can follow.
@@ -208,8 +208,8 @@ use crate::{
 pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
 
 /// How many pieces the implicit way makes in all once it knows a touch: four times [`SUBDIVISION_MAX_PAIRS`]. A piece
-/// falls away when its box fits a strip about the touch, some 0.05 mm wide at a radius of round of 25 mm, so that a touch
-/// of 1 m takes some 20,000 pieces along it; what a realistic face holds, with the pieces away from the touch.
+/// falls away when its box fits a strip about the touch, some 0.05 mm wide at a radius of round of 25 mm, so that a
+/// touch of 1 m takes some 20,000 pieces along it; what a realistic face holds, with the pieces away from the touch.
 pub const SUBDIVISION_MAX_WITH_TOUCHES: usize = 4 * SUBDIVISION_MAX_PAIRS;
 
 /// True if the extent `extent` (a distance from the centre or the axis of a zone, with the margin of a box about it)
@@ -1516,8 +1516,8 @@ impl<'s> Search<'s> {
     /// there at a singular end whose critical point is no place of a singular point (the surfaces cross cleanly there,
     /// [`Search::may_be_singular`], and no pole, [`Search::at_pole`]), is put back behind the other starts, and traced
     /// only if no branch traced from them holds it. Its seed lies where the march cannot leave it that way, not at a
-    /// singular point (a seed at a crossing, a touch or a pole keeps its place and brings its candidate): on the rounds of
-    /// three edges at a corner of crossed revolved arc segments at r = 14, a seed 0.03 beside the bound of the face
+    /// singular point (a seed at a crossing, a touch or a pole keeps its place and brings its candidate): on the rounds
+    /// of three edges at a corner of crossed revolved arc segments at r = 14, a seed 0.03 beside the bound of the face
     /// of the cylinder, from which the march towards the bound failed at its first step, gave a branch ending at its
     /// seed, whose critical point beside it the classification took for a touch where a branch ends; the branch
     /// through that place, traced from another start, passes it. The order of the starts decided which came first.
@@ -1744,8 +1744,8 @@ impl<'s> Search<'s> {
     /// 60 ms more to fail as `NotConverged`.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the subdivision needs more than [`SUBDIVISION_MAX_PAIRS`] pairs or pieces;
-    /// those of a candidate at the bottom ([`Search::bottom_touch`]) and of the intersections of the rims.
+    /// [`IntersectionError::NotConverged`] if the subdivision needs more than [`SUBDIVISION_MAX_PAIRS`] pairs or
+    /// pieces; those of a candidate at the bottom ([`Search::bottom_touch`]) and of the intersections of the rims.
     fn start_points(
         &self,
         zones: &[KnownTouch],
@@ -2264,9 +2264,9 @@ impl<'s> Search<'s> {
     /// s = w₂ (of [`Search::reaches`]) on, [`MODEL_GROWTH`] times as far each time, the largest s that holds on both
     /// sides; a side holds as far as `limit` or as far as it stays in the parameter range of a. Zero where the surfaces
     /// do not separate across the curve, or not as their second order says already at w₂. The distance is measured on b
-    /// over `around`, wider than its range in the region: where a touch runs along the rims of both ranges, from opposite
-    /// sides (the end of a cylinder and the torus revolved from it), the feet over the range itself stop at the rim, and
-    /// the distance grows with the first order, though the surfaces part with the second.
+    /// over `around`, wider than its range in the region: where a touch runs along the rims of both ranges, from
+    /// opposite sides (the end of a cylinder and the torus revolved from it), the feet over the range itself stop at
+    /// the rim, and the distance grows with the first order, though the surfaces part with the second.
     ///
     /// # Cost
     /// One projection onto b per sample, at most 2 · log₂(`limit` / w₂).
@@ -2403,17 +2403,19 @@ impl<'s> Search<'s> {
             .collect()
     }
 
-    /// How far, up to `limit`, from the point `c` at a pole of one of the surfaces the other surface keeps to one side of
-    /// it: on circles about the pole from the minimum size on, [`MODEL_GROWTH`] times as far each time, in
-    /// [`BALL_DIRECTIONS`] directions of the parameter that the pole contracts, the largest radius at which no two points
-    /// lie beyond the tolerance on different sides. Zero where `c` lies at no pole, or the first circle fails already.
+    /// How far, up to `limit`, from the point `c` at a pole of one of the surfaces the other surface keeps to one side
+    /// of it: on circles about the pole from the minimum size on, [`MODEL_GROWTH`] times as far each time, in
+    /// [`BALL_DIRECTIONS`] directions of the parameter that the pole contracts, the largest radius at which no two
+    /// points lie beyond the tolerance on different sides. Zero where `c` lies at no pole, or the first circle fails
+    /// already.
     ///
-    /// Decision: the sides, not a second order. At a pole a surface may have none: the pinch of a horn torus is a needle
-    /// along its axis, whose radius goes with the square of the distance from the tip, so that the curvature across it
-    /// has no bound. A strip about a touch running into the tip narrows with the needle and leaves it to the subdivision,
-    /// and the pieces beside the touch never separate from the other surface: a cylinder touching the torus along a
-    /// meridian through the pinch took beyond [`SUBDIVISION_MAX_PAIRS`] pieces. A branch through the ball would change
-    /// the side at a circle. Rejected: a strip of a width of its own near the tip, which has no measure to check.
+    /// Decision: the sides, not a second order. At a pole a surface may have none: the pinch of a horn torus is a
+    /// needle along its axis, whose radius goes with the square of the distance from the tip, so that the curvature
+    /// across it has no bound. A strip about a touch running into the tip narrows with the needle and leaves it to the
+    /// subdivision, and the pieces beside the touch never separate from the other surface: a cylinder touching the
+    /// torus along a meridian through the pinch took beyond [`SUBDIVISION_MAX_PAIRS`] pieces. A branch through the ball
+    /// would change the side at a circle. Rejected: a strip of a width of its own near the tip, which has no measure to
+    /// check.
     ///
     /// # Cost
     /// A projection onto the other surface per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / minimum size).
@@ -3000,9 +3002,9 @@ impl<'s> Search<'s> {
             ) != Ordering::Less
     }
 
-    /// True if a singular point can lie at `p`: the normals of both surfaces are parallel within the angular resolution,
-    /// or `p` lies in a zone of touch along the direction of their intersection ([`Search::in_touch_zone`]). Elsewhere
-    /// the surfaces cross cleanly.
+    /// True if a singular point can lie at `p`: the normals of both surfaces are parallel within the angular
+    /// resolution, or `p` lies in a zone of touch along the direction of their intersection
+    /// ([`Search::in_touch_zone`]). Elsewhere the surfaces cross cleanly.
     ///
     /// Decision: the zone, not the normals parallel by the rule for directions alone (sin θ · D ≤ 2 · tol, with D the
     /// diagonal of the space of the region). The critical point of an isolated touch is known to its solver: at the
@@ -3586,13 +3588,13 @@ impl<'s> Search<'s> {
     /// times the minimum size) of the position of `p`. v is the place on the circle at the parameter u of `p` nearest
     /// to its position ([`pm_geometry::SectionCircle::nearest_place`]); the fold point is where a fold place equals v,
     /// at the u* found from u by [`fold_crossing`], on the circle at u*, or a fold place at u itself (a fold that runs
-    /// along the circles, where v crosses no fold place), the one nearest to the position of `p`. Near a fold S_u vanishes, so the circles of
-    /// neighbouring u nearly coincide and the u of a candidate there is known only to a hundredth (it is what a
-    /// projection made of it), while the fold places move along the circle by tens of millimetres per unit of u: the
-    /// fold place at u itself lay 0.4 mm from a candidate on the round r = 20 where two swept tori meet once u was off
-    /// by 0.005, and 10⁻⁴ mm at its own u. The rule takes v from the position and u from the fold, so it depends
-    /// neither on where a projection put the parameters nor on whether the rate is resolved there. Empty where
-    /// neither surface is a blend, no fold place is found, or the fold point lies beyond the zone.
+    /// along the circles, where v crosses no fold place), the one nearest to the position of `p`. Near a fold S_u
+    /// vanishes, so the circles of neighbouring u nearly coincide and the u of a candidate there is known only to a
+    /// hundredth (it is what a projection made of it), while the fold places move along the circle by tens of
+    /// millimetres per unit of u: the fold place at u itself lay 0.4 mm from a candidate on the round r = 20 where two
+    /// swept tori meet once u was off by 0.005, and 10⁻⁴ mm at its own u. The rule takes v from the position and u from
+    /// the fold, so it depends neither on where a projection put the parameters nor on whether the rate is resolved
+    /// there. Empty where neither surface is a blend, no fold place is found, or the fold point lies beyond the zone.
     ///
     /// # Cost
     /// Per blend surface of the pair the circle at u, and the fold places at the u of [`fold_crossing`], three
@@ -3777,10 +3779,11 @@ impl<'s> Search<'s> {
             if !self.meets(&p) {
                 return Err(IntersectionError::NotConverged(p.position));
             }
-            // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second order
-            // there says, and a candidate without a branch ending there falls away. Where a branch ends the candidate is
-            // the node it stopped at, in the zone of what stopped it, which the critical point near it need not reach.
-            // A pole stays: the branches through it meet there in the parameter plane, whatever the normals do.
+            // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second
+            // order there says, and a candidate without a branch ending there falls away. Where a branch ends the
+            // candidate is the node it stopped at, in the zone of what stopped it, which the critical point near it
+            // need not reach. A pole stays: the branches through it meet there in the parameter plane, whatever the
+            // normals do.
             if c.ends.is_empty() && !self.may_be_singular(&p) && !self.at_pole(&p) {
                 self.step_classify(&p, "none", "the normals are not parallel: the surfaces cross here");
                 continue;
@@ -3791,8 +3794,8 @@ impl<'s> Search<'s> {
             // within the tolerance of each other by their second order across the region that way (w ≥ D).
             let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
             let (flat1, flat2) = (flat(l1), flat(l2));
-            // At a pole a surface has no second order to tell: the parameter along the pole does not move the point, and
-            // the eigenvalues there are flat whatever the other surface does. A surface through the pole ends the
+            // At a pole a surface has no second order to tell: the parameter along the pole does not move the point,
+            // and the eigenvalues there are flat whatever the other surface does. A surface through the pole ends the
             // branches that run into it there; a surface lying on the first shows elsewhere.
             if flat1 && flat2 && self.at_pole(&p) {
                 self.step_classify(&p, "at a pole", "no second order: the branches end at the pole");
@@ -4970,8 +4973,8 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
 }
 
 /// A traced branch prepared for the question whether a point lies on it, within the tolerance and the deviation of its
-/// pieces, as the projection onto it decides. A branch traced here keeps the chords between the nodes of its guide over its
-/// range, each with the parameters of its ends, in a tree of their boxes: a point within `tol + deviation` of the
+/// pieces, as the projection onto it decides. A branch traced here keeps the chords between the nodes of its guide over
+/// its range, each with the parameters of its ends, in a tree of their boxes: a point within `tol + deviation` of the
 /// branch between two nodes lies within Δt / 2 + `tol + deviation` of their chord (Δt the length of the guide between
 /// them, so every point of it lies within Δt / 2 of a node), and only there is it projected: once per run of
 /// neighbouring chords within reach, onto the branch along the run, from the parameter of its foot on the nearest
@@ -6861,9 +6864,9 @@ mod tests {
             same_results(&with, &without, TOL, &format!("a kink of {degrees}°"));
         }
         // A touch along the tube of two tori as a known branch: without it the implicit way spends its pieces along the
-        // touch and then finds it along the rims of the second torus; with it the strip holds the pieces on it, and both
-        // ways agree. Such tori take the way of the tubes, which knows the touch without the branch; the implicit way is
-        // set here.
+        // touch and then finds it along the rims of the second torus; with it the strip holds the pieces on it, and
+        // both ways agree. Such tori take the way of the tubes, which knows the touch without the branch; the implicit
+        // way is set here.
         // The implicit way also finds the touch along a rim of the second torus where it lies on the tube, which the
         // assembly with the hints replaces by the known branch: compared without the branches on it.
         for (u, v_a, v_b) in [(1.5, (-3.0, 3.0), (-0.5, 0.5)), (0.5, (-1.0, 1.0), (-0.5, 0.5))] {

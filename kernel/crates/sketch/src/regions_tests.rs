@@ -580,7 +580,8 @@ fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
 
 #[test]
 fn a_segment_lies_on_the_curve_of_a_line_that_covers_it_also_of_construction() {
-    // The rectangle 10 × 5 with construction lines under its bottom side, beyond both of its ends, and under a part of it.
+    // The rectangle 10 × 5 with construction lines under its bottom side, beyond both of its ends, and under a part of
+    // it.
     let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
     for (k, (x0, y0, x1, y1)) in [(-1.0, 0.0, 11.0, 0.0), (2.0, 0.0, 5.0, 0.0), (-1.0, 1.0, 11.0, 1.0)]
         .iter()

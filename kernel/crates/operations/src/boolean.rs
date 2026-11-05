@@ -266,6 +266,7 @@ pub(crate) fn boolean(
     let mut progress = Progress {
         overlaps: &mut overlaps,
         edges: &mut edges,
+        target,
         set_aside: Vec::new(),
     };
     for batch in batches {
@@ -331,6 +332,8 @@ struct Progress<'a> {
     /// The edges of the result.
     edges: &'a mut BTreeSet<EdgeId>,
     /// The bodies of the target set aside, see [`step`].
+    target: BodyId,
+    /// Bodies a union set aside for later, none of them the target.
     set_aside: Vec<BodyId>,
 }
 
@@ -366,7 +369,9 @@ fn step(
             Ok(table) => break (operands, table),
             Err(BooleanError::BelowMinimumSize(a, b)) if op == BoolOp::Unite => {
                 let (of_a, of_b) = (assemble::body_of_vertex(world, a), assemble::body_of_vertex(world, b));
-                match of_b.filter(|&body| Some(body) != of_a && bodies.contains(&body)) {
+                // The target keeps its body and its name, so the other of the two goes.
+                let other = if of_b == Some(progress.target) { of_a } else { of_b };
+                match other.filter(|&body| of_a != of_b && body != progress.target && bodies.contains(&body)) {
                     Some(body) => {
                         bodies.retain(|&x| x != body);
                         progress.set_aside.push(body);

@@ -3440,8 +3440,8 @@ fn re_blend_plate(world: &mut World) -> BodyId {
 #[test]
 fn a_full_round_of_the_end_of_a_plate_rebuilds_its_smaller_rim_around_itself() {
     let top = |x: f64, y: f64| Vec3::new(x, y, 40.0);
-    // The rim of the top first, r = 2.5, then both vertical edges of the end y = 0 with half the thickness, a full round
-    // whose ball does not fit the rim.
+    // The rim of the top first, r = 2.5, then both vertical edges of the end y = 0 with half the thickness, a full
+    // round whose ball does not fit the rim.
     let mut world = World::new();
     let body = re_blend_plate(&mut world);
     let rim: Vec<(Vec<EdgeId>, f64)> = [
@@ -3541,10 +3541,10 @@ fn older_rounds_say_whether_the_blend_may_rebuild_them() {
 
 #[test]
 fn an_edge_asked_for_that_goes_with_its_older_round_ends_the_rebuild() {
-    // Three top edges of the plate with r = 2.5, open at the end y = 40, where the round ends in arcs on that face. Then
-    // both vertical edges of the end y = 0 with half the thickness, whose ball does not fit the round, and one far arc by
-    // name. Taking out the round takes the arc: the rebuilt body would lack the round asked for, so the failure of the
-    // plain blend stands, on an unchanged body.
+    // Three top edges of the plate with r = 2.5, open at the end y = 40, where the round ends in arcs on that face.
+    // Then both vertical edges of the end y = 0 with half the thickness, whose ball does not fit the round, and one far
+    // arc by name. Taking out the round takes the arc: the rebuilt body would lack the round asked for, so the failure
+    // of the plain blend stands, on an unchanged body.
     let top = |x: f64, y: f64| Vec3::new(x, y, 40.0);
     let mut world = World::new();
     let body = re_blend_plate(&mut world);
@@ -3570,8 +3570,9 @@ fn an_edge_asked_for_that_goes_with_its_older_round_ends_the_rebuild() {
 
 #[test]
 fn the_end_of_a_rebuilt_round_is_asked_of_the_input_only_on_an_edge_it_has() {
-    // A later world with a second body has an edge and a vertex the input does not have: the spine of a rebuilt round and
-    // the sharp vertex at its end. Only an edge of the input with a vertex taken back to the input is asked of the input.
+    // A later world with a second body has an edge and a vertex the input does not have: the spine of a rebuilt round
+    // and the sharp vertex at its end. Only an edge of the input with a vertex taken back to the input is asked of the
+    // input.
     let mut input = World::new();
     let body = block(&mut input, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
     let mut later = input.clone();

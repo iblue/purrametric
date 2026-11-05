@@ -186,12 +186,12 @@ impl SurfaceEval for Torus {
         box3(plus3(arcs, sweep3(f.z(), height.lo(), height.hi())))
     }
 
-    /// Exact up to rounding: d · S = d · o + (R + r·cos v)·a(u) + r·sin v·(d · z), with a(u) = (d · r(u)) over the range of
-    /// u ([`Wave::range`]). It is linear in a for every v, so its extremes lie at the two ends of that range, and for each
-    /// of them it is a wave in v. The box would say little: the extent of a small piece along a direction near its normal
-    /// is second order in its size, that of its box first order, and the search for the cut of two tori that meet at a
-    /// small angle lost every piece near the cut to that (16,384 pieces at 0.5°). A region with a radius below 0, beyond
-    /// the domain of a spindle, where the arc has shrunk to the axis, takes the box.
+    /// Exact up to rounding: d · S = d · o + (R + r·cos v)·a(u) + r·sin v·(d · z), with a(u) = (d · r(u)) over the
+    /// range of u ([`Wave::range`]). It is linear in a for every v, so its extremes lie at the two ends of that range,
+    /// and for each of them it is a wave in v. The box would say little: the extent of a small piece along a direction
+    /// near its normal is second order in its size, that of its box first order, and the search for the cut of two tori
+    /// that meet at a small angle lost every piece near the cut to that (16,384 pieces at 0.5°). A region with a radius
+    /// below 0, beyond the domain of a spindle, where the arc has shrunk to the axis, takes the box.
     ///
     /// # Cost
     /// Four scalar products and three ranges of a wave, O(1).

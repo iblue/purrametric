@@ -263,9 +263,9 @@ pub trait OrientedLaneRef {
     /// pcurve′(t) is not zero.
     fn normal_curvature(self, t: f64) -> Option<f64>;
 
-    /// The normal curvature of the surface of the face at pcurve(t) across the lane, perpendicular to it in the surface,
-    /// for the normal of the face as for [`OrientedLaneRef::normal_curvature`]. Of two faces tangent along an edge it
-    /// tells which one bends away from the other.
+    /// The normal curvature of the surface of the face at pcurve(t) across the lane, perpendicular to it in the
+    /// surface, for the normal of the face as for [`OrientedLaneRef::normal_curvature`]. Of two faces tangent along an
+    /// edge it tells which one bends away from the other.
     ///
     /// Addition: the boolean tells a wedge of no angle from one of a full turn by it, which tangent planes do not tell.
     ///

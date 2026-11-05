@@ -1546,7 +1546,8 @@ mod tests {
             panic!("a NURBS surface");
         };
         assert_eq!(surface.poles(), [false, true, false, false]);
-        // A side longer than the resolution is a side: the net stays what the file says, and its normal vanishes nowhere.
+        // A side longer than the resolution is a side: the net stays what the file says, and its normal vanishes
+        // nowhere.
         let file = geometry(&net(0.25));
         let (Surface::Nurbs(surface), _) = reader(&file).surface(5).expect("reads") else {
             panic!("a NURBS surface");

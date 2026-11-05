@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{BlendSection, CurveEval, Surface};
+use pm_geometry::{BlendSection, CurveEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
     part_bounds,
@@ -348,14 +348,19 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
         }
         reached.contains(&face)
     };
-    // Both faces of `f` on the supports of `e`: the blend goes on along them, and what else ends at `v` parts the supports
-    // there at most, as a hole does that crosses a contact curve (the rim of a hole touching the chain, a slot across the
-    // rim of a plate, each cutting the edge in two). Rejected: asking for edges along the chain only, which leaves out a
-    // slot, whose walls meet the rim across it, in the same blend.
+    // Both faces of `f` on the supports of `e`: the blend goes on along them, and what else ends at `v` parts the
+    // supports there at most, as a hole does that crosses a contact curve (the rim of a hole touching the chain, a slot
+    // across the rim of a plate, each cutting the edge in two). Rejected: asking for edges along the chain only, which
+    // leaves out a slot, whose walls meet the rim across it, in the same blend.
     let tol = world.vertex(v).tolerance();
     let on_a_support = |face: FaceId| {
-        fe.iter()
-            .any(|&g| g == face || same_support(world.face(g).surface(), world.face(face).surface(), radius, tol))
+        fe.iter().any(|&g| {
+            g == face
+                || world
+                    .face(g)
+                    .surface()
+                    .coincides_over(world.face(face).surface(), radius, tol)
+        })
     };
     if ff.iter().all(|&g| on_a_support(g)) {
         return true;
@@ -383,23 +388,6 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
 /// programs, which would hide a rule of the operation from every other caller; raising the exact tolerance of a
 /// tangent, which would fuse the rounds at the kink into one chain, and the mitre the reference shows would be lost.
 const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
-
-/// Whether two surfaces are one support of a blend of the radius `radius`: equal, or planes that coincide within `tol`
-/// over that lever. Two faces of one plane made by different features differ by rounding in their frames.
-///
-/// # Cost
-/// O(1).
-fn same_support(a: &Surface, b: &Surface, radius: f64, tol: f64) -> bool {
-    if a == b {
-        return true;
-    }
-    let (Surface::Plane(p), Surface::Plane(q)) = (a, b) else {
-        return false;
-    };
-    let (n, m) = (p.frame().z(), q.frame().z());
-    n.is_parallel_within(m, radius, tol)
-        && classify((q.frame().origin() - p.frame().origin()).dot(n), tol) == Comparison::Within
-}
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
 /// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
@@ -441,9 +429,9 @@ fn grow(
                 continue;
             }
             match check(world, f, blended.radius, blended.section.min_size()) {
-                // A continuation that runs out goes into the chain only where its ball fits (a mitre of two rounds of the
-                // radius of the blend runs out, but the offsets of its supports are their axes) and its band does not
-                // fold: otherwise the chain ends before it, as for any failed check.
+                // A continuation that runs out goes into the chain only where its ball fits (a mitre of two rounds of
+                // the radius of the blend runs out, but the offsets of its supports are their axes) and its band does
+                // not fold: otherwise the chain ends before it, as for any failed check.
                 Ok(opening)
                     if opening.run_outs != [false, false]
                         && edge_blend(world, f, &blended.section, blended.opening.convex, opening.run_outs)

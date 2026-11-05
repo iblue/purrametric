@@ -285,17 +285,18 @@ impl FilletFeature {
             // arenas are shared until written. A failure of all of them is reported as that by convexity, the defaults.
             //
             // Decision: the face grows only where the sewing of both tries found no closed faces, a statement about the
-            // edges kept. Any other failure ends the tries: an intersection that did not converge says nothing about the
-            // shape, so the ball may well roll along that edge, and the grown face would then be a different body, not the
-            // same one built another way: the rim of a washer on a disc whose wall is lower than the radius rolls along
-            // the foot of the wall, and growing the disc moves the foot by 0.05. A blend that consumes the body is an
-            // answer of its own. Rejected: trying every policy on every failure, which replaces a failure by a wrong body.
+            // edges kept. Any other failure ends the tries: an intersection that did not converge says nothing about
+            // the shape, so the ball may well roll along that edge, and the grown face would then be a different body,
+            // not the same one built another way: the rim of a washer on a disc whose wall is lower than the radius
+            // rolls along the foot of the wall, and growing the disc moves the foot by 0.05. A blend that consumes the
+            // body is an answer of its own. Rejected: trying every policy on every failure, which replaces a failure by
+            // a wrong body.
             //
             // Decision: an older round is rebuilt around the new one only after all of this failed (the option
             // `older_rounds`): where any overflow closes the body with the rounds as they are, that is the result,
             // and a body that is refused for the first of them must not become another one by a rebuild that comes
-            // before the overflow that resolves it. Rejected: the rebuild inside every try, which changed the bodies and
-            // doubled the work of rounds the second try closes.
+            // before the overflow that resolves it. Rejected: the rebuild inside every try, which changed the bodies
+            // and doubled the work of rounds the second try closes.
             let result = ctx.operation(OperationKind::Blend, |world| {
                 let before = world.clone();
                 let plain = BlendOptions {

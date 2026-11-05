@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};
 
-use crate::accuracy::ANGULAR_RESOLUTION;
+use crate::accuracy::{ANGULAR_RESOLUTION, SKETCH_TARGET};
 use crate::compare::{Comparison, classify};
 use crate::math::{atan2, sqrt};
 
@@ -28,6 +28,42 @@ pub struct Vec2 {
 }
 
 impl Vec2 {
+    /// The centre and the middle of the arc of a sketch for an edge on a circle about `center` through `middle`, between
+    /// the images `start` and `end` of its vertices. A sketch holds an arc with its ends at equal distance from its centre
+    /// and its middle at equal distance from its ends, within the target of its solver, and a projected arc cannot move; a
+    /// vertex lies on the curve of its edge only within its tolerance, which is ten times that target where the ends of a
+    /// program were joined (an arc of a fillet with an end 5·10⁻⁶ mm off, library part 00163865). Where both ends lie within
+    /// the target of the circle the arc is the edge as it is: empty. Otherwise the centre moves to the nearest point at equal
+    /// distance from the ends, by no more than the ends lie off, and the middle to where that circle crosses the bisector on
+    /// the side of the edge. Rejected: the feet of the vertices on the curve as the ends, which would part the projected
+    /// edges that share a vertex.
+    ///
+    /// # Preconditions
+    /// `start` and `end` are different points.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn arc_through_ends(center: Vec2, middle: Vec2, start: Vec2, end: Vec2) -> Option<(Vec2, Vec2)> {
+        let radius = (middle - center).length();
+        let on_circle = |p: Vec2| classify((p - center).length() - radius, SKETCH_TARGET) == Comparison::Within;
+        if on_circle(start) && on_circle(end) {
+            return None;
+        }
+        let chord = (start + end) * 0.5;
+        let along = end - start;
+        let across = Vec2::new(-along.y, along.x)
+            .normalized()
+            .expect("the ends of an arc are different points, a precondition");
+        let moved = chord + across * (center - chord).dot(across);
+        let radius = (start - moved).length();
+        let through = match classify((middle - moved).dot(across), SKETCH_TARGET) {
+            Comparison::Less => moved - across * radius,
+            // Off the centre by the radius of the arc, the middle is not within the target of it for any arc of a sketch.
+            Comparison::Within | Comparison::Greater => moved + across * radius,
+        };
+        Some((moved, through))
+    }
+
     /// The zero vector.
     pub const ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 };
     /// The unit vector along x, e.g. the direction of increasing u in a parameter plane.
@@ -715,6 +751,35 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arc_with_its_ends_on_its_circle_stays_as_it_is() {
+        let (s, e) = (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let half = sqrt(0.5);
+        assert_eq!(Vec2::arc_through_ends(Vec2::ZERO, Vec2::new(half, half), s, e), None);
+    }
+
+    #[test]
+    fn an_arc_with_an_end_off_its_circle_gets_equal_distances() {
+        let (s, e) = (Vec2::new(1.0 + 5e-6, 0.0), Vec2::new(0.0, 1.0));
+        let half = sqrt(0.5);
+        let (center, through) = Vec2::arc_through_ends(Vec2::ZERO, Vec2::new(half, half), s, e).expect("moved");
+        let (rs, re, rm) = (
+            (s - center).length(),
+            (e - center).length(),
+            (through - center).length(),
+        );
+        assert!((rs - re).abs() < 1e-12 && (rs - rm).abs() < 1e-12, "{rs} {re} {rm}");
+        assert!((through - s).length() - (through - e).length() < 1e-12);
+        assert!(
+            center.length() < 1e-5,
+            "the centre moves by no more than the end lies off: {center:?}"
+        );
+        assert!(
+            through.x > 0.0 && through.y > 0.0,
+            "on the side of the edge: {through:?}"
+        );
+    }
     use std::f64::consts::{FRAC_PI_2, PI};
 
     #[test]

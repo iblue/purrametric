@@ -323,7 +323,8 @@ mod tests {
 
     #[test]
     fn the_angle_of_a_touch_is_the_curvature_over_the_width_of_its_zone() {
-        // Δκ = 0.5 and tol = 1e-4: the width √(2e-4 / 0.5) = 0.02, the angle 0.5 · 0.02 = 0.01, whichever way Δκ is taken.
+        // Δκ = 0.5 and tol = 1e-4: the width √(2e-4 / 0.5) = 0.02, the angle 0.5 · 0.02 = 0.01, whichever way Δκ is
+        // taken.
         assert!((second_order_angle(0.5, 1e-4) - 0.01).abs() < 1e-15);
         assert!((second_order_angle(-0.5, 1e-4) - 0.5 * second_order_reach(0.5, 1e-4)).abs() < 1e-15);
         assert_eq!(second_order_angle(0.0, 1e-4), 0.0);

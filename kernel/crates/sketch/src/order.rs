@@ -90,7 +90,13 @@ pub(crate) fn counterclockwise(departures: &[Departure]) -> Result<Vec<usize>, (
     let mut start = 0;
     while start < order.len() {
         let mut end = start + 1;
-        while end < order.len() && same_direction(&angles, order[end - 1], order[end], 0.0) {
+        // Tangency to each member, not to the last one: it is no transitive relation, a strongly curved departure is
+        // tangent to two that are not to each other, and only tangent departures are ordered by curvature.
+        while end < order.len()
+            && order[start..end]
+                .iter()
+                .all(|&i| same_direction(&angles, i, order[end], 0.0))
+        {
             end += 1;
         }
         let group = &mut order[start..end];
@@ -166,6 +172,14 @@ mod tests {
         assert_eq!(counterclockwise(&d), Ok(vec![1, 2, 0, 3]));
         let twice = [d[0], d[0]];
         assert_eq!(counterclockwise(&twice), Err((0, 1)));
+    }
+
+    #[test]
+    fn a_strongly_curved_departure_between_two_lines_does_not_join_them() {
+        // The arc of r = 1 is tangent to each line within its opening of about 2.2e-3, the lines 0.004 apart are not
+        // tangent to each other. In one group they would count as equal in curvature and fail.
+        let d = [at(0.0, 0.0), at(0.002, 1.0), at(0.004, 0.0)];
+        assert_eq!(counterclockwise(&d), Ok(vec![0, 1, 2]));
     }
 
     /// A departure at this angle, with this curvature.

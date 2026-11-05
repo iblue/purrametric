@@ -2635,8 +2635,8 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 
 /// Whether the pieces `i` and `j` only touch where both run out at one vertex: their bands close in that point, and no
 /// rim of one meets the other anywhere else ([`rim_events`]). A cut of the two would be a branch with an end on a rim,
-/// so where no rim is met there is no cut, and both surfaces are tangent to the one plane of the supports in that point,
-/// where an intersection would only fail to converge.
+/// so where no rim is met there is no cut, and both surfaces are tangent to the one plane of the supports in that
+/// point, where an intersection would only fail to converge.
 ///
 /// # Cost
 /// O(rims of both, events on them).
@@ -2675,10 +2675,10 @@ fn touch_only_at_a_run_out(
 }
 
 /// The cross sections in which the blends `i` and `j` touch: where both end at a joint of their chains, on one circle.
-/// The rounds of the upper and the lower rim of a wall of twice their radius end there where the wall turns from a plane
-/// into a cylinder, a cylinder and a torus of one tube, and the surfaces touch along the whole of that circle, of which
-/// the ranges of both hold an arc: the subdivision would halve its way along it to no end. Each piece lies on its side
-/// of the circle and ends on it, so the branch is known, and no branch of the sheet.
+/// The rounds of the upper and the lower rim of a wall of twice their radius end there where the wall turns from a
+/// plane into a cylinder, a cylinder and a torus of one tube, and the surfaces touch along the whole of that circle, of
+/// which the ranges of both hold an arc: the subdivision would halve its way along it to no end. Each piece lies on its
+/// side of the circle and ends on it, so the branch is known, and no branch of the sheet.
 ///
 /// The circle as a closed branch from the side of the first blend opposite its band, so that its parameters on both
 /// surfaces run on through the ranges of their bands: the cross circle of each
@@ -2790,9 +2790,9 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
 /// continue one line and cross nowhere.
 ///
 /// Addition: the touches of two pieces beyond the faces, which the cut asks of the intersection as points that touch.
-/// The rounds of the three edges of the top face of crossed revolved arc segments end open at its vertices, two at each.
-/// The contact curves of two of them on the top face cross at the vertex where both end, a corner, and again 28 mm
-/// away beyond the face, below the base, where their extensions reach. There both share a ball again, and their
+/// The rounds of the three edges of the top face of crossed revolved arc segments end open at its vertices, two at
+/// each. The contact curves of two of them on the top face cross at the vertex where both end, a corner, and again 28
+/// mm away beyond the face, below the base, where their extensions reach. There both share a ball again, and their
 /// surfaces touch; unknown to the search, the subdivision of the cut of both halved the pairs about that point down to
 /// the minimum size, nearly 16,384 pairs and 1.3 s at r = 16, beyond that limit at r = 17.5 and 18, where the round
 /// failed. Given as a point that touches, the search verifies a ball about it and drops the pairs in it: 0.5 s.
@@ -2989,8 +2989,8 @@ fn strips(
 }
 
 /// The pairs of pieces (the smaller index first) that meet in a mitre beyond the ends of their edges, where no contact
-/// curve of either lies: their blended edges share a vertex of the body, and one of their cuts beyond their contacts ends
-/// on the body. A wall thinner than the radius of the round of its rim holds no contact curve on its end face: the
+/// curve of either lies: their blended edges share a vertex of the body, and one of their cuts beyond their contacts
+/// ends on the body. A wall thinner than the radius of the round of its rim holds no contact curve on its end face: the
 /// rounds of a hexagonal bore of r = 10 in a wall 5.1 thick cross from each corner of the bore through the wall, and
 /// each ends at that mitre (library part 00537991). Rejected: every cut beyond the contacts between pieces with a
 /// common vertex, which takes in extensions that only pass each other beside the body.
@@ -3019,11 +3019,11 @@ fn mitres_beyond_contacts(
 }
 
 /// Whether `cut` lies, at its middle, beyond the end of the edge of its piece or of the other piece of the cut (their
-/// ranges before the splits in `edge_ranges`) where neither contact curve of that piece lies on a support or on an edge.
-/// No ball of the blend touches anything there, and nothing of the piece there stays. Two pieces on one surface, the
-/// rounds of the ends of two arms on one line, each reach beyond the other: of their two cuts with a wall of one arm,
-/// which lie on each other, only that of the blend of this arm bounds it. And the extension of a blend beyond its mitre
-/// cuts a third blend that it never meets: that cut splits nothing.
+/// ranges before the splits in `edge_ranges`) where neither contact curve of that piece lies on a support or on an
+/// edge. No ball of the blend touches anything there, and nothing of the piece there stays. Two pieces on one surface,
+/// the rounds of the ends of two arms on one line, each reach beyond the other: of their two cuts with a wall of one
+/// arm, which lie on each other, only that of the blend of this arm bounds it. And the extension of a blend beyond its
+/// mitre cuts a third blend that it never meets: that cut splits nothing.
 ///
 /// # Cost
 /// One lookup of the place on the blend and a walk over the rim of the piece.
@@ -3052,8 +3052,8 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
         let c = &traced.sheet.curves[l.curve];
         match c.kind {
             SheetCurveKind::Contact(..) => Range::new(c.t0, c.t1).holds(u) == Placement::Within,
-            // In the parameter of the edge, which a contact curve lying on it may run at another rate: its contact point
-            // at u lies on the stretch or beyond it, where another round on the same circle takes over.
+            // In the parameter of the edge, which a contact curve lying on it may run at another rate: its contact
+            // point at u lies on the stretch or beyond it, where another round on the same circle takes over.
             SheetCurveKind::OnEdge(_) => piece.contacts.iter().flatten().any(|contact| {
                 let at = contact.curve.eval(u);
                 let (s, _) = c.curve.project(at, c.t0, c.t1);
@@ -3123,8 +3123,8 @@ fn lies_beyond_its_face(
     Ok(true)
 }
 
-/// Whether the middle of `cut` lies outside the face it cuts, on the continuation of its surface: outside every piece of
-/// the face, which its imprint splits. False for a cut between two pieces.
+/// Whether the middle of `cut` lies outside the face it cuts, on the continuation of its surface: outside every piece
+/// of the face, which its imprint splits. False for a cut between two pieces.
 ///
 /// # Cost
 /// A classification per piece of the face.
@@ -3214,16 +3214,16 @@ enum Gap {
 /// Decision: a loop with lanes on strips but no vertex on the sheet is a gap without ends ([`Gap::Unanchored`]), as a
 /// loop wholly on strips is. The walk away from its gap goes around the loop to the other end of the gap: the edges
 /// between, which it takes into the gap as it takes them up to an anchor, lie in the wedge with their vertices, and so
-/// does the whole loop. Its path is a ring of the face: of the closed cuts of the face, the one whose middle lies inside
-/// the face as it is before the rerouting, run so that the old rim lies outside it; the face keeps the part of it that
-/// the ring bounds. Without such a ring the face is consumed, as before (the wall of a blind hole shallower than the
-/// blend); with more than one, [`BlendError::Unclosed`]. The rule that the path of a gap without ends is closed held
-/// before only for a loop wholly on strips. Example: a body of two united balls cut by two planes, the edge between the
-/// planes rounded with r = 36 (bug report 2026-10-30-010448). The ball at the end of the edge borders both planes along
-/// strips and the other ball along an edge that lies in the wedge whole (36.7 to 44.1 from the axis of the round), so
-/// no vertex of its loop is on the sheet; the round cuts it in a ring inside it. Taken as consumed, it went with a
-/// third of the body (106,082 instead of 138,891 mm³). Rejected: a ring whatever its place, which would take a ring on
-/// the continuation of the surface beyond the face for a rest of it.
+/// does the whole loop. Its path is a ring of the face: of the closed cuts of the face, the one whose middle lies
+/// inside the face as it is before the rerouting, run so that the old rim lies outside it; the face keeps the part of
+/// it that the ring bounds. Without such a ring the face is consumed, as before (the wall of a blind hole shallower
+/// than the blend); with more than one, [`BlendError::Unclosed`]. The rule that the path of a gap without ends is
+/// closed held before only for a loop wholly on strips. Example: a body of two united balls cut by two planes, the edge
+/// between the planes rounded with r = 36 (bug report 2026-10-30-010448). The ball at the end of the edge borders both
+/// planes along strips and the other ball along an edge that lies in the wedge whole (36.7 to 44.1 from the axis of the
+/// round), so no vertex of its loop is on the sheet; the round cuts it in a ring inside it. Taken as consumed, it went
+/// with a third of the body (106,082 instead of 138,891 mm³). Rejected: a ring whatever its place, which would take a
+/// ring on the continuation of the surface beyond the face for a rest of it.
 ///
 /// Addition: the path of a loop wholly on strips is a closed chain of cuts where the face has no ring: the end face of
 /// a square beam whose four long edges are rounded with half its width, cut by each of the four rounds. The path runs
@@ -3235,9 +3235,9 @@ enum Gap {
 /// through a vertex of the loop itself is taken: two such bosses on one wall each leave a chain inscribed in the loop
 /// of their foot, and any chain would close both loops.
 ///
-/// Addition: a lane gives way to a path also where another face has given up its edge (`passed`, which this face adds the
-/// edges of its gaps to): the tip of a face in the wedge of a blend, beside the faces that border its strip. And where
-/// pieces meet in a mitre beyond their contact curves, of several paths those on the face itself come first: the
+/// Addition: a lane gives way to a path also where another face has given up its edge (`passed`, which this face adds
+/// the edges of its gaps to): the tip of a face in the wedge of a blend, beside the faces that border its strip. And
+/// where pieces meet in a mitre beyond their contact curves, of several paths those on the face itself come first: the
 /// extension of a neighbouring round runs around the continuation of a face inside its contact range, and would take it
 /// for the rim where the round of its own edge cuts it.
 ///
@@ -3361,8 +3361,8 @@ fn reroute(
             })
         };
         let path = if kind == Gap::Strip {
-            // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the foot
-            // of a boss rounded all around; else it shrinks to them.
+            // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the
+            // foot of a boss rounded all around; else it shrinks to them.
             let rim = world.lane(from).edge();
             let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
             let all: Vec<usize> = rings().collect();
@@ -3622,20 +3622,21 @@ struct RimLink {
     pcurve: PCurve,
 }
 
-/// The existing edges along which a crossing face grows up to the sheet: at a vertex off the sheet of a lane of the face
-/// in a strip, an edge that is no lane of the face, lies on its surface, is no edge of the sheet and ends at a vertex of
-/// the sheet where a cut of the face ends too; on its one side a strip, on the other a face that stays.
+/// The existing edges along which a crossing face grows up to the sheet: at a vertex off the sheet of a lane of the
+/// face in a strip, an edge that is no lane of the face, lies on its surface, is no edge of the sheet and ends at a
+/// vertex of the sheet where a cut of the face ends too; on its one side a strip, on the other a face that stays.
 ///
 /// A concave round of a wall at the foot of a curved rib: the strip takes the wall below the underside of the plate
 /// over the rib, whose edge with the wall runs on from the crest line of the rib along its surface; the rib grows along
-/// that edge up to the contact curve on the wall, and from there along its cut with the sheet. Rejected: anchors farther
-/// along the loop of the face and nothing else, which take the rest of its rim for the gap; the cut that ends at the
-/// edge is what tells such an edge from one that merely runs on along the surface under the sheet.
+/// that edge up to the contact curve on the wall, and from there along its cut with the sheet. Rejected: anchors
+/// farther along the loop of the face and nothing else, which take the rest of its rim for the gap; the cut that ends
+/// at the edge is what tells such an edge from one that merely runs on along the surface under the sheet.
 ///
 /// Returned: the links, and per face the vertices where they begin, which anchor its gap.
 ///
 /// # Cost
-/// Per lane of a crossing face in a strip the edges at its vertices, and a closed form of curve x surface per candidate.
+/// Per lane of a crossing face in a strip the edges at its vertices, and a closed form of curve x surface per
+/// candidate.
 fn rim_links(world: &World, t: &RimTables<'_>) -> (Vec<RimLink>, BTreeMap<FaceId, BTreeSet<VertexId>>) {
     let mut links: Vec<RimLink> = Vec::new();
     let mut anchors: BTreeMap<FaceId, BTreeSet<VertexId>> = BTreeMap::new();
@@ -3693,11 +3694,11 @@ struct UnderLinkTables<'a> {
     origin: &'a BTreeMap<FaceId, FaceId>,
 }
 
-/// The edges of the body that a link of a path replaces: between the same two vertices as a continuation of an edge that
-/// lies on no support, along it, with a way around for each of their faces: that same link, or a cut of the face that
-/// ends at one of the vertices. The top edge of a low step under the end of a round whose ball stands above the step,
-/// which the wall above the step continues across: the riser of the step shrinks to its cut, the wall above it grows along
-/// the continuation, and the face on top of the step takes the continuation in place of the edge.
+/// The edges of the body that a link of a path replaces: between the same two vertices as a continuation of an edge
+/// that lies on no support, along it, with a way around for each of their faces: that same link, or a cut of the face
+/// that ends at one of the vertices. The top edge of a low step under the end of a round whose ball stands above the
+/// step, which the wall above the step continues across: the riser of the step shrinks to its cut, the wall above it
+/// grows along the continuation, and the face on top of the step takes the continuation in place of the edge.
 ///
 /// Rejected: taking the edge itself as the link of the wall, which would have to say which of its faces gives it up,
 /// where the continuation is there already with a lane for each face that stays.
@@ -3826,8 +3827,8 @@ fn keeps_left(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> Option
 }
 
 /// True if at the middle of `cut` of a blend with the face `c` the centre of the ball lies on the side of the face the
-/// ball belongs to: behind it (in the material) for a convex blend, before it (in the air) for a concave one. False also
-/// where the measurement does not tell the sides apart.
+/// ball belongs to: behind it (in the material) for a convex blend, before it (in the air) for a concave one. False
+/// also where the measurement does not tell the sides apart.
 ///
 /// # Cost
 /// One projection and two normals.
@@ -4017,8 +4018,8 @@ fn broken_into(
 /// The regions of a piece after its split at the cuts on it: every chord (a path of cuts from one boundary vertex
 /// through vertices inside a region to another vertex of the same boundary loop) splits the region that holds it, so
 /// that cuts meeting inside the piece (the cuts of a mitre of different radii with an end face and with each other)
-/// split it one after the other; every closed cut inside it becomes a hole and a region of its own. A chord along `cuts`
-/// goes before any that also takes `later`.
+/// split it one after the other; every closed cut inside it becomes a hole and a region of its own. A chord along
+/// `cuts` goes before any that also takes `later`.
 ///
 /// # Errors
 /// [`BlendError::NotManifold`] if a planned boundary cannot be classified or a remaining loop has no unique side.
@@ -4201,8 +4202,8 @@ fn is_around(surface: &Surface, drift: Vec2) -> bool {
 /// Splits the region of a ring piece that holds the closed cut `ring` around the surface in two: a cut around the band
 /// between its two rims (a rim of a disc rounded with more than its height, cut by the face beyond the wall) leaves a
 /// part between it and each rim. A loop stays on the side of the ring it lies on across the band, and the ring runs
-/// against the loops around the surface on its side, as the two rims of a band do. A side without such a loop (at a pole
-/// of the blend) takes the ring in the other direction.
+/// against the loops around the surface on its side, as the two rims of a band do. A side without such a loop (at a
+/// pole of the blend) takes the ring in the other direction.
 ///
 /// # Preconditions
 /// `ring` runs around the surface, on a piece of a blend, and `regions` hold a loop around it.
@@ -4769,30 +4770,30 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
 }
 
 /// The intervals into which [`check_sheet`] divides each curve of the sheet, measuring at their ends: two, the ends and
-/// the middle. A curve off a piece it bounds is off at a joint whose two blends disagree, the deviation growing from one
-/// end of the cross curve to the other (0.0011 to 0.213 mm in bug report 2026-10-30-011300), or along the construction
-/// of the curve; both show at an end or the middle. The full check of the result measures at every span. Not more:
-/// the check runs in every blend, and eight intervals added up to 15 % to the evaluations of the small analytic
-/// rounds, whose own work is a few hundred evaluations. Depends on nothing else.
+/// the middle. A curve off a piece it bounds is off at a joint whose two blends disagree, the deviation growing from
+/// one end of the cross curve to the other (0.0011 to 0.213 mm in bug report 2026-10-30-011300), or along the
+/// construction of the curve; both show at an end or the middle. The full check of the result measures at every span.
+/// Not more: the check runs in every blend, and eight intervals added up to 15 % to the evaluations of the small
+/// analytic rounds, whose own work is a few hundred evaluations. Depends on nothing else.
 const SHEET_CHECK_INTERVALS: usize = 2;
 
 /// The invariant of the sheet that phase B establishes and phase C builds on, checked before C1 makes an edge of any
 /// curve: every curve of the rim of a piece lies on the surface of that piece within its tolerance, at the same
 /// parameter on its curve there ([`GeometricAlgorithmsCurve::worst_on_surface`], at the ends of
-/// [`SHEET_CHECK_INTERVALS`] intervals), up to the rounding of a distance computed from coordinates ([`MODEL_SPACING`]):
-/// phase B gives the cross curve of a joint the distance of the second blend from it as its tolerance, measured the same
-/// way along another path of evaluation, and the two differed in the last bit. A curve that bounds two pieces (the cross
-/// curve of a joint, the contact curve of a mitre) lies on both.
+/// [`SHEET_CHECK_INTERVALS`] intervals), up to the rounding of a distance computed from coordinates
+/// ([`MODEL_SPACING`]): phase B gives the cross curve of a joint the distance of the second blend from it as its
+/// tolerance, measured the same way along another path of evaluation, and the two differed in the last bit. A curve
+/// that bounds two pieces (the cross curve of a joint, the contact curve of a mitre) lies on both.
 ///
-/// Decision: a curve off a piece it bounds is a bug of phase B ([`BugKind::Check`] with the blended edges or vertices of
-/// the pieces it bounds, the curve, the piece, the deviation and the point), not a failure of the sewing. Phase B gives
-/// the cross curve of a joint where the supports change the distance of the two blends as its tolerance and fails the
-/// round where they part farther; a curve beyond its tolerance is a joint or a construction that broke that rule. Before
-/// that rule, the round of r = 21 of bug report 2026-10-30-011300 took the cross curve of a joint built on one blend
-/// over for the next, 4.1 mm beside it at a tolerance of 1e-5, and C5 failed with [`BlendError::Unclosed`] at a face far
-/// from it, whose cuts with the two blends did not meet. Rejected: checking only the curves two pieces share, which
-/// would leave a contact curve beside its own piece to the full check of the result, after the sewing failed on it; a
-/// failure of the operation, which would report a defect of the construction as a property of the part.
+/// Decision: a curve off a piece it bounds is a bug of phase B ([`BugKind::Check`] with the blended edges or vertices
+/// of the pieces it bounds, the curve, the piece, the deviation and the point), not a failure of the sewing. Phase B
+/// gives the cross curve of a joint where the supports change the distance of the two blends as its tolerance and fails
+/// the round where they part farther; a curve beyond its tolerance is a joint or a construction that broke that rule.
+/// Before that rule, the round of r = 21 of bug report 2026-10-30-011300 took the cross curve of a joint built on one
+/// blend over for the next, 4.1 mm beside it at a tolerance of 1e-5, and C5 failed with [`BlendError::Unclosed`] at a
+/// face far from it, whose cuts with the two blends did not meet. Rejected: checking only the curves two pieces share,
+/// which would leave a contact curve beside its own piece to the full check of the result, after the sewing failed on
+/// it; a failure of the operation, which would report a defect of the construction as a property of the part.
 ///
 /// # Cost
 /// Per use of a curve in a loop of a piece `SHEET_CHECK_INTERVALS` + 1 evaluations of the curve, of its curve on the
@@ -4906,8 +4907,8 @@ fn probe(world: &World, surface: &Surface, facing: Facing, region: &Region) -> O
         area += w;
         sum = sum + (a + b) * w;
     }
-    // Only an area of exactly zero leaves the centroid undefined; a tiny one gives a centroid far off, which the test of
-    // the loop below rejects.
+    // Only an area of exactly zero leaves the centroid undefined; a tiny one gives a centroid far off, which the test
+    // of the loop below rejects.
     let empty = compare_exact(
         area,
         0.0,
@@ -5012,8 +5013,8 @@ fn toward_wedge(piece: &TracedPiece, direction: Vec3, side: Vec3) -> Comparison 
     }
 }
 
-/// True if the edge `e` lies along the whole of an edge of a lane of `face` that it shares one end with: the rest of `e`
-/// goes on past the other end of that edge, and what lies between them has no width.
+/// True if the edge `e` lies along the whole of an edge of a lane of `face` that it shares one end with: the rest of
+/// `e` goes on past the other end of that edge, and what lies between them has no width.
 ///
 /// # Cost
 /// Per lane sharing an end a comparison of boxes, and up to three projections where they meet.
@@ -5102,8 +5103,8 @@ mod tests {
     }
 
     /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross
-    /// curve x = 2 (y in [0, 1]), the blends of the edges `edges`; the second piece on the plane z = `lift` (its surface
-    /// moved, its curve kept).
+    /// curve x = 2 (y in [0, 1]), the blends of the edges `edges`; the second piece on the plane z = `lift` (its
+    /// surface moved, its curve kept).
     fn joint(edges: [pm_topology::EdgeId; 2], lift: f64) -> super::super::sheet::Sheet {
         use super::super::sheet::{Sheet, SheetCurve, SheetCurveKind, SheetPiece, SheetUse};
         use pm_topology::{BlendKind, Facing};

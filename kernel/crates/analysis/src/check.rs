@@ -279,9 +279,9 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
             continue;
         }
         // A cell that no curve of the loops crosses lies wholly inside the face or wholly outside it, as its centre
-        // does: outside it holds no fold of the face, and its smaller cells need no look. A cell within the resolution of
-        // the crossings of a curve counts as crossed: there the side of its centre is not decided (beside the tip of a
-        // blend at a run-out, where both contact curves come together, every path to the centre runs along them).
+        // does: outside it holds no fold of the face, and its smaller cells need no look. A cell within the resolution
+        // of the crossings of a curve counts as crossed: there the side of its centre is not decided (beside the tip of
+        // a blend at a run-out, where both contact curves come together, every path to the centre runs along them).
         let crossed = boundary
             .get_or_insert_with(|| boundary_boxes(face))
             .iter()
