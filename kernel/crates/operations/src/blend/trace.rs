@@ -13,8 +13,8 @@
 //!
 //! A vertex where three or more rounds of one convexity and one constant radius meet gets a piece of a sphere
 //! (B5, [`SphereCorner`]); new blends end at their cross sections through its centre. Two earlier cylindrical rounds
-//! are included when the last edge completes their corner: the sphere touches their axes and replaces their mitre
-//! with its two exact contact arcs, imprinted and sewn as the contact curves of new rounds are.
+//! (straight rounds of that radius) are included when the last edge completes their corner: the sphere touches their
+//! axes and replaces their mitre with its two exact contact arcs, imprinted and sewn as the contact curves of new rounds are.
 //!
 //! A contact curve that leaves its support over an edge the table of overflows gives as a cliff edge turns into a
 //! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball reaches the face beyond the edge or
@@ -57,9 +57,9 @@ use pm_geometric_algorithms::{
     SurfaceIntersection,
 };
 use pm_geometry::{
-    BLEND_MARCH_HALVINGS, BandApex, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Circle,
-    ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere,
-    SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
+    BLEND_MARCH_HALVINGS, BandApex, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended,
+    Circle, ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane,
+    Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2,
@@ -1374,6 +1374,9 @@ pub(super) struct SphereCorner {
     pub pieces: Vec<usize>,
     /// A mitre between earlier blends completed by this corner. Its two contact arcs bound strips on those faces.
     pub inherited: Option<InheritedCorner>,
+    /// The edges whose blends have no extent because they end at this corner at both ends
+    /// ([`merge_corners_of_vanished_blends`]). They and their faces lie in the strips of the blends left.
+    pub vanished: Vec<EdgeId>,
 }
 
 /// Two earlier rounds of the same circular section meeting in a sharp mitre. The remaining edge ends at `vertex`
@@ -1517,9 +1520,228 @@ fn sphere_corner(
             touches,
             pieces: Vec::new(),
             inherited: None,
+            vanished: Vec::new(),
         },
         at,
     )))
+}
+
+/// The parts of each cross curve whose ends stand for it on the rim of a corner face where its sphere gets new poles
+/// ([`Sphere::with_poles_off`]): 8, about 11° each on a quarter circle, finer than the 15° between the directions tried
+/// for the axis, so that an axis through the rim shows as one with a sample next to its pole. Depends on
+/// `POLE_AXIS_DIRECTIONS` of the sphere.
+const CORNER_RIM_PARTS: usize = 8;
+
+/// Resolves the blends that end at a corner at both ends without room between the corners. Where both spheres of such
+/// a blend have one centre (an edge of twice the radius, its two faces at the vertices rounded away from it as well:
+/// the rim of a plate rounded with half its thickness), the blend has no extent: the two spheres are one, and its edge
+/// lies wholly in the strips of the other blends there. The blend is taken out of the pieces, with its entries in
+/// `edges`, `blends`, `ends` and `corner_at`, and its two corners become one corner face, a lune around the centre
+/// bounded by the cross curves of the blends left; contact curves on the two faces of the edge then meet in the touch
+/// points of that one sphere and lie on each other ([`Builder::shared_contact`]). The corner keeps the edges taken out.
+///
+/// Decision: one corner face per sphere, not one per vertex with a curve between them where the cross curve of the
+/// vanished blend would be: such a curve bounds nothing of the shape. Rejected: a piece of zero length kept for its
+/// cross curve, which would need every rule on pieces to know a band without area.
+///
+/// # Errors
+/// [`BlendError::CornerFailed`] where a blend ends at both corners before it reaches the other (their setbacks
+/// overlap, the centres apart), where a corner completes earlier rounds, and where no blend is left at a merged
+/// corner or its touch points balance around the centre (the whole of a sphere).
+///
+/// # Cost
+/// O(pieces + corners) with per merged corner the touches of its sphere; no geometry beyond comparing the centres.
+fn merge_corners_of_vanished_blends(
+    edges: &mut Vec<(usize, EdgeId)>,
+    blends: &mut Vec<EdgeBlended>,
+    ends: &mut Vec<[PieceEnd; 2]>,
+    spheres: &mut Vec<SphereCorner>,
+    corner_at: &mut BTreeMap<(usize, usize), f64>,
+) -> Result<(), BlendError> {
+    let mut root: Vec<usize> = (0..spheres.len()).collect();
+    let find = |root: &[usize], mut c: usize| {
+        while root[c] != c {
+            c = root[c];
+        }
+        c
+    };
+    let mut gone = vec![false; edges.len()];
+    for (i, end) in ends.iter().enumerate() {
+        let (Some(&a), Some(&b)) = (corner_at.get(&(i, 0)), corner_at.get(&(i, 1))) else {
+            continue;
+        };
+        let [PieceEnd::Corner(first), PieceEnd::Corner(second)] = *end else {
+            unreachable!("an end with a parameter at a corner ends there")
+        };
+        let one_centre = spheres[first]
+            .sphere
+            .frame()
+            .origin()
+            .coincides(spheres[second].sphere.frame().origin(), LINEAR_RESOLUTION);
+        if one_centre {
+            if spheres[first].inherited.is_some() || spheres[second].inherited.is_some() {
+                return Err(BlendError::CornerFailed(spheres[first].vertex));
+            }
+            let (x, y) = (find(&root, first), find(&root, second));
+            root[x.max(y)] = x.min(y);
+            gone[i] = true;
+            continue;
+        }
+        // Where the cross section of the corner at the start lies at that of the corner at the end within the
+        // parameter resolution, the piece between them has no length: it ends at both corners as well.
+        match compare_parameters(a, b) {
+            Comparison::Less => {}
+            // The blend of the edge ends at both corners before it reaches the other: their setbacks overlap.
+            Comparison::Within | Comparison::Greater => return Err(BlendError::CornerFailed(spheres[second].vertex)),
+        }
+    }
+    if !gone.contains(&true) {
+        return Ok(());
+    }
+    let mut merged: Vec<SphereCorner> = Vec::with_capacity(spheres.len());
+    let mut new_index = vec![0; spheres.len()];
+    for c in 0..spheres.len() {
+        let r = find(&root, c);
+        if r == c {
+            new_index[c] = merged.len();
+            merged.push(spheres[c].clone());
+        } else {
+            new_index[c] = new_index[r];
+            let into = &mut merged[new_index[r]];
+            for &(face, point) in &spheres[c].touches {
+                if into.touches.iter().all(|&(f, _)| f != face) {
+                    into.touches.push((face, point));
+                }
+            }
+        }
+    }
+    let mut piece_index = vec![0; edges.len()];
+    let mut kept = 0;
+    for (i, &g) in gone.iter().enumerate() {
+        piece_index[i] = kept;
+        kept += usize::from(!g);
+    }
+    for (i, _) in gone.iter().enumerate().filter(|&(_, &g)| g) {
+        let PieceEnd::Corner(c) = ends[i][0] else {
+            unreachable!("a vanished blend ends at corners")
+        };
+        merged[new_index[c]].vanished.push(edges[i].1);
+    }
+    let mut keep = gone.iter().map(|&g| !g);
+    edges.retain(|_| keep.next().expect("one flag per piece"));
+    let mut keep = gone.iter().map(|&g| !g);
+    blends.retain(|_| keep.next().expect("one flag per piece"));
+    let mut keep = gone.iter().map(|&g| !g);
+    ends.retain(|_| keep.next().expect("one flag per piece"));
+    for end in ends.iter_mut().flatten() {
+        match *end {
+            PieceEnd::Corner(c) => *end = PieceEnd::Corner(new_index[c]),
+            PieceEnd::Joint(j, k) => *end = PieceEnd::Joint(piece_index[j], k),
+            PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => {}
+        }
+    }
+    *corner_at = corner_at
+        .iter()
+        .filter(|&(&(i, _), _)| !gone[i])
+        .map(|(&(i, k), &u)| ((piece_index[i], k), u))
+        .collect();
+    for (c, corner) in merged.iter_mut().enumerate() {
+        if new_index.iter().filter(|&&n| n == c).count() < 2 {
+            continue;
+        }
+        // The cross curves of the blends left are the rim of the face; the touch points tell where it lies, also those
+        // on faces that vanish with it (the tip of a tooth inside a hemisphere).
+        let mut rim = Vec::new();
+        for (&(i, k), &u) in corner_at.iter() {
+            if matches!(ends[i][k], PieceEnd::Corner(x) if x == c) {
+                let (v0, v1) = blends[i].blended.contact_places();
+                let blended = &blends[i].blended;
+                rim.extend(part_bounds(v0, v1, CORNER_RIM_PARTS).map(|v| {
+                    let place = blended.on_surface(u, v);
+                    blended.surface.eval(place.x, place.y)
+                }));
+            }
+        }
+        if rim.is_empty() {
+            return Err(BlendError::CornerFailed(corner.vertex));
+        }
+        let centre = corner.sphere.frame().origin();
+        let towards = corner
+            .touches
+            .iter()
+            .fold(Vec3::ZERO, |sum, &(_, p)| sum + (p - centre));
+        corner.sphere = corner
+            .sphere
+            .with_poles_off(towards, &rim)
+            .ok_or(BlendError::CornerFailed(corner.vertex))?;
+    }
+    *spheres = merged;
+    Ok(())
+}
+
+/// The axis of a face that is a straight round of `radius` with `centre` on its axis, for the mitre an inherited corner
+/// completes: a cylinder, or a blend surface over a line between two planes, which is one as well, where the sheet
+/// rolled on over a change of support and did not fold it. Empty for every other surface or where the centre lies off
+/// the axis or the radius differs, within the linear resolution.
+///
+/// # Cost
+/// O(1), one cross section on a blend surface.
+fn straight_round_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Vec3> {
+    let (axis, off_axis, own_radius) = match surface {
+        Surface::Cylinder(cylinder) => {
+            let off = (centre - cylinder.frame().origin()).perpendicular_to(cylinder.frame().z());
+            (cylinder.frame().z(), off.length(), cylinder.radius())
+        }
+        Surface::Blend(blend) => {
+            let (
+                Curve::Line(line),
+                BlendSupport::Surface(Surface::Plane(_), _),
+                BlendSupport::Surface(Surface::Plane(_), _),
+            ) = (blend.edge(), blend.left(), blend.right())
+            else {
+                return None;
+            };
+            let u = blend_place_of_centre(blend, centre);
+            let circle = blend.circle(u);
+            (line.direction(), circle.centre.dist(centre), circle.x.length())
+        }
+        _ => return None,
+    };
+    let on_axis = classify(off_axis, LINEAR_RESOLUTION) == Comparison::Within;
+    let same_radius = compare_with_tolerance(own_radius, radius, LINEAR_RESOLUTION) == Comparison::Within;
+    (on_axis && same_radius).then_some(axis)
+}
+
+/// The u of the cross section of a blend surface over a line nearest to `centre`, which is the parameter on the line.
+fn blend_place_of_centre(blend: &BlendSurface, centre: Vec3) -> f64 {
+    let (t0, t1) = blend.range();
+    blend.edge().project(centre, t0, t1).0
+}
+
+/// The curve of the arc `curve` over [0, `angle`] on a straight round `surface` ([`straight_round_about`]), which lies
+/// across its axis about `centre`, starting at the direction `start` from it, with the deviation: on a blend surface,
+/// which has no inverse, exactly the line u = const of its cross section; otherwise fitted.
+fn arc_on_straight_round(
+    surface: &Surface,
+    curve: &Curve,
+    (centre, axis, start): (Vec3, Vec3, Vec3),
+    angle: f64,
+) -> Result<(PCurve, f64), IntersectionError> {
+    let Surface::Blend(blend) = surface else {
+        return curve.pcurve_on(surface, 0.0, angle, false);
+    };
+    let u = blend_place_of_centre(blend, centre);
+    let circle = blend.circle(u);
+    let v0 = atan2(start.dot(circle.y), start.dot(circle.x));
+    let along = match compare_exact(
+        circle.x.cross(circle.y).dot(axis),
+        0.0,
+        "the sense of a cross section about the axis of its round, ±r², far from the rounding",
+    ) {
+        Ordering::Less => -1.0,
+        Ordering::Greater | Ordering::Equal => 1.0,
+    };
+    Ok((PCurve::Line2(Line2::new(Vec2::new(u, v0), Vec2::new(0.0, along))), 0.0))
 }
 
 /// Completes the spherical corner when the last edge reaches the mitre of two earlier circular rounds of the same
@@ -1575,23 +1797,12 @@ fn inherited_corner(
     let centre = blends[i].blended.centre_at(u);
     let expected_facing = if chain.convex { Facing::Outward } else { Facing::Inward };
     let old: Vec<_> = mitre.faces().collect();
+    // Rounds of the other convexity at the mitre leave no corner for a sphere: the ball of the new round lies on the
+    // other side of the faces and touches both tangentially, with no curve to cap it at; the corner needs a patch of
+    // its own, a three-sided surface between the three rounds.
     for face in &old {
-        let Surface::Cylinder(cylinder) = face.surface() else {
+        if face.facing() != expected_facing || straight_round_about(face.surface(), centre, radius).is_none() {
             return Err(unsupported());
-        };
-        if face.facing() != expected_facing {
-            return Err(unsupported());
-        }
-        let off_axis = (centre - cylinder.frame().origin())
-            .perpendicular_to(cylinder.frame().z())
-            .length();
-        match classify(off_axis, LINEAR_RESOLUTION) {
-            Comparison::Within => {}
-            Comparison::Less | Comparison::Greater => return Err(unsupported()),
-        }
-        match compare_with_tolerance(cylinder.radius(), radius, LINEAR_RESOLUTION) {
-            Comparison::Within => {}
-            Comparison::Less | Comparison::Greater => return Err(unsupported()),
         }
     }
     let far = mitre.vertices().find(|v| v.id() != vertex).ok_or_else(unsupported)?;
@@ -1643,6 +1854,7 @@ fn inherited_corner(
             convex: chain.convex,
             touches,
             pieces: Vec::new(),
+            vanished: Vec::new(),
             inherited: Some(InheritedCorner {
                 faces: [old[0].id(), old[1].id()],
                 edge: mitre.id(),
@@ -1896,24 +2108,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         }
         spheres.push(corner);
     }
-    for (i, end) in ends.iter().enumerate() {
-        let (Some(&a), Some(&b)) = (corner_at.get(&(i, 0)), corner_at.get(&(i, 1))) else {
-            continue;
-        };
-        // Where the cross section of the corner at the start lies at that of the corner at the end within the
-        // parameter resolution, the piece between them has no length: it ends at both corners as well.
-        let overlap = match compare_parameters(a, b) {
-            Comparison::Less => false,
-            Comparison::Within | Comparison::Greater => true,
-        };
-        if overlap {
-            // The blend of the edge ends at both corners before it reaches the other: their setbacks overlap.
-            let PieceEnd::Corner(c) = end[1] else {
-                unreachable!("an end with a parameter at a corner ends there")
-            };
-            return Err(BlendError::CornerFailed(spheres[c].vertex));
-        }
-    }
+    merge_corners_of_vanished_blends(&mut edges, &mut blends, &mut ends, &mut spheres, &mut corner_at)?;
     let mut builder = Builder::new(world, options, chains);
     let mut widths: Vec<[f64; 2]> = Vec::with_capacity(edges.len());
     for (i, &(_, edge)) in edges.iter().enumerate() {
@@ -2052,7 +2247,26 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .filter(|&c| matches!(builder.curves[c].kind, SheetCurveKind::Contact(f, _) if f == face))
                 .collect()
         };
-        if on_face(i).is_disjoint(&on_face(j)) {
+        let (of_i, of_j) = (on_face(i), on_face(j));
+        // The contact curves of the sheet are what has to agree: the curves as traced, extended beyond their edges, may
+        // lie on each other only beyond where the sheet ends them, end to end at a corner of both (the extensions of
+        // the roofs of two gaps across the tooth between them, each up to the full round of the tooth).
+        let end_to_end = || {
+            of_i.iter().any(|&a| {
+                of_j.iter().any(|&b| {
+                    let (a, b) = (&builder.curves[a], &builder.curves[b]);
+                    let joined = [a.start, a.end]
+                        .iter()
+                        .flatten()
+                        .any(|c| [b.start, b.end].contains(&Some(*c)));
+                    joined
+                        && a.curve
+                            .intersect_curve(&b.curve, a.t0, a.t1, b.t0, b.t1, larger_tolerance(a.tol, b.tol))
+                            .is_ok_and(|x| x.overlaps.is_empty())
+                })
+            })
+        };
+        if of_i.is_disjoint(&of_j) && !end_to_end() {
             return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
         }
     }
@@ -2082,6 +2296,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             blended: {
                 let mut e: Vec<EdgeId> = edges.iter().map(|&(_, e)| e).collect();
                 e.extend(spheres.iter().filter_map(|c| c.inherited.as_ref().map(|i| i.edge)));
+                e.extend(spheres.iter().flat_map(|c| c.vanished.iter().copied()));
                 e.sort_unstable();
                 e.dedup();
                 e
@@ -2093,6 +2308,12 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                         .iter()
                         .filter_map(|c| c.inherited.as_ref())
                         .flat_map(|i| i.faces),
+                );
+                s.extend(
+                    spheres
+                        .iter()
+                        .flat_map(|c| &c.vanished)
+                        .flat_map(|&e| world.edge(e).faces().map(|f| f.id())),
                 );
                 s.sort_unstable();
                 s.dedup();
@@ -6535,11 +6756,9 @@ impl<'w> Builder<'w> {
                 .add(far.point(), far.tolerance(), CornerOn::Vertex(far.id()));
             for face_id in inherited.faces {
                 let face = self.world.face(face_id);
-                let Surface::Cylinder(cylinder) = face.surface() else {
-                    unreachable!("the earlier rounds of an inherited corner are cylinders")
-                };
                 let centre = corner.sphere.frame().origin();
-                let axis = cylinder.frame().z();
+                let axis = straight_round_about(face.surface(), centre, corner.sphere.radius())
+                    .expect("the earlier rounds of an inherited corner are straight rounds about its centre");
                 let on_contact: Vec<_> = candidates
                     .into_iter()
                     .filter(|&c| {
@@ -6565,7 +6784,7 @@ impl<'w> Builder<'w> {
                 let failed =
                     |why| BlendError::IntersectionFailed(BlendCell::Corner(v), super::SewPartner::Face(face_id), why);
                 let (on_support, support_deviation) =
-                    curve.pcurve_on(face.surface(), 0.0, angle, false).map_err(failed)?;
+                    arc_on_straight_round(face.surface(), &curve, (centre, axis, start), angle).map_err(failed)?;
                 let (on_sphere, sphere_deviation) = curve.pcurve_on(&sphere, 0.0, angle, false).map_err(failed)?;
                 let tol = floored_tolerance(larger_tolerance(support_deviation, sphere_deviation));
                 let midpoint = on_support.eval(angle / 2.0);

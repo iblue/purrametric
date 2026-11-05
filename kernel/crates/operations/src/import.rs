@@ -15,8 +15,8 @@ use pm_geometric_algorithms::{BranchEnds, DistanceCheck, Hints, IntersectionErro
 use pm_geometry::{Curve, CurveEval, PCurve, Surface, SurfaceEval, representative_from};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec3, compare_exact,
-    compare_parameters, larger_exact, largest_exact, same_parameter,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec3, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, larger_exact, largest_exact, part_bounds, same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -126,6 +126,10 @@ pub enum ImportError {
 /// library whose files failed for it). Depends on `MAX_LOCAL_TOL` and `MIN_FEATURE_FACTOR`.
 const MAX_CURVE_APPROXIMATION: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
+/// The parts per edge of a face on a sphere whose ends stand for the edge where the poles of the sphere are moved off
+/// the face: four, the points of a half circle every 45°, which a mean over the loop needs no more of.
+const POLE_SAMPLES_PER_EDGE: usize = 4;
+
 /// The geometry of an edge as the import builds it: its curve and range, and the curve of each of its lanes in the
 /// parameter plane of its face.
 ///
@@ -163,10 +167,11 @@ pub(crate) fn import_solids(
     Trace::span(Span::Import, Module::Operations, || {
         check_faces(spec)?;
         let faces: Vec<&BoundaryFace> = spec.solids.iter().flat_map(|s| &s.shells).flatten().collect();
+        let surfaces: Vec<Surface> = faces.iter().map(|face| surface_for_lanes(spec, face)).collect();
         let mut lanes: Vec<Vec<(usize, &Surface)>> = vec![Vec::new(); spec.edges.len()];
         for (f, face) in faces.iter().enumerate() {
             for &(e, _) in face.loops.iter().flatten() {
-                lanes[e].push((f, &face.surface));
+                lanes[e].push((f, &surfaces[f]));
             }
         }
         let geometry: Vec<EdgeGeometry> = lanes
@@ -223,13 +228,13 @@ pub(crate) fn import_solids(
                                 })
                                 .collect();
                             LoopSpec {
-                                lanes: aligned(world, &face.surface, pieces, None, face.facing),
+                                lanes: aligned(world, &surfaces[face_index], pieces, None, face.facing),
                             }
                         })
                         .collect();
                     let cell = ImportCell::Face(face_index);
                     let face_name = name(cell).unwrap_or_else(|| unnamed(cell));
-                    world.add_face(shell, face.surface.clone(), face.facing, face_name, None, loops);
+                    world.add_face(shell, surfaces[face_index].clone(), face.facing, face_name, None, loops);
                     face_index += 1;
                 }
                 let outward = world.shell(shell).points_outward(None);
@@ -249,6 +254,53 @@ pub(crate) fn import_solids(
         }
         Ok(bodies)
     })
+}
+
+/// The surface of `face` as the face carries it: the one of the file, except for a sphere with a pole on an edge of the
+/// face inside its range (an exporter may give a lune of a full round an axis through a point of its rim). No curve in
+/// the parameter plane follows such an edge, as u jumps at the pole, so the sphere gets
+/// parameters with its poles off the face ([`Sphere::with_poles_off`]): the same set of points with the same normal.
+///
+/// Rejected: splitting the edge at the pole, which would need a lane along the line of the pole in the parameter plane
+/// and give the imported body a vertex the file does not have.
+///
+/// # Cost
+/// O(edges of the face) projections onto curves on a sphere; none on other surfaces.
+fn surface_for_lanes(spec: &BoundarySpec, face: &BoundaryFace) -> Surface {
+    let Surface::Sphere(sphere) = &face.surface else {
+        return face.surface.clone();
+    };
+    let frame = sphere.frame();
+    let poles = [1.0, -1.0].map(|side| frame.origin() + frame.z() * (side * sphere.radius()));
+    let mut through_pole = false;
+    let mut samples = Vec::new();
+    for &(e, _) in face.loops.iter().flatten() {
+        let Ok(((t0, t1), _)) = edge_range(spec, e) else {
+            continue;
+        };
+        let curve = &spec.edges[e].curve;
+        let on_edge: Vec<Vec3> = part_bounds(t0, t1, POLE_SAMPLES_PER_EDGE)
+            .map(|t| curve.eval(t))
+            .collect();
+        // Only an edge on the sphere: new parameters do not bring any other onto it, and its failure is its own.
+        let on_sphere = on_edge.iter().all(|p| {
+            compare_with_tolerance(p.dist(frame.origin()), sphere.radius(), MAX_LOCAL_TOL) == Comparison::Within
+        });
+        through_pole |= on_sphere
+            && poles.iter().any(|&pole| {
+                let (t, distance) = curve.project(pole, t0, t1);
+                let inside = !same_parameter(t, t0) && !same_parameter(t, t1);
+                inside && classify(distance, MAX_LOCAL_TOL) == Comparison::Within
+            });
+        samples.extend(on_edge);
+    }
+    if !through_pole {
+        return face.surface.clone();
+    }
+    let towards = samples.iter().fold(Vec3::ZERO, |sum, &p| sum + (p - frame.origin()));
+    sphere
+        .with_poles_off(towards, &samples)
+        .map_or_else(|| face.surface.clone(), Surface::Sphere)
 }
 
 /// The local tolerance an edge or a vertex gets for a measured deviation: the deviation itself, which the setter stores
@@ -547,7 +599,7 @@ fn lane_curve(spec: &BoundarySpec, e: usize, t0: f64, t1: f64, surface: &Surface
 mod tests {
     use std::f64::consts::TAU;
 
-    use pm_geometry::{Circle, Cylinder, Frame, Line, Plane};
+    use pm_geometry::{Circle, Cylinder, Frame, Line, Plane, Sphere};
     use pm_naming::Token;
 
     use super::*;
@@ -775,6 +827,66 @@ mod tests {
         spec.vertices[7] = spec.vertices[7] + Vec3::new(0.1, 0.0, 0.0);
         let error = World::new().import_solids(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::VertexOffCurve { .. }), "{error:?}");
+    }
+
+    /// A lune on a sphere of radius `r` about the origin: two half circles from the top to the bottom, through −x and
+    /// through +y, the axis of the sphere given by `frame`.
+    fn lune_face(frame: Frame, r: f64) -> BoundarySpec {
+        let half_circle = |through: Vec3| {
+            let frame = Frame::from_axes(Vec3::ZERO, Vec3::Z, through, Vec3::Z.cross(through));
+            Curve::Circle(Circle::new(frame, r))
+        };
+        let edge = |through: Vec3| BoundaryEdge {
+            curve: half_circle(through),
+            start: 0,
+            end: 1,
+        };
+        BoundarySpec {
+            vertices: vec![Vec3::Z * r, -Vec3::Z * r],
+            edges: vec![edge(-Vec3::X), edge(Vec3::Y)],
+            solids: vec![BoundarySolid {
+                shells: vec![vec![BoundaryFace {
+                    surface: Surface::Sphere(Sphere::new(frame, r)),
+                    facing: Facing::Outward,
+                    loops: vec![vec![(0, Direction::Along), (1, Direction::Against)]],
+                }]],
+            }],
+        }
+    }
+
+    #[test]
+    fn a_sphere_with_a_pole_on_an_edge_of_its_face_gets_its_poles_off_the_face() {
+        let r = 5.0;
+        let frame = Frame::new(Vec3::ZERO, -Vec3::X, Vec3::Z).expect("not parallel");
+        let spec = lune_face(frame, r);
+        let face = &spec.solids[0].shells[0][0];
+        let Surface::Sphere(sphere) = surface_for_lanes(&spec, face) else {
+            panic!("a sphere stays a sphere");
+        };
+        assert_eq!(sphere.radius(), r);
+        assert_eq!(sphere.frame().origin(), Vec3::ZERO);
+        // The poles lie at least 45° from every point of both half circles, so also from their tips and middles.
+        let axis = sphere.frame().z();
+        for p in [Vec3::Z, -Vec3::Z, -Vec3::X, Vec3::Y] {
+            assert!(axis.dot(p).abs() < 0.71, "{axis:?} against {p:?}");
+        }
+        for e in 0..spec.edges.len() {
+            let ((t0, t1), _) = edge_range(&spec, e).expect("a half circle has a range");
+            let surface = Surface::Sphere(sphere);
+            assert!(
+                lane_curve(&spec, e, t0, t1, &surface).is_ok(),
+                "no pole lies on the edge {e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sphere_with_its_poles_off_the_edges_of_its_face_stays_as_the_file_gives_it() {
+        // The tips of the lune on the poles end its edges, they do not lie inside them.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let spec = lune_face(frame, 5.0);
+        let face = &spec.solids[0].shells[0][0];
+        assert_eq!(surface_for_lanes(&spec, face), face.surface);
     }
 
     #[test]

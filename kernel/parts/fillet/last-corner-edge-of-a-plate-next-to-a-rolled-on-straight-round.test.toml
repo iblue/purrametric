@@ -1,0 +1,8 @@
+description = "Library part 00735373 up to its fourth fillet: the last vertical edge of a corner whose two top rims were rounded earlier with the same radius r = 5.08, in a mitre. One of those rounds rolled on across a change of support and stayed a blend surface over a line between two planes, which is a cylinder all the same: the new round completes the sphere of the corner as beside a cylinder. It failed with Unsupported.Vertex."
+
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 24
+genus = 0

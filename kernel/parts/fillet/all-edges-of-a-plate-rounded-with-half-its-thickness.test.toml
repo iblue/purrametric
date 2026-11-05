@@ -1,0 +1,17 @@
+description = "A plate of 110 × 210 × 10 with all twelve edges rounded with r = 5, half its thickness: the side faces vanish, the blends of the four short edges have no extent, and the two spheres at the ends of each are one, a lune. The file of the reference puts a pole of each sphere on the rim of the lune."
+
+# Checked by hand as the Minkowski sum of the rectangle a × b of the centres, a = 100, b = 200, and a ball of r = 5:
+# volume 2·r·a·b + 2·(a + b)·(π·r²/2) + (4/3)·π·r³ = 200000 + 23561.94490 + 523.59878 = 224085.54368;
+# area 2·a·b + 2·(a + b)·π·r + 4·π·r² = 40000 + 9424.77796 + 314.15927 = 49738.93723. The centroid lies in the middle.
+# The shape agrees with the reference (Onshape, CADFS 00672466: 2 planes, 4 cylinders, 4 spheres, volume and area).
+# Both rounds along a long edge merge into one half cylinder, so 10 faces: 2 planes, 4 half cylinders, 4 lunes. On the
+# rim of each plane 8 edges (4 lines and 4 arcs), 8 tips shared with nothing else: 8 vertices per plane.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+genus = 0
+volume = 224085.54368
+area = 49738.93723
+centroid = [0.0, 0.0, 5.0]

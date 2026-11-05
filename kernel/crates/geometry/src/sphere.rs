@@ -6,7 +6,7 @@ use std::hash::Hasher;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2,
-    ball_half_angle, classify, compare_exact, cos_sin_derivative, sin_cos,
+    ball_half_angle, classify, compare_exact, cos_sin_derivative, largest_exact, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, union3};
@@ -20,6 +20,11 @@ use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, contains_angle, unroll};
 use crate::surface::Surface;
 use crate::wave::Wave;
+
+/// The directions tried for the axis of a sphere across the mean of given points ([`Sphere::with_poles_off`]), evenly
+/// over half a turn (an axis is a line): one every 15°, far finer than the angle the poles of a face that fits into a
+/// hemisphere need from it, and few enough that one try per direction and point stays a handful of products.
+const POLE_AXIS_DIRECTIONS: usize = 12;
 
 /// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
 /// share: by the triangle inequality from the middle of the region, at most (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|
@@ -77,6 +82,63 @@ impl Sphere {
     /// The radius.
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    /// The same sphere, as a surface with its parameters turned so that its poles lie as far as they can from
+    /// `rim`, the points of the boundary of a face around the direction `towards` from the centre: no curve in the
+    /// parameter plane passes a pole, where u jumps. The axis is the one of the directions tried across `towards` whose
+    /// poles lie farthest from the rim, with u = 0 at `towards`, so that the face lies away from the poles and the
+    /// seam; or `towards` itself where it is strictly better: every axis meets a hemisphere, so a face of that size has its
+    /// pole in its middle, with its rim a circle around it. The handedness of the frame stays, so the normal keeps its
+    /// direction. Empty if `towards` is zero.
+    ///
+    /// Addition: a sphere whose frame fits a face that the frame it came with does not fit, e.g. a lune of a full round
+    /// through one of its poles.
+    ///
+    /// # Cost
+    /// O(points of the rim), for [`POLE_AXIS_DIRECTIONS`] directions.
+    pub fn with_poles_off(&self, towards: Vec3, rim: &[Vec3]) -> Option<Sphere> {
+        let origin = self.frame.origin();
+        let mean = towards.normalized()?;
+        let first = mean.any_perpendicular();
+        let second = mean.cross(first);
+        let reach_of = |axis: Vec3| {
+            largest_exact(
+                rim.iter().map(|&p| ((p - origin).dot(axis)).abs()),
+                0.0,
+                "the distances of points from the plane across an axis, the largest of which tells how near a pole \
+                 comes; a tie changes nothing",
+            )
+        };
+        let mut best = (first, reach_of(first));
+        for k in 1..POLE_AXIS_DIRECTIONS {
+            let (sin, cos) = sin_cos(PI * k as f64 / POLE_AXIS_DIRECTIONS as f64);
+            let axis = first * cos + second * sin;
+            let reach = reach_of(axis);
+            if compare_exact(
+                reach,
+                best.1,
+                "how near the poles come to the points, per direction; a tie keeps the earlier direction",
+            ) == Ordering::Less
+            {
+                best = (axis, reach);
+            }
+        }
+        let reach = reach_of(mean);
+        let (x, z) = if compare_exact(
+            reach,
+            best.1,
+            "how near the poles come to the points, per direction; a tie keeps the axis across the face",
+        ) == Ordering::Less
+        {
+            (first, mean)
+        } else {
+            (mean, best.0)
+        };
+        // Perpendicular unit vectors; only the handedness is carried over.
+        let y = z.cross(x);
+        let z = if self.frame.is_mirrored() { -z } else { z };
+        Some(Sphere::new(Frame::from_axes(origin, x, y, z), self.radius))
     }
 
     /// The change of u over one turn of `circle`, which lies on the sphere, in the direction of its parameter: ±2π
@@ -356,6 +418,63 @@ mod tests {
             Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
             1.5,
         )
+    }
+
+    /// Points of the rim of a lune of a full round, between −x and +y with its tips on the axis z.
+    fn lune_points(o: Vec3, r: f64) -> [Vec3; 4] {
+        [o + Vec3::Z * r, o - Vec3::Z * r, o - Vec3::X * r, o + Vec3::Y * r]
+    }
+
+    #[test]
+    fn a_sphere_with_its_poles_off_points_is_the_same_sphere_with_a_pole_far_from_them() {
+        let o = Vec3::new(1.0, 2.0, 3.0);
+        let s = Sphere::new(Frame::new(o, -Vec3::X, Vec3::Z).expect("not parallel"), 5.0);
+        let points = lune_points(o, 5.0);
+        let towards = Vec3::new(-1.0, 1.0, 0.0);
+        let moved = s.with_poles_off(towards, &points).expect("a direction");
+        assert_eq!(moved.frame().origin(), o);
+        assert_eq!(moved.radius(), 5.0);
+        // The file's pole lay on a point; the new poles lie at least 45° from every point.
+        for p in points {
+            let cosine = (p - o).dot(moved.frame().z()) / 5.0;
+            assert!(cosine.abs() <= sqrt(0.5) + 1e-12, "{p:?} at the cosine {cosine}");
+        }
+        // The face lies around u = 0.
+        assert!((moved.eval(0.0, 0.0) - (o + Vec3::new(-1.0, 1.0, 0.0) * (5.0 * sqrt(0.5)))).length() < 1e-12);
+    }
+
+    #[test]
+    fn a_sphere_with_its_poles_off_keeps_the_direction_of_its_normal() {
+        let o = Vec3::ZERO;
+        let (x, y) = (Vec3::X, Vec3::Y);
+        let mirrored = Sphere::new(Frame::from_axes(o, x, y, -x.cross(y)), 2.0);
+        let moved = mirrored
+            .with_poles_off(Vec3::new(-1.0, 1.0, 0.0), &lune_points(o, 2.0))
+            .expect("a direction");
+        let inward = moved.normal(0.3, 0.2).dot(moved.eval(0.3, 0.2) - o);
+        assert!(
+            inward < 0.0,
+            "the normal of a mirrored frame points into the sphere: {inward}"
+        );
+    }
+
+    #[test]
+    fn a_hemisphere_has_its_pole_in_its_middle() {
+        let s = sphere();
+        let (o, r) = (s.frame().origin(), s.radius());
+        let rim: Vec<Vec3> = (0..16)
+            .map(|k| {
+                let (sin, cos) = sin_cos(TAU * k as f64 / 16.0);
+                o + (Vec3::X * cos + Vec3::Y * sin) * r
+            })
+            .collect();
+        let moved = s.with_poles_off(-Vec3::Z, &rim).expect("a direction");
+        assert!(moved.frame().z().dist(-Vec3::Z) < 1e-12, "{:?}", moved.frame().z());
+    }
+
+    #[test]
+    fn no_direction_gives_no_frame() {
+        assert!(sphere().with_poles_off(Vec3::ZERO, &[Vec3::X]).is_none());
     }
 
     #[test]
