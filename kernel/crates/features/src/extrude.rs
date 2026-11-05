@@ -7,9 +7,7 @@ use std::cmp::Ordering;
 use pm_analysis::prelude::*;
 use pm_geometry::{Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{
-    Box3, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3, classify, compare_exact, larger_exact,
-};
+use pm_numerics::{Box3, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3, classify, compare_exact};
 use pm_topology::BodyId;
 
 use crate::error::{FeatureError, ParameterError};
@@ -19,21 +17,12 @@ use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
 
-/// The margin by which an end through all lies beyond the far side of the box of the bodies it goes through, as a
-/// fraction of the diagonal of that box: a hundredth of the size of the part.
-///
-/// Relative to the size, so that it means the same at every scale and stays far above the rounding of the
-/// coordinates, which grows with them. At 10 mm it is 0.1 mm, a hundred times [`MAX_LOCAL_TOL`]: the end face lies
-/// apart from every face of the bodies by far more than the sum of any two tolerances, so the boolean never meets it
-/// lying on a face of the part, and the piece of a tool beyond the part (which a union keeps) has edges far above the
-/// minimum size. Small enough that the tool stays of the size of the part.
-pub const THROUGH_ALL_MARGIN: f64 = 0.01;
-
-/// The smallest margin of an end through all, in mm: the minimum size of an edge at the largest local tolerance
-/// ([`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`], 10⁻² mm), so that the margin of a part smaller than a millimetre,
-/// where [`THROUGH_ALL_MARGIN`] would fall below it, still gives the piece of the tool beyond the part edges no check
-/// refuses.
-pub const THROUGH_ALL_MIN_MARGIN: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+/// What an end through all adds to the diagonal of the box of the part and the profiles, in mm: the minimum size of an
+/// edge at the largest local tolerance ([`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`], 10⁻² mm). So the end lies apart from
+/// every face of the part by more than the sum of any two tolerances, also where the diagonal is exactly the distance
+/// to the far side (a part flat in the direction across the sketch), and the piece of a tool beyond the part has edges
+/// no check refuses. Its value is measured too, see [`EndCondition::ThroughAll`].
+pub const THROUGH_ALL_MARGIN: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
 /// Where one side of an extrusion ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,20 +31,22 @@ pub enum EndCondition {
     Blind(f64),
     /// At the plane through the vertex parallel to the sketch, resolved with [`Need::One`].
     UpToVertex(Reference),
-    /// Through every body the extrusion can reach: at the plane parallel to the sketch beyond the far side of their
-    /// box on this side, by a margin ([`THROUGH_ALL_MARGIN`]). The length is derived at every regeneration and never
-    /// stored, so that it follows the part.
+    /// Through every body the extrusion can reach: at the plane parallel to the sketch at the distance of the diagonal
+    /// of the box of every body of the state before the feature and the regions of the feature, plus
+    /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the part.
     ///
-    /// Decision for the bodies: those of the scope for `Add`, `Remove` and `Intersect`, every body of the state before
-    /// the feature for a new body, which has no scope. The scope, because only its bodies are changed: a cut through
-    /// all ends beyond them however far another body lies, and an added tool ends beyond the bodies it is added to
-    /// instead of running on to the far side of a body it is not united with. Systems such as Onshape go through the
-    /// selected parts likewise. Rejected: every body for every operation, which makes a union reach past bodies it
-    /// leaves alone.
+    /// Decision for the length: only a union or a new body keeps the piece of the tool beyond the part, and there the
+    /// length is the shape, so it is the one the references of the library hold. Measured on the parts of the data set
+    /// that add or create through all: of 13 that build, 11 now have the figures of their references and none had them
+    /// before. The tool ends at this distance within the accuracy of the export (library part 00004241: 320.8631 mm
+    /// against a diagonal of 320.8531 mm), whichever bodies the feature changes, e.g. library part 00034275, whose
+    /// diagonal holds a body the feature leaves alone, and 00864427, whose profile sticks out of the part and widens
+    /// the box. Rejected: the far side of the box of the scope plus a hundredth of its diagonal, which built all of
+    /// them with a shorter tool. The diagonal contains the distance from the sketch to the far side
+    /// of every body, since the box holds both, so the end lies beyond the part as a cut or an intersection needs.
     ///
-    /// The box is cheap and conservative (it encloses every body), so the end lies beyond every body by at least the
-    /// margin, and the result of a cut or an intersection does not depend on where exactly the end lies; only a union
-    /// or a new body keeps the piece beyond the part.
+    /// Decision for the end: a length from the box, not an extrusion to the edge of the model space trimmed at the
+    /// part afterwards. The box is cheap and conservative (it encloses every body).
     ///
     /// Decision for a side that finds nothing to go through (the bodies lie behind the sketch or in its plane): alone
     /// the extrusion has no length and fails, beside another side the side ends at the sketch. So two sides through
@@ -214,13 +205,12 @@ impl ExtrudeFeature {
     /// 5. **Lengths:** the distances a < b of start and end along n from the extent: `OneSide(end)` 0 and L(end),
     ///    `TwoSides(first, second)` −L(second) and L(first), `Symmetric(length)` ∓length / 2. L of a blind end is its
     ///    length; L of an end up to a vertex is the distance of the point of the vertex from the plane of the sketch,
-    ///    measured in the direction its side points to; L of an end through all is the distance of the far side of the
-    ///    box of the bodies it goes through (those of the scope, for a new body every body of the state before the
-    ///    feature; see [`EndCondition::ThroughAll`]) from the plane of the sketch in the direction of its side, plus
-    ///    the larger of [`THROUGH_ALL_MARGIN`] times the diagonal of the box and [`THROUGH_ALL_MIN_MARGIN`]. Where that
-    ///    far side lies behind the plane of the sketch or in it, the side through all finds nothing to go through:
-    ///    alone it has no length, beside another side its L is 0, so that two sides through all go through the part on
-    ///    whichever side it lies.
+    ///    measured in the direction its side points to; L of an end through all is the diagonal of the box of every
+    ///    body of the state before the feature and the regions, plus [`THROUGH_ALL_MARGIN`] (see
+    ///    [`EndCondition::ThroughAll`]). Where the far side of the bodies it goes through (those of the scope, for a
+    ///    new body every body) lies behind the plane of the sketch or in it, the side through all finds nothing to go
+    ///    through: alone it has no length, beside another side its L is 0, so that two sides through all go through
+    ///    the part on whichever side it lies.
     /// 6. **Tools, per profile:** the loops carried from the sketch into space and moved by a · n, a planar sheet from
     ///    them on the moved plane of the sketch, the sheet extruded by (b − a) · n ([`swept_tool`]). The faces are
     ///    named `Side(entity)`, `Start(regions)` and `End(regions)`.
@@ -252,7 +242,8 @@ impl ExtrudeFeature {
     /// feature cannot cause; they are bugs.
     ///
     /// # Cost
-    /// The profiles of the sketch; per end through all a box per face of the bodies it goes through; then per profile
+    /// The profiles of the sketch; per end through all a box per face of every body and per segment of the outer loops
+    /// of the regions; then per profile
     /// segment a transformed curve, a vertex, an edge and a lane of the sheet, and the extrusion: O(segments) objects.
     /// Then the booleans, and for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m profiles
     /// m − 1 copies of every body of the scope.
@@ -265,7 +256,7 @@ impl ExtrudeFeature {
         let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
         let normal = self.direction(&frame);
-        let (a, b) = self.lengths(ctx, &frame, normal, &targets)?;
+        let (a, b) = self.lengths(ctx, &frame, normal, &regions, &targets)?;
         let shift = Transform::from_translation(normal * a);
         let place = frame.to_world().then(&shift);
         let plane = Plane::new(frame.transformed(&shift));
@@ -320,12 +311,14 @@ impl ExtrudeFeature {
         if self.flip { -frame.z() } else { frame.z() }
     }
 
-    /// The distances (a, b) of start and end along `normal`, a < b. `targets` are the bodies of the scope.
+    /// The distances (a, b) of start and end along `normal`, a < b. `regions` are the resolved regions of the feature,
+    /// `targets` the bodies of the scope.
     fn lengths(
         &self,
         ctx: &mut Regeneration<'_>,
         frame: &Frame,
         normal: Vec3,
+        regions: &[Name],
         targets: &[BodyId],
     ) -> Result<(f64, f64), FeatureError> {
         let first_vertex = self.regions.len();
@@ -334,15 +327,19 @@ impl ExtrudeFeature {
             ToolOperation::Add(_) | ToolOperation::Remove(_) | ToolOperation::Intersect(_) => targets,
         };
         let behind = |distance| FeatureError::Parameter(ParameterError::BodiesBehindSketch { distance });
+        let through = Through {
+            bodies: through,
+            regions,
+        };
         match &self.extent {
-            ExtrudeExtent::OneSide(end) => match side_length(ctx, end, first_vertex, frame, normal, through)? {
+            ExtrudeExtent::OneSide(end) => match side_length(ctx, end, first_vertex, frame, normal, &through)? {
                 SideLength::Length(b) => Ok((0.0, b)),
                 SideLength::Nothing { distance } => Err(behind(distance)),
             },
             ExtrudeExtent::TwoSides { first, second } => {
                 let after_first = first_vertex + usize::from(matches!(first, EndCondition::UpToVertex(_)));
-                let b = side_length(ctx, first, first_vertex, frame, normal, through)?;
-                let a = side_length(ctx, second, after_first, frame, -normal, through)?;
+                let b = side_length(ctx, first, first_vertex, frame, normal, &through)?;
+                let a = side_length(ctx, second, after_first, frame, -normal, &through)?;
                 match (a, b) {
                     (SideLength::Length(a), SideLength::Length(b)) => Ok((-a, b)),
                     (SideLength::Nothing { .. }, SideLength::Length(b)) => Ok((0.0, b)),
@@ -391,41 +388,52 @@ enum SideLength {
     },
 }
 
-/// L of an end through all of `bodies` of the state before the feature (see [`EndCondition::ThroughAll`]): the
-/// distance of the far side of their box from the plane of the sketch in `frame` in the direction `side` of the end,
-/// plus the margin, the larger of [`THROUGH_ALL_MARGIN`] times the diagonal of the box and [`THROUGH_ALL_MIN_MARGIN`];
-/// [`SideLength::Nothing`] if the far side lies behind the plane of the sketch or within [`MAX_LOCAL_TOL`] of it.
+/// What an end through all is derived from.
+#[derive(Clone, Copy)]
+struct Through<'a> {
+    /// The bodies it goes through: those of the scope, for a new body every body of the state before the feature.
+    bodies: &'a [BodyId],
+    /// The resolved regions of the feature.
+    regions: &'a [Name],
+}
+
+/// L of an end through all (see [`EndCondition::ThroughAll`]): the diagonal of the box of every body of the state before
+/// the feature and the regions of `through`, plus [`THROUGH_ALL_MARGIN`]; [`SideLength::Nothing`] if the far side of the
+/// box of its bodies in the direction `side` lies behind the plane of the sketch in `frame` or within [`MAX_LOCAL_TOL`]
+/// of it.
 ///
 /// # Errors
-/// [`ParameterError::NoBodyToGoThrough`] without bodies.
+/// [`ParameterError::NoBodyToGoThrough`] without bodies to go through.
 ///
 /// # Cost
-/// A box per face of the bodies, plus O(faces of the world) per body to find them.
+/// A box per face of every body, plus O(faces of the world) per body to find them, and a box per segment of the outer
+/// loops of the regions.
 fn through_all_length(
     ctx: &Regeneration<'_>,
-    bodies: &[BodyId],
+    through: &Through<'_>,
     frame: &Frame,
     side: Vec3,
 ) -> Result<SideLength, FeatureError> {
-    if bodies.is_empty() {
+    if through.bodies.is_empty() {
         return Err(FeatureError::Parameter(ParameterError::NoBodyToGoThrough));
     }
-    let world = ctx.input().world();
-    let reach = bodies.iter().fold(Box3::empty(), |reach, &body| {
-        reach.union(&world.body(body).bounding_box(&Transform::IDENTITY))
-    });
-    let (_, far) = reach.extent_along(side);
+    let state = ctx.input();
+    let box_of = |bodies: &[BodyId]| {
+        bodies.iter().fold(Box3::empty(), |reach, &body| {
+            reach.union(&state.world().body(body).bounding_box(&Transform::IDENTITY))
+        })
+    };
+    let (_, far) = box_of(through.bodies).extent_along(side);
     let distance = far - frame.origin().dot(side);
-    let margin = larger_exact(
-        THROUGH_ALL_MARGIN * reach.diagonal(),
-        THROUGH_ALL_MIN_MARGIN,
-        "two lengths derived from constants and one box, not measured against each other: the larger keeps both rules",
-    );
+    let whole = through.regions.iter().fold(box_of(state.bodies()), |reach, name| {
+        let region = state.locate(name).expect("a resolved region is in the state");
+        reach.union(&state.box_of(region, &Transform::IDENTITY).expect("a region has a box"))
+    });
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
     // through, as when they lie behind it.
     Ok(match classify(distance, MAX_LOCAL_TOL) {
-        Comparison::Greater => SideLength::Length(distance + margin),
+        Comparison::Greater => SideLength::Length(whole.diagonal() + THROUGH_ALL_MARGIN),
         Comparison::Within | Comparison::Less => SideLength::Nothing { distance },
     })
 }
@@ -439,7 +447,7 @@ fn side_length(
     reference: usize,
     frame: &Frame,
     side: Vec3,
-    through: &[BodyId],
+    through: &Through<'_>,
 ) -> Result<SideLength, FeatureError> {
     match end {
         EndCondition::Blind(length) => positive(*length).map(SideLength::Length),
