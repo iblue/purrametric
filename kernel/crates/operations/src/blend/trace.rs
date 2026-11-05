@@ -3015,17 +3015,21 @@ fn walk_beyond(
         // The side away from the old support, as the comparison of parameters answers it: a place within the
         // parameter resolution of another lies at it, not beyond it.
         let ahead = if upper { Comparison::Greater } else { Comparison::Less };
+        // Only on edges of the opposite convexity, see [`cliff_from_start`].
+        let opposite = rolls_on
+            .iter()
+            .flatten()
+            .all(|&edge| of_opposite_convexity(chain.convex, world.edge(edge)));
         let blend = |(lo, hi): (f64, f64)| {
-            Surface::blend(
-                &support(0),
-                &support(1),
-                &chain.section,
-                e.curve(),
-                lo,
-                hi,
-                false,
-                BlendStart::Section(at.t, seeds),
-            )
+            let start = BlendStart::Section(at.t, seeds);
+            let (left, right) = (support(0), support(1));
+            let folded = opposite
+                .then(|| Surface::blend_rolled(&left, &right, &chain.section, e.curve(), (lo, hi), start))
+                .flatten();
+            match folded {
+                Some(folded) => Ok(folded),
+                None => Surface::blend(&left, &right, &chain.section, e.curve(), lo, hi, false, start),
+            }
         };
         // The blend lies over the edge up to the end of the piece on it: the end of the edge, or a joint inside the
         // edge where an earlier change of support split the piece; or over the extension where the change lies beyond
@@ -3431,14 +3435,23 @@ fn cliff_from_start(
         // Backwards from the middle in steps that double: a blend that does not get there stops at the first step it
         // fails, before its fit runs into what lies beyond.
         let (a, b) = piece.range;
-        let folded = Surface::blend_rolled(
-            &support_of(0),
-            &support_of(1),
-            &chain.section,
-            e.curve(),
-            (a, b),
-            BlendStart::Section(u, seeds),
-        );
+        // Decision: only on an edge of the opposite convexity, the ball the table of overflows asks for. Over an edge of
+        // the same convexity the ball rolls only as a wish of `keep`, which falls back to the notch where the sewing
+        // fails, and the procedural surface stays there: library part 00491307 holds the notch (a wall 1.5 thick, r = 5,
+        // 10060.7 mm³), and the folded ball sews to 10232.3 mm³. Rejected: folding every ball on a coaxial curve, which
+        // loses that part. What tells the two balls apart in general is not known: the choice keeps what was measured.
+        let folded = of_opposite_convexity(chain.convex, world.edge(crossed))
+            .then(|| {
+                Surface::blend_rolled(
+                    &support_of(0),
+                    &support_of(1),
+                    &chain.section,
+                    e.curve(),
+                    (a, b),
+                    BlendStart::Section(u, seeds),
+                )
+            })
+            .flatten();
         let whole = if folded.is_some() {
             // A ball about the axis of its curve folds, and a folded surface holds along the whole edge.
             Some(folded)

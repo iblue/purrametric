@@ -776,8 +776,8 @@ impl Surface {
     /// Folding:
     ///
     /// 1. **Symmetry** of the edge (a line or a circle); folded only if `on_supports`, both supports keep their shape
-    ///    under it ([`Surface::invariant_under`]) and the section is circular with a constant radius r; or where one
-    ///    support is a curve the motion keeps and the other a surface that holds the edge ([`rolled_seed`]).
+    ///    under it ([`Surface::invariant_under`]) and the section is circular with a constant radius r. A ball that
+    ///    rolls along a curve folds through [`Surface::blend_rolled`], for the caller that decides so.
     /// 2. **Cross section at t0**, in the plane perpendicular to the edge at E = edge(t0) (for a rotation the half
     ///    plane through the axis): every support is a line or a circle there, moved by r to the side `centre` of its
     ///    normal; the centre M is where both meet, of two such points the one nearer to E. Every contact point is the
@@ -800,8 +800,8 @@ impl Surface {
     /// - `edge`: the curve the ball rolls along; its parameter becomes u of the blend.
     /// - `t0`: the start of the piece on `edge`; a folded blend takes its cross section here.
     /// - `t1`: the end of the piece. Only the procedural surface uses it, a folded one reaches along the whole edge.
-    /// - `on_supports`: `edge` lies on both supports. Only the caller knows this from the topology; without it only a
-    ///   ball that rolls along a curve can fold.
+    /// - `on_supports`: `edge` lies on both supports. Only the caller knows this from the topology; without it nothing
+    ///   folds.
     /// - `start`: where the first cross section of a procedural surface is found. A folded blend ignores it.
     ///
     /// # Returns
@@ -898,14 +898,13 @@ impl Surface {
         start: BlendStart,
         opening: Option<Vec3>,
     ) -> Result<Blended, BlendSurfaceError> {
-        let folding = if on_supports {
-            Surface::fold(left, right, section, edge, t0, t1, opening, None)
+        let declined = if on_supports {
+            match Surface::fold(left, right, section, edge, (t0, t1), opening, None) {
+                Ok(folded) => return folded,
+                Err(why) => why,
+            }
         } else {
-            Surface::fold_rolled(left, right, section, edge, (t0, t1), start)
-        };
-        let declined = match folding {
-            Ok(folded) => return folded,
-            Err(why) => why,
+            NotFolded::EdgeNotOnSupports
         };
         Trace::step(Module::Geometry, "fold.declined", || {
             (format!("{declined:?}"), vec![curve_line("blended-edge", edge, t0, t1)])
@@ -922,9 +921,9 @@ impl Surface {
         Blended::new(surface)
     }
 
-    /// The blend of a ball that rolls along a curve as [`Surface::blend`] folds it, where it folds; nothing of the
-    /// procedural surface is computed. For a caller that walks a procedural surface up to its range step by step and
-    /// needs no walk for a surface that holds along the whole edge.
+    /// The blend of a ball that rolls along a curve, folded as [`Surface::blend`] folds one on two surfaces, where the
+    /// curve lies about the axis of the edge or along it, the other support holds the edge and the section is constant;
+    /// none otherwise. Nothing of the procedural surface is computed.
     ///
     /// # Preconditions
     /// As for [`Surface::blend`].
@@ -954,7 +953,7 @@ impl Surface {
         start: BlendStart,
     ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
         let centre = rolled_seed(left, right, section, edge, t0, t1, start)?;
-        Surface::fold(left, right, section, edge, t0, t1, None, Some(centre))
+        Surface::fold(left, right, section, edge, (t0, t1), None, Some(centre))
     }
 
     /// The folded blend, see [`Surface::blend`], or why it does not fold; `t1` only bounds what its steps draw.
@@ -963,8 +962,7 @@ impl Surface {
         right: &BlendSupport,
         section: &Arc<BlendSection>,
         edge: &Curve,
-        t0: f64,
-        t1: f64,
+        (t0, t1): (f64, f64),
         opening: Option<Vec3>,
         rolled_centre: Option<Vec3>,
     ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
@@ -2661,7 +2659,7 @@ mod tests {
             Sample { at: 1.0, value: 2.0 },
         ])));
         let not_folded = |section: &Arc<BlendSection>, edge: &Curve| {
-            Surface::fold(&left, &right, section, edge, 0.0, 5.0, None, None).err()
+            Surface::fold(&left, &right, section, edge, (0.0, 5.0), None, None).err()
         };
         assert_eq!(not_folded(&course, &line), Some(NotFolded::CourseNotConstant));
         assert_eq!(not_folded(&section(R), &line), None);
@@ -2689,7 +2687,7 @@ mod tests {
     fn a_ball_on_a_circle_about_the_axis_of_the_edge_folds_to_the_torus_of_the_general_blend() {
         let (left, right, edge, seed) = on_the_foot_of_a_wall();
         let start = BlendStart::Section(0.0, [Vec2::new(25.0 + sqrt(6.0), 0.0), seed]);
-        let folded = Surface::blend(&left, &right, &section(2.5), &edge, 0.0, 1.0, false, start)
+        let folded = Surface::blend_rolled(&left, &right, &section(2.5), &edge, (0.0, 1.0), start)
             .expect("the ball touches the foot and the top");
         let Surface::Torus(torus) = &folded.surface else {
             panic!("a torus, got {:?}", folded.surface)
@@ -2740,7 +2738,15 @@ mod tests {
         ));
         let centre = Vec3::new(25.0 + sqrt(6.0), 0.0, 2.5);
         let off_axis = BlendSupport::Curve(off_axis.clone());
-        let result = Surface::fold(&left, &off_axis, &section(2.5), &parallel, 0.0, 1.0, None, Some(centre));
+        let result = Surface::fold(
+            &left,
+            &off_axis,
+            &section(2.5),
+            &parallel,
+            (0.0, 1.0),
+            None,
+            Some(centre),
+        );
         assert_eq!(result.err(), Some(NotFolded::SupportWithoutSection));
     }
 
