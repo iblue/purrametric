@@ -78,7 +78,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 217,
-        "CurveEvaluations": 48234,
+        "CurveEvaluations": 48334,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
@@ -86,49 +86,49 @@
         "MarchingSteps": 1124,
         "NewtonSolves": 2630,
         "NewtonSteps": 2680,
-        "Projections": 2691,
+        "Projections": 2727,
         "QuadratureIntervals": 706,
         "RootSteps": 5625,
         "SubdivisionPairs": 179,
-        "SurfaceEvaluations": 35745,
+        "SurfaceEvaluations": 35751,
         "SurfaceIntersections": 9
       }
     },
     {
       "feature": "Fillet 10",
       "counters": {
-        "Classifications": 21,
-        "CurveEvaluations": 15043,
+        "Classifications": 23,
+        "CurveEvaluations": 15145,
         "CurveSurfaceIntersections": 8,
         "LeafCopies": 16,
         "MarchingSteps": 252,
         "NewtonSolves": 1016,
         "NewtonSteps": 1142,
-        "Projections": 1391,
+        "Projections": 1411,
         "QuadratureIntervals": 780,
         "RootSteps": 3921,
         "SubdivisionPairs": 93,
-        "SurfaceEvaluations": 11324,
+        "SurfaceEvaluations": 11360,
         "SurfaceIntersections": 1
       }
     },
     {
       "feature": "Fillet 11",
       "counters": {
-        "Classifications": 82,
-        "CurveEvaluations": 45324,
+        "Classifications": 84,
+        "CurveEvaluations": 45750,
         "CurveSurfaceIntersections": 44,
         "Fits": 37,
         "LeafCopies": 30,
         "MarchingSteps": 377,
-        "NewtonSolves": 2505,
-        "NewtonSteps": 2700,
+        "NewtonSolves": 2508,
+        "NewtonSteps": 2704,
         "NotConverged": 28,
-        "Projections": 2905,
+        "Projections": 2936,
         "QuadratureIntervals": 3071,
         "RootSteps": 12627,
         "SubdivisionPairs": 632,
-        "SurfaceEvaluations": 65425,
+        "SurfaceEvaluations": 65679,
         "SurfaceIntersections": 11
       }
     }

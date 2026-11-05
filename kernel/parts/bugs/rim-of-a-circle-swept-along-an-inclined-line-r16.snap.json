@@ -60,7 +60,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 5,
-        "CurveEvaluations": 33484,
+        "CurveEvaluations": 33488,
         "Fits": 3,
         "LeafCopies": 4,
         "NewtonSolves": 471,
