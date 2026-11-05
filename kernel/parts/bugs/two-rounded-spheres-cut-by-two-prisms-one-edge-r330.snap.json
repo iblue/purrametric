@@ -163,7 +163,7 @@
       "feature": "Fillet 25",
       "counters": {
         "Classifications": 35,
-        "CurveEvaluations": 20406,
+        "CurveEvaluations": 20430,
         "NewtonSolves": 965,
         "NewtonSteps": 681,
         "Projections": 2061,

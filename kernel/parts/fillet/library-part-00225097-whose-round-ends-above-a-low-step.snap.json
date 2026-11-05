@@ -209,16 +209,16 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 62,
-        "CurveEvaluations": 3452,
-        "CurveSurfaceIntersections": 118,
-        "LeafCopies": 52,
-        "NewtonSolves": 36,
-        "NewtonSteps": 14,
-        "Projections": 586,
-        "RootSteps": 40,
-        "SurfaceEvaluations": 1782,
-        "SurfaceIntersections": 16
+        "Classifications": 93,
+        "CurveEvaluations": 5202,
+        "CurveSurfaceIntersections": 177,
+        "LeafCopies": 78,
+        "NewtonSolves": 54,
+        "NewtonSteps": 21,
+        "Projections": 879,
+        "RootSteps": 60,
+        "SurfaceEvaluations": 2673,
+        "SurfaceIntersections": 24
       }
     }
   ]

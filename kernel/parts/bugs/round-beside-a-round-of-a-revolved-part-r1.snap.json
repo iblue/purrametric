@@ -74,10 +74,10 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 2076,
+        "CurveEvaluations": 2084,
         "CurveSurfaceIntersections": 60,
         "LeafCopies": 10,
-        "Projections": 161,
+        "Projections": 165,
         "QuadratureIntervals": 44,
         "RootSteps": 16,
         "SurfaceEvaluations": 1688,

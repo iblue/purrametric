@@ -1,2 +1,0 @@
-# Checked against the reference by the audit of the library (part 00797854, Correct: volume, area and centroid within its tolerances).
-description = "Library part 00797854: a ring of radii 9.5 and 12.5, rounded with r = 0.92 and then r = 2.15. Several holes of a face lie in strips, each closed by a ring of its own, and the centre of the ball stays behind that face."

@@ -91,13 +91,13 @@
       "feature": "Fillet 12",
       "counters": {
         "Classifications": 29,
-        "CurveEvaluations": 34214,
+        "CurveEvaluations": 34223,
         "CurveSurfaceIntersections": 22,
         "LeafCopies": 15,
         "MarchingSteps": 384,
         "NewtonSolves": 1225,
         "NewtonSteps": 1492,
-        "Projections": 1479,
+        "Projections": 1481,
         "QuadratureIntervals": 894,
         "RootSteps": 5630,
         "SubdivisionPairs": 255,
@@ -109,7 +109,7 @@
       "feature": "Fillet 13",
       "counters": {
         "Classifications": 42,
-        "CurveEvaluations": 34349,
+        "CurveEvaluations": 34357,
         "CurveSurfaceIntersections": 17,
         "Fits": 11,
         "LeafCopies": 22,
@@ -117,11 +117,11 @@
         "NewtonSolves": 2251,
         "NewtonSteps": 2740,
         "NotConverged": 14,
-        "Projections": 2538,
+        "Projections": 2539,
         "QuadratureIntervals": 1380,
         "RootSteps": 4894,
         "SubdivisionPairs": 308,
-        "SurfaceEvaluations": 33601,
+        "SurfaceEvaluations": 33603,
         "SurfaceIntersections": 3
       }
     }

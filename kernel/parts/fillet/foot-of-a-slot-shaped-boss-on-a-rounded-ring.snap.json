@@ -1,27 +1,24 @@
 {
   "test": "fillet/foot-of-a-slot-shaped-boss-on-a-rounded-ring",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "Fillet 2",
-    "error": "Operation.Blend.Unsupported.Surface"
+    "type": "built"
   },
-  "hash": "87e4775483189f66",
+  "hash": "87293f28576172be",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 14,
-      "edges": 25,
-      "vertices": 12,
+      "faces": 16,
+      "edges": 29,
+      "vertices": 14,
       "genus": 1,
-      "volume": 1013042.1780260946,
-      "area": 64349.38851268902,
+      "volume": 1013033.5750153516,
+      "area": 64340.33302036142,
       "centroid": [
-        8.900097178320286e-13,
-        -0.0879000118582679,
-        0.035181647697767104
+        8.388301052277931e-13,
+        -0.0872745274627954,
+        0.035177924784593806
       ],
       "min": [
         -72.5,
@@ -43,11 +40,13 @@
         "Extrude 2 · Side(Sketch 2 / Arc 2)",
         "Extrude 2 · Side(Sketch 2 / Line 1)",
         "Extrude 2 · Side(Sketch 2 / Line 2)",
-        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Arc 1 Left, Sketch 2 / Arc 2 Left)›)",
         "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)))",
         "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)))",
         "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)))",
-        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)))"
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Arc 1 Left, Sketch 2 / Arc 2 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 2), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Arc 1 Left, Sketch 2 / Arc 2 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Arc 1 Left, Sketch 2 / Arc 2 Left)›)))"
       ]
     }
   ],
@@ -109,8 +108,19 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 90,
-        "SurfaceEvaluations": 1
+        "Classifications": 32,
+        "CurveEvaluations": 115055,
+        "CurveSurfaceIntersections": 36,
+        "LeafCopies": 19,
+        "MarchingSteps": 258,
+        "NewtonSolves": 850,
+        "NewtonSteps": 789,
+        "Projections": 695,
+        "QuadratureIntervals": 166,
+        "RootSteps": 1952,
+        "SubdivisionPairs": 137,
+        "SurfaceEvaluations": 11056,
+        "SurfaceIntersections": 5
       }
     }
   ]

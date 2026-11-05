@@ -60,10 +60,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 116,
-        "CurveEvaluations": 5478,
+        "CurveEvaluations": 5518,
         "CurveSurfaceIntersections": 264,
         "LeafCopies": 10,
-        "Projections": 1420,
+        "Projections": 1436,
         "RootSteps": 242,
         "SurfaceEvaluations": 1764,
         "SurfaceIntersections": 22

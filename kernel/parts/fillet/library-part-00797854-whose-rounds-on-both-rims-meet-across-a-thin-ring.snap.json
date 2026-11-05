@@ -71,15 +71,15 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 2067,
+        "CurveEvaluations": 2069,
         "CurveSurfaceIntersections": 2,
         "Fits": 2,
         "LeafCopies": 8,
         "NewtonSolves": 30,
         "NewtonSteps": 10,
-        "Projections": 315,
+        "Projections": 317,
         "RootSteps": 4,
-        "SurfaceEvaluations": 1220,
+        "SurfaceEvaluations": 1222,
         "SurfaceIntersections": 9
       }
     }

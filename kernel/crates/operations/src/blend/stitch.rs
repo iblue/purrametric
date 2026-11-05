@@ -3314,34 +3314,6 @@ fn reroute(
                         _ => return Err(BlendError::Unclosed(c)),
                     }
                 }
-                // Several holes of the face lie in strips, each closed by a ring of its own (pegs on one wall, each
-                // rounded around its rim, the sphere of each cutting the wall in a ring about the peg): that of this hole
-                // is the ring nearest to it. That holds where the ball stays on its side of the face: beyond it the ball
-                // leaves the material over the rim and would have to roll along the rim, which no cut of the surface of the
-                // blend closes (a thin ring whose ends are rounded with a radius beyond its wall).
-                ref several
-                    if several
-                        .iter()
-                        .all(|&k| k < n && centre_behind_face(world, traced, c, &cuts[k])) =>
-                {
-                    let rim = world.lane(from).edge();
-                    let on_rim = rim.curve().eval((rim.t0() + rim.t1()) / 2.0);
-                    let nearest = several.iter().copied().min_by(|&p, &q| {
-                        let distance = |k: usize| cuts[k].curve.project(on_rim, cuts[k].t0, cuts[k].t1).1;
-                        compare_exact(
-                            distance(p),
-                            distance(q),
-                            "distances of rings from a hole, the nearest of which closes it; a tie keeps the first",
-                        )
-                    });
-                    let Some(k) = nearest else {
-                        return Err(BlendError::Unclosed(c));
-                    };
-                    vec![(
-                        k,
-                        keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))? != grows(k),
-                    )]
-                }
                 _ => return Err(BlendError::Unclosed(c)),
             }
         } else if kind == Gap::Unanchored {
@@ -3641,11 +3613,15 @@ fn edges_under_links(world: &World, t: &UnderLinkTables<'_>, links: &[Link]) -> 
 }
 
 /// Of the rings `rings` (cuts of the face `c`, or an index beyond them for the other links), where more than one would
-/// close the gap that begins at the lane `from`, the only one inside the face that leaves the rim there outside the part
-/// of the face it keeps: a face grows or shrinks up to the ring it faces, and every other ring lies beyond that one.
-/// None if `rings` are fewer than two or if not exactly one qualifies. A bore through a ring as thin as its rounds
-/// meet on both of its rims, each round cutting the wall in a ring close to its rim; a ring on the continuation of the
-/// surface of the face beyond its other rim is no rest of it.
+/// close the gap that begins at the lane `from`, the one the face reaches up to. A ring that faces the rim lies inside
+/// the face and leaves the rim there outside the part of the face it keeps: every other ring lies beyond it. A bore
+/// through a ring as thin as its rounds meet on both of its rims, each round cutting the wall in a ring close to its
+/// rim, has one such ring, and a ring on the continuation of the surface of the face beyond its other rim is no rest of
+/// it. Without one the face grows, and all rings are candidates. Several candidates choose the nearest to the rim (pegs
+/// on one wall, each rounded around its rim, have a ring each about their rims), but only where the ball stays on its
+/// side of the face at each: beyond the face the ball leaves the material over the rim and would have to roll along it,
+/// which no cut of the surface of the blend closes (a thin ring whose ends are rounded with a radius beyond its wall).
+/// None if `rings` are fewer than two or several candidates do not choose.
 ///
 /// # Cost
 /// A classification per ring.
@@ -3662,28 +3638,48 @@ fn ring_facing_rim(
     }
     let face = world.face(c);
     let rim = world.lane(from).start_uv();
-    let mut facing = rings.iter().copied().filter(|&k| {
-        let Some(cut) = cuts.get(k) else {
-            return false;
-        };
-        let middle = cut.on_other.eval((cut.t0 + cut.t1) / 2.0);
-        if face.classify(middle) != Containment::Inside {
-            return false;
-        }
-        let (Some(edge), Some(left)) = (cut.edge, keeps_left(world, traced, c, cut)) else {
-            return false;
-        };
-        let ring = LoopSpec {
-            lanes: vec![LaneSpec {
-                edge,
-                direction: if left { Direction::Along } else { Direction::Against },
-                pcurve: cut.on_other.clone(),
-            }],
-        };
-        face.classify_against(&[ring], rim) == Containment::Outside
-    });
-    let k = facing.next()?;
-    facing.next().is_none().then_some(k)
+    let facing: Vec<usize> = rings
+        .iter()
+        .copied()
+        .filter(|&k| {
+            let Some(cut) = cuts.get(k) else {
+                return false;
+            };
+            let middle = cut.on_other.eval((cut.t0 + cut.t1) / 2.0);
+            if face.classify(middle) != Containment::Inside {
+                return false;
+            }
+            let (Some(edge), Some(left)) = (cut.edge, keeps_left(world, traced, c, cut)) else {
+                return false;
+            };
+            let ring = LoopSpec {
+                lanes: vec![LaneSpec {
+                    edge,
+                    direction: if left { Direction::Along } else { Direction::Against },
+                    pcurve: cut.on_other.clone(),
+                }],
+            };
+            face.classify_against(&[ring], rim) == Containment::Outside
+        })
+        .collect();
+    let candidates = if facing.is_empty() { rings } else { &facing[..] };
+    if let [k] = candidates {
+        return Some(*k);
+    }
+    let on_its_side = |&k: &usize| cuts.get(k).is_some_and(|cut| centre_behind_face(world, traced, c, cut));
+    if !candidates.iter().all(on_its_side) {
+        return None;
+    }
+    let edge = world.lane(from).edge();
+    let on_rim = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
+    candidates.iter().copied().min_by(|&p, &q| {
+        let distance = |k: usize| cuts[k].curve.project(on_rim, cuts[k].t0, cuts[k].t1).1;
+        compare_exact(
+            distance(p),
+            distance(q),
+            "distances of rings from a rim, the nearest of which closes it; a tie keeps the first",
+        )
+    })
 }
 
 /// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the
