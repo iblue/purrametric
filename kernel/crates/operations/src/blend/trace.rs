@@ -13,8 +13,8 @@
 //!
 //! A vertex where three or more rounds of one convexity and one constant radius meet gets a piece of a sphere
 //! (B5, [`SphereCorner`]); new blends end at their cross sections through its centre. Two earlier cylindrical rounds
-//! are included when the last edge completes their corner: the sphere touches their axes and replaces their mitre
-//! with its two exact contact arcs, imprinted and sewn as the contact curves of new rounds are.
+//! (straight rounds of that radius) are included when the last edge completes their corner: the sphere touches their
+//! axes and replaces their mitre with its two exact contact arcs, imprinted and sewn as the contact curves of new rounds are.
 //!
 //! A contact curve that leaves its support over an edge the table of overflows gives as a cliff edge turns into a
 //! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball reaches the face beyond the edge or
@@ -57,9 +57,9 @@ use pm_geometric_algorithms::{
     SurfaceIntersection,
 };
 use pm_geometry::{
-    BLEND_MARCH_HALVINGS, BandApex, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Circle,
-    ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere,
-    SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
+    BLEND_MARCH_HALVINGS, BandApex, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended,
+    Circle, ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane,
+    Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2,
@@ -1677,6 +1677,71 @@ fn merge_corners_of_vanished_blends(
     Ok(())
 }
 
+/// The axis of a face that is a straight round of `radius` with `centre` on its axis, for the mitre an inherited corner
+/// completes: a cylinder, or a blend surface over a line between two planes, which is one as well, where the sheet
+/// rolled on over a change of support and did not fold it. Empty for every other surface or where the centre lies off
+/// the axis or the radius differs, within the linear resolution.
+///
+/// # Cost
+/// O(1), one cross section on a blend surface.
+fn straight_round_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Vec3> {
+    let (axis, off_axis, own_radius) = match surface {
+        Surface::Cylinder(cylinder) => {
+            let off = (centre - cylinder.frame().origin()).perpendicular_to(cylinder.frame().z());
+            (cylinder.frame().z(), off.length(), cylinder.radius())
+        }
+        Surface::Blend(blend) => {
+            let (
+                Curve::Line(line),
+                BlendSupport::Surface(Surface::Plane(_), _),
+                BlendSupport::Surface(Surface::Plane(_), _),
+            ) = (blend.edge(), blend.left(), blend.right())
+            else {
+                return None;
+            };
+            let u = blend_place_of_centre(blend, centre);
+            let circle = blend.circle(u);
+            (line.direction(), circle.centre.dist(centre), circle.x.length())
+        }
+        _ => return None,
+    };
+    let on_axis = classify(off_axis, LINEAR_RESOLUTION) == Comparison::Within;
+    let same_radius = compare_with_tolerance(own_radius, radius, LINEAR_RESOLUTION) == Comparison::Within;
+    (on_axis && same_radius).then_some(axis)
+}
+
+/// The u of the cross section of a blend surface over a line nearest to `centre`, which is the parameter on the line.
+fn blend_place_of_centre(blend: &BlendSurface, centre: Vec3) -> f64 {
+    let (t0, t1) = blend.range();
+    blend.edge().project(centre, t0, t1).0
+}
+
+/// The curve of the arc `curve` over [0, `angle`] on a straight round `surface` ([`straight_round_about`]), which lies
+/// across its axis about `centre`, starting at the direction `start` from it, with the deviation: on a blend surface,
+/// which has no inverse, exactly the line u = const of its cross section; otherwise fitted.
+fn arc_on_straight_round(
+    surface: &Surface,
+    curve: &Curve,
+    (centre, axis, start): (Vec3, Vec3, Vec3),
+    angle: f64,
+) -> Result<(PCurve, f64), IntersectionError> {
+    let Surface::Blend(blend) = surface else {
+        return curve.pcurve_on(surface, 0.0, angle, false);
+    };
+    let u = blend_place_of_centre(blend, centre);
+    let circle = blend.circle(u);
+    let v0 = atan2(start.dot(circle.y), start.dot(circle.x));
+    let along = match compare_exact(
+        circle.x.cross(circle.y).dot(axis),
+        0.0,
+        "the sense of a cross section about the axis of its round, ±r², far from the rounding",
+    ) {
+        Ordering::Less => -1.0,
+        Ordering::Greater | Ordering::Equal => 1.0,
+    };
+    Ok((PCurve::Line2(Line2::new(Vec2::new(u, v0), Vec2::new(0.0, along))), 0.0))
+}
+
 /// Completes the spherical corner when the last edge reaches the mitre of two earlier circular rounds of the same
 /// section. The centre of the new round must lie on both cylinder axes; the far end of their mitre must be the
 /// sphere's touch point on a third planar support. These are geometric incidence tests, independent of feature
@@ -1730,23 +1795,12 @@ fn inherited_corner(
     let centre = blends[i].blended.centre_at(u);
     let expected_facing = if chain.convex { Facing::Outward } else { Facing::Inward };
     let old: Vec<_> = mitre.faces().collect();
+    // Rounds of the other convexity at the mitre leave no corner for a sphere: the ball of the new round lies on the
+    // other side of the faces and touches both tangentially, with no curve to cap it at; the corner needs a patch of
+    // its own, a three-sided surface between the three rounds.
     for face in &old {
-        let Surface::Cylinder(cylinder) = face.surface() else {
+        if face.facing() != expected_facing || straight_round_about(face.surface(), centre, radius).is_none() {
             return Err(unsupported());
-        };
-        if face.facing() != expected_facing {
-            return Err(unsupported());
-        }
-        let off_axis = (centre - cylinder.frame().origin())
-            .perpendicular_to(cylinder.frame().z())
-            .length();
-        match classify(off_axis, LINEAR_RESOLUTION) {
-            Comparison::Within => {}
-            Comparison::Less | Comparison::Greater => return Err(unsupported()),
-        }
-        match compare_with_tolerance(cylinder.radius(), radius, LINEAR_RESOLUTION) {
-            Comparison::Within => {}
-            Comparison::Less | Comparison::Greater => return Err(unsupported()),
         }
     }
     let far = mitre.vertices().find(|v| v.id() != vertex).ok_or_else(unsupported)?;
@@ -6624,11 +6678,9 @@ impl<'w> Builder<'w> {
                 .add(far.point(), far.tolerance(), CornerOn::Vertex(far.id()));
             for face_id in inherited.faces {
                 let face = self.world.face(face_id);
-                let Surface::Cylinder(cylinder) = face.surface() else {
-                    unreachable!("the earlier rounds of an inherited corner are cylinders")
-                };
                 let centre = corner.sphere.frame().origin();
-                let axis = cylinder.frame().z();
+                let axis = straight_round_about(face.surface(), centre, corner.sphere.radius())
+                    .expect("the earlier rounds of an inherited corner are straight rounds about its centre");
                 let on_contact: Vec<_> = candidates
                     .into_iter()
                     .filter(|&c| {
@@ -6654,7 +6706,7 @@ impl<'w> Builder<'w> {
                 let failed =
                     |why| BlendError::IntersectionFailed(BlendCell::Corner(v), super::SewPartner::Face(face_id), why);
                 let (on_support, support_deviation) =
-                    curve.pcurve_on(face.surface(), 0.0, angle, false).map_err(failed)?;
+                    arc_on_straight_round(face.surface(), &curve, (centre, axis, start), angle).map_err(failed)?;
                 let (on_sphere, sphere_deviation) = curve.pcurve_on(&sphere, 0.0, angle, false).map_err(failed)?;
                 let tol = floored_tolerance(larger_tolerance(support_deviation, sphere_deviation));
                 let midpoint = on_support.eval(angle / 2.0);
