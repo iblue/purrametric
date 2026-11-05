@@ -189,10 +189,10 @@ struct Link {
 
 /// A planned lane of a piece.
 #[derive(Clone, Debug)]
-struct PlannedLane {
-    edge: EdgeId,
-    direction: Direction,
-    pcurve: PCurve,
+pub(super) struct PlannedLane {
+    pub(super) edge: EdgeId,
+    pub(super) direction: Direction,
+    pub(super) pcurve: PCurve,
 }
 
 impl PlannedLane {
@@ -221,7 +221,7 @@ impl PlannedLane {
         }
     }
 
-    fn spec(&self) -> LaneSpec {
+    pub(super) fn spec(&self) -> LaneSpec {
         LaneSpec {
             edge: self.edge,
             direction: self.direction,
@@ -460,7 +460,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             body_faces
                 .iter()
                 .copied()
-                .filter(|&f| world.faces().try_get(f).is_some() && is_on_a_support(world, &piece.supports, f))
+                .filter(|&f| {
+                    world.faces().try_get(f).is_some()
+                        && (is_on_a_support(world, &piece.supports, f) || piece.passed.contains(&Some(f)))
+                })
                 .collect()
         })
         .collect();
@@ -1423,7 +1426,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
 ///
 /// # Cost
 /// Per lane of the piece the continued curve of the lane.
-fn merge_extension(
+pub(super) fn merge_extension(
     world: &mut World,
     x: EdgeId,
     splits: &[EdgePieces],
@@ -2891,6 +2894,11 @@ fn strips(
         let allowed: BTreeSet<FaceId> = members
             .iter()
             .flat_map(|&p| traced.pieces[p].supports)
+            .chain(
+                members
+                    .iter()
+                    .flat_map(|&p| traced.pieces[p].passed.into_iter().flatten()),
+            )
             .chain(inherited.iter().flat_map(|i| i.faces))
             .chain(vanished.iter().flat_map(|&e| world.edge(e).faces().map(|f| f.id())))
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())
@@ -4298,7 +4306,7 @@ fn holds(world: &World, surface: &Surface, lanes: &[PlannedLane], probe: Vec2) -
 /// The lanes of a loop or a path with their curves in the parameter plane moved by whole periods so that they form a
 /// chain, starting at `anchor` (up to whole periods) or where the first lane starts, and running along every pole
 /// with the face facing `facing` on its side ([`GeometricAlgorithmsSurface::align_loop`]).
-fn align(
+pub(super) fn align(
     surface: &Surface,
     lanes: &[PlannedLane],
     world: &World,

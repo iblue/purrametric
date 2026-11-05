@@ -26,8 +26,8 @@ use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
     BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, BoundaryEdge,
-    BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OverflowPolicy, ProfileLoop, ProfileSegment,
-    SweepCell, SweepEnd,
+    BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OlderRounds, OverflowPolicy, ProfileLoop,
+    ProfileSegment, SweepCell, SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -1953,6 +1953,7 @@ fn an_overflow_without_an_allowed_resolution_fails() {
             cliff: false,
             notch: false,
             keep: false,
+            keep_before_rounds: false,
         },
         ..BlendOptions::default()
     };
@@ -3425,4 +3426,193 @@ fn a_ring_round_crosses_both_sides_of_a_slot_into_a_coaxial_bore() {
             sqrt(50.0),
         );
     assert_valid_with_volume(&mut world, body, sleeve - slot);
+}
+
+/// The block of a re-blend, a plate 10 thick, from the origin to (10, 40, 40).
+fn re_blend_plate(world: &mut World) -> BodyId {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(10.0, 40.0, 40.0));
+    name_all(world);
+    body
+}
+
+#[test]
+fn a_full_round_of_the_end_of_a_plate_rebuilds_its_smaller_rim_around_itself() {
+    let top = |x: f64, y: f64| Vec3::new(x, y, 40.0);
+    // The rim of the top first, r = 2.5, then both vertical edges of the end y = 0 with half the thickness, a full round
+    // whose ball does not fit the rim.
+    let mut world = World::new();
+    let body = re_blend_plate(&mut world);
+    let rim: Vec<(Vec<EdgeId>, f64)> = [
+        (top(0.0, 0.0), top(10.0, 0.0)),
+        (top(10.0, 0.0), top(10.0, 40.0)),
+        (top(10.0, 40.0), top(0.0, 40.0)),
+        (top(0.0, 40.0), top(0.0, 0.0)),
+    ]
+    .iter()
+    .map(|&(a, b)| (vec![edge_between(&world, body, a, b)], 2.5))
+    .collect();
+    fillet(&mut world, body, &rim).expect("the rim");
+    let left = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 37.5));
+    let right = edge_between(&world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 37.5));
+    fillet(&mut world, body, &[(vec![left], 5.0), (vec![right], 5.0)]).expect("the new round");
+    // In the place of the old corners the rim goes around the new round: a torus of major 5 - 2.5 and tube 2.5.
+    let tori: Vec<(f64, f64)> = world
+        .body(body)
+        .faces()
+        .filter_map(|f| match f.surface() {
+            Surface::Torus(t) => Some((t.major(), t.minor())),
+            _ => None,
+        })
+        .collect();
+    assert!(!tori.is_empty(), "the rim goes on as a torus");
+    assert!(
+        tori.iter()
+            .all(|t| (t.0 - 2.5).abs() < 1e-9 && (t.1 - 2.5).abs() < 1e-9),
+        "{tori:?}"
+    );
+
+    // The same rounds in the opposite order, which the blend builds without taking anything out: the same body.
+    let mut other = World::new();
+    let plain = re_blend_plate(&mut other);
+    let up = |x: f64| edge_between(&other, plain, Vec3::new(x, 0.0, 0.0), top(x, 0.0));
+    let (left, right) = (up(0.0), up(10.0));
+    fillet(&mut other, plain, &[(vec![left], 5.0), (vec![right], 5.0)]).expect("the vertical rounds");
+    let line = edge_between(&other, plain, top(0.0, 5.0), top(0.0, 40.0));
+    let far = edge_between(&other, plain, top(0.0, 40.0), top(10.0, 40.0));
+    fillet(&mut other, plain, &[(vec![line], 2.5), (vec![far], 2.5)]).expect("the rim around the vertical rounds");
+    let target = 16000.0 * VOLUME_TARGET;
+    let expected = other.body(plain).mass_properties(target).expect("converges").volume;
+    assert_valid_with_volume(&mut world, body, expected);
+    assert_eq!(world.body(body).faces().count(), other.body(plain).faces().count());
+}
+
+#[test]
+fn older_rounds_say_whether_the_blend_may_rebuild_them() {
+    let top = |x: f64, y: f64| Vec3::new(x, y, 40.0);
+    let mut world = World::new();
+    let body = re_blend_plate(&mut world);
+    let rim: Vec<(Vec<EdgeId>, f64)> = [
+        (top(0.0, 0.0), top(10.0, 0.0)),
+        (top(10.0, 0.0), top(10.0, 40.0)),
+        (top(10.0, 40.0), top(0.0, 40.0)),
+        (top(0.0, 40.0), top(0.0, 0.0)),
+    ]
+    .iter()
+    .map(|&(a, b)| (vec![edge_between(&world, body, a, b)], 2.5))
+    .collect();
+    fillet(&mut world, body, &rim).expect("the rim");
+    let left = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 37.5));
+    let right = edge_between(&world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 37.5));
+    let chains = [(vec![left], 5.0), (vec![right], 5.0)];
+    let with = |older_rounds: OlderRounds| BlendOptions {
+        older_rounds,
+        ..BlendOptions::default()
+    };
+    let mut kept = world.clone();
+    assert!(
+        fillet_with(&mut kept, body, &chains, with(OlderRounds::Keep)).is_err(),
+        "without the rebuild the ball does not fit the rim"
+    );
+    let mut rebuilt = world.clone();
+    fillet_with(&mut rebuilt, body, &chains, with(OlderRounds::Rebuild)).expect("the rebuild alone");
+    fillet_with(&mut world, body, &chains, with(OlderRounds::RebuildOnFailure)).expect("the rebuild after the failure");
+    let volume = |w: &World| {
+        w.body(body)
+            .mass_properties(16000.0 * VOLUME_TARGET)
+            .expect("converges")
+            .volume
+    };
+    assert_valid_with_volume(&mut rebuilt, body, volume(&world));
+
+    // No older round to rebuild: the failure at once, on an unchanged body.
+    let mut plain = World::new();
+    let body = re_blend_plate(&mut plain);
+    let faces = plain.body(body).faces().count();
+    let edge = edge_between(&plain, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 40.0));
+    let refused = fillet_with(&mut plain, body, &[(vec![edge], 1.0)], with(OlderRounds::Rebuild));
+    assert!(
+        matches!(refused, Err(BlendError::Unsupported(BlendUnsupported::Strip(_)))),
+        "{refused:?}"
+    );
+    assert_eq!(plain.body(body).faces().count(), faces);
+}
+
+/// A section of a flange, with its concave edge: the underside at y = 19.684 ends in a convex round of r = 2 about
+/// (12.15, 21.684), leaving a flat only 0.176 wide beside the concave edge, on which a round of r = 9 does not fit.
+fn narrow_flange(world: &mut World) -> (BodyId, EdgeId) {
+    let corners = [
+        (0.0, 0.0),
+        (8.1, 0.0),
+        (8.1, 12.0),
+        (11.974, 19.684),
+        (14.15, 19.684),
+        (14.15, 24.0),
+        (0.0, 24.0),
+    ];
+    let body = prism(world, &corners);
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let rim = edge_between(world, body, at(14.15, 19.684, 0.0), at(14.15, 19.684, 10.0));
+    fillet(world, body, &[(vec![rim], 2.0)]).expect("the convex round");
+    (
+        body,
+        edge_between(world, body, at(11.974, 19.684, 0.0), at(11.974, 19.684, 10.0)),
+    )
+}
+
+/// The options of a kept edge, with or without the older round beyond a smooth edge.
+fn keeping(keep_before_rounds: bool) -> BlendOptions {
+    BlendOptions {
+        overflow: OverflowPolicy {
+            keep: true,
+            keep_before_rounds,
+            ..OverflowPolicy::default()
+        },
+        ..BlendOptions::default()
+    }
+}
+
+#[test]
+fn a_concave_round_wider_than_its_narrow_support_rolls_on_a_round_beyond_it() {
+    let mut world = World::new();
+    let (body, foot) = narrow_flange(&mut world);
+    fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(false)).expect("the concave round");
+    name_all(&mut world);
+    assert!(world.deep_check(None).is_empty());
+    // Its axis lies 2 + 9 from the axis of the convex round, which it touches from outside, and the flat is gone.
+    let centre = Vec3::new(12.15, 21.684, 0.0);
+    let rolled = world.body(body).faces().any(|f| {
+        f.blend().is_some()
+            && match f.surface() {
+                Surface::Blend(_) | Surface::Cylinder(_) => {
+                    let e = f.edges().find(|e| {
+                        let m = e.middle();
+                        e.is_smooth() && m.dist(Vec3::new(centre.x, centre.y, m.z)) < 2.0 + 1e-6
+                    });
+                    e.is_some()
+                }
+                _ => false,
+            }
+    });
+    assert!(rolled, "the concave round stands on the convex round");
+    let flat = world.body(body).faces().any(|f| match f.surface() {
+        Surface::Plane(p) => (p.frame().origin().y - 19.684).abs() < 1e-9 && p.frame().z().y.abs() > 0.5,
+        _ => false,
+    });
+    assert!(!flat, "the flat lies in the strip of the concave round");
+}
+
+#[test]
+fn keeping_the_edge_before_a_round_leaves_the_ball_off_that_round() {
+    let mut world = World::new();
+    let (body, foot) = narrow_flange(&mut world);
+    let mut rolled = world.clone();
+    fillet_with(&mut rolled, body, &[(vec![foot], 9.0)], keeping(false)).expect("the ball on the round");
+    fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(true)).expect("the kept rim");
+    name_all(&mut world);
+    assert!(world.deep_check(None).is_empty());
+    // The kept rim stops the concave round at the edge of the round beyond it, which holds less material.
+    let target = 14.15 * 24.0 * 10.0 * VOLUME_TARGET;
+    let volume = |w: &World| w.body(body).mass_properties(target).expect("converges").volume;
+    let (kept, on_round) = (volume(&world), volume(&rolled));
+    assert!(kept < on_round - 1.0, "{kept} against {on_round}");
 }

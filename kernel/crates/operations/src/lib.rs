@@ -31,7 +31,7 @@ mod sweep;
 
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
-    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OverflowPolicy, SewPartner,
+    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};

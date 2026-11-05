@@ -299,7 +299,7 @@ fn covers(s: &pm_geometric_algorithms::CurveSurfaceSection, (t0, t1): (f64, f64)
 ///
 /// # Cost
 /// O(1) closed forms and a projection, plus the loops of the lanes of the edges.
-fn merge_edges_at(world: &mut World, vertex: VertexId) {
+pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     let edges: Vec<EdgeId> = world.vertex(vertex).edges().map(|e| e.id()).collect();
     let (keep, other) = match edges[..] {
         [a, b] => (a.min(b), a.max(b)),

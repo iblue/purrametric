@@ -1,0 +1,12 @@
+description = "Rounds of two rims first, then of the edge between them with a larger ball, which does not fit them: both older rounds are taken out and rolled again around the new one, tori in place of their mitre. Volume 6899.7474 and area 4701.3682 as the reference holds them, checked by the library audit."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 62
+vertices = 32
+genus = 3
+volume = 6899.747425632759
+area = 4701.368195086465
+centroid = [0.0000000000000004970350061126791, -3.6576, 0.00000000000000187849994957292]

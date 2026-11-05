@@ -1,0 +1,12 @@
+description = "The concave round of r = 9 is wider than the ring it stands on: from the start it stands on the convex torus of r = 2 beyond the smooth edge of the ring, a torus of major 18.552, and the ring goes with its strip. Volume 6845.755 as the reference holds it, checked by the library audit."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 11
+vertices = 0
+genus = 1
+volume = 6845.755412819227
+area = 2684.9022292244763
+centroid = [-0.00000000000010531064406888954, 0.0000000000000016421278093785377, 14.722979093859088]

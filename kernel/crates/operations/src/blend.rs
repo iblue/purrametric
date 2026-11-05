@@ -20,6 +20,8 @@
 //! maps back to the edges of the call, and propagates them over the tangential edges the first round created (the
 //! arc in which the floor caps a convex round at the foot of a web). A single round that fails may be run again in
 //! rounds of its own: chains of different convexity, or a chain on a surface it shares with another ([`run_rounds`]).
+//! Where it still fails on an older round in the way of its ball, that round is taken out and built again after the new
+//! one, as one more round ([`reblend`]).
 //!
 //! The body keeps its ID and name. A failure is found after parts of the body were written, on the working copy of
 //! the feature, which the failed feature discards.
@@ -71,6 +73,7 @@
 //!   feature finds no name for it.
 
 mod definition;
+mod reblend;
 mod sheet;
 mod stitch;
 mod trace;
@@ -140,11 +143,26 @@ pub struct BlendOptions {
     /// Edges along which no ball rolls although the table of overflows asks for it, so that the blend notches over them
     /// where a notch is allowed: empty on the way in, filled by phase B where it finds such an edge and runs again.
     pub no_roll_edges: Vec<EdgeId>,
+    /// What happens to older rounds in the way of the ball ([`reblend`]).
+    pub older_rounds: OlderRounds,
+}
+
+/// What a blend does with an older round in the way of its ball.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OlderRounds {
+    /// Where the blend fails on the body as it is, take such a round out and build it again after the new one.
+    #[default]
+    RebuildOnFailure,
+    /// The blend works on the body as it is: for a caller with other arrangements of the same blend to try first.
+    Keep,
+    /// Only the rebuild, for that caller after its other arrangements failed. Without an older round in the way the
+    /// blend fails at once with [`BlendUnsupported::Strip`] of a face of the first edge, and the body is unchanged.
+    Rebuild,
 }
 
 impl Default for BlendOptions {
-    /// Propagation on, smooth corners, the minority first, cliff edges and notches allowed, no cliff edge named: the
-    /// defaults of the documentation.
+    /// Propagation on, smooth corners, the minority first, cliff edges and notches allowed, no cliff edge named, older
+    /// rounds rebuilt where they are in the way: the defaults of the documentation.
     fn default() -> BlendOptions {
         BlendOptions {
             propagate: true,
@@ -153,6 +171,7 @@ impl Default for BlendOptions {
             overflow: OverflowPolicy::default(),
             cliff_edges: Vec::new(),
             no_roll_edges: Vec::new(),
+            older_rounds: OlderRounds::RebuildOnFailure,
         }
     }
 }
@@ -199,6 +218,9 @@ pub struct OverflowPolicy {
     pub notch: bool,
     /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch.
     pub keep: bool,
+    /// Also a smooth edge to an older round of the opposite convexity stays, onto which the ball could roll on. For the
+    /// caller whose blend does not close with the ball on that round.
+    pub keep_before_rounds: bool,
 }
 
 impl Default for OverflowPolicy {
@@ -208,6 +230,7 @@ impl Default for OverflowPolicy {
             cliff: true,
             notch: true,
             keep: false,
+            keep_before_rounds: false,
         }
     }
 }
@@ -381,6 +404,24 @@ impl BlendError {
     pub fn is_unsewn(&self) -> bool {
         matches!(self, BlendError::Unclosed(_) | BlendError::NotManifold(_))
     }
+
+    /// Whether the failure may come from a ball that does not fit an older round in its way: it found no closed faces,
+    /// broke through what it should have rolled over, found no ball or cap where the older round lies, or reached
+    /// something the sheet does not resolve there. Not an answer about the body as a whole, a radius below the minimum
+    /// size, or an intersection that did not converge, which says nothing about the shape.
+    fn may_reach_an_older_round(&self) -> bool {
+        self.is_unsewn()
+            || matches!(
+                self,
+                BlendError::Breakthrough(_)
+                    | BlendError::TooBig(..)
+                    | BlendError::NoCap(_)
+                    | BlendError::CornerFailed(_)
+                    | BlendError::Overflow(..)
+                    | BlendError::CannotExtend(..)
+                    | BlendError::Unsupported(_)
+            )
+    }
 }
 
 /// The step of a failed blend: the world as it stands, and the objects and places the error names.
@@ -465,8 +506,10 @@ pub(crate) fn blend(
     options: BlendOptions,
     name: impl FnMut(&World, BlendCell) -> Option<Name>,
 ) -> Result<BlendResult, BlendError> {
+    let rebuilding = options.older_rounds == OlderRounds::Rebuild;
     let result = blend_rounds(world, body, specs, options, name);
-    if let Err(e) = &result {
+    // The rebuild is a last attempt after failures already told: its own failure tells nothing new.
+    if !rebuilding && let Err(e) = &result {
         step_failed(world, e);
     }
     result
@@ -483,11 +526,20 @@ fn blend_rounds(
         // The body before the operation: the callback names every cell there, and the second round maps its pieces
         // back to it. A clone of a world is O(1).
         let input = world.clone();
+        if options.older_rounds == OlderRounds::Rebuild && !world.body(body).faces().any(|f| f.blend().is_some()) {
+            return Err(no_older_round(world, specs));
+        }
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
             definition::chains(world, body, specs, |_| options.propagate)
         })?;
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
+        }
+        if options.older_rounds == OlderRounds::Rebuild {
+            return re_blend(world, body, specs, &options, &chains, &input, &mut name).ok_or_else(|| {
+                *world = input.clone();
+                no_older_round(world, specs)
+            });
         }
         Trace::step(Module::Operations, "blend.A", || {
             let mut values = vec![pm_trace::Tagged::value(
@@ -518,58 +570,11 @@ fn blend_rounds(
         // Where that round fails, the two rounds decide as they do for a corner of mixed convexity, the given order
         // first. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing for
         // the rare case. The clone of a world is O(1), and only a failure pays for the second try.
-        let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
-        let rounds = definition::rounds(world, chains.clone(), options.order);
-        let single = rounds.len() == 1;
-        let mut on_common_surface = None;
-        let first = run_rounds(
-            world,
-            body,
-            specs,
-            &options,
-            rounds,
-            &input,
-            &mut name,
-            &mut on_common_surface,
-        );
-        match first {
-            Err(error) if mixed && single && error.is_unsewn() => {
-                let convex_first = options.order.convex_first();
-                for first_convex in [convex_first, !convex_first] {
-                    *world = input.clone();
-                    let split = definition::split_rounds(chains.clone(), first_convex);
-                    if let Ok(result) = run_rounds(world, body, specs, &options, split, &input, &mut name, &mut None) {
-                        return Ok(result);
-                    }
-                }
+        let result = plain_blend(world, body, specs, &options, &chains, &input, &mut name);
+        match result {
+            Err(error) if options.older_rounds == OlderRounds::RebuildOnFailure && error.may_reach_an_older_round() => {
                 *world = input.clone();
-                Err(error)
-            }
-            Err(error) if single && error.is_unsewn() => {
-                // Decision: the blends of two chains on one surface (the rounds of two arms of a comb, whose edges lie
-                // on one line) each reach over the other, their pieces lie on each other, and their cuts and contact
-                // curves as well, which one round cannot tell apart. Each blend alone sees the other arm as any face:
-                // first the chain of one of them, then the others on the result, as two features would. Rejected: a
-                // piece trimmed to the end of the other arm, which the cap of the end of its own chain would need too.
-                let Some(alone) = on_common_surface else {
-                    return Err(error);
-                };
-                *world = input.clone();
-                let (first, rest): (Vec<_>, Vec<_>) =
-                    chains.iter().cloned().enumerate().partition(|&(c, _)| c == alone);
-                let first: Vec<Chain> = first.into_iter().map(|(_, c)| c).collect();
-                let rest: Vec<Chain> = rest.into_iter().map(|(_, c)| c).collect();
-                run_rounds(
-                    world,
-                    body,
-                    specs,
-                    &options,
-                    vec![first, rest],
-                    &input,
-                    &mut name,
-                    &mut None,
-                )
-                .map_err(|_| {
+                re_blend(world, body, specs, &options, &chains, &input, &mut name).ok_or_else(|| {
                     *world = input.clone();
                     error
                 })
@@ -577,6 +582,158 @@ fn blend_rounds(
             result => result,
         }
     })
+}
+
+/// The failure of [`OlderRounds::Rebuild`] without an older round in the way.
+fn no_older_round(world: &World, specs: &[BlendChainSpec]) -> BlendError {
+    let face = specs
+        .iter()
+        .flat_map(|s| s.edges.iter())
+        .find_map(|&e| world.edge(e).faces().next().map(|f| f.id()));
+    BlendError::Unsupported(BlendUnsupported::Strip(
+        face.expect("a blend that asks for a rebuild names an edge of a face"),
+    ))
+}
+
+/// The rounds of the blend on the body as it is, in the arrangements that may close it.
+///
+/// # Errors
+/// Those of [`blend`].
+#[allow(clippy::too_many_arguments, reason = "the inputs of the blend")]
+fn plain_blend(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    options: &BlendOptions,
+    chains: &[Chain],
+    input: &World,
+    name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+) -> Result<BlendResult, BlendError> {
+    let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
+    let rounds = definition::rounds(world, chains.to_vec(), options.order);
+    let single = rounds.len() == 1;
+    let mut on_common_surface = None;
+    let first = run_rounds(world, body, specs, options, rounds, input, name, &mut on_common_surface);
+    match first {
+        Err(error) if mixed && single && error.is_unsewn() => {
+            let convex_first = options.order.convex_first();
+            for first_convex in [convex_first, !convex_first] {
+                *world = input.clone();
+                let split = definition::split_rounds(chains.to_vec(), first_convex);
+                if let Ok(result) = run_rounds(world, body, specs, options, split, input, name, &mut None) {
+                    return Ok(result);
+                }
+            }
+            *world = input.clone();
+            Err(error)
+        }
+        Err(error) if single && error.is_unsewn() => {
+            // Decision: the blends of two chains on one surface (the rounds of two arms of a comb, whose edges lie
+            // on one line) each reach over the other, their pieces lie on each other, and their cuts and contact
+            // curves as well, which one round cannot tell apart. Each blend alone sees the other arm as any face:
+            // first the chain of one of them, then the others on the result, as two features would. Rejected: a
+            // piece trimmed to the end of the other arm, which the cap of the end of its own chain would need too.
+            let Some(alone) = on_common_surface else {
+                return Err(error);
+            };
+            *world = input.clone();
+            let (first, rest): (Vec<_>, Vec<_>) = chains.iter().cloned().enumerate().partition(|&(c, _)| c == alone);
+            let first: Vec<Chain> = first.into_iter().map(|(_, c)| c).collect();
+            let rest: Vec<Chain> = rest.into_iter().map(|(_, c)| c).collect();
+            run_rounds(world, body, specs, options, vec![first, rest], input, name, &mut None).map_err(|_| {
+                *world = input.clone();
+                error
+            })
+        }
+        result => result,
+    }
+}
+
+/// The blend where it fails on older rounds in the way of its ball: those rounds taken out of the body
+/// ([`reblend::unblend`]), the blend on the sharp edges under them, then each of those rounds built again on the result
+/// as one more round of this operation, with the name of its old face. See the module [`reblend`]. None if no older
+/// round is in the way, it cannot be taken out, or a round fails: the older rounds do not explain the failure of the
+/// plain blend then, which the caller keeps.
+///
+/// # Cost
+/// The cost of the plain blend and of one blend per cross section among those rounds.
+#[allow(clippy::too_many_arguments, reason = "the inputs of the blend")]
+fn re_blend(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    options: &BlendOptions,
+    chains: &[Chain],
+    input: &World,
+    name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+) -> Option<BlendResult> {
+    let rounds = reblend::older_rounds(world, chains);
+    if rounds.is_empty() {
+        return None;
+    }
+    let unblended = reblend::unblend(world, &rounds)?;
+    let alive: Vec<BlendChainSpec> = specs
+        .iter()
+        .map(|spec| BlendChainSpec {
+            edges: spec
+                .edges
+                .iter()
+                .copied()
+                .filter(|&e| world.edges().try_get(e).is_some())
+                .collect(),
+            ..spec.clone()
+        })
+        .collect();
+    let new = definition::chains(world, body, &alive, |_| options.propagate).ok()?;
+    if new.is_empty() {
+        return None;
+    }
+    let mut order = definition::rounds(world, new, options.order);
+    let mut sections: Vec<Arc<BlendSection>> = Vec::new();
+    for spine in &unblended.spines {
+        if !sections.contains(&spine.section) {
+            sections.push(spine.section.clone());
+        }
+    }
+    for section in sections {
+        let spec: Vec<BlendChainSpec> = unblended
+            .spines
+            .iter()
+            .filter(|s| s.section == section)
+            .map(|s| BlendChainSpec {
+                edges: vec![s.edge],
+                section: section.clone(),
+                skip_unblendable: true,
+            })
+            .collect();
+        order.push(definition::chains(world, body, &spec, |_| false).ok()?);
+    }
+    let bare = world.clone();
+    let mut named = |at: &World, cell: BlendCell| match cell {
+        BlendCell::Blend(e) => match unblended.spines.iter().find(|s| s.edge == e) {
+            Some(spine) => spine.name.clone(),
+            None => name(at, cell),
+        },
+        BlendCell::Corner(v) => match unblended.vertices.get(&v) {
+            Some(&p) => name(input, BlendCell::Corner(p)),
+            None => name(at, cell),
+        },
+        BlendCell::End(e, v) => match unblended.vertices.get(&v) {
+            Some(&p) => name(input, BlendCell::End(e, p)),
+            None => name(at, cell),
+        },
+    };
+    let result = run_rounds(world, body, &alive, options, order, &bare, &mut named, &mut None).ok()?;
+    // The rounds in turn leave points on edges where a sheet of an earlier one passed and a later one took it away
+    // again: such a vertex between two pieces of one edge is no object of the shape, and a later chain that runs along
+    // the edge would stop at it.
+    let vertices: Vec<VertexId> = world.body(body).vertices().map(|v| v.id()).collect();
+    for v in vertices {
+        if input.vertices().try_get(v).is_none() && world.vertices().try_get(v).is_some() {
+            crate::merge::merge_edges_at(world, v);
+        }
+    }
+    Some(result)
 }
 
 /// The index of a chain with a piece on the surface of a piece of another chain, the lowest such; none if the chains
@@ -636,10 +793,11 @@ fn run_rounds(
         trace::Tracing::Traced(traced) => *traced,
         trace::Tracing::Overlap(..) => {
             assert!(
-                rounds.len() == 1,
-                "the chains of a round of two have one convexity, their strips cannot overlap with another"
+                rounds[0].iter().any(|c| c.convex) && rounds[0].iter().any(|c| !c.convex),
+                "the chains of a round of one convexity: their strips cannot overlap with another"
             );
-            rounds = definition::split_rounds(rounds.remove(0), options.order.convex_first());
+            let split = definition::split_rounds(rounds.remove(0), options.order.convex_first());
+            rounds.splice(0..0, split);
             single_convexity(phase_b(world, &rounds[0], options)?)
         }
     };
@@ -653,17 +811,20 @@ fn run_rounds(
         *on_common_surface = chain_on_a_common_surface(&traced);
     })?;
     check(world, body);
-    let Some(second) = rounds.get(1) else {
-        return Ok(BlendResult { faces: first.faces });
-    };
-    let lineage = Lineage::new(input, world, &first.splits);
-    let sewn = second_round(world, body, specs, options, second, &lineage, name)?;
-    let mut faces = Vec::with_capacity(first.faces.len() + sewn.faces.len());
-    for f in first.faces {
-        let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
-        faces.extend(pieces.into_iter().filter(|&p| world.faces().try_get(p).is_some()));
+    let mut faces = first.faces;
+    let mut splits = first.splits;
+    for round in &rounds[1..] {
+        let lineage = Lineage::new(input, world, &splits);
+        let sewn = second_round(world, body, specs, options, round, &lineage, name)?;
+        let mut kept = Vec::with_capacity(faces.len() + sewn.faces.len());
+        for f in faces {
+            let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
+            kept.extend(pieces.into_iter().filter(|&p| world.faces().try_get(p).is_some()));
+        }
+        kept.extend(sewn.faces);
+        faces = kept;
+        splits.extend(sewn.splits);
     }
-    faces.extend(sewn.faces);
     Ok(BlendResult { faces })
 }
 

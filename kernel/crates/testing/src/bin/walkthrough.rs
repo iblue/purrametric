@@ -770,6 +770,7 @@ fn blend_model(parts: &Path, model: &str, r: f64) -> Option<(World, Vec<BlendCha
                     cliff: false,
                     notch: false,
                     keep: false,
+                    keep_before_rounds: false,
                 },
                 ..no_propagation
             };
