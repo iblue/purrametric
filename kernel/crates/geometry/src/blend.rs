@@ -919,10 +919,12 @@ impl Surface {
         // ring) folds as well: the curve is a point in the plane of the cross section. Which of the two balls through
         // that point touches the other support the start tells.
         let on_a_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
-        let declined = if on_supports || on_a_curve {
+        // A blend that folds keeps the opening of its edge along it, so the supports do not become tangent at its end.
+        let runs_out = matches!(start, BlendStart::RunOuts(_));
+        let declined = if (on_supports || on_a_curve) && !runs_out {
             let near = match start {
                 BlendStart::Section(at, seeds) if on_a_curve => Some((at, seeds)),
-                BlendStart::Section(..) | BlendStart::Edge(_) => None,
+                BlendStart::Section(..) | BlendStart::Edge(_) | BlendStart::RunOuts(_) => None,
             };
             if on_a_curve && near.is_none() {
                 NotFolded::EdgeNotOnSupports

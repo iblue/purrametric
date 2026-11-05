@@ -1,0 +1,2 @@
+# Checked against the reference of library part 00872922, the same part rounded with r = 20: its faces in the end patches lie within 2e-3 of ours; the centre runs on the offset of both cylinders (unit test of the blend surface). The numbers below are those of this kernel, with that shape.
+description = "Two tubes of 14.5 and 10.5 mm in a T, their two half ellipses rounded with r = 10: the cylinders touch at the ends of both edges, so both rounds run out there, four contact curves meeting at each of the two vertices."

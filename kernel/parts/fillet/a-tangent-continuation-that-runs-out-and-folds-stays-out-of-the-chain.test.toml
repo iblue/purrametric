@@ -1,0 +1,2 @@
+# Checked against the reference by the audit of the library (part 00753388, Correct: volume, area and centroid within its tolerances).
+description = "Library part 00753388: the round of a rim propagates to a tangent edge whose supports become tangent at its end, and whose band would fold: the chain ends before that edge."

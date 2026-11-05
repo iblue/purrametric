@@ -1,0 +1,4 @@
+# Checked against the reference by the audit of the library (part 00316410, Correct: volume, area and centroid within its
+# tolerances). The bands where the round runs out lie within 6e-4 mm of the three-sided patches of the reference, the
+# other rounds within 2e-14 mm of its surfaces, at 131 to 225 samples per face.
+description = "Library part 00316410: a T profile rounded r = 5 and r = 3 and on its faces r = 0.5, then the concave edge between two of those rounds with r = 0.5. The supports of that edge become tangent at both its ends, where it runs out into a three-sided band."

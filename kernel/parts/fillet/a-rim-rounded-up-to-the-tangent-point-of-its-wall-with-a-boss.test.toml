@@ -1,0 +1,2 @@
+# Checked against the reference of library part 00175349: 500 samples on the faces of the second round lie within 1.2e-3 of the surfaces of the reference. The numbers below are those of this kernel, with that shape.
+description = "A plate with a boss whose wall is tangent to its side walls, the foot of the boss rounded with r = 3.175 and the side walls growing up to it; then the rim with r = 1.5875, along the plate and up the torus, which runs out at the tangent point. The first features of library part 00175349."

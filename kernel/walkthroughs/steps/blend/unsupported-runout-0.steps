@@ -1,3 +1,7 @@
+fold.declined | EdgeNotOnSupports
+procedural.first | start RunOuts(BlendRunOuts { start: (-70.82188590068635, [Vec2 { x: 1.980763876577023, y: -2.865620436689765 }, Vec2 { x: 0.6825712069753033, y: -0.015303279320496521 }]), ends: [Some([Vec2 { x: 1.8131552005356142, y: -2.226429085667568 }, Vec2 { x: 0.5583730618538041, y: -0.6672636764139412 }]), None] }), radius 1
+fold.declined | EdgeNotOnSupports
+procedural.first | start RunOuts(BlendRunOuts { start: (70.82188587875758, [Vec2 { x: 0.09617793317085417, y: -2.86562043722382 }, Vec2 { x: 0.6825712070594303, y: 0.015303278777972553 }]), ends: [None, Some([Vec2 { x: 0.2637866093373861, y: -2.2264290856675677 }, Vec2 { x: 0.5583730618537561, y: 0.6672636764128146 }])] }), radius 1
 blend.A | chain of 7 edges, convex, cross section Some(1.0)
 fold.declined | SupportChangesShape
 procedural.first | start Edge([Vec2 { x: 0.0, y: -4.702707049165604 }, Vec2 { x: -16.129381551346427, y: -40.09560272857783 }]), radius 1

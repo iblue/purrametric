@@ -1,0 +1,8 @@
+# Against the reference: its balls roll along the inner rims, with their centres at height 1.2614 instead of 1.2954 (by
+# hand: the ball through the rim of radius 7.159 and tangent to the wall of radius 8.16). A cut of the plain torus gives 87.008
+# (by hand, too) instead of 90.279: a wrong body, so it stays a failure until a ball rolls along such a rim.
+description = "Library part 00372350: a ring of radii 7.159 and 8.16 and height 2.54, the rims of its outer wall rounded with r = 1.2954, more than its wall of 1.0007. The contact on the end lies in the hole, and the centre of the ball beyond the inner wall."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unclosed"

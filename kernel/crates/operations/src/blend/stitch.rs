@@ -1919,7 +1919,10 @@ fn cut_pieces(
                 continue;
             }
             let (ci, cj) = (curves_of(i), curves_of(j));
-            if joined_closely(world, traced, i, j) || touch_only_at_a_corner(traced, i, j, &ci, &cj) {
+            if joined_closely(world, traced, i, j)
+                || touch_only_at_a_corner(traced, i, j, &ci, &cj)
+                || touch_only_at_a_run_out(traced, (i, j), (&ci, &cj), events, points)
+            {
                 continue;
             }
             let mut through: Vec<(Vec3, usize)> = Vec::new();
@@ -2558,7 +2561,11 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
             .iter()
             .filter_map(|e| match *e {
                 PieceEnd::Corner(c) => Some(c),
-                PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => None,
+                PieceEnd::Joint(..)
+                | PieceEnd::Open(_)
+                | PieceEnd::Section
+                | PieceEnd::RunOut(_)
+                | PieceEnd::Around => None,
             })
             .collect()
     };
@@ -2575,6 +2582,47 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
         let corner = &sheet.corners[k];
         touches.iter().any(|t| t.coincides(corner.position, corner.tol))
     })
+}
+
+/// Whether the pieces `i` and `j` only touch where both run out at one vertex: their bands close in that point, and no
+/// rim of one meets the other anywhere else ([`rim_events`]). A cut of the two would be a branch with an end on a rim,
+/// so where no rim is met there is no cut, and both surfaces are tangent to the one plane of the supports in that point,
+/// where an intersection would only fail to converge.
+///
+/// # Cost
+/// O(rims of both, events on them).
+fn touch_only_at_a_run_out(
+    traced: &Traced,
+    (i, j): (usize, usize),
+    (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
+    points: &[SewPoint],
+) -> bool {
+    let vertices = |p: usize| -> Vec<VertexId> {
+        traced.ends[p]
+            .iter()
+            .filter_map(|e| match *e {
+                PieceEnd::RunOut(v) => Some(v),
+                PieceEnd::Joint(..)
+                | PieceEnd::Open(_)
+                | PieceEnd::Section
+                | PieceEnd::Corner(_)
+                | PieceEnd::Around => None,
+            })
+            .collect()
+    };
+    let (mine, theirs) = (vertices(i), vertices(j));
+    if !mine.iter().any(|v| theirs.contains(v)) {
+        return false;
+    }
+    let met = |rims: &BTreeSet<usize>, other: usize| {
+        rims.iter().any(|&rim| {
+            events
+                .get(&(other, rim))
+                .is_some_and(|found| found.iter().any(|&q| points[q].hint))
+        })
+    };
+    !met(ci, j) && !met(cj, i)
 }
 
 /// The cross sections in which the blends `i` and `j` touch: where both end at a joint of their chains, on one circle.
@@ -3258,6 +3306,34 @@ fn reroute(
                         _ => return Err(BlendError::Unclosed(c)),
                     }
                 }
+                // Several holes of the face lie in strips, each closed by a ring of its own (pegs on one wall, each
+                // rounded around its rim, the sphere of each cutting the wall in a ring about the peg): that of this hole
+                // is the ring nearest to it. That holds where the ball stays on its side of the face: beyond it the ball
+                // leaves the material over the rim and would have to roll along the rim, which no cut of the surface of the
+                // blend closes (a thin ring whose ends are rounded with a radius beyond its wall).
+                ref several
+                    if several
+                        .iter()
+                        .all(|&k| k < n && centre_behind_face(world, traced, c, &cuts[k])) =>
+                {
+                    let rim = world.lane(from).edge();
+                    let on_rim = rim.curve().eval((rim.t0() + rim.t1()) / 2.0);
+                    let nearest = several.iter().copied().min_by(|&p, &q| {
+                        let distance = |k: usize| cuts[k].curve.project(on_rim, cuts[k].t0, cuts[k].t1).1;
+                        compare_exact(
+                            distance(p),
+                            distance(q),
+                            "distances of rings from a hole, the nearest of which closes it; a tie keeps the first",
+                        )
+                    });
+                    let Some(k) = nearest else {
+                        return Err(BlendError::Unclosed(c));
+                    };
+                    vec![(
+                        k,
+                        keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))? != grows(k),
+                    )]
+                }
                 _ => return Err(BlendError::Unclosed(c)),
             }
         } else if kind == Gap::Unanchored {
@@ -3617,6 +3693,28 @@ fn keeps_left(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> Option
         Comparison::Less => Some(true),
         Comparison::Greater => Some(false),
         Comparison::Within => None,
+    }
+}
+
+/// True if at the middle of `cut` of a blend with the face `c` the centre of the ball lies on the side of the face the
+/// ball belongs to: behind it (in the material) for a convex blend, before it (in the air) for a concave one. False also
+/// where the measurement does not tell the sides apart.
+///
+/// # Cost
+/// One projection and two normals.
+fn centre_behind_face(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> bool {
+    let piece = &traced.pieces[cut.piece];
+    let t = (cut.t0 + cut.t1) / 2.0;
+    let to_centre = -side_of_edge(traced, cut.piece, cut.curve.eval(t));
+    let side = to_centre.side_within(
+        world.face(c).normal(cut.on_other.eval(t)),
+        piece.radius,
+        LINEAR_RESOLUTION,
+    );
+    side == if piece.convex {
+        Comparison::Less
+    } else {
+        Comparison::Greater
     }
 }
 

@@ -223,7 +223,7 @@ stops = [[1.0, "Built"], [0.5, "Operation.Blend.Unsupported.Support"]]
 id = "unsupported-runout"
 title = "Runout"
 group = "error"
-why = "The opening of the edge becomes smooth along it: the closed form of the cross section is missing there."
+why = "The opening of the edge becomes smooth inside it: the edge would have to be split at that point."
 part = "bugs/partly-revolved-region-rounded-r29-and-r11-then-an-edge-r1"
 stops = [[1.0, "Operation.Blend.Unsupported.RunOut"]]
 
@@ -252,14 +252,6 @@ part = "fillet/rim-of-a-link-with-two-eyes"
 stops = [[3.5, "Built"], [5.0, "Built"]]
 
 [[case]]
-id = "unsupported-surface"
-title = "Pole at an end of a piece"
-group = "error"
-why = "A piece of a round whose contact curve is a pole ends elsewhere than at a joint or around its ring."
-part = "fillet/foot-of-a-slot-shaped-boss-on-a-rounded-ring"
-stops = [[1.0, "Built"], [2.0, "Operation.Blend.Unsupported.Surface"]]
-
-[[case]]
 id = "unsupported-strip"
 title = "Contact curves share a stretch"
 group = "error"
@@ -278,6 +270,10 @@ reason = "Needs a closed contact curve that runs along the boundary of its suppo
 [[uncovered]]
 error = "Operation.Blend.Unsupported.Fold"
 reason = "Needs a band that folds beyond its axis between two blends whose contact curves do not cross: the unit test of a stadium rounded wider than its half circles reaches it, no part of the suite does yet."
+
+[[uncovered]]
+error = "Operation.Blend.Unsupported.Surface"
+reason = "Needs a change of support with no contact curve on the other side, whose ball has no edge to notch: a ball at a pole now goes on as a sphere and the faces beyond are cut by it, and no model in the parts is left without that edge."
 
 [[uncovered]]
 error = "Operation.Blend.ToleranceExceeded"

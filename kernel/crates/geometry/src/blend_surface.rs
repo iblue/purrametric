@@ -28,8 +28,13 @@
 //! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact curve
 //! lies on the surface of the face whose edge the curve is.
 //!
-//! Deviation: the cross sections `Chamfer` and `Conic` and the closed form at a runout (where the supports become tangent
-//! and the system is singular) join with the operations that need them.
+//! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`]), the contact points fall
+//! together in the common point S of the supports and the system is singular, since all its columns lie in the common
+//! tangent plane. The cross section there is the limit: the centre S ± r·n in closed form with the common normal n, the
+//! full circle about it, and both contact points at the shoulder, so the surface stays regular and only the band between
+//! the contact curves closes in a point. The surface has no cross section beyond that end ([`DomainLimit::NoSection`]).
+//!
+//! Deviation: the cross sections `Chamfer` and `Conic` join with the operations that need them.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -122,6 +127,23 @@ pub const BLEND_MAX_CHUNKS: usize = 22;
 /// failing there means that the cross section ends. The same depth bounds the bisection for the place where it ends,
 /// which therefore lies within a thousandth of a chunk.
 pub const BLEND_MARCH_HALVINGS: usize = 10;
+
+/// The weights of the derivative at the end of a range from values there and at 1, 2, 3 and 4 steps beside it, over the
+/// step: the polynomial of degree 4 through them, differentiated at the end, exact up to that degree.
+const RUN_OUT_END_RATE: [f64; 5] = [-25.0 / 12.0, 4.0, -3.0, 4.0 / 3.0, -1.0 / 4.0];
+
+/// The step of [`RUN_OUT_END_RATE`] as a fraction of the span of the edge at a run-out. Its error falls with the fifth
+/// power of the step and the system is conditioned like the inverse of the opening, which grows with the distance from
+/// the end, so the cross sections lie where the fit would place its nodes after a few halvings; 32 gives a step of about
+/// 3 % of the span, where the opening of a span that closes linearly still is 3 % of its largest.
+const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
+
+/// The residual a cross section of a surface that runs out is corrected to, as far as the rounding of the supports
+/// allows, in mm: a thousandth of [`CORRECTOR_TARGET`]. The system is conditioned like the inverse of the opening, so
+/// that at [`CORRECTOR_TARGET`] the exact cross sections scatter by more than [`crate::FIT_ACCURACY`] where the opening
+/// is about a hundredth, as beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last span
+/// at 8 · 10⁻⁶ mm). A Newton step more costs little: Newton converges quadratically there.
+const RUN_OUT_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 
 /// The largest deviation of a contact curve fitted through the contact points that the fit of the cross sections
 /// carries ([`BlendSurface::contact_pcurves`]), in mm: twice [`crate::FIT_ACCURACY`]. Such a curve has two
@@ -509,8 +531,33 @@ pub struct BlendSurface {
     start: BlendStart,
     /// The arc length of the edge over [t0, t1], for the fraction of a course that is not constant; 0 otherwise.
     length: f64,
+    /// Per end of [t0, t1] the limit of the cross section where the supports become tangent there, derived from `start`
+    /// by [`BlendSurface::new`].
+    run_outs: [Option<RunOutSection>; 2],
     fits: Arc<BlendFits>,
     placement: Transform,
+}
+
+/// The limit of the cross section at a run-out, where the system of the cross section is singular.
+#[derive(Clone, Copy, Debug)]
+struct RunOutSection {
+    /// The solution with the closed form of its centre and contact points; its rates come from the cross sections beside.
+    solution: Solution,
+    /// The derivative of the point of the fit by u, from the cross sections beside.
+    rate: SectionPoint,
+}
+
+/// The ends of a blend surface where its supports become tangent, with the place where they are not.
+///
+/// Invariant: at least one end is given, and `start.0` lies strictly inside [t0, t1], where the supports open.
+/// Established by the operation, which knows the opening of the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlendRunOuts {
+    /// A parameter inside the range and the parameters on the left and the right support of a point near edge(u) there.
+    pub start: (f64, [Vec2; 2]),
+    /// Per end of the range, t0 and t1, where the supports become tangent: the parameters on the left and the right
+    /// support of the point they share there.
+    pub ends: [Option<[Vec2; 2]>; 2],
 }
 
 /// Where the first cross section of a blend surface is found, from which every other is marched.
@@ -526,6 +573,9 @@ pub enum BlendStart {
     /// contact points of a cross section known there: the piece after a change of support starts at the cross
     /// section where the piece before it ends, and the edge does not lie on its new support.
     Section(f64, [Vec2; 2]),
+    /// Inside the range by continuation in the radius as for [`BlendStart::Edge`], since the supports are tangent at an
+    /// end of the range: the edge has no cross section to grow from there, and the surface ends at that end.
+    RunOuts(BlendRunOuts),
 }
 
 impl BitHash for BlendStart {
@@ -533,9 +583,18 @@ impl BitHash for BlendStart {
         let (u, seeds) = match *self {
             BlendStart::Edge(seeds) => (None, seeds),
             BlendStart::Section(u, seeds) => (Some(u), seeds),
+            BlendStart::RunOuts(r) => (Some(r.start.0), r.start.1),
         };
         u.bit_hash(state);
         seeds.bit_hash(state);
+        if let BlendStart::RunOuts(r) = self {
+            for end in r.ends {
+                end.is_some().bit_hash(state);
+                if let Some(end) = end {
+                    end.bit_hash(state);
+                }
+            }
+        }
     }
 }
 
@@ -713,7 +772,8 @@ impl BlendSurface {
     ///
     /// # Preconditions
     /// Both supports are surfaces; the section is circular; t0 < t1; the left support lies at negative place on the
-    /// cross section at the start (see [`SupportSide`]); a start at a cross section lies at t0 or t1.
+    /// cross section at the start (see [`SupportSide`]); a start at a cross section lies at t0 or t1; a start between
+    /// run-outs strictly between them.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section.
@@ -745,6 +805,10 @@ impl BlendSurface {
                     compare_exact(u, t0, "a start as given, at an end of the range itself") == Ordering::Equal
                         || compare_exact(u, t1, "a start as given, at an end of the range itself") == Ordering::Equal
                 }
+                BlendStart::RunOuts(r) => {
+                    compare_exact(t0, r.start.0, "a start as given, inside the range") == Ordering::Less
+                        && compare_exact(r.start.0, t1, "a start as given, inside the range") == Ordering::Less
+                }
             },
             "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
         );
@@ -752,7 +816,7 @@ impl BlendSurface {
             BlendSection::Circular(law) if law.is_constant() => 0.0,
             BlendSection::Circular(_) => edge.length(t0, t1).map_err(|_| BlendSurfaceError::NoSection(t0))?,
         };
-        let surface = BlendSurface {
+        let mut surface = BlendSurface {
             left,
             right,
             section,
@@ -761,9 +825,29 @@ impl BlendSurface {
             t1,
             start,
             length,
+            run_outs: [None, None],
             fits: Arc::new(BlendFits::default()),
             placement: Transform::IDENTITY,
         };
+        if let BlendStart::RunOuts(r) = start {
+            for (k, end) in r.ends.iter().enumerate() {
+                if let Some(seeds) = end
+                    && surface.offset_collapses(*seeds)
+                {
+                    return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
+                }
+            }
+            let first = surface.first().map_err(|_| BlendSurfaceError::NoSection(r.start.0))?;
+            for (k, end) in r.ends.iter().enumerate() {
+                if let Some(seeds) = end {
+                    let limit = surface.run_out_section(k, *seeds, first);
+                    surface.run_outs[k] = Some(
+                        limit
+                            .map_err(|_| BlendSurfaceError::NoSection(if k == 0 { surface.t0 } else { surface.t1 }))?,
+                    );
+                }
+            }
+        }
         let failed = std::cell::Cell::new(None);
         let core = surface.fits.ahead.get(0, |_| match surface.core() {
             Ok(fit) => Some(fit),
@@ -776,6 +860,155 @@ impl BlendSurface {
             Some(_) => Ok(surface),
             None => Err(BlendSurfaceError::NoSection(failed.get().unwrap_or(t0))),
         }
+    }
+
+    /// Whether the ball at a run-out has no neighbours: at the point of the parameters `seeds` the offset of a support by
+    /// the radius collapses to a curve, the centre of curvature of a cylinder or a sphere of the radius of the ball. A mitre
+    /// of two rounds of the radius of the blend has such an end, the offsets of both being their axes; every ball then
+    /// lies on one point of the axes, and there is no path of the centre to march along. Asked first, since it costs two
+    /// evaluations against the failed Newtons of the continuation in the radius.
+    ///
+    /// # Cost
+    /// An evaluation of each support with its first derivatives.
+    fn offset_collapses(&self, seeds: [Vec2; 2]) -> bool {
+        let Ok(r) = self.radius(self.t0) else {
+            return false;
+        };
+        [0, 1].into_iter().any(|side| {
+            let Some(p) = self.support_point(side, seeds[side].x, seeds[side].y) else {
+                return false;
+            };
+            let s = self.sigma(side) * r[0];
+            let (du, dv) = (p.su + p.nu * s, p.sv + p.nv * s);
+            let speed = p.su.cross(p.sv).length();
+            // The area of the offset per area of the support is the product of 1 − s·κ over both principal directions.
+            classify(du.cross(dv).length() / speed, ANGULAR_RESOLUTION) != Comparison::Greater
+        })
+    }
+
+    /// The limit of the cross section at the run-out at u, if u is an end of the range where the surface runs out.
+    fn run_out_at(&self, u: f64) -> Option<&RunOutSection> {
+        [self.t0, self.t1]
+            .iter()
+            .zip(&self.run_outs)
+            .find_map(|(&end, limit)| limit.as_ref().filter(|_| same_parameter(u, end)))
+    }
+
+    /// Whether the supports become tangent at the end `k` of [t0, t1] (0 at t0, 1 at t1), where the band between the
+    /// contact curves closes in a point and the surface ends.
+    pub fn runs_out(&self, k: usize) -> bool {
+        self.run_outs[k].is_some()
+    }
+
+    /// The limit of the cross section at the end `k` of [t0, t1], where the supports touch in the point of the
+    /// parameters `seeds`: the system is singular there, its centre S + σ·r·n and contact points are known in closed
+    /// form, and the motion of the centre, of the circle and of the contact points are the limits of those of the cross
+    /// sections that come up to it. All of these are analytic in u across the end, though the Jacobian is not invertible
+    /// there, so they follow from [`RUN_OUT_END_RATE`] over cross sections beside the end, inside the span of the edge
+    /// that ends there.
+    ///
+    /// Decision: rates from differences at the run-out alone, against the rule of closed forms for the nodes of the fit
+    /// ([`Self::fit_over`]). The second order of the singular system would need the second fundamental forms of both
+    /// offset supports for the direction of the spine (the root of a quadratic form) and, for the frame of the circle,
+    /// its third order. Differences here decide no accuracy: every span of the fit is measured at its middle against an
+    /// exact cross section, and a worse rate at the end only halves the last span further. Rejected: stopping the fit
+    /// short of the end, which leaves a gap in the surface for a band that has no width there but a real extent.
+    ///
+    /// # Errors
+    /// [`SolveError`] where a cross section beside the end has no solution, or a support has a pole at `seeds`.
+    ///
+    /// # Cost
+    /// A march through the spans of the edge from `first` and through [`RUN_OUT_END_RATE`]`.len() − 1` cross sections.
+    fn run_out_section(&self, k: usize, seeds: [Vec2; 2], first: Solution) -> Result<RunOutSection, SolveError> {
+        let (end, breaks) = (
+            if k == 0 { self.t0 } else { self.t1 },
+            self.edge.spans(self.t0, self.t1),
+        );
+        let inner = if k == 0 { breaks[1] } else { breaks[breaks.len() - 2] };
+        let step = (inner - end) / RUN_OUT_SPAN_DIVISOR;
+        // Through the breaks between the start and the end of the range, then the cross sections beside the end from the
+        // far one in.
+        let mut towards: Vec<f64> = breaks
+            .iter()
+            .copied()
+            .filter(|&b| {
+                let between = |lo: f64, hi: f64| {
+                    compare_exact(lo, b, "a break of the edge against the end of a march") == Ordering::Less
+                        && compare_exact(b, hi, "a break of the edge against the end of a march") == Ordering::Less
+                };
+                if k == 0 {
+                    between(end + step, first.u)
+                } else {
+                    between(first.u, end + step)
+                }
+            })
+            .collect();
+        if k == 0 {
+            towards.reverse();
+        }
+        let mut at = first;
+        for u in towards {
+            at = self.march(&at, u, 0)?;
+        }
+        let count = RUN_OUT_END_RATE.len() - 1;
+        let mut beside: Vec<Solution> = Vec::with_capacity(count);
+        for j in (1..=count).rev() {
+            at = self.march(&at, end + step * j as f64, 0)?;
+            beside.push(at);
+        }
+        beside.reverse();
+        let place = |side: usize| {
+            let near = Vec2::new(beside[0].x[2 * side], beside[0].x[2 * side + 1]);
+            self.support_unrolled(side, seeds[side], near)
+        };
+        let (a_uv, b_uv) = (place(0), place(1));
+        let a = self.support_point(0, a_uv.x, a_uv.y).ok_or(SolveError::Singular)?;
+        let b = self.support_point(1, b_uv.x, b_uv.y).ok_or(SolveError::Singular)?;
+        let r = self.radius(end)?;
+        let rate_of = |at_end: Vec3, of: &dyn Fn(&Solution) -> Vec3| {
+            let sum = beside
+                .iter()
+                .zip(&RUN_OUT_END_RATE[1..])
+                .fold(at_end * RUN_OUT_END_RATE[0], |sum, (s, &c)| sum + of(s) * c);
+            sum * (1.0 / step)
+        };
+        let x = [a_uv.x, a_uv.y, b_uv.x, b_uv.y];
+        let rate = std::array::from_fn(|i| {
+            let sum = beside
+                .iter()
+                .zip(&RUN_OUT_END_RATE[1..])
+                .fold(x[i] * RUN_OUT_END_RATE[0], |sum, (s, &c)| sum + s.x[i] * c);
+            sum / step
+        });
+        let ball = a.point + a.normal * (self.sigma(0) * r[0]);
+        let solution = Solution {
+            u: end,
+            x,
+            rate,
+            ball,
+            // The ball stays on both offsets of the supports, so it moves in their common tangent plane: what the
+            // differences leave along the normal would tilt the plane of the circle.
+            ball_rate: {
+                let moved = rate_of(ball, &|s| s.ball);
+                moved - a.normal * a.normal.dot(moved)
+            },
+            radius: r[0],
+            radius_rate: r[1],
+            radius_accel: r[2],
+            contacts: [a.point, b.point],
+            contact_rates: [
+                rate_of(a.point, &|s| s.contacts[0]),
+                rate_of(b.point, &|s| s.contacts[1]),
+            ],
+        };
+        let rate = beside
+            .iter()
+            .zip(&RUN_OUT_END_RATE[1..])
+            .try_fold(self.fit_point(&solution)? * RUN_OUT_END_RATE[0], |sum, (s, &c)| {
+                Ok::<_, SolveError>(sum + self.fit_point(s)? * c)
+            })?
+            * (1.0 / step);
+        Ok(RunOutSection { solution, rate })
     }
 
     /// The left support.
@@ -997,6 +1230,9 @@ impl BlendSurface {
     /// which measures the jump but does not undo it; rejecting a chunk by the error of the contact points it carries
     /// ([`Self::contact_error`]), which comes after the chunk is built.
     fn solve(&self, u: f64, x0: [f64; 4]) -> Result<Solution, SolveError> {
+        if let Some(limit) = self.run_out_at(u) {
+            return Ok(limit.solution);
+        }
         let r = self.radius(u)?;
         let (lower, upper) = self.bounds(&x0);
         let start = std::array::from_fn(|i| {
@@ -1017,6 +1253,22 @@ impl BlendSurface {
             upper,
             CORRECTOR_TARGET,
         )?;
+        // Beside a run-out the system is conditioned like the inverse of the opening, which multiplies what is left of
+        // the residual in the solution. Where the rounding of the supports allows no less, the solution above stands.
+        let x = match self.start {
+            BlendStart::RunOuts(_) => Newton::solve(
+                |x: &[f64; 4]| match self.system(u, x, r) {
+                    Some((value, jacobian, _, _)) => (value, jacobian),
+                    None => ([f64::NAN; 4], [[0.0; 4]; 4]),
+                },
+                x,
+                lower,
+                upper,
+                RUN_OUT_CORRECTOR_TARGET,
+            )
+            .unwrap_or(x),
+            BlendStart::Edge(_) | BlendStart::Section(..) => x,
+        };
         let on_sheet = |side: usize| {
             let near = Vec2::new(start[2 * side], start[2 * side + 1]);
             self.support_unrolled(side, Vec2::new(x[2 * side], x[2 * side + 1]), near)
@@ -1049,8 +1301,11 @@ impl BlendSurface {
     fn march(&self, from: &Solution, u: f64, depth: usize) -> Result<Solution, SolveError> {
         let du = u - from.u;
         let predicted = std::array::from_fn(|i| from.x[i] + from.rate[i] * du);
+        // Towards a run-out the two balls that touch both supports come together: the other one has no cross section,
+        // since the contact points lie on the wrong sides of its shoulder, and a step that lands on it is too long.
+        let runs_out = matches!(self.start, BlendStart::RunOuts(_));
         let solved = self.solve(u, predicted).and_then(|s| {
-            if self.follows(from, &s) {
+            if self.follows(from, &s) && (!runs_out || self.cross_section(&s).is_ok()) {
                 Ok(s)
             } else {
                 Err(SolveError::NotConverged)
@@ -1126,11 +1381,12 @@ impl BlendSurface {
 
     /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
     fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<Solution, SolveError> {
-        let seeds = match self.start {
+        let (at, seeds) = match self.start {
             BlendStart::Section(u, [a, b]) => return self.solve(u, [a.x, a.y, b.x, b.y]),
-            BlendStart::Edge(seeds) => seeds,
+            BlendStart::Edge(seeds) => (self.t0, seeds),
+            BlendStart::RunOuts(r) => r.start,
         };
-        let r = self.radius(self.t0)?;
+        let r = self.radius(at)?;
         let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         let (lower, upper) = self.bounds(&x);
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
@@ -1145,7 +1401,7 @@ impl BlendSurface {
                 )
             });
             x = Newton::solve(
-                |x: &[f64; 4]| match self.system(self.t0, x, rk) {
+                |x: &[f64; 4]| match self.system(at, x, rk) {
                     Some((value, jacobian, _, _)) => (value, jacobian),
                     None => ([f64::NAN; 4], [[0.0; 4]; 4]),
                 },
@@ -1155,12 +1411,12 @@ impl BlendSurface {
                 CORRECTOR_TARGET,
             )?;
             if Trace::records_steps()
-                && let Some((_, _, _, ball)) = self.system(self.t0, &x, rk)
+                && let Some((_, _, _, ball)) = self.system(at, &x, rk)
             {
                 grown.push(ball);
             }
         }
-        self.solve(self.t0, x)
+        self.solve(at, x)
     }
 
     /// What a step draws of one solution: the centre, the contact points and the cross section through them.
@@ -1264,6 +1520,9 @@ impl BlendSurface {
     /// # Cost
     /// That of [`Self::accelerations`] and a first derivative of the edge.
     fn section_rate(&self, s: &Solution) -> Result<SectionPoint, SolveError> {
+        if let Some(limit) = self.run_out_at(s.u) {
+            return Ok(limit.rate);
+        }
         let (_, ball_accel) = self.accelerations(s)?;
         let (r, r1, r2) = (s.radius, s.radius_rate, s.radius_accel);
         let speed = s.ball_rate.length();
@@ -1340,15 +1599,24 @@ impl BlendSurface {
         };
         let (vl, vr) = (place(s.contacts[0]), place(s.contacts[1]));
         // Each contact point on its side of the shoulder by more than the linear resolution along the circle (the
-        // place times the radius); within it the point lies at the shoulder, and the sides are not decided.
+        // place times the radius); within it the point lies at the shoulder, and the sides are not decided, unless the
+        // surface runs out, where both contact points come up to the shoulder.
         let left = classify(vl * rho, LINEAR_RESOLUTION);
         let right = classify(vr * rho, LINEAR_RESOLUTION);
+        let runs_out = matches!(self.start, BlendStart::RunOuts(_));
         match (left, right) {
             (Comparison::Less, Comparison::Greater) => {}
+            (Comparison::Less | Comparison::Within, Comparison::Greater | Comparison::Within) if runs_out => {}
             (Comparison::Within | Comparison::Greater, _) | (_, Comparison::Less | Comparison::Within) => {
                 return Err(SolveError::NotConverged);
             }
         }
+        // At the run-out itself both contact points lie at the shoulder by definition, with what rounding leaves of it.
+        let (vl, vr) = if self.run_out_at(s.u).is_some() {
+            (0.0, 0.0)
+        } else {
+            (vl, vr)
+        };
         Ok(CrossSection {
             ball: s.ball,
             centre,
@@ -1387,6 +1655,39 @@ impl BlendSurface {
     fn deviation(f: SectionPoint, e: SectionPoint) -> f64 {
         let (dx, dy) = (f.x - e.x, f.y - e.y);
         (f.centre - e.centre).length() + sqrt(dx.dot(dx) + dy.dot(dy))
+    }
+
+    /// The deviation of the fitted point `f` from the exact solution `s`: [`Self::deviation`], and on a surface that runs
+    /// out how far the fitted circle lies from the ball of `s`, at both contact points and between them.
+    ///
+    /// Decision: beside a run-out the band decides, not the whole circle. The motion of the ball is the solution of a
+    /// system conditioned like the inverse of the opening, so the plane of the circle turns freely about the common normal
+    /// of the supports as the band closes: within 10⁻⁵ of the end of a round of r = 2 the deviation of the circle grew to
+    /// 10⁻² mm, with the contact points it carries right within 10⁻⁹, and the fit halved its last span to its limit. On the
+    /// narrow band that turn moves nothing, since the band lies at the shoulder, where the axis of the turn pierces the
+    /// circle. The contact points are measured as anywhere ([`Self::contact_deviation`]). Rejected: the closed form of the
+    /// plane beside the end, which the differences at the end already give only at the end itself.
+    ///
+    /// # Errors
+    /// Those of the point of the fit of `s` ([`Self::fit_point`]).
+    ///
+    /// # Cost
+    /// An exact cross section at hand; on a surface that runs out three points of the circle.
+    fn section_deviation(&self, f: SectionPoint, s: &Solution) -> Result<f64, SolveError> {
+        if !matches!(self.start, BlendStart::RunOuts(_)) {
+            return Ok(BlendSurface::deviation(f, self.fit_point(s)?));
+        }
+        let c = self.cross_section(s)?;
+        let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
+        let off = |v: f64| {
+            let (sin_v, cos_v) = sin_cos(v);
+            ((f.centre + f.x * cos_v + f.y * sin_v).dist(s.ball) - s.radius).abs()
+        };
+        Ok(largest_exact(
+            [off(vl), off((vl + vr) / 2.0)],
+            off(vr),
+            "distances of a band from a ball, the largest of which bounds it; a tie changes nothing",
+        ))
     }
 
     /// Why the range of u ends at a solution, or nothing if its cross section counts: [`DomainLimit::ModelExtent`]
@@ -1463,6 +1764,28 @@ impl BlendSurface {
             }
         }
         (marched, None)
+    }
+
+    /// The solutions at `breaks` marched from `start`, which lies between two of them, towards both ends
+    /// ([`Self::march_breaks`]); `start` comes first, and a march that stops ends the list.
+    ///
+    /// # Cost
+    /// A march and a cross section per break.
+    fn march_both_ways(&self, breaks: &[f64], start: Solution) -> (Vec<Solution>, Option<(f64, DomainLimit)>) {
+        let beyond = |b: &f64, sign: Ordering| {
+            compare_exact(*b, start.u, "a break of the edge against the place of the start") == sign
+        };
+        let mut below: Vec<f64> = breaks.iter().copied().filter(|b| beyond(b, Ordering::Less)).collect();
+        below.push(start.u);
+        let mut above = vec![start.u];
+        above.extend(breaks.iter().copied().filter(|b| beyond(b, Ordering::Greater)));
+        let (mut marched, stop) = self.march_breaks(&below, start);
+        if stop.is_some() {
+            return (marched, stop);
+        }
+        let (upper, stop) = self.march_breaks(&above, start);
+        marched.extend(upper.into_iter().skip(1));
+        (marched, stop)
     }
 
     /// A fit over [lo, hi] through exact cross sections, joined at the end of `marched[0]` to `join` if given: the
@@ -1613,7 +1936,7 @@ impl BlendSurface {
                 let u = w[0].middle(w[1]).t(&breaks);
                 let s = exact(u)?;
                 let fitted = spline.eval(u);
-                let deviation = BlendSurface::deviation(fitted, self.fit_point(&s)?);
+                let deviation = self.section_deviation(fitted, &s)?;
                 let [left, right] = self.contact_deviation(&fitted, &s);
                 error = larger_exact(
                     error,
@@ -1714,10 +2037,15 @@ impl BlendSurface {
         let at = match self.start {
             BlendStart::Edge(_) => self.t0,
             BlendStart::Section(u, _) => u,
+            BlendStart::RunOuts(r) => r.start.0,
         };
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
-        let (marched, stop) = self.march_breaks(&self.edge.spans(self.t0, self.t1), first);
+        let breaks = self.edge.spans(self.t0, self.t1);
+        let (marched, stop) = match self.start {
+            BlendStart::RunOuts(_) => self.march_both_ways(&breaks, first),
+            BlendStart::Edge(_) | BlendStart::Section(..) => self.march_breaks(&breaks, first),
+        };
         Trace::step(Module::Geometry, "procedural.march", || {
             let stride = (marched.len() / DRAWN_STATIONS).max(1);
             let mut values = vec![line("centre.path", marched.iter().map(|s| s.ball).collect())];
@@ -1827,7 +2155,7 @@ impl BlendSurface {
     /// chunks doubled up to [`BLEND_MAX_CHUNKS`], the last some 2¹⁹ ranges of the edge long, and the first question
     /// for the whole domain (the layout of a face on the blend) fitted it hundreds of thousands of times around.
     fn chunk(&self, ahead: bool, k: usize, previous: &SectionFit) -> Option<SectionFit> {
-        if previous.limit.is_some() || k > BLEND_MAX_CHUNKS {
+        if previous.limit.is_some() || k > BLEND_MAX_CHUNKS || self.run_outs[usize::from(ahead)].is_some() {
             return None;
         }
         let (inner, mut outer) = self.chunk_range(ahead, k);
@@ -2276,6 +2604,13 @@ impl BlendSurface {
     /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
     /// forward everywhere passes.
     ///
+    /// Decision: a surface that runs out is checked at its contact points only. Its band closes at a run-out, so that
+    /// no blend beside it takes over and nothing cuts it between its contact curves, and it goes through a fold of its
+    /// shoulder as the rolled surface: the round of r = 20 of two tubes of 7.25 mm that meet in a T has a path of the
+    /// centre of radius 19.27 at the middle of each edge, and the cross curve of the reference there passes through the
+    /// shoulder of the full circle (13.108 from the axes) without a crease. Rejected: trimming the shoulder at the
+    /// crease, a cut of the sheet with itself between its rims, which that reference does not have.
+    ///
     /// # Cost
     /// Per knot an exact cross section and the first derivatives of the fit.
     pub fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
@@ -2288,12 +2623,21 @@ impl BlendSurface {
                 return false;
             };
             let rate = self.fitted(u, 1)[1];
-            let forward =
-                Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)).range(c.contacts[0].v, c.contacts[1].v);
+            let wave = Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a));
+            let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
+            let forward = if matches!(self.start, BlendStart::RunOuts(_)) {
+                smaller_exact(
+                    wave.range(vl, vl).lo(),
+                    wave.range(vr, vr).lo(),
+                    "the motion at both contact points, the smaller of which decides; a tie changes nothing",
+                )
+            } else {
+                wave.range(vl, vr).lo()
+            };
             // The band folds where it does not move forward. u runs along the spine as a length, so the motion per u
             // is a ratio of lengths, the sine of an angle: below the angular resolution the band stands still, which
             // folds as well.
-            match classify(forward.lo(), ANGULAR_RESOLUTION) {
+            match classify(forward, ANGULAR_RESOLUTION) {
                 Comparison::Greater => false,
                 Comparison::Less | Comparison::Within => true,
             }
@@ -3510,6 +3854,90 @@ mod tests {
                 let m = b.normal(u, c.contacts[i].v);
                 assert!(n.cross(m).length() < 1e-5, "G1 at the {side:?} support at {u}");
             }
+        }
+    }
+
+    /// The surface along the half of the ellipse where two cylinders of radius `tube`, about the axes x and y, cross with
+    /// z ≥ 0 or z ≤ 0 on the side x, y > 0, from the top of one to its bottom: the supports touch at both ends, a T of two
+    /// tubes.
+    fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
+        let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+        let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+        let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+        // The ellipse in the plane x = y, its minor axis along −z at t = π/2.
+        let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
+        let edge = Curve::Ellipse(crate::Ellipse::new(plane, tube * sqrt(2.0), tube));
+        let (t0, t1) = (-PI / 2.0, PI / 2.0);
+        let ends = |t: f64| seeds(&along_y, &along_x, &edge, t);
+        let start = (0.0, ends(0.0));
+        let (first, last) = (ends(t0), ends(t1));
+        BlendSurface::new(
+            BlendSupport::Surface(along_y, NormalSide::Positive),
+            BlendSupport::Surface(along_x, NormalSide::Positive),
+            circular(Law::Constant(r)),
+            edge,
+            t0,
+            t1,
+            BlendStart::RunOuts(BlendRunOuts {
+                start,
+                ends: [Some(first), Some(last)],
+            }),
+        )
+        .expect("a ball fits along the whole edge")
+    }
+
+    #[test]
+    fn a_ball_between_two_tubes_runs_out_where_they_touch() {
+        let (tube, r) = (7.25, 10.0);
+        let b = tubes_in_a_t(tube, r);
+        let (t0, t1) = b.range();
+        assert!(b.runs_out(0) && b.runs_out(1));
+        for t in [t0, t1] {
+            let c = b.section_at(t).expect("the limit is a cross section");
+            let touch = c.contacts[0].position;
+            assert!(touch.dist(c.contacts[1].position) < LINEAR_RESOLUTION);
+            assert!(c.ball.dist(touch) - r < LINEAR_RESOLUTION);
+            assert!(c.contacts[0].v.abs() < ANGULAR_RESOLUTION && c.contacts[1].v.abs() < ANGULAR_RESOLUTION);
+        }
+        // Everywhere the ball lies on the offset of both cylinders, in the plane of the ellipse, and the band between its
+        // contact points on the ball: the rolled surface, by its definition.
+        for i in 0..=32 {
+            let u = t0 + (t1 - t0) * f64::from(i) / 32.0;
+            let m = b.circle(u);
+            let c = b.section_at(u).expect("a cross section along the edge");
+            let (x, y, z) = (c.ball.x, c.ball.y, c.ball.z);
+            assert!((sqrt(x * x + z * z) - tube - r).abs() < CARRIED_CONTACT_ACCURACY);
+            assert!((sqrt(y * y + z * z) - tube - r).abs() < CARRIED_CONTACT_ACCURACY);
+            assert!((x - y).abs() < CARRIED_CONTACT_ACCURACY);
+            assert!((m.at(0.0).dist(c.ball) - r).abs() < FIT_MATCH);
+            let span = c.contacts[1].v - c.contacts[0].v;
+            assert!(
+                span > -ANGULAR_RESOLUTION,
+                "the contact points keep their order: {span}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_surface_that_runs_out_has_nothing_beyond_that_end() {
+        let b = tubes_in_a_t(7.25, 10.0);
+        let (t0, t1) = b.range();
+        let region = Box2::new(Vec2::new(t0 - 1.0, -PI), Vec2::new(t1 + 1.0, PI));
+        let domain = b.domain(region);
+        assert_eq!(domain.range.min.x, t0);
+        assert_eq!(domain.range.max.x, t1);
+        assert_eq!(domain.limit(SurfaceSide::UMin), Some(DomainLimit::NoSection));
+        assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::NoSection));
+    }
+
+    #[test]
+    fn a_surface_that_runs_out_is_regular_at_that_end() {
+        let b = tubes_in_a_t(7.25, 10.0);
+        let (t0, t1) = b.range();
+        for u in [t0, t1] {
+            let d = b.derivatives(u, 0.0, 1);
+            assert!(d.at(1, 0).length() > ANGULAR_RESOLUTION);
+            assert!(d.at(0, 1).length() > ANGULAR_RESOLUTION);
         }
     }
 

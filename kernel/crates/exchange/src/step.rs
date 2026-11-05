@@ -875,13 +875,14 @@ impl Reader<'_> {
         )?;
         let list =
             Attributes::new(surface, number, "rows of control points").nested(position::SPLINE_SURFACE_POINTS)?;
-        let rows: Vec<Vec<Vec3>> = (0..list.parameters.len())
+        let mut rows: Vec<Vec<Vec3>> = (0..list.parameters.len())
             .map(|i| self.points(list.nested(i)?.named("control points")))
             .collect::<Result<_, _>>()?;
         let columns = rows.first().map_or(0, Vec::len);
         if rows.iter().any(|row| row.len() != columns) {
             return Err(StepError::Malformed(number, "rows of control points of equal length"));
         }
+        collapse_poles(&mut rows);
         let weights: Vec<Vec<f64>> = match instance.part("RATIONAL_B_SPLINE_SURFACE") {
             Some(rational) => {
                 let list = Attributes::new(rational, number, "rows of weights").nested(position::WEIGHTS)?;
@@ -977,6 +978,43 @@ fn spline_degree(parameters: &[Parameter], index: usize, number: u64) -> Result<
             usize::try_from(d).map_err(|_| StepError::Malformed(number, "a degree"))
         }
         _ => Err(StepError::Malformed(number, "the degree of a B-spline")),
+    }
+}
+
+/// Makes every side of a net of control points that a file states as one point up to its rounding exactly that point:
+/// a file writes the digits of its own computation, while a surface knows a pole by a side of one point and divides its
+/// vanishing normal out only there.
+///
+/// # Preconditions
+/// All rows have the same length.
+///
+/// # Cost
+/// O(rows + columns) distances, with a list of indices per side.
+fn collapse_poles(rows: &mut [Vec<Vec3>]) {
+    let (Some(last_row), Some(last_column)) = (
+        rows.len().checked_sub(1),
+        rows.first().and_then(|r| r.len().checked_sub(1)),
+    ) else {
+        return;
+    };
+    let along_columns = |row: usize| (0..=last_column).map(move |j| (row, j)).collect::<Vec<_>>();
+    let along_rows = |column: usize| (0..=last_row).map(move |i| (i, column)).collect::<Vec<_>>();
+    for side in [
+        along_columns(0),
+        along_columns(last_row),
+        along_rows(0),
+        along_rows(last_column),
+    ] {
+        let (i, j) = side[0];
+        let first = rows[i][j];
+        if side
+            .iter()
+            .all(|&(k, l)| rows[k][l].coincides(first, LINEAR_RESOLUTION))
+        {
+            for &(k, l) in &side {
+                rows[k][l] = first;
+            }
+        }
     }
 }
 
@@ -1490,6 +1528,30 @@ mod tests {
     /// The reader of an instance file with the given extra instances, for the geometry alone.
     fn geometry(data: &str) -> Part21 {
         Part21::parse(file(data).as_bytes()).expect("parses")
+    }
+
+    /// A bilinear triangle: the row at the end of u is one point up to rounding, the net otherwise regular.
+    #[test]
+    fn a_side_of_one_point_up_to_rounding_is_a_pole() {
+        let net = |end: f64| {
+            format!(
+                "#10=CARTESIAN_POINT('',(0.,0.,0.));\n#11=CARTESIAN_POINT('',(1.,0.,0.));\n\
+                 #12=CARTESIAN_POINT('',(0.,1.,0.));\n#13=CARTESIAN_POINT('',({end:?},1.,0.));\n\
+                 #5=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#10,#11),(#12,#13)),.UNSPECIFIED.,.F.,.F.,.F.,\
+                 (2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);\n"
+            )
+        };
+        let file = geometry(&net(LINEAR_RESOLUTION / 10.0));
+        let (Surface::Nurbs(surface), _) = reader(&file).surface(5).expect("reads") else {
+            panic!("a NURBS surface");
+        };
+        assert_eq!(surface.poles(), [false, true, false, false]);
+        // A side longer than the resolution is a side: the net stays what the file says, and its normal vanishes nowhere.
+        let file = geometry(&net(0.25));
+        let (Surface::Nurbs(surface), _) = reader(&file).surface(5).expect("reads") else {
+            panic!("a NURBS surface");
+        };
+        assert_eq!(surface.poles(), [false; 4]);
     }
 
     fn reader(file: &Part21) -> Reader<'_> {
