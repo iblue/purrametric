@@ -1,0 +1,27 @@
+description = "Library part 00140304: two square bosses on one wall, rounded all around with half their width at the foot. The wall grows over the foot up to a chain of cuts inscribed in the loop of the foot, and each loop takes the chain through its own vertices."
+
+# Checked by hand: each long edge of the bars 3 × 3 × 10 and 3 × 3 × 7.5 loses the spandrel (1 - π/4) r² at r = 1.5,
+# four to a bar: (9 - 2.25 π)(10 + 7.5) = 33.80 of the 477.5 before, 443.70. The bars have become cylinders, whose
+# foot is the circle inscribed in their square; the wall grows up to it.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 16
+vertices = 8
+genus = 0
+volume = 443.7002107350981
+area = 516.9336143134643
+centroid = [-5.36760518957676, -1.8021932055976206, 0.000000000000000003575061500092713]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 79.99999999999994
+area = 112.0
+centroid = [8.34713277220727, 0.00000000000000007045145716810813, 0.0]

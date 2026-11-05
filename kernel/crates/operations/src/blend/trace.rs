@@ -3053,7 +3053,7 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
-fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
+pub(super) fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
     match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
         Convexity::Convex(_) => !convex,
         Convexity::Concave(_) => convex,
