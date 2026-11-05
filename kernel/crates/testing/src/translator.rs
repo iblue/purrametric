@@ -20,8 +20,8 @@
 //!   plane; for a fillet: every face that derives from what it names.
 //! - The `CAP_EDGE` of an extrude or a revolve from entities: the edges between the face `Side` from the entities
 //!   and the face `Start` or `End` they bound; the `SWEPT_EDGE` from entities: the edges between two faces `Side`,
-//!   one of the feature, each from some of the entities and both together from all (an entity lying on another
-//!   gives a face from both, the edges of a boolean faces of two features). `COPY`, `MERGE`, `SPLIT` of a boolean:
+//!   each from some of the entities and both together from all (an entity lying on another gives a face from both).
+//!   `COPY`, `MERGE`, `SPLIT` of a boolean:
 //!   the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
 //! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
 //!
@@ -1151,7 +1151,12 @@ impl Builder<'_> {
             for d in derived()? {
                 pairs.extend(self.edge_criteria(d)?);
             }
-            return self.told_pieces(pairs, data);
+            let of_tool = |q: &Expr| match q {
+                Expr::Call(_, a) => a.first().and_then(Expr::feature_id).is_some_and(|(i, _)| i == id),
+                _ => false,
+            };
+            let edge_of_tool = derived()?.into_iter().all(of_tool);
+            return self.told_pieces(pairs, data, edge_of_tool, &of_tool);
         }
         if op.ends_with("opBoolean") && kind == Some("INTERSECT") {
             let [a, b] = derived()?[..] else {
@@ -1227,6 +1232,14 @@ impl Builder<'_> {
     /// rounded the piece of an edge beyond a slot too, a face more than the reference. Rejected: a choice by position
     /// along the edge, which the query does not name.
     ///
+    /// Decision: `edge_of_tool` says that the derived edge belongs to the tool of the boolean; `of_tool` tells that of
+    /// a query. Where the face that `topologyDisambiguationEdgeConnected` names lies on a body the tool was added to, a
+    /// piece of the edge of the tool stays beside its own swept face and that face only tells which piece, the one that
+    /// touches it. What the tool lost against that face is no edge of the tool any more: library part 00490262 adds a
+    /// plate to the end face of a revolved body, and of the edge of the plate along that face its reference rounds the
+    /// piece beyond the rim of the end face, not the piece on it. Rejected: the piece on that face as for an edge of the
+    /// older body (00180610), which rounds the piece the reference leaves alone.
+    ///
     /// # Errors
     /// [`TranslationError::Syntax`] if a piece the data keeps has no name.
     ///
@@ -1236,6 +1249,8 @@ impl Builder<'_> {
         &self,
         mut pairs: Vec<EdgeCriterion>,
         data: Option<&Expr>,
+        edge_of_tool: bool,
+        of_tool: &dyn Fn(&Expr) -> bool,
     ) -> Result<Vec<EdgeCriterion>, TranslationError> {
         let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
             return Ok(pairs);
@@ -1255,6 +1270,13 @@ impl Builder<'_> {
                 continue;
             }
             let told: Vec<EdgeCriterion> = match kind.as_str() {
+                "topologyDisambiguationEdgeConnected" if edge_of_tool && !queries.iter().any(of_tool) => pairs
+                    .iter()
+                    .map(|pair| EdgeCriterion::Touching {
+                        edges: Box::new(pair.clone()),
+                        faces: faces.clone(),
+                    })
+                    .collect(),
                 "topologyDisambiguationEdgeConnected" => pairs
                     .iter()
                     .map(|pair| match pair {
@@ -2548,8 +2570,15 @@ struct FaceCriterion {
 enum EdgeCriterion {
     /// One face meets one of the first criteria, the other one of the second.
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
-    /// Both faces are faces `Side` (or merged from such faces), the first of one of `creators`, each from some of
-    /// `entities` and both together from all.
+    /// Both faces are faces `Side` (or merged from such faces) of one of `creators`, each from some of `entities` and
+    /// both together from all.
+    ///
+    /// Decision: both of `creators`. A face of an older feature from the same entity is another face: the wall of the
+    /// tool that lay against it is gone, and with it the edge the query names, which the boolean replaced by an edge
+    /// between that face and the wall beside it. Library part 00490262 adds a plate to the end face of a revolved
+    /// body, both from the same line of the sketch, and its reference does not round the edge where the plate meets
+    /// that end face. Measured on the library: that part and 00582579 change, no other. Rejected: the first of
+    /// `creators` alone, which named that edge.
     Sides { creators: Vec<Name>, entities: Vec<Name> },
     /// An edge of `edges` that touches a face of `faces`, at least at a vertex.
     Touching {
@@ -2581,10 +2610,10 @@ impl EdgeCriterion {
             EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::Sides { creators, entities } => {
-                // The sources of the parts of a face (all of them of the entities) that are faces `Side`, of one of
-                // the creators where `own`: a face a boolean merged from the sides of entities in a row, e.g. two
-                // lines on one cone, counts with the parts the query names.
-                let sources = |name: &Name, own: bool| {
+                // The sources of the parts of a face (all of them of the entities) that are faces `Side` of one of the
+                // creators: a face a boolean merged from the sides of entities in a row, e.g. two lines on one cone,
+                // counts with the parts the query names.
+                let sources = |name: &Name| {
                     let mut from: Vec<Name> = Vec::new();
                     for part in face_parts(name) {
                         if let NameBody::Created {
@@ -2592,7 +2621,7 @@ impl EdgeCriterion {
                             role: Token::Side,
                             sources,
                         } = part.body()
-                            && (!own || creators.contains(c))
+                            && creators.contains(c)
                             && !sources.is_empty()
                             && sources.iter().all(|s| entities.contains(s))
                         {
@@ -2601,7 +2630,7 @@ impl EdgeCriterion {
                     }
                     (!from.is_empty()).then_some(from)
                 };
-                let (Some(x), Some(y)) = (sources(a, true), sources(b, false)) else {
+                let (Some(x), Some(y)) = (sources(a), sources(b)) else {
                     return false;
                 };
                 entities.iter().all(|e| x.contains(e) || y.contains(e))
@@ -4628,6 +4657,63 @@ mod tests {
         assert!(translation.result.is_ok(), "{:?}", translation.result.err());
         let spandrel = 1.0 - std::f64::consts::PI / 4.0;
         assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
+    }
+
+    #[test]
+    fn a_tool_keeps_only_the_edges_it_did_not_lose_against_the_body_it_is_added_to() {
+        // The block A of x 0..10, y 0..10, height 10, and added to its side x = 0, from the same line E3, the plate B of
+        // x −5..0, y 2..15, height 5. Where they touch, the walls from E3 cancel. Of the cap edge of B along E3 only the
+        // piece y 10..15 stays an edge of B, between its cap and its own wall, as the reference of library part
+        // 00490262 rounds it; the piece along the wall of A is the foot of B on A. The side edge of B between E3 and E4
+        // at y = 2 lost its wall the same way: it names nothing, also where the wall of A meets the wall of B from E4.
+        let sketch = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{}skSolve(sketch);",
+            lines(&[
+                ("E0", (0.0, 0.0), (10.0, 0.0)),
+                ("E1", (10.0, 0.0), (10.0, 10.0)),
+                ("E2", (10.0, 10.0), (0.0, 10.0)),
+                ("E3", (0.0, 15.0), (0.0, 0.0)),
+                ("E4", (0.0, 2.0), (-5.0, 2.0)),
+                ("E5", (-5.0, 2.0), (-5.0, 15.0)),
+                ("E6", (-5.0, 15.0), (0.0, 15.0)),
+            ]),
+        );
+        let plate = format!(
+            "extrude(context, id + \"F3\", {{\"entities\" : {}, \"operationType\" : NewBodyOperationType.ADD, \
+             \"depth\" : 5 * mm}});",
+            imprint("E5", -1.0)
+        );
+        let of_plate = |query: String| query.replace("F1.opExtrude", "F3.opExtrude");
+        let cap = of_plate(extrude_query("CAP_EDGE", "EDGE", &["E3"], ", \"isStart\" : false"));
+        let wall_of_block = extrude_query("SWEPT_FACE", "FACE", &["E3"], "");
+        let piece = format!(
+            "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", EDGE, {{\"disambiguationData\" : \
+             [topologyDisambiguationEdgeConnected([{wall_of_block}])], \"derivedFrom\" : {cap}}})"
+        );
+        let lost = of_plate(extrude_query("SWEPT_EDGE", "EDGE", &["E3", "E4"], ""));
+        let program = format!(
+            "{sketch}\n{}\n{plate}\n{}",
+            extrude("F1", &imprint("E1", 1.0), 10.0),
+            fillet(&[piece, lost], 1.0, "")
+        );
+        let translation = translate(&program).expect("translated");
+        let at = translation.part.features().len() - 1;
+        let state = translation.part.state_before(at).expect("the state before the fillet");
+        let Feature::Fillet(round) = &translation.part.features()[at] else {
+            panic!("the last feature is the fillet");
+        };
+        let targets = &round.sets()[0].targets;
+        assert_eq!(targets.len(), 1, "only the piece beyond the block");
+        let hits = targets[0].resolve(state, Need::One).expect("resolved").hits;
+        let [Located::Edge(edge)] = hits[..] else {
+            panic!("an edge");
+        };
+        let middle = state.world().edge(edge).middle();
+        assert!(
+            middle.dist(Vec3::new(0.0, 12.5, 5.0)) < 1e-9,
+            "the piece y 10..15 at the height of the plate, got {middle:?}"
+        );
     }
 
     #[test]
