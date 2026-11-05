@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{BlendSection, CurveEval};
+use pm_geometry::{BlendSection, CurveEval, Surface};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
     part_bounds,
@@ -243,7 +243,8 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// faces that is not smooth and opens to the same side at `v`; its tangent continues that of `e` (the angle between
 /// them times the lever L = r / cos(φ/2) at most the tolerance of `v`, at least the angular resolution, with φ the
 /// opening there: by that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
-/// joins one across a smooth edge at `v`; and every other edge at `v` is smooth, a change of support and not an end.
+/// joins one across a smooth edge at `v`, and every other edge at `v` is smooth, a change of support and not an end; or
+/// both faces of `f` lie on the supports of `e`, whatever else ends at `v`.
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
 /// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
 fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
@@ -287,6 +288,18 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
                 && smooth_at_joint(x)
         })
     };
+    // Both faces of `f` on the supports of `e`: the blend goes on along them, and what else ends at `v` parts the supports
+    // there at most, as a hole does that crosses a contact curve (the rim of a hole touching the chain, a slot across the
+    // rim of a plate, each cutting the edge in two). Rejected: asking for edges along the chain only, which leaves out a
+    // slot, whose walls meet the rim across it, in the same blend.
+    let tol = world.vertex(v).tolerance();
+    let on_a_support = |face: FaceId| {
+        fe.iter()
+            .any(|&g| g == face || same_support(world.face(g).surface(), world.face(face).surface(), radius, tol))
+    };
+    if ff.iter().all(|&g| on_a_support(g)) {
+        return true;
+    }
     if !ff.iter().all(|&g| fe.contains(&g) || smooth_neighbours(g)) {
         return false;
     }
@@ -294,6 +307,23 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
         .vertex(v)
         .edges()
         .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
+}
+
+/// Whether two surfaces are one support of a blend of the radius `radius`: equal, or planes that coincide within `tol`
+/// over that lever. Two faces of one plane made by different features differ by rounding in their frames.
+///
+/// # Cost
+/// O(1).
+fn same_support(a: &Surface, b: &Surface, radius: f64, tol: f64) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Surface::Plane(p), Surface::Plane(q)) = (a, b) else {
+        return false;
+    };
+    let (n, m) = (p.frame().z(), q.frame().z());
+    n.is_parallel_within(m, radius, tol)
+        && classify((q.frame().origin() - p.frame().origin()).dot(n), tol) == Comparison::Within
 }
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
