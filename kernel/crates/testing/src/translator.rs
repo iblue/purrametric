@@ -1036,7 +1036,9 @@ impl Builder<'_> {
             let hits = match query {
                 Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query)?,
                 Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("FACE".to_string())) => {
-                    self.faces_matching(&self.face_criteria(query)?)
+                    let criteria = self.face_criteria(query)?;
+                    self.pieces_beside(query, &criteria)
+                        .unwrap_or_else(|| self.faces_matching(&criteria))
                 }
                 _ => return Err(query_error("an edge or a face", query)),
             };
@@ -1218,6 +1220,49 @@ impl Builder<'_> {
             return Ok(criteria);
         }
         Ok(vec![self.swept_face(query)?])
+    }
+
+    /// The piece a face query of a boolean names among the pieces of a split face (`criteria`, the criteria of the face it
+    /// derives from): those beside every face of its topology disambiguation. None where the query is no such split, a
+    /// face of the disambiguation has no criteria here, or no piece lies beside them all: all pieces stay asked for.
+    ///
+    /// Decision: the faces around a piece decide, as they do in the query. A top face split in three by two walls has one
+    /// name for all its pieces, and a fillet of two of them asked for all three: the program of library part 00607187
+    /// names each by the side face at its end, and rounds as many faces as its reference then. Rejected: the name of the
+    /// piece, which holds nothing of the walls that split it.
+    ///
+    /// # Cost
+    /// Per face of the world its name against the criteria; per piece its lanes and their neighbours.
+    fn pieces_beside(&self, query: &Expr, criteria: &[FaceCriterion]) -> Option<Vec<Name>> {
+        let Expr::Call(_, args) = query else {
+            return None;
+        };
+        if kind_of(args) != Some("SPLIT") {
+            return None;
+        }
+        let neighbours: Vec<Vec<FaceCriterion>> = adjacent_objects(args.get(3))?
+            .into_iter()
+            .map(|q| self.face_criteria(q).ok())
+            .collect::<Option<_>>()?;
+        if neighbours.is_empty() {
+            return None;
+        }
+        let world = self.state().world();
+        let beside = |face: pm_topology::FaceRef<'_>, wanted: &[FaceCriterion]| {
+            face.lanes().any(|l| {
+                l.partner()
+                    .is_some_and(|p| wanted.iter().any(|c| c.matches(p.face().name())))
+            })
+        };
+        let pieces: Vec<Name> = world
+            .faces()
+            .iter()
+            .map(|(id, _)| world.face(id))
+            .filter(|f| criteria.iter().any(|c| c.matches(f.name())))
+            .filter(|&f| neighbours.iter().all(|wanted| beside(f, wanted)))
+            .map(|f| f.name().clone())
+            .collect();
+        (!pieces.is_empty()).then_some(pieces)
     }
 
     /// The names of the faces of the current state that meet one of `criteria`.
@@ -2845,6 +2890,33 @@ fn topology(data: Option<&Expr>) -> Option<Vec<(&Expr, f64)>> {
     Some(pairs)
 }
 
+/// The objects of the topology disambiguations in the data of a query, with or without a sense: `TD([q, …])` as a split
+/// of a boolean writes it, `TD([[q, sense], …])` as [`topology`] reads it. None if the data has no list of them.
+fn adjacent_objects(data: Option<&Expr>) -> Option<Vec<&Expr>> {
+    let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+        return None;
+    };
+    let mut objects = Vec::new();
+    for item in items {
+        let Expr::Call(td, td_args) = item else {
+            return None;
+        };
+        if td != "TD" {
+            continue;
+        }
+        let [Expr::List(list)] = td_args.as_slice() else {
+            return None;
+        };
+        for entry in list {
+            match entry {
+                Expr::List(pair) => objects.push(pair.first()?),
+                object => objects.push(object),
+            }
+        }
+    }
+    Some(objects)
+}
+
 /// The order of an order disambiguation in the data of a query, `{"disambiguationData": [OD(k)]}`; None without one.
 fn order(data: Option<&Expr>) -> Option<usize> {
     let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
@@ -4218,6 +4290,47 @@ mod tests {
             assert_eq!(translation.part.features().len(), 3);
             assert_volumes(&translation, &[volume]);
         }
+    }
+
+    #[test]
+    fn a_split_of_a_face_names_the_piece_beside_the_face_of_its_disambiguation() {
+        // A wall across the middle of the top of the block splits it in two pieces, mirror images of each other. Rounding
+        // the piece beside one side face changes the volume half as much as rounding both pieces, which the query names
+        // without that face.
+        let base = format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F5\", {{\"sketchPlane\" : qUnion([{}])}});\n{}skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F5\", false)]), \
+             \"operationType\" : NewBodyOperationType.ADD, \"depth\" : 5 * mm}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0),
+            extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false"),
+            lines(&[
+                ("E4", (8.0, 0.0), (12.0, 0.0)),
+                ("E5", (12.0, 0.0), (12.0, 10.0)),
+                ("E6", (12.0, 10.0), (8.0, 10.0)),
+                ("E7", (8.0, 10.0), (8.0, 0.0)),
+            ]),
+        );
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        let split = |disambiguation: &str| {
+            format!(
+                "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", FACE, {{{disambiguation}\"derivedFrom\" : {top}}})"
+            )
+        };
+        let side = extrude_query("SWEPT_FACE", "FACE", &["E3"], "");
+        let volume = |query: String| {
+            let translation = translate(&format!("{base}\n{}", fillet(&[query], 1.0, ""))).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            volumes(&translation)[0]
+        };
+        let plain = 1000.0 + 4.0 * 10.0 * 5.0;
+        let one = volume(split(&format!("\"disambiguationData\" : [TD([{side}])], ")));
+        let both = volume(split(""));
+        assert!((one - plain).abs() > 1.0, "{one}");
+        assert!(
+            ((both - plain) - 2.0 * (one - plain)).abs() < 1e-6 * plain,
+            "{one} and {both}"
+        );
     }
 
     #[test]
