@@ -1,0 +1,14 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00205686: two rounds of a wall overlap across a bore. Each cuts all of the bore; a cut in the wedge of the other blend bounds nothing, so that the bore closes along the common ridge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 50
+vertices = 32
+genus = 2
+volume = 12462.992685033527
+area = 13158.65143933588
+centroid = [-0.0000000000000016225660711720177, 0.19768853403542078, 1.019719686547822]

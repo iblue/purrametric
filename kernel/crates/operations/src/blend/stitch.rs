@@ -164,6 +164,8 @@ struct RerouteTables<'a> {
     links: &'a [Link],
     /// The face of the body before C4 that every piece of an imprinted support comes from.
     origin: &'a BTreeMap<FaceId, FaceId>,
+    /// The ranges of the blended edges of the pieces before anything is split.
+    edge_ranges: &'a [(f64, f64)],
 }
 
 /// An edge that exists before C5 and is a link of the path of a face that grows along it: the continuation of an edge
@@ -1083,6 +1085,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         points: &points,
         links: &links,
         origin: &origin,
+        edge_ranges: &edge_ranges,
     };
     let mut on_paths: BTreeSet<EdgeId> = BTreeSet::new();
     for c in crossing {
@@ -3034,6 +3037,7 @@ fn reroute(
         points,
         links,
         origin,
+        edge_ranges,
     } = *tables;
     // The cuts and continuations of c are those of the face it comes from: a support of one blend that is a crossing
     // face of another (a mitre of blends on different supports) is split in C4 after its cuts were found, and the
@@ -3151,11 +3155,21 @@ fn reroute(
                         .map(|&start| paths_between(&mine, &|k, s| vertex_of(k, s), start, start))
                         .find(|cycles| !cycles.is_empty())
                         .unwrap_or_default();
+                    // A cut in the wedge of another blend bounds nothing: two rounds of a wall overlapping across a
+                    // bore each cut all of the bore, and each stays only up to their common ridge.
                     let oriented: Vec<&Vec<(usize, bool)>> = cycles
                         .iter()
                         .filter(|path| {
                             path.iter().find(|&&(k, _)| k < n).is_some_and(|&(k, forward)| {
                                 keeps_left(world, traced, c, &cuts[k]) == Some(forward != grows(k))
+                            })
+                        })
+                        .filter(|path| {
+                            !path.iter().any(|&(k, _)| {
+                                k < n && {
+                                    let x = cuts[k].curve.eval((cuts[k].t0 + cuts[k].t1) / 2.0);
+                                    in_wedge_of_another(traced, cuts[k].piece, x, edge_ranges)
+                                }
                             })
                         })
                         .collect();
@@ -4195,9 +4209,18 @@ fn in_another_wedge(world: &World, traced: &Traced, region: &Region, edge_ranges
     let Some(uv) = probe(world, &me.blended.surface, facing, region) else {
         return false;
     };
-    let x = me.blended.surface.eval(uv.x, uv.y);
+    in_wedge_of_another(traced, region.piece, me.blended.surface.eval(uv.x, uv.y), edge_ranges)
+}
+
+/// Whether the point `x` of the blend of the piece `piece` lies in the wedge of another blend of the round: see
+/// [`in_another_wedge`].
+///
+/// # Cost
+/// Per other piece the cross section through the point and its centre and contact points.
+fn in_wedge_of_another(traced: &Traced, piece: usize, x: Vec3, edge_ranges: &[(f64, f64)]) -> bool {
+    let me = &traced.pieces[piece];
     traced.pieces.iter().enumerate().any(|(j, other)| {
-        j != region.piece
+        j != piece
             && other.edge != me.edge
             && beside_ball(other, x).is_some_and(|off| match classify(off, LINEAR_RESOLUTION) {
                 // On the sphere of the ball within the resolution, the point lies neither beyond nor inside it.
