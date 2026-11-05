@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00230143: rounds along arcs that join tangentially in an S, whose tubes touch along a whole circle of the tube. A touch known exactly (the way of the tubes), where the search for start points by subdivision never separated the normals."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 32
+edges = 70
+vertices = 36
+genus = 4
+volume = 2010.6702971137001
+area = 1751.2045895450592
+centroid = [-0.000000000000000040006356156148255, -9.992769142364757, -4.969545468554417]

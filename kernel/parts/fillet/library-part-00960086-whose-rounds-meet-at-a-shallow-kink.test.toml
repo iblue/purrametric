@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00960086: a plate whose outline runs through two arcs that meet at a kink of about 2 degrees, rounded with r = 5.08. The tubes of both rounds stay nearly tangent along their mitre, where the search for start points by subdivision gave up; the way of the tubes builds what the reference holds (the library finds the part correct)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 43
+vertices = 22
+genus = 0
+volume = 35639.75705312089
+area = 5987.1335854726
+centroid = [30.153496215111026, 0.7703407179671271, 12.7]
