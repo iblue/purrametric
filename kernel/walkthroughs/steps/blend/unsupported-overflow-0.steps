@@ -1,29 +1,76 @@
-blend.A | chain of 1 edges, concave, cross section Some(6.0)
-fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.0, z: 1.0 }), both supports keep their shape: plane, plane; r = 6
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 6.0, y: -6.0 })
-fold.surface | cylinder r=6
-fold.facing | normal Vec3 { x: -0.7071067811865476, y: -0.7071067811865476, z: 0.0 }, away from the centre Vec3 { x: -0.7071067811865476, y: -0.7071067811865476, z: 0.0 }: reversed false
-blend.B1 | cylinder r=6: normal_reversed false, radius 6, width 6.0000
-blend.B4 | edge over [0.000, 10.000], piece over [-12.000, 22.000]
-blend.B2 | piece 0 side 0 on FaceId(5): [Touching]; piece 0 side 1 on FaceId(6): [Touching]
-blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(5), FaceId(6)]
-blend.C1 | 8 corners became vertices, 0 edges of the body split at them, 8 curves became edges
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
+blend.A | chain of 1 edges, convex, cross section Some(9.0); chain of 1 edges, convex, cross section Some(9.0); chain of 1 edges, convex, cross section Some(9.0); chain of 1 edges, convex, cross section Some(9.0)
+fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 9
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -9.0, y: -9.0 })
+fold.surface | cylinder r=9
+fold.facing | normal Vec3 { x: 0.0, y: -0.7071067811865476, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: -0.7071067811865475, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 9
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 9.0, y: 9.0 })
+fold.surface | cylinder r=9
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: -1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 9
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 9.0, y: 9.0 })
+fold.surface | cylinder r=9
+fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865476, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: 0.7071067811865475, z: 0.7071067811865475 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: -1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 9
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -9.0, y: -9.0 })
+fold.surface | cylinder r=9
+fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: -0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
+blend.B1 | cylinder r=9: normal_reversed false, radius 9, width 9.0000
+blend.B1 | cylinder r=9: normal_reversed false, radius 9, width 9.0000
+blend.B1 | cylinder r=9: normal_reversed false, radius 9, width 9.0000
+blend.B1 | cylinder r=9: normal_reversed false, radius 9, width 9.0000
+blend.B4 | edge over [0.000, 20.000], piece over [-18.000, 38.000]; edge over [0.000, 10.000], piece over [-18.000, 28.000]; edge over [0.000, 20.000], piece over [-18.000, 38.000]; edge over [0.000, 10.000], piece over [-18.000, 28.000]
+blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(2): [Entering, Leaving]; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): [Entering, Leaving]; piece 2 side 0 on FaceId(5): []; piece 2 side 1 on FaceId(2): [Entering, Leaving]; piece 3 side 0 on FaceId(6): []; piece 3 side 1 on FaceId(2): [Entering, Leaving]
+blend.B6 | 4 pieces, 32 curves, 28 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6)]
+blend.C1 | 28 corners became vertices, 8 edges of the body split at them, 32 curves became edges
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 0 branches
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
-blend.C2 | 2 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(2)); 20 points
-blend.C3 | 20 points in 8 groups
-blend.C4 | 2 strips: [FaceId(5), FaceId(6)]
-blend.C5 | rerouted {FaceId(1), FaceId(2)}, lost {FaceId(5), FaceId(6)}
-blend.C6 | 3 regions, 1 kept
-blend.C7 | 1 new faces
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=9 x plane: a closed form applies, 1 branches
+ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
+ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
+ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
+ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
+ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+blend.C2 | 35 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(2), piece 0 x Piece(2), piece 0 x Piece(2), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 100 points
+blend.C3 | 100 points in 58 groups
+blend.C4 | 13 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(8), FaceId(9), FaceId(10), FaceId(11), FaceId(12), FaceId(13), FaceId(14), FaceId(15)]
+blend.C5 | rerouted {FaceId(1)}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(8), FaceId(9), FaceId(10), FaceId(11), FaceId(12), FaceId(13), FaceId(14), FaceId(15)}
+blend.C6 | 40 regions, 4 kept
+blend.C7 | 4 new faces
 blend.D | check_topology: 0 errors

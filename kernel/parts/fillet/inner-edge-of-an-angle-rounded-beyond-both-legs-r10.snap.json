@@ -1,0 +1,78 @@
+{
+  "test": "fillet/inner-edge-of-an-angle-rounded-beyond-both-legs-r10",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "20eb3a7456f4bfef",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 766.0384236644423,
+      "area": 520.8374908509098,
+      "centroid": [
+        4.173088698361667,
+        4.1730886983627755,
+        4.999999999999999
+      ],
+      "min": [
+        0.0,
+        0.0,
+        -1.1249667863921786e-11
+      ],
+      "max": [
+        10.354730351277741,
+        10.83857829102553,
+        10.000000000001421
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Side(Sketch 1 / Line 6)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 54
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 456,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 11118,
+        "CurveSurfaceIntersections": 54,
+        "Fits": 59,
+        "LeafCopies": 8,
+        "MarchingSteps": 500,
+        "NewtonSolves": 1668,
+        "NewtonSteps": 556,
+        "Projections": 3670,
+        "QuadratureIntervals": 20,
+        "RootSteps": 320,
+        "SubdivisionPairs": 24,
+        "SurfaceEvaluations": 13889,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

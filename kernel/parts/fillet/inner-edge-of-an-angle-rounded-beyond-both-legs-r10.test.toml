@@ -1,0 +1,20 @@
+description = "The inner edge of an angle (an L of thickness 4 in a square of 10, 10 deep) rounded with r = 10, wider than both legs of 6: the ball overflows both supports and rolls along both rims, and the cylinder through the rims replaces them."
+
+# Checked by hand: the chord between the rims is 6 * sqrt(2), so the arc spans t = 2 * asin(0.3 * sqrt(2)) = 0.87630, and the
+# round fills the triangle of 18 less the circular segment 50 * (t - sin t) = 5.39616: 12.60384 over the depth 10, volume 640
+# + 126.03842 = 766.03842. Area: the L 2 * 64 + 40 * 10 = 528, less both legs 120, plus the cylinder 10 * t * 10 = 87.63,
+# plus the fill on both end faces 25.20768: 520.83749. The centroid lies on the plane of symmetry x = y.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 766.0384236644423
+area = 520.8374908509098
+centroid = [4.173088698361667, 4.1730886983627755, 4.999999999999999]
+
+[budget.time_ms]
+"Fillet 1" = 30

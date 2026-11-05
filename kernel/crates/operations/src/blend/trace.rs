@@ -2337,10 +2337,15 @@ fn change_supports(
             i += 1;
             continue;
         }
-        if !asked.contains_key(&i)
-            && let Some(rolled) = cliff_from_start(world, (options, chains), &traced[i])?
-        {
-            traced[i] = rolled;
+        // Once per side: the ball that rolls along a cliff edge on one side may overflow the other support too (a step
+        // whose floor and wall are both narrower than the concave round of their edge: the ball rolls along both rims).
+        if !asked.contains_key(&i) {
+            for _ in 0..2 {
+                let Some(rolled) = cliff_from_start(world, (options, chains), &traced[i])? else {
+                    break;
+                };
+                traced[i] = rolled;
+            }
         }
         let Changes { changes, crossings } = match asked.remove(&i) {
             Some(known) => known,
@@ -2979,6 +2984,12 @@ fn cliff_from_start(
         let support_of = |k: usize| {
             if k == side {
                 return BlendSupport::Curve(Arc::new(curve.clone()));
+            }
+            if let Some(rolled) = piece.rolls_on[k] {
+                return BlendSupport::Curve(Arc::new(
+                    cliff_support(world, piece.supports[k], rolled)
+                        .expect("a rolled piece has a supported cliff curve"),
+                ));
             }
             let face = world.face(piece.supports[k]);
             BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
