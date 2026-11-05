@@ -122,7 +122,7 @@
       "counters": {
         "CandidatePairs": 6,
         "Classifications": 137,
-        "CurveEvaluations": 3003,
+        "CurveEvaluations": 3007,
         "CurveSurfaceIntersections": 7,
         "FaceIntersections": 3,
         "LeafCopies": 5,
@@ -133,7 +133,7 @@
         "QuadratureIntervals": 189,
         "RootSteps": 49,
         "SubdivisionPairs": 11,
-        "SurfaceEvaluations": 3486,
+        "SurfaceEvaluations": 3488,
         "SurfaceIntersections": 3
       }
     },
@@ -148,7 +148,7 @@
       "counters": {
         "CandidatePairs": 57,
         "Classifications": 204,
-        "CurveEvaluations": 4655,
+        "CurveEvaluations": 4667,
         "CurveSurfaceIntersections": 42,
         "FaceIntersections": 14,
         "LeafCopies": 27,
@@ -157,7 +157,7 @@
         "Projections": 1009,
         "QuadratureIntervals": 1083,
         "RootSteps": 166,
-        "SurfaceEvaluations": 2941,
+        "SurfaceEvaluations": 2947,
         "SurfaceIntersections": 14
       }
     },
@@ -173,7 +173,7 @@
       "counters": {
         "CandidatePairs": 63,
         "Classifications": 326,
-        "CurveEvaluations": 6166,
+        "CurveEvaluations": 6174,
         "CurveSurfaceIntersections": 33,
         "FaceIntersections": 12,
         "LeafCopies": 21,
@@ -184,7 +184,7 @@
         "QuadratureIntervals": 258,
         "RootSteps": 189,
         "SubdivisionPairs": 27,
-        "SurfaceEvaluations": 5197,
+        "SurfaceEvaluations": 5201,
         "SurfaceIntersections": 12
       }
     },
@@ -200,7 +200,7 @@
       "counters": {
         "CandidatePairs": 63,
         "Classifications": 214,
-        "CurveEvaluations": 8000,
+        "CurveEvaluations": 8020,
         "CurveSurfaceIntersections": 37,
         "FaceIntersections": 16,
         "LeafCopies": 20,
@@ -211,7 +211,7 @@
         "QuadratureIntervals": 852,
         "RootSteps": 407,
         "SubdivisionPairs": 21,
-        "SurfaceEvaluations": 9265,
+        "SurfaceEvaluations": 9275,
         "SurfaceIntersections": 16
       }
     }

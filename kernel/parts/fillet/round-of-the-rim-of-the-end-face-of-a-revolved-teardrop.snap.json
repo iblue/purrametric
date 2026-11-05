@@ -64,20 +64,20 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 60,
-        "CurveEvaluations": 173313,
+        "Classifications": 64,
+        "CurveEvaluations": 174074,
         "CurveSurfaceIntersections": 27,
         "Fits": 31,
         "LeafCopies": 9,
         "MarchingSteps": 541,
-        "NewtonSolves": 3589,
-        "NewtonSteps": 3558,
+        "NewtonSolves": 3629,
+        "NewtonSteps": 3566,
         "NotConverged": 53,
-        "Projections": 2752,
+        "Projections": 2886,
         "QuadratureIntervals": 709,
-        "RootSteps": 2680,
+        "RootSteps": 2773,
         "SubdivisionPairs": 852,
-        "SurfaceEvaluations": 71960,
+        "SurfaceEvaluations": 72051,
         "SurfaceIntersections": 5
       }
     }

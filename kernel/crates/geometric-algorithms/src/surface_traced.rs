@@ -153,6 +153,13 @@
 //!   the general way as without it. Cost: on a branch that crosses the band of a blend at an angle, cells millimetres
 //!   wide and a closed form or an isolation per circle at the ends of the range, where the implicit way halves the
 //!   pieces until their normal cones separate and searches every rim. See the module [`sections`].
+//! - **The way of the tubes.** Where both sides are tubes of one radius about middle curves in one plane (two tori about
+//!   parallel axes in one middle plane, a torus and a cylinder whose axis lies in that plane: the rounds of two edges
+//!   of a planar profile), every common point lies over one of two conics, and the start points on the rims of the
+//!   ranges and the points where the tubes touch, over the crossings of the middle curves, have a closed form. No
+//!   subdivision: the normals stay nearly parallel along the mitre of a shallow kink, where the implicit way needs a
+//!   number of pieces in proportion to the inverse of the kink. The special case of the implicit way, tested against the
+//!   general way. See the module [`tubes`].
 //! - A branch that leaves the ranges both ways within the minimum size of its seed falls away (step 4), not only one
 //!   that takes no step: a seed beside a bound where the surfaces meet at a small angle (a cone and a torus touching at
 //!   the rims of both faces) gave a branch 3·10⁻⁵ long between two points of the bound, which no edge can follow.
@@ -179,6 +186,7 @@ use pm_numerics::{
 
 mod implicit;
 mod sections;
+mod tubes;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
 use crate::surface_distance;
@@ -871,6 +879,9 @@ enum Way<'s> {
     Implicit(Side),
     /// Both sides are subdivided into pairs, and the rims are intersected with the other surface.
     General,
+    /// Two tubes of one radius about middle curves in one plane: the start points in closed form (see the module
+    /// [`tubes`]).
+    Tubes(tubes::Tubes),
 }
 
 /// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
@@ -964,7 +975,7 @@ impl Search<'_> {
         match self.way {
             Way::Sections(side, _) => side,
             Way::Implicit(side) => side.other(),
-            Way::General => Side::A,
+            Way::General | Way::Tubes(_) => Side::A,
         }
     }
 
@@ -982,6 +993,7 @@ impl Search<'_> {
                 Way::Implicit(Side::A) => "implicit, a enters by its signed distance",
                 Way::Implicit(Side::B) => "implicit, b enters by its signed distance",
                 Way::General => "general, both sides are subdivided into pairs",
+                Way::Tubes(_) => "the tubes: start points in closed form",
             };
             (
                 format!(
@@ -1010,7 +1022,7 @@ impl Search<'_> {
                     SideMeasure::Distance(self.pair.surface(blend.other()).clone())
                 }
                 Way::Implicit(implicit) => SideMeasure::Distance(self.pair.surface(implicit).clone()),
-                Way::Sections(..) | Way::General => SideMeasure::Foot {
+                Way::Sections(..) | Way::General | Way::Tubes(_) => SideMeasure::Foot {
                     other: self.pair.surface(side.other()).clone(),
                     range: self.uv(side.other()),
                 },
@@ -1446,8 +1458,11 @@ impl<'s> Search<'s> {
         let reported = !hints.touching.is_empty() || hints.known.iter().any(|k| k.contact == Contact::Tangential);
         let way = match (sections_side(a, b, &cut, reported, tol), implicit) {
             (Some((blend, distance)), _) => Way::Sections(blend, distance),
-            (None, Some(side)) => Way::Implicit(side),
-            (None, None) => Way::General,
+            (None, side) => match (tubes::Tubes::of(a, b, region.space.diagonal(), tol), side) {
+                (Some(tubes), _) => Way::Tubes(tubes),
+                (None, Some(side)) => Way::Implicit(side),
+                (None, None) => Way::General,
+            },
         };
         let mut search = Search {
             pair: SurfacePair::new(a.clone(), b.clone(), implicit),
@@ -1478,6 +1493,9 @@ impl<'s> Search<'s> {
             .map(KnownTouch::Strip)
             .chain(about_points.iter().map(|(_, zone)| zone.clone()))
             .collect();
+        if let Way::Tubes(tubes) = &self.way {
+            return self.traced_as_tubes(tubes, hints, &zones);
+        }
         let mut touches = Vec::new();
         let mut found = FoundTouches::default();
         let (starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
@@ -1753,6 +1771,7 @@ impl<'s> Search<'s> {
             },
             Way::Implicit(side) => self.implicit_start_points(side, zones, hints, touches, found),
             Way::General => self.general_start_points(zones, hints, touches, found),
+            Way::Tubes(_) => unreachable!("the way of the tubes finds its start points itself ([`Search::traced`])"),
         }
     }
 
@@ -6530,6 +6549,167 @@ mod tests {
         implicit
     }
 
+    /// The way of the tubes against the general way, its general case, which needs the places `touch` where the tubes
+    /// touch as hints to halve fewer pairs about them than its limit; returns the result of the way of the tubes, which
+    /// has no hints.
+    fn same_as_generally_for_tubes(
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        touch: &[Vec3],
+        tol: f64,
+    ) -> Geometry {
+        let none = Hints::default();
+        let search = Search::new(a, b, region, &none, tol).expect("the ranges overlap");
+        assert!(
+            matches!(search.way, Way::Tubes(_)),
+            "the way of the tubes for {a} and {b}"
+        );
+        let tubes = search.traced(&none).expect("the way of the tubes");
+        let hints = Hints {
+            through: touch.to_vec(),
+            known: Vec::new(),
+            touching: (0..touch.len()).collect(),
+        };
+        let general = traced_generally(a, b, region, &hints, tol).expect("the general way");
+        same_results(&tubes, &general, tol, &format!("{a} and {b}"));
+        tubes
+    }
+
+    /// The four places over and under (x, ±y) where tubes of the radius `r` about the z axis touch.
+    fn touches_at(x: f64, y: f64, r: f64) -> [Vec3; 4] {
+        [
+            Vec3::new(x, y, r),
+            Vec3::new(x, y, -r),
+            Vec3::new(x, -y, r),
+            Vec3::new(x, -y, -r),
+        ]
+    }
+
+    fn torus_about_z(x: f64, y: f64, major: f64, minor: f64) -> Surface {
+        Surface::Torus(Torus::new(frame(Vec3::new(x, y, 0.0), Vec3::Z), major, minor))
+    }
+
+    fn junctions(g: &Geometry) -> usize {
+        g.points.iter().filter(|p| p.kind == PointKind::Junction).count()
+    }
+
+    #[test]
+    fn two_tori_of_one_radius_in_one_plane_meet_as_the_general_way_finds() {
+        let (a, b) = (torus_about_z(0.0, 0.0, 5.0, 1.0), torus_about_z(7.0, 0.0, 5.0, 1.0));
+        let touch = touches_at(3.5, sqrt(25.0 - 3.5 * 3.5), 1.0);
+        let x = same_as_generally_for_tubes(&a, &b, &region(&a, &b), &touch, TOL);
+        // Two crossings of the middle circles, the tubes touching above and below each.
+        assert_eq!(junctions(&x), 4);
+    }
+
+    #[test]
+    fn a_torus_and_a_cylinder_of_one_radius_in_one_plane_meet_as_the_general_way_finds() {
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(3.0, 0.0, 0.0), Vec3::Y), 1.0));
+        let torus = torus_about_z(0.0, 0.0, 5.0, 1.0);
+        for (a, b) in [(&cylinder, &torus), (&torus, &cylinder)] {
+            let touch = touches_at(3.0, 4.0, 1.0);
+            let x = same_as_generally_for_tubes(a, b, &region(a, b), &touch, TOL);
+            for t in touch {
+                assert!(
+                    x.points
+                        .iter()
+                        .any(|p| p.kind == PointKind::Junction && p.position.dist(t) < 1e-3),
+                    "a junction at {t:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_range_cut_across_the_tubes_starts_the_branches_on_its_rims() {
+        let (a, b) = (torus_about_z(0.0, 0.0, 5.0, 1.0), torus_about_z(7.0, 0.0, 5.0, 1.0));
+        let mut cut = region(&a, &b);
+        // A range of a about one crossing only, ending inside the conics, and the top half of b.
+        cut.uv_a = Box2::new(Vec2::new(0.1, -PI), Vec2::new(1.2, PI));
+        cut.uv_b = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, PI));
+        let x = same_as_generally_for_tubes(&a, &b, &cut, &[], TOL);
+        assert!(!x.branches.is_empty());
+    }
+
+    /// The rounds of two arcs that meet at a kink of 2.5°, with r = 2.032: the middle circles cross at that angle.
+    #[test]
+    fn the_mitre_of_a_shallow_kink_takes_no_subdivision_where_the_implicit_way_gives_up() {
+        let a = torus_about_z(-22.225, 21.57617, 12.573, 2.032);
+        let b = torus_about_z(-0.21907, 10.22975, 12.192, 2.032);
+        let hints = Hints::default();
+        let mut cut = region(&a, &b);
+        cut.space = Box3::new(Vec3::new(-30.0, -5.0, -5.0), Vec3::new(10.0, 40.0, 5.0));
+        let mut search = Search::new(&a, &b, &cut, &hints, TOL).expect("the ranges overlap");
+        assert!(matches!(search.way, Way::Tubes(_)));
+        let found = search.traced(&hints).expect("the way of the tubes");
+        assert_eq!(junctions(&found), 4);
+        for r in &found.branches {
+            for k in 0..=8 {
+                let p = r.curve.eval(r.t0 + (r.t1 - r.t0) * f64::from(k) / 8.0);
+                for s in [&a, &b] {
+                    let d = surface_distance::project(s, p, Box2::new(Vec2::new(0.0, -PI), Vec2::new(TAU, PI))).1;
+                    assert!(d < 1e-4, "{p:?} lies {d} from {s}");
+                }
+            }
+        }
+        search.way = Way::Implicit(Side::A);
+        assert!(matches!(search.traced(&hints), Err(IntersectionError::NotConverged(_))));
+    }
+
+    /// One branch of the result touches, along the circle of the tube of radius `r` about `centre`.
+    fn holds_the_touch_circle(x: &Geometry, centre: Vec3, r: f64) {
+        let touch: Vec<&Raw> = x.branches.iter().filter(|b| b.contact == Contact::Tangential).collect();
+        assert_eq!(touch.len(), 1, "the touch along the circle of the tube");
+        let b = touch[0];
+        for k in 0..=8 {
+            let t = b.t0 + (b.t1 - b.t0) * f64::from(k) / 8.0;
+            assert!((b.curve.eval(t).dist(centre) - r).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn tubes_whose_middle_curves_touch_touch_along_the_circle_of_the_tube() {
+        // A line tangent to the circle of a torus, as a round runs from a straight edge into an arc; in both orders.
+        let torus = torus_about_z(0.0, 0.0, 5.0, 1.0);
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(5.0, 0.0, 0.0), Vec3::Y), 1.0));
+        for (a, b) in [(&cylinder, &torus), (&torus, &cylinder)] {
+            let search = Search::new(a, b, &region(a, b), &Hints::default(), TOL).expect("the ranges overlap");
+            assert!(matches!(search.way, Way::Tubes(_)));
+            let x = search.traced(&Hints::default()).expect("the way of the tubes");
+            holds_the_touch_circle(&x, Vec3::new(5.0, 0.0, 0.0), 1.0);
+        }
+        // Two arcs in an S, and an arc inside another.
+        for (c, major) in [(10.0, 5.0), (3.0, 2.0)] {
+            let (a, b) = (torus_about_z(0.0, 0.0, 5.0, 1.0), torus_about_z(c, 0.0, major, 1.0));
+            let search = Search::new(&a, &b, &region(&a, &b), &Hints::default(), TOL).expect("the ranges overlap");
+            assert!(matches!(search.way, Way::Tubes(_)));
+            let x = search.traced(&Hints::default()).expect("the way of the tubes");
+            holds_the_touch_circle(&x, Vec3::new(5.0, 0.0, 0.0), 1.0);
+        }
+    }
+
+    #[test]
+    fn tubes_take_no_closed_start_points_off_their_position() {
+        let is_tubes = |a: &Surface, b: &Surface| {
+            let hints = Hints::default();
+            Search::new(a, b, &region(a, b), &hints, TOL).is_some_and(|s| matches!(s.way, Way::Tubes(_)))
+        };
+        let torus = torus_about_z(0.0, 0.0, 5.0, 1.0);
+        // Of another radius, in another plane, about a tilted axis.
+        assert!(!is_tubes(&torus, &torus_about_z(7.0, 0.0, 5.0, 1.2)));
+        let lifted = Surface::Torus(Torus::new(frame(Vec3::new(7.0, 0.0, 0.5), Vec3::Z), 5.0, 1.0));
+        assert!(!is_tubes(&torus, &lifted));
+        let tilted = Surface::Torus(Torus::new(
+            frame(Vec3::new(7.0, 0.0, 0.0), Vec3::new(0.0, 0.3, 1.0)),
+            5.0,
+            1.0,
+        ));
+        assert!(!is_tubes(&torus, &tilted));
+        let across = Surface::Cylinder(Cylinder::new(frame(Vec3::new(3.0, 0.0, 0.0), Vec3::Z), 1.0));
+        assert!(!is_tubes(&torus, &across));
+    }
+
     /// Two results of the same intersection agree: the same number of branches of each contact, the same places of
     /// singular points by kind ([`singular_places`]), every branch of each on one of the other within the tolerance
     /// ([`branches_lie_on`]).
@@ -6680,19 +6860,27 @@ mod tests {
             let without = traced(&a, &b, &region, &Hints::default(), TOL).expect("without the point");
             same_results(&with, &without, TOL, &format!("a kink of {degrees}°"));
         }
-        // A touch along the tube of two tori as a known branch: without it the search spends its pieces along the touch
-        // and then finds it along the rims of the second torus; with it the strip holds the pieces on it, and both ways
-        // agree.
+        // A touch along the tube of two tori as a known branch: without it the implicit way spends its pieces along the
+        // touch and then finds it along the rims of the second torus; with it the strip holds the pieces on it, and both
+        // ways agree. Such tori take the way of the tubes, which knows the touch without the branch; the implicit way is
+        // set here.
         // The implicit way also finds the touch along a rim of the second torus where it lies on the tube, which the
         // assembly with the hints replaces by the known branch: compared without the branches on it.
         for (u, v_a, v_b) in [(1.5, (-3.0, 3.0), (-0.5, 0.5)), (0.5, (-1.0, 1.0), (-0.5, 0.5))] {
             let (a, b, region) = tori_on_one_tube(u, v_a, v_b);
-            let found = traced(&a, &b, &region, &Hints::default(), TOL).expect("the touches along the rims");
+            let implicitly = |hints: &Hints| {
+                let mut search = Search::new(&a, &b, &region, hints, TOL).expect("the ranges overlap");
+                search.way = Way::Implicit(implicit_side(&a, &b).expect("a pair with an implicit side"));
+                search.traced(hints)
+            };
+            let found = implicitly(&Hints::default()).expect("the touches along the rims");
             assert!(
                 found.branches.iter().any(|r| r.contact == Contact::Tangential),
                 "{:?}",
                 found.branches
             );
+            let by_tubes = traced(&a, &b, &region, &Hints::default(), TOL).expect("the way of the tubes");
+            assert!(by_tubes.branches.iter().any(|r| r.contact == Contact::Tangential));
             let hints = known_tube(&a, v_b);
             let beside = |mut g: Geometry| {
                 g.branches.retain(|r| {
@@ -6704,7 +6892,7 @@ mod tests {
                 });
                 g
             };
-            let implicit = beside(traced(&a, &b, &region, &hints, TOL).expect("the implicit way"));
+            let implicit = beside(implicitly(&hints).expect("the implicit way"));
             let general = beside(traced_generally(&a, &b, &region, &hints, TOL).expect("the general way"));
             same_results(&implicit, &general, TOL, "tori on one tube");
         }
@@ -6873,7 +7061,9 @@ mod tests {
             let search = Search::new(a, b, &region, hints, TOL).expect("the ranges overlap");
             match search.way {
                 Way::Sections(side, sections::Distance::BlendTube(..)) => Some(side),
-                Way::Sections(..) | Way::Implicit(_) => panic!("two blends have no other signed distance"),
+                Way::Sections(..) | Way::Implicit(_) | Way::Tubes(_) => {
+                    panic!("two blends have no other signed distance")
+                }
                 Way::General => None,
             }
         };

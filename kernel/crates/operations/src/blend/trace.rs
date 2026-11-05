@@ -5092,6 +5092,40 @@ impl<'w> Builder<'w> {
                     Comparison::Less | Comparison::Within => {}
                 }
             }
+            // Where the contact curve meets that of the other blend of a mitre at this vertex, the mitre begins, and
+            // what lies on the side of the middle of the chain bounds the support: only beyond the meeting can a
+            // continuation end the curve. The edge of the other blend, itself the edge at the vertex, is continued
+            // along its own curve and may come back over the support: at a kink of 8.7° between a convex and a concave
+            // arc the continuation of the convex one crosses the contact curve of the concave one 9 mm before the
+            // meeting, inside the part of the support that stays. As the cap of that curve it left the contact curve of
+            // the other blend ending in the support (`Unclosed`). Rejected: leaving out the edges of the other blends
+            // from the continuations, which at a mitre beyond a meeting do end a contact curve.
+            let nearest_mitre = meets
+                .iter()
+                .filter(|m| m.mitre == Some(k) && inside(a, b, m.t))
+                .min_by(|p, q| {
+                    compare_exact(
+                        (p.t - end).abs(),
+                        (q.t - end).abs(),
+                        "distances in u from the end of the chain, the nearest of which begins the mitre; a tie \
+                         keeps the first",
+                    )
+                });
+            if let Some(m) = nearest_mitre {
+                if k == 0 {
+                    hi = smaller_exact(
+                        hi,
+                        m.t,
+                        "parameters on one contact curve, the inner of which bounds the stretch; a tie changes nothing",
+                    );
+                } else {
+                    lo = larger_exact(
+                        lo,
+                        m.t,
+                        "parameters on one contact curve, the inner of which bounds the stretch; a tie changes nothing",
+                    );
+                }
+            }
             let outermost = if k == 0 { lo } else { hi };
             let range_end = if k == 0 { a } else { b };
             if same_parameter(outermost, range_end) {
