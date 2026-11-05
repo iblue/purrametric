@@ -2502,11 +2502,11 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 /// - `Corner`: both end at great circles of the sphere of the corner face, which cross where it touches their common
 ///   faces, their only touch there, which [`touch_only_at_a_corner`] leaves to the corners.
 /// - `Section`: the end face; no other blend there.
-/// - `Around` against `Joint`: a ring has no joint of its own, but where its contact curve lies on that of a piece up to
-///   the joint of that piece (the rim of a bore in an eye whose wall is twice the radius, whose round is the round of
-///   the arc of the eye seen from the bore), the ring holds the ball of that joint and its cross section. The piece
-///   beyond the joint touches the ring along the circle as it touches its neighbour; the map of the parameters checks
-///   that here too, at the place on the ring of the centre of the ball.
+/// - A piece through the `Joint` of another: a ring, or a piece that runs on past that joint, has no joint of its own
+///   there, but where its contact curve lies on that of a piece up to the joint of that piece (the rim of a bore in an
+///   eye whose wall is twice the radius, whose round is the round of the arc of the eye seen from the bore), it holds
+///   the ball of that joint and its cross section. The piece beyond the joint touches it along the circle as it touches
+///   its neighbour; the map of the parameters checks that here too, at the place of the centre of the ball.
 ///
 /// Rejected: the cross curve of a blend surface as the curve on it along the line u = const
 /// ([`pm_geometry::Blended::cross_curve`]), exactly on the surface but evaluated through it, whose projection in the
@@ -2515,7 +2515,7 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 ///
 /// # Cost
 /// Per pair of joints the map of the parameters of two circles: one projection and five evaluations; a blend surface
-/// one evaluation of its fit per joint.
+/// one evaluation of its fit per joint. Per joint and the other piece a cross section through its centre.
 fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<IntersectionBranch> {
     let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
     // The ends of a piece at a joint with the range of the circle there, half a turn on each side of its band.
@@ -2530,27 +2530,25 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
             .map(|(_, u)| (u, (middle - PI, middle + PI)))
             .collect()
     };
-    // The cross sections of a ring are the ones through the centres of the balls at the joints of the other.
-    let around = |ring: &TracedPiece, other: &[(f64, (f64, f64))], piece: &TracedPiece| -> Vec<(f64, (f64, f64))> {
-        let (v0, v1) = ring.blended.contact_places();
+    // The cross sections of a piece through the centres of the balls at the joints of the other, where it holds them.
+    let through = |piece: &TracedPiece, other: &[(f64, (f64, f64))], beside: &TracedPiece| -> Vec<(f64, (f64, f64))> {
+        let (v0, v1) = piece.blended.contact_places();
         let middle = (v0 + v1) / 2.0;
-        let (r0, r1) = ring.range;
+        let (r0, r1) = piece.range;
         other
             .iter()
             .filter_map(|&(u, _)| {
-                ring.blended
-                    .section_through(piece.blended.centre_at(u), (r0 + r1) / 2.0)
-                    .ok()
+                let centre = beside.blended.centre_at(u);
+                let at = piece.blended.section_through(centre, (r0 + r1) / 2.0).ok()?;
+                let holds = (piece.is_ring() || inside(r0, r1, at))
+                    && piece.blended.centre_at(at).coincides(centre, LINEAR_RESOLUTION);
+                holds.then_some((at, (middle - PI, middle + PI)))
             })
-            .map(|u| (u, (middle - PI, middle + PI)))
             .collect()
     };
-    let (mut of_a, mut of_b) = (sections(i, a), sections(j, b));
-    if a.is_ring() {
-        of_a = around(a, &of_b, b);
-    } else if b.is_ring() {
-        of_b = around(b, &of_a, a);
-    }
+    let (own_a, own_b) = (sections(i, a), sections(j, b));
+    let of_a: Vec<_> = own_a.iter().copied().chain(through(a, &own_b, b)).collect();
+    let of_b: Vec<_> = own_b.iter().copied().chain(through(b, &own_a, a)).collect();
     let mut known = Vec::new();
     for (ua, (t0, t1)) in of_a {
         let Some(circle) = a.blended.cross_circle(ua).map(Curve::Circle) else {
