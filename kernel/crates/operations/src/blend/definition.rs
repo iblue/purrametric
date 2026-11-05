@@ -248,11 +248,13 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
 /// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
 fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
-    continues_within(world, e, f, v, radius, ANGULAR_RESOLUTION)
+    continues_within(world, e, f, v, radius, None)
 }
 
-/// [`continues`], with `at_least` the angle between the tangents that is allowed whatever the tolerance of `v` allows.
-fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, at_least: f64) -> bool {
+/// [`continues`], and where the tangents of `e` and `f` really kink at `v` by no more than `kink`, that kink taken as
+/// tangent, also at every other edge at `v` that would have to be smooth. A tangent join with a side edge that is not
+/// smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
+fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, kink: Option<f64>) -> bool {
     let (ea, fa) = (world.edge(e), world.edge(f));
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
@@ -267,16 +269,19 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
     let lever = radius / cos(phi / 2.0);
     let allowed = larger_exact(
         world.vertex(v).tolerance() / lever,
-        at_least,
-        "an angle of the tolerance and the bound it has from below; a tie changes nothing",
+        ANGULAR_RESOLUTION,
+        "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
     );
-    let kink = de.angle(-df);
-    let kink_within = classify(kink, at_least) != Comparison::Greater;
-    match classify(kink, allowed) {
+    let angle = de.angle(-df);
+    let within = match classify(angle, allowed) {
         // Within the angle the tolerance allows, the tangents continue each other. An angle is not negative.
-        Comparison::Less | Comparison::Within => {}
-        Comparison::Greater => return false,
-    }
+        Comparison::Less | Comparison::Within => None,
+        // At exactly the angle the kink is admitted.
+        Comparison::Greater => match kink {
+            Some(k) if compare_with_tolerance(angle, k, ANGULAR_RESOLUTION) != Comparison::Greater => kink,
+            _ => return false,
+        },
+    };
     let (fe, ff) = (faces(ea), faces(fa));
     // Boolean assembly may conservatively leave the smooth flag unset. At a chain joint the geometric opening
     // at this vertex decides whether the supports join tangentially, as it does for the other incident edges.
@@ -287,10 +292,10 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
                 && !edge.is_slit()
                 && match edge.convexity(t) {
                     Convexity::Smooth => true,
-                    // A kink of the edges at a slight kink of their faces, as between two arcs of an extruded profile.
-                    Convexity::Convex(angle) | Convexity::Concave(angle) => {
-                        kink_within && classify(angle, kink + ANGULAR_RESOLUTION) != Comparison::Greater
-                    }
+                    // At exactly the angle the kink is admitted, as it is for the tangents of the chain above.
+                    Convexity::Convex(a) | Convexity::Concave(a) => within.is_some_and(|within| {
+                        compare_with_tolerance(a, within, ANGULAR_RESOLUTION) != Comparison::Greater
+                    }),
                 }
         }
     };
@@ -324,6 +329,21 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
         .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
 }
 
+/// The largest kink at a vertex over which a blend with propagation goes on along the next edge, in radians: 5 degrees,
+/// between the tangents of both edges and across the edge between their side faces.
+///
+/// Decision: propagation asks a wider question than whether two edges form one chain. The rounds of edges that meet at
+/// such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the second edge is
+/// rounded although it was not named, as the library shows. Library parts 00735595 (2.2 degrees) and 00480438 (3.0 and
+/// 3.6 degrees) were built with these edges rounded, their volumes and areas then agreeing with the reference to the
+/// tolerance of its figures, and in library part 00595981 the kinks at both ends of the arc left out are 2.6 and 3.3
+/// degrees; library part 00326008 (16.2 degrees) was built with the next edge sharp. So the true
+/// limit lies between 3.6 and 16.2 degrees and no part tells where: this is a round value just above the lower bound,
+/// which rounds no more than the evidence asks for. Rejected: naming the unnamed edges in the translation of the
+/// programs, which would hide a rule of the operation from every other caller; raising the exact tolerance of a
+/// tangent, which would fuse the rounds at the kink into one chain, and the mitre the reference shows would be lost.
+const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
+
 /// Whether two surfaces are one support of a blend of the radius `radius`: equal, or planes that coincide within `tol`
 /// over that lever. Two faces of one plane made by different features differ by rounding in their frames.
 ///
@@ -340,15 +360,6 @@ fn same_support(a: &Surface, b: &Surface, radius: f64, tol: f64) -> bool {
     n.is_parallel_within(m, radius, tol)
         && classify((q.frame().origin() - p.frame().origin()).dot(n), tol) == Comparison::Within
 }
-
-/// The largest angle between the tangents of two edges at a vertex at which propagation still takes the next edge along.
-/// Propagation is a question of the designer's intent, not of the geometry: arcs of a sketch that a designer takes for
-/// tangent meet at a slight kink, and a round of one takes the other along. Measured on the library, whose programs leave
-/// out what propagation adds: in part 00595981 the kinks at both ends of the arc left out are 2.6° and 3.3°. Five degrees
-/// lie clearly above these and far below the angle of a corner anyone would ask for by name. Such an edge joins the blend
-/// as a chain of its own, whose blend meets its neighbour in a mitre; chains are only linked where the tangents continue
-/// each other ([`links`]).
-const PROPAGATION_ANGLE: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
 /// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
@@ -380,7 +391,7 @@ fn grow(
                 .filter(|&f| {
                     f != e
                         && !edges.contains_key(&f)
-                        && continues_within(world, e, f, v, blended.radius, PROPAGATION_ANGLE)
+                        && continues_within(world, e, f, v, blended.radius, Some(PROPAGATION_ANGLE))
                 })
                 .collect();
             let [f] = candidates[..] else {

@@ -1,0 +1,77 @@
+{
+  "test": "bugs/round-stops-at-a-kink-of-twenty-degrees",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "e504eabd3a937f99",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 34363.47081005623,
+      "area": 9450.92554586616,
+      "centroid": [
+        50.0316712124854,
+        17.276404125662303,
+        4.994070580516008
+      ],
+      "min": [
+        -0.3472963553338815,
+        0.0,
+        0.0
+      ],
+      "max": [
+        100.0,
+        39.770537929561925,
+        10.000000000000004
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 49,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 384,
+        "Projections": 4,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 21,
+        "CurveEvaluations": 872,
+        "CurveSurfaceIntersections": 12,
+        "LeafCopies": 9,
+        "NewtonSolves": 4,
+        "Projections": 80,
+        "QuadratureIntervals": 8,
+        "RootSteps": 10,
+        "SurfaceEvaluations": 518,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

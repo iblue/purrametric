@@ -1,0 +1,12 @@
+description = "The prism with a kink of 20 degrees: the rim of the next half stays sharp, as library part 00326008 shows at 16.2 degrees. By hand the wedge of area A = (1 - pi/4) r^2 and first moment M = r^3 (5/6 - pi/4) about the side runs along the half of length L = 50 / cos(10 degrees), lengthened by M tan(10 degrees) at the slanted end and by M cot(20 degrees) where it runs out over the next side: the volume is 10 (100 * 30 + 50 h) - A L - M (tan(10 degrees) + cot(20 degrees)) = 34363.471, h = 50 tan(10 degrees)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 34363.47081005623
+area = 9450.92554586616
+centroid = [50.0316712124854, 17.276404125662303, 4.994070580516008]

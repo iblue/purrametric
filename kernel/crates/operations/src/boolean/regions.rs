@@ -7,7 +7,7 @@
 //! normal of the face in whose interior the counterpart lies, or into the wedge of material of the counterpart edge (on
 //! the material side of both tangent planes at a convex edge, of at least one at a concave edge). A dot product
 //! perpendicular by the rule for directions over the seam decides nothing, and another seam of the region is used; two
-//! seams that contradict each other are a bug.
+//! seams that contradict each other are a bug, unless one of them says nothing to the second order ([`is_touch`]).
 //!
 //! **Regions without a deciding seam** (a tool inside the target, a region that only touches the other operand) are
 //! classified by the point in body at the inner point of their first face; a region of pieces lying on the other
@@ -25,10 +25,10 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3, Convexity, FaceIndex, LaneIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, PCurveEval};
+use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec3, classify as classify_value, compare_exact,
-    larger_tolerance,
+    larger_exact, larger_tolerance, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
@@ -225,26 +225,73 @@ fn region_class(
         }
         return Ok(Some(Class::On(orientation)));
     }
-    let mut found: Option<Class> = None;
-    for &f in region {
-        for lane in world.face(f).lanes() {
-            let Some(others) = counterparts.get(&lane.edge().id()) else {
-                continue;
-            };
-            for &c in others {
-                if let Some(class) = at_seam(world, lane, c) {
-                    match found {
-                        None => found = Some(class),
-                        Some(known) if known != class => {
-                            return Err(format!("a region is {known:?} at one seam and {class:?} at another"));
-                        }
-                        Some(_) => {}
-                    }
-                }
-            }
-        }
+    let seams = || {
+        region.iter().flat_map(|&f| world.face(f).lanes()).flat_map(|lane| {
+            let others = counterparts.get(&lane.edge().id()).map_or(&[][..], |o| &o[..]);
+            others.iter().map(move |&c| (lane, c))
+        })
+    };
+    // At most the first seam that decides and the first one against it are looked at twice: a region almost never
+    // holds a seam that only touches.
+    let mut classes = seams().filter_map(|(lane, c)| at_seam(world, lane, c));
+    let Some(first) = classes.next() else {
+        return Ok(None);
+    };
+    if classes.all(|class| class == first) {
+        return Ok(Some(first));
     }
-    Ok(found)
+    let mut firm = seams()
+        .filter(|&(lane, c)| !is_touch(world, lane, c))
+        .filter_map(|(lane, c)| at_seam(world, lane, c));
+    let Some(first) = firm.next() else {
+        return Ok(None);
+    };
+    match firm.find(|&class| class != first) {
+        Some(class) => Err(format!("a region is {first:?} at one seam and {class:?} at another")),
+        None => Ok(Some(first)),
+    }
+}
+
+/// Whether the seam of `lane` against the counterpart `other` says nothing about the piece: the direction into the
+/// piece is so close to the tangent plane of a face at the counterpart that the curvatures alone decide on which side the piece goes on. Within the tolerances a line can lie on a
+/// face that the surface of the piece touches only further on. At the distance d = √(2 · tol / Δκ) from the point of
+/// touch, with Δκ the difference of the curvatures, the surfaces part by the tolerance, at the angle Δκ · d =
+/// √(2 · Δκ · tol); at a smaller angle the seam can lie in that zone, and the piece heads for the tangent point without
+/// reaching the face behind it. That is what a crescent between a cylinder and a tangent circle does to a body ending
+/// just before the tangent point. The largest curvature of each surface in any direction bounds Δκ.
+///
+/// Decision: asked only of a region whose seams contradict each other, so that a seam pays for the second order only
+/// where the first has failed, and a contradiction of firm seams stays the bug it is (a wrong imprint). Rejected:
+/// taking every contradiction to the point in body, which would hide that bug; asking the second order at every seam.
+fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
+    let edge = lane.edge();
+    let t = (edge.t0() + edge.t1()) / 2.0;
+    let x = edge.curve().eval(t);
+    let Some(inward) = lane.inward(t).normalized() else {
+        return false;
+    };
+    let c = world.edge(other);
+    let (s, _) = c.curve().project(x, c.t0(), c.t1());
+    let largest_curvature = |l: LaneRef<'_>, at: f64| {
+        let uv = l.pcurve().eval(at);
+        let forms = l.face().surface().derivatives(uv.x, uv.y, 2).fundamental_forms();
+        forms.map_or(0.0, |f| {
+            let (h, k) = (f.mean_curvature(), f.gaussian_curvature());
+            h.abs()
+                + sqrt(larger_exact(
+                    h * h - k,
+                    0.0,
+                    "the discriminant of the principal curvatures, not negative but for rounding",
+                ))
+        })
+    };
+    let tol = edge.tolerance() + c.tolerance();
+    let own = largest_curvature(lane, t);
+    c.lanes().any(|l| {
+        let open = sqrt(2.0 * (own + largest_curvature(l, s)) * tol);
+        let n = l.face().normal(l.pcurve().eval(s));
+        classify_value(inward.dot(n), open) == Comparison::Within
+    })
 }
 
 /// The class of the piece of `lane` at the middle of its seam against the counterpart edge `other`: against the

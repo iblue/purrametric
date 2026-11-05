@@ -600,6 +600,10 @@ struct Chain {
     places: Vec<(usize, Vec<Vec<usize>>)>,
     /// The winding along the periodic direction of the strip: 0 for a closed loop, ±1 for a loop around the surface.
     winding: i32,
+    /// Where the seam of the strip crosses this closed loop ([`cut_at_seam`]), the pieces between its crossings as the
+    /// first and the last chain index of each, in order, each piece ending where the next begins one period away;
+    /// empty for a chain the seam does not cross.
+    pieces: Vec<(usize, usize)>,
 }
 
 impl Chain {
@@ -666,12 +670,14 @@ pub(crate) struct PlaneRegion<'w> {
 ///
 /// Invariant: `on_seam` has one entry per winding loop of the face, in the order of its loops: where the loop
 /// crosses the seam ([`SeamCrossing`]); empty without `seam`, which is (direction, coordinate, period) as in
-/// [`seam_position`]. Established by [`PlaneRegion::own`].
+/// [`seam_position`]. `cuts` has one entry per closed loop of the face, in the order of its loops: the samples at which
+/// the seam crosses it ([`seam_through_holes`]), empty for nearly every loop. Established by [`PlaneRegion::own`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BoundaryRequest {
     chord: f64,
     seam: Option<SeamLine>,
     on_seam: Vec<SeamCrossing>,
+    cuts: Vec<Vec<(LaneId, f64)>>,
 }
 
 /// Where a winding loop of a face crosses the seam of its strip, as the request of the face records it.
@@ -683,6 +689,10 @@ pub(crate) enum SeamCrossing {
     /// crosses the seam: at the pole, a point of no edge.
     Pole(LaneId),
 }
+
+/// The seam of a strip as a region decides it: the line, per winding loop where it meets the seam, and per closed loop
+/// the samples (the index of the lane and the parameter) where the seam crosses it.
+type SeamOfFace = (Option<SeamLine>, Vec<OnSeam>, Vec<Vec<(usize, f64)>>);
 
 /// Where a winding loop meets the seam, by the indices into the lanes of the face ([`SeamCrossing`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -701,10 +711,13 @@ impl BoundaryRequest {
 
     /// The parameters on the curve of `edge` where the seam of the face crosses it, in the order of its loops.
     pub(crate) fn seam_samples(&self, world: &World, edge: EdgeId) -> impl Iterator<Item = f64> {
-        self.on_seam.iter().filter_map(move |c| match *c {
-            SeamCrossing::Lane(lane, t) if world.lane(lane).edge().id() == edge => Some(t),
+        let on_edge = move |lane: LaneId| world.lane(lane).edge().id() == edge;
+        let winding = self.on_seam.iter().filter_map(move |c| match *c {
+            SeamCrossing::Lane(lane, t) if on_edge(lane) => Some(t),
             SeamCrossing::Lane(..) | SeamCrossing::Pole(_) => None,
-        })
+        });
+        let closed = self.cuts.iter().flatten().filter(move |c| on_edge(c.0)).map(|c| c.1);
+        winding.chain(closed)
     }
 }
 
@@ -916,8 +929,16 @@ impl<'w> PlaneRegion<'w> {
                 .filter(|(_, w)| **w != (0, 0))
                 .map(|(l, _)| l)
         };
-        // Per winding loop where it meets the seam.
-        let (seam, on_seam): (Option<SeamLine>, Vec<OnSeam>) = match sampling {
+        let closed_loops = || {
+            loops
+                .iter()
+                .enumerate()
+                .zip(&windings)
+                .filter(|(_, w)| **w == (0, 0))
+                .map(|((k, l), _)| (k, l))
+        };
+        // Per winding loop where it meets the seam, and per closed loop the samples where the seam crosses it.
+        let (seam, on_seam, cuts): SeamOfFace = match sampling {
             Sampling::Own(..) => {
                 // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy
                 // of the periodic parameter plane), and runs along no lane.
@@ -942,19 +963,29 @@ impl<'w> PlaneRegion<'w> {
                     let first = winding_loops().next().expect("a winding loop")[0];
                     let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
                     let p = period(periods, d);
-                    (d, seam_position(uv.component(d), &polylines, d, p), p)
+                    let preferred = uv.component(d);
+                    let a = clear_seam_position(preferred, &polylines, d, p)
+                        .or_else(|| seam_through_holes(preferred, &polylines, d, p))
+                        .expect("a line across the strip crosses every winding loop once");
+                    (d, a, p)
                 });
-                let on_seam = match seam {
+                let (on_seam, cuts) = match seam {
                     Some((d, a, p)) => {
                         let indices: Vec<Vec<usize>> = winding_loops().cloned().collect();
-                        indices
+                        let on_seam = indices
                             .iter()
                             .map(|l| put_point_on_seam(&mut lanes, l, d, a, p))
-                            .collect()
+                            .collect();
+                        let closed: Vec<(usize, Vec<usize>)> = closed_loops().map(|(k, l)| (k, l.clone())).collect();
+                        let cuts = closed
+                            .iter()
+                            .map(|(k, l)| put_cuts_on_seam(&mut lanes, l, &polylines[*k], d, a, p))
+                            .collect();
+                        (on_seam, cuts)
                     }
-                    None => Vec::new(),
+                    None => (Vec::new(), Vec::new()),
                 };
-                (seam, on_seam)
+                (seam, on_seam, cuts)
             }
             Sampling::Shared(_, request) => {
                 assert_eq!(
@@ -991,7 +1022,21 @@ impl<'w> PlaneRegion<'w> {
                         OnSeam::Sample(i, j)
                     })
                     .collect();
-                (request.seam, on_seam)
+                let cuts = closed_loops()
+                    .zip(&request.cuts)
+                    .map(|((_, l), cut)| {
+                        cut.iter()
+                            .map(|&(lane, t)| {
+                                let i = *l
+                                    .iter()
+                                    .find(|&&i| lanes[i].lane.id() == lane)
+                                    .expect("a cut of a closed loop lies on a lane of the loop");
+                                (i, t)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                (request.seam, on_seam, cuts)
             }
         };
         let request = match sampling {
@@ -1004,6 +1049,10 @@ impl<'w> PlaneRegion<'w> {
                         OnSeam::Sample(i, j) => SeamCrossing::Lane(lanes[i].lane.id(), lanes[i].ts[j]),
                         OnSeam::Pole(i) => SeamCrossing::Pole(lanes[i].lane.id()),
                     })
+                    .collect(),
+                cuts: cuts
+                    .iter()
+                    .map(|cut| cut.iter().map(|&(i, t)| (lanes[i].lane.id(), t)).collect())
                     .collect(),
             },
             Sampling::Shared(_, request) => request.clone(),
@@ -1023,7 +1072,13 @@ impl<'w> PlaneRegion<'w> {
         let layout = face.uv_layout();
         let outer = face.outer_loop();
         place_chains(&mut chains, &layout.shifts, outer, periods, seam);
-        let (polygons, places, copies) = polygons(face, &chains, outer, seam);
+        if let Some((d, a, p)) = seam {
+            let closed = closed_loops().map(|(k, _)| k);
+            for (k, cut) in closed.zip(&cuts).filter(|(_, cut)| !cut.is_empty()) {
+                cut_at_seam(&mut chains[k], &lanes, cut, d, a, p);
+            }
+        }
+        let (polygons, places, copies) = polygons(face, &chains, outer, seam)?;
         let chart = chart_of(surface, layout.range, quality);
         let (tri, uvs) = triangulate(&polygons, &chart)?;
         let vertex = |(polygon, position): (usize, usize)| tri.input_vertices()[polygon][position];
@@ -1386,33 +1441,118 @@ struct LoopLine {
 /// which every value of the coordinate there is.
 ///
 /// # Preconditions
-/// Such a line exists, as for every face whose loops do not run back and forth across the whole period.
+/// Such a line exists, as for every face whose loops do not run back and forth across the whole period and whose closed
+/// loops leave a line free; on a strip [`seam_through_holes`] covers the faces whose closed loops leave none.
 fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f64 {
-    let points = |lanes: &[Vec<Vec2>]| -> Vec<Vec2> { lanes.iter().flatten().copied().collect() };
-    let joined: Vec<Vec<Vec2>> = polylines.iter().map(|l| points(&l.lanes)).collect();
-    // Whether some lane of the loop reaches the line, a chord of it from one side to the other or onto it, or a side
-    // along a pole between two lanes does.
-    let on_lane = |line: &LoopLine, a: f64| {
-        let lanes = &line.lanes;
-        lanes
-            .iter()
-            .any(|lane| lane.windows(2).any(|w| reaches(w[0], w[1], d, a, p)))
-            || (0..lanes.len()).any(|k| {
-                line.poles[k]
-                    && reaches(
-                        *lanes[k].last().expect("a polyline has points"),
-                        lanes[k + 1][0],
-                        d,
-                        a,
-                        p,
-                    )
-            })
-    };
+    clear_seam_position(preferred, polylines, d, p)
+        .expect("a line across the strip crosses every winding loop once and no closed loop")
+}
+
+/// The line of [`seam_position`], if there is one.
+fn clear_seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> Option<f64> {
+    let joined = joined_polylines(polylines);
     let valid = |a: f64, along: bool| {
         joined.iter().zip(polylines).all(|(points, line)| {
-            crossings(points, d, a, p, along) == Some(usize::from(line.winding)) && (!line.winding || on_lane(line, a))
+            crossings(points, d, a, p, along) == Some(usize::from(line.winding))
+                && (!line.winding || on_lane(line, d, a, p))
         })
     };
+    let (middles, xs) = seam_candidates(preferred, &joined, d, p);
+    // After the middles of the gaps the lines through the points, along which a lane may run.
+    let candidates: Vec<f64> = std::iter::once(preferred)
+        .chain(middles)
+        .chain(xs.iter().copied())
+        .collect();
+    [false, true]
+        .into_iter()
+        .find_map(|along| candidates.iter().copied().find(|&a| valid(a, along)))
+}
+
+/// The seam of a strip whose closed loops leave no line free ([`clear_seam_position`]): rows of windows whose ranges
+/// together cover the whole turn, so that every line across the strip meets one of them. The line that crosses every
+/// winding loop once on a lane and the fewest closed loops, each on its lanes and at no point of its polyline: the
+/// middle of a gap between the coordinates of the points, the widest first on equal counts. None if no line does.
+///
+/// Decision: the seam stays one straight line and the closed loops it crosses become part of the boundary of the cut
+/// strip ([`cut_at_seam`]): the face lies on one side of the line between two loops, and inside a window the line runs
+/// over nothing. Such a seam exists for every connected face, since a line across the strip crosses the winding loops
+/// once and the rest of it lies either in the face, where it cuts, or in a hole, where it does not. Rejected: a seam
+/// that bends between the windows, which needs a search for a way through the face and has no straight sides for the
+/// copies of its pieces; a chart without a seam for each kind of surface.
+///
+/// # Cost
+/// O(points) per gap, only for a face no clear line serves.
+fn seam_through_holes(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> Option<f64> {
+    let joined = joined_polylines(polylines);
+    let closed_crossings = |a: f64| -> Option<usize> {
+        let mut count = 0;
+        for (points, line) in joined.iter().zip(polylines) {
+            let n = crossings(points, d, a, p, false)?;
+            if line.winding {
+                if n != 1 || !on_lane(line, d, a, p) {
+                    return None;
+                }
+            } else {
+                let on_pole = (0..line.lanes.len()).any(|k| {
+                    line.poles[k]
+                        && reaches(
+                            *line.lanes[k].last().expect("a polyline has points"),
+                            line.lanes[k + 1][0],
+                            d,
+                            a,
+                            p,
+                        )
+                });
+                if n % 2 != 0 || on_pole {
+                    return None;
+                }
+                count += n;
+            }
+        }
+        Some(count)
+    };
+    let (middles, _) = seam_candidates(preferred, &joined, d, p);
+    let mut best: Option<(usize, f64)> = None;
+    for a in middles {
+        if let Some(count) = closed_crossings(a)
+            && best.is_none_or(|(fewest, _)| count < fewest)
+        {
+            best = Some((count, a));
+        }
+    }
+    best.map(|(_, a)| a)
+}
+
+/// The points of the polyline of every loop in one list per loop.
+fn joined_polylines(polylines: &[LoopLine]) -> Vec<Vec<Vec2>> {
+    polylines
+        .iter()
+        .map(|l| l.lanes.iter().flatten().copied().collect())
+        .collect()
+}
+
+/// Whether some lane of the loop reaches the line a (modulo the period p), a chord of it from one side to the other or
+/// onto it, or a side along a pole between two lanes does.
+fn on_lane(line: &LoopLine, d: usize, a: f64, p: f64) -> bool {
+    let lanes = &line.lanes;
+    lanes
+        .iter()
+        .any(|lane| lane.windows(2).any(|w| reaches(w[0], w[1], d, a, p)))
+        || (0..lanes.len()).any(|k| {
+            line.poles[k]
+                && reaches(
+                    *lanes[k].last().expect("a polyline has points"),
+                    lanes[k + 1][0],
+                    d,
+                    a,
+                    p,
+                )
+        })
+}
+
+/// The lines a seam may take: the middles of the gaps between the coordinates of the points, the widest first and the
+/// first of equal gaps first, and the coordinates of the points themselves, ascending from `preferred`.
+fn seam_candidates(preferred: f64, joined: &[Vec<Vec2>], d: usize, p: f64) -> (Vec<f64>, Vec<f64>) {
     let mut xs: Vec<f64> = joined
         .iter()
         .flat_map(|points| points.iter().map(|q| representative_from(q.component(d), preferred, p)))
@@ -1439,15 +1579,7 @@ fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f6
             "coordinates of the polylines as built, which the triangulation takes exactly",
         )
     });
-    // After the middles of the gaps the lines through the points, along which a lane may run.
-    let candidates: Vec<f64> = std::iter::once(preferred)
-        .chain(gaps.into_iter().map(|(_, m)| m))
-        .chain(xs.iter().copied())
-        .collect();
-    [false, true]
-        .into_iter()
-        .find_map(|along| candidates.iter().copied().find(|&a| valid(a, along)))
-        .expect("a line across the strip crosses every winding loop once and no closed loop")
+    (gaps.into_iter().map(|(_, m)| m).collect(), xs)
 }
 
 /// Moves the chains into the copy of the parameter plane the polygons use. First by the shifts of the layout of the
@@ -1599,6 +1731,158 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
     unreachable!("a winding loop crosses every line across the strip");
 }
 
+/// Puts a sample on every crossing of the closed loop `indices` (its polyline `line`) with the seam a (modulo the
+/// period p) and returns them as the lane (an index into `lanes`) and the parameter, in the order of the loop. Empty
+/// for a loop the line does not cross, which is nearly every one.
+///
+/// A sample within the resolution of the parameter of a crossing is taken instead, as in [`put_point_on_seam`].
+///
+/// # Preconditions
+/// The line crosses the loop on its lanes only ([`seam_through_holes`]), or not at all.
+fn put_cuts_on_seam(
+    lanes: &mut [LanePoints<'_>],
+    indices: &[usize],
+    line: &LoopLine,
+    d: usize,
+    a: f64,
+    p: f64,
+) -> Vec<(usize, f64)> {
+    let points: Vec<Vec2> = line.lanes.iter().flatten().copied().collect();
+    if crossings(&points, d, a, p, true) == Some(0) {
+        return Vec::new();
+    }
+    let mut cuts = Vec::new();
+    for &i in indices {
+        let lane = lanes[i].lane;
+        let pcurve = lane.pcurve();
+        let mut j = 0;
+        while j + 1 < lanes[i].ts.len() {
+            let (ta, tb) = (lanes[i].ts[j], lanes[i].ts[j + 1]);
+            let (at, bt) = (pcurve.eval(ta), pcurve.eval(tb));
+            if !reaches(at, bt, d, a, p) {
+                j += 1;
+                continue;
+            }
+            let low = smaller_exact(
+                at.component(d),
+                bt.component(d),
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            );
+            let target = representative_from(a, low, p);
+            let (lo, hi) = (
+                smaller_exact(ta, tb, "samples of one lane, ordered as given; a tie changes nothing"),
+                larger_exact(ta, tb, "samples of one lane, ordered as given; a tie changes nothing"),
+            );
+            let f = |t: f64| {
+                let dv = pcurve.derivatives(t, 1);
+                (dv.at(0).component(d) - target, dv.at(1).component(d))
+            };
+            let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
+            if same_parameter(t, ta) {
+                cuts.push((i, ta));
+            } else if same_parameter(t, tb) {
+                cuts.push((i, tb));
+            } else {
+                lanes[i].ts.insert(j + 1, t);
+                cuts.push((i, t));
+                j += 1;
+            }
+            j += 1;
+        }
+    }
+    cuts
+}
+
+/// Cuts a closed chain at the samples `cut` where the seam a (modulo the period p) crosses it: its pieces between them,
+/// each moved by whole periods into the band between the seam and its copy, follow each other in the chain, which is
+/// then no polygon of its own but boundary of the band ([`polygons`]). A sample on the seam occurs twice, at the end of
+/// one piece and at the start of the next, one period apart; inside a lane it has both chain indices, as in
+/// [`rotate_to_seam`].
+///
+/// # Preconditions
+/// `cut` holds samples of lanes of the chain, at least two; the chain is placed ([`place_chains`]).
+fn cut_at_seam(c: &mut Chain, lanes: &[LanePoints<'_>], cut: &[(usize, f64)], d: usize, a: f64, p: f64) {
+    let m = c.points.len() - 1;
+    let at: Vec<usize> = cut
+        .iter()
+        .map(|&(lane, t)| {
+            let j = lanes[lane]
+                .ts
+                .iter()
+                .position(|&s| {
+                    compare_exact(
+                        s,
+                        t,
+                        "samples of one edge, found again by their values: equal values are the same sample",
+                    ) == Ordering::Equal
+                })
+                .expect("the shared samples hold the samples on the seams");
+            let (_, params) = c
+                .places
+                .iter()
+                .find(|(i, _)| *i == lane)
+                .expect("a cut lies on a lane of its chain");
+            params[j][0] % m
+        })
+        .collect();
+    cut_chain(c, at, d, a, p);
+}
+
+/// [`cut_at_seam`] at the chain indices `at`.
+fn cut_chain(c: &mut Chain, mut at: Vec<usize>, d: usize, a: f64, p: f64) {
+    let m = c.points.len() - 1;
+    at.sort_unstable();
+    at.dedup();
+    let reference = smaller_exact(
+        a,
+        a + lower_direction(d) * p,
+        "coordinates of the polylines as built, which the triangulation takes exactly",
+    );
+    let mut points = Vec::with_capacity(m + at.len() + 1);
+    let mut pieces = Vec::with_capacity(at.len());
+    // Per old index the first and the last of its new indices.
+    let mut arrive = vec![0; m];
+    let mut depart = vec![0; m];
+    for (k, &from) in at.iter().enumerate() {
+        let to = at.get(k + 1).copied().unwrap_or(at[0] + m);
+        let old = |i: usize| c.points[i % m];
+        let middle = (old(from).uv.component(d) + old(from + 1).uv.component(d)) / 2.0;
+        let by = -((middle - reference) / p).floor() * p;
+        let first = points.len();
+        depart[from] = first;
+        for i in from..=to {
+            let q = old(i);
+            if i > from && i < to {
+                arrive[i % m] = points.len();
+                depart[i % m] = points.len();
+            }
+            points.push(ChainPoint {
+                uv: q.uv.with_component(d, q.uv.component(d) + by),
+                ..q
+            });
+        }
+        arrive[to % m] = points.len() - 1;
+        pieces.push((first, points.len() - 1));
+    }
+    for (_, params) in &mut c.places {
+        let n = params.len();
+        for (j, list) in params.iter_mut().enumerate() {
+            let old = list[0] % m;
+            *list = if at.binary_search(&old).is_ok() {
+                match (j == 0, j + 1 == n) {
+                    (true, _) => vec![depart[old]],
+                    (false, true) => vec![arrive[old]],
+                    (false, false) => vec![arrive[old], depart[old]],
+                }
+            } else {
+                vec![depart[old]]
+            };
+        }
+    }
+    c.points = points;
+    c.pieces = pieces;
+}
+
 /// True if the chord from `x` to `y` reaches the line where the coordinate `d` is a (modulo `p`): from one side to
 /// the other or onto it.
 fn reaches(x: Vec2, y: Vec2, d: usize, a: f64, p: f64) -> bool {
@@ -1694,6 +1978,7 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
         points,
         places,
         winding,
+        pieces: Vec::new(),
     }
 }
 
@@ -1850,12 +2135,16 @@ fn polygons(
     chains: &[Chain],
     outer: Option<usize>,
     seam: Option<SeamLine>,
-) -> (Vec<Polygon>, Places, PolygonTwins) {
+) -> Result<(Vec<Polygon>, Places, PolygonTwins), TriangulationError> {
     let mut polygons: Vec<Polygon> = Vec::new();
     let mut twins: PolygonTwins = Vec::new();
     let mut places: Places = chains.iter().map(|c| vec![(0, 0); c.points.len()]).collect();
     let mut holes = pm_numerics::Box2::empty();
-    for (k, c) in chains.iter().enumerate().filter(|(_, c)| c.winding == 0) {
+    for (k, c) in chains
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.winding == 0 && c.pieces.is_empty())
+    {
         let n = c.points.len() - 1;
         let pts: Vec<Vec2> = c.points[..n].iter().map(|q| q.uv).collect();
         if outer != Some(k) {
@@ -1871,7 +2160,7 @@ fn polygons(
         });
     }
     let surface = face.surface();
-    if let Some((d, _, p)) = seam {
+    if let Some((d, a, p)) = seam {
         let o = 1 - d;
         let mut strips: Vec<usize> = (0..chains.len()).filter(|&k| chains[k].winding != 0).collect();
         strips.sort_by(|&x, &y| {
@@ -1897,23 +2186,14 @@ fn polygons(
             bands.push((lower, None));
         }
         for (lower, upper) in bands {
-            let mut pts: Vec<Vec2> = Vec::new();
-            let mut splittable: Vec<bool> = Vec::new();
-            let index = polygons.len();
             let low_points: Vec<Vec2> = match lower {
-                Some(k) => {
-                    for (i, place) in places[k].iter_mut().enumerate() {
-                        *place = (index, i);
-                    }
-                    chains[k].points.iter().map(|q| q.uv).collect()
-                }
+                Some(k) => chains[k].points.iter().map(|q| q.uv).collect(),
                 None => {
                     let k = upper.expect("a band has a chain on at least one side");
                     let lo = chains[k].surface_end_across(surface, o, true);
                     if !lo.is_finite() {
                         invalid_face(face, "it is unbounded below in its strip".to_string());
                     }
-                    let a = seam.map_or(0.0, |s| s.1);
                     vec![
                         Vec2::ZERO.with_component(o, lo).with_component(d, a),
                         Vec2::ZERO
@@ -1922,26 +2202,36 @@ fn polygons(
                     ]
                 }
             };
-            let virtual_low = lower.is_none();
             let low_poles: Vec<bool> = match lower {
                 Some(k) => chains[k].points.iter().map(|q| q.pole_side).collect(),
                 None => vec![false; low_points.len()],
             };
-            for (i, &q) in low_points.iter().enumerate() {
-                pts.push(q);
-                splittable.push(virtual_low || i + 1 == low_points.len() || low_poles[i]);
-            }
+            let splittable: Vec<bool> = low_poles
+                .iter()
+                .enumerate()
+                .map(|(i, &pole)| lower.is_none() || i + 1 == low_points.len() || pole)
+                .collect();
             let end = low_points.last().expect("a chain has points").component(d);
-            match upper {
+            let upper_run = match upper {
                 Some(k) => {
                     let start = chains[k].points[0].uv.component(d);
                     let shift = periods_between(start, end, p) * p;
-                    let base = pts.len();
                     let n = chains[k].points.len();
-                    for (i, q) in chains[k].points.iter().enumerate() {
-                        places[k][i] = (index, base + i);
-                        pts.push(q.uv.with_component(d, q.uv.component(d) + shift));
-                        splittable.push(i + 1 == n || q.pole_side);
+                    SeamRun {
+                        points: chains[k]
+                            .points
+                            .iter()
+                            .map(|q| q.uv.with_component(d, q.uv.component(d) + shift))
+                            .collect(),
+                        splittable: chains[k]
+                            .points
+                            .iter()
+                            .enumerate()
+                            .map(|(i, q)| i + 1 == n || q.pole_side)
+                            .collect(),
+                        chain: Some((k, 0)),
+                        from: 1,
+                        to: 1,
                     }
                 }
                 None => {
@@ -1951,20 +2241,34 @@ fn polygons(
                         invalid_face(face, "it is unbounded above in its strip".to_string());
                     }
                     let begin = low_points[0].component(d);
-                    pts.push(Vec2::ZERO.with_component(o, hi).with_component(d, end));
-                    splittable.push(true);
-                    pts.push(Vec2::ZERO.with_component(o, hi).with_component(d, begin));
-                    splittable.push(true);
+                    SeamRun {
+                        points: vec![
+                            Vec2::ZERO.with_component(o, hi).with_component(d, end),
+                            Vec2::ZERO.with_component(o, hi).with_component(d, begin),
+                        ],
+                        splittable: vec![true, true],
+                        chain: None,
+                        from: 1,
+                        to: 1,
+                    }
                 }
-            }
-            // The seam at a + P, from the end of the lower chain to the start of the upper one, is the copy of the
-            // seam at a, from the start of the lower chain to the end of the upper one, which closes the polygon.
-            let (low, n) = (low_points.len(), pts.len());
-            twins.push([(index, low - 1, low), (index, 0, n - 1)]);
-            polygons.push(Polygon {
-                points: pts,
-                splittable,
-            });
+            };
+            let across = (
+                low_points[0].component(o),
+                upper_run.points.last().expect("a run has points").component(o),
+            );
+            let mut runs = vec![
+                SeamRun {
+                    points: low_points,
+                    splittable,
+                    chain: lower.map(|k| (k, 0)),
+                    from: 0,
+                    to: 0,
+                },
+                upper_run,
+            ];
+            runs.extend(cut_runs(chains, o, across, runs.len()));
+            sew_runs(&runs, d, a, p, &mut polygons, &mut places, &mut twins)?;
         }
     } else if outer.is_none() {
         // The face reaches over the whole surface around its holes: its rectangle is the whole domain in each
@@ -2022,7 +2326,191 @@ fn polygons(
             points,
         });
     }
-    (polygons, places, twins)
+    Ok((polygons, places, twins))
+}
+
+/// A stretch of the boundary of a band from a line of its seam to a line of its seam ([`polygons`]): a winding chain,
+/// the end of the surface where no chain closes the band, or a piece of a closed chain the seam cuts.
+struct SeamRun {
+    points: Vec<Vec2>,
+    /// Per point whether the side from it may be split; the last says so for the side along the seam after the run.
+    splittable: Vec<bool>,
+    /// The chain the points belong to and the chain index of the first, if they belong to one.
+    chain: Option<(usize, usize)>,
+    /// The number of the point of the seam at which the run begins and at which it ends, the same number on both lines
+    /// of the seam for the same point.
+    from: usize,
+    to: usize,
+}
+
+/// A side of a polygon along a line of the seam, between two runs.
+struct SeamSide {
+    /// Whether it lies on the seam itself, not on its copy.
+    at_start: bool,
+    /// The numbers of the points of the seam at its ends ([`SeamRun`]), in its direction.
+    numbers: (usize, usize),
+    /// Its polygon and the positions of its ends there.
+    place: (usize, usize, usize),
+}
+
+/// The runs of the pieces of the closed chains cut by the seam that lie between the coordinates `across` (of the band,
+/// in either order) in the direction `o`: their points of the seam are numbered from `first`, in the order of the
+/// chains.
+fn cut_runs(chains: &[Chain], o: usize, across: (f64, f64), first: usize) -> Vec<SeamRun> {
+    let (lo, hi) = (
+        smaller_exact(
+            across.0,
+            across.1,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ),
+        larger_exact(
+            across.0,
+            across.1,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ),
+    );
+    let mut runs = Vec::new();
+    let mut number = first;
+    for (k, c) in chains.iter().enumerate().filter(|(_, c)| !c.pieces.is_empty()) {
+        let at = c.points[c.pieces[0].0].uv.component(o);
+        if compare_exact(
+            at,
+            lo,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ) == Ordering::Less
+            || compare_exact(
+                at,
+                hi,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ) == Ordering::Greater
+        {
+            continue;
+        }
+        let n = c.pieces.len();
+        for (i, &(start, end)) in c.pieces.iter().enumerate() {
+            let piece = &c.points[start..=end];
+            runs.push(SeamRun {
+                points: piece.iter().map(|q| q.uv).collect(),
+                splittable: piece
+                    .iter()
+                    .enumerate()
+                    .map(|(j, q)| j + 1 == piece.len() || q.pole_side)
+                    .collect(),
+                chain: Some((k, start)),
+                from: number + i,
+                to: number + (i + 1) % n,
+            });
+        }
+        number += n;
+    }
+    runs
+}
+
+/// Joins the runs of a band into polygons along the two lines of its seam, a and its copy a period on, and records the
+/// sides along the seam as copies of each other. Going around the band with the face on the left, a run that arrives
+/// at the copy goes on to the next point of the seam above it across the strip, one that arrives at a to the next
+/// below it, which is where the next run begins: the line is in the face from there to there and in a hole beyond.
+/// A band without pieces of closed loops is one polygon, its lower chain and its upper chain.
+///
+/// # Errors
+/// [`TriangulationError::Crossing`] if arrivals and departures do not alternate along a line, because polylines of two
+/// loops cross it in the wrong order.
+fn sew_runs(
+    runs: &[SeamRun],
+    d: usize,
+    a: f64,
+    p: f64,
+    polygons: &mut Vec<Polygon>,
+    places: &mut Places,
+    twins: &mut PolygonTwins,
+) -> Result<(), TriangulationError> {
+    let o = 1 - d;
+    let on_start = |q: Vec2| ((q.component(d) - a) / p).round() as i64 == 0;
+    // Per line (the seam at a, then its copy) the arrivals and departures in the order of travel along it.
+    let line = |at_start: bool| -> Vec<(f64, bool, usize)> {
+        let mut along: Vec<(f64, bool, usize)> = Vec::with_capacity(2 * runs.len());
+        for (r, run) in runs.iter().enumerate() {
+            let (first, last) = (run.points[0], *run.points.last().expect("a run has points"));
+            if on_start(last) == at_start {
+                along.push((last.component(o), false, r));
+            }
+            if on_start(first) == at_start {
+                along.push((first.component(o), true, r));
+            }
+        }
+        along.sort_by(|x, y| {
+            let by = compare_exact(
+                x.0,
+                y.0,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            );
+            (if at_start { by.reverse() } else { by }).then(x.1.cmp(&y.1))
+        });
+        along
+    };
+    let mut next: Vec<Option<usize>> = vec![None; runs.len()];
+    for at_start in [true, false] {
+        let along = line(at_start);
+        for pair in along.chunks(2) {
+            match *pair {
+                [(_, false, arrival), (_, true, departure)] => next[arrival] = Some(departure),
+                _ => return Err(TriangulationError::Crossing),
+            }
+        }
+    }
+    let mut sides: Vec<SeamSide> = Vec::new();
+    let mut done = vec![false; runs.len()];
+    for begin in 0..runs.len() {
+        if done[begin] {
+            continue;
+        }
+        let index = polygons.len();
+        let mut pts: Vec<Vec2> = Vec::new();
+        let mut splittable: Vec<bool> = Vec::new();
+        let mut r = begin;
+        let mut starts: Vec<usize> = Vec::new();
+        let mut order: Vec<usize> = Vec::new();
+        while !done[r] {
+            done[r] = true;
+            let run = &runs[r];
+            order.push(r);
+            starts.push(pts.len());
+            if let Some((k, first)) = run.chain {
+                for i in 0..run.points.len() {
+                    places[k][first + i] = (index, pts.len() + i);
+                }
+            }
+            pts.extend_from_slice(&run.points);
+            splittable.extend_from_slice(&run.splittable);
+            r = next[r].ok_or(TriangulationError::Crossing)?;
+        }
+        if r != begin {
+            return Err(TriangulationError::Crossing);
+        }
+        for (i, &r) in order.iter().enumerate() {
+            let following = (i + 1) % order.len();
+            let last = *runs[r].points.last().expect("a run has points");
+            sides.push(SeamSide {
+                at_start: on_start(last),
+                numbers: (runs[r].to, runs[order[following]].from),
+                place: (index, starts[i] + runs[r].points.len() - 1, starts[following]),
+            });
+        }
+        polygons.push(Polygon {
+            points: pts,
+            splittable,
+        });
+    }
+    for side in sides.iter().filter(|s| !s.at_start) {
+        let (x, y) = side.numbers;
+        let copy = sides
+            .iter()
+            .find(|s| s.at_start && s.numbers == (y, x))
+            .ok_or(TriangulationError::Crossing)?;
+        // The copy runs the other way along the line.
+        twins.push([side.place, (copy.place.0, copy.place.2, copy.place.1)]);
+    }
+    Ok(())
 }
 
 /// A triangle waiting in the queue of the refinement: the longest side in space first, then the smaller number.
@@ -2976,6 +3464,163 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_seam_crosses_the_windows_that_cover_the_whole_turn() {
+        let window = |u0: f64, u1: f64, v0: f64, v1: f64| {
+            let corners = [(u0, v0), (u1, v0), (u1, v1), (u0, v1), (u0, v0)].map(|(u, v)| Vec2::new(u, v));
+            line(vec![corners.to_vec()], false)
+        };
+        let border = |v: f64| {
+            let points = (0..=8).map(|k| Vec2::new(0.1 + f64::from(k) * TAU / 8.0, v)).collect();
+            line(vec![points], true)
+        };
+        // Two rows, each covering more than half of the turn, overlapping at both of its ends.
+        let polylines = [
+            border(0.0),
+            border(10.0),
+            window(0.5, 3.5, 2.0, 4.0),
+            window(3.0, 6.0, 6.0, 8.0),
+            window(5.5, 7.0, 2.0, 4.0),
+        ];
+        assert_eq!(clear_seam_position(0.5, &polylines, 0, TAU), None, "no line is free");
+        let a = seam_through_holes(0.5, &polylines, 0, TAU).expect("a line through one window");
+        let closed: usize = polylines[2..]
+            .iter()
+            .map(|l| crossings(&l.lanes[0], 0, a, TAU, false).expect("no point on the line"))
+            .sum();
+        assert_eq!(closed, 2, "the line {a} crosses one window, twice");
+        let free = [border(0.0), border(10.0), window(1.0, 2.0, 2.0, 4.0)];
+        assert_eq!(clear_seam_position(0.5, &free, 0, TAU), Some(0.5));
+    }
+
+    /// A run of `points` between the points of the seam `from` and `to`, belonging to no chain.
+    fn run(points: &[(f64, f64)], from: usize, to: usize) -> SeamRun {
+        SeamRun {
+            points: points.iter().map(|&(u, v)| Vec2::new(u, v)).collect(),
+            splittable: vec![false; points.len()],
+            chain: None,
+            from,
+            to,
+        }
+    }
+
+    #[test]
+    fn the_runs_of_a_band_join_across_the_seam_around_a_window() {
+        let p = 10.0;
+        // Along u (seam at u = 0 and its copy at u = 10): the bottom, the top and a window cut by the seam at v = 1 and
+        // v = 2, which reaches from the copy down to u = 8 and from the seam up to u = 1.
+        let runs = [
+            run(&[(0.0, 0.0), (10.0, 0.0)], 0, 0),
+            run(&[(10.0, 3.0), (0.0, 3.0)], 1, 1),
+            run(&[(0.0, 2.0), (1.0, 2.0), (1.0, 1.0), (0.0, 1.0)], 2, 3),
+            run(&[(10.0, 1.0), (8.0, 1.0), (8.0, 2.0), (10.0, 2.0)], 3, 2),
+        ];
+        let mut polygons = Vec::new();
+        let mut places = Vec::new();
+        let mut twins = Vec::new();
+        sew_runs(&runs, 0, 0.0, p, &mut polygons, &mut places, &mut twins).expect("the runs alternate");
+        assert_eq!(polygons.len(), 1, "the window is part of the boundary");
+        let expected = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 1.0),
+            (8.0, 1.0),
+            (8.0, 2.0),
+            (10.0, 2.0),
+            (10.0, 3.0),
+            (0.0, 3.0),
+            (0.0, 2.0),
+            (1.0, 2.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ]
+        .map(|(u, v)| Vec2::new(u, v));
+        assert_eq!(polygons[0].points, expected);
+        // Below and above the window the sides along the copy are those along the seam.
+        assert_eq!(twins.len(), 2);
+        for [(_, a, b), (_, c, e)] in &twins {
+            let points = &polygons[0].points;
+            assert_eq!(points[*a].x, 10.0);
+            assert_eq!(points[*c].x, 0.0);
+            assert_eq!(points[*a].y, points[*c].y, "{a} is a copy of {c}");
+            assert_eq!(points[*b].y, points[*e].y, "{b} is a copy of {e}");
+        }
+    }
+
+    #[test]
+    fn the_runs_of_a_band_across_v_run_the_other_way_along_the_seam() {
+        // A band across v, with its seam at v = 0 and its copy at v = -10: the same window in the other direction.
+        let runs = [
+            run(&[(0.0, 0.0), (0.0, -10.0)], 0, 0),
+            run(&[(3.0, -10.0), (3.0, 0.0)], 1, 1),
+            run(&[(2.0, 0.0), (2.0, -1.0), (1.0, -1.0), (1.0, 0.0)], 3, 2),
+            run(&[(1.0, -10.0), (1.0, -8.0), (2.0, -8.0), (2.0, -10.0)], 2, 3),
+        ];
+        let mut polygons = Vec::new();
+        let mut twins = Vec::new();
+        sew_runs(&runs, 1, 0.0, 10.0, &mut polygons, &mut Vec::new(), &mut twins).expect("the runs alternate");
+        assert_eq!(polygons.len(), 1);
+        assert_eq!(polygons[0].points.len(), 12);
+        assert_eq!(twins.len(), 2);
+    }
+
+    #[test]
+    fn arrivals_and_departures_out_of_order_are_a_crossing() {
+        // The window's crossings of the copy lie apart from those of the seam, so a departure follows a departure.
+        let runs = [
+            run(&[(0.0, 0.0), (10.0, 0.0)], 0, 0),
+            run(&[(10.0, 3.0), (0.0, 3.0)], 1, 1),
+            run(&[(10.0, 1.0), (0.0, 2.0)], 2, 3),
+        ];
+        let result = sew_runs(&runs, 0, 0.0, 10.0, &mut Vec::new(), &mut Vec::new(), &mut Vec::new());
+        assert_eq!(result, Err(TriangulationError::Crossing));
+    }
+
+    #[test]
+    fn a_closed_chain_is_cut_into_pieces_on_both_sides_of_the_seam() {
+        // A square window around the seam line u = 0, placed from u = 9 to u = 11 with the period 10, sampled so that
+        // the samples 1 and 5 (of the chain 9, 10, 11 on v = 1 and back on v = 2) lie on the seam.
+        let at = |u: f64, v: f64| ChainPoint {
+            uv: Vec2::new(u, v),
+            pole_side: false,
+        };
+        let points = vec![
+            at(9.0, 1.0),
+            at(10.0, 1.0),
+            at(11.0, 1.0),
+            at(11.0, 2.0),
+            at(10.0, 2.0),
+            at(9.0, 2.0),
+            at(9.0, 1.0),
+        ];
+        let mut chain = Chain {
+            points,
+            places: vec![(0, (0..7).map(|i| vec![i]).collect())],
+            winding: 0,
+            pieces: Vec::new(),
+        };
+        cut_chain(&mut chain, vec![1, 4], 0, 0.0, 10.0);
+        assert_eq!(chain.pieces, vec![(0, 3), (4, 7)]);
+        let uv: Vec<(f64, f64)> = chain.points.iter().map(|q| (q.uv.x, q.uv.y)).collect();
+        assert_eq!(
+            uv,
+            vec![
+                (0.0, 1.0),
+                (1.0, 1.0),
+                (1.0, 2.0),
+                (0.0, 2.0),
+                (10.0, 2.0),
+                (9.0, 2.0),
+                (9.0, 1.0),
+                (10.0, 1.0),
+            ]
+        );
+        let (_, params) = &chain.places[0];
+        assert_eq!(params[1], vec![7, 0], "the sample on the seam has both of its places");
+        assert_eq!(params[4], vec![3, 4]);
+        assert_eq!(params[0], vec![6], "the end of the chain is its start");
+    }
+
     /// The polyline of a loop of the polylines of `lanes`, winding or not, that runs along no pole.
     fn line(lanes: Vec<Vec<Vec2>>, winding: bool) -> LoopLine {
         let poles = vec![false; lanes.len()];
@@ -2992,6 +3637,7 @@ mod tests {
             points: vec![point(0.0), point(TAU / 2.0), point(TAU)],
             places: Vec::new(),
             winding: 1,
+            pieces: Vec::new(),
         }
     }
 

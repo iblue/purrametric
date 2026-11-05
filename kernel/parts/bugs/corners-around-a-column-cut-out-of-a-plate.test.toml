@@ -1,0 +1,34 @@
+description = "Library part 00418760 in small: a plate 60 x 20 x 5, out of which the four corners between a square of 20 and the circle inscribed in it are cut, one tool of four regions. Each region ends in a cusp at a tangent point of the circle. Three bodies remain, touching along two lines: plates of 20 x 20 x 5, volume 2000 and area 1200, and a disc of radius 10, volume 500 pi = 1570.796 and area 300 pi = 942.478. Values by hand. It failed with Operation.Boolean.NotManifold because a cusp holds the two sides of the wedge of the tool together."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 1570.7963267948962
+area = 942.4777960769374
+centroid = [30.0, 0.0000000000000006811869126742848, 2.5]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Merged(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4)), Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2), Merged(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4)))›, Extrude 1 · Side(Sketch 1 / Line 3) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2), Merged(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4)))›, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Merged(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4)))›, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Merged(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Line 4)))›)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 1999.9999999999993
+area = 1200.000000000001
+centroid = [50.0, 0.0, 2.5]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Merged(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 2)), Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4), Merged(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 2)))›, Extrude 1 · Side(Sketch 1 / Line 3) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4), Merged(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 2)))›, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Merged(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 2)))›, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Merged(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 2)))›)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 1999.9999999999993
+area = 1200.000000000001
+centroid = [10.0, 0.0, 2.5]
