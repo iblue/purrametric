@@ -10,7 +10,7 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval, Surface};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, largest_exact,
+    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
     part_bounds,
 };
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
@@ -251,9 +251,10 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     continues_within(world, e, f, v, radius, None)
 }
 
-/// [`continues`], with a kink of up to `within` at `v` taken as tangent: between the tangents of `e` and `f`, and at
-/// every other edge at `v` that would have to be smooth.
-fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, within: Option<f64>) -> bool {
+/// [`continues`], and where the tangents of `e` and `f` really kink at `v` by no more than `kink`, that kink taken as
+/// tangent, also at every other edge at `v` that would have to be smooth. A tangent join with a side edge that is not
+/// smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
+fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, kink: Option<f64>) -> bool {
     let (ea, fa) = (world.edge(e), world.edge(f));
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
@@ -266,21 +267,21 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
         _ => return false,
     };
     let lever = radius / cos(phi / 2.0);
-    let allowed = largest_exact(
-        [
-            world.vertex(v).tolerance() / lever,
-            ANGULAR_RESOLUTION,
-            within.unwrap_or(0.0),
-        ],
-        0.0,
-        "an angle of the tolerance, the angular resolution and the kink admitted, the largest of which holds; a tie \
-         changes nothing",
+    let allowed = larger_exact(
+        world.vertex(v).tolerance() / lever,
+        ANGULAR_RESOLUTION,
+        "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
     );
-    match classify(de.angle(-df), allowed) {
+    let angle = de.angle(-df);
+    let within = match classify(angle, allowed) {
         // Within the angle the tolerance allows, the tangents continue each other. An angle is not negative.
-        Comparison::Less | Comparison::Within => {}
-        Comparison::Greater => return false,
-    }
+        Comparison::Less | Comparison::Within => None,
+        // At exactly the angle the kink is admitted.
+        Comparison::Greater => match kink {
+            Some(k) if compare_with_tolerance(angle, k, ANGULAR_RESOLUTION) != Comparison::Greater => kink,
+            _ => return false,
+        },
+    };
     let (fe, ff) = (faces(ea), faces(fa));
     // Boolean assembly may conservatively leave the smooth flag unset. At a chain joint the geometric opening
     // at this vertex decides whether the supports join tangentially, as it does for the other incident edges.
@@ -342,25 +343,6 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
 /// tangent, which would fuse the rounds at the kink into one chain, and the mitre the reference shows would be lost.
 const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
 
-/// Whether propagation goes on from `e` along `f` at their common vertex `v`: `f` continues the chain ([`continues`]),
-/// or their tangents really kink at `v` by no more than [`PROPAGATION_ANGLE`]. A tangent join with a side edge that is
-/// not smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
-///
-/// # Cost
-/// O(edges at `v`) measures of an opening.
-fn propagates(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
-    if continues(world, e, f, v, radius) {
-        return true;
-    }
-    let (_, de) = world.edge(e).leaving(v);
-    let (_, df) = world.edge(f).leaving(v);
-    match classify(de.angle(-df), world.vertex(v).tolerance() / radius) {
-        // An angle is not negative. Within the tolerance the tangents continue each other, and `continues` has decided.
-        Comparison::Less | Comparison::Within => false,
-        Comparison::Greater => continues_within(world, e, f, v, radius, Some(PROPAGATION_ANGLE)),
-    }
-}
-
 /// Whether two surfaces are one support of a blend of the radius `radius`: equal, or planes that coincide within `tol`
 /// over that lever. Two faces of one plane made by different features differ by rounding in their frames.
 ///
@@ -405,7 +387,11 @@ fn grow(
                 .vertex(v)
                 .edges()
                 .map(|f| f.id())
-                .filter(|&f| f != e && !edges.contains_key(&f) && propagates(world, e, f, v, blended.radius))
+                .filter(|&f| {
+                    f != e
+                        && !edges.contains_key(&f)
+                        && continues_within(world, e, f, v, blended.radius, Some(PROPAGATION_ANGLE))
+                })
                 .collect();
             let [f] = candidates[..] else {
                 continue;
