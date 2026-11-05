@@ -1,0 +1,16 @@
+description = "Library part 00586296: the rounds of a block with r = 5.08, past the foot of two bosses of r = 2 on its side. The ball cannot roll along the foot, the boss grows down to the round."
+
+# Checked by hand: the four corners of length 26 lose 4 × 26 (1 - π/4) 5.08² = 575.962 of the 53678.372 before; the
+# bosses, which grow down to the round, regain the gap between wall and round over their discs above z = 15.812:
+# 3.884 and 4.552 by quadrature. The volume 53110.845 agrees.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 53110.84475636405
+area = 9552.76864151204
+centroid = [24.129853565204915, -12.997448607573213, 6.031182844554812]

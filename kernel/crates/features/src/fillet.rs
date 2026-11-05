@@ -276,20 +276,45 @@ impl FilletFeature {
                 },
             };
             // Keeping every edge is a wish: a blend the sheet cannot build with them overflows by convexity, the
-            // defaults of the blend. The copy of the world costs nothing, its arenas are shared until written.
+            // defaults of the blend, and where the ball cannot roll along an edge of the opposite convexity either, it
+            // runs on along its support and the face behind that edge grows up to it: the round of a block past the
+            // foot of a round boss on its side, which grows down to the round. The copy of the world costs nothing, its
+            // arenas are shared until written. A failure of all of them is reported as that by convexity, the defaults.
+            //
+            // Decision: the face grows only where the sewing of both tries found no closed faces, a statement about the
+            // edges kept. Any other failure ends the tries: an intersection that did not converge says nothing about the
+            // shape, so the ball may well roll along that edge, and the grown face would then be a different body, not the
+            // same one built another way: the rim of a washer on a disc whose wall is lower than the radius rolls along
+            // the foot of the wall, and growing the disc moves the foot by 0.05. A blend that consumes the body is an
+            // answer of its own. Rejected: trying every policy on every failure, which replaces a failure by a wrong body.
             let result = ctx.operation(OperationKind::Blend, |world| {
-                let before = (self.overflow == Overflow::KeepEdge).then(|| world.clone());
-                match (world.blend(body, &chains, options.clone(), name), before) {
-                    (Err(_), Some(before)) => {
-                        *world = before;
-                        let by_convexity = BlendOptions {
-                            overflow: Overflow::ByConvexity.policy(),
-                            ..options.clone()
-                        };
-                        world.blend(body, &chains, by_convexity, name)
-                    }
-                    (result, _) => result,
+                let before = world.clone();
+                let result = world.blend(body, &chains, options.clone(), name);
+                if self.overflow != Overflow::KeepEdge || result.is_ok() {
+                    return result;
                 }
+                let mut with = |overflow: Overflow| {
+                    *world = before.clone();
+                    let overflow = overflow.policy();
+                    world.blend(
+                        body,
+                        &chains,
+                        BlendOptions {
+                            overflow,
+                            ..options.clone()
+                        },
+                        name,
+                    )
+                };
+                let by_convexity = with(Overflow::ByConvexity);
+                if by_convexity.is_ok() {
+                    return by_convexity;
+                }
+                let unsewn = |r: &Result<_, BlendError>| r.as_ref().err().is_some_and(BlendError::is_unsewn);
+                if !unsewn(&result) || !unsewn(&by_convexity) {
+                    return by_convexity;
+                }
+                with(Overflow::KeepSurface).or(by_convexity)
             });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
             faces += new.len();
