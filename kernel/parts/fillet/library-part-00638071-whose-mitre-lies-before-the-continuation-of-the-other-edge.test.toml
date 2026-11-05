@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00638071: an outline with a convex and a concave arc at a kink of 8.7 degrees, rounded with r = 3.175. The contact curves on the bottom meet where the mitre begins; the continuation of the convex arc crosses the contact curve of the concave one 9 mm before that, inside the face that stays, and must not end it there (the library finds the part correct)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 50
+vertices = 24
+genus = 4
+volume = 19456.981251514633
+area = 8888.620932864575
+centroid = [-0.0031204339255086777, 28.280962917956465, 4.445]
