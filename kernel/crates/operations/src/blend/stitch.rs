@@ -977,12 +977,19 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             // them, keeps its part above those curves, and the rim of a bore in an eye whose wall is twice the radius,
             // shared along a part only, closes around what stays of the support. Where they lie in the strip of another
             // blend, nothing of them bounds it and it goes whole (a lid as wide as twice the radius, whose short rounds
-            // end on the full round of the long ones).
+            // end on the full round of the long ones). In the strip of their own blend they end that strip (the bottom
+            // of a star whose arms are full rounds keeps the hub, around which the continuations of the rim of the hub
+            // close across the mouths of the arms).
             Some(list)
                 if whole.contains(&face)
                     && list.iter().all(|i| {
                         let p = world.edge(i.edge).middle();
-                        traced.pieces.iter().any(|piece| in_strip(world, piece, face, p))
+                        let own = contact_edges.get(&i.edge).copied();
+                        traced
+                            .pieces
+                            .iter()
+                            .enumerate()
+                            .any(|(j, piece)| Some(j) != own && in_strip(world, piece, face, p))
                     }) =>
             {
                 vec![face]

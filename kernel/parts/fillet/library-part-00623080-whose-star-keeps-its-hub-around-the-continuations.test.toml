@@ -1,0 +1,13 @@
+# Not checked against a reference: the translator stops at a later query of a cancelled cap.
+description = "Library part 00623080 up to its fillet: the arms of a star are full rounds. The bottom keeps the hub, around which the continuations of the rim of the hub close across the mouths of the arms: they lie in the strip of their own blend, which they end."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 39
+edges = 98
+vertices = 60
+genus = 1
+volume = 2662.4566895907924
+area = 2787.8224749019187
+centroid = [0.000000000000000003659271471467802, -0.0000000000004196745265196993, 8.108572610306286]
