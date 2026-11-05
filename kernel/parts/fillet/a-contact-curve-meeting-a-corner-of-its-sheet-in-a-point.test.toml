@@ -1,0 +1,13 @@
+# Checked against the reference of the part: with its remaining features, a plate 0.2 deep, this body gives the volume 232877.16 and the area of the STEP file within the tolerances of the audit (outcome Correct).
+description = "The rounds of r = 5 of a frame with recesses in its wall, the first six features of library part 00278282. A contact curve on that wall meets the rim of a recess in a point where a corner of the sheet already stands: no edge of no length arises there. The whole program of the part builds right against its reference."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 33
+edges = 88
+vertices = 57
+genus = 0
+volume = 232370.8593239507
+area = 55145.57792479889
+centroid = [66.01910844021627, 35.23483930096047, -15.784792211539484]

@@ -8015,6 +8015,11 @@ impl<'w> Builder<'w> {
                 [corners[0][side], corners[1][side]],
                 meets,
             )?;
+            // A segment from a corner back to itself over no length is the place of that corner, not a curve: a
+            // crossing in a point of the support, where a corner of the same contact curve already stands. An edge has
+            // a length; the corner alone joins its neighbours. Rejected: finding no such segment where the crossings
+            // are cut, as every way to a segment (crossings, caps, mitres, continuations) would have to ask.
+            out.retain(|s| s.start != s.end || !same_parameter(s.t0, s.t1));
         }
         // Decision: where neither contact curve lies on its support anywhere beside the edge, the ball touches the
         // body nowhere along it: the radius does not fit between the faces (the top edge of a cube of edge 10 with
