@@ -452,7 +452,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             body_faces
                 .iter()
                 .copied()
-                .filter(|&f| world.faces().try_get(f).is_some() && is_on_a_support(world, &piece.supports, f))
+                .filter(|&f| {
+                    world.faces().try_get(f).is_some()
+                        && (is_on_a_support(world, &piece.supports, f) || piece.passed.contains(&Some(f)))
+                })
                 .collect()
         })
         .collect();
@@ -2778,6 +2781,11 @@ fn strips(
         let allowed: BTreeSet<FaceId> = members
             .iter()
             .flat_map(|&p| traced.pieces[p].supports)
+            .chain(
+                members
+                    .iter()
+                    .flat_map(|&p| traced.pieces[p].passed.into_iter().flatten()),
+            )
             .chain(inherited.iter().flat_map(|i| i.faces))
             .chain(vanished.iter().flat_map(|&e| world.edge(e).faces().map(|f| f.id())))
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())

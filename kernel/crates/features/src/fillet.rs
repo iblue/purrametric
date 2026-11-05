@@ -80,11 +80,13 @@ impl Overflow {
                 cliff: true,
                 notch: true,
                 keep: true,
+                keep_before_rounds: false,
             },
             Overflow::KeepSurface => OverflowPolicy {
                 cliff: false,
                 notch: true,
                 keep: false,
+                keep_before_rounds: false,
             },
         }
     }
@@ -317,6 +319,22 @@ impl FilletFeature {
                     let result = world.blend(body, &chains, plain.clone(), name);
                     if self.overflow != Overflow::KeepEdge || result.is_ok() {
                         return result;
+                    }
+                    // A ball on an older round of the opposite convexity that does not close: the kept rim, as far as
+                    // it can be built, before giving up keeping edges.
+                    if before.body(body).faces().any(|f| f.blend().is_some()) {
+                        *world = before.clone();
+                        let kept = BlendOptions {
+                            overflow: OverflowPolicy {
+                                keep_before_rounds: true,
+                                ..plain.overflow
+                            },
+                            ..plain.clone()
+                        };
+                        let kept = world.blend(body, &chains, kept, name);
+                        if kept.is_ok() {
+                            return kept;
+                        }
                     }
                     let by_convexity = with(world, Overflow::ByConvexity);
                     if by_convexity.is_ok() {

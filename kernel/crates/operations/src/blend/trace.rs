@@ -337,6 +337,10 @@ pub(super) struct TracedPiece {
     /// Per side the edge the ball rolls along (a cliff edge), an edge of the support of that side; empty where it
     /// rolls on the support.
     pub rolls_on: [Option<EdgeId>; 2],
+    /// Per side the face of the blended edge that the ball passes without standing on it, where it stands on the face
+    /// beyond a smooth edge of that face from the start ([`cliff_from_start`]): the whole face lies in the strip then,
+    /// though it is no support, and is lost with it.
+    pub passed: [Option<FaceId>; 2],
     pub convex: bool,
     /// The contact curves over its range, left and right; none on a side whose contact point is a pole (a ring piece,
     /// or a piece joined to its chain at both ends, see [`Blended::pole`]), nor on the side of an apex.
@@ -2459,6 +2463,7 @@ fn trace_reaching(
             },
             supports: {
                 let mut s: Vec<FaceId> = traced.iter().flat_map(|p| p.supports).collect();
+                s.extend(traced.iter().flat_map(|p| p.passed.into_iter().flatten()));
                 s.extend(
                     spheres
                         .iter()
@@ -2737,6 +2742,7 @@ fn change_supports(
             },
             supports: piece.supports,
             rolls_on: piece.rolls_on,
+            passed: piece.passed,
             width: piece.width,
             radius: piece.radius,
             convex: piece.convex,
@@ -3229,6 +3235,7 @@ fn rolled_part(
         range,
         supports,
         rolls_on,
+        passed: piece.passed,
         width: piece.width,
         radius: piece.radius,
         convex: piece.convex,
@@ -3305,11 +3312,20 @@ fn support_stations(world: &World, support: FaceId, edge: EdgeId, over: Range, r
     places.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect()
 }
 
+/// What a ball stands on from the start where its strip overflows a support ([`cliff_from_start`]).
+enum StandsOn {
+    /// It rolls along the edge of the support, a cliff edge.
+    Edge(Arc<CurveSupport>),
+    /// It stands on the face beyond a smooth edge of the support.
+    Face(FaceId),
+}
+
 /// `piece` rolled along the edge of a support its strip overflows from the start: where the contact curve on a side lies
 /// beyond the support at the middle of the piece on the blended edge, and the table of overflows gives a cliff edge for
-/// the edge between (a round wider than the side it stands on). No crossing tells where the ball leaves the support,
-/// because it never stood on it; the piece starts there, from the ball of the blend on the continuation of the support,
-/// and leaves the edge where [`cliff_end`] says. Empty where nothing of this holds or no such ball exists.
+/// the edge between (a round wider than the side it stands on), or on the face beyond that edge where it is smooth. No
+/// crossing tells where the ball leaves the support, because it never stood on it; the piece starts there, from the ball
+/// of the blend on the continuation of the support, and leaves the edge where [`cliff_end`] says. Empty where nothing
+/// of this holds or no such ball exists.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] if the crossings of the strip fail; [`BlendUnsupported::Overflow`] if the
@@ -3372,20 +3388,41 @@ fn cliff_from_start(
         // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
         // holds the notch).
         let second = piece.rolls_on[1 - side].is_some();
-        if (edge.is_smooth() && !options.overflow.keep)
+        // Decision: where edges are kept, over a smooth edge to an older round of the opposite convexity the ball that
+        // never stood on its support stands on that round from the start, as a contact curve that crosses the edge goes
+        // on there ([`rolls_onto_opposite_round`]). No crossing tells where the support changes, because the whole contact
+        // curve lies beyond it: the rim of a revolved part, whose concave round of r = 9 is wider than the ring it stands
+        // on and goes on on the convex torus of r = 2 beside the ring (the reference of library part 00689591).
+        let beyond = (edge.is_smooth()
+            && options.overflow.keep
+            && rolls_onto_opposite_round(world, options, piece.convex, edge, support))
+        .then(|| edge.faces().map(|f| f.id()).find(|&f| f != support))
+        .flatten();
+        if (edge.is_smooth() && !options.overflow.keep && beyond.is_none())
             || rounded
-            || !rolls_along(entry)
-            || (second && entry != Overflowed::Cliff)
+            || (beyond.is_none() && !rolls_along(entry))
+            || (second && (beyond.is_some() || entry != Overflowed::Cliff))
         {
             continue;
         }
-        let curve = cliff_support(world, support, crossed)
-            .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, crossed)))?;
+        let stands_on = match beyond {
+            Some(face) => StandsOn::Face(face),
+            None => StandsOn::Edge(Arc::new(
+                cliff_support(world, support, crossed)
+                    .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, crossed)))?,
+            )),
+        };
         let centre = piece.blended.centre_at(u);
         // Beside the blended edge at u: the centre may lie on an axis, as far from every point of a circle.
         let (s, _) = edge.curve().project(e.curve().eval(u), edge.t0(), edge.t1());
         let mut seeds = [Vec2::ZERO; 2];
-        seeds[side] = curve.place(s, centre);
+        seeds[side] = match &stands_on {
+            StandsOn::Edge(curve) => curve.place(s, centre),
+            StandsOn::Face(f) => {
+                let face = world.face(*f);
+                face.surface().project(edge.curve().eval(s), face.uv_box()).0
+            }
+        };
         let kept = 1 - side;
         let pole = piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]);
         seeds[kept] = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
@@ -3401,10 +3438,20 @@ fn cliff_from_start(
             None => support_place(world, piece, kept, u),
         };
         let mut rolls_on = piece.rolls_on;
-        rolls_on[side] = Some(crossed);
+        let mut supports = piece.supports;
+        match &stands_on {
+            StandsOn::Face(f) => supports[side] = *f,
+            StandsOn::Edge(_) => rolls_on[side] = Some(crossed),
+        }
         let support_of = |k: usize| {
             if k == side {
-                return BlendSupport::Curve(Arc::new(curve.clone()));
+                return match &stands_on {
+                    StandsOn::Edge(curve) => BlendSupport::Curve(curve.clone()),
+                    StandsOn::Face(f) => {
+                        let face = world.face(*f);
+                        BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+                    }
+                };
             }
             if let Some(rolled) = piece.rolls_on[k] {
                 return BlendSupport::Curve(Arc::new(
@@ -3437,9 +3484,19 @@ fn cliff_from_start(
             reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
         });
         if let Some(Some(blended)) = whole {
-            let Ok(part) = rolled_part(piece, blended, piece.range, piece.supports, rolls_on) else {
+            let Ok(mut part) = rolled_part(piece, blended, piece.range, supports, rolls_on) else {
                 return Ok(None);
             };
+            if beyond.is_some() {
+                // A ball that does not stand on the face beyond either stands on nothing here.
+                let on_it = part.contacts[side]
+                    .as_ref()
+                    .is_some_and(|c| on_support(world, (part.supports[side], c.on_support.eval(u))));
+                if !on_it {
+                    continue;
+                }
+                part.passed[side] = Some(support);
+            }
             // Decision: of the two sides, where the contact curves of both lie beyond their supports, the ball that
             // stands on the support it keeps. A round wider than both faces of its edge has two such balls: the one on
             // the wall through the edge of the top, and the one on the top through the far edge of the wall. Only the
@@ -3592,6 +3649,33 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
     }
 }
 
+/// Whether the face beyond the smooth edge `edge` of `support` is an older round of the opposite convexity to a blend of
+/// the convexity `convex`: the ball of the blend rolls onto it where its contact curve crosses that edge, also where the
+/// options ask to keep edges.
+///
+/// Decision: a ball cannot roll onto an older round of its own convexity if it is the larger one, and a kept rim is what
+/// the program asks for there; but it can always roll onto a round of the opposite convexity, which curves away from it,
+/// and there is no edge left to keep: the smooth edge is no rim of the shape. In the reference of library part 00689591
+/// the concave round of r = 9 goes on from a narrow ring on a convex torus of r = 2, whose rim on the ring is gone; kept,
+/// the body lost 54 mm³. Rejected: dropping the wish for every smooth edge, which loses the kept rim of the second round
+/// of a thin pipe.
+///
+/// # Cost
+/// O(lanes) of the face beyond.
+fn rolls_onto_opposite_round(
+    world: &World,
+    options: &BlendOptions,
+    convex: bool,
+    edge: EdgeRef<'_>,
+    support: FaceId,
+) -> bool {
+    !options.overflow.keep_before_rounds
+        && edge
+            .faces()
+            .filter(|f| f.id() != support)
+            .any(|f| super::reblend::round_is_convex(world, f.id()) == Some(!convex))
+}
+
 /// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex`, by its convexity at its
 /// middle: a convex blend at a concave edge (the foot of a wall), a concave blend at a convex one (the rim of a block).
 /// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks.
@@ -3680,7 +3764,8 @@ fn cliff_at(
         edge.vertices().any(|v| ends.contains(&v.id()))
     };
     let rounded = chains.iter().any(|c| c.edges.contains(&edge.id()));
-    if (edge.is_smooth() && !options.overflow.keep)
+    if (edge.is_smooth()
+        && (!options.overflow.keep || rolls_onto_opposite_round(world, options, piece.convex, edge, support)))
         || !in_a_point(crossing)
         || !on_blended_edge
         || at_chain_end
@@ -4546,6 +4631,7 @@ impl<'w> Builder<'w> {
             blended: blend.blended.clone(),
             range,
             rolls_on: [None; 2],
+            passed: [None; 2],
             supports: blend.faces,
             width: larger_exact(
                 widths[0],
@@ -6091,6 +6177,7 @@ impl<'w> Builder<'w> {
             range,
             rolls_on: piece.rolls_on,
             supports: piece.supports,
+            passed: piece.passed,
             width: piece.width,
             radius: piece.radius,
             convex: piece.convex,
@@ -6177,7 +6264,9 @@ impl<'w> Builder<'w> {
                 if crossings.is_empty() && met.is_empty() {
                     let kind = match face.classify(contact.on_support.eval((a + b) / 2.0)) {
                         Containment::Outside => {
-                            if let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
+                            // A support beyond a smooth edge holds no strip beside the blended edge to cross.
+                            let holds_edge = self.world.edge(piece.edge).lane_in(support).is_some();
+                            if holds_edge && let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
                                 self.overflow(piece, chain, self.world.edge(crossed), false)?;
                             }
                             SheetCurveKind::Off(support, contact.on_support.clone())
@@ -9081,6 +9170,7 @@ mod tests {
             blended: piece.blended.clone(),
             range: piece.range,
             supports: piece.supports,
+            passed: piece.passed,
             width: piece.width,
             radius: piece.radius,
             rolls_on: piece.rolls_on,
@@ -9540,6 +9630,7 @@ mod tests {
             blended: blend.blended.clone(),
             range: (e.t0() - 1.0, e.t1() + 1.0),
             rolls_on: [None; 2],
+            passed: [None; 2],
             supports: blend.faces,
             width: CAP_EDGE_ROUND,
             radius: CAP_EDGE_ROUND,

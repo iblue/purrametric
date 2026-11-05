@@ -217,6 +217,9 @@ pub struct OverflowPolicy {
     pub notch: bool,
     /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch.
     pub keep: bool,
+    /// Also a smooth edge to an older round of the opposite convexity stays, onto which the ball could roll on. For the
+    /// caller whose blend does not close with the ball on that round.
+    pub keep_before_rounds: bool,
 }
 
 impl Default for OverflowPolicy {
@@ -226,6 +229,7 @@ impl Default for OverflowPolicy {
             cliff: true,
             notch: true,
             keep: false,
+            keep_before_rounds: false,
         }
     }
 }

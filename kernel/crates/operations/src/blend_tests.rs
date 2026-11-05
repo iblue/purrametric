@@ -1953,6 +1953,7 @@ fn an_overflow_without_an_allowed_resolution_fails() {
             cliff: false,
             notch: false,
             keep: false,
+            keep_before_rounds: false,
         },
         ..BlendOptions::default()
     };
@@ -3534,4 +3535,84 @@ fn older_rounds_say_whether_the_blend_may_rebuild_them() {
         "{refused:?}"
     );
     assert_eq!(plain.body(body).faces().count(), faces);
+}
+
+/// A section of a flange, with its concave edge: the underside at y = 19.684 ends in a convex round of r = 2 about
+/// (12.15, 21.684), leaving a flat only 0.176 wide beside the concave edge, on which a round of r = 9 does not fit.
+fn narrow_flange(world: &mut World) -> (BodyId, EdgeId) {
+    let corners = [
+        (0.0, 0.0),
+        (8.1, 0.0),
+        (8.1, 12.0),
+        (11.974, 19.684),
+        (14.15, 19.684),
+        (14.15, 24.0),
+        (0.0, 24.0),
+    ];
+    let body = prism(world, &corners);
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let rim = edge_between(world, body, at(14.15, 19.684, 0.0), at(14.15, 19.684, 10.0));
+    fillet(world, body, &[(vec![rim], 2.0)]).expect("the convex round");
+    (
+        body,
+        edge_between(world, body, at(11.974, 19.684, 0.0), at(11.974, 19.684, 10.0)),
+    )
+}
+
+/// The options of a kept edge, with or without the older round beyond a smooth edge.
+fn keeping(keep_before_rounds: bool) -> BlendOptions {
+    BlendOptions {
+        overflow: OverflowPolicy {
+            keep: true,
+            keep_before_rounds,
+            ..OverflowPolicy::default()
+        },
+        ..BlendOptions::default()
+    }
+}
+
+#[test]
+fn a_concave_round_wider_than_its_narrow_support_rolls_on_a_round_beyond_it() {
+    let mut world = World::new();
+    let (body, foot) = narrow_flange(&mut world);
+    fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(false)).expect("the concave round");
+    name_all(&mut world);
+    assert!(world.deep_check(None).is_empty());
+    // Its axis lies 2 + 9 from the axis of the convex round, which it touches from outside, and the flat is gone.
+    let centre = Vec3::new(12.15, 21.684, 0.0);
+    let rolled = world.body(body).faces().any(|f| {
+        f.blend().is_some()
+            && match f.surface() {
+                Surface::Blend(_) | Surface::Cylinder(_) => {
+                    let e = f.edges().find(|e| {
+                        let m = e.middle();
+                        e.is_smooth() && m.dist(Vec3::new(centre.x, centre.y, m.z)) < 2.0 + 1e-6
+                    });
+                    e.is_some()
+                }
+                _ => false,
+            }
+    });
+    assert!(rolled, "the concave round stands on the convex round");
+    let flat = world.body(body).faces().any(|f| match f.surface() {
+        Surface::Plane(p) => (p.frame().origin().y - 19.684).abs() < 1e-9 && p.frame().z().y.abs() > 0.5,
+        _ => false,
+    });
+    assert!(!flat, "the flat lies in the strip of the concave round");
+}
+
+#[test]
+fn keeping_the_edge_before_a_round_leaves_the_ball_off_that_round() {
+    let mut world = World::new();
+    let (body, foot) = narrow_flange(&mut world);
+    let mut rolled = world.clone();
+    fillet_with(&mut rolled, body, &[(vec![foot], 9.0)], keeping(false)).expect("the ball on the round");
+    fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(true)).expect("the kept rim");
+    name_all(&mut world);
+    assert!(world.deep_check(None).is_empty());
+    // The kept rim stops the concave round at the edge of the round beyond it, which holds less material.
+    let target = 14.15 * 24.0 * 10.0 * VOLUME_TARGET;
+    let volume = |w: &World| w.body(body).mass_properties(target).expect("converges").volume;
+    let (kept, on_round) = (volume(&world), volume(&rolled));
+    assert!(kept < on_round - 1.0, "{kept} against {on_round}");
 }

@@ -1,0 +1,146 @@
+{
+  "test": "fillet/library-part-00689591-whose-concave-round-stands-on-an-older-round-beyond-a-narrow-ring",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "96bd3707680fc0dc",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 11,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 6845.755412819227,
+      "area": 2684.9022292244763,
+      "centroid": [
+        -1.0531064406888954e-13,
+        1.6421278093785377e-15,
+        14.722979093859088
+      ],
+      "min": [
+        -14.15,
+        -14.15,
+        0.0
+      ],
+      "max": [
+        14.15,
+        14.15,
+        24.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 3), Revolve 1 · Side(Sketch 1 / Line 7)))",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 6), Revolve 1 · Side(Sketch 1 / Line 7)))",
+        "Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 5), Revolve 1 · Side(Sketch 1 / Line 6)))",
+        "Fillet 3 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · Side(Sketch 1 / Line 5)))",
+        "Fillet 4 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Line 3)))",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 63
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 486,
+        "Projections": 2,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 141,
+        "CurveEvaluations": 1826,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 7,
+        "LeafCopies": 4,
+        "Projections": 560,
+        "SurfaceEvaluations": 898,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 16,
+        "CurveEvaluations": 898,
+        "LeafCopies": 8,
+        "Projections": 55,
+        "SurfaceEvaluations": 716,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 8216,
+        "CurveSurfaceIntersections": 85,
+        "Fits": 5,
+        "LeafCopies": 10,
+        "MarchingSteps": 254,
+        "NewtonSolves": 580,
+        "NewtonSteps": 514,
+        "Projections": 2866,
+        "QuadratureIntervals": 329,
+        "RootSteps": 5,
+        "SubdivisionPairs": 1888,
+        "SurfaceEvaluations": 25525,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 8801,
+        "CurveSurfaceIntersections": 115,
+        "LeafCopies": 5,
+        "MarchingSteps": 254,
+        "NewtonSolves": 795,
+        "NewtonSteps": 658,
+        "Projections": 2073,
+        "QuadratureIntervals": 329,
+        "RootSteps": 977,
+        "SubdivisionPairs": 616,
+        "SurfaceEvaluations": 21371,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "Classifications": 7,
+        "CurveEvaluations": 6777,
+        "CurveSurfaceIntersections": 58,
+        "LeafCopies": 8,
+        "Projections": 730,
+        "QuadratureIntervals": 329,
+        "SubdivisionPairs": 520,
+        "SurfaceEvaluations": 17463,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}
