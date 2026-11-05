@@ -307,6 +307,12 @@ fn plane_cone(
         .filter_map(|sign| {
             let w = w? * sign;
             let generator = z * cos + w * sin;
+            // A generator along the plane meets it at no point: the one of a parabola that runs off to infinity, whose
+            // other generator holds its vertex. Decision: by the rule for directions, not by a λ that comes out
+            // infinite: g · n of 10⁻¹⁶ by rounding gave a vertex 10¹⁵ away and failed the trace from there.
+            if generator.is_perpendicular_within(n, s, tol) {
+                return None;
+            }
             // top + λ · generator in the plane: (top + λ g − p0) · n = 0.
             let lambda = (plane.frame().origin() - top).dot(n) / generator.dot(n);
             // The distance of the apex from the plane is beyond the tolerance, and |g · n| ≤ 1: λ is too, so its sign
@@ -532,6 +538,7 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use pm_geometry::Sphere;
+    use pm_numerics::{Box2, Box3};
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both, plane, region, same_as_traced};
@@ -585,6 +592,46 @@ mod tests {
         // The same plane through (1, 0, 0) meets only the other half of the cone.
         let other = plane(Vec3::new(1.0, 0.0, 0.0), Vec3::new(c, 0.0, -s));
         assert!(intersect(&other, &k).branches.is_empty());
+    }
+
+    #[test]
+    fn a_parabola_has_no_vertex_on_the_generator_along_its_plane() {
+        let k = cone();
+        let (s, c) = sin_cos(std::f64::consts::FRAC_PI_6);
+        // Turned about the axis, the normal is perpendicular to the generator only up to a rounding, which makes the
+        // meeting of that generator with the plane a point at some 10¹⁵.
+        for step in 0..32 {
+            let (sa, ca) = sin_cos(f64::from(step) * TAU / 32.0);
+            let parallel = plane(Vec3::new(-ca, -sa, 0.0), Vec3::new(c * ca, c * sa, -s));
+            assert_eq!(intersect(&parallel, &k).branches.len(), 1, "at step {step}");
+        }
+    }
+
+    #[test]
+    fn a_hyperbola_whose_vertex_lies_outside_the_range_of_the_cone_is_found_by_the_search() {
+        // A nearly flat cone of 127 at its base, cut in a ring around that radius, and a plane 0.127 beside its axis:
+        // the vertex of the hyperbola lies next to the apex, 100 mm inside the ring.
+        let half_angle = 1.5645787903345014;
+        let k = Surface::Cone(Cone::new(
+            frame(Vec3::new(0.0, 0.0, 0.12446), Vec3::Z),
+            127.0,
+            half_angle,
+        ));
+        let beside = plane(Vec3::new(0.127, 0.0, 0.0), Vec3::X);
+        let ring = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-200.0, -200.0), Vec2::new(200.0, 200.0)),
+            uv_b: Box2::new(Vec2::new(0.0, -25.4), Vec2::new(TAU, 5.77)),
+            space: Box3::new(Vec3::new(-200.0, -200.0, -2.0), Vec3::new(200.0, 200.0, 2.0)),
+        };
+        let x = beside
+            .intersect(&k, &ring, &Hints::default(), TOL)
+            .expect("the search finds the branches from the rims of the ring");
+        on_both(&beside, &k, &x);
+        assert_eq!(
+            x.branches.len(),
+            2,
+            "the plane crosses the ring on either side of the axis"
+        );
     }
 
     #[test]

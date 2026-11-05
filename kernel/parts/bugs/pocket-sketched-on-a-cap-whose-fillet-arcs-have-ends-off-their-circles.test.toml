@@ -1,0 +1,14 @@
+# Checked by hand: the plate before has 56 041.3197 by its features; the pocket has 4 times the quadrilateral of its
+# corners less the segments of its arcs of radius 17.5 and 35, area 2197.6877: 47 250.5691.
+description = "A plate from a program whose ends of arcs were joined over gaps up to 5e-6 mm, and a pocket sketched on its cap: the arcs projected from the cap have an end off their circles by more than the target of the solver, and the sketch did not converge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 34
+genus = 1
+volume = 47250.56913535814
+area = 16973.11680078247
+centroid = [0.0000003098814042214268, 0.6511588685115665, 72.66861957165635]

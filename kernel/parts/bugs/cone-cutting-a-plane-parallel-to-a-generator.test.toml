@@ -1,0 +1,13 @@
+# Checked against the reference of the library part: volume 6285.5721, centroid (79.81956, 0, 4.49634).
+description = "A revolved wedge cut by revolved rings, with a cone whose generator runs parallel to a plane of the part: their parabola has one vertex, but the second generator gave a second one 10^15 away by rounding, and the trace from it failed. Library part 00680551."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 2
+volume = 6285.572522585479
+area = 10056.610387517047
+centroid = [79.8195673664018, -0.0000006770273710543506, 4.496344192812359]

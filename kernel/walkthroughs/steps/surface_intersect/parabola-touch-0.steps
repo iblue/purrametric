@@ -1,3 +1,11 @@
 ssi.no-closed-form | plane x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
 ssi.region | a = plane, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 1.0, y: 1.0 } }
+ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | nurbs degree 2 with 3 points, rational intersected with plane as a curve against a surface: 1 points, 0 sections
+ssi.rim-general | nurbs degree 2 with 3 points, rational intersected with plane as a curve against a surface: 1 points, 0 sections
+ssi.rim-general | nurbs degree 1 with 2 points, rational intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | nurbs degree 1 with 2 points, rational intersected with plane as a curve against a surface: 0 points, 0 sections
 ssi.failed | NotConverged(Vec3 { x: -0.0048828125, y: -9.9560546875, z: 1.9073486328125e-6 })

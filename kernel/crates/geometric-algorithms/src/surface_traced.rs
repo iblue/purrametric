@@ -199,6 +199,11 @@ use crate::{
 /// the limit bounds its pieces the same way: half as many levels per singular point, and pieces instead of pairs.
 pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
 
+/// How many pieces the implicit way makes in all once it knows a touch: four times [`SUBDIVISION_MAX_PAIRS`]. A piece
+/// falls away when its box fits a strip about the touch, some 0.05 mm wide at a radius of round of 25 mm, so that a touch
+/// of 1 m takes some 20,000 pieces along it; what a realistic face holds, with the pieces away from the touch.
+pub const SUBDIVISION_MAX_WITH_TOUCHES: usize = 4 * SUBDIVISION_MAX_PAIRS;
+
 /// True if the extent `extent` (a distance from the centre or the axis of a zone, with the margin of a box about it)
 /// stays within the bound `bound` of a zone about a touch, a value at the bound included: compared exactly. The bounds
 /// of the zones (the radius of a [`Strip`], a [`Ball`] or a [`Capsule`], the reach of a [`ZoneOfTouch`], the radius
@@ -822,10 +827,12 @@ pub(crate) fn traced(
 
 /// The same from the given start points instead of the search for them: for a pair whose closed form knows a point
 /// on every branch (the vertex of a parabola or a hyperbola of a plane and a cone). The start points are pulled onto
-/// both surfaces like those of the hints `through`.
+/// both surfaces like those of the hints `through`. A branch can cross the region without its start point lying in it
+/// (a hyperbola of a plane near the axis of a nearly flat cone, with its vertex next to the apex and the face far
+/// out), where it is pulled to the rim of the range and meets nothing: then the search for start points takes over.
 ///
 /// # Preconditions
-/// As for [`traced`]; every branch in the region runs through one of `starts`.
+/// As for [`traced`]; every branch runs through one of `starts`.
 ///
 /// # Errors
 /// As for [`traced`].
@@ -840,7 +847,10 @@ pub(crate) fn traced_from(
     let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
-    let starts = starts.iter().map(|&p| search.through(p)).collect();
+    let starts: Vec<GuidePoint> = starts.iter().map(|&p| search.through(p)).collect();
+    if !starts.iter().all(|s| search.meets(s)) {
+        return search.traced(hints);
+    }
     search.trace(starts, Vec::new(), Vec::new(), hints, &[], false)
 }
 
@@ -1992,14 +2002,7 @@ impl<'s> Search<'s> {
             return Ok(());
         }
         if !found.searched {
-            found.searched = true;
-            let before = touches.len();
-            self.region_touches(touches)?;
-            found.strips.extend(
-                touches[before..]
-                    .iter()
-                    .filter_map(|r| self.strip_along(&r.curve, [&r.pcurve_a, &r.pcurve_b], r.t0, r.t1)),
-            );
+            self.search_known_touches(touches, found)?;
             if self.on_touch(c.position, w2, touches, hints) {
                 return Ok(());
             }
@@ -2010,6 +2013,29 @@ impl<'s> Search<'s> {
             "one eigenvalue flat across the region at the bottom, and no known curve explains the touch",
         );
         Err(IntersectionError::Tangential(c.position))
+    }
+
+    /// The touches along the rims of the region and the contact curves ([`Search::region_touches`]), joined to
+    /// `touches`, and the strips about them, joined to `found`; once per search, nothing if they were looked for.
+    ///
+    /// # Errors
+    /// Those of [`Search::region_touches`].
+    ///
+    /// # Cost
+    /// Those of [`Search::region_touches`], and a strip per touch ([`Search::strip_along`]).
+    fn search_known_touches(&self, touches: &mut Vec<Raw>, found: &mut FoundTouches) -> Result<(), IntersectionError> {
+        if found.searched {
+            return Ok(());
+        }
+        found.searched = true;
+        let before = touches.len();
+        self.region_touches(touches)?;
+        found.strips.extend(
+            touches[before..]
+                .iter()
+                .filter_map(|r| self.strip_along(&r.curve, [&r.pcurve_a, &r.pcurve_b], r.t0, r.t1)),
+        );
+        Ok(())
     }
 
     /// The parameter lines that bound the range of the surface of `side` in the directions in which it bounds a
@@ -6654,13 +6680,19 @@ mod tests {
             let without = traced(&a, &b, &region, &Hints::default(), TOL).expect("without the point");
             same_results(&with, &without, TOL, &format!("a kink of {degrees}°"));
         }
-        // A touch along the tube of two tori as a known branch: without it the search finds no end along the touch,
-        // either way; with it the strip holds the pieces on it, and both ways agree.
+        // A touch along the tube of two tori as a known branch: without it the search spends its pieces along the touch
+        // and then finds it along the rims of the second torus; with it the strip holds the pieces on it, and both ways
+        // agree.
         // The implicit way also finds the touch along a rim of the second torus where it lies on the tube, which the
         // assembly with the hints replaces by the known branch: compared without the branches on it.
         for (u, v_a, v_b) in [(1.5, (-3.0, 3.0), (-0.5, 0.5)), (0.5, (-1.0, 1.0), (-0.5, 0.5))] {
             let (a, b, region) = tori_on_one_tube(u, v_a, v_b);
-            assert!(traced(&a, &b, &region, &Hints::default(), TOL).is_err());
+            let found = traced(&a, &b, &region, &Hints::default(), TOL).expect("the touches along the rims");
+            assert!(
+                found.branches.iter().any(|r| r.contact == Contact::Tangential),
+                "{:?}",
+                found.branches
+            );
             let hints = known_tube(&a, v_b);
             let beside = |mut g: Geometry| {
                 g.branches.retain(|r| {

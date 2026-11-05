@@ -1302,6 +1302,32 @@ fn a_tool_corner_within_the_tolerance_of_two_close_vertices_of_the_target_fails(
     assert!(matches!(error, crate::BooleanError::BelowMinimumSize(..)), "{error:?}");
 }
 
+#[test]
+fn a_union_with_bodies_that_touch_where_the_next_tool_meets_them_sets_one_aside() {
+    // Two blocks touching along the line x = y = 10 stay two bodies; the third lies beside both, with a corner on that
+    // line, so that the target side has two vertices at one point.
+    let mut world = World::new();
+    let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let b = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+    let c = block(&mut world, 3, Vec3::new(10.0, 0.0, 0.0), Vec3::new(20.0, 10.0, 10.0));
+    let result = run(&mut world, a, &[b, c], BoolOp::Unite, &[3000.0]);
+    assert_eq!(
+        result.overlaps,
+        vec![false, false],
+        "they touch or share a face, no volume"
+    );
+}
+
+#[test]
+fn a_union_of_bodies_that_only_touch_at_one_point_ends_with_all_of_them() {
+    // The third touches the corners of the others from above, and shares no face with any: setting aside finds no union.
+    let mut world = World::new();
+    let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let b = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+    let c = block(&mut world, 3, Vec3::new(10.0, 0.0, 10.0), Vec3::new(20.0, 10.0, 20.0));
+    run(&mut world, a, &[b, c], BoolOp::Unite, &[1000.0, 1000.0, 1000.0]);
+}
+
 /// The faces, edges and vertices of the body.
 fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
     let b = world.body(body);
