@@ -1,0 +1,15 @@
+# Checked by hand: the section is the floor of radius 25 and height 3, and over 25 <= r <= 30 the height of the top: 2.5
+# + sqrt(6.25 - (r - R)^2) with R = 25 + sqrt(6) up to R, 5 up to 27.5, then with R = 27.5. The volume pi * 25^2 * 3 + 2
+# * pi * integral of r * height dr = 9764.26244.
+description = "Library part 00264791 without the cut behind its fillet: a ring of the radii 25 and 30 on a floor, its inner wall 2 high and its top rounded on both rims with r = 2.5, keeping the edges. The inner ball rolls on the foot of the wall, about the axis of the ring: a torus of major radius 25 + sqrt(6). Beside the outer round the top keeps a ring 0.0505 wide."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 9764.262437602205
+area = 6547.744904117437
+centroid = [-0.000000000000003153719864612993, 0.000000000000002369627729709657, 1.8071342244986774]

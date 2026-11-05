@@ -3431,11 +3431,24 @@ fn cliff_from_start(
         // Backwards from the middle in steps that double: a blend that does not get there stops at the first step it
         // fails, before its fit runs into what lies beyond.
         let (a, b) = piece.range;
-        let back = reaches_towards(u, a, piece.width)
-            .try_fold(seeds, |_, end| blend((end, u), u, seeds).ok()?.start_places(end));
-        let whole = back.and_then(|start| {
-            reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
-        });
+        let folded = Surface::blend_rolled(
+            &support_of(0),
+            &support_of(1),
+            &chain.section,
+            e.curve(),
+            (a, b),
+            BlendStart::Section(u, seeds),
+        );
+        let whole = if folded.is_some() {
+            // A ball about the axis of its curve folds, and a folded surface holds along the whole edge.
+            Some(folded)
+        } else {
+            let back = reaches_towards(u, a, piece.width)
+                .try_fold(seeds, |_, end| blend((end, u), u, seeds).ok()?.start_places(end));
+            back.and_then(|start| {
+                reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
+            })
+        };
         if let Some(Some(blended)) = whole {
             let Ok(part) = rolled_part(piece, blended, piece.range, piece.supports, rolls_on) else {
                 return Ok(None);
