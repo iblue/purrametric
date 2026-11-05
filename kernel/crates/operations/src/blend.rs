@@ -48,11 +48,12 @@
 //!   its cross section at the vertex, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
 //!   face that lies flush with the cross section there, which grows over it.
 //! - **Full rounds** only for folded blends: two contact curves that lie on each other share one curve where their
-//!   parameters are related affinely; elsewhere, or where they lie on each other along a part only,
+//!   parameters are related affinely, also along a part of one of them that ends at corners of the other; elsewhere
 //!   [`BlendUnsupported::Strip`].
-//! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve: the
-//!   closed curve would need splitting at corners around its period ([`BlendUnsupported::Ring`]). A ring edge whose
-//!   contact curves stay inside or outside their supports or lie on a ring edge of them becomes an annulus.
+//! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve are split
+//!   at corners around its period; a contact point at a pole outside its support, or a ball that rolls along a cliff
+//!   edge while another contact curve meets it, stays [`BlendUnsupported::Ring`]. A ring edge whose contact curves stay
+//!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** ([`BlendUnsupported::RunOut`]): the closed form of the cross section where the supports become
 //!   tangent.
 //! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
@@ -261,8 +262,9 @@ pub enum BlendUnsupported {
     /// The contact curve of the blend along the edge crosses the other edge, which is smooth or joins the supports of
     /// two pieces of a chain: a change of support, which needs a new piece on the face beyond.
     Support(EdgeId, EdgeId),
-    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support, other than along one
-    /// ring edge of it, or the contact curve of another blend.
+    /// The blend of a ring edge whose closed contact curve crosses the boundary of its support along a stretch or over a
+    /// smooth edge, whose contact point at a pole lies outside its support, or whose ball rolls along a cliff edge where
+    /// the contact curve of another blend meets it.
     Ring(EdgeId),
     /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different radius,
     /// a change of support at an end, a corner of different radii, or a corner of the second round at a vertex that

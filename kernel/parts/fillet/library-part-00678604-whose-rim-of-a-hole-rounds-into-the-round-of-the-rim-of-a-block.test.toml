@@ -1,0 +1,9 @@
+# Checked: the library compares the body with the reference of the part, volume, area and centroid, and finds it correct.
+description = "Library part 00678604: a block with three holes, its top face rounded along all its edges with r = 2.54. A hole lies 2.54 from the rim of the block, so that the closed contact curve of the round of its rim crosses that of the round of the rim of the block on the top face. The ring is split at those meetings and loses the disc inside the other round; the band that stays holds the rim of the hole."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+volume = 114491.491
+area = 17917.732
+centroid = [-0.140, 0.565, 12.684]

@@ -56,7 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach,
+    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -971,9 +971,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         let pieces = match imprints.get(&face) {
             // Beside a shared contact curve, the others split the support where they bound a part of it the strips do
             // not cover: the side of a comb, whose teeth are full rounds below the contact curves of the rounds between
-            // them, keeps its part above those curves. Where they lie in the strip of another blend, nothing of them
-            // bounds it and it goes whole (a lid as wide as twice the radius, whose short rounds end on the full round
-            // of the long ones).
+            // them, keeps its part above those curves, and the rim of a bore in an eye whose wall is twice the radius,
+            // shared along a part only, closes around what stays of the support. Where they lie in the strip of another
+            // blend, nothing of them bounds it and it goes whole (a lid as wide as twice the radius, whose short rounds
+            // end on the full round of the long ones).
             Some(list)
                 if whole.contains(&face)
                     && list.iter().all(|i| {
@@ -2498,7 +2499,12 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 ///   already, and wherever else those contact curves cross ([`contact_crossings`]).
 /// - `Corner`: both end at great circles of the sphere of the corner face, which cross where it touches their common
 ///   faces, their only touch there, which [`touch_only_at_a_corner`] leaves to the corners.
-/// - `Section` and `Around`: the end face, or the piece itself; no other blend there.
+/// - `Section`: the end face; no other blend there.
+/// - A piece through the `Joint` of another: a ring, or a piece that runs on past that joint, has no joint of its own
+///   there, but where its contact curve lies on that of a piece up to the joint of that piece (the rim of a bore in an
+///   eye whose wall is twice the radius, whose round is the round of the arc of the eye seen from the bore), it holds
+///   the ball of that joint and its cross section. The piece beyond the joint touches it along the circle as it touches
+///   its neighbour; the map of the parameters checks that here too, at the place of the centre of the ball.
 ///
 /// Rejected: the cross curve of a blend surface as the curve on it along the line u = const
 /// ([`pm_geometry::Blended::cross_curve`]), exactly on the surface but evaluated through it, whose projection in the
@@ -2507,7 +2513,7 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 ///
 /// # Cost
 /// Per pair of joints the map of the parameters of two circles: one projection and five evaluations; a blend surface
-/// one evaluation of its fit per joint.
+/// one evaluation of its fit per joint. Per joint and the other piece a cross section through its centre.
 fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<IntersectionBranch> {
     let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
     // The ends of a piece at a joint with the range of the circle there, half a turn on each side of its band.
@@ -2522,12 +2528,31 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
             .map(|(_, u)| (u, (middle - PI, middle + PI)))
             .collect()
     };
+    // The cross sections of a piece through the centres of the balls at the joints of the other, where it holds them.
+    let through = |piece: &TracedPiece, other: &[(f64, (f64, f64))], beside: &TracedPiece| -> Vec<(f64, (f64, f64))> {
+        let (v0, v1) = piece.blended.contact_places();
+        let middle = (v0 + v1) / 2.0;
+        let (r0, r1) = piece.range;
+        other
+            .iter()
+            .filter_map(|&(u, _)| {
+                let centre = beside.blended.centre_at(u);
+                let at = piece.blended.section_through(centre, (r0 + r1) / 2.0).ok()?;
+                let holds = (piece.is_ring() || inside(r0, r1, at))
+                    && piece.blended.centre_at(at).coincides(centre, LINEAR_RESOLUTION);
+                holds.then_some((at, (middle - PI, middle + PI)))
+            })
+            .collect()
+    };
+    let (own_a, own_b) = (sections(i, a), sections(j, b));
+    let of_a: Vec<_> = own_a.iter().copied().chain(through(a, &own_b, b)).collect();
+    let of_b: Vec<_> = own_b.iter().copied().chain(through(b, &own_a, a)).collect();
     let mut known = Vec::new();
-    for (ua, (t0, t1)) in sections(i, a) {
+    for (ua, (t0, t1)) in of_a {
         let Some(circle) = a.blended.cross_circle(ua).map(Curve::Circle) else {
             continue;
         };
-        for (ub, (s0, s1)) in sections(j, b) {
+        for &(ub, (s0, s1)) in &of_b {
             let Some((alpha, beta)) = b
                 .blended
                 .cross_circle(ub)
@@ -2649,7 +2674,7 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
 /// Decision: the barrier is the contact curves of the run, not of the chain or of all pieces. A contact curve of
 /// another piece may run through a strip (two rounds on a face narrower than both, two chains whose strips overlap),
 /// and the strip continues beyond it; the contact curves of joined pieces continue each other and bound their strips
-/// together. Rejected: the chain, which may hold pieces that are not joined.
+/// together, and so do those of pieces that share one. Rejected: the chain, which may hold pieces that are not joined.
 fn strips(
     world: &World,
     traced: &Traced,
@@ -2660,14 +2685,19 @@ fn strips(
 ) -> Vec<FaceId> {
     let sheet = &traced.sheet;
     let mut runs = DisjointSets::new(traced.pieces.len());
-    let mut cross_of: BTreeMap<usize, usize> = BTreeMap::new();
+    // Two pieces also share a contact curve (a full round, in whole or along a part): it is no edge of the support, so
+    // their strips are one region there, and only the contact curves of both beside it close that.
+    let mut shared_by: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate().take(traced.pieces.len()) {
         for u in piece.loops.iter().flatten() {
-            if matches!(sheet.curves[u.curve].kind, SheetCurveKind::Cross) {
-                match cross_of.get(&u.curve) {
+            if matches!(
+                sheet.curves[u.curve].kind,
+                SheetCurveKind::Cross | SheetCurveKind::Contact(..)
+            ) {
+                match shared_by.get(&u.curve) {
                     Some(&q) => runs.union(p, q),
                     None => {
-                        cross_of.insert(u.curve, p);
+                        shared_by.insert(u.curve, p);
                     }
                 }
             }
@@ -4040,7 +4070,8 @@ fn choose(
 /// Per other piece the cross section through the point and its centre and contact points.
 fn in_another_wedge(world: &World, traced: &Traced, region: &Region, edge_ranges: &[(f64, f64)]) -> bool {
     let me = &traced.pieces[region.piece];
-    let Some(uv) = probe(world, &me.blended.surface, region) else {
+    let facing = traced.sheet.pieces[region.piece].facing;
+    let Some(uv) = probe(world, &me.blended.surface, facing, region) else {
         return false;
     };
     let x = me.blended.surface.eval(uv.x, uv.y);
@@ -4222,8 +4253,13 @@ const PROBE_SAMPLES: usize = WINDING_SAMPLES;
 
 /// A point inside the region of a blend: the centroid of the polygon of its outer loop in the parameter plane of its
 /// surface ([`PROBE_SAMPLES`] points per lane), if the loop holds it; empty for a region whose polygon has no area or
-/// whose centroid lies outside it (a crescent).
-fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
+/// whose centroid lies outside it (a crescent). An outer loop around the surface closes no polygon there: the region is
+/// a band, whose point comes from [`band_probe`].
+fn probe(world: &World, surface: &Surface, facing: Facing, region: &Region) -> Option<Vec2> {
+    let drift = loop_drift(world, &region.loops[0]);
+    if is_around(surface, drift) {
+        return band_probe(world, surface, facing, region, drift);
+    }
     let mut polygon = Vec::new();
     for l in &region.loops[0] {
         let e = world.edge(l.edge);
@@ -4254,6 +4290,65 @@ fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
     }
     let centroid = sum * (1.0 / (3.0 * area));
     holds(world, surface, &region.loops[0], centroid).then_some(centroid)
+}
+
+/// A point inside a region whose outer loop runs around `surface` with the net `drift`: halfway across the band from
+/// the middle of a lane of that loop to the nearest place, around the surface, on its other loops, the first such point
+/// of the lanes in order that the region holds. Empty for a band without another loop (a pole on its other side).
+///
+/// Example: the round of the rim of a hole near the wall of a boss, where the strips of the two rounds overlap, loses a
+/// disc beyond its cut with the round of the wall; the band that stays has a cut in its outer rim and the rim of the
+/// hole as its inner one, and the centroid of the open polygon of the outer rim says nothing about it.
+///
+/// # Cost
+/// [`PROBE_SAMPLES`] points per lane of the other loops; per lane tried one search among them and, on a band that cuts
+/// have split, one classification.
+fn band_probe(world: &World, surface: &Surface, facing: Facing, region: &Region, drift: Vec2) -> Option<Vec2> {
+    let (period_u, period_v) = surface.periods();
+    let around_u = drifts_a_period(drift.x, period_u);
+    let period = if around_u { period_u } else { period_v }?;
+    let around = |p: Vec2| if around_u { p.x } else { p.y };
+    let across = |p: Vec2| if around_u { p.y } else { p.x };
+    let others: Vec<Vec2> = region.loops[1..]
+        .iter()
+        .flatten()
+        .flat_map(|l| {
+            let e = world.edge(l.edge);
+            (0..PROBE_SAMPLES).map(move |n| l.pcurve.eval(part_bound(e.t0(), e.t1(), PROBE_SAMPLES, n)))
+        })
+        .collect();
+    // Two closed rims and nothing else: a place halfway across lies between them by construction.
+    let uncut = region.loops.iter().all(|l| l.len() == 1);
+    let loops = region.loop_specs();
+    let plan = PlannedFace::new(world, surface, facing, &loops);
+    region.loops[0].iter().find_map(|l| {
+        let e = world.edge(l.edge);
+        let middle = l.pcurve.eval((e.t0() + e.t1()) / 2.0);
+        let apart = |p: Vec2| {
+            let d = (around(p) - around(middle)).rem_euclid(period);
+            smaller_exact(
+                d,
+                period - d,
+                "the two ways around a period, the shorter of which is the distance; a tie \
+                                          is either",
+            )
+        };
+        let nearest = others.iter().copied().min_by(|&p, &q| {
+            compare_exact(
+                apart(p),
+                apart(q),
+                "distances around the surface of samples of a rim, the nearest of which stands across the band; a tie \
+                 keeps the first",
+            )
+        })?;
+        let halfway = (across(middle) + across(nearest)) / 2.0;
+        let inside_band = if around_u {
+            Vec2::new(middle.x, halfway)
+        } else {
+            Vec2::new(halfway, middle.y)
+        };
+        (uncut || plan.try_classify(inside_band) == Some(Containment::Inside)).then_some(inside_band)
+    })
 }
 
 /// The normal of the face a piece becomes at the point p of its surface: the normal of the surface, against it for

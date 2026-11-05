@@ -70,8 +70,7 @@ ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 2 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 0 away, 4 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 4: 4 away, 4 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 5: 3 away, 5 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 6: 10 away, 0 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 5: 8 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []

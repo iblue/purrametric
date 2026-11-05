@@ -1,0 +1,9 @@
+# Checked: the library compares the body with the reference of the part, volume, area and centroid, and finds it correct.
+description = "Library part 00711226: a disc with four small tabs added on it, rounded in two fillets. Extended beyond their chains, the contact curves of two rounds lie on each other on the top face, but the contact curves that cut them end both before they get there: on the sheet nothing lies on anything, and the strips are no partial overlap."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+volume = 77.53413
+area = 165.15131
+centroid = [0.0, 0.0, 1.0]
