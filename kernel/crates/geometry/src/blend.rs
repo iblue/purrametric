@@ -1601,7 +1601,15 @@ impl Blended {
                 Comparison::Within | Comparison::Greater => return Err(SolveError::NotConverged),
             }
         }
-        let u = self.t_ref + self.folded().shift(self.contact_ref[0].position, p);
+        // A contact point on the axis of a rotation has no angle about it (the pole where the ball of a sphere touches
+        // the end of a rod): the other contact point tells where the cross section lies. From the pole, the place on an
+        // arc of a rim came out off by the angle of its reference, and a point beside the arc counted as inside its range.
+        let reference = if self.pole(SupportSide::Left).is_some() {
+            SupportSide::Right
+        } else {
+            SupportSide::Left
+        };
+        let u = self.t_ref + self.folded().shift(self.contact_ref[reference.index()].position, p);
         Ok(match self.folded() {
             Symmetry::Translation(_) => u,
             Symmetry::Rotation(_) => unroll(u, near_u, TAU),
@@ -2825,6 +2833,44 @@ mod tests {
                 assert!(general.eval(v).dist(on) < FIT_ACCURACY, "u = {u}, v = {v}");
                 assert!(general.eval(v).dist(p) < 1e-9, "u = {u}, v = {v}");
             }
+        }
+    }
+
+    #[test]
+    fn the_cross_section_through_a_point_of_a_sphere_whose_first_contact_is_a_pole_lies_at_the_angle_of_the_point() {
+        // The rim of a boss with its own radius, the top first: the contact point there lies on the axis and has no
+        // angle about it, so the cross section takes its angle from the contact point on the mantle.
+        let (radius, height) = (5.0, 3.0);
+        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, height), -Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
+        let ball = Surface::blend(
+            &support(&top, NormalSide::Negative),
+            &support(&mantle, NormalSide::Negative),
+            &section(radius),
+            &rim,
+            0.7,
+            0.7 + 2.0 * PI,
+            true,
+            SEEDS,
+        )
+        .expect("folds");
+        assert!(
+            ball.pole(SupportSide::Left).is_some(),
+            "the contact on the top is a pole"
+        );
+        for angle in [-1.0, -2.0, -3.5] {
+            let p = Vec3::new(3.0 * cos(angle), 3.0 * sin(angle), 1.0);
+            let u = ball.section_through(p, -angle).expect("folded in closed form");
+            let contact = ball.contact_at(SupportSide::Right, u).expect("a contact point");
+            let at = Vec3::new(radius * cos(angle), radius * sin(angle), height - radius);
+            assert!(contact.dist(at) < 1e-9, "{angle}: {contact:?}");
         }
     }
 
