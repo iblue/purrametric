@@ -1,0 +1,13 @@
+# Not checked against a reference: the translator stops at a later query of a cancelled cap.
+description = "Library part 00620049 up to its fillets: the corner of a box on a peg of the same radius, rounded with that radius, leaves of the bottom only a face of two edges that lie on each other. It goes, and the walls of peg and round are one face."
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›"
+shells = 1
+faces = 16
+edges = 26
+vertices = 12
+genus = 0
+volume = 8703.378482286655
+area = 5164.748394541275
+centroid = [-0.000000000000011198318105820383, 0.0000000000000002177450742798408, 15.7946080122353]

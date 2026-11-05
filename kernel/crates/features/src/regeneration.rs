@@ -236,7 +236,8 @@ impl<'a> Regeneration<'a> {
     /// Merges the new faces of a blend with their neighbours that lie side by side with them on one surface across
     /// one of their edges ([`OperationsWorld::merge_faces_along`] along the edges of `faces`): the two rounds of a full
     /// round whose radius is half the width of the face between them roll about one axis, and their pieces lie on
-    /// one cylinder. The merged face joins the names of both.
+    /// one cylinder. The merged face joins the names of both. A face that the round left with no area goes first
+    /// ([`OperationsWorld::close_empty_faces`]).
     ///
     /// Decision: the feature merges after the blend as after its sweeps ([`Regeneration::merge_swept`]), because a
     /// merge joins names. Rejected: one sheet piece for both edges in the blend, which names a face after one edge.
@@ -251,6 +252,8 @@ impl<'a> Regeneration<'a> {
                 .collect();
             edges.sort_unstable();
             edges.dedup();
+            let closed = world.close_empty_faces(&edges);
+            edges.extend(closed);
             world.merge_faces_along(&edges);
         });
     }

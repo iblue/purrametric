@@ -12,14 +12,14 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_face_algorithms::FaceExtent;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Convexity, FaceExtent};
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, equal_exact,
-    larger_tolerance, same_parameter,
+    larger_tolerance, part_bounds, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, VertexId, VertexRef, World};
@@ -64,6 +64,96 @@ pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
             merge_edges_at(world, v);
         }
     }
+}
+
+/// The places at which two edges with the same ends are compared: the quarters of their range, as many as tell two
+/// curves between one pair of vertices apart that are lines, circles or conics, which meet in at most four points.
+const EMPTY_FACE_PROBES: usize = 3;
+
+/// See [`crate::OperationsWorld::close_empty_faces`].
+pub(crate) fn close_empty_faces(world: &mut World, edges: &[EdgeId]) -> Vec<EdgeId> {
+    let faces: BTreeSet<FaceId> = edges
+        .iter()
+        .filter(|&&e| world.edges().try_get(e).is_some())
+        .flat_map(|&e| world.edge(e).faces().map(|f| f.id()))
+        .collect();
+    let mut kept = Vec::new();
+    for f in faces {
+        if world.faces().try_get(f).is_none() {
+            continue;
+        }
+        let Some((a, b, opposite)) = two_edges_on_each_other(world, f) else {
+            continue;
+        };
+        let moved = world
+            .edge(b)
+            .lanes()
+            .find(|l| l.face().id() != f)
+            .map(|l| l.face().id());
+        let Some(moved) = moved else {
+            continue;
+        };
+        let (curve, range, tol) = {
+            let e = world.edge(a);
+            let tol = larger_tolerance(e.tolerance(), world.edge(b).tolerance());
+            (e.curve().clone(), (e.t0(), e.t1()), tol)
+        };
+        let beyond = world.face(moved);
+        let Some(pcurve) = section(&curve, range, beyond.surface(), beyond.uv_box(), tol) else {
+            continue;
+        };
+        world.remove_face(f);
+        world.merge_edges(a, b, opposite, vec![pcurve], tol);
+        let middle = (range.0 + range.1) / 2.0;
+        let smooth = world.edge(a).convexity(middle) == Convexity::Smooth;
+        world.edge_mut(a).set_smooth(smooth);
+        align_loops(world, moved);
+        kept.push(a);
+    }
+    kept
+}
+
+/// The two edges of the only loop of `f`, with whether they run against each other, if they have the same ends, each
+/// has a lane in another face, and they lie on each other within their tolerances.
+fn two_edges_on_each_other(world: &World, f: FaceId) -> Option<(EdgeId, EdgeId, bool)> {
+    let face = world.face(f);
+    let mut loops = face.loops();
+    let only = loops.next()?;
+    if loops.next().is_some() {
+        return None;
+    }
+    let lanes: Vec<_> = only.lanes().collect();
+    let [p, q] = lanes[..] else {
+        return None;
+    };
+    let (a, b) = (p.edge(), q.edge());
+    if a.id() == b.id() || a.lanes().count() != 2 || b.lanes().count() != 2 {
+        return None;
+    }
+    let (Some(a0), Some(a1), Some(b0), Some(b1)) = (a.start(), a.end(), b.start(), b.end()) else {
+        return None;
+    };
+    if a0.id() == a1.id() {
+        return None;
+    }
+    let opposite = if (a0.id(), a1.id()) == (b0.id(), b1.id()) {
+        false
+    } else if (a0.id(), a1.id()) == (b1.id(), b0.id()) {
+        true
+    } else {
+        return None;
+    };
+    let tol = a.tolerance() + b.tolerance();
+    // The ends are shared: only the places between them tell anything.
+    let on_each_other = part_bounds(b.t0(), b.t1(), EMPTY_FACE_PROBES + 1)
+        .skip(1)
+        .take(EMPTY_FACE_PROBES)
+        .all(|t| {
+            let x = b.curve().eval(t);
+            let (s, _) = a.curve().project(x, a.t0(), a.t1());
+            classify(x.dist(a.curve().eval(s)), tol) != Comparison::Greater
+        });
+    on_each_other.then(|| (a.id().min(b.id()), a.id().max(b.id()), opposite))
 }
 
 /// See [`crate::OperationsWorld::merges_faces`].

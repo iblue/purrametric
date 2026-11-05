@@ -380,6 +380,21 @@ pub trait OperationsWorld {
     /// projections. No pass over the bodies.
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
+    /// Removes every face across `edges` that bounds nothing: one loop of two edges with the same ends that lie on each
+    /// other within their tolerances. The two edges become one, between the faces beyond them, and that edge is returned,
+    /// for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The corner of a box on a peg of the same
+    /// radius, rounded with that radius, leaves of its bottom only such a face between the rim of the peg and the rim of
+    /// the round, and the walls of peg and round, one cylinder, would stay apart across it.
+    ///
+    /// Decision: after a blend, whose rounds alone leave such faces. Rejected: within the merge for every operation,
+    /// which would ask every face of two edges for nothing; consuming the face during the sewing, where the cut of the
+    /// face runs along an edge of its own and the lanes of the face beyond it do not know the sheet yet.
+    ///
+    /// # Cost
+    /// O(edges · log) for the faces, and for a face of two lanes `EMPTY_FACE_PROBES` projections and one closed form of
+    /// curve × surface.
+    fn close_empty_faces(&mut self, edges: &[EdgeId]) -> Vec<EdgeId>;
+
     /// True if [`OperationsWorld::merge_faces_along`] makes the faces `a` and `b` one along an edge between them: they
     /// share their surface, and every edge of the face with the larger ID lies on the surface of the other within its
     /// own tolerance, which merging does not grow. A question that fails counts as not shared.
@@ -629,6 +644,10 @@ impl OperationsWorld for World {
 
     fn merge_faces_along(&mut self, edges: &[EdgeId]) {
         merge::merge_faces_along(self, edges);
+    }
+
+    fn close_empty_faces(&mut self, edges: &[EdgeId]) -> Vec<EdgeId> {
+        merge::close_empty_faces(self, edges)
     }
 
     fn merges_faces(&self, a: FaceId, b: FaceId) -> bool {
