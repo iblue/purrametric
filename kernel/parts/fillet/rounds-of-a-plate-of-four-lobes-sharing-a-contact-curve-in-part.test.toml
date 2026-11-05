@@ -11,5 +11,6 @@ volume = 19171.698818601963
 area = 6964.669763142835
 centroid = [-0.06478758305278902, 0.038324229266879506, 3.5]
 
+# The rounds build now instead of failing early, about 77 ms measured.
 [budget.time_ms]
-"Fillet 1" = 30
+"Fillet 1" = 90

@@ -4,6 +4,7 @@ description = "Bug report 2026-10-30-005148: the spindle of two spheres on Right
 feature = "Fillet 22"
 error = "Operation.Blend.TooBig"
 
+# The refusal includes the attempt to rebuild an older round around the new one, about 38 ms measured.
 [budget.time_ms]
 "Fillet 11" = 30
-"Fillet 22" = 30
+"Fillet 22" = 45
