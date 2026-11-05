@@ -690,6 +690,10 @@ pub(crate) enum SeamCrossing {
     Pole(LaneId),
 }
 
+/// The seam of a strip as a region decides it: the line, per winding loop where it meets the seam, and per closed loop
+/// the samples (the index of the lane and the parameter) where the seam crosses it.
+type SeamOfFace = (Option<SeamLine>, Vec<OnSeam>, Vec<Vec<(usize, f64)>>);
+
 /// Where a winding loop meets the seam, by the indices into the lanes of the face ([`SeamCrossing`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum OnSeam {
@@ -934,7 +938,7 @@ impl<'w> PlaneRegion<'w> {
                 .map(|((k, l), _)| (k, l))
         };
         // Per winding loop where it meets the seam, and per closed loop the samples where the seam crosses it.
-        let (seam, on_seam, cuts): (Option<SeamLine>, Vec<OnSeam>, Vec<Vec<(usize, f64)>>) = match sampling {
+        let (seam, on_seam, cuts): SeamOfFace = match sampling {
             Sampling::Own(..) => {
                 // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy
                 // of the periodic parameter plane), and runs along no lane.
@@ -2339,6 +2343,16 @@ struct SeamRun {
     to: usize,
 }
 
+/// A side of a polygon along a line of the seam, between two runs.
+struct SeamSide {
+    /// Whether it lies on the seam itself, not on its copy.
+    at_start: bool,
+    /// The numbers of the points of the seam at its ends ([`SeamRun`]), in its direction.
+    numbers: (usize, usize),
+    /// Its polygon and the positions of its ends there.
+    place: (usize, usize, usize),
+}
+
 /// The runs of the pieces of the closed chains cut by the seam that lie between the coordinates `across` (of the band,
 /// in either order) in the direction `o`: their points of the seam are numbered from `first`, in the order of the
 /// chains.
@@ -2424,8 +2438,7 @@ fn sew_runs(
             }
         }
     }
-    // Per side along the seam: the numbers of its points, and its polygon and positions.
-    let mut sides: Vec<(bool, (usize, usize), (usize, usize, usize))> = Vec::new();
+    let mut sides: Vec<SeamSide> = Vec::new();
     let mut done = vec![false; runs.len()];
     for begin in 0..runs.len() {
         if done[begin] {
@@ -2457,24 +2470,25 @@ fn sew_runs(
         for (i, &r) in order.iter().enumerate() {
             let following = (i + 1) % order.len();
             let last = *runs[r].points.last().expect("a run has points");
-            sides.push((
-                on_start(last),
-                (runs[r].to, runs[order[following]].from),
-                (index, starts[i] + runs[r].points.len() - 1, starts[following]),
-            ));
+            sides.push(SeamSide {
+                at_start: on_start(last),
+                numbers: (runs[r].to, runs[order[following]].from),
+                place: (index, starts[i] + runs[r].points.len() - 1, starts[following]),
+            });
         }
         polygons.push(Polygon {
             points: pts,
             splittable,
         });
     }
-    for &(_, numbers, (index, from, to)) in sides.iter().filter(|s| !s.0) {
+    for side in sides.iter().filter(|s| !s.at_start) {
+        let (x, y) = side.numbers;
         let copy = sides
             .iter()
-            .find(|s| s.0 && s.1 == (numbers.1, numbers.0))
+            .find(|s| s.at_start && s.numbers == (y, x))
             .ok_or(TriangulationError::Crossing)?;
         // The copy runs the other way along the line.
-        twins.push([(index, from, to), (copy.2.0, copy.2.2, copy.2.1)]);
+        twins.push([side.place, (copy.place.0, copy.place.2, copy.place.1)]);
     }
     Ok(())
 }
