@@ -3123,6 +3123,27 @@ fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
     }
 }
 
+/// Whether `crossed` at its parameter `at` crosses the edge of `piece` at u = `t` square: it lies in the plane of the
+/// cross section there.
+///
+/// Decision: over such an edge the next cross section never meets it, so no ball of this blend rolls along it, and the
+/// contact curve runs on beyond it: a notch, whatever the convexity of the edge, as where a cliff edge cannot be built
+/// otherwise. The wall under a round of a lug ends in a step across the chain, and in the reference of library part
+/// 00046776 the cylinder runs straight on and the step cuts it (also 00195712, where the sloped wall ends in the plane
+/// of the other leg of an angle). Rejected: failing with `TooBig`, which names a place where the ball fits.
+///
+/// # Cost
+/// Two derivatives.
+fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>, at: f64, t: f64) -> bool {
+    let (Some(across), Some(along)) = (
+        crossed.curve().derivative(at).normalized(),
+        world.edge(piece.edge).curve().derivative(t).normalized(),
+    ) else {
+        return false;
+    };
+    across.is_perpendicular_within(along, piece.width, LINEAR_RESOLUTION)
+}
+
 /// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows
 /// resolves by a cliff edge ([`overflowed`]): beyond it the ball rolls along that edge. Empty for any other crossing: at
 /// or beyond an end of the blended edge, through a vertex, along an edge, or over an edge rounded itself.
@@ -3169,6 +3190,9 @@ fn cliff_at(
     let point = contact.curve.eval(t);
     let at_end = |u: f64| point.coincides(contact.curve.eval(u), MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
     if at_end(piece.range.0) || at_end(piece.range.1) {
+        return None;
+    }
+    if crosses_chain_square(world, piece, edge, lane_t, t) {
         return None;
     }
     let curve = cliff_support(world, support, edge.id())?;
@@ -4894,6 +4918,8 @@ impl<'w> Builder<'w> {
                 || left[0].is_some_and(|t| compare_parameters(c1, t) == Comparison::Less)
                 || left[1].is_some_and(|t| compare_parameters(c0, t) == Comparison::Greater)
         };
+        // The places where the contact curve leaves its support over an edge square to the chain.
+        let mut notched_at: Vec<f64> = Vec::new();
         // Per place: its range on the contact curve, its corners, and the crossing it comes from (none for a meeting
         // with the contact curve of another blend, B6). A meeting beyond an end cut back to its cross section lies
         // off the piece.
@@ -4939,6 +4965,11 @@ impl<'w> Builder<'w> {
             if !along && crossing.kind != Transition::Touching {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
                 self.grow_beyond((index, piece), side, crossed)?;
+                if rolls_along(overflowed(self.options, chain.convex, crossed, at_chain_end))
+                    && crosses_chain_square(self.world, piece, crossed, crossing.lanes[0].lane_t0, crossing.t0)
+                {
+                    notched_at.push(crossing.t0);
+                }
             }
             let first = self.crossing_corner(support, contact, crossing, false);
             let last = if along {
@@ -5024,7 +5055,15 @@ impl<'w> Builder<'w> {
             if let Some(crossed) = self.strip_crossing(piece, side, (over_edge.lo() + over_edge.hi()) / 2.0)? {
                 let crossed = self.world.edge(crossed);
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
-                self.overflow(piece, chain, crossed, at_chain_end)?;
+                // Beyond a crossing over an edge square to the chain the contact curve has left its support in a
+                // notch ([`crosses_chain_square`]): the edge the strip crosses beside it (the foot of the wall below
+                // that step, along the chain) only grows the face behind it, as in library part 00046776.
+                let notched = notched_at
+                    .iter()
+                    .any(|&t| same_parameter(t, segment.t0) || same_parameter(t, segment.t1));
+                if !notched {
+                    self.overflow(piece, chain, crossed, at_chain_end)?;
+                }
                 self.grow_beyond((index, piece), side, crossed)?;
             }
         }
@@ -6645,8 +6684,16 @@ impl<'w> Builder<'w> {
         crossed: EdgeRef<'_>,
         at_chain_end: bool,
     ) -> Result<(), BlendError> {
+        // Asked only of a cliff edge the options could also notch: a projection.
+        let square = || {
+            let at = (crossed.t0() + crossed.t1()) / 2.0;
+            let e = self.world.edge(piece.edge);
+            let (t, _) = e.curve().project(crossed.curve().eval(at), e.t0(), e.t1());
+            crosses_chain_square(self.world, piece, crossed, at, t)
+        };
         match overflowed(self.options, chain.convex, crossed, at_chain_end) {
             Overflowed::Notch | Overflowed::Kept => Ok(()),
+            Overflowed::Cliff if self.options.overflow.notch && square() => Ok(()),
             Overflowed::Cliff => Err(BlendError::Unsupported(BlendUnsupported::Overflow(
                 piece.edge,
                 crossed.id(),
