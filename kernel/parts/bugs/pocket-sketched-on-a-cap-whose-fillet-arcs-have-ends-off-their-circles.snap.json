@@ -1,0 +1,98 @@
+{
+  "test": "bugs/pocket-sketched-on-a-cap-whose-fillet-arcs-have-ends-off-their-circles",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "42e381118c6d7c2b",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 21,
+      "edges": 53,
+      "vertices": 34,
+      "genus": 1,
+      "volume": 47250.56913535814,
+      "area": 16973.11680078247,
+      "centroid": [
+        3.098814042214268e-7,
+        0.6511588685115665,
+        72.66861957165635
+      ],
+      "min": [
+        -30.000004920019492,
+        -5.5000000000000036,
+        0.0
+      ],
+      "max": [
+        30.0,
+        5.5,
+        172.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Right, Sketch 1 / Circle 2 Right, Sketch 1 / Circle 3 Right, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Right, Sketch 1 / Circle 1 Right, Sketch 1 / Circle 3 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Arc 5)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Side(Sketch 1 / Circle 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 10)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Side(Sketch 1 / Line 6)",
+        "Extrude 1 · Side(Sketch 1 / Line 9)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Right, Sketch 1 / Circle 2 Right, Sketch 1 / Circle 3 Right, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Right, Sketch 1 / Circle 1 Right, Sketch 1 / Circle 3 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right, Sketch 2 / Arc 2 Right)›)",
+        "Extrude 2 · Side(Sketch 2 / Arc 1)",
+        "Extrude 2 · Side(Sketch 2 / Arc 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 448,
+        "Projections": 121
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 1604,
+        "Projections": 125,
+        "SurfaceEvaluations": 1086
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 328,
+        "LeafCopies": 8,
+        "Projections": 90
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 65,
+        "Classifications": 170,
+        "CurveEvaluations": 2785,
+        "CurveSurfaceIntersections": 30,
+        "FaceIntersections": 16,
+        "LeafCopies": 4,
+        "Projections": 630,
+        "RootSteps": 35,
+        "SurfaceEvaluations": 1661,
+        "SurfaceIntersections": 16
+      }
+    }
+  ]
+}
