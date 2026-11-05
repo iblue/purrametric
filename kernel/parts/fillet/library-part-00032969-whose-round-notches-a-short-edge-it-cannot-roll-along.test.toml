@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00032969: an edge rounded with r = 0.5 whose contact curve leaves its support beside a short edge of the opposite convexity. No piece along that edge can be built, as the contact curve lies beyond it from the start: the blend notches over it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 60
+vertices = 38
+genus = 0
+volume = 4289.3535214534795
+area = 4099.529908848532
+centroid = [0.00020134833380970341, 9.869099211651776, 14.423997263480793]

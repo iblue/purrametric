@@ -133,6 +133,9 @@ pub struct BlendOptions {
     pub overflow: OverflowPolicy,
     /// Edges that stay as cliff edges when a blend overflows them, whatever the policy.
     pub cliff_edges: Vec<EdgeId>,
+    /// Edges along which no ball rolls although the table of overflows asks for it, so that the blend notches over them
+    /// where a notch is allowed: empty on the way in, filled by phase B where it finds such an edge and runs again.
+    pub no_roll_edges: Vec<EdgeId>,
 }
 
 impl Default for BlendOptions {
@@ -145,6 +148,7 @@ impl Default for BlendOptions {
             order: MixedOrder::MinorityFirst,
             overflow: OverflowPolicy::default(),
             cliff_edges: Vec::new(),
+            no_roll_edges: Vec::new(),
         }
     }
 }

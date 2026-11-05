@@ -1838,8 +1838,9 @@ pub(super) enum Tracing {
 pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
     let mut farther = BTreeMap::new();
     let mut first = None;
+    let mut options = options.clone();
     loop {
-        match trace_reaching(world, chains, options, &farther) {
+        match trace_reaching(world, chains, &options, &farther) {
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
                     traced.reached_farther = first;
@@ -1850,7 +1851,21 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 first.get_or_insert(failure);
                 farther.insert(end, length);
             }
-            // The sheet reaching farther is one more try: its failure says less than why the end found no cap.
+            Ok(Attempt::NoRoll(edge, failure)) => {
+                first.get_or_insert(failure);
+                options.no_roll_edges.push(edge);
+            }
+            // The table of overflows asks for a ball along an edge, and no piece along it can be built (the contact curve
+            // only touches the edge, or lies beyond it from the start): as for a ball that does not get on.
+            Err(failure @ BlendError::Unsupported(BlendUnsupported::Overflow(_, crossed)))
+                if options.overflow.notch
+                    && !options.cliff_edges.contains(&crossed)
+                    && !options.no_roll_edges.contains(&crossed) =>
+            {
+                first.get_or_insert(failure);
+                options.no_roll_edges.push(crossed);
+            }
+            // A sheet reaching farther or a notch is one more try: its failure says less than the first.
             Err(failure) => return Err(first.unwrap_or(failure)),
         }
     }
@@ -1864,6 +1879,9 @@ enum Attempt {
     /// cap nor the end at the cross section closes: the phase runs again with the sheet reaching this length beyond it.
     /// With the failure of the search for a cap, which stands if that fails too.
     Farther((EdgeId, usize), f64, BlendError),
+    /// A ball that the table of overflows sends along this edge does not get on along it: the phase runs again, with the
+    /// blend notching over it. With the failure of the ball, which stands if that fails too.
+    NoRoll(EdgeId, BlendError),
 }
 
 /// The longest way a contact curve can run on the supports of the piece `piece` from the vertex `v`, to where it has
@@ -2019,7 +2037,7 @@ fn trace_reaching(
         step_blend_surface(world, edge, &traced[traced.len() - 1]);
     }
     step_extended(world, &traced);
-    change_supports(
+    if let Some((edge, failure)) = change_supports(
         world,
         chains,
         &mut traced,
@@ -2027,7 +2045,9 @@ fn trace_reaching(
         &mut builder.crossings,
         &mut builder.bounded,
         options,
-    )?;
+    )? {
+        return Ok(Attempt::NoRoll(edge, failure));
+    }
     let (crossed, overlapping) = builder.crossed(&traced, &ends)?;
     if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
         return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge, traced[j].edge)));
@@ -2295,6 +2315,9 @@ fn beyond_joints(
 /// below 30.6), and the walk beyond the upper one ended at the joint with that part: the two parts met with different
 /// supports on both sides and no smooth edge between them.
 ///
+/// Returns the edge along which a ball sent there by the table of overflows does not get on, if one is met, with the
+/// failure of that ball; the pieces are then to be traced again ([`Attempt::NoRoll`]).
+///
 /// # Errors
 /// Those of [`changes`] and [`walk_beyond`].
 ///
@@ -2309,7 +2332,7 @@ fn change_supports(
     known: &mut BTreeMap<(usize, usize), Vec<Crossing>>,
     bounded: &mut BTreeMap<(EdgeId, usize), DomainLimit>,
     options: &BlendOptions,
-) -> Result<(), BlendError> {
+) -> Result<Option<(EdgeId, BlendError)>, BlendError> {
     let mut i = 0;
     let mut cleared: BTreeSet<(usize, usize)> = BTreeSet::new();
     // The changes of the pieces that a walk beyond asked already, by the index of the piece.
@@ -2376,7 +2399,7 @@ fn change_supports(
         }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
-        let Beyond { pieces: beyond, last } = walk_beyond(
+        let walked = walk_beyond(
             world,
             (options, chains),
             &chains[piece.chain],
@@ -2384,7 +2407,19 @@ fn change_supports(
             change,
             upper,
             bounded,
-        )?;
+        );
+        // Where the ball does not get on along an edge it was sent along by the table of overflows, not named by the
+        // caller, that is the wish of the table, and the blend notches over the edge (a peg on the top whose foot the
+        // contact curve runs into, the round going on below it, and the wall of the peg growing down to it). Rejected:
+        // the notch at the failed roll only, which would leave pieces before it that roll along the same edge.
+        let Beyond { pieces: beyond, last } = match (walked, change.rolls_on) {
+            (Err(failure @ (BlendError::CannotExtend(..) | BlendError::TooBig(..))), Some(edge))
+                if options.overflow.notch && !options.cliff_edges.contains(&edge) =>
+            {
+                return Ok(Some((edge, failure)));
+            }
+            (walked, _) => walked?,
+        };
         let kept = TracedPiece {
             edge: piece.edge,
             chain: piece.chain,
@@ -2420,7 +2455,7 @@ fn change_supports(
             asked.insert(if upper { traced.len() - 1 } else { i }, last);
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// The change of support a piece is split at first ([`change_supports`]): of the changes where a contact curve enters
@@ -3132,11 +3167,6 @@ enum Overflowed {
     Refused,
 }
 
-/// Whether the options ask to keep edges and allow a notch where that cannot be done.
-fn keep_or_notch(options: &BlendOptions) -> bool {
-    options.overflow.keep && options.overflow.notch
-}
-
 /// Whether the entry of the table has the ball roll along the edge.
 fn rolls_along(entry: Overflowed) -> bool {
     matches!(entry, Overflowed::Cliff | Overflowed::Kept)
@@ -3156,6 +3186,13 @@ fn rolls_along(entry: Overflowed) -> bool {
 /// The convexity of the edge at its middle.
 fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_chain_end: bool) -> Overflowed {
     let named = options.cliff_edges.contains(&crossed.id());
+    if options.no_roll_edges.contains(&crossed.id()) {
+        return if options.overflow.notch {
+            Overflowed::Notch
+        } else {
+            Overflowed::Refused
+        };
+    }
     if at_chain_end {
         return if named { Overflowed::Cliff } else { Overflowed::Notch };
     }
@@ -5104,18 +5141,7 @@ impl<'w> Builder<'w> {
             if let Some(crossed) = self.strip_crossing(piece, side, (over_edge.lo() + over_edge.hi()) / 2.0)? {
                 let crossed = self.world.edge(crossed);
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
-                // Keeping the edges is a wish ([`overflowed`]): where the contact curve only touches the edge in a
-                // point and lies beyond it on both sides, no ball leaves the support across it to roll along it, and
-                // the blend notches. Rejected: the notch at every cliff that cannot be built, which builds a wrong body
-                // where a ball rolls along the edges on both sides.
-                let touched = keep_or_notch(self.options)
-                    && crossings.iter().any(|c| {
-                        c.kind == Transition::Touching
-                            && self.crossed_edge(support, contact, c, piece.width).id() == crossed.id()
-                    });
-                if !touched {
-                    self.overflow(piece, chain, crossed, at_chain_end)?;
-                }
+                self.overflow(piece, chain, crossed, at_chain_end)?;
                 self.grow_beyond((index, piece), side, crossed)?;
             }
         }

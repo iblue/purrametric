@@ -80,18 +80,18 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 28,
-        "CurveEvaluations": 4695,
+        "Classifications": 39,
+        "CurveEvaluations": 5942,
         "CurveSurfaceIntersections": 41,
         "LeafCopies": 18,
         "MarchingSteps": 128,
-        "NewtonSolves": 377,
-        "NewtonSteps": 263,
-        "Projections": 453,
+        "NewtonSolves": 430,
+        "NewtonSteps": 307,
+        "Projections": 597,
         "QuadratureIntervals": 6,
-        "RootSteps": 403,
+        "RootSteps": 476,
         "SubdivisionPairs": 75,
-        "SurfaceEvaluations": 5056,
+        "SurfaceEvaluations": 6036,
         "SurfaceIntersections": 4
       }
     }
