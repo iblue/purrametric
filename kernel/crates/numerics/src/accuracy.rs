@@ -279,6 +279,22 @@ pub fn second_order_reach(curvature_difference: f64, tol: f64) -> f64 {
     sqrt(2.0 * tol / curvature_difference.abs())
 }
 
+/// The angle at which two curves or surfaces that touch part at the edge of the zone of the touch: their curvatures,
+/// differing by `curvature_difference`, turn them by |Δκ| · d = √(2 · |Δκ| · tol) over its width d
+/// ([`second_order_reach`]). At a smaller angle a direction may still lie in the zone. Zero where the curvatures do not
+/// differ, as the width is infinite only because they never part.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `curvature_difference` not NaN.
+///
+/// # Cost
+/// O(1).
+pub fn second_order_angle(curvature_difference: f64, tol: f64) -> f64 {
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    assert!(!curvature_difference.is_nan(), "a curvature is a number");
+    sqrt(2.0 * curvature_difference.abs() * tol)
+}
+
 /// Where the offset `gap` from a point at which two curves or surfaces touch lies against the zone of the touch, along
 /// a direction in which their curvatures differ by `curvature_difference`: [`classify`]\(gap, d) with the width
 /// d = √(2 · tol / |Δκ|) of the zone ([`second_order_reach`]). `Within` where |gap| ≤ d, there the two stay within
@@ -304,6 +320,14 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_angle_of_a_touch_is_the_curvature_over_the_width_of_its_zone() {
+        // Δκ = 0.5 and tol = 1e-4: the width √(2e-4 / 0.5) = 0.02, the angle 0.5 · 0.02 = 0.01, whichever way Δκ is taken.
+        assert!((second_order_angle(0.5, 1e-4) - 0.01).abs() < 1e-15);
+        assert!((second_order_angle(-0.5, 1e-4) - 0.5 * second_order_reach(0.5, 1e-4)).abs() < 1e-15);
+        assert_eq!(second_order_angle(0.0, 1e-4), 0.0);
+    }
 
     #[test]
     fn a_ball_appears_under_the_arcsine_until_it_reaches_the_point() {

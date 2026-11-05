@@ -42,7 +42,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError, Walk};
 use pm_geometry::{
-    Chart, Curve, CurveEval, PCurveEval, ParameterAxis, ParameterScales, Surface, SurfaceEval, periods_between,
+    Chart, Curve, CurveEval, PCurve, PCurveEval, ParameterAxis, ParameterScales, Surface, SurfaceEval, periods_between,
     periods_from, representative_from, unroll,
 };
 use pm_numerics::{
@@ -1493,17 +1493,7 @@ fn seam_through_holes(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) 
                     return None;
                 }
             } else {
-                let on_pole = (0..line.lanes.len()).any(|k| {
-                    line.poles[k]
-                        && reaches(
-                            *line.lanes[k].last().expect("a polyline has points"),
-                            line.lanes[k + 1][0],
-                            d,
-                            a,
-                            p,
-                        )
-                });
-                if n % 2 != 0 || on_pole {
+                if n % 2 != 0 || on_pole_side(line, d, a, p) {
                     return None;
                 }
                 count += n;
@@ -1534,20 +1524,39 @@ fn joined_polylines(polylines: &[LoopLine]) -> Vec<Vec<Vec2>> {
 /// Whether some lane of the loop reaches the line a (modulo the period p), a chord of it from one side to the other or
 /// onto it, or a side along a pole between two lanes does.
 fn on_lane(line: &LoopLine, d: usize, a: f64, p: f64) -> bool {
-    let lanes = &line.lanes;
-    lanes
+    line.lanes
         .iter()
         .any(|lane| lane.windows(2).any(|w| reaches(w[0], w[1], d, a, p)))
-        || (0..lanes.len()).any(|k| {
-            line.poles[k]
-                && reaches(
-                    *lanes[k].last().expect("a polyline has points"),
-                    lanes[k + 1][0],
-                    d,
-                    a,
-                    p,
-                )
-        })
+        || on_pole_side(line, d, a, p)
+}
+
+/// Whether the seam a (modulo the period p) crosses a side along a pole between two lanes of `line`.
+fn on_pole_side(line: &LoopLine, d: usize, a: f64, p: f64) -> bool {
+    let lanes = &line.lanes;
+    (0..lanes.len()).any(|k| {
+        line.poles[k]
+            && reaches(
+                *lanes[k].last().expect("a polyline has points"),
+                lanes[k + 1][0],
+                d,
+                a,
+                p,
+            )
+    })
+}
+
+/// The parameter between the samples `ta` and `tb` of a lane at which its pcurve reaches the coordinate `target` in the
+/// component d, where the chord between them does.
+fn seam_on_chord(pcurve: &PCurve, ta: f64, tb: f64, d: usize, target: f64) -> f64 {
+    let (lo, hi) = (
+        smaller_exact(ta, tb, "samples of one lane, ordered as given; a tie changes nothing"),
+        larger_exact(ta, tb, "samples of one lane, ordered as given; a tie changes nothing"),
+    );
+    let f = |t: f64| {
+        let dv = pcurve.derivatives(t, 1);
+        (dv.at(0).component(d) - target, dv.at(1).component(d))
+    };
+    Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam")
 }
 
 /// The lines a seam may take: the middles of the gaps between the coordinates of the points, the widest first and the
@@ -1693,23 +1702,7 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
             {
                 continue;
             }
-            let (lo, hi) = (
-                smaller_exact(
-                    ts[j],
-                    ts[j + 1],
-                    "samples of one lane, ordered as given; a tie changes nothing",
-                ),
-                larger_exact(
-                    ts[j],
-                    ts[j + 1],
-                    "samples of one lane, ordered as given; a tie changes nothing",
-                ),
-            );
-            let f = |t: f64| {
-                let dv = pcurve.derivatives(t, 1);
-                (dv.at(0).component(d) - target, dv.at(1).component(d))
-            };
-            let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
+            let t = seam_on_chord(pcurve, ts[j], ts[j + 1], d, target);
             if same_parameter(t, ts[j]) {
                 return OnSeam::Sample(i, j);
             }
@@ -1769,15 +1762,7 @@ fn put_cuts_on_seam(
                 "coordinates of the polylines as built, which the triangulation takes exactly",
             );
             let target = representative_from(a, low, p);
-            let (lo, hi) = (
-                smaller_exact(ta, tb, "samples of one lane, ordered as given; a tie changes nothing"),
-                larger_exact(ta, tb, "samples of one lane, ordered as given; a tie changes nothing"),
-            );
-            let f = |t: f64| {
-                let dv = pcurve.derivatives(t, 1);
-                (dv.at(0).component(d) - target, dv.at(1).component(d))
-            };
-            let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
+            let t = seam_on_chord(pcurve, ta, tb, d, target);
             if same_parameter(t, ta) {
                 cuts.push((i, ta));
             } else if same_parameter(t, tb) {

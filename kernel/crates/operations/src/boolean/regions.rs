@@ -28,7 +28,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec3, classify as classify_value, compare_exact,
-    larger_exact, larger_tolerance, sqrt,
+    larger_exact, larger_tolerance, second_order_angle, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
@@ -253,8 +253,8 @@ fn region_class(
 }
 
 /// Whether the seam of `lane` against the counterpart `other` says nothing about the piece: the direction into the
-/// piece is so close to the tangent plane of a face at the counterpart that the curvatures alone decide on which side the piece goes on. Within the tolerances a line can lie on a
-/// face that the surface of the piece touches only further on. At the distance d = √(2 · tol / Δκ) from the point of
+/// piece is so close to the tangent plane of a face at the counterpart that the curvatures alone decide on which side
+/// the piece goes on. Within the tolerances a line can lie on a face that the surface of the piece touches only further on. At the distance d = √(2 · tol / Δκ) from the point of
 /// touch, with Δκ the difference of the curvatures, the surfaces part by the tolerance, at the angle Δκ · d =
 /// √(2 · Δκ · tol); at a smaller angle the seam can lie in that zone, and the piece heads for the tangent point without
 /// reaching the face behind it. That is what a crescent between a cylinder and a tangent circle does to a body ending
@@ -288,7 +288,7 @@ fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
     let tol = edge.tolerance() + c.tolerance();
     let own = largest_curvature(lane, t);
     c.lanes().any(|l| {
-        let open = sqrt(2.0 * (own + largest_curvature(l, s)) * tol);
+        let open = second_order_angle(own + largest_curvature(l, s), tol);
         let n = l.face().normal(l.pcurve().eval(s));
         classify_value(inward.dot(n), open) == Comparison::Within
     })
