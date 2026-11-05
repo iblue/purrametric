@@ -1040,9 +1040,10 @@ impl Builder<'_> {
         // Decision: a query that names nothing drops out of the union, as Onshape evaluates a union: the edge it named
         // is gone by this feature, e.g. merged away by a boolean. Only a union that names nothing at all fails. Measured
         // on the library: of the 101 parts whose translation failed at such a query and now gets further, 41 build right,
-        // 16 differ from their references (a query that should have named an edge the translation does not find, which
-        // the audit reports) and 44 stop at something else; no correct part changes. Rejected: failing the translation
-        // at the first such query, which refused parts that build right with the rest of their edges.
+        // 16 differ from their references (not diagnosed; possibly a query that should have named an edge the translation
+        // does not find, and the audit reports them) and 44 stop at something else; no correct part changes. Rejected:
+        // failing the translation at the first such query, which refused parts that build right with the rest of their
+        // edges.
         let mut names = Vec::new();
         let mut missing = None;
         for query in queries {
