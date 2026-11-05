@@ -3160,6 +3160,25 @@ fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>
     across.is_perpendicular_within(along, piece.width, LINEAR_RESOLUTION)
 }
 
+/// Whether `crossed` bounds a hole of a support of `piece`: it lies in another loop of that support than the outer one.
+///
+/// Decision: a contact curve that crosses such an edge comes back to its support beyond the hole, and the blend runs
+/// straight over the hole, which opens on it: no ball rolls around the rim, whatever the convexity of the edge. In the
+/// reference of library part 00216418 the concave round of r = 5 is one cylinder through a hole of r = 2.75 in its
+/// wall. Rejected: the cliff edge the table gives over an edge of the opposite convexity, which rolled into a place
+/// with no cross section and failed with `TooBig`.
+///
+/// # Cost
+/// The outer loop of each support that holds the edge.
+fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool {
+    crossed.lanes().any(|l| {
+        piece.supports.contains(&l.face().id())
+            && l.face()
+                .outer_loop()
+                .is_some_and(|outer| l.face().loops().position(|lp| lp.id() == l.r#loop().id()) != Some(outer))
+    })
+}
+
 /// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows
 /// resolves by a cliff edge ([`overflowed`]): beyond it the ball rolls along that edge. Empty for any other crossing: at
 /// or beyond an end of the blended edge, through a vertex, along an edge, or over an edge rounded itself.
@@ -3208,7 +3227,7 @@ fn cliff_at(
     if at_end(piece.range.0) || at_end(piece.range.1) {
         return None;
     }
-    if crosses_chain_square(world, piece, edge, lane_t, t) {
+    if crosses_chain_square(world, piece, edge, lane_t, t) || bounds_a_hole_of_a_support(piece, edge) {
         return None;
     }
     let curve = cliff_support(world, support, edge.id())?;
@@ -6709,7 +6728,11 @@ impl<'w> Builder<'w> {
         };
         match overflowed(self.options, chain.convex, crossed, at_chain_end) {
             Overflowed::Notch | Overflowed::Kept => Ok(()),
-            Overflowed::Cliff if self.options.overflow.notch && square() => Ok(()),
+            Overflowed::Cliff
+                if self.options.overflow.notch && (square() || bounds_a_hole_of_a_support(piece, crossed)) =>
+            {
+                Ok(())
+            }
             Overflowed::Cliff => Err(BlendError::Unsupported(BlendUnsupported::Overflow(
                 piece.edge,
                 crossed.id(),

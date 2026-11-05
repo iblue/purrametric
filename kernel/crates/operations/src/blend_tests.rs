@@ -587,6 +587,33 @@ fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
 }
 
 #[test]
+fn a_concave_round_runs_straight_over_a_hole_its_contact_curve_crosses() {
+    // The inner edge of `l_block` rounded with r = 2, a hole of radius 1 through the wall y = 4 about the contact curve
+    // x = 6 of the round. The rim of the hole has the opposite convexity, but no ball rolls around it: the contact
+    // curve comes back to the wall beyond it, the cylinder runs straight on as in the reference of library part
+    // 00216418, and the hole grows through the spandrel up to the blend. At the distance s from the contact curve the
+    // hole has the chord 2·√(1 − s²) and the spandrel the depth 2 − √(4 − s²):
+    // 640 − π·1·4 + 10·(1 − π/4)·4 − ∫ chord·depth ds over s in [0, 1].
+    let mut world = World::new();
+    let body = l_block(&mut world);
+    let frame = Frame::new(Vec3::new(6.0, -1.0, 5.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let tool = column_on(&mut world, 2, frame, 1.0, 6.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the round over the hole");
+    assert_eq!(result.faces.len(), 1);
+    let steps = 4000;
+    let through: f64 = (0..steps)
+        .map(|k| {
+            let s = (f64::from(k) + 0.5) / f64::from(steps);
+            2.0 * pm_numerics::sqrt(1.0 - s * s) * (2.0 - pm_numerics::sqrt(4.0 - s * s)) / f64::from(steps)
+        })
+        .sum();
+    assert_valid_with_volume(&mut world, body, 640.0 - PI * 4.0 + 10.0 * spandrel(2.0) - through);
+}
+
+#[test]
 fn the_rim_of_a_hole_becomes_a_torus() {
     // A hole of radius 3 through the cube, its top rim with r = 1: the spandrel turns at R + r − r/(6·(1 − π/4)).
     let mut world = World::new();

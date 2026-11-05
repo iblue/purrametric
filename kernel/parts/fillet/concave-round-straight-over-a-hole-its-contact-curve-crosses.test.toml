@@ -1,0 +1,13 @@
+# Checked by hand as the unit test of the blend does: volume 640 − 4·π + 10·(1 − π/4)·4 − ∫ 2·√(1 − s²)·(2 − √(4 − s²)) ds over s in [0, 1] = 635.91619.
+description = "The inner edge of an L-shaped prism rounded with r = 2, a hole of radius 1 through the wall y = 4 about the contact curve of the round. No ball rolls around the rim of the hole: the cylinder runs straight on, as in the reference of library part 00216418, and the hole grows through the spandrel up to the blend."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 25
+vertices = 16
+genus = 1
+volume = 635.9161901738985
+area = 540.3412344030386
+centroid = [3.840495206135162, 3.9197392332852314, 4.9999999999995985]
