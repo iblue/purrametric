@@ -248,6 +248,11 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
 /// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
 fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
+    continues_within(world, e, f, v, radius, ANGULAR_RESOLUTION)
+}
+
+/// [`continues`], with `at_least` the angle between the tangents that is allowed whatever the tolerance of `v` allows.
+fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, at_least: f64) -> bool {
     let (ea, fa) = (world.edge(e), world.edge(f));
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
@@ -262,10 +267,12 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     let lever = radius / cos(phi / 2.0);
     let allowed = larger_exact(
         world.vertex(v).tolerance() / lever,
-        ANGULAR_RESOLUTION,
-        "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
+        at_least,
+        "an angle of the tolerance and the bound it has from below; a tie changes nothing",
     );
-    match classify(de.angle(-df), allowed) {
+    let kink = de.angle(-df);
+    let kink_within = classify(kink, at_least) != Comparison::Greater;
+    match classify(kink, allowed) {
         // Within the angle the tolerance allows, the tangents continue each other. An angle is not negative.
         Comparison::Less | Comparison::Within => {}
         Comparison::Greater => return false,
@@ -276,7 +283,15 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     let smooth_at_joint = |edge: EdgeRef<'_>| {
         edge.is_smooth() || {
             let (t, _) = edge.leaving(v);
-            edge.lanes().count() == 2 && !edge.is_slit() && edge.convexity(t) == Convexity::Smooth
+            edge.lanes().count() == 2
+                && !edge.is_slit()
+                && match edge.convexity(t) {
+                    Convexity::Smooth => true,
+                    // A kink of the edges at a slight kink of their faces, as between two arcs of an extruded profile.
+                    Convexity::Convex(angle) | Convexity::Concave(angle) => {
+                        kink_within && classify(angle, kink + ANGULAR_RESOLUTION) != Comparison::Greater
+                    }
+                }
         }
     };
     let smooth_neighbours = |face: FaceId| {
@@ -326,6 +341,15 @@ fn same_support(a: &Surface, b: &Surface, radius: f64, tol: f64) -> bool {
         && classify((q.frame().origin() - p.frame().origin()).dot(n), tol) == Comparison::Within
 }
 
+/// The largest angle between the tangents of two edges at a vertex at which propagation still takes the next edge along.
+/// Propagation is a question of the designer's intent, not of the geometry: arcs of a sketch that a designer takes for
+/// tangent meet at a slight kink, and a round of one takes the other along. Measured on the library, whose programs leave
+/// out what propagation adds: in part 00595981 the kinks at both ends of the arc left out are 2.6° and 3.3°. Five degrees
+/// lie clearly above these and far below the angle of a corner anyone would ask for by name. Such an edge joins the blend
+/// as a chain of its own, whose blend meets its neighbour in a mitre; chains are only linked where the tangents continue
+/// each other ([`links`]).
+const PROPAGATION_ANGLE: f64 = 5.0 * std::f64::consts::PI / 180.0;
+
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
 /// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
 /// the failure of the check is returned (see [`Chain::refused`]).
@@ -353,7 +377,11 @@ fn grow(
                 .vertex(v)
                 .edges()
                 .map(|f| f.id())
-                .filter(|&f| f != e && !edges.contains_key(&f) && continues(world, e, f, v, blended.radius))
+                .filter(|&f| {
+                    f != e
+                        && !edges.contains_key(&f)
+                        && continues_within(world, e, f, v, blended.radius, PROPAGATION_ANGLE)
+                })
                 .collect();
             let [f] = candidates[..] else {
                 continue;

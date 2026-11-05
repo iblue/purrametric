@@ -1,0 +1,24 @@
+# Not checked against a reference: a later feature of the part is a text sketch, which is not translated.
+description = "Library part 00595981 up to its fillet: tangent propagation goes on across a kink of about 3 degrees between faces that are tangent as modelled, and the kink itself gets a mitre."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 27
+edges = 59
+vertices = 30
+genus = 4
+volume = 6424.700983800145
+area = 5113.475417244155
+centroid = [0.01648352228717489, 34.21278822643562, 3.1749999999999994]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 1022.5755554832904
+area = 955.0243040507355
+centroid = [46.299491077661514, 54.69215288758278, 1.3796870391034544]

@@ -1,0 +1,24 @@
+# Not checked against a reference: a later feature of the part is a transform, which is not translated.
+description = "Library part 00871900 up to its fillet: tangent propagation goes on across a kink of about one degree."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 0
+genus = 1
+volume = 289.7097796590066
+area = 390.4169541142615
+centroid = [-0.00000000000000017463322342240705, 0.000000000000000020974225267443142, -1.1052337070463205]
+
+[[bodies]]
+name = "Revolve 2 · Body()"
+shells = 1
+faces = 27
+edges = 66
+vertices = 42
+genus = 1
+volume = 1617.7818873063468
+area = 1087.643085241307
+centroid = [6.676385292624807, -0.000000000001012234563215083, 0.0000000000000002908849511200146]
