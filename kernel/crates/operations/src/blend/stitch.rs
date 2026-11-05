@@ -3121,7 +3121,9 @@ fn reroute(
             // of a boss rounded all around; else it shrinks to them.
             let rim = world.lane(from).edge();
             let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
-            match rings().collect::<Vec<usize>>()[..] {
+            let all: Vec<usize> = rings().collect();
+            let facing = ring_facing_rim(world, traced, c, from, cuts, &all);
+            match *facing.as_ref().map_or(&all[..], std::slice::from_ref) {
                 [k] if k < n => vec![(
                     k,
                     keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))? != grows(k),
@@ -3183,7 +3185,7 @@ fn reroute(
             let k = match inside[..] {
                 [] => return Ok(false),
                 [k] => k,
-                _ => return Err(BlendError::Unclosed(c)),
+                _ => ring_facing_rim(world, traced, c, from, cuts, &inside).ok_or(BlendError::Unclosed(c))?,
             };
             // The face keeps the side of the ring away from its old rim, which lies in the wedge: run the ring so that
             // the start of the gap lies outside the region it bounds.
@@ -3304,6 +3306,52 @@ fn keep_edges_of_regions(world: &mut World, regions: &mut [Region], chosen: &[bo
             l.edge = copy;
         }
     }
+}
+
+/// Of the rings `rings` (cuts of the face `c`, or an index beyond them for the other links), where more than one would
+/// close the gap that begins at the lane `from`, the only one inside the face that leaves the rim there outside the part
+/// of the face it keeps: a face grows or shrinks up to the ring it faces, and every other ring lies beyond that one.
+/// None if `rings` are fewer than two or if not exactly one qualifies. A bore through a ring as thin as its rounds
+/// meet on both of its rims, each round cutting the wall in a ring close to its rim; a ring on the continuation of the
+/// surface of the face beyond its other rim is no rest of it.
+///
+/// # Cost
+/// A classification per ring.
+fn ring_facing_rim(
+    world: &World,
+    traced: &Traced,
+    c: FaceId,
+    from: LaneId,
+    cuts: &[SewCut],
+    rings: &[usize],
+) -> Option<usize> {
+    if rings.len() < 2 {
+        return None;
+    }
+    let face = world.face(c);
+    let rim = world.lane(from).start_uv();
+    let mut facing = rings.iter().copied().filter(|&k| {
+        let Some(cut) = cuts.get(k) else {
+            return false;
+        };
+        let middle = cut.on_other.eval((cut.t0 + cut.t1) / 2.0);
+        if face.classify(middle) != Containment::Inside {
+            return false;
+        }
+        let (Some(edge), Some(left)) = (cut.edge, keeps_left(world, traced, c, cut)) else {
+            return false;
+        };
+        let ring = LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction: if left { Direction::Along } else { Direction::Against },
+                pcurve: cut.on_other.clone(),
+            }],
+        };
+        face.classify_against(&[ring], rim) == Containment::Outside
+    });
+    let k = facing.next()?;
+    facing.next().is_none().then_some(k)
 }
 
 /// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the
