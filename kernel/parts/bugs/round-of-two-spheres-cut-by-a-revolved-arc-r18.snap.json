@@ -100,15 +100,15 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "Classifications": 18,
-        "CurveEvaluations": 15041,
-        "Fits": 10,
-        "NewtonSolves": 1186,
-        "NewtonSteps": 1379,
-        "Projections": 1560,
-        "QuadratureIntervals": 102,
-        "RootSteps": 1473,
-        "SurfaceEvaluations": 18278
+        "Classifications": 36,
+        "CurveEvaluations": 30206,
+        "Fits": 21,
+        "NewtonSolves": 2389,
+        "NewtonSteps": 2804,
+        "Projections": 3120,
+        "QuadratureIntervals": 204,
+        "RootSteps": 2946,
+        "SurfaceEvaluations": 36862
       }
     }
   ]

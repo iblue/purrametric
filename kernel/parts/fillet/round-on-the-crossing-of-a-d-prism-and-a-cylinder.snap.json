@@ -93,9 +93,9 @@
         "Classifications": 12,
         "CurveEvaluations": 1586,
         "LeafCopies": 8,
-        "Projections": 28,
+        "Projections": 24,
         "QuadratureIntervals": 88,
-        "SubdivisionPairs": 18,
+        "SubdivisionPairs": 14,
         "SurfaceEvaluations": 1545,
         "SurfaceIntersections": 7
       }
@@ -113,7 +113,7 @@
         "QuadratureIntervals": 640,
         "RootSteps": 99,
         "SubdivisionPairs": 2048,
-        "SurfaceEvaluations": 39049,
+        "SurfaceEvaluations": 39050,
         "SurfaceIntersections": 4
       }
     }

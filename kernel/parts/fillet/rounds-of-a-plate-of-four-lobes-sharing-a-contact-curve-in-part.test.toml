@@ -1,19 +1,15 @@
-description = "A plate 7 thick of a central eye and three lobes around it, joined by arcs, with its faces and two edges rounded with r = 2. Its short arcs meet the arcs beside them at 1.4 degrees, so that the rounds there meet at an angle that vanishes where they touch the face: the search for their cut runs out of its limit of pieces. No contact curves lie on each other on the sheet: they only do so beyond the short arcs, over the ranges they were first traced on."
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.IntersectionFailed"
+description = "A plate 7 thick of a central eye and three lobes around it, joined by arcs, with its faces and two edges rounded with r = 2. Its short arcs meet the arcs beside them at 1.4 degrees, so that the rounds there meet at an angle that vanishes where they touch the face. No contact curves lie on each other on the sheet: they only do so beyond the short arcs, over the ranges they were first traced on."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 12
-edges = 30
-vertices = 20
+faces = 32
+edges = 70
+vertices = 40
 genus = 0
-volume = 19610.520257241264
-area = 7411.86865796682
-centroid = [-0.06468267719622581, 0.03823377936881034, 3.5]
+volume = 19171.698818601963
+area = 6964.669763142835
+centroid = [-0.06478758305278902, 0.038324229266879506, 3.5]
 
 [budget.time_ms]
 "Fillet 1" = 30

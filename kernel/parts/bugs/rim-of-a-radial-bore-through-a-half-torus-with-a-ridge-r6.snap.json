@@ -75,7 +75,7 @@
       "counters": {
         "CandidatePairs": 18,
         "Classifications": 27,
-        "CurveEvaluations": 10205,
+        "CurveEvaluations": 10196,
         "CurveSurfaceIntersections": 19,
         "FaceIntersections": 6,
         "LeafCopies": 13,
@@ -94,19 +94,19 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 54,
-        "CurveEvaluations": 74596,
+        "CurveEvaluations": 74666,
         "CurveSurfaceIntersections": 13,
         "Fits": 25,
         "LeafCopies": 28,
         "MarchingSteps": 248,
-        "NewtonSolves": 2910,
-        "NewtonSteps": 2899,
+        "NewtonSolves": 2922,
+        "NewtonSteps": 2927,
         "NotConverged": 9,
         "Projections": 7037,
         "QuadratureIntervals": 1217,
         "RootSteps": 6273,
         "SubdivisionPairs": 1240,
-        "SurfaceEvaluations": 88021,
+        "SurfaceEvaluations": 88061,
         "SurfaceIntersections": 6
       }
     }

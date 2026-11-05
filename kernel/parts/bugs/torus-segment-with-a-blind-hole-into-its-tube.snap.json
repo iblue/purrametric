@@ -68,8 +68,8 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 3,
-        "CurveEvaluations": 2564,
-        "CurveSurfaceIntersections": 9,
+        "CurveEvaluations": 2555,
+        "CurveSurfaceIntersections": 8,
         "FaceIntersections": 2,
         "LeafCopies": 4,
         "MarchingSteps": 134,

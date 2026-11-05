@@ -228,14 +228,6 @@ part = "bugs/partly-revolved-region-rounded-r29-and-r11-then-an-edge-r1"
 stops = [[1.0, "Operation.Blend.Unsupported.RunOut"]]
 
 [[case]]
-id = "consumes-body"
-title = "Rounds that leave only their ball"
-group = "error"
-why = "Both rims of a cylinder as high as wide, rounded with its radius: the supports go with their strips, and nothing of the body stays between the rounds."
-part = "fillet/both-rims-of-a-cylinder-as-high-as-wide"
-stops = [[64.77, "Built"], [76.2, "Operation.Blend.ConsumesBody"]]
-
-[[case]]
 id = "no-cap"
 title = "No face caps the end of a round"
 group = "error"
@@ -271,9 +263,13 @@ stops = [[1.0, "Built"], [2.0, "Operation.Blend.Unsupported.Surface"]]
 id = "unsupported-strip"
 title = "Contact curves share a stretch"
 group = "error"
-why = "A contact curve lies along an edge of its support, the smooth rim of an earlier round, and ends beside it: what lies between them has no width, and the sewing does not join a round that ends where the support does."
-part = "fillet/library-part-00229964-whose-contact-curve-lies-along-the-rim-of-an-earlier-round"
-stops = [[0.1, "Operation.Blend.Unsupported.Strip"]]
+why = "Two contact curves lie on each other along a part of their length only, a partial full round: it would need a corner on the longer curve where the shorter one ends, which the sewing does not build."
+part = "fillet/library-part-00610229-whose-contact-curves-lie-on-each-other-along-a-part-only"
+stops = [[2.5, "Operation.Blend.Unsupported.Strip"]]
+
+[[uncovered]]
+error = "Operation.Blend.ConsumesBody"
+reason = "Needs rounds whose regions all lose their boundary, or a choice of regions that fails. The rims of a cylinder as high as wide now close around a ball, and no model in the parts reaches it."
 
 [[uncovered]]
 error = "Operation.Blend.Unsupported.Ring"

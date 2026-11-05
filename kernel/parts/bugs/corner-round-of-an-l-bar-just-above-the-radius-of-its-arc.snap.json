@@ -80,11 +80,11 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 33,
-        "CurveEvaluations": 1632,
+        "CurveEvaluations": 1635,
         "CurveSurfaceIntersections": 41,
         "LeafCopies": 19,
         "NewtonSolves": 5,
-        "Projections": 179,
+        "Projections": 182,
         "QuadratureIntervals": 8,
         "RootSteps": 600,
         "SubdivisionPairs": 17,

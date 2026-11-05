@@ -3627,7 +3627,9 @@ fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>
     across.is_perpendicular_within(along, piece.width, LINEAR_RESOLUTION)
 }
 
-/// Whether `crossed` bounds a hole of a support of `piece`: it lies in another loop of that support than the outer one.
+/// Whether `crossed` bounds a hole of a support of `piece`: it lies in another loop of that support than the outer one,
+/// and is convex. A concave edge in such a loop is the foot of something standing on the support: nothing opens there,
+/// and the ball rolls along it as along any edge (library part 00735373, whose reference holds that round).
 ///
 /// Decision: a contact curve that crosses such an edge comes back to its support beyond the hole, and the blend runs
 /// straight over the hole, which opens on it: no ball rolls around the rim, whatever the convexity of the edge. In the
@@ -3638,12 +3640,13 @@ fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>
 /// # Cost
 /// The outer loop of each support that holds the edge.
 fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool {
-    crossed.lanes().any(|l| {
-        piece.supports.contains(&l.face().id())
-            && l.face()
-                .outer_loop()
-                .is_some_and(|outer| l.face().loops().position(|lp| lp.id() == l.r#loop().id()) != Some(outer))
-    })
+    of_opposite_convexity(false, crossed)
+        && crossed.lanes().any(|l| {
+            piece.supports.contains(&l.face().id())
+                && l.face()
+                    .outer_loop()
+                    .is_some_and(|outer| l.face().loops().position(|lp| lp.id() == l.r#loop().id()) != Some(outer))
+        })
 }
 
 /// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows

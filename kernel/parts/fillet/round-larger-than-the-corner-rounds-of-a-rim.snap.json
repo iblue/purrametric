@@ -144,18 +144,18 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 67,
-        "CurveEvaluations": 17303,
+        "Classifications": 68,
+        "CurveEvaluations": 17508,
         "CurveSurfaceIntersections": 247,
         "LeafCopies": 40,
         "MarchingSteps": 640,
-        "NewtonSolves": 1838,
-        "NewtonSteps": 2069,
-        "Projections": 1935,
+        "NewtonSolves": 1845,
+        "NewtonSteps": 2073,
+        "Projections": 1986,
         "QuadratureIntervals": 109,
-        "RootSteps": 11796,
+        "RootSteps": 11855,
         "SubdivisionPairs": 277,
-        "SurfaceEvaluations": 14933,
+        "SurfaceEvaluations": 14934,
         "SurfaceIntersections": 43
       }
     }
