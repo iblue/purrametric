@@ -1,0 +1,91 @@
+{
+  "test": "fillet/library-part-00491307-whose-round-stands-beyond-an-arc-of-a-rim",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "637867966220ece4",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 44,
+      "vertices": 28,
+      "genus": 0,
+      "volume": 10060.6988419719,
+      "area": 6030.800340932599,
+      "centroid": [
+        -3.360610979597912e-12,
+        -17.50000000000327,
+        10.605403352055683
+      ],
+      "min": [
+        -15.000000000000002,
+        -35.00226796958432,
+        -12.689581272495536
+      ],
+      "max": [
+        15.000000000000002,
+        0.0022679695837476517,
+        18.288535997271538
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 5), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 5), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 98,
+        "Projections": 18
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 748,
+        "Projections": 18,
+        "SurfaceEvaluations": 624
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 304,
+        "CurveEvaluations": 531695,
+        "CurveSurfaceIntersections": 209,
+        "Fits": 116,
+        "LeafCopies": 22,
+        "MarchingSteps": 1024,
+        "NewtonSolves": 29412,
+        "NewtonSteps": 36129,
+        "Projections": 78182,
+        "QuadratureIntervals": 232,
+        "RootSteps": 25951,
+        "SubdivisionPairs": 248,
+        "SurfaceEvaluations": 528428,
+        "SurfaceIntersections": 34
+      }
+    }
+  ]
+}

@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, same_parameter, sin_cos};
 
 use crate::curve::Curve;
 use crate::eval::{CurveEval, PCurveEval};
@@ -45,7 +45,8 @@ impl Moving {
 /// The curve a blend rolls on, with the frame the angle φ is measured in.
 ///
 /// Invariant: `reference` is a unit vector, not parallel to the tangent of `curve` over the range of the blend; `pcurve`
-/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` over all parameters.
+/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` over all parameters;
+/// `whole_turn` says whether the range of the blend is a whole turn of a closed curve.
 /// Established by [`CurveSupport::new`] from an edge of a face.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveSupport {
@@ -54,6 +55,7 @@ pub struct CurveSupport {
     pcurve: PCurve,
     reference: Vec3,
     reach: pm_numerics::Range,
+    whole_turn: bool,
 }
 
 /// A support by a curve at (s, φ): the point and the unit normal with their derivatives, in the form of a support by a
@@ -110,7 +112,9 @@ impl CurveSupport {
             .domain(f64::NEG_INFINITY, f64::INFINITY)
             .range
             .expect("the curve is defined over the range of the blend, the precondition");
+        let whole_turn = same_parameter(range.end - range.start, std::f64::consts::TAU);
         CurveSupport {
+            whole_turn,
             reference: reference
                 .normalized()
                 .expect("a cross product beyond the resolution, or a perpendicular"),
@@ -143,6 +147,15 @@ impl CurveSupport {
     /// O(1), taken by [`Self::new`].
     pub fn reach(&self) -> pm_numerics::Range {
         self.reach
+    }
+
+    /// Whether the range of the blend given to [`Self::new`] is a whole turn of the curve, in the parameter of a circle
+    /// or an ellipse: the rim of a bore, and no arc that ends along the blend.
+    ///
+    /// # Cost
+    /// O(1), taken by [`Self::new`].
+    pub fn is_whole_turn(&self) -> bool {
+        self.whole_turn
     }
 
     /// The surface of the face whose edge the curve is.

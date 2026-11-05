@@ -1,0 +1,14 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00797854: a ring whose top is narrower than its round, rounded on both sides: both balls roll along a smooth rim and fold to tori."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 6
+vertices = 0
+genus = 1
+volume = 865.5666318909622
+area = 910.8261851579128
+centroid = [0.0000000000000005191525780047424, -0.0000000000000003828850661062863, 2.5]

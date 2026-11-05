@@ -1,0 +1,25 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00372350: a ring whose wall is as thin as its rounds: the round of the outer rim rolls along the rim of the bore, which keeps its distance from the edge, and folds to a torus. Of the two rings it cuts in the wall it stays with the one facing the old rim."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 1935770.616423049
+area = 110003.02734851473
+centroid = [63.418557050537984, -62.49946805462091, 63.5]
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 90.2790321189952
+area = 285.55484853444835
+centroid = [41.26248508691788, 60.25063246488571, 1.27]

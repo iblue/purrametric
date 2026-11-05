@@ -1,0 +1,14 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00491307: a rail whose top is narrower than the round for a part of its way, over an arc about the axis of the rounded edge. The round stands on the continuation of its support there; it folds along no arc of a rim, which ends within its reach, unlike a whole rim beside a ring."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 44
+vertices = 28
+genus = 0
+volume = 10060.6988419719
+area = 6030.800340932599
+centroid = [-0.000000000003360610979597912, -17.50000000000327, 10.605403352055683]
