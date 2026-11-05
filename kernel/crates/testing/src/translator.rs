@@ -528,8 +528,9 @@ impl Builder<'_> {
         })
     }
 
-    /// The source's direction against the kernel's canonical direction. Non-circular entities and programs without
-    /// source metadata keep their supplied direction; an unresolved source circle cannot decide a query's side.
+    /// The source's direction against the kernel's canonical direction. Entities without a direction of their own
+    /// (lines) and programs without source metadata keep their supplied direction; an unresolved source circle or arc
+    /// cannot decide a query's side.
     fn source_reversed(&self, entity: &Name) -> Result<bool, TranslationError> {
         self.entity_directions
             .get(entity)
@@ -1183,7 +1184,6 @@ impl Builder<'_> {
         }
     }
 
-    /// The entities from which one of `creators` made a face `Side` in the current state, also as a part of a face
     /// `pairs`, the criteria of the edges a boolean derives from what it split, with the face queries of the data
     /// `data` of the query that tell the pieces: `topologyDisambiguationEdgeConnected` names the face a piece bounds,
     /// which takes the place of the swept face beside the piece where the boolean replaced it; `TD` names a face a piece
@@ -1247,6 +1247,7 @@ impl Builder<'_> {
         Ok(pairs)
     }
 
+    /// The entities from which one of `creators` made a face `Side` in the current state, also as a part of a face
     /// a boolean merged; sorted, each once.
     ///
     /// # Cost
@@ -1699,6 +1700,13 @@ impl Builder<'_> {
     /// line of which only one bounds a region): it selects nothing. Measured on the library, those parts build
     /// right where they build at all (4 of 5); the extrude still needs a region from its other queries.
     ///
+    /// A vertex the sketch does not have only disambiguates: it does not take away a face the edge names by itself.
+    /// With one region beside the edge on its side, that region is the face; with several the vertex would have told
+    /// them apart, and the query names none of them. Measured on the library: a disc whose tangent line was trimmed
+    /// back after the query was made (00654648), and the cells of a pattern of crossing lines (00371960), lost their
+    /// regions while the references hold them; keeping the several apart keeps 00726017, whose reference does not hold
+    /// them. Rejected: naming nothing in both cases, and taking all of the several.
+    ///
     /// Coincident entities remain sources of their shared boundary. The arrangement's representative curve is a
     /// storage choice, not the identity of an imported edge. Matching uses the complete piece, and maps the query's
     /// side and endpoints to its own direction or a known inherited sweep direction. Rejected: discarding a query
@@ -1731,6 +1739,8 @@ impl Builder<'_> {
         }
         match matching.as_slice() {
             [one] => return Ok(vec![one.name.clone()]),
+            // The vertex that should have told them apart does not exist: the query names no face of this sketch.
+            [_, ..] if edges.iter().any(|e| e.missing_vertex) => return Ok(Vec::new()),
             [first, rest @ ..] => {
                 // Pieces of one region of the entities that only the edges of the face divide: the edge of the query
                 // is all pieces of its entity there, and its face all pieces beside them.
@@ -1776,13 +1786,6 @@ impl Builder<'_> {
         }
         Err(TranslationError::Query(format!(
             "no point inside the region {} that the regions of the entities decide",
-    /// A vertex the sketch does not have only disambiguates: it does not take away a face the edge names by itself.
-    /// With one region beside the edge on its side, that region is the face; with several the vertex would have told
-    /// them apart, and the query names none of them. Measured on the library: a disc whose tangent line was trimmed
-    /// back after the query was made (00654648), and the cells of a pattern of crossing lines (00371960), lost their
-    /// regions while the references hold them; keeping the several apart keeps 00726017, whose reference does not hold
-    /// them. Rejected: naming nothing in both cases, and taking all of the several.
-    ///
             piece.name.to_text()
         )))
     }
@@ -1815,8 +1818,6 @@ impl Builder<'_> {
         let sketch = &self.sketch_entry(id)?.sketch;
         let entity = |name: &Name| match sketch.object(name) {
             Ok(SketchObject::Entity(id)) => id,
-            // The vertex that should have told them apart does not exist: the query names no face of this sketch.
-            [_, ..] if edges.iter().any(|e| e.missing_vertex) => return Ok(Vec::new()),
             _ => panic!(
                 "{} bounds a region of the sketch but is no entity of it",
                 name.to_text()
@@ -1927,6 +1928,7 @@ impl Builder<'_> {
                 _ => None,
             };
             let mut vertices = Vec::new();
+            let mut missing_vertex = false;
             for (vertex, vertex_sense) in topology(edge_data).unwrap_or_default() {
                 let Expr::Call(_, vertex_args) = vertex else {
                     return Err(query_error("a vertex of an imprint edge", query));
@@ -2004,7 +2006,6 @@ impl Builder<'_> {
                     (Some("IMPRINT"), [a]) => match solved.entity(id_of(a)?).geometry.ends() {
                         Some((start, end)) => vec![solved.point(start).position, solved.point(end).position],
                         None => Vec::new(),
-            let mut missing_vertex = false;
                     },
                     _ => return Err(query_error("a vertex of an imprint edge", query)),
                 };
@@ -2038,6 +2039,7 @@ impl Builder<'_> {
                     RegionSide::Right
                 },
                 vertices,
+                missing_vertex,
             });
         }
         Ok(Some(edges))
@@ -2115,7 +2117,6 @@ impl Builder<'_> {
     fn face_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("a face query", query));
-                missing_vertex,
         };
         if f != "makeQuery" {
             return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
@@ -2335,6 +2336,9 @@ struct ImprintEdge {
     side: RegionSide,
     /// The vertices that tell the piece from the other pieces of the entity.
     vertices: Vec<ImprintVertex>,
+    /// The query also names a vertex the sketch does not have: an intersection of entities that do not meet, e.g. a
+    /// line the sketch trimmed back after the query was made. It tells no piece ([`Builder::imprint_region`]).
+    missing_vertex: bool,
 }
 
 /// A vertex of an imprint edge.
@@ -2412,9 +2416,6 @@ impl ImprintEdge {
                     let second = lane.corners[(i + 1) % lane.corners.len()];
                     let (start, end) = if segment.reversed {
                         (second, first)
-    /// The query also names a vertex the sketch does not have: an intersection of entities that do not meet, e.g. a
-    /// line the sketch trimmed back after the query was made. It tells no piece ([`Builder::imprint_region`]).
-    missing_vertex: bool,
                     } else {
                         (first, second)
                     };
@@ -2438,8 +2439,8 @@ impl ImprintEdge {
 
 /// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of `roles`, whose
 /// sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
-struct FaceCriterion {
 #[derive(Clone)]
+struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
     creators: Vec<Name>,
     /// The roles of the face.
@@ -2449,22 +2450,21 @@ struct FaceCriterion {
 }
 
 /// What an edge query names, by the faces on both sides of its edges.
-enum EdgeCriterion {
 #[derive(Clone)]
+enum EdgeCriterion {
     /// One face meets one of the first criteria, the other one of the second.
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
     /// Both faces are faces `Side` (or merged from such faces), the first of one of `creators`, each from some of
     /// `entities` and both together from all.
     Sides { creators: Vec<Name>, entities: Vec<Name> },
-}
     /// An edge of `edges` that touches a face of `faces`, at least at a vertex.
     Touching {
         edges: Box<EdgeCriterion>,
         faces: Vec<FaceCriterion>,
     },
+}
 
 impl EdgeCriterion {
-    /// True if an edge with the face `a` on one side and `b` on the other meets the criterion in this order.
     /// True if `edge`, which has the faces of [`EdgeCriterion::matches`], touches what the criterion asks it to touch.
     ///
     /// # Cost
@@ -2481,10 +2481,11 @@ impl EdgeCriterion {
         }
     }
 
+    /// True if an edge with the face `a` on one side and `b` on the other meets the criterion in this order.
     fn matches(&self, a: &Name, b: &Name) -> bool {
         match self {
-            EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
+            EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::Sides { creators, entities } => {
                 // The sources of the parts of a face (all of them of the entities) that are faces `Side`, of one of
                 // the creators where `own`: a face a boolean merged from the sides of entities in a row, e.g. two
@@ -2772,7 +2773,10 @@ struct ArcPoints {
 /// runs its circles: the sense of an imprint edge of an arc and the ends of its pieces refer to that direction. The
 /// translation swaps the ends of an arc drawn clockwise, so that the kernel's arc runs as Onshape's. Measured on the
 /// library: of the 8 parts whose difference the classification traced to the sense of a clockwise arc, 7 build right,
-/// and none of 500 parts changes otherwise. Rejected: keeping the program's direction and turning the sense of the
+/// and none of 500 parts changes otherwise. Where the source metadata says an arc runs clockwise (a mirrored entity),
+/// its queries are mapped to this direction like those of a circle ([`Builder::source_reversed`]): 23 parts more of
+/// the audit against original models build right. The direction a program draws an arc in alone tells neither.
+/// Rejected: keeping the program's direction and turning the sense of the
 /// queries of clockwise arcs, which would have to follow the arc into every query that tells a piece or a side of it.
 fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoints> {
     let (a, b, c) = (
@@ -3607,6 +3611,15 @@ mod tests {
     }
 
     #[test]
+    fn a_vertex_the_sketch_does_not_have_leaves_the_one_region_its_edge_bounds() {
+        let apart = "skLineSegment(sketch, \"E5\", {\"start\": v(0, 20) * mm, \"end\": v(20, 20) * mm});";
+        // The whole rectangle is the one region left of E0; E0 and E5 do not meet.
+        let face = imprint_face("E0", 1.0, &vertex("E0", "E5", None, 1.0));
+        let program = format!("{}\n{}", rectangle(apart), extrude("F1", &union(&[face]), 2.0));
+        assert_volumes(&translate(&program).expect("the query names the rectangle"), &[400.0]);
+    }
+
+    #[test]
     fn what_a_chain_encloses_with_a_corner_on_the_outer_boundary_is_no_hole() {
         // A diamond through the middles of the sides of the rectangle, a chain of lines between regions: the triangles
         // around it meet only at its corners on the outline, and the filter of inner loops keeps it.
@@ -3710,15 +3723,6 @@ mod tests {
                 ));
                 if first {
                     sketch = sketch.replace(&alias, "").replace(
-    #[test]
-    fn a_vertex_the_sketch_does_not_have_leaves_the_one_region_its_edge_bounds() {
-        let apart = "skLineSegment(sketch, \"E5\", {\"start\": v(0, 20) * mm, \"end\": v(20, 20) * mm});";
-        // The whole rectangle is the one region left of E0; E0 and E5 do not meet.
-        let face = imprint_face("E0", 1.0, &vertex("E0", "E5", None, 1.0));
-        let program = format!("{}\n{}", rectangle(apart), extrude("F1", &union(&[face]), 2.0));
-        assert_volumes(&translate(&program).expect("the query names the rectangle"), &[400.0]);
-    }
-
                         "skLineSegment(sketch, \"E0\"",
                         &format!("{alias}\nskLineSegment(sketch, \"E0\""),
                     );
@@ -3833,6 +3837,38 @@ mod tests {
             let translation = translate(&program).unwrap_or_else(|e| panic!("from {from}: {e:?}"));
             assert_volumes(&translation, &[half]);
         }
+    }
+
+    #[test]
+    fn an_arc_clockwise_in_its_source_turns_the_side_of_its_queries() {
+        // A half disc between the line E0 and the arc E1 over it: seen along a clockwise arc it lies to the right,
+        // so the sense -1 names it.
+        let program = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
+             skArc(sketch, \"E1\", {{\"start\": v(20, 0) * mm, \"mid\": v(10, 10) * mm, \"end\": v(0, 0) * mm}});\n\
+             skSolve(sketch);\n{}",
+            extrude("F1", &imprint("E1", -1.0), 1.0)
+        );
+        let sources = SketchSources::read(
+            r#"{"sketches":[{"entities":[
+                {"sketchEntityType":"skLineSegment","isConstruction":false,
+                 "startPosition2d":{"x":0.0,"y":0.0},"endPosition2d":{"x":0.02,"y":0.0}},
+                {"sketchEntityType":"skArc","isConstruction":false,"startPosition2d":{"x":0.02,"y":0.0},
+                 "midPosition2d":{"x":0.01,"y":0.01},"endPosition2d":{"x":0.0,"y":0.0},
+                 "geometry":{"clockWise":true}}]}]}"#,
+        )
+        .expect("source sketches");
+        let translation = FeatureScriptTranslator
+            .translate_with_sketches(
+                &self::program(&program),
+                Some(&sources),
+                Arc::new(crate::runner::BugFiles::new(std::env::temp_dir(), "arc".to_string())),
+                &mut |_| {},
+            )
+            .expect("translated");
+        assert_volumes(&translation, &[std::f64::consts::PI * 100.0 / 2.0]);
     }
 
     #[test]
@@ -4323,42 +4359,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fillet_rounds_the_edges_and_faces_its_queries_name() {
-        // The block 20 × 10 × 5. One cap edge along E0 at the top with r = 1: the block loses (1 − π/4)·1 over 20.
-        // The side edge between E0 and E1 with r = 1: (1 − π/4)·1 over the height 5. The top face with r = 1: the
-        // spandrel along the perimeter 60 and the overlaps r³·(5/3 − π/2) at the four corners counted twice.
-        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
-        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
-        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
-        let swept = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E1"], "");
-        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
-        let overlap = 5.0 / 3.0 - std::f64::consts::PI / 2.0;
-        for (query, volume) in [
-            (cap, 1000.0 - spandrel * 20.0),
-            (swept, 1000.0 - spandrel * 5.0),
-            (top, 1000.0 - spandrel * 60.0 + 4.0 * overlap),
-        ] {
-            let translation = translate(&format!("{base}\n{}", fillet(&[query], 1.0, ""))).expect("translated");
-            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
-            assert_eq!(translation.part.features().len(), 3);
-            assert_volumes(&translation, &[volume]);
-        }
-    }
-
-    #[test]
-    fn a_fillet_that_does_not_allow_the_edges_to_overflow_keeps_them_and_one_that_does_overflows_by_convexity() {
-        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
-        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
-        let kept = format!("{base}\n{}", fillet(std::slice::from_ref(&cap), 1.0, ""));
-        let allowed = kept.replace("\"allowEdgeOverflow\" : false", "\"allowEdgeOverflow\" : true");
-        let left = kept.replace(", \"allowEdgeOverflow\" : false", "");
-        for (program, overflow) in [
-            (kept, Overflow::KeepEdge),
-            (allowed, Overflow::ByConvexity),
-            (left, Overflow::ByConvexity),
-        ] {
-            let translation = translate(&program).expect("translated");
-    #[test]
     fn a_face_a_split_edge_touches_names_the_piece_at_that_face() {
         // The block 20 × 10 × 5 with a notch across E0 from x = 8 to 12: the top edge along E0 falls into two pieces of
         // 8, of which only the one at x = 20 touches the side from E1. It loses (1 − π/4)·1 over its length.
@@ -4438,6 +4438,42 @@ mod tests {
         assert_volumes(&translation, &[5.0 * 35.0 * 10.0 + 25.0 * 5.0 * 20.0 + spandrel * 5.0]);
     }
 
+    #[test]
+    fn a_fillet_rounds_the_edges_and_faces_its_queries_name() {
+        // The block 20 × 10 × 5. One cap edge along E0 at the top with r = 1: the block loses (1 − π/4)·1 over 20.
+        // The side edge between E0 and E1 with r = 1: (1 − π/4)·1 over the height 5. The top face with r = 1: the
+        // spandrel along the perimeter 60 and the overlaps r³·(5/3 − π/2) at the four corners counted twice.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let swept = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E1"], "");
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        let overlap = 5.0 / 3.0 - std::f64::consts::PI / 2.0;
+        for (query, volume) in [
+            (cap, 1000.0 - spandrel * 20.0),
+            (swept, 1000.0 - spandrel * 5.0),
+            (top, 1000.0 - spandrel * 60.0 + 4.0 * overlap),
+        ] {
+            let translation = translate(&format!("{base}\n{}", fillet(&[query], 1.0, ""))).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            assert_eq!(translation.part.features().len(), 3);
+            assert_volumes(&translation, &[volume]);
+        }
+    }
+
+    #[test]
+    fn a_fillet_that_does_not_allow_the_edges_to_overflow_keeps_them_and_one_that_does_overflows_by_convexity() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let kept = format!("{base}\n{}", fillet(std::slice::from_ref(&cap), 1.0, ""));
+        let allowed = kept.replace("\"allowEdgeOverflow\" : false", "\"allowEdgeOverflow\" : true");
+        let left = kept.replace(", \"allowEdgeOverflow\" : false", "");
+        for (program, overflow) in [
+            (kept, Overflow::KeepEdge),
+            (allowed, Overflow::ByConvexity),
+            (left, Overflow::ByConvexity),
+        ] {
+            let translation = translate(&program).expect("translated");
             assert!(translation.result.is_ok(), "{:?}", translation.result.err());
             let Feature::Fillet(fillet) = &translation.part.features()[2] else {
                 panic!("the third feature is the fillet");
