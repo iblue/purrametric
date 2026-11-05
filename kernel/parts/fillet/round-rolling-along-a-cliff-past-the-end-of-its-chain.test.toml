@@ -1,0 +1,15 @@
+description = "Library part 00066826: a round whose ball rolls along an edge of a lower step ends where the continuation of the edge of its support reaches that edge. The face beyond that continuation caps the blend."
+
+# Checked by hand: the feature adds 8605.247 to the 1495482.655 of the extrusions, the arc segment of area 43.0262
+# (centroid at z = 46.5359) over the length 200 on both sides of the rib.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 68
+vertices = 44
+genus = 0
+volume = 1504087.902535087
+area = 125239.80876025757
+centroid = [1.821259277066472, -0.000000000000027977620220553945, 130.1878598982808]
