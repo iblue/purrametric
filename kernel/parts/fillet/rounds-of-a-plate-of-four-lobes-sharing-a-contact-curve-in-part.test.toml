@@ -1,8 +1,8 @@
-description = "A plate 7 thick of a central eye and three lobes around it, joined by arcs, with its faces and two edges rounded with r = 2: two contact curves lie on each other along a part only."
+description = "A plate 7 thick of a central eye and three lobes around it, joined by arcs, with its faces and two edges rounded with r = 2. Its short arcs meet the arcs beside them at 1.4 degrees, so that the rounds there meet at an angle that vanishes where they touch the face: the search for their cut runs out of its limit of pieces. No contact curves lie on each other on the sheet: they only do so beyond the short arcs, over the ranges they were first traced on."
 
 [fails]
 feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Strip"
+error = "Operation.Blend.IntersectionFailed"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

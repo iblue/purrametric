@@ -1,0 +1,5 @@
+description = "Library part 00229964 up to its second fillet: a link with two bores and a slot through it, rounded with r = 0.1, then a tab added, whose edges beside the first rounds are rounded with r = 0.1 too. The contact curve on the top of the bar lies along the smooth rim of the earlier round and ends beside it, which the sewing does not join."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Strip"

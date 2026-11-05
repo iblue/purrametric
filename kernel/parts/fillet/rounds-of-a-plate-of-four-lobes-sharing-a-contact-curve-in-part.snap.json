@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 2,
     "name": "Fillet 1",
-    "error": "Operation.Blend.Unsupported.Strip"
+    "error": "Operation.Blend.IntersectionFailed"
   },
   "hash": "8d2b66b230e6e006",
   "bodies": [
@@ -68,11 +68,20 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 284,
-        "CurveEvaluations": 6119,
-        "Projections": 1784,
-        "RootSteps": 296,
-        "SurfaceEvaluations": 304
+        "Classifications": 292,
+        "CurveEvaluations": 5030985,
+        "CurveSurfaceIntersections": 1099,
+        "Fits": 8,
+        "LeafCopies": 7,
+        "MarchingSteps": 12190,
+        "NewtonSolves": 58572,
+        "NewtonSteps": 73130,
+        "NotConverged": 720,
+        "Projections": 131233,
+        "RootSteps": 80998,
+        "SubdivisionPairs": 110558,
+        "SurfaceEvaluations": 596532,
+        "SurfaceIntersections": 87
       }
     }
   ]

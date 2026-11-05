@@ -2050,7 +2050,10 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .filter(|&c| matches!(builder.curves[c].kind, SheetCurveKind::Contact(f, _) if f == face))
                 .collect()
         };
-        if on_face(i).is_disjoint(&on_face(j)) {
+        let (rims_i, rims_j) = (on_face(i), on_face(j));
+        if rims_i.is_disjoint(&rims_j)
+            && rims_lie_on_each_other(&builder.curves, [traced[i].edge, traced[j].edge], &rims_i, &rims_j)?
+        {
             return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
         }
     }
@@ -2104,6 +2107,43 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         mitres: builder.free_mitres.into_iter().collect(),
         inner: builder.inner.into_iter().collect(),
     })))
+}
+
+/// Whether the rims `first` and `second` of two pieces, curves of the sheet on one support, lie on each other along a
+/// stretch. Two contact curves that do so over the ranges they were first traced on need not any more on the sheet: the
+/// extensions of two arcs of one circle beyond the short edge between them lie on each other, and the contact curve of
+/// that edge cuts both before they get there.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if two rims cannot be intersected.
+///
+/// # Cost
+/// One intersection of curves per pair of rims.
+fn rims_lie_on_each_other(
+    curves: &[SheetCurve],
+    [edge_first, edge_second]: [EdgeId; 2],
+    first: &BTreeSet<usize>,
+    second: &BTreeSet<usize>,
+) -> Result<bool, BlendError> {
+    for &a in first {
+        for &b in second {
+            let (x, y) = (&curves[a], &curves[b]);
+            let met = x
+                .curve
+                .intersect_curve(&y.curve, x.t0, x.t1, y.t0, y.t1, larger_tolerance(x.tol, y.tol))
+                .map_err(|why| {
+                    BlendError::IntersectionFailed(
+                        BlendCell::Blend(edge_first),
+                        super::SewPartner::Sheet(BlendCell::Blend(edge_second)),
+                        why,
+                    )
+                })?;
+            if !met.overlaps.is_empty() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The pieces of different convexity whose strips overlap (B6): their contact curves cross on a common support, or
