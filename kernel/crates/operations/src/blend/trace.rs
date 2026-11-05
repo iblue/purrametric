@@ -733,6 +733,10 @@ struct Meeting {
 /// Two pieces (indices, the smaller first) whose contact curves lie on each other on a common support (a full round).
 type Overlap = (usize, usize, FaceId);
 
+/// What [`Builder::crossed`] finds: the crossings of contact curves inside their common support, the pairs that lie on
+/// each other, and the pairs (indices, the smaller first) that begin a mitre off the support ([`meet_beyond_chain_ends`]).
+type CrossedContacts = (Vec<Crossed>, Vec<Overlap>, Vec<[usize; 2]>);
+
 /// A crossing of the contact curves of two pieces on a common support inside it, before it becomes a meeting.
 #[derive(Clone, Copy, Debug)]
 struct Crossed {
@@ -2013,7 +2017,8 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         &mut builder.bounded,
         options,
     )?;
-    let (crossed, overlapping) = builder.crossed(&traced, &ends)?;
+    let (crossed, overlapping, rim_mitres) = builder.crossed(&traced, &ends)?;
+    builder.free_mitres.extend(rim_mitres);
     if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
         return Ok(Tracing::Overlap(traced[i].edge, traced[j].edge));
     }
@@ -4321,11 +4326,7 @@ impl<'w> Builder<'w> {
     /// # Cost
     /// The boxes of the spans of every contact curve with a partner on its support once; one intersection of curves
     /// per pair of contact curves on a common support whose boxes meet.
-    fn crossed(
-        &self,
-        pieces: &[TracedPiece],
-        ends: &[[PieceEnd; 2]],
-    ) -> Result<(Vec<Crossed>, Vec<Overlap>), BlendError> {
+    fn crossed(&self, pieces: &[TracedPiece], ends: &[[PieceEnd; 2]]) -> Result<CrossedContacts, BlendError> {
         // Per piece and side the box of its contact curve, the union of the boxes of its spans that the
         // intersection prepares anyway (kept by the curve), grown by its tolerance; built on first use.
         let mut boxes: Vec<[Option<Box3>; 2]> = vec![[None; 2]; pieces.len()];
@@ -4340,6 +4341,7 @@ impl<'w> Builder<'w> {
         };
         let mut out = Vec::new();
         let mut overlapping = Vec::new();
+        let mut rim_mitres = Vec::new();
         for i in 0..pieces.len() {
             for j in i + 1..pieces.len() {
                 for si in 0..2 {
@@ -4381,8 +4383,16 @@ impl<'w> Builder<'w> {
                             overlapping.push((i, j, support));
                         }
                         for p in x.points {
-                            if face.classify(ca.on_support.eval(p.t)) != Containment::Inside {
-                                continue;
+                            match face.classify(ca.on_support.eval(p.t)) {
+                                Containment::Inside => {}
+                                // Not on the support, a meeting is no corner of its own, but the sheets cut each other
+                                // from there all the same ([`meet_beyond_chain_ends`]).
+                                Containment::Outside | Containment::Boundary(..) => {
+                                    if meet_beyond_chain_ends(self.world, pieces, ends, (i, p.t), (j, p.s)) {
+                                        rim_mitres.push([i, j]);
+                                    }
+                                    continue;
+                                }
                             }
                             out.push(Crossed {
                                 at: [(i, si, p.t), (j, sj, p.s)],
@@ -4394,7 +4404,7 @@ impl<'w> Builder<'w> {
                 }
             }
         }
-        Ok((out, overlapping))
+        Ok((out, overlapping, rim_mitres))
     }
 
     /// The free part of the cross curve at u of a piece beside a trimmed one, at its joint with it: from the apex to the
@@ -7266,6 +7276,39 @@ pub(super) fn mitre_ends<'a>(
     (0..2)
         .flat_map(|k| (0..2).map(move |l| (k, l)))
         .filter(|&(k, l)| matches!((first[k], second[l]), (PieceEnd::Open(v), PieceEnd::Open(w)) if v == w))
+}
+
+/// Whether the contact curves of two pieces, meeting at the given places on the rim of their common support or beyond
+/// it, begin a mitre there like two that meet inside it: their chains end at the same vertex, and the meeting lies in
+/// the extension of both, beyond that vertex.
+///
+/// Decision: such a pair is a mitre of [`Traced::mitres`], where the region of each that stays lies on the side of the
+/// edge of the other, which the rule at the cuts between pieces would drop. At a reflex vertex the contact curves run
+/// on past the vertex before they meet; at a convex one they meet before it, inside the edges, and the rule at the cuts
+/// holds. The inner corner of a tray whose rim is exactly as wide as the radius (library part 00397528): the contact
+/// curves of two inner top edges run along the outer edges of the rim and meet in its outer corner. The inner corner of
+/// a hexagonal tube thinner than the radius (library part 00537991): they meet beyond the end face. Rejected: taking
+/// the meeting for a corner of the sheet as inside a support: nothing of the support lies there to hold it.
+///
+/// # Cost
+/// The ends of both edges.
+fn meet_beyond_chain_ends(
+    world: &World,
+    pieces: &[TracedPiece],
+    ends: &[[PieceEnd; 2]],
+    (i, t): (usize, f64),
+    (j, s): (usize, f64),
+) -> bool {
+    let beyond = |p: usize, at: f64, k: usize| {
+        let e = world.edge(pieces[p].edge);
+        if k == 0 {
+            compare_parameters(at, e.t0()) == Comparison::Less
+        } else {
+            compare_parameters(at, e.t1()) == Comparison::Greater
+        }
+    };
+    let (first, second) = (edge_ends(pieces, ends, i), edge_ends(pieces, ends, j));
+    mitre_ends(&first, &second).any(|(k, l)| beyond(i, t, k) && beyond(j, s, l))
 }
 
 /// Whether the end `k` of piece `p` is the end of its chain at a vertex (`Open`), or joins a part of the same edge beyond

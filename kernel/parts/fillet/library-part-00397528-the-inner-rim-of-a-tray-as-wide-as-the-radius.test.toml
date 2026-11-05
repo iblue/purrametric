@@ -1,0 +1,12 @@
+description = "Library part 00397528: the inner top edges of a square tray rounded with r = 3.175, as wide as the rim and as high as the inner wall. The top face and the inner walls lie whole in the strips, the contact curves run along the outer edges of the rim and the foot of the wall, and two rounds meet in a mitre that begins in the outer corner of the rim."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 24
+vertices = 16
+genus = 0
+volume = 4120.746799667428
+area = 3075.750283759059
+centroid = [0.0000000000000013332497173767144, 0.0000000000000011107140685384197, 2.297775833187065]
