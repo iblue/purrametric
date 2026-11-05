@@ -361,7 +361,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         );
         let edge = match c.kind {
             SheetCurveKind::OnEdge(edge) => {
-                let piece = piece_between(world, &split_pieces, edge, start, end)
+                let middle = c.curve.eval((c.t0 + c.t1) / 2.0);
+                let piece = piece_between(world, &split_pieces, edge, (start, end), middle)
                     .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(edge, edge)))?;
                 // Within the tolerances of edge and contact curve the edge may lie farther from the blend than its
                 // own tolerance.
@@ -1529,19 +1530,33 @@ fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
     Box2::from_points([b2(a, -PI), b2(a, PI), b2(b, -PI), b2(b, PI)])
 }
 
-/// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction.
+/// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction; of the two pieces
+/// of a ring split at these two vertices, the one nearer to `near`, a point of the curve that lies on it.
+///
+/// # Cost
+/// O(pieces); a projection per piece between the vertices if there is more than one.
 fn piece_between(
     world: &World,
     splits: &[EdgePieces],
     edge: EdgeId,
-    start: Option<VertexId>,
-    end: Option<VertexId>,
+    (start, end): (Option<VertexId>, Option<VertexId>),
+    near: Vec3,
 ) -> Option<EdgeId> {
-    pieces_of(splits, edge).into_iter().find(|&e| {
-        let x = world.edge(e);
-        let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
-        (s == start && t == end) || (s == end && t == start)
-    })
+    pieces_of(splits, edge)
+        .into_iter()
+        .filter(|&e| {
+            let x = world.edge(e);
+            let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
+            (s == start && t == end) || (s == end && t == start)
+        })
+        .min_by(|&p, &q| {
+            let off = |e: EdgeId| world.edge(e).project(near).1;
+            compare_exact(
+                off(p),
+                off(q),
+                "the pieces between the vertices of a split ring: the curve lies on one, the other is far off",
+            )
+        })
 }
 
 /// The edge itself or the pieces it was split into, in the direction of its curve: the splits in the order they

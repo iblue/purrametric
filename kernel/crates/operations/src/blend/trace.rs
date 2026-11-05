@@ -62,8 +62,8 @@ use pm_geometry::{
     SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2,
-    Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
+    Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
     floored_tolerance, larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds,
     same_parameter, smaller_exact, smallest_exact,
 };
@@ -6796,22 +6796,37 @@ impl<'w> Builder<'w> {
             return Err(unsupported);
         }
         let span = first;
+        let mut range = (
+            smaller_exact(
+                span.lane_t0,
+                span.lane_t1,
+                "the ends of a span on one edge in either order, ordered; a tie changes nothing",
+            ),
+            larger_exact(
+                span.lane_t0,
+                span.lane_t1,
+                "the ends of a span on one edge in either order, ordered; a tie changes nothing",
+            ),
+        );
+        // On a ring edge the span may run across its seam: the hole beside the round of an arc with a wall as thick as
+        // the radius, whose contact curve lies on the part of the circle through the seam. Its ends then bound the rest
+        // of the ring, which the middle of the contact curve tells.
+        if edge.is_ring() {
+            let (middle, _) = edge
+                .curve()
+                .project(contact.curve.eval((from.0 + to.0) / 2.0), edge.t0(), edge.t1());
+            if Range::new(range.0, range.1).holds(middle) != Placement::Within {
+                range = (range.1, range.0 + (edge.t1() - edge.t0()));
+            }
+        }
         let (alpha, beta) = contact
             .curve
             .parameter_map(
                 from.0,
                 to.0,
                 edge.curve(),
-                smaller_exact(
-                    span.lane_t0,
-                    span.lane_t1,
-                    "the ends of a span on one edge in either order, ordered; a tie changes nothing",
-                ),
-                larger_exact(
-                    span.lane_t0,
-                    span.lane_t1,
-                    "the ends of a span on one edge in either order, ordered; a tie changes nothing",
-                ),
+                range.0,
+                range.1,
                 edge.tolerance() + contact.tolerance(),
             )
             .ok_or(unsupported)?;
