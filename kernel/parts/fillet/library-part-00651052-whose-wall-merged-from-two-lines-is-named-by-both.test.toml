@@ -1,0 +1,13 @@
+# Checked: the library compares the body with both references of the part, volume, area and centroid, and finds it correct.
+description = "Library part 00651052: a block with a thinner, longer block added at its side, whose wall is merged from a line of the second rectangle and the line of the first lying on it. The fillet names the rim of that wall by both lines and rounds it with r = 15. Checked: volume and area agree with both references of the library."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 54
+vertices = 32
+genus = 0
+volume = 2353954309.4007473
+area = 13952707.868315116
+centroid = [-1102.203035399939, 825.0, 351.94793377250375]

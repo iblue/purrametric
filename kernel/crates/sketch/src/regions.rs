@@ -54,6 +54,7 @@ use pm_numerics::{
 };
 
 use crate::area_sense;
+use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::graph::Arrangement;
 use crate::id::SketchObject;
@@ -254,7 +255,6 @@ impl Region {
     /// Per other entity among the bounds whose box meets that of the segment its curve and a measurement of the
     /// largest distance ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
     pub fn entities_on<'a>(&'a self, segment: &'a SketchSegment, sketch: &'a Sketch) -> impl Iterator<Item = &'a Name> {
-        let reach = segment.bounding_box().expanded(LINEAR_RESOLUTION);
         // The bounds are sorted by entity: an entity bounding on both sides comes twice in a row.
         std::iter::once(&segment.entity).chain(self.bounds.chunk_by(|a, b| a.entity == b.entity).filter_map(
             move |bounds| {
@@ -273,20 +273,28 @@ impl Region {
                     .ok()
                     .flatten()
                     .expect("an entity that bounds a region has a curve: the regions fail for a degenerate one");
-                if !curve.curve.bounding_box(curve.t0, curve.t1).intersects(&reach) {
-                    return None;
-                }
-                let distance = segment.curve.max_distance_to_piece(
-                    &curve.curve,
-                    segment.t0,
-                    segment.t1,
-                    curve.t0,
-                    curve.t1,
-                    LINEAR_RESOLUTION,
-                );
-                matches!(distance, DistanceCheck::Within(_)).then_some(entity)
+                segment.lies_on(&curve).then_some(entity)
             },
         ))
+    }
+}
+
+impl SketchSegment {
+    /// True if this segment lies on `curve`, within its range: its largest distance from that range is within the
+    /// linear resolution. Also true for an entity that bounds no region, such as a construction line.
+    ///
+    /// # Cost A box test and a measurement of the largest distance
+    /// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
+    pub fn lies_on(&self, curve: &EntityCurve) -> bool {
+        let reach = self.bounding_box().expanded(LINEAR_RESOLUTION);
+        if !curve.curve.bounding_box(curve.t0, curve.t1).intersects(&reach) {
+            return false;
+        }
+        matches!(
+            self.curve
+                .max_distance_to_piece(&curve.curve, self.t0, self.t1, curve.t0, curve.t1, LINEAR_RESOLUTION),
+            DistanceCheck::Within(_)
+        )
     }
 }
 

@@ -1,0 +1,13 @@
+# Checked: the library compares the body with both references of the part, volume, area and centroid, and finds it correct.
+description = "Library part 00466419: a ring and on its cap a second ring, whose inner wall comes from the edge of the cap. The fillet names the rim of that wall by the circle of the first sketch and rounds it with r = 2. Checked: volume and area agree with both references of the library."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 0
+genus = 1
+volume = 3545.9588921822196
+area = 2727.233666717943
+centroid = [-0.00000000000000036780739909299606, 0.00000000000000008625793800097604, 24.27236979875702]

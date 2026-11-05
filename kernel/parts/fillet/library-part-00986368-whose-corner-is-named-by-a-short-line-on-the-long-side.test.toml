@@ -1,0 +1,13 @@
+# Checked: the library finds it correct; volume and area are those of the original reference, within the tolerance of the prepared one.
+description = "Library part 00986368: a plate with holes whose corners the fillet names by a side and a short line lying on the end of the long side, which carries the wall. Checked: volume and area agree with the original reference of the library, and with the prepared reference within its tolerance."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 44
+vertices = 24
+genus = 4
+volume = 22838.97917537867
+area = 10571.822621750607
+centroid = [-4.693707172159056, -3.0, 15.87066645253351]

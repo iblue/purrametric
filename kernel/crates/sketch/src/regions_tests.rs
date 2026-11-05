@@ -577,3 +577,43 @@ fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
         );
     }
 }
+
+#[test]
+fn a_segment_lies_on_the_curve_of_a_line_that_covers_it_also_of_construction() {
+    // The rectangle 10 × 5 with construction lines under its bottom side, beyond both of its ends, and under a part of it.
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    for (k, (x0, y0, x1, y1)) in [(-1.0, 0.0, 11.0, 0.0), (2.0, 0.0, 5.0, 0.0), (-1.0, 1.0, 11.0, 1.0)]
+        .iter()
+        .enumerate()
+    {
+        let mut more = line_edits(12 + 3 * k, *x0, *y0, *x1, *y1);
+        if let Some(SketchEdit::AddEntity { construction, .. }) = more.last_mut() {
+            *construction = true;
+        }
+        edits.extend(more);
+    }
+    let (s, c) = build(&edits);
+    let regions = s.regions().expect("regions");
+    let curve = |name: &Name| {
+        let Ok(SketchObject::Entity(id)) = s.object(name) else {
+            panic!("an entity");
+        };
+        s.entity_curve(id).expect("a curve").expect("a line has a curve")
+    };
+    let (bottom, right) = (&c[4][0], &c[5][0]);
+    let (over, part, beside) = (&c[14][0], &c[17][0], &c[20][0]);
+    let segment_of = |entity: &Name| {
+        regions[0].loops[0]
+            .segments
+            .iter()
+            .find(|segment| segment.entity == *entity)
+            .expect("a side bounds the region")
+    };
+    assert!(segment_of(bottom).lies_on(&curve(over)));
+    assert!(
+        !segment_of(bottom).lies_on(&curve(part)),
+        "the line covers only a part of it"
+    );
+    assert!(!segment_of(bottom).lies_on(&curve(beside)));
+    assert!(!segment_of(right).lies_on(&curve(over)));
+}
