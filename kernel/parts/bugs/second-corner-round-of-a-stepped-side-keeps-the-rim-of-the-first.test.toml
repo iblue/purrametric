@@ -1,0 +1,12 @@
+description = "A plate with two legs under one side, 60 wide, its two corners on that side rounded one after the other by R40: the rounds overlap on the side. The second keeps the rim of the first as it rolls, through the plate and the leg, instead of notching it off (library part 00399768). Its volume is integrated from the two circles, 31537.3237 (a notch gives 28688.6228)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 33
+vertices = 22
+genus = 0
+volume = 31537.323706953674
+area = 15260.574361489646
+centroid = [1.6479749964080406, 1.6914060668679556, -1.2159547162448483]

@@ -68,7 +68,9 @@ use pm_numerics::{
     same_parameter, smaller_exact, smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
+use pm_topology::{
+    BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, VertexRef, World,
+};
 
 use super::definition::Chain;
 use super::sheet::{
@@ -2793,7 +2795,12 @@ const CLIFF_STATIONS: usize = 32;
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] if the crossings fail.
-fn strip_crossing(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Result<Option<EdgeId>, BlendError> {
+fn strip_crossing(
+    world: &World,
+    piece: &TracedPiece,
+    side: usize,
+    u: f64,
+) -> Result<Option<(EdgeId, f64)>, BlendError> {
     let support = piece.supports[side];
     let face = world.face(support);
     let Some(lane) = world.edge(piece.edge).lane_in(support) else {
@@ -2812,9 +2819,37 @@ fn strip_crossing(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Re
     })?;
     Ok(crossings
         .iter()
-        .flat_map(|c| c.lanes.iter())
-        .map(|span| face.lane_at(span.lane).edge().id())
-        .find(|&e| e != piece.edge))
+        .flat_map(|c| c.lanes.iter().map(move |span| (span, c.t0)))
+        .map(|(span, t)| (face.lane_at(span.lane).edge().id(), t))
+        .find(|&(e, _)| e != piece.edge))
+}
+
+/// The places of the blended edge over `over` at which the strip of a piece is asked what it crosses on the support
+/// `support`: the middles between the projections of the vertices of the support within `reach` of the edge, the width
+/// of the strip, between which the boundary of the support beside the edge keeps its shape, however thin a step of the
+/// support is. A vertex farther off can stop no ball of this strip.
+///
+/// # Cost
+/// A projection per vertex of the support and a sort; one vector per piece that overflows.
+fn support_stations(world: &World, support: FaceId, edge: EdgeId, over: Range, reach: f64) -> Vec<f64> {
+    let e = world.edge(edge);
+    let near = |v: VertexRef<'_>| {
+        let (s, _) = e.curve().project(v.point(), over.lo(), over.hi());
+        match compare_with_tolerance(v.point().dist(e.curve().eval(s)), reach, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => Some(s),
+            Comparison::Greater => None,
+        }
+    };
+    let mut places: Vec<f64> = world
+        .face(support)
+        .lanes()
+        .flat_map(|lane| lane.edge().vertices())
+        .filter_map(near)
+        .chain([over.lo(), over.hi()])
+        .collect();
+    places.sort_by(|a, b| compare_exact(*a, *b, "parameters on an edge sorted to find the spans between them"));
+    places.dedup_by(|a, b| same_parameter(*a, *b));
+    places.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect()
 }
 
 /// `piece` rolled along the edge of a support its strip overflows from the start: where the contact curve on a side lies
@@ -2839,17 +2874,39 @@ fn cliff_from_start(
     let Some(over) = Range::new(piece.range.0, piece.range.1).overlap(Range::new(t0, t1)) else {
         return Ok(None);
     };
-    let u = (over.lo() + over.hi()) / 2.0;
     let chain = &chains[piece.chain];
     for side in 0..2 {
         let (Some(contact), None) = (&piece.contacts[side], piece.rolls_on[side]) else {
             continue;
         };
         let support = piece.supports[side];
-        if e.lane_in(support).is_none() || on_support(world, (support, contact.on_support.eval(u))) {
+        let middle = (over.lo() + over.hi()) / 2.0;
+        if e.lane_in(support).is_none() || on_support(world, (support, contact.on_support.eval(middle))) {
             continue;
         }
-        let Some(crossed) = strip_crossing(world, piece, side, u)? else {
+        // Where the support reaches farthest towards the contact curve the ball meets its edge first: a support with
+        // steps of different reach along the blended edge keeps the farthest of them, and the blend clears the others.
+        let mut farthest: Option<(EdgeId, f64, f64)> = None;
+        let mut stands = false;
+        let reach = contact.curve.eval(middle).dist(e.curve().eval(middle));
+        for station in support_stations(world, support, piece.edge, over, reach) {
+            if on_support(world, (support, contact.on_support.eval(station))) {
+                stands = true;
+                break;
+            }
+            if let Some((edge, reach)) = strip_crossing(world, piece, side, station)?
+                && farthest.is_none_or(|(_, _, most)| {
+                    compare_exact(
+                        reach,
+                        most,
+                        "how far along a strip, of which the farthest; a tie is either",
+                    ) == Ordering::Greater
+                })
+            {
+                farthest = Some((edge, reach, station));
+            }
+        }
+        let (false, Some((crossed, _, u))) = (stands, farthest) else {
             continue;
         };
         let edge = world.edge(crossed);
@@ -3109,6 +3166,11 @@ fn cliff_at(
     if at_end(piece.range.0) || at_end(piece.range.1) {
         return None;
     }
+    if overflowed(options, piece.convex, edge, false) == Overflowed::Kept
+        && lies_in_section(world.edge(piece.edge), edge, (t, lane_t), piece.width)
+    {
+        return None;
+    }
     let curve = cliff_support(world, support, edge.id())?;
     Some(Change {
         side,
@@ -3118,6 +3180,22 @@ fn cliff_at(
         uv_beyond: curve.place(lane_t, piece.blended.centre_at(t)),
         rolls_on: Some(edge.id()),
     })
+}
+
+/// Whether `crossed` runs within the cross section of the blended edge `blended` where a contact curve crosses it, at
+/// the parameters `(t, s)` on the two edges: to the angular resolution over the lever `size`, the width of the blend. No
+/// ball of a later cross section can then touch it, so a kept edge has no piece to build and the blend notches.
+///
+/// # Cost
+/// The tangents of two curves.
+fn lies_in_section(blended: EdgeRef<'_>, crossed: EdgeRef<'_>, (t, s): (f64, f64), size: f64) -> bool {
+    let (Some(along), Some(tangent)) = (
+        blended.curve().derivative(t).normalized(),
+        crossed.curve().derivative(s).normalized(),
+    ) else {
+        return false;
+    };
+    along.is_perpendicular_within(tangent, size, LINEAR_RESOLUTION)
 }
 
 /// Where the ball of `piece` at u stands in the wedge of `edge` on `side`: the parameter of the contact point on the edge
@@ -5200,7 +5278,7 @@ impl<'w> Builder<'w> {
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the crossings fail.
     fn strip_crossing(&self, piece: &TracedPiece, side: usize, u: f64) -> Result<Option<EdgeId>, BlendError> {
-        strip_crossing(self.world, piece, side, u)
+        Ok(strip_crossing(self.world, piece, side, u)?.map(|(edge, _)| edge))
     }
 
     /// The piece of the blend that closes around the axis of the closed curve of its edge, where no face caps it at an
