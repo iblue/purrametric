@@ -5514,7 +5514,41 @@ impl<'w> Builder<'w> {
                 return None;
             }
             if face.classify(contact.on_support.eval(end)) == Containment::Outside {
-                return Some(end);
+                // Decision: off its support over the whole of its edge, the contact curve only comes onto the support
+                // beyond the end of the chain: a curved band narrower than the round, whose end is the edge rounded. The
+                // faces at the vertex do not cap the blend at the vertex; they run across the sheet from the contact
+                // curve on the other support to where this one comes onto its support and leaves it again, and the
+                // support ends there on the contact curve. So the curve ends where it leaves the support across an edge
+                // of a face at the vertex. Rejected: every curve that comes back: two arms of a plate side by side
+                // whose ends lie on one line stay apart, since the edge the far arm is left across ends at no face of
+                // the vertex.
+                let (t0_edge, t1_edge) = piece.edge_range(self.world);
+                let off_along_edge = crossings
+                    .iter()
+                    .filter(|c| crosses_within(c, (a, b)))
+                    .all(|c| Range::new(t0_edge, t1_edge).holds(c.t0) != Placement::Within);
+                let at_v: BTreeSet<FaceId> = self.world.vertex(v).faces().map(|f| f.id()).collect();
+                let ordered: Vec<&&Crossing> = if k == 0 {
+                    places.iter().rev().collect()
+                } else {
+                    places.iter().collect()
+                };
+                let leaves = if k == 0 {
+                    Transition::Entering
+                } else {
+                    Transition::Leaving
+                };
+                let far_side = ordered.into_iter().find(|c| {
+                    c.kind == leaves
+                        && self
+                            .crossed_edge(support, contact, c, piece.width)
+                            .faces()
+                            .any(|f| f.id() != support && at_v.contains(&f.id()))
+                });
+                return match (off_along_edge, far_side) {
+                    (true, Some(c)) => Some(if k == 0 { c.t0 } else { c.t1 }),
+                    _ => Some(end),
+                };
             }
             if k == 0 {
                 places.reverse();

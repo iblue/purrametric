@@ -1,0 +1,14 @@
+# Not checked against a reference: a later feature of the part is not translated (a face query of an imprint), so that
+# no reference holds this state.
+description = "Library part 00416826 up to its fillet: a curved band narrower than the round, whose contact curve comes onto the support only beyond the end of the chain and ends where it leaves it across an edge of a face at the vertex."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 92629.39905345989
+area = 28081.236293565427
+centroid = [-0.000000000000033754830682981575, -27.44848023754127, 40.64]
