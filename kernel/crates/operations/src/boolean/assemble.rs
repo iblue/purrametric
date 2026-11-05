@@ -389,8 +389,14 @@ fn relative(pair: &EdgePair, lane: LaneRef<'_>) -> Direction {
 /// tangent there (a hole touching a wall from inside) and their order is unknown; such a pair stays apart, as every
 /// pair of more than two lanes did before, and fails if its sides end in one body.
 ///
+/// Where the own faces of p and q alone are tangent (a cusp of an edge of the same operand) their curvatures across the
+/// edge tell the wedge between them ([`wedge_of_a_cusp`]). Decision: a tool made of two regions that meet in a tangent
+/// point of a circle (library part 00418760: a column between two plates, each touching it along a line after the
+/// corners around it are cut away) has such edges on both sides of its pair, and the bodies it leaves apart hung
+/// together through the two lanes of each cusp. Rejected: leaving the pair apart, which fails with the bodies whole.
+///
 /// # Cost
-/// A projection onto the curve of the tool edge and three normals.
+/// A projection onto the curve of the tool edge and three normals; two second derivatives at a cusp.
 fn paired_by_operand(world: &World, pair: &EdgePair) -> Option<bool> {
     let [a, b] = pair.edges.map(|e| world.edge(e));
     let t = (a.t0() + a.t1()) / 2.0;
@@ -405,13 +411,36 @@ fn paired_by_operand(world: &World, pair: &EdgePair) -> Option<bool> {
         classify(angle, ANGULAR_RESOLUTION) == Comparison::Greater
             && compare_with_tolerance(angle, TAU, ANGULAR_RESOLUTION) == Comparison::Less
     };
-    if !apart(to_own) || !apart(to_tool) {
+    if !apart(to_tool) {
         return None;
+    }
+    if !apart(to_own) {
+        return wedge_of_a_cusp(p, q, t, a.tolerance() + b.tolerance(), a.space_box().diagonal());
     }
     match compare_with_tolerance(to_own, to_tool, ANGULAR_RESOLUTION) {
         Comparison::Less => Some(true),
         Comparison::Greater => Some(false),
         // The faces are tangent there, and their order is unknown.
+        Comparison::Within => None,
+    }
+}
+
+/// Whether the lanes `p` and `q` of one edge, whose faces are tangent along it at the parameter `t` with their directions
+/// into the faces alike, bound a wedge of material of no angle (true) or of a full turn (false), as [`paired_by_operand`]
+/// asks. The tangent planes do not tell a knife from a crack. Their normals are opposite (else the directions into the
+/// faces would be), and the faces part to the side of the normal of p where the normal curvatures across the edge add up
+/// to less than zero: the wedge of empty space lies between them, and the material takes the full turn. Empty if the
+/// faces do not part within `tol` over the size `size` of the edge, or the normals are not opposite or do not exist.
+fn wedge_of_a_cusp(p: LaneRef<'_>, q: LaneRef<'_>, t: f64, tol: f64, size: f64) -> Option<bool> {
+    let normals = [p, q].map(|l| OrientedLaneRef::normal(l, t));
+    match normals[0].side_within(normals[1], size, tol) {
+        Comparison::Less => {}
+        Comparison::Within | Comparison::Greater => return None,
+    }
+    let parting = p.normal_curvature_across(t)? + q.normal_curvature_across(t)?;
+    match classify(parting, 2.0 * tol / (size * size)) {
+        Comparison::Less => Some(false),
+        Comparison::Greater => Some(true),
         Comparison::Within => None,
     }
 }

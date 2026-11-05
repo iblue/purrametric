@@ -128,6 +128,8 @@ fn inward_reverses_normal_curvature_and_the_tangent_in_the_plane() {
     );
     let k = lane.normal_curvature(0.0).expect("no pole");
     assert!((k - 0.5).abs() < EPS, "bends towards the inward normal: +1/r, got {k}");
+    let across = lane.normal_curvature_across(0.0).expect("no pole");
+    assert!(across.abs() < EPS, "straight along the axis, across the ring: {across}");
     let top = f.lanes().nth(1).expect("the top ring");
     assert!(
         (top.uv_tangent(0.0) - Vec2::new(-1.0, 0.0)).length() < EPS,

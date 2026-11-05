@@ -263,6 +263,19 @@ pub trait OrientedLaneRef {
     /// pcurve′(t) is not zero.
     fn normal_curvature(self, t: f64) -> Option<f64>;
 
+    /// The normal curvature of the surface of the face at pcurve(t) across the lane, perpendicular to it in the surface,
+    /// for the normal of the face as for [`OrientedLaneRef::normal_curvature`]. Of two faces tangent along an edge it
+    /// tells which one bends away from the other.
+    ///
+    /// Addition: the boolean tells a wedge of no angle from one of a full turn by it, which tangent planes do not tell.
+    ///
+    /// # Preconditions
+    /// pcurve′(t) is not zero.
+    ///
+    /// # Cost
+    /// One evaluation of the second derivatives of the surface.
+    fn normal_curvature_across(self, t: f64) -> Option<f64>;
+
     /// The start in the direction of travel: C(t0) along the edge, C(t1) against it.
     fn start_point(self) -> Vec3;
 
@@ -425,6 +438,18 @@ impl OrientedLaneRef for LaneRef<'_> {
         let (uv, direction) = (d.at(0), d.at(1));
         let forms = self.face().surface().derivatives(uv.x, uv.y, 2).fundamental_forms()?;
         Some(forms.normal_curvature(direction) * sign::curvature(self.face().facing()))
+    }
+
+    fn normal_curvature_across(self, t: f64) -> Option<f64> {
+        let d = self.pcurve().derivatives(t, 1);
+        let (uv, along) = (d.at(0), d.at(1));
+        let forms = self.face().surface().derivatives(uv.x, uv.y, 2).fundamental_forms()?;
+        // Perpendicular to the direction along the lane in the first fundamental form.
+        let across = Vec2::new(
+            -(forms.f * along.x + forms.g * along.y),
+            forms.e * along.x + forms.f * along.y,
+        );
+        Some(forms.normal_curvature(across) * sign::curvature(self.face().facing()))
     }
 
     fn start_point(self) -> Vec3 {
