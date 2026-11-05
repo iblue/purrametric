@@ -32,8 +32,8 @@
 //! the programs no longer carry, and matching sketches by coordinates is ambiguous for 8 % of them.
 //!
 //! A query of an object the program does not have (yet) names nothing, as Onshape evaluates it at its feature: an
-//! entity no sketch has, a sketch the program creates later, an intersection of entities that do not meet, a face of
-//! an entity on the side where it bounds no region.
+//! entity no sketch has, a sketch the program creates later, a face of an entity on the side where it bounds no
+//! region. An intersection of entities that do not meet only tells no piece of its edge.
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a face Onshape names by the order of
@@ -1700,6 +1700,13 @@ impl Builder<'_> {
         }
         Err(TranslationError::Query(format!(
             "no point inside the region {} that the regions of the entities decide",
+    /// A vertex the sketch does not have only disambiguates: it does not take away a face the edge names by itself.
+    /// With one region beside the edge on its side, that region is the face; with several the vertex would have told
+    /// them apart, and the query names none of them. Measured on the library: a disc whose tangent line was trimmed
+    /// back after the query was made (00654648), and the cells of a pattern of crossing lines (00371960), lost their
+    /// regions while the references hold them; keeping the several apart keeps 00726017, whose reference does not hold
+    /// them. Rejected: naming nothing in both cases, and taking all of the several.
+    ///
             piece.name.to_text()
         )))
     }
@@ -1732,6 +1739,8 @@ impl Builder<'_> {
         let sketch = &self.sketch_entry(id)?.sketch;
         let entity = |name: &Name| match sketch.object(name) {
             Ok(SketchObject::Entity(id)) => id,
+            // The vertex that should have told them apart does not exist: the query names no face of this sketch.
+            [_, ..] if edges.iter().any(|e| e.missing_vertex) => return Ok(Vec::new()),
             _ => panic!(
                 "{} bounds a region of the sketch but is no entity of it",
                 name.to_text()
@@ -1919,12 +1928,15 @@ impl Builder<'_> {
                     (Some("IMPRINT"), [a]) => match solved.entity(id_of(a)?).geometry.ends() {
                         Some((start, end)) => vec![solved.point(start).position, solved.point(end).position],
                         None => Vec::new(),
+            let mut missing_vertex = false;
                     },
                     _ => return Err(query_error("a vertex of an imprint edge", query)),
                 };
-                // The entities do not meet (there): the query names a vertex the sketch does not have.
+                // The entities do not meet (there): a vertex the sketch does not have tells no piece, see
+                // `Builder::imprint_region`.
                 if points.is_empty() {
-                    return Ok(None);
+                    missing_vertex = true;
+                    continue;
                 }
                 vertices.push(ImprintVertex {
                     points,
@@ -2027,6 +2039,7 @@ impl Builder<'_> {
     fn face_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("a face query", query));
+                missing_vertex,
         };
         if f != "makeQuery" {
             return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
@@ -2323,6 +2336,9 @@ impl ImprintEdge {
                     let second = lane.corners[(i + 1) % lane.corners.len()];
                     let (start, end) = if segment.reversed {
                         (second, first)
+    /// The query also names a vertex the sketch does not have: an intersection of entities that do not meet, e.g. a
+    /// line the sketch trimmed back after the query was made. It tells no piece ([`Builder::imprint_region`]).
+    missing_vertex: bool,
                     } else {
                         (first, second)
                     };
@@ -3594,6 +3610,15 @@ mod tests {
                 ));
                 if first {
                     sketch = sketch.replace(&alias, "").replace(
+    #[test]
+    fn a_vertex_the_sketch_does_not_have_leaves_the_one_region_its_edge_bounds() {
+        let apart = "skLineSegment(sketch, \"E5\", {\"start\": v(0, 20) * mm, \"end\": v(20, 20) * mm});";
+        // The whole rectangle is the one region left of E0; E0 and E5 do not meet.
+        let face = imprint_face("E0", 1.0, &vertex("E0", "E5", None, 1.0));
+        let program = format!("{}\n{}", rectangle(apart), extrude("F1", &union(&[face]), 2.0));
+        assert_volumes(&translate(&program).expect("the query names the rectangle"), &[400.0]);
+    }
+
                         "skLineSegment(sketch, \"E0\"",
                         &format!("{alias}\nskLineSegment(sketch, \"E0\""),
                     );
