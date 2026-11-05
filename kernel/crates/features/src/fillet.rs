@@ -347,6 +347,9 @@ impl FilletFeature {
                     with(world, Overflow::KeepSurface).or(by_convexity)
                 })();
                 tried.or_else(|failure| {
+                    if !failure.may_reach_an_older_round() {
+                        return Err(failure);
+                    }
                     *world = before.clone();
                     let rebuild = BlendOptions {
                         older_rounds: OlderRounds::Rebuild,

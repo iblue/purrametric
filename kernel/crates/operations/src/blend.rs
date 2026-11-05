@@ -409,7 +409,7 @@ impl BlendError {
     /// broke through what it should have rolled over, found no ball or cap where the older round lies, or reached
     /// something the sheet does not resolve there. Not an answer about the body as a whole, a radius below the minimum
     /// size, or an intersection that did not converge, which says nothing about the shape.
-    fn may_reach_an_older_round(&self) -> bool {
+    pub fn may_reach_an_older_round(&self) -> bool {
         self.is_unsewn()
             || matches!(
                 self,
@@ -672,6 +672,13 @@ fn re_blend(
         return None;
     }
     let unblended = reblend::unblend(world, &rounds)?;
+    // Decision: an edge asked for by name that went with its older round ends the rebuild. The rebuilt round brings the
+    // edge back sharp, and a body that lacks the round of an edge asked for is no answer to the blend. An edge only
+    // propagation or a query brought along may go. Rejected: dropping it and blending the rest, which reports success.
+    let gone = |e: &EdgeId| world.edges().try_get(*e).is_none();
+    if specs.iter().any(|s| !s.skip_unblendable && s.edges.iter().any(gone)) {
+        return None;
+    }
     let alive: Vec<BlendChainSpec> = specs
         .iter()
         .map(|spec| BlendChainSpec {
@@ -718,8 +725,8 @@ fn re_blend(
             Some(&p) => name(input, BlendCell::Corner(p)),
             None => name(at, cell),
         },
-        BlendCell::End(e, v) => match unblended.vertices.get(&v) {
-            Some(&p) => name(input, BlendCell::End(e, p)),
+        BlendCell::End(e, v) => match end_in_input(input, &unblended.vertices, e, v) {
+            Some(end) => name(input, end),
             None => name(at, cell),
         },
     };
@@ -734,6 +741,19 @@ fn re_blend(
         }
     }
     Some(result)
+}
+
+/// The end cell at the edge `e` and the vertex `v` of a later world as a cell of `input`, if `vertices` takes `v` back to
+/// a vertex of it and it has `e`; none otherwise. The end of a rebuilt round lies on its spine, which `input` does not
+/// have, and is asked of the world that has it.
+pub(crate) fn end_in_input(
+    input: &World,
+    vertices: &BTreeMap<VertexId, VertexId>,
+    e: EdgeId,
+    v: VertexId,
+) -> Option<BlendCell> {
+    let &old = vertices.get(&v)?;
+    input.edges().try_get(e).is_some().then_some(BlendCell::End(e, old))
 }
 
 /// The index of a chain with a piece on the surface of a piece of another chain, the lowest such; none if the chains

@@ -20,7 +20,9 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
 
-use crate::blend::blend;
+use std::collections::BTreeMap;
+
+use crate::blend::{blend, end_in_input};
 use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
@@ -3535,6 +3537,76 @@ fn older_rounds_say_whether_the_blend_may_rebuild_them() {
         "{refused:?}"
     );
     assert_eq!(plain.body(body).faces().count(), faces);
+}
+
+#[test]
+fn an_edge_asked_for_that_goes_with_its_older_round_ends_the_rebuild() {
+    // Three top edges of the plate with r = 2.5, open at the end y = 40, where the round ends in arcs on that face. Then
+    // both vertical edges of the end y = 0 with half the thickness, whose ball does not fit the round, and one far arc by
+    // name. Taking out the round takes the arc: the rebuilt body would lack the round asked for, so the failure of the
+    // plain blend stands, on an unchanged body.
+    let top = |x: f64, y: f64| Vec3::new(x, y, 40.0);
+    let mut world = World::new();
+    let body = re_blend_plate(&mut world);
+    let rim: Vec<(Vec<EdgeId>, f64)> = [
+        (top(0.0, 40.0), top(0.0, 0.0)),
+        (top(0.0, 0.0), top(10.0, 0.0)),
+        (top(10.0, 0.0), top(10.0, 40.0)),
+    ]
+    .iter()
+    .map(|&(a, b)| (vec![edge_between(&world, body, a, b)], 2.5))
+    .collect();
+    fillet(&mut world, body, &rim).expect("the rim");
+    name_all(&mut world);
+    let left = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 37.5));
+    let right = edge_between(&world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 37.5));
+    let arc = edge_between(&world, body, Vec3::new(0.0, 40.0, 37.5), Vec3::new(2.5, 40.0, 40.0));
+    let faces = world.body(body).faces().count();
+    let chains = [(vec![left], 5.0), (vec![right], 5.0), (vec![arc], 1.0)];
+    let refused = fillet(&mut world, body, &chains);
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(world.body(body).faces().count(), faces);
+}
+
+#[test]
+fn the_end_of_a_rebuilt_round_is_asked_of_the_input_only_on_an_edge_it_has() {
+    // A later world with a second body has an edge and a vertex the input does not have: the spine of a rebuilt round and
+    // the sharp vertex at its end. Only an edge of the input with a vertex taken back to the input is asked of the input.
+    let mut input = World::new();
+    let body = block(&mut input, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+    let mut later = input.clone();
+    let other = block(&mut later, 2, Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 1.0, 1.0));
+    let spine = later.body(other).edges().next().expect("an edge of the block").id();
+    let sharp = later.body(other).vertices().next().expect("a vertex of the block").id();
+    let edge = input.body(body).edges().next().expect("an edge of the input").id();
+    let old = input.body(body).vertices().next().expect("a vertex of the input").id();
+    let vertices = BTreeMap::from([(sharp, old)]);
+    assert_eq!(end_in_input(&input, &vertices, spine, sharp), None);
+    assert_eq!(end_in_input(&input, &vertices, edge, old), None);
+    assert_eq!(
+        end_in_input(&input, &vertices, edge, sharp),
+        Some(BlendCell::End(edge, old))
+    );
+}
+
+#[test]
+fn a_failure_says_whether_an_older_round_may_explain_it() {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+    let face = world.body(body).faces().next().expect("a face of the block").id();
+    assert!(BlendError::Unclosed(face).may_reach_an_older_round());
+    assert!(BlendError::Breakthrough(face).may_reach_an_older_round());
+    assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).may_reach_an_older_round());
+}
+
+#[test]
+fn a_face_of_more_than_two_edges_stays_when_empty_faces_close() {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+    let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    let faces = world.body(body).faces().count();
+    assert!(world.close_empty_faces(&edges).is_empty());
+    assert_eq!(world.body(body).faces().count(), faces);
 }
 
 /// A section of a flange, with its concave edge: the underside at y = 19.684 ends in a convex round of r = 2 about
