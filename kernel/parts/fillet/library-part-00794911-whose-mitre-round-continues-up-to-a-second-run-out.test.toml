@@ -1,0 +1,15 @@
+# Checked: the library compares the body with its reference, volume 1820.92 and area 2684.77 by an independent reader of
+# the STEP file, and finds it correct. The reference closes the corners in spline triangles (98 faces), this one trims
+# a fold (94 faces): the volume differs by 0.17 mm³ there.
+description = "Library part 00794911: a plate whose rims and slots are rounded, then its four corners with r = 1. A round along the mitre of two rims runs out at one end; its continuation beyond the other must end before the supports touch again."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 94
+edges = 216
+vertices = 124
+genus = 5
+volume = 1821.0914310705962
+area = 2685.310820533554
+centroid = [-1.1414811168356551, -0.3610695602515926, 0.7917671979069708]

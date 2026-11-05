@@ -48,7 +48,7 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
-    Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
+    Placement, Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, equal_exact, is_sliver,
     larger_exact, largest_exact, same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
 };
@@ -1554,6 +1554,11 @@ impl BlendSurface {
         })
     }
 
+    /// Whether `u` lies beyond [t0, t1], on a continuation of the surface.
+    fn beyond_the_range(&self, u: f64) -> bool {
+        Range::new(self.t0, self.t1).holds(u) != Placement::Within
+    }
+
     /// The cross section of a solution: the characteristic circle of the balls. With a the direction of the motion of
     /// the ball, the circle lies in the plane perpendicular to a at the offset c = −r·r′ / |M′| from the ball, with
     /// radius ρ = √(r² − c²); for a constant radius c = 0. The shoulder direction e is the part of edge(u) − centre
@@ -1603,7 +1608,13 @@ impl BlendSurface {
         // surface runs out, where both contact points come up to the shoulder.
         let left = classify(vl * rho, LINEAR_RESOLUTION);
         let right = classify(vr * rho, LINEAR_RESOLUTION);
-        let runs_out = matches!(self.start, BlendStart::RunOuts(_));
+        // Only over the range of the surface, where its ends are known: a continuation beyond the far end of a surface
+        // that runs out at its other end, where the supports become tangent once more, has no section there, like any
+        // other surface. No limit section holds the fit at such a place, and the plane of the circle turns freely there
+        // as the band closes (see [`Self::section_deviation`]): the round of r = 1 of a plate whose rims and slots were
+        // rounded, on a face along the mitre of two rims, searched fit patches 16 mm wide over a nanometre of u up to
+        // the limit of its pieces, 5 s per try, and failed.
+        let runs_out = matches!(self.start, BlendStart::RunOuts(_)) && !self.beyond_the_range(s.u);
         match (left, right) {
             (Comparison::Less, Comparison::Greater) => {}
             (Comparison::Less | Comparison::Within, Comparison::Greater | Comparison::Within) if runs_out => {}
@@ -3928,6 +3939,51 @@ mod tests {
         assert_eq!(domain.range.max.x, t1);
         assert_eq!(domain.limit(SurfaceSide::UMin), Some(DomainLimit::NoSection));
         assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::NoSection));
+    }
+
+    #[test]
+    fn a_surface_that_runs_out_at_one_end_has_no_section_where_it_would_run_out_again_beyond_the_other() {
+        let (tube, r) = (0.6, 0.4);
+        let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+        let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+        let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+        let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
+        let edge = Curve::Ellipse(crate::Ellipse::new(plane, tube * sqrt(2.0), tube));
+        let (t0, t1) = (-PI / 2.0, 0.0);
+        let (start, first) = (
+            seeds(&along_y, &along_x, &edge, (t0 + t1) / 2.0),
+            seeds(&along_y, &along_x, &edge, t0),
+        );
+        let b = BlendSurface::new(
+            BlendSupport::Surface(along_y, NormalSide::Positive),
+            BlendSupport::Surface(along_x, NormalSide::Positive),
+            circular(Law::Constant(r)),
+            edge,
+            t0,
+            t1,
+            BlendStart::RunOuts(BlendRunOuts {
+                start: ((t0 + t1) / 2.0, start),
+                ends: [Some(first), None],
+            }),
+        )
+        .expect("a ball fits along the edge");
+        assert!(b.runs_out(0) && !b.runs_out(1));
+        // The supports touch again at π/2, beyond the end of the range: the continuation ends before it, without a
+        // section whose contact points lie at the shoulder.
+        let far = PI / 2.0;
+        let domain = b.domain(Box2::new(Vec2::new(t0, -PI), Vec2::new(far + 1.0, PI)));
+        assert!(domain.range.max.x > t1, "the surface continues beyond its range");
+        assert!(
+            domain.range.max.x < far,
+            "it ends before the supports touch: {}",
+            domain.range.max.x
+        );
+        assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::NoSection));
+        // What the continuation has is the ball of the blend: its far side stays on the tube of the ball, where beside
+        // the second touch the plane of a circle would turn freely.
+        let (lo, hi) = (t1, domain.range.max.x);
+        let box_of_end = b.bounding_box(Box2::new(Vec2::new(lo, -PI), Vec2::new(hi, PI)));
+        assert!(box_of_end.diagonal() < 4.0 * (tube + r), "{}", box_of_end.diagonal());
     }
 
     #[test]
