@@ -1,0 +1,16 @@
+description = "The part of cylinder-on-a-block-whose-rim-round-passes-under-it-r55 rounded with r = 60, the height of the block: a corner of the sheet lies 6.5 mm off the vertex it ends on, which fails with ToleranceExceeded instead of aborting."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.ToleranceExceeded"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 1068321.2520317815
+area = 66331.53549631932
+centroid = [-0.0000000000000005522530502126489, -0.0000000000000031878181987276093, -10.579474096726567]

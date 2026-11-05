@@ -1,0 +1,12 @@
+description = "A block 122.4 x 100.8 x 60 with a cylinder of radius 37.53 and height 70 on it, the foot of the cylinder rounded with r = 18, which overflows the long sides of the block; the edge of that round on a long side then rounded with r = 55. The sheet passes under the cylinder, which goes with the spandrel. The difference of 1.6e-4 in the volume is not explained; one of the same order exists at radii where the cylinder stays (4.1e-4 at r = 20)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 31
+vertices = 20
+genus = 0
+volume = 764451.0756860226
+area = 49502.70285013164
+centroid = [0.00000002518424090453301, -2.983112614306079, -27.68237042206412]

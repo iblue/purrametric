@@ -290,7 +290,8 @@ pub(super) struct Sewn {
 /// `traced` comes from phase B on this world, unchanged since; `names` has one name per piece.
 ///
 /// # Errors
-/// [`BlendError::IntersectionFailed`] (C2); [`BlendError::ToleranceExceeded`], [`BlendError::BelowMinimumSize`] (C3);
+/// [`BlendError::ToleranceExceeded`] (C1, C3); [`BlendError::IntersectionFailed`] (C2);
+/// [`BlendError::BelowMinimumSize`] (C3);
 /// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5); [`BlendError::NotManifold`],
 /// [`BlendError::Breakthrough`] (C6); [`BlendError::SplitsBody`] (C7).
 ///
@@ -340,6 +341,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     check_sheet(world, sheet);
     let mut points: Vec<SewPoint> = Vec::with_capacity(sheet.corners.len());
     for c in &sheet.corners {
+        // A corner of the sheet that lies off the vertex it ends on by more than the model allows (a block rounded with
+        // its height, whose contact curve on its side runs into the far rim): the world takes such a vertex as a bug,
+        // and the operation fails instead of aborting.
+        if exceeds_local_tolerance(c.tol) {
+            return Err(BlendError::ToleranceExceeded(c.position, c.tol));
+        }
         let vertex = match c.on {
             CornerOn::Vertex(v) => {
                 world.vertex_mut(v).raise_tol(c.tol);
@@ -3141,6 +3148,15 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
         .all(|&g| world.face(g).classify(middle) == Containment::Outside)
 }
 
+/// Whether the world would take `tol` as a bug on a vertex or an edge: beyond the largest local tolerance.
+fn exceeds_local_tolerance(tol: f64) -> bool {
+    compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+}
+
 /// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the
 /// deviation of the branch, at least the distance of its curve from its curves on both surfaces as the check of an
 /// edge measures it.
@@ -3171,12 +3187,7 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
         .zip(lanes)
         .map(|(surface, pcurve)| cut.curve.deviation_on_surface(surface, pcurve, cut.t0, cut.t1))
         .fold(cut.deviation, larger_tolerance);
-    let beyond = compare_exact(
-        tol,
-        MAX_LOCAL_TOL,
-        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
-    ) == Ordering::Greater;
-    if beyond {
+    if exceeds_local_tolerance(tol) {
         return Err(BlendError::ToleranceExceeded(
             cut.curve.eval((cut.t0 + cut.t1) / 2.0),
             tol,
@@ -3234,6 +3245,14 @@ enum Gap {
 /// around with half its width grows over the foot up to a ring. Of several chains of cuts on the face, the first one
 /// through a vertex of the loop itself is taken: two such bosses on one wall each leave a chain inscribed in the loop
 /// of their foot, and any chain would close both loops.
+///
+/// Addition: a face with a rim on strips, every cut of which lies on the continuation of its surface beyond it, while
+/// its rim does not make it grow, has no rest: the sheet passes under it, and nothing of it remains on the side the
+/// body keeps. The wall of a boss on a round of its foot, whose ball is wider than the foot and passes through the wall
+/// below that round (a block with a cylinder on it, the top rim of a side of the block rounded with r = 55 where the
+/// round of the foot reaches over it): the body keeps what lies below the sheet, the boss goes with the spandrel.
+/// Rejected: the wall growing down to the cuts, a body with the boss on the sheet: 1,012,980 mm³, where a CADFS
+/// gives 764,574 mm³ on an equal part and this rule 764,451 mm³.
 ///
 /// Addition: a lane gives way to a path also where another face has given up its edge (`passed`, which this face adds
 /// the edges of its gaps to): the tip of a face in the wedge of a blend, beside the faces that border its strip. And
@@ -3365,6 +3384,17 @@ fn reroute(
             // foot of a boss rounded all around; else it shrinks to them.
             let rim = world.lane(from).edge();
             let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
+            let beyond_face = |k: usize| {
+                k < n
+                    && !grows(k)
+                    && world
+                        .face(c)
+                        .try_classify(cuts[k].on_other.eval((cuts[k].t0 + cuts[k].t1) / 2.0))
+                        == Some(Containment::Outside)
+            };
+            if !mine.is_empty() && mine.iter().all(|&k| beyond_face(k)) {
+                return Ok(false);
+            }
             let all: Vec<usize> = rings().collect();
             let facing = ring_facing_rim(world, traced, c, from, cuts, &all);
             match *facing.as_ref().map_or(&all[..], std::slice::from_ref) {
@@ -4723,15 +4753,13 @@ fn in_wedge_of_another(traced: &Traced, piece: usize, x: Vec3, edge_ranges: &[(f
     })
 }
 
-/// Where `x` lies against the ball of `piece`, as far as its cross section through `x` sees it: the distance of `x`
-/// from the centre less the radius, if the cross section lies inside the range of the piece and `x` lies in it between
-/// the centre and both contact points as seen from the centre and on the side of the centre of the tangent plane of
-/// each support at its contact point; none elsewhere. Beyond the ball (positive) that is the spandrel between strip and
-/// sheet, inside it (negative) the region the ball sweeps.
+/// Where `x` lies against the ball of `piece` inside the sector of its cross section through `x`, the part of its plane
+/// between the centre and both contact points as seen from the centre, without an end outwards: the cross section, if
+/// it lies inside the range of the piece and holds `x` in that sector; none elsewhere.
 ///
 /// # Cost
 /// The cross section through the point and its centre and contact points.
-fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
+fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector> {
     let (a, b) = piece.range;
     let u = piece.blended.section_through(x, (a + b) / 2.0).ok()?;
     if !inside(a, b, u) {
@@ -4740,7 +4768,6 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
     let centre = piece.blended.centre_at(u);
     let left = piece.blended.contact_at(pm_geometry::SupportSide::Left, u).ok()?;
     let right = piece.blended.contact_at(pm_geometry::SupportSide::Right, u).ok()?;
-    let radius = left.dist(centre);
     let d = x - centre;
     // Between both contact directions: d = α·(left − centre) + β·(right − centre) with α, β ≥ 0, in their plane.
     let (l, r) = (left - centre, right - centre);
@@ -4753,20 +4780,46 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
         Comparison::Within | Comparison::Greater => true,
         Comparison::Less => false,
     };
-    if !between(d, r, r.length()) || !between(l, d, l.length()) {
-        return None;
-    }
+    (between(d, r, r.length()) && between(l, d, l.length())).then(|| BallSector {
+        centre,
+        contacts: [left, right],
+        beyond_ball: d.length() - l.length(),
+    })
+}
+
+/// The place of a point in the cross section of a blend ([`ball_sector`]). The contacts lie at the radius from the
+/// centre.
+struct BallSector {
+    /// The centre of the ball.
+    centre: Vec3,
+    /// The contact points on both supports.
+    contacts: [Vec3; 2],
+    /// The distance of the point from the centre less the radius.
+    beyond_ball: f64,
+}
+
+/// Where `x` lies against the ball of `piece`, as far as its cross section through `x` sees it: the distance of `x`
+/// from the centre less the radius, if `x` lies in the sector of the cross section ([`ball_sector`]) and on the side of
+/// the centre of the tangent plane of each support at its contact point; none elsewhere. Beyond the ball (positive)
+/// that is the spandrel between strip and sheet, inside it (negative) the region the ball sweeps.
+///
+/// # Cost
+/// The cross section through the point and its centre and contact points.
+fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
+    let sector = ball_sector(piece, x)?;
+    let radius = sector.contacts[0].dist(sector.centre);
     // (x − c) · (centre − c) is the distance of x from the tangent plane of the support at c, towards the centre, times
     // the radius. On that plane within the resolution, x lies on the support, not between it and the ball.
-    [left, right]
+    sector
+        .contacts
         .iter()
         .all(
-            |&c| match classify((x - c).dot(centre - c), LINEAR_RESOLUTION * radius) {
+            |&c| match classify((x - c).dot(sector.centre - c), LINEAR_RESOLUTION * radius) {
                 Comparison::Greater => true,
                 Comparison::Within | Comparison::Less => false,
             },
         )
-        .then(|| d.length() - radius)
+        .then_some(sector.beyond_ball)
 }
 
 /// The intervals into which [`check_sheet`] divides each curve of the sheet, measuring at their ends: two, the ends and
@@ -4838,9 +4891,14 @@ fn check_sheet(world: &World, sheet: &super::sheet::Sheet) {
 }
 
 /// Part of phase D, here because C7 removes the lost faces: every lost face that is no strip (consumed in C5 or lost
-/// with them) lies in the spandrel of a piece of the round, between its strip and its sheet, which the round removes
-/// (convex) or fills (concave). Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_point`]):
-/// beyond the ball of some piece in its cross section ([`beside_ball`]).
+/// with them) lies beyond the sheet of a piece of the round, which the round removes (convex) or fills (concave).
+/// Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_point`]): beyond the ball of some piece,
+/// in the sector of its cross section ([`ball_sector`]).
+///
+/// Decision: the sector, not the spandrel up to the tangent planes of the supports ([`beside_ball`]). What stands on a
+/// strip goes with it where the sheet passes under it, and it may rise beyond those planes: the end of a boss on the
+/// top of a block, whose rim is rounded with more than the distance of the boss. Rejected: leaving such faces out of
+/// the test, which a lost face would then pass wherever it lies.
 ///
 /// Decision: a lost face outside every spandrel is a wrong decision of C5 and a bug ([`BugKind::Check`] with the face
 /// and the point), not a result: the round of r = 36 of bug report 2026-10-30-010448 took a ball that it cuts in a
@@ -4861,7 +4919,7 @@ fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &
         let x = face.point(face.inner_point());
         if !traced.pieces.iter().any(|piece| {
             // Within the resolution of the sphere of the ball, the point lies on the rim of the spandrel.
-            beside_ball(piece, x).is_some_and(|off| match classify(off, LINEAR_RESOLUTION) {
+            ball_sector(piece, x).is_some_and(|sector| match classify(sector.beyond_ball, LINEAR_RESOLUTION) {
                 Comparison::Within | Comparison::Greater => true,
                 Comparison::Less => false,
             })
@@ -4870,7 +4928,7 @@ fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &
                 BugKind::Check,
                 Module::Operations,
                 vec![face.name().clone()],
-                format!("the blend loses {f:?}, which lies outside every spandrel of the round at {x:?}"),
+                format!("the blend loses {f:?}, which lies beyond no sheet of the round at {x:?}"),
             );
         }
     }

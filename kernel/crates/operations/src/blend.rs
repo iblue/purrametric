@@ -342,7 +342,8 @@ pub enum BlendError {
     Overflow(EdgeId, EdgeId),
     /// A surface or curve would have to grow beyond the end of its range: what, and why the range ends there.
     CannotExtend(ExtendTarget, DomainLimit),
-    /// A group of points or an edge of the sewing would need this tolerance, above the largest local tolerance.
+    /// A corner of the sheet, a group of points or an edge of the sewing would need this tolerance, above the largest
+    /// local tolerance.
     ToleranceExceeded(Vec3, f64),
     /// Two vertices of the body fall into one group of the sewing: the body has a detail below the minimum size.
     BelowMinimumSize(VertexId, VertexId),
@@ -368,7 +369,7 @@ pub enum BlendError {
     /// round keeps. What remains is a ball that touches every support in a pole: the rim of a lens rounded with its
     /// inscribed ball, whose two faces lie whole in the strips and whose piece has no rim. It is also the second
     /// defence for a wrong decision of C5 that loses the rest of a support with the faces it hangs on, so that an empty
-    /// body never passes for a result; the check that every lost face lies in a spandrel of the round names such a
+    /// body never passes for a result; the check that every lost face lies beyond a sheet of the round names such a
     /// decision first where it can. Where the regions of the sheet close by themselves along contact curves that lie on
     /// each other (a ring as thick as wide, a cylinder as high as wide), they are the result and nothing fails.
     ConsumesBody(EdgeId),
