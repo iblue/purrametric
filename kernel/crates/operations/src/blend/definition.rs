@@ -236,7 +236,8 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
             Some(false) => concave += 1,
             None => {
                 zero += 1;
-                inner_zero |= i != 0 && i != CONVEXITY_SAMPLES - 1;
+                // A ring has no ends: its first and last sample are one point inside it.
+                inner_zero |= e.is_ring() || (i != 0 && i != CONVEXITY_SAMPLES - 1);
             }
         }
     }

@@ -7995,12 +7995,6 @@ impl<'w> Builder<'w> {
                 // side. At a pole the ball touches the support in that point alone, which has to lie on it; an apex
                 // touches nothing.
                 if piece.apex_on(side).is_none() && !on_support(self.world, piece.contact_at_end(side, 0)) {
-                    eprintln!(
-                        "SITE loop_of side {side} at {:?} contact_at_end {:?} support {:?}",
-                        piece.contact_at_end(side, 0),
-                        piece.supports,
-                        piece.range
-                    );
                     return Err(BlendError::Unsupported(BlendUnsupported::Surface(piece.edge)));
                 }
                 continue;

@@ -832,7 +832,7 @@ impl BlendSurface {
         if let BlendStart::RunOuts(r) = start {
             for (k, end) in r.ends.iter().enumerate() {
                 if let Some(seeds) = end
-                    && surface.offset_collapses(*seeds)
+                    && surface.offset_collapses(if k == 0 { t0 } else { t1 }, *seeds)
                 {
                     return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
                 }
@@ -862,16 +862,16 @@ impl BlendSurface {
         }
     }
 
-    /// Whether the ball at a run-out has no neighbours: at the point of the parameters `seeds` the offset of a support by
-    /// the radius collapses to a curve, the centre of curvature of a cylinder or a sphere of the radius of the ball. A mitre
+    /// Whether the ball at the run-out at `end` has no neighbours: at the point of the parameters `seeds` the offset of a
+    /// support by the radius there collapses to a curve, the centre of curvature of a cylinder or a sphere of the radius of the ball. A mitre
     /// of two rounds of the radius of the blend has such an end, the offsets of both being their axes; every ball then
     /// lies on one point of the axes, and there is no path of the centre to march along. Asked first, since it costs two
     /// evaluations against the failed Newtons of the continuation in the radius.
     ///
     /// # Cost
     /// An evaluation of each support with its first derivatives.
-    fn offset_collapses(&self, seeds: [Vec2; 2]) -> bool {
-        let Ok(r) = self.radius(self.t0) else {
+    fn offset_collapses(&self, end: f64, seeds: [Vec2; 2]) -> bool {
+        let Ok(r) = self.radius(end) else {
             return false;
         };
         [0, 1].into_iter().any(|side| {
