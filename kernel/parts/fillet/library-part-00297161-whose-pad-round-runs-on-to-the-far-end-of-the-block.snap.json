@@ -379,14 +379,14 @@
       "feature": "Extrude 5",
       "counters": {
         "CandidatePairs": 52,
-        "Classifications": 336,
-        "CurveEvaluations": 16206,
+        "Classifications": 343,
+        "CurveEvaluations": 16227,
         "CurveSurfaceIntersections": 24,
         "FaceIntersections": 11,
         "LeafCopies": 13,
-        "Projections": 1069,
-        "QuadratureIntervals": 87,
-        "SurfaceEvaluations": 15412,
+        "Projections": 1074,
+        "QuadratureIntervals": 115,
+        "SurfaceEvaluations": 15428,
         "SurfaceIntersections": 11
       }
     }
