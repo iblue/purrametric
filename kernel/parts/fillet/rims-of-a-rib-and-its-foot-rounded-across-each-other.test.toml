@@ -1,0 +1,14 @@
+description = "Library part 00498825: a thin curved rib on a bar, every rim rounded with r = 0.5. A chain of rims ended where a rim that is rounded itself continues the edge of its support, and took the continuation of that edge for the cap of the blend. A rounded edge caps nothing: the two blends cut each other."
+
+# Checked against the reference of the library part: count, volume, area and centroid agree (Correct in the audit).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 28
+edges = 66
+vertices = 40
+genus = 0
+volume = 1068.8842610093388
+area = 1396.847462507753
+centroid = [-28.067758888254843, -3.0, 1.8911904202954448]

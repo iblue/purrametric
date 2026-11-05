@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 5,
     "name": "Fillet 6",
-    "error": "Operation.Blend.NotManifold"
+    "error": "Operation.Blend.NoCap"
   },
   "hash": "0999ca2767ffcc34",
   "bodies": [
@@ -100,21 +100,15 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "Classifications": 37,
-        "CurveEvaluations": 49011,
-        "CurveSurfaceIntersections": 119,
-        "Fits": 14,
-        "LeafCopies": 9,
-        "MarchingSteps": 768,
-        "NewtonSolves": 12471,
-        "NewtonSteps": 7621,
-        "NotConverged": 184,
-        "Projections": 12761,
-        "QuadratureIntervals": 182,
-        "RootSteps": 98813,
-        "SubdivisionPairs": 2365,
-        "SurfaceEvaluations": 57685,
-        "SurfaceIntersections": 3
+        "Classifications": 18,
+        "CurveEvaluations": 15041,
+        "Fits": 10,
+        "NewtonSolves": 1186,
+        "NewtonSteps": 1379,
+        "Projections": 1560,
+        "QuadratureIntervals": 102,
+        "RootSteps": 1473,
+        "SurfaceEvaluations": 18278
       }
     }
   ]

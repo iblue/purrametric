@@ -5886,6 +5886,10 @@ impl<'w> Builder<'w> {
             // Its line lies along the extension of the chain: its continuation caps nothing.
             return Ok(None);
         }
+        if self.chains.iter().any(|c| c.edges.contains(&e.id())) {
+            // Rounded itself: no face grows along its continuation, the two blends cut each other instead.
+            return Ok(None);
+        }
         let at_start = e.start().is_some_and(|x| x.id() == v);
         let s_v = if at_start { e.t0() } else { e.t1() };
         let length = self
