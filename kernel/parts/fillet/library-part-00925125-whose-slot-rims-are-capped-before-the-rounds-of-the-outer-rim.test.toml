@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00925125: a plate 9.525 thick with two slots, every rim rounded with r = 5.08 on both faces. The contact curves of the slot rims stay on the face beyond the wall that ends the slot, run on to the rounded outer rim and meet the contact curves of its rounds. The continuation of the edge at the vertex caps them before that meeting, and the ball that finds no cross section on the round of the outer rim, beyond the cap, does not matter."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 50
+vertices = 32
+genus = 2
+volume = 62845.226586751494
+area = 17245.721777520954
+centroid = [-0.0000000000000058666115822091, -0.000000000000003552713678800501, 4.759774260303112]

@@ -2402,6 +2402,12 @@ fn change_supports(
             contacts: piece.contacts.clone(),
             apex: piece.apex,
         };
+        if beyond.is_empty() {
+            // No cross section behind the change, beyond the end of the chain: the piece ends at it, and is asked again
+            // over that range.
+            traced[i] = kept;
+            continue;
+        }
         let parts: Vec<TracedPiece> = if upper {
             std::iter::once(kept).chain(beyond).collect()
         } else {
@@ -2794,7 +2800,19 @@ fn walk_beyond(
                 break;
             }
         }
-        let reaching = reaching.ok_or_else(|| failed.clone())?;
+        // Beyond the end of the chain, where no cross section stands right behind the change (the rim of a top beyond the
+        // cap of the round, whose contact curve would run onto the round of that rim, which the ball does not fit): the
+        // sheet ends at the change, and the segments decide whether the faces at the vertex cap it before.
+        let Some(reaching) = reaching else {
+            if !matches!(failed, BlendError::CannotExtend(..)) {
+                return Err(failed);
+            }
+            bounded.insert((piece.edge, usize::from(upper)), DomainLimit::NoSection);
+            return Ok(Beyond {
+                pieces: out,
+                last: None,
+            });
+        };
         let asked = changes(world, rules, &reaching, false)?;
         let next = next_change(&asked, at.t, leaving, ahead);
         let Some(next) = next else {
@@ -3350,7 +3368,7 @@ fn cliff_end(world: &World, piece: &TracedPiece, side: usize, edge: EdgeId) -> O
 /// Invariant: `last` holds the answer of [`changes`] for the last of `pieces` where the walk asked it, as it is.
 /// Established by [`walk_beyond`].
 struct Beyond {
-    /// The pieces, at least one.
+    /// The pieces; none where no cross section stands behind the change, beyond the end of the chain.
     pieces: Vec<TracedPiece>,
     /// The changes of the last piece, where the walk asked for them to find that no further change follows.
     last: Option<Changes>,
@@ -4802,15 +4820,20 @@ impl<'w> Builder<'w> {
             // Beyond the end of the chain by more than the parameter resolution; within it, at the end.
             let outwards = if k == 0 { Comparison::Less } else { Comparison::Greater };
             let outward = |t: f64| compare_parameters(t, end) == outwards;
-            if meets.iter().any(|m| inside(a, b, m.t) && outward(m.t)) {
-                // The contact curve of another blend meets this one beyond the end of the chain: a mitre or a notch
-                // between the blends decides there.
-                continue;
-            }
+            // The contact curve of another blend that meets this one beyond the end of the chain bounds the stretch: a
+            // mitre or a notch between the blends decides there, and a continuation nearer than that caps the blend
+            // before it (the rim of a slot in a plate whose outer rim is rounded too, the contact curves meeting beyond
+            // the wall that ends the slot).
             let places = crossings
                 .iter()
                 .filter(|c| crosses_within(c, (a, b)))
-                .map(|c| (c.t0, c.t1));
+                .map(|c| (c.t0, c.t1))
+                .chain(
+                    meets
+                        .iter()
+                        .filter(|m| inside(a, b, m.t) && outward(m.t))
+                        .map(|m| (m.t, m.t)),
+                );
             // The stretch of the contact curve that holds the end of the chain: between the last place that ends at
             // or before it (within the parameter resolution, at it) and the first that begins beyond it.
             let (mut lo, mut hi) = (a, b);
