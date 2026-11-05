@@ -987,6 +987,11 @@ impl Builder<'_> {
     /// `true`, the program leaves the overflow to the defaults of its system, which resolve it by the convexity of the
     /// overflowed edge as the blend does, [`Overflow::ByConvexity`].
     ///
+    /// `tangentPropagation` propagates only when the program says `true`: a parameter the program leaves out is unset,
+    /// which the language reads as false, and no program of the library writes `false`. Library part 00513087 shows it:
+    /// its two rounds of radius 5 without the parameter are two cylinders in the reference, and propagated they run on
+    /// over the arcs of an earlier round into a pocket.
+    ///
     /// A conic cross section, variable radii, a partial fillet and settings per vertex are unsupported, each with its
     /// own reason; chamfers are another operation.
     fn fillet(&mut self, args: &[Expr]) -> Step {
@@ -1021,7 +1026,7 @@ impl Builder<'_> {
             .get("radius")
             .and_then(Expr::number)
             .ok_or_else(|| syntax("the radius of a fillet"))?;
-        let propagate = map.get("tangentPropagation") != Some(&Expr::Bool(false));
+        let propagate = map.get("tangentPropagation") == Some(&Expr::Bool(true));
         let Some(Expr::Call(f, union)) = map.get("entities") else {
             return Err(syntax("the entities of a fillet"));
         };
