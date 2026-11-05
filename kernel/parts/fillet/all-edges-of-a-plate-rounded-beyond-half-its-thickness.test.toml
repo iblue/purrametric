@@ -1,0 +1,5 @@
+description = "A plate of 110 × 210 × 10 with all twelve edges rounded with r = 5.05, a little more than half its thickness: the blends of the short edges would end at both corners before they reach the other, with the two spheres apart. Expected for now: the clean failure Operation.Blend.CornerFailed, unlike at exactly half the thickness, where the spheres are one."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.CornerFailed"

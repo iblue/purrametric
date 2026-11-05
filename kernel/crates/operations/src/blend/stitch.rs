@@ -2696,10 +2696,19 @@ fn strips(
             .filter(|c| members.contains(&c.pieces[0]))
             .filter_map(|c| c.inherited.as_ref())
             .collect();
+        // The edges of blends without extent at the corners of the run, and with them their faces: the tip of a tooth
+        // rounded all around lies in the strips though no blend left runs along an edge of it.
+        let vanished: Vec<EdgeId> = traced
+            .corners
+            .iter()
+            .filter(|c| members.contains(&c.pieces[0]))
+            .flat_map(|c| c.vanished.iter().copied())
+            .collect();
         let allowed: BTreeSet<FaceId> = members
             .iter()
             .flat_map(|&p| traced.pieces[p].supports)
             .chain(inherited.iter().flat_map(|i| i.faces))
+            .chain(vanished.iter().flat_map(|&e| world.edge(e).faces().map(|f| f.id())))
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())
             .filter(|&f| world.faces().try_get(f).is_some())
             .collect();
@@ -2707,12 +2716,14 @@ fn strips(
             .iter()
             .map(|&p| traced.pieces[p].edge)
             .chain(inherited.iter().map(|i| i.edge))
+            .chain(vanished.iter().copied())
             .flat_map(|e| pieces_of(split_pieces, e))
             .collect();
         let mut stack: Vec<FaceId> = members
             .iter()
             .map(|&p| traced.pieces[p].edge)
             .chain(inherited.iter().map(|i| i.edge))
+            .chain(vanished.iter().copied())
             .flat_map(|e| world.edge(e).faces().map(|f| f.id()))
             .collect();
         let mut seen: BTreeSet<FaceId> = BTreeSet::new();
