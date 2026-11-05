@@ -2903,6 +2903,7 @@ fn cliff_from_start(
     };
     let u = (over.lo() + over.hi()) / 2.0;
     let chain = &chains[piece.chain];
+    let mut off_its_support = None;
     for side in 0..2 {
         let (Some(contact), None) = (&piece.contacts[side], piece.rolls_on[side]) else {
             continue;
@@ -2976,10 +2977,25 @@ fn cliff_from_start(
             reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
         });
         if let Some(Some(blended)) = whole {
-            return Ok(rolled_part(piece, blended, piece.range, piece.supports, rolls_on).ok());
+            let Ok(part) = rolled_part(piece, blended, piece.range, piece.supports, rolls_on) else {
+                return Ok(None);
+            };
+            // Decision: of the two sides, where the contact curves of both lie beyond their supports, the ball that
+            // stands on the support it keeps. A round wider than both faces of its edge has two such balls: the one on
+            // the wall through the edge of the top, and the one on the top through the far edge of the wall. Only the
+            // first touches a face, and it is what the reference of library part 00395916 holds (r = 227.7 on a wall
+            // 105.6 high below a top 18.8 wide). Rejected: the first side that gives a ball, which took the second and
+            // lost the wall and the faces beyond its far edge.
+            let stands = part.contacts[kept]
+                .as_ref()
+                .is_none_or(|c| on_support(world, (part.supports[kept], c.on_support.eval(u))));
+            if stands {
+                return Ok(Some(part));
+            }
+            off_its_support.get_or_insert(part);
         }
     }
-    Ok(None)
+    Ok(off_its_support)
 }
 
 /// The places on the way from `from` to `target` at distances that double from `first`, and `target` last.

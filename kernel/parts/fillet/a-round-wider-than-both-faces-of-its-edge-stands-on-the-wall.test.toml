@@ -1,0 +1,13 @@
+# Checked by hand: the section is the rectangle less the spandrel of the first round and the region under the arc of radius 227.73 from the rim of that round to the wall, tangent to the wall at z = 15.02 as in the reference: its length times that gives 439666.4954.
+description = "A block 101.6 × 48 × 105.6 whose top narrows to 18.8 between a round of r = 29.25 and the wall of its other long edge, which is rounded with r = 227.7, the first features of library part 00395916. The contact curves of both faces lie beyond them. Of the two balls that a cliff edge gives, the one that stands on a face rolls on the rim of the first round and touches the wall at z = 15, as in the reference of the part; the other, on the top through the far edge of the wall, would touch nothing."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 439666.49536078324
+area = 36935.64601014422
+centroid = [9.801752865313812, 22.382105919098073, 46.912459248397305]
