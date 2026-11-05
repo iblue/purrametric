@@ -59,8 +59,8 @@
       "counters": {
         "Classifications": 7,
         "CurveEvaluations": 316,
-        "Projections": 121,
-        "SurfaceEvaluations": 23,
+        "Projections": 126,
+        "SurfaceEvaluations": 28,
         "SurfaceIntersections": 3
       }
     }
