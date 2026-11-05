@@ -337,7 +337,8 @@ pub enum BlendError {
     /// inscribed ball, whose two faces lie whole in the strips and whose piece has no rim. It is also the second defence
     /// for a wrong decision of C5 that loses the rest of a support with the faces it hangs on, so that an empty body
     /// never passes for a result; the check that every lost face lies in a spandrel of the round names such a decision
-    /// first where it can.
+    /// first where it can. Where the regions of the sheet close by themselves along contact curves that lie on each
+    /// other (a ring as thick as wide, a cylinder as high as wide), they are the result and nothing fails.
     ConsumesBody(EdgeId),
     /// The round along the edge takes all the material that joins two parts of the body: the result falls apart into
     /// pieces that share no edge, more shells than the body had. A body is one connected piece, so the radius does not

@@ -1100,7 +1100,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // of r = 330 of an edge of two united balls of r = 72 and 78 went on with no face left and no region chosen, an
     // empty body that the check after the blend took for a bug. Rejected: TooBig, which names the place where no ball
     // fits; here the ball fits everywhere, and only the body is too small for it.
-    if world.body(body).faces().all(|f| lost.contains(&f.id())) {
+    //
+    // Decision: unless the regions close by themselves. Where the contact curves of the rounds lie on each other on
+    // every support (a plate as thick as the width of its ring and as twice the radius, a cylinder as high as wide),
+    // every face lies in the strips and the regions, sewn to each other along those curves, are the whole result: a
+    // tube or a ball. Library parts 00289437, 00655116 and 00706119 hold these shapes.
+    let consumed = world.body(body).faces().all(|f| lost.contains(&f.id()));
+    // No region with a rim to sew: a ball that touches every support in a pole has nothing to bound (the rim of a lens
+    // rounded with its inscribed ball).
+    if consumed && all_regions.iter().all(|r| r.loops.is_empty()) {
         let first = traced.pieces.first().expect("a blend with strips has pieces");
         return Err(BlendError::ConsumesBody(first.edge));
     }
@@ -1153,6 +1161,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         &free_edges,
         &edge_ranges,
     );
+    let chosen = if consumed {
+        let first = traced.pieces.first().expect("a blend with strips has pieces");
+        match chosen {
+            Ok(c) if c.iter().any(|&stays| stays) => Ok(c),
+            _ => return Err(BlendError::ConsumesBody(first.edge)),
+        }
+    } else {
+        chosen
+    };
     let stays = chosen.as_deref().ok();
     if let Some(f) = broken_into(world, traced, (&all_regions, stays), &lost, &cuts, &on_paths) {
         return Err(BlendError::Breakthrough(f));
@@ -1199,10 +1216,18 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .flatten()
                 .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
         };
+        // With every face of the body lost the first region starts the shell that the lost faces left empty.
+        let start = |world: &World| {
+            consumed
+                .then(|| world.body(body).shells().next().map(|s| s.id()))
+                .flatten()
+                .filter(|_| world.body(body).faces().next().is_none())
+        };
         let Some((at, shell)) = pending
             .iter()
             .enumerate()
             .find_map(|(at, &k)| shell_of(k).map(|shell| (at, shell)))
+            .or_else(|| start(world).map(|shell| (0, shell)))
         else {
             // The rest borders nothing that stays: it would be a shell of its own.
             let first = traced.pieces.first().expect("a blend with regions has pieces");
@@ -3860,6 +3885,7 @@ fn choose(
     free_edges: &BTreeSet<EdgeId>,
     edge_ranges: &[(f64, f64)],
 ) -> Result<Vec<bool>, BlendError> {
+    let consumed = world.body(body).faces().all(|f| lost.contains(&f.id()));
     // None: undecided.
     let mut state: Vec<Option<bool>> = vec![None; regions.len()];
     for (k, r) in regions.iter().enumerate() {
@@ -3978,6 +4004,16 @@ fn choose(
                     }
                 }
             }
+        }
+        // With no face of the body left nothing asks for a region at its edges: a region not excluded above stays, as
+        // the start of a result that closes by itself, and every edge of it asks for the rest. A wrong start does not
+        // come out at two lanes per edge and fails below.
+        if !changed
+            && consumed
+            && let Some(k) = state.iter().position(Option::is_none)
+        {
+            state[k] = Some(true);
+            changed = true;
         }
     }
     let mut wrong = Vec::new();
