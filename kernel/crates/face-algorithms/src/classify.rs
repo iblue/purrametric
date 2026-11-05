@@ -97,11 +97,13 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
             let surface = source.surface();
             let range = source.uv_box().union(&Box2::from_points([uv]));
             let domain = surface.domain(range).range;
-            // Derivative bounds require the whole rectangle, including the point being classified, in the domain.
-            if !domain.contains(range.min) || !domain.contains(range.max) {
+            // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface that
+            // ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond it, by
+            // what the hull of a fitted lane overshoots: the bound over the part in the domain serves the paths in it.
+            if !domain.contains(uv) {
                 return None;
             }
-            let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(range)?)?;
+            let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(domain)?)?;
             match compare_parameters(tol, 0.0) {
                 Comparison::Less | Comparison::Within => return None,
                 Comparison::Greater => {}

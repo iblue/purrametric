@@ -888,7 +888,9 @@ impl Surface {
         start: BlendStart,
         opening: Option<Vec3>,
     ) -> Result<Blended, BlendSurfaceError> {
-        let declined = if on_supports {
+        // A blend that folds keeps the opening of its edge along it, so the supports do not become tangent at its end.
+        let runs_out = matches!(start, BlendStart::RunOuts(_));
+        let declined = if on_supports && !runs_out {
             match Surface::fold(left, right, section, edge, t0, t1, opening) {
                 Ok(folded) => return folded,
                 Err(why) => why,

@@ -1854,7 +1854,10 @@ fn cut_pieces(
                 continue;
             }
             let (ci, cj) = (curves_of(i), curves_of(j));
-            if joined_closely(world, traced, i, j) || touch_only_at_a_corner(traced, i, j, &ci, &cj) {
+            if joined_closely(world, traced, i, j)
+                || touch_only_at_a_corner(traced, i, j, &ci, &cj)
+                || touch_only_at_a_run_out(traced, (i, j), (&ci, &cj), events, points)
+            {
                 continue;
             }
             let mut through: Vec<(Vec3, usize)> = Vec::new();
@@ -2493,7 +2496,11 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
             .iter()
             .filter_map(|e| match *e {
                 PieceEnd::Corner(c) => Some(c),
-                PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => None,
+                PieceEnd::Joint(..)
+                | PieceEnd::Open(_)
+                | PieceEnd::Section
+                | PieceEnd::RunOut(_)
+                | PieceEnd::Around => None,
             })
             .collect()
     };
@@ -2510,6 +2517,47 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
         let corner = &sheet.corners[k];
         touches.iter().any(|t| t.coincides(corner.position, corner.tol))
     })
+}
+
+/// Whether the pieces `i` and `j` only touch where both run out at one vertex: their bands close in that point, and no
+/// rim of one meets the other anywhere else ([`rim_events`]). A cut of the two would be a branch with an end on a rim,
+/// so where no rim is met there is no cut, and both surfaces are tangent to the one plane of the supports in that point,
+/// where an intersection would only fail to converge.
+///
+/// # Cost
+/// O(rims of both, events on them).
+fn touch_only_at_a_run_out(
+    traced: &Traced,
+    (i, j): (usize, usize),
+    (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
+    points: &[SewPoint],
+) -> bool {
+    let vertices = |p: usize| -> Vec<VertexId> {
+        traced.ends[p]
+            .iter()
+            .filter_map(|e| match *e {
+                PieceEnd::RunOut(v) => Some(v),
+                PieceEnd::Joint(..)
+                | PieceEnd::Open(_)
+                | PieceEnd::Section
+                | PieceEnd::Corner(_)
+                | PieceEnd::Around => None,
+            })
+            .collect()
+    };
+    let (mine, theirs) = (vertices(i), vertices(j));
+    if !mine.iter().any(|v| theirs.contains(v)) {
+        return false;
+    }
+    let met = |rims: &BTreeSet<usize>, other: usize| {
+        rims.iter().any(|&rim| {
+            events
+                .get(&(other, rim))
+                .is_some_and(|found| found.iter().any(|&q| points[q].hint))
+        })
+    };
+    !met(ci, j) && !met(cj, i)
 }
 
 /// The cross sections in which the blends `i` and `j` touch: where both end at a joint of their chains, on one circle.

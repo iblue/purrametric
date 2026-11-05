@@ -56,9 +56,10 @@ use pm_geometric_algorithms::{
     SurfaceIntersection,
 };
 use pm_geometry::{
-    BLEND_MARCH_HALVINGS, BandApex, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended,
-    Circle, ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane,
-    Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
+    BLEND_MARCH_HALVINGS, BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface,
+    BlendSurfaceError, Blended, Circle, ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2,
+    PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry,
+    covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
@@ -246,6 +247,8 @@ pub(super) struct EdgeBlended {
     /// Where the band crosses the axis of its folded blend, beyond which it folds: the band is trimmed there where
     /// the chain goes on at both ends of the edge ([`trimmed_folds`]).
     pub apex: Option<BandApex>,
+    /// Per end of the edge, whether the supports become tangent there and the band closes in a point.
+    pub run_outs: [bool; 2],
 }
 
 /// The blend of one edge of a chain, B1: [`Surface::blend`] with the faces of the edge as supports, the edge, the
@@ -267,23 +270,16 @@ pub(super) struct EdgeBlended {
 pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Result<EdgeBlended, BlendError> {
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, chain.convex);
-    let support = |lane: LaneRef<'_>| {
-        BlendSupport::Surface(
-            lane.face().surface().clone(),
-            centre_side(lane.face().facing(), chain.convex),
-        )
-    };
-    let blended = Surface::blend_opening(
-        &support(left),
-        &support(right),
-        &chain.section,
-        e.curve(),
-        (e.t0(), e.t1()),
-        true,
-        BlendStart::Edge([left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())]),
-        Some(left.inward(e.t0()) + right.inward(e.t0())),
-    )
-    .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
+    let run_outs = chain.run_outs[&edge];
+    let blended = edge_blend(world, edge, &chain.section, chain.convex, run_outs).map_err(
+        |BlendSurfaceError::NoSection(t)| {
+            if run_outs == [false, false] {
+                BlendError::TooBig(edge, t)
+            } else {
+                BlendError::Unsupported(BlendUnsupported::RunOut(edge))
+            }
+        },
+    )?;
     let apex = match blended.band_folds(e.t0(), e.t1()) {
         None => None,
         Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
@@ -293,7 +289,53 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
         faces: [left.face().id(), right.face().id()],
         lanes: [left.id(), right.id()],
         apex,
+        run_outs,
     })
+}
+
+/// The surface of the blend of `edge` with the cross section `section` ([`blend_of_edge`]), whose supports become tangent
+/// at the ends `run_outs` of the edge.
+///
+/// # Preconditions
+/// The edge passed the checks of phase A, which found its opening and `run_outs`.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] where there is no cross section.
+///
+/// # Cost
+/// Folded O(1); otherwise the fit of the blend surface over the edge.
+pub(super) fn edge_blend(
+    world: &World,
+    edge: EdgeId,
+    section: &Arc<BlendSection>,
+    convex: bool,
+    run_outs: [bool; 2],
+) -> Result<Blended, BlendSurfaceError> {
+    let e = world.edge(edge);
+    let [left, right] = support_lanes(e, convex);
+    let support = |lane: LaneRef<'_>| {
+        BlendSupport::Surface(lane.face().surface().clone(), centre_side(lane.face().facing(), convex))
+    };
+    let seeds = |t: f64| [left.pcurve().eval(t), right.pcurve().eval(t)];
+    let start = if run_outs == [false, false] {
+        BlendStart::Edge(seeds(e.t0()))
+    } else {
+        let middle = (e.t0() + e.t1()) / 2.0;
+        BlendStart::RunOuts(BlendRunOuts {
+            start: (middle, seeds(middle)),
+            ends: [run_outs[0].then(|| seeds(e.t0())), run_outs[1].then(|| seeds(e.t1()))],
+        })
+    };
+    Surface::blend_opening(
+        &support(left),
+        &support(right),
+        section,
+        e.curve(),
+        (e.t0(), e.t1()),
+        true,
+        start,
+        Some(left.inward(e.t0()) + right.inward(e.t0())),
+    )
 }
 
 /// The lanes of the blended edge `e` in its supports, left and right ([`SupportSide`]): the face of the lane along the
@@ -428,12 +470,21 @@ impl TracedPiece {
         }
         if !self.is_ring() {
             for (end, ue) in [(0, a), (1, b)] {
+                // At a run-out both contact points lie at the shoulder, and their fits in either order.
+                let (vl, vr) = (v_at(0, ue), v_at(1, ue));
                 let v = clamp_exact(
                     place.y,
-                    v_at(0, ue),
-                    v_at(1, ue),
-                    "a place on the cross section clamped between its contact points, the left one below the right \
-                     one by the invariant of the blend",
+                    smaller_exact(
+                        vl,
+                        vr,
+                        "the places of two contact points, the left one below by the invariant",
+                    ),
+                    larger_exact(
+                        vl,
+                        vr,
+                        "the places of two contact points, the right one above by the invariant",
+                    ),
+                    "a place on the cross section clamped between its contact points",
                 );
                 near(x.dist(at(ue, v)) - LINEAR_RESOLUTION, PieceRim::End(end));
             }
@@ -1317,6 +1368,9 @@ pub(super) enum PieceEnd {
     /// section through the centre of the sphere there, a great circle of the sphere, which it shares with the corner
     /// face; no extension beyond it.
     Corner(usize),
+    /// The supports become tangent at the vertex at this end of the edge: the contact curves meet there, the band
+    /// closes in a point, and the piece has no cross curve and reaches no further.
+    RunOut(VertexId),
     /// The edge is a ring: the piece closes on itself, its end is its start.
     Around,
 }
@@ -1703,7 +1757,7 @@ fn merge_corners_of_vanished_blends(
         match *end {
             PieceEnd::Corner(c) => *end = PieceEnd::Corner(new_index[c]),
             PieceEnd::Joint(j, k) => *end = PieceEnd::Joint(piece_index[j], k),
-            PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Around => {}
+            PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::RunOut(_) | PieceEnd::Around => {}
         }
     }
     *corner_at = corner_at
@@ -2210,7 +2264,7 @@ fn trace_reaching(
         blends.push(blend_of_edge(world, edge, &chains[c])?);
     }
     let mut ends: Vec<[PieceEnd; 2]> = Vec::with_capacity(edges.len());
-    for &(c, edge) in &edges {
+    for (i, &(c, edge)) in edges.iter().enumerate() {
         let e = world.edge(edge);
         if e.is_ring() {
             ends.push([PieceEnd::Around; 2]);
@@ -2230,7 +2284,13 @@ fn trace_reaching(
                 .expect("an edge that is no ring has vertices")
                 .id()
         };
-        ends.push([0, 1].map(|k| at[k].unwrap_or(PieceEnd::Open(vertex(k)))));
+        ends.push([0, 1].map(|k| {
+            at[k].unwrap_or(if blends[i].run_outs[k] {
+                PieceEnd::RunOut(vertex(k))
+            } else {
+                PieceEnd::Open(vertex(k))
+            })
+        }));
     }
     trimmed_folds(world, &edges, &blends, &ends)?;
     // B5, the corners: per vertex where three or more chains end, a sphere where one fits. The ends there end at
@@ -2242,7 +2302,9 @@ fn trace_reaching(
         .flatten()
         .filter_map(|e| match *e {
             PieceEnd::Open(v) => Some(v),
-            PieceEnd::Joint(..) | PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => None,
+            PieceEnd::Joint(..) | PieceEnd::Section | PieceEnd::RunOut(_) | PieceEnd::Corner(_) | PieceEnd::Around => {
+                None
+            }
         })
         .collect();
     for v in open {
@@ -2569,7 +2631,12 @@ fn beyond_joints(
                 .coincides(own.contact_point(si, v), tol)
                 .then_some(u)
         }
-        PieceEnd::Joint(..) | PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => None,
+        PieceEnd::Joint(..)
+        | PieceEnd::Open(_)
+        | PieceEnd::Section
+        | PieceEnd::RunOut(_)
+        | PieceEnd::Corner(_)
+        | PieceEnd::Around => None,
     };
     let reach = |u: f64| other.contact(sj).curve.parameter_reach(u, MIN_FEATURE_FACTOR * tol);
     let (mut s0, mut s1) = other.range;
@@ -4597,7 +4664,11 @@ impl<'w> Builder<'w> {
                 let at_apex = piece.apex.map(|a| a.side.index()).or(fold.map(|f| f.side));
                 let shared = match ends[i][k] {
                     PieceEnd::Joint(j, kj) => joints.get(&(j, kj)).map(|&curve| (curve, j, kj)),
-                    PieceEnd::Open(_) | PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => None,
+                    PieceEnd::Open(_)
+                    | PieceEnd::Section
+                    | PieceEnd::RunOut(_)
+                    | PieceEnd::Corner(_)
+                    | PieceEnd::Around => None,
                 };
                 if let Some((curve, j, kj)) = shared {
                     // Both ends at their start or both at their end: the edges run against each other, and v of one
@@ -4699,6 +4770,7 @@ impl<'w> Builder<'w> {
                             }
                         }
                         PieceEnd::Section => sections[&(i, k)].on[side],
+                        PieceEnd::RunOut(v) => CornerOn::Vertex(v),
                         PieceEnd::Corner(c) if spheres[c].inherited.is_some() => {
                             let inherited = spheres[c].inherited.as_ref().expect("the corner has earlier rounds");
                             inherited
@@ -4726,6 +4798,8 @@ impl<'w> Builder<'w> {
                     PieceEnd::Joint(..) | PieceEnd::Corner(_) => SheetCurveKind::Cross,
                     PieceEnd::Section => SheetCurveKind::Section,
                     PieceEnd::Open(_) | PieceEnd::Around => SheetCurveKind::Free,
+                    // The contact curves meet at the vertex: no cross curve closes the band there.
+                    PieceEnd::RunOut(_) => continue,
                 };
                 let Some(f) = fold else {
                     let curve = self.cross_curve(piece, u, corners[k], kind);
@@ -5273,7 +5347,7 @@ impl<'w> Builder<'w> {
             let continues = match piece_ends[k] {
                 PieceEnd::Open(_) => true,
                 PieceEnd::Joint(q, _) => others[q].edge == piece.edge,
-                PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => false,
+                PieceEnd::Section | PieceEnd::RunOut(_) | PieceEnd::Corner(_) | PieceEnd::Around => false,
             };
             if !continues {
                 return None;
@@ -8239,7 +8313,7 @@ fn reaches_end(pieces: &[TracedPiece], ends: &[[PieceEnd; 2]], p: usize, k: usiz
     match ends[p][k] {
         PieceEnd::Open(_) => true,
         PieceEnd::Joint(q, _) => pieces[q].edge == pieces[p].edge,
-        PieceEnd::Section | PieceEnd::Corner(_) | PieceEnd::Around => false,
+        PieceEnd::Section | PieceEnd::RunOut(_) | PieceEnd::Corner(_) | PieceEnd::Around => false,
     }
 }
 

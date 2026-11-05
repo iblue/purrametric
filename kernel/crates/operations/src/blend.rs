@@ -55,8 +55,9 @@
 //!   at corners around its period; a contact point at a pole outside its support, or a ball that rolls along a cliff
 //!   edge while another contact curve meets it, stays [`BlendUnsupported::Ring`]. A ring edge whose contact curves stay
 //!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
-//! - **Runouts** ([`BlendUnsupported::RunOut`]): the closed form of the cross section where the supports become
-//!   tangent.
+//! - **Runouts** where the supports become tangent at an end of an edge (`PieceEnd::RunOut`): the contact curves meet in
+//!   the vertex, and the band closes there. An edge whose opening vanishes or changes its sign inside it would have to be
+//!   split at that point ([`BlendUnsupported::RunOut`]).
 //! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
 //!   lemon torus or a sphere between two joints of its chain (an arc more tightly curved than the radius): the band
 //!   ends at its apex on the axis and the blends beside it meet each other below it (`trace::trimmed_folds`). Where

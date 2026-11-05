@@ -15,6 +15,7 @@ use pm_numerics::{
 };
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
+use super::trace::edge_blend;
 use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
 
 /// A chain of edges the blend treats as one: tangential at every vertex inside, of one convexity and one cross
@@ -40,6 +41,9 @@ pub(super) struct Chain {
     /// Per end of an edge of the chain where the chain ends although an edge continues it there, which propagation
     /// admitted but whose own check failed: that failure, the reason why the chain does not go on ([`grow`]).
     pub refused: BTreeMap<End, BlendError>,
+    /// Per edge of the chain, whether the supports become tangent at its start and at its end ([`check`]). Ends listed
+    /// here are no ends of the chain to continue; they close in a point.
+    pub run_outs: BTreeMap<EdgeId, [bool; 2]>,
 }
 
 impl Chain {
@@ -110,6 +114,8 @@ pub(super) struct Joint {
 /// rule of tangency.
 #[derive(Clone, Copy, Debug)]
 struct Opening {
+    /// Whether the supports become tangent at the start and at the end of the edge.
+    run_outs: [bool; 2],
     convex: bool,
 }
 
@@ -130,7 +136,8 @@ struct Chosen {
 /// # Errors
 /// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`] and [`BlendError::SmoothEdge`] for an edge of a chain
 /// without `skip_unblendable`; [`BlendError::TooSmall`]; [`BlendError::ChainConflict`] where chains of different
-/// cross sections continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth.
+/// cross sections continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth or changes
+/// its sign inside it, where it would have to be split at that point.
 ///
 /// # Cost
 /// Per edge [`CONVEXITY_SAMPLES`] + 1 openings; per vertex of a chain the openings and tangents of its edges.
@@ -204,7 +211,6 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
     if e.is_smooth() {
         return Err(BlendError::SmoothEdge(edge));
     }
-    let tol = e.tolerance();
     let largest = e.largest_tolerance();
     // A measured length: within the tolerance (of the edge and its vertices) of the minimum size it does not surely
     // reach it, and fails as below it.
@@ -216,22 +222,45 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
     let mut convex = 0usize;
     let mut concave = 0usize;
     let mut zero = 0usize;
-    for t in part_bounds(t0, t1, CONVEXITY_SAMPLES - 1) {
-        // Within the tolerance of the edge the opening is zero: the contact points lie closer than it.
-        let opens = |angle: f64| classify(angle * radius, tol) == Comparison::Greater;
-        match e.convexity(t) {
-            Convexity::Convex(angle) if opens(angle) => convex += 1,
-            Convexity::Concave(angle) if opens(angle) => concave += 1,
-            _ => zero += 1,
+    let mut inner_zero = false;
+    let mut ends_open = [None, None];
+    for (i, t) in part_bounds(t0, t1, CONVEXITY_SAMPLES - 1).enumerate() {
+        let opening = opening_at(e, t, radius);
+        if i == 0 {
+            ends_open[0] = opening;
+        } else if i == CONVEXITY_SAMPLES - 1 {
+            ends_open[1] = opening;
+        }
+        match opening {
+            Some(true) => convex += 1,
+            Some(false) => concave += 1,
+            None => {
+                zero += 1;
+                inner_zero |= i != 0 && i != CONVEXITY_SAMPLES - 1;
+            }
         }
     }
     if zero == CONVEXITY_SAMPLES {
         return Err(BlendError::SmoothEdge(edge));
     }
-    if zero > 0 || (convex > 0 && concave > 0) {
+    if inner_zero || (convex > 0 && concave > 0) {
         return Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge)));
     }
-    Ok(Opening { convex: convex > 0 })
+    Ok(Opening {
+        convex: convex > 0,
+        run_outs: [ends_open[0].is_none(), ends_open[1].is_none()],
+    })
+}
+
+/// The side the edge opens to at t, convex or not; empty where it does not open: within the tolerance of the edge the
+/// angle of the opening times the radius is zero, the contact points lie closer than it.
+fn opening_at(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<bool> {
+    let opens = |angle: f64| classify(angle * radius, e.tolerance()) == Comparison::Greater;
+    match e.convexity(t) {
+        Convexity::Convex(angle) if opens(angle) => Some(true),
+        Convexity::Concave(angle) if opens(angle) => Some(false),
+        _ => None,
+    }
 }
 
 /// The faces of an edge with two lanes.
@@ -243,7 +272,7 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// faces that is not smooth and opens to the same side at `v`; its tangent continues that of `e` (the angle between
 /// them times the lever L = r / cos(φ/2) at most the tolerance of `v`, at least the angular resolution, with φ the
 /// opening there: by that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
-/// joins one across a smooth edge at `v`, and every other edge at `v` is smooth, a change of support and not an end; or
+/// joins one across smooth edges at `v`, and every other edge at `v` is smooth, a change of support and not an end; or
 /// both faces of `f` lie on the supports of `e`, whatever else ends at `v`.
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
 /// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
@@ -279,14 +308,24 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
             edge.lanes().count() == 2 && !edge.is_slit() && edge.convexity(t) == Convexity::Smooth
         }
     };
+    // Across smooth edges at `v` from the faces of `e`: through more than one where an earlier round ends there, whose
+    // pieces lie around the vertex between the support they left and the support they run on.
     let smooth_neighbours = |face: FaceId| {
-        world.vertex(v).edges().any(|x| {
-            x.id() != e
-                && x.id() != f
-                && x.faces().any(|g| g.id() == face)
-                && x.faces().any(|g| fe.contains(&g.id()))
-                && smooth_at_joint(x)
-        })
+        let mut reached = fe.clone();
+        let mut next = 0;
+        while let Some(&g) = reached.get(next) {
+            next += 1;
+            for x in world.vertex(v).edges() {
+                if x.id() != e && x.id() != f && x.faces().any(|h| h.id() == g) && smooth_at_joint(x) {
+                    for h in x.faces().map(|h| h.id()) {
+                        if !reached.contains(&h) {
+                            reached.push(h);
+                        }
+                    }
+                }
+            }
+        }
+        reached.contains(&face)
     };
     // Both faces of `f` on the supports of `e`: the blend goes on along them, and what else ends at `v` parts the supports
     // there at most, as a hole does that crosses a contact curve (the rim of a hole touching the chain, a slot across the
@@ -362,6 +401,17 @@ fn grow(
                 continue;
             }
             match check(world, f, blended.radius, blended.section.min_size()) {
+                // A continuation that runs out goes into the chain only where its ball fits (a mitre of two rounds of the
+                // radius of the blend runs out, but the offsets of its supports are their axes): otherwise the chain ends
+                // before it, as for any failed check.
+                Ok(opening)
+                    if opening.run_outs != [false, false]
+                        && edge_blend(world, f, &blended.section, blended.opening.convex, opening.run_outs)
+                            .is_err() =>
+                {
+                    let at_end = world.edge(e).end().is_some_and(|x| x.id() == v);
+                    refused.insert((e, at_end), BlendError::Unsupported(BlendUnsupported::RunOut(f)));
+                }
                 Ok(opening) if opening.convex == blended.opening.convex => {
                     edges.insert(
                         f,
@@ -499,6 +549,7 @@ fn chain(edges: &BTreeMap<EdgeId, Chosen>, list: Vec<EdgeId>, joints: Vec<Joint>
         section: first.section.clone(),
         radius: first.radius,
         convex: first.opening.convex,
+        run_outs: list.iter().map(|e| (*e, edges[e].opening.run_outs)).collect(),
         edges: list,
         joints,
         closed,
