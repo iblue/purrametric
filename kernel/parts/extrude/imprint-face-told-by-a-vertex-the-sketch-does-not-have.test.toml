@@ -1,0 +1,12 @@
+description = "A disc named as the face on the left of its circle, its edge told by an intersection with a line that does not reach the circle: the vertex tells nothing, the circle bounds one region on that side (library parts 00654648, 00371960). The disc of radius 10 extruded by 3 has 942.4778."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 942.4777960769379
+area = 816.8140899333463
+centroid = [20.0, -0.00000000000000005646735591576942, 1.5]

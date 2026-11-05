@@ -23,7 +23,8 @@ pub struct SketchSources {
     sketches: Vec<Vec<SourceEntity>>,
 }
 
-/// Per sketch and circle of the program: its source direction against the canonical counterclockwise circle;
+/// Per sketch and circle or arc of the program: its source direction against the canonical counterclockwise one,
+/// which a mirrored entity of the original runs against (library part 00465718);
 /// `None` where the source is missing or its possible matches disagree.
 pub(crate) type CircleDirections = BTreeMap<String, BTreeMap<String, Option<bool>>>;
 
@@ -164,7 +165,7 @@ impl SketchSources {
             .collect();
         primitives
             .iter()
-            .filter(|(_, p)| matches!(p.geometry, Geometry::Circle(..)))
+            .filter(|(_, p)| matches!(p.geometry, Geometry::Circle(..) | Geometry::Arc(..)))
             .map(|(id, p)| {
                 let mut found = None;
                 for source in &candidates {
@@ -220,6 +221,7 @@ enum RawEntity {
         mid: RawPoint,
         #[serde(rename = "endPosition2d")]
         end: RawPoint,
+        geometry: Option<RawArc>,
     },
     #[serde(other)]
     Other,
@@ -229,6 +231,11 @@ struct RawCircle {
     #[serde(rename = "center2d")]
     center: RawPoint,
     radius: f64,
+    #[serde(rename = "clockWise")]
+    clockwise: Option<bool>,
+}
+#[derive(Deserialize)]
+struct RawArc {
     #[serde(rename = "clockWise")]
     clockwise: Option<bool>,
 }
@@ -264,10 +271,11 @@ impl SourceEntity {
                 start,
                 mid,
                 end,
+                geometry,
             } => (
                 construction,
                 Geometry::Arc(start.millimetres(), mid.millimetres(), end.millimetres()),
-                None,
+                geometry.and_then(|g| g.clockwise),
             ),
             RawEntity::Other => return None,
         };
@@ -319,6 +327,20 @@ mod tests {
         for sketches in [vec![a.clone(), b.clone()], vec![b, a]] {
             let sources = source(sketches);
             assert_eq!(sources.directions(&program)["F7"]["arbitrary"], Some(true));
+        }
+    }
+
+    #[test]
+    fn an_arc_takes_its_direction_from_its_source_as_a_circle_does() {
+        let raw = |clockwise: Option<bool>| {
+            json!({"sketchEntityType":"skArc","isConstruction":false,
+                "startPosition2d":{"x":0.002,"y":0.0},"midPosition2d":{"x":0.001,"y":0.001},
+                "endPosition2d":{"x":0.0,"y":0.0},"geometry":{"clockWise":clockwise}})
+        };
+        let program = calls(r#"skArc(sketch, "bow", {"start":v(2,0)*mm,"mid":v(1,1)*mm,"end":v(0,0)*mm});"#);
+        for (direction, expected) in [(Some(true), Some(true)), (Some(false), Some(false)), (None, None)] {
+            let sources = source(vec![vec![circle(0.0, Some(false)), raw(direction)]]);
+            assert_eq!(sources.directions(&program)["F7"]["bow"], expected);
         }
     }
 

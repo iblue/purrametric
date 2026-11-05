@@ -1,0 +1,12 @@
+description = "A block 20 x 10 x 5 with a notch across one top edge: the query names the piece of that edge that touches the side at x = 20, only it is rounded by R1 (library part 00565789). 1000 - 40 - (1 - pi/4) * 8 = 958.2832."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 958.2831853071796
+area = 700.1371669411542
+centroid = [9.989250684646398, 5.175522846151888, 2.4959212940052673]

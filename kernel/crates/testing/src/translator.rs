@@ -32,8 +32,8 @@
 //! the programs no longer carry, and matching sketches by coordinates is ambiguous for 8 % of them.
 //!
 //! A query of an object the program does not have (yet) names nothing, as Onshape evaluates it at its feature: an
-//! entity no sketch has, a sketch the program creates later, an intersection of entities that do not meet, a face of
-//! an entity on the side where it bounds no region.
+//! entity no sketch has, a sketch the program creates later, a face of an entity on the side where it bounds no
+//! region. An intersection of entities that do not meet only tells no piece of its edge.
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a face Onshape names by the order of
@@ -70,7 +70,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
     Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
-use pm_topology::BodyRef;
+use pm_topology::{BodyRef, EdgeRef};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -526,8 +526,9 @@ impl Builder<'_> {
         })
     }
 
-    /// The source's direction against the kernel's canonical direction. Non-circular entities and programs without
-    /// source metadata keep their supplied direction; an unresolved source circle cannot decide a query's side.
+    /// The source's direction against the kernel's canonical direction. Entities without a direction of their own
+    /// (lines) and programs without source metadata keep their supplied direction; an unresolved source circle or arc
+    /// cannot decide a query's side.
     fn source_reversed(&self, entity: &Name) -> Result<bool, TranslationError> {
         self.entity_directions
             .get(entity)
@@ -1067,15 +1068,28 @@ impl Builder<'_> {
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
     /// its criteria.
     fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
-        let criteria = self.edge_criteria(query)?;
+        self.edges_meeting(&self.edge_criteria(query)?)
+    }
+
+    /// The names of the edges of the current state that meet one of `criteria`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for such an edge without a name.
+    ///
+    /// # Cost
+    /// One pass over the edges of the world.
+    fn edges_meeting(&self, criteria: &[EdgeCriterion]) -> Result<Vec<Name>, TranslationError> {
         let world = self.state().world();
         let mut names = Vec::new();
-        for (_, edge) in world.edges().iter() {
+        for (id, edge) in world.edges().iter() {
             let faces: Vec<Name> = edge.lanes().map(|l| world.lane(l).face().name().clone()).collect();
             let [a, b] = faces.as_slice() else {
                 continue;
             };
-            if criteria.iter().any(|c| c.matches(a, b) || c.matches(b, a)) {
+            if criteria
+                .iter()
+                .any(|c| (c.matches(a, b) || c.matches(b, a)) && c.touches(world.edge(id)))
+            {
                 names.push(edge.name().cloned().ok_or_else(|| syntax("a named edge"))?);
             }
         }
@@ -1108,7 +1122,7 @@ impl Builder<'_> {
             for d in derived()? {
                 pairs.extend(self.edge_criteria(d)?);
             }
-            return Ok(pairs);
+            return self.told_pieces(pairs, data);
         }
         if op.ends_with("opBoolean") && kind == Some("INTERSECT") {
             let [a, b] = derived()?[..] else {
@@ -1168,6 +1182,69 @@ impl Builder<'_> {
             }
             _ => Err(TranslationError::Unsupported(format!("edge query {}", describe(query)))),
         }
+    }
+
+    /// `pairs`, the criteria of the edges a boolean derives from what it split, with the face queries of the data
+    /// `data` of the query that tell the pieces: `topologyDisambiguationEdgeConnected` names the face a piece bounds,
+    /// which takes the place of the swept face beside the piece where the boolean replaced it; `TD` names a face a piece
+    /// touches, at least at a vertex. Data of another kind (vertices with their senses) tells nothing here, and neither
+    /// does a face the state does not have or one no piece lies at: as a vertex a sketch does not have, it only
+    /// disambiguates and takes no piece away (measured on the library: 00521602, 00651692 build right with all pieces).
+    ///
+    /// Decision: without these the query named every piece of the derived edge. Library part 00180610 rounded the
+    /// piece that lies on the old side instead of the one on the face that was added, 30 mm³ off per side; 00565789
+    /// rounded the piece of an edge beyond a slot too, a face more than the reference. Rejected: a choice by position
+    /// along the edge, which the query does not name.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] if a piece the data keeps has no name.
+    ///
+    /// # Cost
+    /// Per disambiguation a pass over the edges of the world.
+    fn told_pieces(
+        &self,
+        mut pairs: Vec<EdgeCriterion>,
+        data: Option<&Expr>,
+    ) -> Result<Vec<EdgeCriterion>, TranslationError> {
+        let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+            return Ok(pairs);
+        };
+        for item in items {
+            let Expr::Call(kind, args) = item else {
+                continue;
+            };
+            let [Expr::List(queries)] = args.as_slice() else {
+                continue;
+            };
+            let mut faces = Vec::new();
+            for query in queries.iter().filter(|q| matches!(q, Expr::Call(..))) {
+                faces.extend(self.face_criteria(query).unwrap_or_default());
+            }
+            if faces.is_empty() {
+                continue;
+            }
+            let told: Vec<EdgeCriterion> = match kind.as_str() {
+                "topologyDisambiguationEdgeConnected" => pairs
+                    .iter()
+                    .map(|pair| match pair {
+                        EdgeCriterion::Between(_, other) => EdgeCriterion::Between(faces.clone(), other.clone()),
+                        other => other.clone(),
+                    })
+                    .collect(),
+                "TD" => pairs
+                    .iter()
+                    .map(|pair| EdgeCriterion::Touching {
+                        edges: Box::new(pair.clone()),
+                        faces: faces.clone(),
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            if !self.edges_meeting(&told)?.is_empty() {
+                pairs = told;
+            }
+        }
+        Ok(pairs)
     }
 
     /// The entities from which one of `creators` made a face `Side` in the current state, also as a part of a face
@@ -1623,6 +1700,13 @@ impl Builder<'_> {
     /// line of which only one bounds a region): it selects nothing. Measured on the library, those parts build
     /// right where they build at all (4 of 5); the extrude still needs a region from its other queries.
     ///
+    /// A vertex the sketch does not have only disambiguates: it does not take away a face the edge names by itself.
+    /// With one region beside the edge on its side, that region is the face; with several the vertex would have told
+    /// them apart, and the query names none of them. Measured on the library: a disc whose tangent line was trimmed
+    /// back after the query was made (00654648), and the cells of a pattern of crossing lines (00371960), lost their
+    /// regions while the references hold them; keeping the several apart keeps 00726017, whose reference does not hold
+    /// them. Rejected: naming nothing in both cases, and taking all of the several.
+    ///
     /// Coincident entities remain sources of their shared boundary. The arrangement's representative curve is a
     /// storage choice, not the identity of an imported edge. Matching uses the complete piece, and maps the query's
     /// side and endpoints to its own direction or a known inherited sweep direction. Rejected: discarding a query
@@ -1655,6 +1739,8 @@ impl Builder<'_> {
         }
         match matching.as_slice() {
             [one] => return Ok(vec![one.name.clone()]),
+            // The vertex that should have told them apart does not exist: the query names no face of this sketch.
+            [_, ..] if edges.iter().any(|e| e.missing_vertex) => return Ok(Vec::new()),
             [first, rest @ ..] => {
                 // Pieces of one region of the entities that only the edges of the face divide: the edge of the query
                 // is all pieces of its entity there, and its face all pieces beside them.
@@ -1842,6 +1928,7 @@ impl Builder<'_> {
                 _ => None,
             };
             let mut vertices = Vec::new();
+            let mut missing_vertex = false;
             for (vertex, vertex_sense) in topology(edge_data).unwrap_or_default() {
                 let Expr::Call(_, vertex_args) = vertex else {
                     return Err(query_error("a vertex of an imprint edge", query));
@@ -1922,9 +2009,11 @@ impl Builder<'_> {
                     },
                     _ => return Err(query_error("a vertex of an imprint edge", query)),
                 };
-                // The entities do not meet (there): the query names a vertex the sketch does not have.
+                // The entities do not meet (there): a vertex the sketch does not have tells no piece, see
+                // `Builder::imprint_region`.
                 if points.is_empty() {
-                    return Ok(None);
+                    missing_vertex = true;
+                    continue;
                 }
                 vertices.push(ImprintVertex {
                     points,
@@ -1950,6 +2039,7 @@ impl Builder<'_> {
                     RegionSide::Right
                 },
                 vertices,
+                missing_vertex,
             });
         }
         Ok(Some(edges))
@@ -2291,6 +2381,9 @@ struct ImprintEdge {
     side: RegionSide,
     /// The vertices that tell the piece from the other pieces of the entity.
     vertices: Vec<ImprintVertex>,
+    /// The query also names a vertex the sketch does not have: an intersection of entities that do not meet, e.g. a
+    /// line the sketch trimmed back after the query was made. It tells no piece ([`Builder::imprint_region`]).
+    missing_vertex: bool,
 }
 
 /// A vertex of an imprint edge.
@@ -2391,6 +2484,7 @@ impl ImprintEdge {
 
 /// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of `roles`, whose
 /// sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
+#[derive(Clone)]
 struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
     creators: Vec<Name>,
@@ -2401,18 +2495,41 @@ struct FaceCriterion {
 }
 
 /// What an edge query names, by the faces on both sides of its edges.
+#[derive(Clone)]
 enum EdgeCriterion {
     /// One face meets one of the first criteria, the other one of the second.
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
     /// Both faces are faces `Side` (or merged from such faces), the first of one of `creators`, each from some of
     /// `entities` and both together from all.
     Sides { creators: Vec<Name>, entities: Vec<Name> },
+    /// An edge of `edges` that touches a face of `faces`, at least at a vertex.
+    Touching {
+        edges: Box<EdgeCriterion>,
+        faces: Vec<FaceCriterion>,
+    },
 }
 
 impl EdgeCriterion {
+    /// True if `edge`, which has the faces of [`EdgeCriterion::matches`], touches what the criterion asks it to touch.
+    ///
+    /// # Cost
+    /// The faces at the ends of the edge, each against the faces of the criterion.
+    fn touches(&self, edge: EdgeRef<'_>) -> bool {
+        match self {
+            EdgeCriterion::Touching { edges, faces } => {
+                edges.touches(edge)
+                    && edge
+                        .vertices()
+                        .any(|v| v.faces().any(|f| faces.iter().any(|c| c.matches(f.name()))))
+            }
+            EdgeCriterion::Between(..) | EdgeCriterion::Sides { .. } => true,
+        }
+    }
+
     /// True if an edge with the face `a` on one side and `b` on the other meets the criterion in this order.
     fn matches(&self, a: &Name, b: &Name) -> bool {
         match self {
+            EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::Sides { creators, entities } => {
                 // The sources of the parts of a face (all of them of the entities) that are faces `Side`, of one of
@@ -2701,7 +2818,10 @@ struct ArcPoints {
 /// runs its circles: the sense of an imprint edge of an arc and the ends of its pieces refer to that direction. The
 /// translation swaps the ends of an arc drawn clockwise, so that the kernel's arc runs as Onshape's. Measured on the
 /// library: of the 8 parts whose difference the classification traced to the sense of a clockwise arc, 7 build right,
-/// and none of 500 parts changes otherwise. Rejected: keeping the program's direction and turning the sense of the
+/// and none of 500 parts changes otherwise. Where the source metadata says an arc runs clockwise (a mirrored entity),
+/// its queries are mapped to this direction like those of a circle ([`Builder::source_reversed`]): 23 parts more of
+/// the audit against original models build right. The direction a program draws an arc in alone tells neither.
+/// Rejected: keeping the program's direction and turning the sense of the
 /// queries of clockwise arcs, which would have to follow the arc into every query that tells a piece or a side of it.
 fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoints> {
     let (a, b, c) = (
@@ -3554,6 +3674,15 @@ mod tests {
     }
 
     #[test]
+    fn a_vertex_the_sketch_does_not_have_leaves_the_one_region_its_edge_bounds() {
+        let apart = "skLineSegment(sketch, \"E5\", {\"start\": v(0, 20) * mm, \"end\": v(20, 20) * mm});";
+        // The whole rectangle is the one region left of E0; E0 and E5 do not meet.
+        let face = imprint_face("E0", 1.0, &vertex("E0", "E5", None, 1.0));
+        let program = format!("{}\n{}", rectangle(apart), extrude("F1", &union(&[face]), 2.0));
+        assert_volumes(&translate(&program).expect("the query names the rectangle"), &[400.0]);
+    }
+
+    #[test]
     fn what_a_chain_encloses_with_a_corner_on_the_outer_boundary_is_no_hole() {
         // A diamond through the middles of the sides of the rectangle, a chain of lines between regions: the triangles
         // around it meet only at its corners on the outline, and the filter of inner loops keeps it.
@@ -3771,6 +3900,38 @@ mod tests {
             let translation = translate(&program).unwrap_or_else(|e| panic!("from {from}: {e:?}"));
             assert_volumes(&translation, &[half]);
         }
+    }
+
+    #[test]
+    fn an_arc_clockwise_in_its_source_turns_the_side_of_its_queries() {
+        // A half disc between the line E0 and the arc E1 over it: seen along a clockwise arc it lies to the right,
+        // so the sense -1 names it.
+        let program = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
+             skArc(sketch, \"E1\", {{\"start\": v(20, 0) * mm, \"mid\": v(10, 10) * mm, \"end\": v(0, 0) * mm}});\n\
+             skSolve(sketch);\n{}",
+            extrude("F1", &imprint("E1", -1.0), 1.0)
+        );
+        let sources = SketchSources::read(
+            r#"{"sketches":[{"entities":[
+                {"sketchEntityType":"skLineSegment","isConstruction":false,
+                 "startPosition2d":{"x":0.0,"y":0.0},"endPosition2d":{"x":0.02,"y":0.0}},
+                {"sketchEntityType":"skArc","isConstruction":false,"startPosition2d":{"x":0.02,"y":0.0},
+                 "midPosition2d":{"x":0.01,"y":0.01},"endPosition2d":{"x":0.0,"y":0.0},
+                 "geometry":{"clockWise":true}}]}]}"#,
+        )
+        .expect("source sketches");
+        let translation = FeatureScriptTranslator
+            .translate_with_sketches(
+                &self::program(&program),
+                Some(&sources),
+                Arc::new(crate::runner::BugFiles::new(std::env::temp_dir(), "arc".to_string())),
+                &mut |_| {},
+            )
+            .expect("translated");
+        assert_volumes(&translation, &[std::f64::consts::PI * 100.0 / 2.0]);
     }
 
     #[test]
@@ -4258,6 +4419,86 @@ mod tests {
             "makeQuery(id + \"F1.opExtrude\", \"{kind}\", {entity}, {{\"disambiguationData\" : [OSD([{}])]{start}}})",
             set.join(", ")
         )
+    }
+
+    #[test]
+    fn a_face_a_split_edge_touches_names_the_piece_at_that_face() {
+        // The block 20 × 10 × 5 with a notch across E0 from x = 8 to 12: the top edge along E0 falls into two pieces of
+        // 8, of which only the one at x = 20 touches the side from E1. It loses (1 − π/4)·1 over its length.
+        let notch = "var sketch = newSketch(context, id + \"F2\", \
+             {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
+             skLineSegment(sketch, \"E4\", {\"start\": v(8, -2) * mm, \"end\": v(12, -2) * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(12, -2) * mm, \"end\": v(12, 2) * mm});\n\
+             skLineSegment(sketch, \"E6\", {\"start\": v(12, 2) * mm, \"end\": v(8, 2) * mm});\n\
+             skLineSegment(sketch, \"E7\", {\"start\": v(8, 2) * mm, \"end\": v(8, -2) * mm});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {\"entities\" : qUnion([qSketchRegion(id + \"F2\", true)]), \
+             \"operationType\" : NewBodyOperationType.REMOVE, \"depth\" : 10 * mm});";
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let side = extrude_query("SWEPT_FACE", "FACE", &["E1"], "");
+        let piece = format!(
+            "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", EDGE, {{\"disambiguationData\" : [TD([{side}])], \
+             \"derivedFrom\" : {cap}}})"
+        );
+        let round = format!(
+            "fillet(context, id + \"F9\", {{\"entities\" : qUnion([{piece}]), \"radius\" : 1 * mm, \
+             \"tangentPropagation\" : true, \"allowEdgeOverflow\" : false}});"
+        );
+        let program = format!(
+            "{}\n{}\n{notch}\n{round}",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let translation = translate(&program).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[1000.0 - 4.0 * 2.0 * 5.0 - spandrel * 8.0]);
+    }
+
+    #[test]
+    fn a_face_a_split_edge_bounds_names_the_piece_beside_that_face() {
+        // A bar 5 × 35 by 10 and, added along the upper 5 of its side from E5, a bar 25 × 5 by 20. The edge of the top of
+        // the first along E5 falls into a piece on its own side and one at the foot of the side of the second, which
+        // the query names by that side: the round fills (1 − π/4)·1 over its length 5.
+        let lines = [
+            ("E4", (-5, -35), (0, -35)),
+            ("E5", (0, -35), (0, 0)),
+            ("E6", (25, 0), (-5, 0)),
+            ("E7", (-5, 0), (-5, -35)),
+            ("E8", (0, -5), (25, -5)),
+            ("E9", (25, -5), (25, 0)),
+        ]
+        .map(|(name, (a, b), (c, d))| {
+            format!("skLineSegment(sketch, \"{name}\", {{\"start\": v({a}, {b}) * mm, \"end\": v({c}, {d}) * mm}});\n")
+        })
+        .concat();
+        let sketch = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{lines}skSolve(sketch);"
+        );
+        let second = format!(
+            "extrude(context, id + \"F3\", {{\"entities\" : {}, \"operationType\" : NewBodyOperationType.ADD, \
+             \"depth\" : 20 * mm}});",
+            imprint("E9", 1.0)
+        );
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E5"], ", \"isStart\" : false");
+        let side = extrude_query("SWEPT_FACE", "FACE", &["E5"], "").replace("F1.opExtrude", "F3.opExtrude");
+        let piece = format!(
+            "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", EDGE, {{\"disambiguationData\" : \
+             [topologyDisambiguationEdgeConnected([{side}])], \"derivedFrom\" : {cap}}})"
+        );
+        let round = format!(
+            "fillet(context, id + \"F9\", {{\"entities\" : qUnion([{piece}]), \"radius\" : 1 * mm, \
+             \"tangentPropagation\" : true, \"allowEdgeOverflow\" : false}});"
+        );
+        let program = format!(
+            "{sketch}\n{}\n{second}\n{round}",
+            extrude("F1", &imprint("E7", 1.0), 10.0)
+        );
+        let translation = translate(&program).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[5.0 * 35.0 * 10.0 + 25.0 * 5.0 * 20.0 + spandrel * 5.0]);
     }
 
     #[test]
