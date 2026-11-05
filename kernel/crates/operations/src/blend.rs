@@ -642,6 +642,13 @@ pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) 
 /// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
 /// pieces and of the edges the propagation adds.
 ///
+/// Decision: the propagation of this round admits only edges the first round created, whatever the options say. The
+/// chains already went along every tangential edge of the input; an old edge that is tangential only now became so
+/// through a round of the first round, and the selection never asked for it: the rim of a plate rounded together with
+/// a concave edge at its end runs around the rim of that round and stops at the wall behind it, whose rim stays sharp,
+/// though it continues the rim of the round tangentially. Rejected: propagating as in the first round, which rounds
+/// the whole outline of the plate from one selected wall.
+///
 /// # Errors
 /// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
 /// first round; an edge that was propagated or may be passed over goes without a word. The errors of the phases.
@@ -681,7 +688,7 @@ fn second_round(
         }
     }
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-        definition::chains(world, body, &pieces, |e| options.propagate || lineage.is_new(e))
+        definition::chains(world, body, &pieces, |e| lineage.is_new(e))
     })
     .map_err(|error| lineage.error(error, &[]))?;
     if chains.is_empty() {
