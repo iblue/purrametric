@@ -1,5 +1,5 @@
 # Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
-description = "Library part 00005580: an extruded profile of lines, an arc and four holes, four of its edges rounded with r = 3, the program asking to keep the edges (allowEdgeOverflow false). Kept over every overflowed edge, the blend of one edge has no cross section (TooBig); keeping the edges is a wish, and the fillet overflows by convexity instead, which builds what the reference holds (the library finds the part correct)."
+description = "Library part 00005580: an extruded profile of lines, an arc and four holes, four of its edges rounded with r = 3, the program asking to keep the edges (allowEdgeOverflow false). Its contact curves cross holes of their supports, over whose rims no ball rolls: the rounds run straight over them, and keeping the other edges builds what the reference holds (the library finds the part correct)."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
