@@ -1,0 +1,13 @@
+# Checked by hand: 6900 mm³ before, less (1 - π/4) r² (38.5 + 18.5 + 1.5) for the three straight rounds and r³ (1 - π/6) for the corner, r = 1.5: 6870.145.
+description = "A boss on a plate, the rim of one long side rounded, then of a short side: the chain runs on over the arc of the older round, a sphere whose contact on the wall is a pole, and down the corner edge. The cross section of that sphere took its angle from the pole, and the corner edge below it counted as in its wedge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 33
+vertices = 21
+genus = 0
+volume = 6870.145179124836
+area = 3798.638815279187
+centroid = [0.030166196258501858, 0.02840912228202051, 2.5301644045789313]
