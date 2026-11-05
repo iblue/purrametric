@@ -1174,6 +1174,13 @@ impl Builder<'_> {
                     Some(Expr::Bool(false)) => &[Token::End],
                     _ => &[Token::Start, Token::End],
                 };
+                // Decision: as for a swept edge, an entity lying on another whose piece the region names by the other
+                // bounds no face of the feature and is left out, where an entity with a face is left: the edge lies
+                // beside the face of that one. Library part 00359372 names the bottom edge of a block by the line of
+                // that block and the shorter line of a second block lying on it, and builds right so. Rejected: a face
+                // from every entity, which names no edge there.
+                let with_face = self.entities_with_a_side(&creators, &entities);
+                let entities = if with_face.is_empty() { entities } else { with_face };
                 let side = FaceCriterion {
                     creators: creators.clone(),
                     roles: &[Token::Side],
@@ -1197,12 +1204,7 @@ impl Builder<'_> {
                 // at an edge or a face named so, 81 without a revolve now get further, 28 of them build right and 3
                 // wrong; of the 8 such parts with a revolve 3 build right; no other part changes. Rejected: requiring
                 // a face of every entity, which leaves these edges unnamed.
-                let sides = self.side_sources(&creators);
-                let with_face: Vec<Name> = entities
-                    .iter()
-                    .filter(|e| sides.binary_search(e).is_ok())
-                    .cloned()
-                    .collect();
+                let with_face = self.entities_with_a_side(&creators, &entities);
                 let entities = if with_face.len() >= 2 { with_face } else { entities };
                 if entities.len() < 2 {
                     return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
@@ -1274,6 +1276,19 @@ impl Builder<'_> {
             }
         }
         Ok(pairs)
+    }
+
+    /// Those of `entities` from which one of `creators` made a face `Side` in the current state ([`Self::side_sources`]).
+    ///
+    /// # Cost
+    /// That of [`Self::side_sources`] and a search per entity.
+    fn entities_with_a_side(&self, creators: &[Name], entities: &[Name]) -> Vec<Name> {
+        let sides = self.side_sources(creators);
+        entities
+            .iter()
+            .filter(|e| sides.binary_search(e).is_ok())
+            .cloned()
+            .collect()
     }
 
     /// The entities from which one of `creators` made a face `Side` in the current state, also as a part of a face
@@ -4589,6 +4604,30 @@ mod tests {
             translate(&format!("{base}\n{}", fillet(&[nothing], 1.0, ""))),
             Err(TranslationError::Query(_))
         ));
+    }
+
+    #[test]
+    fn a_cap_edge_leaves_out_an_entity_that_lies_on_another_and_bounds_no_face() {
+        // The block 20 × 10 × 5 of a rectangle with a line E8 lying on the first 8 of its side E0. The side of the block
+        // along E0 is one face of E0: E8 bounds no face. The query names the cap edge by both; the round of r = 1 along
+        // the whole side, 20, loses (1 − π/4)·1 per unit.
+        let sketch = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{}skSolve(sketch);",
+            lines(&[
+                ("E0", (0.0, 0.0), (20.0, 0.0)),
+                ("E1", (20.0, 0.0), (20.0, 10.0)),
+                ("E2", (20.0, 10.0), (0.0, 10.0)),
+                ("E3", (0.0, 10.0), (0.0, 0.0)),
+                ("E8", (0.0, 0.0), (8.0, 0.0)),
+            ]),
+        );
+        let base = format!("{sketch}\n{}", extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0", "E8"], ", \"isStart\" : false");
+        let translation = translate(&format!("{base}\n{}", fillet(&[cap], 1.0, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
     }
 
     #[test]
