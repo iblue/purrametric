@@ -1,0 +1,17 @@
+description = "Library part 00153803: a plate with a step in its rim beside the edge the round crosses. The vertices of the step lie in the strip of the round, and the edge between the faces of the step grows up to it as well."
+
+# Checked by hand: the block (38.8 × 16 + 16.4 × 13.5) × 6 with the step 20 × 16 × 0.2 is 5117.2. The bottom edge of
+# length 16 loses 16 (1 - π/4) 36 = 123.611; the convex and the concave vertical edge of height 6 cancel; the concave
+# round also fills the wedge under the step, 0.2 × ∫(6 - √(36 - u²)) du over 0 ≤ u ≤ 3.6 = 0.275. The volume 4993.865
+# agrees.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 33
+vertices = 22
+genus = 0
+volume = 4993.864738125274
+area = 2431.1346519967105
+centroid = [3.153585591014488, 4.072570115114928, 3.0809837220638214]

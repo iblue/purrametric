@@ -5776,12 +5776,19 @@ impl<'w> Builder<'w> {
     /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
     /// (`Unclosed`).
     ///
+    /// From the vertices of `crossed` in the strip the walk goes on along the loop of the support, to the first vertex
+    /// outside the strip or on the blended edge: the rim of the support may step down beside the edge crossed, and the
+    /// edge between the faces of that step grows up to the blend as well. Decision: a walk along the loop, not every
+    /// vertex of the support in the strip: a vertex in the strip behind material the blend does not reach (another
+    /// loop, a part of the loop the strip left) borders nothing that grows.
+    ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.
     ///
     /// # Cost
     /// The edges at both vertices of `crossed`; where one may grow, the convexity of `crossed` and the cross section
-    /// through its vertex; per edge at a vertex in the strip one intersection of its curve with the blend surface.
+    /// through its vertex; per edge at a vertex in the strip one intersection of its curve with the blend surface; per
+    /// edge of the loop walked one test of its far vertex against the strip.
     fn grow_beyond(
         &mut self,
         (index, piece): (usize, &TracedPiece),
@@ -5831,6 +5838,48 @@ impl<'w> Builder<'w> {
             if let Some(c) = self.pierced_beyond(piece, self.world.edge(x), v)? {
                 let corner = self.add_extension(c);
                 self.inner.insert((index, corner));
+            }
+        }
+        // On along the loop of the support: the strip holds the vertices of a step in the rim of the support as well
+        // (a wall one level lower beside the edge crossed), and the edge between the faces of that step grows up to the
+        // blend too. Up to the first vertex outside the strip or on the blended edge.
+        let mut stack: Vec<(VertexId, EdgeId)> = crossed
+            .vertices()
+            .filter(|v| in_the_strip.get(&v.id()).copied().unwrap_or(false))
+            .map(|v| (v.id(), crossed.id()))
+            .collect();
+        let mut seen: BTreeSet<VertexId> = stack.iter().map(|&(v, _)| v).collect();
+        while let Some((v, from)) = stack.pop() {
+            let along: Vec<EdgeId> = self
+                .world
+                .vertex(v)
+                .edges()
+                .filter(|x| x.id() != from && x.id() != piece.edge && x.lane_in(support).is_some())
+                .map(|x| x.id())
+                .collect();
+            for y in along {
+                let Some(w) = self.world.edge(y).vertices().map(|w| w.id()).find(|&w| w != v) else {
+                    continue;
+                };
+                let on_blended = self.world.edge(piece.edge).vertices().any(|o| o.id() == w);
+                let point = self.world.vertex(w).point();
+                if on_blended || !seen.insert(w) || !in_strip(self.world, piece, support, point) {
+                    continue;
+                }
+                stack.push((w, y));
+                let beside: Vec<EdgeId> = self
+                    .world
+                    .vertex(w)
+                    .edges()
+                    .filter(|x| !x.is_ring() && piece.supports.iter().all(|&f| x.lane_in(f).is_none()))
+                    .map(|x| x.id())
+                    .collect();
+                for x in beside {
+                    if let Some(c) = self.pierced_beyond(piece, self.world.edge(x), w)? {
+                        let corner = self.add_extension(c);
+                        self.inner.insert((index, corner));
+                    }
+                }
             }
         }
         Ok(())
