@@ -1150,7 +1150,15 @@ impl Builder<'_> {
         if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE" | "SPLIT")) {
             let mut pairs = Vec::new();
             for d in derived()? {
-                pairs.extend(self.edge_criteria(d)?);
+                let criteria = self.edge_criteria(d)?;
+                // Decision: a merge names one edge from all the edges it derives from, and an edge it derives from that
+                // is gone leaves nothing to name. Library part 00059484 merges the rim of a wall with the start edge of
+                // the pocket that took that rim's cap edge away, and the reference of its program has no such round.
+                // Rejected: the edges of any of them, which rounds that wall.
+                if kind == Some("MERGE") && self.edges_meeting(&criteria)?.is_empty() {
+                    return Ok(Vec::new());
+                }
+                pairs.extend(criteria);
             }
             let of_tool = |q: &Expr| match q {
                 Expr::Call(_, a) => a.first().and_then(Expr::feature_id).is_some_and(|(i, _)| i == id),
@@ -1172,9 +1180,14 @@ impl Builder<'_> {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
         }
         let creators = self.creators(id)?;
-        let entities = self.disambiguation_entities(data, query)?;
+        let entities = self.named_entities(data, query)?;
+        // An edge of an entity no sketch has names nothing, as any object the program does not have: the program of
+        // library part 00039647 still names lines deleted from its sketch.
+        if entities.is_empty() {
+            return Ok(Vec::new());
+        }
         match kind {
-            Some("CAP_EDGE") if !entities.is_empty() => {
+            Some("CAP_EDGE") => {
                 let roles: &'static [Token] = match data.and_then(|d| d.get("isStart")) {
                     Some(Expr::Bool(true)) => &[Token::Start],
                     Some(Expr::Bool(false)) => &[Token::End],
@@ -2401,6 +2414,18 @@ impl Builder<'_> {
     /// [`TranslationError::Query`] for malformed data or if it names no entity a sketch has;
     /// [`TranslationError::Unsupported`] for another disambiguation.
     fn disambiguation_entities(&self, data: Option<&Expr>, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+        let names = self.named_entities(data, query)?;
+        if names.is_empty() {
+            return Err(query_error("an entity a sketch has", query));
+        }
+        Ok(names)
+    }
+
+    /// The entities of the sketches an `OSD([sQuery(…), …])` names that the sketches have, possibly none.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for malformed data; [`TranslationError::Unsupported`] for another disambiguation.
+    fn named_entities(&self, data: Option<&Expr>, query: &Expr) -> Result<Vec<Name>, TranslationError> {
         let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
             return Err(query_error("the entities of a face", query));
         };
@@ -2419,9 +2444,6 @@ impl Builder<'_> {
                 let (sketch, entity) = sketch_entity(s).ok_or_else(|| query_error("an entity of a sketch", query))?;
                 names.extend(self.sketches.get(sketch).and_then(|e| e.get(entity)).cloned());
             }
-        }
-        if names.is_empty() {
-            return Err(query_error("an entity a sketch has", query));
         }
         Ok(names)
     }
@@ -4781,6 +4803,58 @@ mod tests {
             translate(&format!("{base}\n{}", fillet(&[nothing], 1.0, ""))),
             Err(TranslationError::Query(_))
         ));
+    }
+
+    #[test]
+    fn a_query_of_an_entity_no_sketch_has_names_nothing() {
+        // The program still names a line deleted from its sketch. Beside the cap edge along E0 with r = 1 it changes
+        // nothing; alone it is the failure of the translation at the fillet, as for any query that names nothing.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        for gone in [
+            extrude_query("CAP_EDGE", "EDGE", &["deleted"], ", \"isStart\" : false"),
+            extrude_query("SWEPT_EDGE", "EDGE", &["deleted", "gone"], ""),
+        ] {
+            let translation =
+                translate(&format!("{base}\n{}", fillet(&[gone.clone(), cap.clone()], 1.0, ""))).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
+            assert!(matches!(
+                translate(&format!("{base}\n{}", fillet(&[gone], 1.0, ""))),
+                Err(TranslationError::Query(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_merge_of_edges_names_nothing_where_one_of_them_is_gone() {
+        // The block 20 × 10 × 5. The start of the wall of E0 and its end are both there: the merge of them rounds both,
+        // r = 1 along 20 each. The side edge between the opposite sides E0 and E2 does not exist: a merge with it names
+        // nothing, and the round along E0 it also derives from stays out.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        let merge = |edges: &[String]| {
+            format!(
+                "makeQuery(id + \"F1.boolean.opBoolean\", \"MERGE\", EDGE, {{\"derivedFrom\" : [{}]}})",
+                edges.join(", ")
+            )
+        };
+        let top = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let bottom = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : true");
+        let other = extrude_query("CAP_EDGE", "EDGE", &["E1"], ", \"isStart\" : false");
+        let nothing = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E2"], "");
+        let both = translate(&format!(
+            "{base}\n{}",
+            fillet(&[merge(&[top.clone(), bottom])], 1.0, "")
+        ))
+        .expect("translated");
+        assert!(both.result.is_ok(), "{:?}", both.result.err());
+        assert_volumes(&both, &[1000.0 - spandrel * 40.0]);
+        let gone = fillet(&[merge(&[top, nothing]), other], 1.0, "");
+        let one = translate(&format!("{base}\n{gone}")).expect("translated");
+        assert!(one.result.is_ok(), "{:?}", one.result.err());
+        assert_volumes(&one, &[1000.0 - spandrel * 10.0]);
     }
 
     #[test]
