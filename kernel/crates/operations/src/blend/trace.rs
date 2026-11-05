@@ -3005,9 +3005,15 @@ fn cliff_from_start(
         let ends = chain.end_vertices(world);
         let at_chain_end = edge.vertices().any(|v| ends.contains(&v.id()));
         let rounded = chains.iter().any(|c| c.edges.contains(&crossed));
+        let entry = overflowed(options, piece.convex, edge, at_chain_end);
+        // A ball on two edges touches neither support: only where the table insists on the second edge, of the opposite
+        // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
+        // holds the notch).
+        let second = piece.rolls_on[1 - side].is_some();
         if (edge.is_smooth() && !options.overflow.keep)
             || rounded
-            || !rolls_along(overflowed(options, piece.convex, edge, at_chain_end))
+            || !rolls_along(entry)
+            || (second && entry != Overflowed::Cliff)
         {
             continue;
         }
