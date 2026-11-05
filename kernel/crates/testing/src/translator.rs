@@ -1053,6 +1053,14 @@ impl Builder<'_> {
         names.sort();
         names.dedup();
         let state = self.state();
+        // A smooth edge among the named ones rounds nothing, and the system of the programs passes over it: library
+        // parts 00309251 and 00691410 name the edge where a line of a profile runs into its fillet arc together with
+        // sharp edges, and build. The feature refuses an edge named on its own, which a user wants to hear about, so
+        // the translation leaves it out here. Where nothing else is named the feature's error stands.
+        let sharp: Vec<Name> = names.iter().filter(|&n| !is_smooth_edge(state, n)).cloned().collect();
+        if !sharp.is_empty() {
+            names = sharp;
+        }
         let targets = names
             .into_iter()
             .map(|n| reference(state, n))
@@ -2900,6 +2908,11 @@ fn reference(state: &State, name: Name) -> Result<Reference, TranslationError> {
     Reference::new(state, name.clone()).map_err(|e| TranslationError::Query(format!("{}: {e:?}", name.to_text())))
 }
 
+/// Whether `name` names an edge that the body marks as smooth, its faces tangential along it.
+fn is_smooth_edge(state: &State, name: &Name) -> bool {
+    matches!(state.locate(name), Some(Located::Edge(e)) if state.world().edge(e).is_smooth())
+}
+
 fn syntax(expected: &str) -> TranslationError {
     TranslationError::Syntax(expected.to_string())
 }
@@ -4244,6 +4257,46 @@ mod tests {
             };
             assert_eq!(fillet.overflow(), overflow, "{program}");
         }
+    }
+
+    #[test]
+    fn a_fillet_propagates_only_where_the_program_says_so() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let propagated = format!("{base}\n{}", fillet(std::slice::from_ref(&cap), 1.0, ""));
+        let left = propagated.replace("\"tangentPropagation\" : true, ", "");
+        for (program, propagate) in [(propagated, true), (left, false)] {
+            let translation = translate(&program).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+                panic!("the third feature is the fillet");
+            };
+            assert_eq!(fillet.propagate(), propagate, "{program}");
+        }
+    }
+
+    #[test]
+    fn a_fillet_passes_over_a_smooth_edge_named_among_others_and_refuses_one_named_alone() {
+        // A line running tangentially into a half circle at (20, 0): the swept edge between them is smooth.
+        let sketch = "var sketch = newSketch(context, id + \"F0\", \
+             {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
+             skLineSegment(sketch, \"E0\", {\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm});\n\
+             skArc(sketch, \"E1\", {\"start\": v(20, 0) * mm, \"mid\": v(25, 5) * mm, \"end\": v(20, 10) * mm});\n\
+             skLineSegment(sketch, \"E2\", {\"start\": v(20, 10) * mm, \"end\": v(0, 10) * mm});\n\
+             skLineSegment(sketch, \"E3\", {\"start\": v(0, 10) * mm, \"end\": v(0, 0) * mm});\n\
+             skSolve(sketch);";
+        let base = format!("{sketch}\n{}", extrude("F1", ALL_REGIONS, 5.0));
+        let smooth = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E1"], "");
+        let sharp = extrude_query("SWEPT_EDGE", "EDGE", &["E2", "E3"], "");
+        let both = format!("{base}\n{}", fillet(&[smooth.clone(), sharp], 1.0, ""));
+        let translation = translate(&both).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let Feature::Fillet(rounded) = &translation.part.features()[2] else {
+            panic!("the third feature is the fillet");
+        };
+        assert_eq!(rounded.references().len(), 1, "the smooth edge is left out");
+        let alone = format!("{base}\n{}", fillet(&[smooth], 1.0, ""));
+        assert!(translate(&alone).expect("translated").result.is_err());
     }
 
     #[test]
