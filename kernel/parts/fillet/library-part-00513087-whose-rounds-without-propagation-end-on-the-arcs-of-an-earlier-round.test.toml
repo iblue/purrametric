@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area.
+description = "Library part 00513087: a block whose short edges are rounded with r = 20.5, then two long bottom edges with r = 5 without the parameter tangentPropagation. Left out it means no propagation: each round ends where its edge meets the arcs, and the earlier round caps it, the contact curve on the side leaving its face 13.42 beyond the end of the chain. The library finds the part correct against its reference."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 48
+vertices = 32
+genus = 0
+volume = 109333.57348125281
+area = 18068.754223374468
+centroid = [2.117541383985553, 2.9111430088268118, 13.341252345157734]

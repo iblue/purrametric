@@ -587,6 +587,33 @@ fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
 }
 
 #[test]
+fn a_concave_round_runs_straight_over_a_hole_its_contact_curve_crosses() {
+    // The inner edge of `l_block` rounded with r = 2, a hole of radius 1 through the wall y = 4 about the contact curve
+    // x = 6 of the round. The rim of the hole has the opposite convexity, but no ball rolls around it: the contact
+    // curve comes back to the wall beyond it, the cylinder runs straight on as in the reference of library part
+    // 00216418, and the hole grows through the spandrel up to the blend. At the distance s from the contact curve the
+    // hole has the chord 2·√(1 − s²) and the spandrel the depth 2 − √(4 − s²):
+    // 640 − π·1·4 + 10·(1 − π/4)·4 − ∫ chord·depth ds over s in [0, 1].
+    let mut world = World::new();
+    let body = l_block(&mut world);
+    let frame = Frame::new(Vec3::new(6.0, -1.0, 5.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let tool = column_on(&mut world, 2, frame, 1.0, 6.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the round over the hole");
+    assert_eq!(result.faces.len(), 1);
+    let steps = 4000;
+    let through: f64 = (0..steps)
+        .map(|k| {
+            let s = (f64::from(k) + 0.5) / f64::from(steps);
+            2.0 * pm_numerics::sqrt(1.0 - s * s) * (2.0 - pm_numerics::sqrt(4.0 - s * s)) / f64::from(steps)
+        })
+        .sum();
+    assert_valid_with_volume(&mut world, body, 640.0 - PI * 4.0 + 10.0 * spandrel(2.0) - through);
+}
+
+#[test]
 fn the_rim_of_a_hole_becomes_a_torus() {
     // A hole of radius 3 through the cube, its top rim with r = 1: the spandrel turns at R + r − r/(6·(1 − π/4)).
     let mut world = World::new();
@@ -980,27 +1007,28 @@ fn a_contact_curve_through_a_vertex_of_smooth_edges_changes_its_support_there() 
 }
 
 #[test]
-fn a_chain_ending_where_the_next_edge_continues_it_tangentially_has_no_cap() {
-    // The same edge without propagation: at its ends the edge of the arc on the top face continues it tangentially,
-    // and the face of the arc beyond the smooth edge on the side would meet the sheet only at the angle 0 to it. No
-    // face caps the blend there; the edge of the arc belongs into the chain, which propagation chooses.
+fn a_chain_ending_where_the_next_edge_continues_it_tangentially_is_capped_by_the_round_of_the_corner() {
+    // The same edge without propagation: at its ends the edge of the arc on the top face continues it tangentially. The
+    // straight cylinder of the round runs on until the contact curve on the top crosses that arc, √(3² − 2²) beyond the
+    // end, and the face of the corner caps it there, as in the reference of library part 00513087. The spandrel over
+    // the edge of 14 goes whole; beyond each end it narrows to nothing within that reach.
     let mut world = World::new();
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
-    let spec = BlendChainSpec {
-        edges: vec![edge],
-        section: radius(1.0),
-        skip_unblendable: false,
-    };
+    let before = world.body(body).mass_properties(1e-3).expect("converges").volume;
     let options = BlendOptions {
         propagate: false,
         ..BlendOptions::default()
     };
-    let ends: Vec<pm_topology::VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
-    match world.blend(body, &[spec], options, |_, _| None) {
-        Err(BlendError::NoCap(v)) => assert!(ends.contains(&v), "at an end of the edge, got {v:?}"),
-        other => panic!("no face caps the blend, got {other:?}"),
-    }
+    fillet_with(&mut world, body, &[(vec![edge], 1.0)], options).expect("the corner caps the round");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let taken = before - world.body(body).mass_properties(1e-3).expect("converges").volume;
+    let reach = pm_numerics::sqrt(3.0 * 3.0 - 2.0 * 2.0);
+    assert!(
+        taken > 14.0 * spandrel(1.0) && taken < (14.0 + 2.0 * reach) * spandrel(1.0),
+        "taken {taken}"
+    );
 }
 
 /// A rectangle from (0, 0) to (20, 10) with only its corner at (20, 0) rounded by 3, extruded 10 up from z = 0: the
@@ -1037,13 +1065,12 @@ fn one_rounded_corner_block(world: &mut World) -> BodyId {
 const BELOW_TOLERANCE_ROUND: f64 = 0.005;
 
 #[test]
-fn a_chain_whose_continuation_fails_its_check_and_whose_end_nothing_caps_fails_with_that_failure() {
+fn a_chain_whose_continuation_fails_its_check_ends_there_capped_by_the_face_of_the_arc() {
     // The straight top edge of the front of `one_rounded_corner_block`, r = 0.005, with propagation. The arc of the
     // corner continues it tangentially at (17, 0, 10), but its far vertex holds the largest local tolerance, ten times
-    // which exceeds the radius: phase A refuses the arc as too small, and the chain ends there. The arc lies along the
-    // extension of the chain and caps nothing, and no other face caps the blend within its reach (the contact curve on
-    // the top meets the arc only √(2·3·r) beyond the end): the blend fails with the failure of the arc, the reason why
-    // the chain does not go on, not with NoCap at the vertex.
+    // which exceeds the radius: phase A refuses the arc as too small, and the chain ends there. The contact curve on
+    // the top crosses the arc √(2·3·r) beyond the end, within the reach the edge of the arc asks for, and the face of
+    // the corner caps the blend there.
     let mut world = World::new();
     let body = one_rounded_corner_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
@@ -1056,22 +1083,16 @@ fn a_chain_whose_continuation_fails_its_check_and_whose_end_nothing_caps_fails_w
         .id();
     world.vertex_mut(far).set_tol(MAX_LOCAL_TOL);
     const { assert!(BELOW_TOLERANCE_ROUND < MIN_FEATURE_FACTOR * MAX_LOCAL_TOL) };
-    let error = fillet(&mut world, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)]).expect_err("nothing caps the end");
-    assert_eq!(error, BlendError::TooSmall(arc));
-    // Without propagation the arc is not asked: the end fails with NoCap at the vertex, as before.
-    let spec = BlendChainSpec {
-        edges: vec![edge],
-        section: radius(BELOW_TOLERANCE_ROUND),
-        skip_unblendable: false,
-    };
+    let mut without = world.clone();
+    fillet(&mut world, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)]).expect("the corner caps the round");
+    // Without propagation the arc is not asked, and the end is the same.
     let options = BlendOptions {
         propagate: false,
         ..BlendOptions::default()
     };
-    match world.blend(body, &[spec], options, |_, _| None) {
-        Err(BlendError::NoCap(v)) => assert!(world.edge(edge).vertices().any(|x| x.id() == v)),
-        other => panic!("no face caps the blend, got {other:?}"),
-    }
+    fillet_with(&mut without, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)], options)
+        .expect("the corner caps the round");
+    assert_eq!(world.body(body).faces().count(), without.body(body).faces().count());
 }
 
 #[test]

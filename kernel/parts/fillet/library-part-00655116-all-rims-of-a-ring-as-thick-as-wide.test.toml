@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area.
+description = "Library part 00655116: a stadium ring 5 wide and 5 thick with all its edges rounded with r = 2.5. The contact curves lie on each other on every face, no face of the body remains, and the rounds close by themselves into a tube of 2 cylinders and 2 tori. The library finds the part correct against its reference (volume 2720.2229, area 2176.1783)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 2720.2229327663854
+area = 2176.178346213107
+centroid = [0.0000000000000048965950931283565, 0.00000000000000012481403829715705, 0.000000000000003144664087706471]

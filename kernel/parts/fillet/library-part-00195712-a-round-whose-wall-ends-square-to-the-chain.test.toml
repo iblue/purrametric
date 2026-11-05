@@ -1,0 +1,13 @@
+# Checked: the library compares the body with the reference of the part, volume and area.
+description = "Library part 00195712: the concave edge of an angle where a sloped cut meets its floor rounded with r = 25.4. The sloped wall ends half way along the edge in the plane of the other leg, an edge across the chain, in the plane of the cross section there, along which no ball of this blend can roll: the contact curve runs on beyond it, a notch, and the cylinder runs straight to the end of the edge. The library finds the part correct against its reference."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 19
+edges = 48
+vertices = 28
+genus = 3
+volume = 219415.9014093948
+area = 73557.86373639648
+centroid = [-25.585459469551193, 13.07666941312022, -15.652741968182232]
