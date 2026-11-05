@@ -1,0 +1,12 @@
+description = "Library part 00124464 in small: two rows of through windows in a cylinder of radius 10 and height 20, each row with an opening of 2 asin(0.9) = 128.3 degrees on either side, the second row turned by a quarter turn, so that together they cover the whole turn. No straight meridian avoids every window, and the seam of the mantle crosses one window of a row. Volume by hand: pi r^2 h - 2 * 6 * 2 (w sqrt(r^2 - w^2) + r^2 asin(w/r)) with w = 9 is 2654.2163; area by hand 2766.35."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 26
+vertices = 16
+genus = 2
+volume = 2654.216299378076
+area = 2766.34971017832
+centroid = [0.0000000000000001176430970411079, -0.00000000000000035292929112332376, 10.000000000000002]
