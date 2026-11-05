@@ -258,7 +258,7 @@ fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>>
 /// The curve in the parameter plane of `surface` of `curve` over `range`, if the curve lies on it over the whole
 /// range within `tol` by the closed forms of curve × surface; the faces of the surface count with the linear
 /// resolution, as in the boolean. `uv` is the range of the face, which bounds the points the intersection drops.
-fn section(curve: &Curve, (t0, t1): (f64, f64), surface: &Surface, uv: Box2, tol: f64) -> Option<PCurve> {
+pub(crate) fn section(curve: &Curve, (t0, t1): (f64, f64), surface: &Surface, uv: Box2, tol: f64) -> Option<PCurve> {
     let x = curve
         .intersect_surface(surface, t0, t1, uv, tol + LINEAR_RESOLUTION)
         .ok()?;

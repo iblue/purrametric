@@ -166,6 +166,10 @@ struct RerouteTables<'a> {
     origin: &'a BTreeMap<FaceId, FaceId>,
     /// The ranges of the blended edges of the pieces before anything is split.
     edge_ranges: &'a [(f64, f64)],
+    /// The edges that stay as links ([`rim_links`]).
+    rim_links: &'a BTreeSet<EdgeId>,
+    /// Per face that grows along such an edge the vertices where it begins.
+    rim_anchors: &'a BTreeMap<FaceId, BTreeSet<VertexId>>,
 }
 
 /// An edge that exists before C5 and is a link of the path of a face that grows along it: the continuation of an edge
@@ -544,7 +548,20 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             let mut through: Vec<(Vec3, usize)> = Vec::new();
             for (k, c) in sheet.corners.iter().enumerate() {
                 let on_face = match c.on {
-                    CornerOn::Edge(e, _) => face_edges[&f].contains(&e),
+                    // On an edge of a support that leaves the face at a vertex and runs on along its surface, the face
+                    // grows along it up to the sheet ([`rim_links`]).
+                    CornerOn::Edge(e, _) => {
+                        face_edges[&f].contains(&e)
+                            || (own_corners.contains(&k)
+                                && world.vertex(corner_vertex(k, &points)).edges().any(|x| {
+                                    x.vertices().any(|v| face_vertices[&f].contains(&v.id()))
+                                        && x.faces().any(|o| on_supports[i].binary_search(&o.id()).is_ok())
+                                })
+                                && classify(
+                                    face.surface().project(c.position, face_region).1,
+                                    c.tol + LINEAR_RESOLUTION,
+                                ) != Comparison::Greater)
+                    }
                     CornerOn::Vertex(v) => face_vertices[&f].contains(&v),
                     CornerOn::Nothing => beyond.get(&f).is_some_and(|b| b.contains(&k)),
                 };
@@ -1082,6 +1099,29 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .iter()
         .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
         .collect();
+    let mut links = links;
+    let rim = RimTables {
+        crossing: &crossing,
+        strip_edges: &strip_edges,
+        sheet_edges: &sheet_edges,
+        sheet_vertices: &sheet_vertices,
+        strips: &strips,
+        cuts: &cuts,
+        points: &points,
+        origin: &origin,
+    };
+    let (rim_edges, rim_anchors) = rim_links(world, &rim);
+    let mut on_paths: BTreeSet<EdgeId> = BTreeSet::new();
+    let mut rim_edge_ids: BTreeSet<EdgeId> = BTreeSet::new();
+    for link in rim_edges {
+        rim_edge_ids.insert(link.edge);
+        on_paths.insert(link.edge);
+        links.push(Link {
+            face: origin.get(&link.face).copied().unwrap_or(link.face),
+            edge: link.edge,
+            pcurve: link.pcurve,
+        });
+    }
     let tables = RerouteTables {
         traced,
         beyond_contacts: &beyond_contacts,
@@ -1093,8 +1133,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         links: &links,
         origin: &origin,
         edge_ranges: &edge_ranges,
+        rim_links: &rim_edge_ids,
+        rim_anchors: &rim_anchors,
     };
-    let mut on_paths: BTreeSet<EdgeId> = BTreeSet::new();
     for c in crossing {
         match reroute(world, c, &tables, &cuts, &mut on_paths)? {
             true => {
@@ -3053,6 +3094,8 @@ fn reroute(
         links,
         origin,
         edge_ranges,
+        rim_links,
+        rim_anchors,
     } = *tables;
     // The cuts and continuations of c are those of the face it comes from: a support of one blend that is a crossing
     // face of another (a mitre of blends on different supports) is split in C4 after its cuts were found, and the
@@ -3062,8 +3105,10 @@ fn reroute(
     let rounds = world.face(c).lanes().count();
     for _ in 0..=rounds {
         let face = world.face(c);
-        let in_strip =
-            |l: pm_topology::LaneRef<'_>| !sheet_edges.contains(&l.edge().id()) && strip_edges.contains(&l.edge().id());
+        let in_strip = |l: pm_topology::LaneRef<'_>| {
+            let e = l.edge().id();
+            !sheet_edges.contains(&e) && strip_edges.contains(&e) && !rim_links.contains(&e)
+        };
         let mut gap: Option<(LaneId, LaneId, Gap)> = None;
         for lp in face.loops() {
             let lanes: Vec<_> = lp.lanes().collect();
@@ -3086,7 +3131,11 @@ fn reroute(
             // Anchors: walk away from the gap until a vertex on the sheet (rule 2), the gap growing by the lanes.
             let mut from = first;
             let mut to = last;
-            let on_sheet = |v: Option<pm_topology::VertexRef<'_>>| v.is_some_and(|v| sheet_vertices.contains(&v.id()));
+            let on_sheet = |v: Option<pm_topology::VertexRef<'_>>| {
+                v.is_some_and(|v| {
+                    sheet_vertices.contains(&v.id()) || rim_anchors.get(&c).is_some_and(|a| a.contains(&v.id()))
+                })
+            };
             let mut steps = 0;
             while !on_sheet(lanes[from].start_vertex()) && steps < n {
                 from = (from + n - 1) % n;
@@ -3335,6 +3384,104 @@ fn keep_edges_of_regions(world: &mut World, regions: &mut [Region], chosen: &[bo
             l.edge = copy;
         }
     }
+}
+
+/// The vertices where the open cuts with the face `source` end.
+fn cut_ends<'a>(cuts: &'a [SewCut], points: &'a [SewPoint], source: FaceId) -> impl Iterator<Item = VertexId> + 'a {
+    cuts.iter()
+        .filter(move |cut| cut.other == SewOther::Face(source))
+        .filter_map(|cut| cut.ends)
+        .flatten()
+        .filter_map(|point| points[point].vertex)
+}
+
+/// What [`rim_links`] asks about the sheet and the cuts.
+struct RimTables<'a> {
+    /// The faces that are rerouted.
+    crossing: &'a [FaceId],
+    /// The edges of the strips.
+    strip_edges: &'a BTreeSet<EdgeId>,
+    /// The edges of the sheet.
+    sheet_edges: &'a BTreeSet<EdgeId>,
+    /// The vertices of the sheet.
+    sheet_vertices: &'a BTreeSet<VertexId>,
+    /// The strips, ascending.
+    strips: &'a [FaceId],
+    /// The cuts of the pieces.
+    cuts: &'a [SewCut],
+    /// The sewing points the ends of the cuts index.
+    points: &'a [SewPoint],
+    /// The face of the body before C4 that every piece of an imprinted support comes from.
+    origin: &'a BTreeMap<FaceId, FaceId>,
+}
+
+/// An edge of the body along which a crossing face grows, see [`rim_links`].
+struct RimLink {
+    /// The edge, which stays with the face on its other side.
+    edge: EdgeId,
+    /// The face that grows along the edge.
+    face: FaceId,
+    /// The curve of the edge on that face.
+    pcurve: PCurve,
+}
+
+/// The existing edges along which a crossing face grows up to the sheet: at a vertex off the sheet of a lane of the face
+/// in a strip, an edge that is no lane of the face, lies on its surface, is no edge of the sheet and ends at a vertex of
+/// the sheet where a cut of the face ends too; on its one side a strip, on the other a face that stays.
+///
+/// A concave round of a wall at the foot of a curved rib: the strip takes the wall below the underside of the plate
+/// over the rib, whose edge with the wall runs on from the crest line of the rib along its surface; the rib grows along
+/// that edge up to the contact curve on the wall, and from there along its cut with the sheet. Rejected: anchors farther
+/// along the loop of the face and nothing else, which take the rest of its rim for the gap; the cut that ends at the
+/// edge is what tells such an edge from one that merely runs on along the surface under the sheet.
+///
+/// Returned: the links, and per face the vertices where they begin, which anchor its gap.
+///
+/// # Cost
+/// Per lane of a crossing face in a strip the edges at its vertices, and a closed form of curve x surface per candidate.
+fn rim_links(world: &World, t: &RimTables<'_>) -> (Vec<RimLink>, BTreeMap<FaceId, BTreeSet<VertexId>>) {
+    let mut links: Vec<RimLink> = Vec::new();
+    let mut anchors: BTreeMap<FaceId, BTreeSet<VertexId>> = BTreeMap::new();
+    for &c in t.crossing {
+        let face = world.face(c);
+        let source = t.origin.get(&c).copied().unwrap_or(c);
+        let ends: BTreeSet<VertexId> = cut_ends(t.cuts, t.points, source).collect();
+        for lane in face.lanes() {
+            let edge = lane.edge();
+            if !t.strip_edges.contains(&edge.id()) || t.sheet_edges.contains(&edge.id()) {
+                continue;
+            }
+            for v in edge.vertices().filter(|v| !t.sheet_vertices.contains(&v.id())) {
+                for x in v.edges() {
+                    let far = x.vertices().find(|w| w.id() != v.id()).map(|w| w.id());
+                    let sides: Vec<FaceId> = x.faces().map(|f| f.id()).collect();
+                    let stays = sides.iter().filter(|f| t.strips.binary_search(f).is_err()).count();
+                    if !far.is_some_and(|w| t.sheet_vertices.contains(&w) && ends.contains(&w))
+                        || t.sheet_edges.contains(&x.id())
+                        || sides.contains(&c)
+                        || sides.len() != 2
+                        || stays != 1
+                        || links.iter().any(|l| l.edge == x.id())
+                    {
+                        continue;
+                    }
+                    let tol = floored_tolerance(x.tolerance());
+                    let region = face.surface().grown_range(face.uv_box(), face.space_box().diagonal());
+                    let Some(pcurve) = crate::merge::section(x.curve(), (x.t0(), x.t1()), face.surface(), region, tol)
+                    else {
+                        continue;
+                    };
+                    links.push(RimLink {
+                        edge: x.id(),
+                        face: c,
+                        pcurve,
+                    });
+                    anchors.entry(c).or_default().insert(v.id());
+                }
+            }
+        }
+    }
+    (links, anchors)
 }
 
 /// Of the rings `rings` (cuts of the face `c`, or an index beyond them for the other links), where more than one would
