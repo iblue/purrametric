@@ -1,8 +1,8 @@
-description = "Bug report 2026-10-30-002740 with r = 18: the question whether the sheet breaks into a face was put to a face C5 had rerouted already, whose loops leave no path to the place, and the sewing aborted. It fails as at r = 21; the shape exists and needs the ridge of two blends across the middle."
+description = "Bug report 2026-10-30-002740 with r = 18: the question whether the sheet breaks into a face was put to a face C5 had rerouted already, whose loops leave no path to the place, and the sewing aborted. It fails as at r = 21, now with NoCap: the rounded edge that ended the chain with its continuation caps nothing, the blends have to cut each other, and that needs the ridge of two blends across the middle. The shape exists."
 
 [fails]
 feature = "Fillet 6"
-error = "Operation.Blend.NotManifold"
+error = "Operation.Blend.NoCap"
 
 # Not checked by hand: a failure that stands for a missing part of the sewing, not for a shape that does not exist.
 

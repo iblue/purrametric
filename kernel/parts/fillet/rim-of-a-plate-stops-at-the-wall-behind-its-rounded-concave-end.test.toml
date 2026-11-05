@@ -1,0 +1,17 @@
+description = "Library part 00843391: a plate 7 thick with three lobes, two of its walls selected as faces, r = 3.5: their rims with the tangential rims, and their concave edges. The rim runs around the rim of the concave round, whose end the next wall continues tangentially, and stops there: that next wall was not selected in the input. The second round rounded the whole outline."
+
+# Checked against the reference of the library part: its plate has the volume 11087.93 and lobe 1 keeps its sharp
+# rims (only the arc r = 14.5 of the rounded lobe is a torus, of major radius 11, and the wall behind the concave end
+# is met by a torus of major radius 7 in a triangle with vertices on both rims). Rounding the whole outline gave
+# 10650.34.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 46
+vertices = 26
+genus = 4
+volume = 11087.934100772642
+area = 6681.770013324765
+centroid = [-0.9920470159740616, -3.5000000000044937, -0.6063379817550896]

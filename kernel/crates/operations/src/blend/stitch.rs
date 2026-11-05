@@ -64,7 +64,7 @@ use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, La
 use pm_trace::Module;
 
 use super::sheet::{CornerOn, SheetCurveKind, inside};
-use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends};
+use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
 use crate::imprint::{
@@ -361,7 +361,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         );
         let edge = match c.kind {
             SheetCurveKind::OnEdge(edge) => {
-                let piece = piece_between(world, &split_pieces, edge, start, end)
+                let middle = c.curve.eval((c.t0 + c.t1) / 2.0);
+                let piece = piece_between(world, &split_pieces, edge, (start, end), middle)
                     .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(edge, edge)))?;
                 // Within the tolerances of edge and contact curve the edge may lie farther from the blend than its
                 // own tolerance.
@@ -1556,19 +1557,33 @@ fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
     Box2::from_points([b2(a, -PI), b2(a, PI), b2(b, -PI), b2(b, PI)])
 }
 
-/// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction.
+/// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction; of the two pieces
+/// of a ring split at these two vertices, the one nearer to `near`, a point of the curve that lies on it.
+///
+/// # Cost
+/// O(pieces); a projection per piece between the vertices if there is more than one.
 fn piece_between(
     world: &World,
     splits: &[EdgePieces],
     edge: EdgeId,
-    start: Option<VertexId>,
-    end: Option<VertexId>,
+    (start, end): (Option<VertexId>, Option<VertexId>),
+    near: Vec3,
 ) -> Option<EdgeId> {
-    pieces_of(splits, edge).into_iter().find(|&e| {
-        let x = world.edge(e);
-        let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
-        (s == start && t == end) || (s == end && t == start)
-    })
+    pieces_of(splits, edge)
+        .into_iter()
+        .filter(|&e| {
+            let x = world.edge(e);
+            let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
+            (s == start && t == end) || (s == end && t == start)
+        })
+        .min_by(|&p, &q| {
+            let off = |e: EdgeId| world.edge(e).project(near).1;
+            compare_exact(
+                off(p),
+                off(q),
+                "the pieces between the vertices of a split ring: the curve lies on one, the other is far off",
+            )
+        })
 }
 
 /// The edge itself or the pieces it was split into, in the direction of its curve: the splits in the order they
@@ -2991,6 +3006,12 @@ enum Gap {
 /// a square beam whose four long edges are rounded with half its width, cut by each of the four rounds. The path runs
 /// with the face on its left ([`keeps_left`]), which may shrink or grow up to it, also where it is a ring.
 ///
+/// Addition: behind a rim of the opposite convexity the face grows up to the cuts, so the path runs with the part it
+/// keeps on the other side than behind a rim of the same convexity: a wall at the foot of a square boss rounded all
+/// around with half its width grows over the foot up to a ring. Of several chains of cuts on the face, the first one
+/// through a vertex of the loop itself is taken: two such bosses on one wall each leave a chain inscribed in the loop
+/// of their foot, and any chain would close both loops.
+///
 /// # Errors
 /// [`BlendError::Unclosed`] if a gap has anchors but not exactly one path between them. No path at all is no
 /// consumption: the face has anchors on the sheet, but the sheet misses it between them (a notch over a sharp edge
@@ -3096,28 +3117,44 @@ fn reroute(
             })
         };
         let path = if kind == Gap::Strip {
+            // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the foot
+            // of a boss rounded all around; else it shrinks to them.
+            let rim = world.lane(from).edge();
+            let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
             match rings().collect::<Vec<usize>>()[..] {
                 [k] if k < n => vec![(
                     k,
-                    keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))?,
+                    keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))? != grows(k),
                 )],
                 [k] => vec![(k, true)],
                 [] => {
                     // The cuts reach beyond the corners of the chain they close (the rounds of a box beyond its
                     // bottom face, each cut running on to the end of its piece): the chain runs through a vertex that
                     // lies on a cycle, not through every end of a cut.
-                    let cycles = mine
+                    //
+                    // Of the chains first one through a vertex of the loop itself: two bosses on one wall, each rounded
+                    // all around with half its width, each leave a chain of cuts inscribed in the loop of their foot,
+                    // touching it at the middles of its sides, and the first chain found would close both loops.
+                    let starts: Vec<VertexId> = mine.iter().filter_map(|&k| vertex_of(k, 0)).collect();
+                    let on_this_loop: BTreeSet<VertexId> = world
+                        .lane(from)
+                        .r#loop()
+                        .lanes()
+                        .filter_map(|l| l.start_vertex().map(|v| v.id()))
+                        .collect();
+                    let cycles = starts
                         .iter()
-                        .filter_map(|&k| vertex_of(k, 0))
-                        .map(|start| paths_between(&mine, &|k, s| vertex_of(k, s), start, start))
+                        .filter(|v| on_this_loop.contains(v))
+                        .chain(starts.iter())
+                        .map(|&start| paths_between(&mine, &|k, s| vertex_of(k, s), start, start))
                         .find(|cycles| !cycles.is_empty())
                         .unwrap_or_default();
                     let oriented: Vec<&Vec<(usize, bool)>> = cycles
                         .iter()
                         .filter(|path| {
-                            path.iter()
-                                .find(|&&(k, _)| k < n)
-                                .is_some_and(|&(k, forward)| keeps_left(world, traced, c, &cuts[k]) == Some(forward))
+                            path.iter().find(|&&(k, _)| k < n).is_some_and(|&(k, forward)| {
+                                keeps_left(world, traced, c, &cuts[k]) == Some(forward != grows(k))
+                            })
                         })
                         .collect();
                     match oriented[..] {

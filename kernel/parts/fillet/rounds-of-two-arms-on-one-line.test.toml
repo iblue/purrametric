@@ -1,0 +1,13 @@
+description = "Library part 00634574: the rounds of two arms of a comb whose edges lie on one line, r = 10. Their blends lie on one surface and reach over each other; one round cannot tell their cuts apart, so one goes first and the other on its result."
+
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 50
+vertices = 30
+genus = 2
+volume = 13521.05411247132
+area = 4494.512401336227
+centroid = [0.1784729246754742, 0.2452346384796549, 4.399876348124827]

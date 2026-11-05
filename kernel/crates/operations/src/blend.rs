@@ -18,7 +18,8 @@
 //! faces of the first as ordinary faces with smooth edges. The first round splits edges of the second and removes
 //! their parts in its strips; the second round builds its chains anew from the surviving pieces, which [`Lineage`]
 //! maps back to the edges of the call, and propagates them over the tangential edges the first round created (the
-//! arc in which the floor caps a convex round at the foot of a web).
+//! arc in which the floor caps a convex round at the foot of a web). A single round that fails may be run again in
+//! rounds of its own: chains of different convexity, or a chain on a surface it shares with another ([`run_rounds`]).
 //!
 //! The body keeps its ID and name. A failure is found after parts of the body were written, on the working copy of
 //! the feature, which the failed feature discards.
@@ -78,10 +79,11 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::IntersectionError;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
-use pm_geometry::{BlendSection, DomainLimit, Surface};
+use pm_geometry::{BlendSection, DomainLimit, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
 use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, VertexId, World};
 
 use crate::EdgePieces;
@@ -370,6 +372,16 @@ pub enum BlendError {
     Unsupported(BlendUnsupported),
 }
 
+impl BlendError {
+    /// Whether the sewing of the sheet found no closed faces: a statement about the arrangement of the blends and the
+    /// edges they keep, which another arrangement of the same blend may resolve, where any other failure is an answer
+    /// of its own (a blend that consumes the body) or says nothing about the shape (an intersection that did not
+    /// converge).
+    pub fn is_unsewn(&self) -> bool {
+        matches!(self, BlendError::Unclosed(_) | BlendError::NotManifold(_))
+    }
+}
+
 /// The step of a failed blend: the world as it stands, and the objects and places the error names.
 fn step_failed(world: &World, e: &BlendError) {
     use pm_geometric_algorithms::TracedCurve;
@@ -499,39 +511,159 @@ fn blend_rounds(
             }
             (lines.join("; "), values)
         });
-        let mut rounds = definition::rounds(world, chains, options.order);
-        let traced = match phase_b(world, &rounds[0], &options)? {
-            trace::Tracing::Traced(traced) => *traced,
-            trace::Tracing::Overlap(..) => {
-                assert!(
-                    rounds.len() == 1,
-                    "the chains of a round of two have one convexity, their strips cannot overlap with another"
-                );
-                rounds = definition::split_rounds(rounds.remove(0), options.order.convex_first());
-                single_convexity(phase_b(world, &rounds[0], &options)?)
+        // Decision: chains of different convexity that neither share a vertex nor overlap in their strips go in one
+        // round; their sheets may still meet where the wedge of one holds an edge of the other: the frame of a wall
+        // thinner than the radius, whose outer round reaches beyond the corner of the cavity, which the inner round fills.
+        // Where that round fails, the two rounds decide as they do for a corner of mixed convexity, the given order
+        // first. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing for
+        // the rare case. The clone of a world is O(1), and only a failure pays for the second try.
+        let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
+        let rounds = definition::rounds(world, chains.clone(), options.order);
+        let single = rounds.len() == 1;
+        let mut on_common_surface = None;
+        let first = run_rounds(
+            world,
+            body,
+            specs,
+            &options,
+            rounds,
+            &input,
+            &mut name,
+            &mut on_common_surface,
+        );
+        match first {
+            Err(error) if mixed && single && error.is_unsewn() => {
+                let convex_first = options.order.convex_first();
+                for first_convex in [convex_first, !convex_first] {
+                    *world = input.clone();
+                    let split = definition::split_rounds(chains.clone(), first_convex);
+                    if let Ok(result) = run_rounds(world, body, specs, &options, split, &input, &mut name, &mut None) {
+                        return Ok(result);
+                    }
+                }
+                *world = input.clone();
+                Err(error)
             }
-        };
-        let names: Vec<Name> = traced
-            .sheet
-            .pieces
-            .iter()
-            .map(|p| name(&input, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
-            .collect();
-        let first = phase_c(world, &traced, names)?;
-        check(world, body);
-        let Some(second) = rounds.get(1) else {
-            return Ok(BlendResult { faces: first.faces });
-        };
-        let lineage = Lineage::new(&input, world, &first.splits);
-        let sewn = second_round(world, body, specs, &options, second, &lineage, &mut name)?;
-        let mut faces = Vec::with_capacity(first.faces.len() + sewn.faces.len());
-        for f in first.faces {
-            let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
-            faces.extend(pieces.into_iter().filter(|&p| world.faces().try_get(p).is_some()));
+            Err(error) if single && error.is_unsewn() => {
+                // Decision: the blends of two chains on one surface (the rounds of two arms of a comb, whose edges lie
+                // on one line) each reach over the other, their pieces lie on each other, and their cuts and contact
+                // curves as well, which one round cannot tell apart. Each blend alone sees the other arm as any face:
+                // first the chain of one of them, then the others on the result, as two features would. Rejected: a
+                // piece trimmed to the end of the other arm, which the cap of the end of its own chain would need too.
+                let Some(alone) = on_common_surface else {
+                    return Err(error);
+                };
+                *world = input.clone();
+                let (first, rest): (Vec<_>, Vec<_>) =
+                    chains.iter().cloned().enumerate().partition(|&(c, _)| c == alone);
+                let first: Vec<Chain> = first.into_iter().map(|(_, c)| c).collect();
+                let rest: Vec<Chain> = rest.into_iter().map(|(_, c)| c).collect();
+                run_rounds(
+                    world,
+                    body,
+                    specs,
+                    &options,
+                    vec![first, rest],
+                    &input,
+                    &mut name,
+                    &mut None,
+                )
+                .map_err(|_| {
+                    *world = input.clone();
+                    error
+                })
+            }
+            result => result,
         }
-        faces.extend(sewn.faces);
-        Ok(BlendResult { faces })
     })
+}
+
+/// The index of a chain with a piece on the surface of a piece of another chain, the lowest such; none if the chains
+/// of `traced` have no surface in common.
+///
+/// # Cost
+/// O(pieces²) comparisons of surfaces, for a round that failed.
+fn chain_on_a_common_surface(traced: &Traced) -> Option<usize> {
+    let pieces = &traced.pieces;
+    (0..pieces.len())
+        .find(|&i| {
+            (i + 1..pieces.len()).any(|j| pieces[i].chain != pieces[j].chain && on_one_surface(&pieces[i], &pieces[j]))
+        })
+        .map(|i| pieces[i].chain)
+}
+
+/// Whether the bands of two pieces lie on one surface: the corners and the middle of the band of `a`, each within the
+/// linear resolution of the surface of `b`. Two surfaces that share five points of a band of one cross section and
+/// are blends of one radius along parallel edges are one.
+///
+/// # Cost
+/// Five projections.
+fn on_one_surface(a: &trace::TracedPiece, b: &trace::TracedPiece) -> bool {
+    let (band, other) = (a.band(), b.band());
+    let (lo, hi) = (band.min, band.max);
+    // Beyond the band of `b` by the size of that of `a`: bands on one surface may lie side by side.
+    let reach = Box2::from_points([other.min - (hi - lo), other.max + (hi - lo)]);
+    let middle = (lo + hi) * 0.5;
+    [lo, hi, Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y), middle]
+        .iter()
+        .all(|uv| {
+            let point = a.blended.surface.eval(uv.x, uv.y);
+            classify(b.blended.surface.project(point, reach).1, LINEAR_RESOLUTION) != Comparison::Greater
+        })
+}
+
+/// Phases B to D of the rounds of a blend, in their order. Where the sewing of the first round fails,
+/// `on_common_surface` receives [`chain_on_a_common_surface`] of its sheet.
+///
+/// # Errors
+/// Those of [`blend`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the inputs of the blend, its rounds, and what a failure tells them"
+)]
+fn run_rounds(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    options: &BlendOptions,
+    mut rounds: Vec<Vec<Chain>>,
+    input: &World,
+    name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+    on_common_surface: &mut Option<usize>,
+) -> Result<BlendResult, BlendError> {
+    let traced = match phase_b(world, &rounds[0], options)? {
+        trace::Tracing::Traced(traced) => *traced,
+        trace::Tracing::Overlap(..) => {
+            assert!(
+                rounds.len() == 1,
+                "the chains of a round of two have one convexity, their strips cannot overlap with another"
+            );
+            rounds = definition::split_rounds(rounds.remove(0), options.order.convex_first());
+            single_convexity(phase_b(world, &rounds[0], options)?)
+        }
+    };
+    let names: Vec<Name> = traced
+        .sheet
+        .pieces
+        .iter()
+        .map(|p| name(input, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
+        .collect();
+    let first = phase_c(world, &traced, names).inspect_err(|_| {
+        *on_common_surface = chain_on_a_common_surface(&traced);
+    })?;
+    check(world, body);
+    let Some(second) = rounds.get(1) else {
+        return Ok(BlendResult { faces: first.faces });
+    };
+    let lineage = Lineage::new(input, world, &first.splits);
+    let sewn = second_round(world, body, specs, options, second, &lineage, name)?;
+    let mut faces = Vec::with_capacity(first.faces.len() + sewn.faces.len());
+    for f in first.faces {
+        let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
+        faces.extend(pieces.into_iter().filter(|&p| world.faces().try_get(p).is_some()));
+    }
+    faces.extend(sewn.faces);
+    Ok(BlendResult { faces })
 }
 
 /// Phase B of a round.
@@ -651,6 +783,13 @@ pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) 
 /// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
 /// pieces and of the edges the propagation adds.
 ///
+/// Decision: the propagation of this round admits only edges the first round created, whatever the options say. The
+/// chains already went along every tangential edge of the input; an old edge that is tangential only now became so
+/// through a round of the first round, and the selection never asked for it: the rim of a plate rounded together with
+/// a concave edge at its end runs around the rim of that round and stops at the wall behind it, whose rim stays sharp,
+/// though it continues the rim of the round tangentially. Rejected: propagating as in the first round, which rounds
+/// the whole outline of the plate from one selected wall.
+///
 /// # Errors
 /// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
 /// first round; an edge that was propagated or may be passed over goes without a word. The errors of the phases.
@@ -690,7 +829,7 @@ fn second_round(
         }
     }
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-        definition::chains(world, body, &pieces, |e| options.propagate || lineage.is_new(e))
+        definition::chains(world, body, &pieces, |e| lineage.is_new(e))
     })
     .map_err(|error| lineage.error(error, &[]))?;
     if chains.is_empty() {
@@ -912,4 +1051,15 @@ fn check(world: &World, body: BodyId) {
             )
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sewing_failures_are_the_ones_another_arrangement_may_resolve() {
+        assert!(BlendError::NotManifold(Vec::new()).is_unsewn());
+        assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).is_unsewn());
+    }
 }

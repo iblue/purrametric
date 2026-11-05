@@ -61,8 +61,8 @@ use pm_geometry::{
     Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2,
-    Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
+    Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
     floored_tolerance, larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds,
     same_parameter, smaller_exact, smallest_exact,
 };
@@ -3598,7 +3598,7 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
-fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
+pub(super) fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
     match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
         Convexity::Convex(_) => !convex,
         Convexity::Concave(_) => convex,
@@ -5235,7 +5235,7 @@ impl<'w> Builder<'w> {
             }]);
         }
         if let Some(edge) = piece.rolls_on[side] {
-            return Ok(self.cliff_segments(piece, side, edge, ends));
+            return self.cliff_segments(others, (index, piece), side, edge, ends, piece_ends);
         }
         let face = self.world.face(support);
         let mut crossings = self.contact_crossings((index, piece), side)?;
@@ -5795,9 +5795,29 @@ impl<'w> Builder<'w> {
     /// projection onto the curve of the edge over a range widened by the extension, whose width the curve of the edge
     /// does not know.
     ///
+    /// The edge is split as well where another blend meets it: where a contact curve of another piece on the same
+    /// support crosses it, the two blends meet there (the corner joins `free_mitres`), and where the continuation of
+    /// the edge of the support at an open end of the chain reaches it, the face beyond caps the blend. A corner of the
+    /// sheet stays on the edge there, and the segment beyond that cap is `Free`: the rim of a boss rolled along the
+    /// edge of a step ends at the side wall of the step, not at the end of the edge. Rejected: leaving the end of the
+    /// chain to the end faces alone, whose cut starts on the edge at a place no corner of the sheet stands for.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if the crossings of another contact curve or the continuation of an edge
+    /// fail.
+    ///
     /// # Cost
-    /// Per vertex of the edge a projection onto the contact curve; per segment a projection onto the edge.
-    fn cliff_segments(&mut self, piece: &TracedPiece, side: usize, edge: EdgeId, ends: [usize; 2]) -> Vec<Segment> {
+    /// Per vertex of the edge a projection onto the contact curve; per segment a projection onto the edge; per contact
+    /// curve of another piece on the support its crossings; per open end its continuation.
+    fn cliff_segments(
+        &mut self,
+        others: &[TracedPiece],
+        (index, piece): (usize, &TracedPiece),
+        side: usize,
+        edge: EdgeId,
+        ends: [usize; 2],
+        piece_ends: [PieceEnd; 2],
+    ) -> Result<Vec<Segment>, BlendError> {
         let contact = piece.contact(side);
         let (a, b) = piece.range;
         let e = self.world.edge(edge);
@@ -5819,6 +5839,68 @@ impl<'w> Builder<'w> {
             self.corners.enclose(corner, contact.curve.eval(u), tol);
             splits.push((u, corner));
         }
+        // Where the contact curve of another blend on the same support runs onto the edge, the two blends meet and the
+        // edge splits there: one curve of the sheet lies on one piece of an edge.
+        for (j, other) in others.iter().enumerate().filter(|&(j, _)| j != index) {
+            for k in 0..2 {
+                if other.supports[k] != piece.supports[side]
+                    || other.rolls_on[k].is_some()
+                    || other.contacts[k].is_none()
+                {
+                    continue;
+                }
+                let on_it = other.contact(k);
+                for crossing in self.contact_crossings((j, other), k)? {
+                    let [span] = &crossing.lanes[..] else {
+                        continue;
+                    };
+                    let hit = self.world.face(other.supports[k]).lane_at(span.lane).edge().id() == edge;
+                    if !hit || !in_a_point(&crossing) || vertex_at(e, span.lane_t0).is_some() {
+                        continue;
+                    }
+                    let (u, distance) = contact.curve.project(on_it.curve.eval(crossing.t0), a, b);
+                    if classify(distance, tol + on_it.tolerance()) == Comparison::Greater || !inside(a, b, u) {
+                        continue;
+                    }
+                    let corner = self.crossing_corner(other.supports[k], on_it, &crossing, false);
+                    if !splits.iter().any(|&(_, c)| c == corner) {
+                        splits.push((u, corner));
+                    }
+                    self.free_mitres.insert([index.min(j), index.max(j)]);
+                }
+            }
+        }
+        // Where the continuation of the edge of the support at the end of the chain reaches the edge the ball rolls
+        // along, the face beyond that continuation caps the blend: the edge splits there, and the part beyond stays
+        // whole and borders nothing of the blend.
+        let mut capped: [Option<f64>; 2] = [None, None];
+        for k in 0..2 {
+            let PieceEnd::Open(v) = piece_ends[k] else {
+                continue;
+            };
+            let Some(found) = self.continued((index, piece), side, v, k, (a, b))? else {
+                continue;
+            };
+            if found.across.is_some() {
+                continue;
+            }
+            // Beyond a vertex of the edge the contact curve lies on its continuation, and the place caps nothing.
+            let (at, _) = e.curve().project(found.position, e.t0(), e.t1());
+            let off = found.position.dist(e.curve().eval(at));
+            if classify(off, found.tol + e.tolerance()) == Comparison::Greater || vertex_at(e, at).is_some() {
+                continue;
+            }
+            let corner = self.add_extension(Pierced {
+                edge: found.edge,
+                s_v: found.s_v,
+                s: found.s,
+                position: found.position,
+                tol: found.tol,
+                on: CornerOn::Edge(edge, at),
+            });
+            capped[k] = Some(found.t);
+            splits.push((found.t, corner));
+        }
         splits.sort_by(|p, q| {
             compare_exact(
                 p.0,
@@ -5831,7 +5913,10 @@ impl<'w> Builder<'w> {
             let (at, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
             (at, vertex_at(e, at))
         };
-        for (u, corner) in [(a, ends[0]), (b, ends[1])] {
+        for (k, (u, corner)) in [(a, ends[0]), (b, ends[1])].into_iter().enumerate() {
+            if capped[k].is_some() {
+                continue;
+            }
             let (at, vertex) = on_edge(u);
             let point = contact.curve.eval(u);
             // Beyond a vertex the contact point lies on the continuation of the curve, off the edge.
@@ -5850,24 +5935,29 @@ impl<'w> Builder<'w> {
             self.corners.enclose(corner, e.curve().eval(at), tol);
             self.corners.enclose(corner, point, tol);
         }
+        let beyond_cap = |u: f64| {
+            capped[0].is_some_and(|t| compare_parameters(u, t) == Comparison::Less)
+                || capped[1].is_some_and(|t| compare_parameters(u, t) == Comparison::Greater)
+        };
         let mut out = Vec::with_capacity(splits.len() + 1);
         let mut from = (a, ends[0]);
         for to in splits.into_iter().chain([(b, ends[1])]) {
-            let (_, vertex) = on_edge((from.0 + to.0) / 2.0);
+            let middle = (from.0 + to.0) / 2.0;
+            let (_, vertex) = on_edge(middle);
             out.push(Segment {
                 t0: from.0,
                 t1: to.0,
                 start: from.1,
                 end: to.1,
                 kind: match vertex {
-                    Some(_) => SheetCurveKind::Free,
-                    None => SheetCurveKind::OnEdge(edge),
+                    None if !beyond_cap(middle) => SheetCurveKind::OnEdge(edge),
+                    _ => SheetCurveKind::Free,
                 },
                 on_edge: None,
             });
             from = to;
         }
-        out
+        Ok(out)
     }
 
     /// Makes `segment` of a contact curve the edge it lies on, where it lies inside its support but a crossing along the
@@ -6431,12 +6521,19 @@ impl<'w> Builder<'w> {
     /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
     /// (`Unclosed`).
     ///
+    /// From the vertices of `crossed` in the strip the walk goes on along the loop of the support, to the first vertex
+    /// outside the strip or on the blended edge: the rim of the support may step down beside the edge crossed, and the
+    /// edge between the faces of that step grows up to the blend as well. Decision: a walk along the loop, not every
+    /// vertex of the support in the strip: a vertex in the strip behind material the blend does not reach (another
+    /// loop, a part of the loop the strip left) borders nothing that grows.
+    ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.
     ///
     /// # Cost
     /// The edges at both vertices of `crossed`; where one may grow, the convexity of `crossed` and the cross section
-    /// through its vertex; per edge at a vertex in the strip one intersection of its curve with the blend surface.
+    /// through its vertex; per edge at a vertex in the strip one intersection of its curve with the blend surface; per
+    /// edge of the loop walked one test of its far vertex against the strip.
     fn grow_beyond(
         &mut self,
         (index, piece): (usize, &TracedPiece),
@@ -6486,6 +6583,48 @@ impl<'w> Builder<'w> {
             if let Some(c) = self.pierced_beyond(piece, self.world.edge(x), v)? {
                 let corner = self.add_extension(c);
                 self.inner.insert((index, corner));
+            }
+        }
+        // On along the loop of the support: the strip holds the vertices of a step in the rim of the support as well
+        // (a wall one level lower beside the edge crossed), and the edge between the faces of that step grows up to the
+        // blend too. Up to the first vertex outside the strip or on the blended edge.
+        let mut stack: Vec<(VertexId, EdgeId)> = crossed
+            .vertices()
+            .filter(|v| in_the_strip.get(&v.id()).copied().unwrap_or(false))
+            .map(|v| (v.id(), crossed.id()))
+            .collect();
+        let mut seen: BTreeSet<VertexId> = stack.iter().map(|&(v, _)| v).collect();
+        while let Some((v, from)) = stack.pop() {
+            let along: Vec<EdgeId> = self
+                .world
+                .vertex(v)
+                .edges()
+                .filter(|x| x.id() != from && x.id() != piece.edge && x.lane_in(support).is_some())
+                .map(|x| x.id())
+                .collect();
+            for y in along {
+                let Some(w) = self.world.edge(y).vertices().map(|w| w.id()).find(|&w| w != v) else {
+                    continue;
+                };
+                let on_blended = self.world.edge(piece.edge).vertices().any(|o| o.id() == w);
+                let point = self.world.vertex(w).point();
+                if on_blended || !seen.insert(w) || !in_strip(self.world, piece, support, point) {
+                    continue;
+                }
+                stack.push((w, y));
+                let beside: Vec<EdgeId> = self
+                    .world
+                    .vertex(w)
+                    .edges()
+                    .filter(|x| !x.is_ring() && piece.supports.iter().all(|&f| x.lane_in(f).is_none()))
+                    .map(|x| x.id())
+                    .collect();
+                for x in beside {
+                    if let Some(c) = self.pierced_beyond(piece, self.world.edge(x), w)? {
+                        let corner = self.add_extension(c);
+                        self.inner.insert((index, corner));
+                    }
+                }
             }
         }
         Ok(())
@@ -6629,6 +6768,10 @@ impl<'w> Builder<'w> {
         let e = lane.edge();
         if self.tangent.contains(&(piece.edge, k, e.id())) {
             // Its line lies along the extension of the chain: its continuation caps nothing.
+            return Ok(None);
+        }
+        if self.chains.iter().any(|c| c.edges.contains(&e.id())) {
+            // Rounded itself: no face grows along its continuation, the two blends cut each other instead.
             return Ok(None);
         }
         let at_start = e.start().is_some_and(|x| x.id() == v);
@@ -7418,22 +7561,37 @@ impl<'w> Builder<'w> {
             return Err(unsupported);
         }
         let span = first;
+        let mut range = (
+            smaller_exact(
+                span.lane_t0,
+                span.lane_t1,
+                "the ends of a span on one edge in either order, ordered; a tie changes nothing",
+            ),
+            larger_exact(
+                span.lane_t0,
+                span.lane_t1,
+                "the ends of a span on one edge in either order, ordered; a tie changes nothing",
+            ),
+        );
+        // On a ring edge the span may run across its seam: the hole beside the round of an arc with a wall as thick as
+        // the radius, whose contact curve lies on the part of the circle through the seam. Its ends then bound the rest
+        // of the ring, which the middle of the contact curve tells.
+        if edge.is_ring() {
+            let (middle, _) = edge
+                .curve()
+                .project(contact.curve.eval((from.0 + to.0) / 2.0), edge.t0(), edge.t1());
+            if Range::new(range.0, range.1).holds(middle) != Placement::Within {
+                range = (range.1, range.0 + (edge.t1() - edge.t0()));
+            }
+        }
         let (alpha, beta) = contact
             .curve
             .parameter_map(
                 from.0,
                 to.0,
                 edge.curve(),
-                smaller_exact(
-                    span.lane_t0,
-                    span.lane_t1,
-                    "the ends of a span on one edge in either order, ordered; a tie changes nothing",
-                ),
-                larger_exact(
-                    span.lane_t0,
-                    span.lane_t1,
-                    "the ends of a span on one edge in either order, ordered; a tie changes nothing",
-                ),
+                range.0,
+                range.1,
                 edge.tolerance() + contact.tolerance(),
             )
             .ok_or(unsupported)?;
