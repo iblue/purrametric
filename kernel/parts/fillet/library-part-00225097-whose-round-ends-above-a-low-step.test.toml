@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00225097: the first fillet ends in a pocket above a low step, whose top edge a continuation of the wall above the step replaces: the riser shrinks to its cut, the wall grows along the continuation. The second fillet needs a corner on the rim of a face beyond its own cut, where one wall takes over an edge from the coplanar step below it, and fails; its reference holds that."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Breakthrough"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 30
+edges = 79
+vertices = 50
+genus = 1
+volume = 356833.92101475224
+area = 50543.85288791936
+centroid = [12.840746534360473, 13.45895104263294, 16.002949672111352]

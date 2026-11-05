@@ -168,6 +168,8 @@ struct RerouteTables<'a> {
     edge_ranges: &'a [(f64, f64)],
     /// The edges that stay as links ([`rim_links`]).
     rim_links: &'a BTreeSet<EdgeId>,
+    /// The edges that a link replaces ([`edges_under_links`]): both their faces take a path instead.
+    under_links: &'a BTreeSet<EdgeId>,
     /// Per face that grows along such an edge the vertices where it begins.
     rim_anchors: &'a BTreeMap<FaceId, BTreeSet<VertexId>>,
 }
@@ -1047,6 +1049,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .filter(|e| !wedged.contains(e))
         .collect();
     let mut lost: BTreeSet<FaceId> = strips.iter().copied().collect();
+    let under_links = edges_under_links(
+        world,
+        &UnderLinkTables {
+            sheet_edges: &sheet_edges,
+            cuts: &cuts,
+            points: &points,
+            origin: &origin,
+        },
+        &links,
+    );
     let crossing: Vec<FaceId> = world
         .body(body)
         .faces()
@@ -1055,9 +1067,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .filter(|&f| {
             world.face(f).lanes().any(|l| {
                 !sheet_edges.contains(&l.edge().id())
-                    && l.edge()
-                        .lanes()
-                        .any(|o| o.face().id() != f && strips.contains(&o.face().id()))
+                    && (under_links.contains(&l.edge().id())
+                        || l.edge()
+                            .lanes()
+                            .any(|o| o.face().id() != f && strips.contains(&o.face().id())))
             })
         })
         .collect();
@@ -1134,6 +1147,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         origin: &origin,
         edge_ranges: &edge_ranges,
         rim_links: &rim_edge_ids,
+        under_links: &under_links,
         rim_anchors: &rim_anchors,
     };
     for c in crossing {
@@ -3095,6 +3109,7 @@ fn reroute(
         origin,
         edge_ranges,
         rim_links,
+        under_links,
         rim_anchors,
     } = *tables;
     // The cuts and continuations of c are those of the face it comes from: a support of one blend that is a crossing
@@ -3107,7 +3122,8 @@ fn reroute(
         let face = world.face(c);
         let in_strip = |l: pm_topology::LaneRef<'_>| {
             let e = l.edge().id();
-            !sheet_edges.contains(&e) && strip_edges.contains(&e) && !rim_links.contains(&e)
+            !sheet_edges.contains(&e)
+                && ((strip_edges.contains(&e) && !rim_links.contains(&e)) || under_links.contains(&e))
         };
         let mut gap: Option<(LaneId, LaneId, Gap)> = None;
         for lp in face.loops() {
@@ -3482,6 +3498,62 @@ fn rim_links(world: &World, t: &RimTables<'_>) -> (Vec<RimLink>, BTreeMap<FaceId
         }
     }
     (links, anchors)
+}
+
+/// What [`edges_under_links`] asks about the sheet and the cuts.
+struct UnderLinkTables<'a> {
+    /// The edges of the sheet.
+    sheet_edges: &'a BTreeSet<EdgeId>,
+    /// The cuts of the pieces.
+    cuts: &'a [SewCut],
+    /// The sewing points the ends of the cuts index.
+    points: &'a [SewPoint],
+    /// The face of the body before C4 that every piece of an imprinted support comes from.
+    origin: &'a BTreeMap<FaceId, FaceId>,
+}
+
+/// The edges of the body that a link of a path replaces: between the same two vertices as a continuation of an edge that
+/// lies on no support, along it, with a way around for each of their faces: that same link, or a cut of the face that
+/// ends at one of the vertices. The top edge of a low step under the end of a round whose ball stands above the step,
+/// which the wall above the step continues across: the riser of the step shrinks to its cut, the wall above it grows along
+/// the continuation, and the face on top of the step takes the continuation in place of the edge.
+///
+/// Rejected: taking the edge itself as the link of the wall, which would have to say which of its faces gives it up,
+/// where the continuation is there already with a lane for each face that stays.
+///
+/// # Cost
+/// Per link the edges at one of its vertices, and per such edge the cuts.
+fn edges_under_links(world: &World, t: &UnderLinkTables<'_>, links: &[Link]) -> BTreeSet<EdgeId> {
+    let mut covered = BTreeSet::new();
+    for link in links {
+        if world.edges().try_get(link.edge).is_none() {
+            continue;
+        }
+        let edge = world.edge(link.edge);
+        let (Some(start), Some(end)) = (edge.start().map(|v| v.id()), edge.end().map(|v| v.id())) else {
+            continue;
+        };
+        let middle = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
+        let tol = floored_tolerance(edge.tolerance());
+        let has_a_way = |face: FaceId| {
+            let source = t.origin.get(&face).copied().unwrap_or(face);
+            links.iter().any(|l| l.edge == link.edge && l.face == source)
+                || cut_ends(t.cuts, t.points, source).any(|v| v == start || v == end)
+        };
+        for x in world.vertex(start).edges() {
+            if x.id() == link.edge || t.sheet_edges.contains(&x.id()) || links.iter().any(|l| l.edge == x.id()) {
+                continue;
+            }
+            let x_middle = x.curve().eval((x.t0() + x.t1()) / 2.0);
+            if x.vertices().any(|v| v.id() == end)
+                && x_middle.coincides(middle, tol + floored_tolerance(x.tolerance()))
+                && x.faces().all(|f| has_a_way(f.id()))
+            {
+                covered.insert(x.id());
+            }
+        }
+    }
+    covered
 }
 
 /// Of the rings `rings` (cuts of the face `c`, or an index beyond them for the other links), where more than one would
