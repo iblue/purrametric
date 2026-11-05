@@ -17,7 +17,7 @@ use crate::tests::{
 };
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, FeatureError, ParameterError, Part, PlaneChoice, State, THROUGH_ALL_MARGIN,
-    THROUGH_ALL_MIN_MARGIN, ToolOperation,
+    ToolOperation,
 };
 
 /// A box from the rectangle (x, y, width, depth) on Top, extruded by `extent` into a new body of `part`; the index of
@@ -37,10 +37,10 @@ fn through_all() -> ExtrudeExtent {
     ExtrudeExtent::OneSide(EndCondition::ThroughAll)
 }
 
-/// The margin of an end through all of bodies whose box has the edges `edges`, by the rule of the feature.
-fn margin(edges: [f64; 3]) -> f64 {
-    let diagonal = sqrt(edges.iter().map(|e| e * e).sum());
-    (THROUGH_ALL_MARGIN * diagonal).max(THROUGH_ALL_MIN_MARGIN)
+/// The length of a side through all where the bodies and the regions have a box with the edges `edges`, by the rule of
+/// the feature.
+fn through_length(edges: [f64; 3]) -> f64 {
+    sqrt(edges.iter().map(|e| e * e).sum()) + THROUGH_ALL_MARGIN
 }
 
 /// The volume of the first body of `state`.
@@ -114,10 +114,10 @@ fn a_cut_through_all_goes_through_the_block_as_a_blind_cut_long_enough() {
 }
 
 #[test]
-fn an_end_through_all_lies_by_the_margin_beyond_the_far_side_of_the_part() {
+fn an_end_through_all_lies_at_the_diagonal_of_the_box_of_the_part_and_the_regions() {
     let mut part = Part::new(Arc::new(Collect::default()));
     box_5_high(&mut part, (0.0, 0.0, 20.0, 10.0));
-    // A new body beside the block, from Top upwards: up to the top of the block and the margin beyond.
+    // A new body beside the block, from Top upwards: the box of both is 45 × 10 × 5.
     let top = PlaneChoice::Base(BasePlane::Top);
     let beside = rectangle(40.0, 0.0, 5.0, 5.0);
     let at = extrude_sketch(
@@ -131,7 +131,7 @@ fn an_end_through_all_lies_by_the_margin_beyond_the_far_side_of_the_part() {
     .expect("extrudes");
     let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
     assert!(near(low, 0.0), "{low}");
-    assert!(near(high, 5.0 + margin([20.0, 10.0, 5.0])), "{high}");
+    assert!(near(high, through_length([45.0, 10.0, 5.0])), "{high}");
     assert!(locations_at(&part, at).is_empty(), "an end through all has no length");
 
     // Downwards from Top the block lies in the plane of the sketch, on no side the end goes to.
@@ -152,23 +152,13 @@ fn a_side_through_all_with_nothing_on_it_ends_at_the_sketch_beside_another_side(
     let marker = part.features().len();
     let top = PlaneChoice::Base(BasePlane::Top);
     let beside = rectangle(40.0, 0.0, 5.0, 5.0);
-    let m = margin([20.0, 10.0, 5.0]);
+    let m = through_length([45.0, 10.0, 5.0]);
     let cases = [
-        (
-            EndCondition::ThroughAll,
-            EndCondition::ThroughAll,
-            false,
-            (0.0, 5.0 + m),
-        ),
-        (EndCondition::ThroughAll, EndCondition::ThroughAll, true, (0.0, 5.0 + m)),
+        (EndCondition::ThroughAll, EndCondition::ThroughAll, false, (0.0, m)),
+        (EndCondition::ThroughAll, EndCondition::ThroughAll, true, (0.0, m)),
         (EndCondition::Blind(1.0), EndCondition::ThroughAll, false, (0.0, 1.0)),
         (EndCondition::ThroughAll, EndCondition::Blind(1.0), true, (0.0, 1.0)),
-        (
-            EndCondition::Blind(1.0),
-            EndCondition::ThroughAll,
-            true,
-            (-1.0, 5.0 + m),
-        ),
+        (EndCondition::Blind(1.0), EndCondition::ThroughAll, true, (-1.0, m)),
     ];
     for (first, second, flip, (low, high)) in cases {
         part.set_rollback(marker);
@@ -187,26 +177,24 @@ fn a_side_through_all_with_nothing_on_it_ends_at_the_sketch_beside_another_side(
 }
 
 #[test]
-fn a_part_below_a_millimetre_takes_the_smallest_margin() {
+fn a_region_beyond_the_part_widens_the_box_of_an_end_through_all() {
+    // A small block and a new body from a rectangle that sticks out of it far to the side: the rectangle counts.
     let mut part = Part::new(Arc::new(Collect::default()));
     box_on_top(
         &mut part,
         (0.0, 0.0, 0.3, 0.3),
         ExtrudeExtent::OneSide(EndCondition::Blind(0.3)),
     );
-    assert!(
-        THROUGH_ALL_MARGIN * sqrt(3.0 * 0.09) < THROUGH_ALL_MIN_MARGIN,
-        "the floor applies"
-    );
-    let beside = rectangle(1.0, 0.0, 0.2, 0.2);
+    let wide = rectangle(-50.0, 0.0, 100.0, 40.0);
     let top = PlaneChoice::Base(BasePlane::Top);
-    let at = extrude_sketch(&mut part, top, &beside, through_all(), false, ToolOperation::NewBody).expect("extrudes");
-    let (_, high) = heights_of_last(part.state_after(at).expect("computed"));
-    assert!(near(high, 0.3 + THROUGH_ALL_MIN_MARGIN), "{high}");
+    let at = extrude_sketch(&mut part, top, &wide, through_all(), false, ToolOperation::NewBody).expect("extrudes");
+    let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
+    assert!(near(low, 0.0), "{low}");
+    assert!(near(high, through_length([100.0, 40.0, 0.3])), "{high}");
 }
 
 #[test]
-fn through_all_on_both_sides_reaches_both_far_sides_and_cuts_as_a_long_symmetric_cut() {
+fn through_all_on_both_sides_reaches_past_both_far_sides_and_cuts_as_a_long_symmetric_cut() {
     // A block 20 × 10 from z = −5 to 5, cut by Top in its middle.
     let both = ExtrudeExtent::TwoSides {
         first: EndCondition::ThroughAll,
@@ -214,7 +202,7 @@ fn through_all_on_both_sides_reaches_both_far_sides_and_cuts_as_a_long_symmetric
     };
     let mut part = Part::new(Arc::new(Collect::default()));
     let block = box_on_top(&mut part, (0.0, 0.0, 20.0, 10.0), ExtrudeExtent::Symmetric(10.0));
-    let m = margin([20.0, 10.0, 10.0]);
+    let m = through_length([45.0, 10.0, 10.0]);
     let top = PlaneChoice::Base(BasePlane::Top);
     let beside = rectangle(40.0, 0.0, 5.0, 5.0);
     let at = extrude_sketch(
@@ -227,7 +215,7 @@ fn through_all_on_both_sides_reaches_both_far_sides_and_cuts_as_a_long_symmetric
     )
     .expect("extrudes");
     let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
-    assert!(near(low, -5.0 - m) && near(high, 5.0 + m), "{low} {high}");
+    assert!(near(low, -m) && near(high, m), "{low} {high}");
 
     part.set_rollback(at);
     let at = extrude_sketch(
@@ -240,10 +228,7 @@ fn through_all_on_both_sides_reaches_both_far_sides_and_cuts_as_a_long_symmetric
     )
     .expect("extrudes");
     let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
-    assert!(
-        near(low, -5.0 - m) && near(high, 0.0),
-        "against the normal: {low} {high}"
-    );
+    assert!(near(low, -m) && near(high, 0.0), "against the normal: {low} {high}");
 
     // Through all on both sides is the special case of a symmetric cut longer than the block.
     let hole = 2000.0 - PI * 4.0 * 10.0;
@@ -270,7 +255,7 @@ fn through_all_on_both_sides_reaches_both_far_sides_and_cuts_as_a_long_symmetric
 }
 
 #[test]
-fn an_end_through_all_goes_through_the_scope_and_for_a_new_body_through_every_body() {
+fn an_end_through_all_has_the_length_of_every_body_whichever_it_changes() {
     // The block A 20 × 10 × 5 and a tower B 5 × 5 × 10 beside it.
     let mut part = Part::new(Arc::new(Collect::default()));
     let a = box_5_high(&mut part, (0.0, 0.0, 20.0, 10.0));
@@ -283,7 +268,7 @@ fn an_end_through_all_goes_through_the_scope_and_for_a_new_body_through_every_bo
     let boss = rectangle(4.0, 4.0, 3.0, 3.0);
     let marker = part.features().len();
 
-    // Added to A: the boss ends beyond the top of A, not of the tower it is not united with.
+    // Added to A: the length holds the tower too, though the boss is not united with it. The box is 45 × 10 × 10.
     let scope = vec![body_reference(&part, a)];
     let at = extrude_sketch(
         &mut part,
@@ -303,16 +288,14 @@ fn an_end_through_all_goes_through_the_scope_and_for_a_new_body_through_every_bo
         .map(|(_, v)| v.point())
         .filter(|p| p.x < 30.0)
         .fold(f64::MIN, |high, p| high.max(p.z));
-    assert!(
-        near(high, 5.0 + margin([20.0, 10.0, 5.0])),
-        "the highest vertex of A: {high}"
-    );
+    let length = through_length([45.0, 10.0, 10.0]);
+    assert!(near(high, length), "the highest vertex of A: {high}");
 
-    // A new body goes through every body of the part, the tower too.
+    // A new body has the same length.
     part.set_rollback(marker);
     let at = extrude_sketch(&mut part, top, &boss, through_all(), false, ToolOperation::NewBody).expect("extrudes");
     let (_, high) = heights_of_last(part.state_after(at).expect("computed"));
-    assert!(near(high, 10.0 + margin([45.0, 10.0, 10.0])), "{high}");
+    assert!(near(high, length), "{high}");
 }
 
 #[test]

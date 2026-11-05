@@ -50,7 +50,7 @@ pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning,
     OperationError, OperationFailure, OperationKind, ParameterError,
 };
-pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, THROUGH_ALL_MARGIN, THROUGH_ALL_MIN_MARGIN};
+pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, THROUGH_ALL_MARGIN};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use index::{IndexEntry, NameIndex};

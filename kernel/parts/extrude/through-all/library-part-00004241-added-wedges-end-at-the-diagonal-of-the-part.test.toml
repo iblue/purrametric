@@ -1,0 +1,24 @@
+# Checked against the reference of the library part: the volumes 73925.1347 and 779.2622, the area 22615.2748 of the bar.
+description = "Library part 00004241: wedges added through all to a bar 320 long, 19.3 wide and 13.2 thick. The tool ends at the diagonal of the bar, 320.8531, plus the margin, not beyond the far side by a hundredth of the diagonal: the piece beyond the bar is the shape. A new body stands beside the bar."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 60
+vertices = 38
+genus = 4
+volume = 73925.13466084647
+area = 22615.27484847165
+centroid = [45.624904623055876, -9.652062351507714, -6.6002542969519125]
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 779.2622402459057
+area = 494.8008429403925
+centroid = [33.3738774061203, -9.481983259320259, 3.175]
