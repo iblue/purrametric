@@ -10,7 +10,8 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{ANGULAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, OverflowPolicy, SewPartner,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, OlderRounds, OverflowPolicy,
+    SewPartner,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, World};
@@ -287,13 +288,19 @@ impl FilletFeature {
             // same one built another way: the rim of a washer on a disc whose wall is lower than the radius rolls along
             // the foot of the wall, and growing the disc moves the foot by 0.05. A blend that consumes the body is an
             // answer of its own. Rejected: trying every policy on every failure, which replaces a failure by a wrong body.
+            //
+            // Decision: an older round is rebuilt around the new one only after all of this failed (the option
+            // `older_rounds`): where any overflow closes the body with the rounds as they are, that is the result,
+            // and a body that is refused for the first of them must not become another one by a rebuild that comes
+            // before the overflow that resolves it. Rejected: the rebuild inside every try, which changed the bodies and
+            // doubled the work of rounds the second try closes.
             let result = ctx.operation(OperationKind::Blend, |world| {
                 let before = world.clone();
-                let result = world.blend(body, &chains, options.clone(), name);
-                if self.overflow != Overflow::KeepEdge || result.is_ok() {
-                    return result;
-                }
-                let mut with = |overflow: Overflow| {
+                let plain = BlendOptions {
+                    older_rounds: OlderRounds::Keep,
+                    ..options.clone()
+                };
+                let with = |world: &mut World, overflow: Overflow| {
                     *world = before.clone();
                     let overflow = overflow.policy();
                     world.blend(
@@ -301,20 +308,34 @@ impl FilletFeature {
                         &chains,
                         BlendOptions {
                             overflow,
-                            ..options.clone()
+                            ..plain.clone()
                         },
                         name,
                     )
                 };
-                let by_convexity = with(Overflow::ByConvexity);
-                if by_convexity.is_ok() {
-                    return by_convexity;
-                }
-                let unsewn = |r: &Result<_, BlendError>| r.as_ref().err().is_some_and(BlendError::is_unsewn);
-                if !unsewn(&result) || !unsewn(&by_convexity) {
-                    return by_convexity;
-                }
-                with(Overflow::KeepSurface).or(by_convexity)
+                let tried = (|| {
+                    let result = world.blend(body, &chains, plain.clone(), name);
+                    if self.overflow != Overflow::KeepEdge || result.is_ok() {
+                        return result;
+                    }
+                    let by_convexity = with(world, Overflow::ByConvexity);
+                    if by_convexity.is_ok() {
+                        return by_convexity;
+                    }
+                    let unsewn = |r: &Result<_, BlendError>| r.as_ref().err().is_some_and(BlendError::is_unsewn);
+                    if !unsewn(&result) || !unsewn(&by_convexity) {
+                        return by_convexity;
+                    }
+                    with(world, Overflow::KeepSurface).or(by_convexity)
+                })();
+                tried.or_else(|failure| {
+                    *world = before.clone();
+                    let rebuild = BlendOptions {
+                        older_rounds: OlderRounds::Rebuild,
+                        ..options.clone()
+                    };
+                    world.blend(body, &chains, rebuild, name).map_err(|_| failure)
+                })
             });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
             faces += new.len();

@@ -1,0 +1,890 @@
+//! The re-blend: a new round whose ball does not fit an older, smaller round in its way rebuilds that round around
+//! itself. The older round is taken out of the body, the sharp edges under it come back ([`unblend`]), the new round
+//! is built on them, and the older round is built again on the result, where it rolls around the new round as its rim
+//! over any smooth edge. The result is the body that the two rounds in the opposite order give.
+//!
+//! A ball of radius r cannot roll onto a convex round of a smaller radius: its contact curve ends at the smooth edge of
+//! that round. So no sheet of the new round closes on the body as it is; yet the shape is well defined. The vertical
+//! edge of a plate whose rim is rounded with 6.35 gets a round of 12.7: the new cylinder runs up to the height of the
+//! rim round, and the rim round goes on around it as a torus of major radius 12.7 − 6.35 and tube 6.35, in place of the
+//! mitre it had at the old corner.
+//!
+//! The phases of the blend do the work of both rounds; this module only adds the step before them. A blend stays a
+//! sheet sewn into the body: the older round is one more round of the same operation, after the new one.
+//!
+//! Decision: unblending inside the blend. Rejected: regenerating the older fillet feature after the new one, or falling
+//! back to an earlier body, since the blend must work on a body that came from anywhere and the features between would
+//! be lost; re-rolling only the end of the older round, sewn to the rest of it at a cross section, which needs a chain
+//! that ends tangentially on a blend of itself, a case of its own for what building the whole round again gives without
+//! one, and which leaves the mitre at the other end of a chain of faces unexplained; a torus patch fitted into the mitre
+//! as a corner face of the new round, which handles the single corner of a rim and not a round that overflows it.
+//!
+//! Decision: asked only after the plain blend failed (`BlendError::may_reach_an_older_round`), and by the fillet feature
+//! only after every overflow failed, so that a body the blend closes keeps exactly that result. Rejected: asking first
+//! wherever the ball is larger than an older round at the chain. It changed no library part for the better, doubled the
+//! work of the rounds of 13 part tests, and changed rounds whose plain result their tests hold. A vertical round larger
+//! than the rim above it on a plate thicker than twice the radius closes on the plain path; whether a reference holds
+//! that shape is not known from the library.
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
+use pm_geometry::{BlendSection, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_naming::Name;
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, floored_tolerance,
+    larger_tolerance,
+};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
+
+use super::definition::Chain;
+use super::stitch::{PlannedLane, align, merge_extension};
+
+/// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round: the
+/// sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and 64
+/// covers a turn of 178 degrees, the sharpest spike a round of a model is seen on. A sharper one fails as not found.
+const SHARP_EDGE_REACH: f64 = 64.0;
+
+/// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
+const CROSS_SAMPLES: usize = 3;
+
+/// An older round as [`unblend`] takes it out: the sharp edge it stood on, its cross section and its name.
+#[derive(Clone, Debug)]
+pub(super) struct Spine {
+    /// The sharp edge under the round.
+    pub edge: EdgeId,
+    /// The cross section of the round.
+    pub section: Arc<BlendSection>,
+    /// The name of the round, which its new faces keep.
+    pub name: Option<Name>,
+}
+
+/// What [`unblend`] did to the body.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Unblended {
+    /// The sharp edges, one per round, the largest radius first. The order of the rounds is not recorded in the body,
+    /// and a ball rolls on over a larger round where it cannot over a smaller one: the smaller round goes last.
+    pub spines: Vec<Spine>,
+    /// Per sharp vertex the vertex at the end of the contact curve that it stands for.
+    pub vertices: BTreeMap<VertexId, VertexId>,
+}
+
+/// The constant radius of the round `f`, if it is a round of a constant circular section.
+fn radius_of(world: &World, f: FaceId) -> Option<f64> {
+    match world.face(f).blend()? {
+        BlendKind::Section(section) => section.constant_size(),
+        BlendKind::Corner | BlendKind::End => None,
+    }
+}
+
+/// Whether the round `f` is convex: its surface bends away from its outward normal, seen across it from a point of one
+/// contact curve to the nearest point of the other, its cross section there. None if it has no two contact curves or
+/// is flat within the resolution; none also for a face that is no blend.
+///
+/// # Cost
+/// O(lanes) to find two contact curves, a projection onto a curve and two evaluations.
+pub(super) fn round_is_convex(world: &World, f: FaceId) -> Option<bool> {
+    let face = world.face(f);
+    face.blend()?;
+    let surface = face.surface();
+    let mut contacts = face.lanes().filter(|l| l.edge().is_smooth());
+    let first = contacts.next()?;
+    let across = first.partner()?.face().id();
+    let second = contacts.find(|l| l.partner().is_some_and(|p| p.face().id() != across))?;
+    let (a, b) = (first.edge(), second.edge());
+    let uv = first.pcurve().eval((a.t0() + a.t1()) / 2.0);
+    let here = surface.eval(uv.x, uv.y);
+    let (t, _) = b.curve().project(here, b.t0(), b.t1());
+    let outward = match face.facing() {
+        Facing::Outward => surface.normal(uv.x, uv.y),
+        Facing::Inward => -surface.normal(uv.x, uv.y),
+    };
+    match classify((b.curve().eval(t) - here).dot(outward), LINEAR_RESOLUTION) {
+        Comparison::Less => Some(true),
+        Comparison::Greater => Some(false),
+        Comparison::Within => None,
+    }
+}
+
+/// Whether `edge` of the round `f` is one of its cross curves, where it joins the next round of its chain: the centres
+/// of the ball through its points, against the normals of `f`, are one point. Along a contact curve they move with
+/// the ball.
+///
+/// # Cost
+/// [`CROSS_SAMPLES`] evaluations of the curve of the lane and the normal of the surface.
+fn is_cross_curve(world: &World, f: FaceId, edge: EdgeId, radius: f64) -> bool {
+    let e = world.edge(edge);
+    let Some(lane) = e.lane_in(f) else { return false };
+    let surface = world.face(f).surface();
+    let tol = floored_tolerance(e.tolerance());
+    let share = |k: usize| (k + 1) as f64 / (CROSS_SAMPLES + 1) as f64;
+    let at = |k: usize, side: f64| {
+        let t = e.t0() + (e.t1() - e.t0()) * share(k);
+        let uv = lane.pcurve().eval(t);
+        surface.eval(uv.x, uv.y) + surface.normal(uv.x, uv.y) * (side * radius)
+    };
+    [1.0, -1.0]
+        .iter()
+        .any(|&side| (1..CROSS_SAMPLES).all(|k| at(0, side).coincides(at(k, side), 2.0 * tol)))
+}
+
+/// The older rounds in the way of a new round of `chains`: at a vertex of a chain the faces of a constant circular
+/// section whose radius is at most that of the chain, which its ball cannot roll onto, or, where they meet in a mitre at
+/// that vertex, whose convexity is the opposite, as the chain ends on that mitre (a vertical concave edge below the
+/// mitre of two rim rounds, in the reference of library part 00794911 the rim rolled around the new round); and
+/// the rounds that end on those at a mitre or continue them at a cross curve, since each stands only with the other.
+/// Sorted by ID.
+///
+/// # Cost
+/// O(edges of the chains) to find the seeds; per round of the result its lanes.
+pub(super) fn older_rounds(world: &World, chains: &[Chain]) -> Vec<FaceId> {
+    let mut rounds: BTreeSet<FaceId> = BTreeSet::new();
+    for chain in chains {
+        for &e in &chain.edges {
+            for v in world.edge(e).vertices() {
+                let on_a_mitre = v
+                    .edges()
+                    .any(|x| !x.is_smooth() && x.lanes().count() == 2 && x.faces().all(|f| f.blend().is_some()));
+                for at in v.edges() {
+                    for g in at.faces() {
+                        let in_the_way = radius_of(world, g.id()).is_some_and(|rho| {
+                            compare_with_tolerance(rho, chain.radius, LINEAR_RESOLUTION) != Comparison::Greater
+                                || (on_a_mitre && round_is_convex(world, g.id()) == Some(!chain.convex))
+                        });
+                        if in_the_way {
+                            rounds.insert(g.id());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut stack: Vec<FaceId> = rounds.iter().copied().collect();
+    while let Some(f) = stack.pop() {
+        let Some(radius) = radius_of(world, f) else { continue };
+        for e in world.face(f).edges() {
+            for g in e.faces().map(|g| g.id()).filter(|&g| g != f) {
+                if world.face(g).blend().is_none() || rounds.contains(&g) {
+                    continue;
+                }
+                if !e.is_smooth() || is_cross_curve(world, f, e.id(), radius) {
+                    rounds.insert(g);
+                    stack.push(g);
+                }
+            }
+        }
+    }
+    rounds.into_iter().collect()
+}
+
+/// One round as read from its face.
+///
+/// Invariant: `supports` are two different faces outside the rounds taken out. `ends` holds per end of the round its
+/// contact curve's vertex on each support, in the order of `supports`; empty for a ring between two closed contact
+/// curves.
+#[derive(Clone, Debug)]
+struct Round {
+    face: FaceId,
+    section: Arc<BlendSection>,
+    radius: f64,
+    supports: [FaceId; 2],
+    ends: Option<[[VertexId; 2]; 2]>,
+}
+
+/// The round `f` of the rounds `out`, or none if its face is not a band between two supports: its contact curves run
+/// over more than two faces or onto a round taken out with it.
+fn read_round(world: &World, out: &BTreeSet<FaceId>, f: FaceId) -> Option<Round> {
+    let face = world.face(f);
+    let Some(BlendKind::Section(section)) = face.blend() else {
+        return None;
+    };
+    let radius = section.constant_size()?;
+    let contact = |lane: pm_topology::LaneRef<'_>| -> Option<FaceId> {
+        let e = lane.edge();
+        let other = lane.partner()?.face().id();
+        (e.is_smooth() && !out.contains(&other) && other != f).then_some(other)
+    };
+    let loops: Vec<_> = face.loops().collect();
+    let (supports, ends) = match loops[..] {
+        [a, b] => {
+            let around = |l: pm_topology::LoopRef<'_>| -> Option<FaceId> {
+                let mut supports = l.lanes().map(contact);
+                let first = supports.next()??;
+                supports.all(|s| s == Some(first)).then_some(first)
+            };
+            ([around(a)?, around(b)?], None)
+        }
+        [l] => {
+            let lanes: Vec<_> = l.lanes().collect();
+            let kinds: Vec<Option<FaceId>> = lanes.iter().map(|&x| contact(x)).collect();
+            let n = lanes.len();
+            let begin = (0..n).find(|&i| kinds[i].is_some() && kinds[(i + n - 1) % n] != kinds[i])?;
+            let mut runs: Vec<(FaceId, VertexId, VertexId)> = Vec::new();
+            for k in 0..n {
+                let i = (begin + k) % n;
+                let Some(support) = kinds[i] else { continue };
+                let (start, end) = (lanes[i].start_vertex()?.id(), lanes[i].end_vertex()?.id());
+                match runs.last_mut() {
+                    Some(run) if run.0 == support && run.2 == start => run.2 = end,
+                    _ => runs.push((support, start, end)),
+                }
+            }
+            let [a, b] = runs[..] else { return None };
+            ([a.0, b.0], Some([[a.2, b.1], [a.1, b.2]]))
+        }
+        _ => return None,
+    };
+    if supports[0] == supports[1] {
+        return None;
+    }
+    Some(Round {
+        face: f,
+        section: section.clone(),
+        radius,
+        supports,
+        ends,
+    })
+}
+
+/// An edge that grows from one of its vertices to a sharp vertex.
+#[derive(Clone, Debug)]
+struct Growth {
+    /// The extension over the curve of the edge.
+    edge: EdgeId,
+    /// Its range.
+    range: (f64, f64),
+    /// Its curve on each face of the edge.
+    pcurves: BTreeMap<FaceId, PCurve>,
+}
+
+/// The working state of [`unblend`].
+struct Work {
+    /// The sharp vertices made so far.
+    sharp: Vec<VertexId>,
+    /// Per edge and vertex of it its growth; an edge whose vertex is the sharp vertex already has none.
+    growths: BTreeMap<(EdgeId, VertexId), Growth>,
+    /// Per sharp vertex the vertex it stands for.
+    stands_for: BTreeMap<VertexId, VertexId>,
+}
+
+/// The sharp vertex at the vertex `p` of a contact curve on support `on` of a round: the one edge outside the rounds
+/// that ends at `p` on `on`, continued over `p` up to the surface of the other support, `beyond`; the edge grows
+/// there ([`Growth`]). `Some(None)` where no such edge ends at `p`, as the contact curve goes on along the rim of its
+/// support. None if the round has no such vertex: more than one edge ends there, one lies on `beyond` already, the
+/// continuation misses the surface, or the curve of the edge on a face does not continue.
+///
+/// # Cost
+/// An intersection of a curve and a surface, the continued curves on the faces of the edge.
+fn sharp_vertex(
+    world: &mut World,
+    work: &mut Work,
+    out: &BTreeSet<FaceId>,
+    p: VertexId,
+    (on, beyond): (FaceId, FaceId),
+    radius: f64,
+) -> Option<Option<VertexId>> {
+    let arrivals: Vec<EdgeId> = world
+        .vertex(p)
+        .edges()
+        .filter(|e| e.faces().all(|g| !out.contains(&g.id())) && e.faces().any(|g| g.id() == on))
+        .map(|e| e.id())
+        .collect();
+    let edge = match arrivals[..] {
+        [] => return Some(None),
+        [edge] => edge,
+        _ => return None,
+    };
+    if world.edge(edge).faces().any(|g| g.id() == beyond) {
+        return None;
+    }
+    if let Some(growth) = work.growths.get(&(edge, p)) {
+        let e = world.edge(growth.edge);
+        return Some(Some(e.vertices().find(|v| v.id() != p)?.id()));
+    }
+    let e = world.edge(edge);
+    let at_start = e.start().map(|v| v.id()) == Some(p);
+    let (t_p, _) = e.leaving(p);
+    let reach = e.curve().parameter_reach(t_p, SHARP_EDGE_REACH * radius);
+    let asked = if at_start {
+        (t_p - reach, t_p)
+    } else {
+        (t_p, t_p + reach)
+    };
+    // A curve traced along an intersection is defined only as far as that intersection goes.
+    let defined = e.curve().domain(asked.0, asked.1).range?;
+    let range = (defined.lo(), defined.hi());
+    let other = world.face(beyond);
+    let tol = floored_tolerance(e.tolerance());
+    let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);
+    let hits = e
+        .curve()
+        .intersect_surface(other.surface(), range.0, range.1, region, tol)
+        .ok()?;
+    let from_p = |t: f64| (t - t_p).abs();
+    let hit = hits.points.iter().min_by(|a, b| {
+        compare_exact(
+            from_p(a.t),
+            from_p(b.t),
+            "the parameters of the hits of one curve on a surface: the nearest of a list is any exact order",
+        )
+    })?;
+    let (position, t) = (hit.position, hit.t);
+    let at_p = world.vertex(p).point().coincides(position, 2.0 * tol);
+    if at_p {
+        work.stands_for.entry(p).or_insert(p);
+        return Some(Some(p));
+    }
+    let vertex = match work
+        .sharp
+        .iter()
+        .copied()
+        .find(|&v| world.vertex(v).point().coincides(position, 2.0 * tol))
+    {
+        Some(v) => v,
+        None => {
+            let v = world.add_vertex(position, Some(tol), None);
+            work.sharp.push(v);
+            v
+        }
+    };
+    work.stands_for.entry(vertex).or_insert(p);
+    let e = world.edge(edge);
+    let grown = if at_start { (t, e.t1()) } else { (e.t0(), t) };
+    let held = if at_start { e.t1() } else { e.t0() };
+    let mut pcurves = BTreeMap::new();
+    let mut tol = tol;
+    for lane in e.lanes() {
+        let face = lane.face();
+        let (pcurve, deviation) = e
+            .curve()
+            .continued_pcurve(face.surface(), lane.pcurve(), grown, held, tol)
+            .ok()?;
+        tol = larger_tolerance(tol, deviation);
+        pcurves.insert(face.id(), pcurve);
+    }
+    let (curve, name, smooth) = (e.curve().clone(), e.name().cloned(), e.is_smooth());
+    let range = if at_start { (t, t_p) } else { (t_p, t) };
+    let (start, end) = if at_start { (vertex, p) } else { (p, vertex) };
+    let grown_edge = world.add_edge(curve, range.0, range.1, Some(start), Some(end), Some(tol), name);
+    world.edge_mut(grown_edge).set_smooth(smooth);
+    work.growths.insert(
+        (edge, p),
+        Growth {
+            edge: grown_edge,
+            range,
+            pcurves,
+        },
+    );
+    Some(Some(vertex))
+}
+
+/// The sharp vertices at the ends of `rounds`, per round with ends. The ends of rounds that share a vertex of their
+/// contact curves stand on one sharp vertex: a mitre of two rounds on one support pinches there, and a round that ends
+/// on a neighbour of that kind may have no edge of its own that reaches its end, only the one of the round beside it (a
+/// round capped by a face that is the support of the round it mitres with). None where the ends of one group find
+/// no sharp vertex or two, or the two ends of a round fall on one.
+fn sharp_ends(
+    world: &mut World,
+    work: &mut Work,
+    out: &BTreeSet<FaceId>,
+    rounds: &BTreeMap<FaceId, Round>,
+) -> Option<BTreeMap<FaceId, [VertexId; 2]>> {
+    // The ends as a list, grouped by the vertices they share.
+    let mut ends: Vec<(FaceId, usize, [VertexId; 2])> = Vec::new();
+    for round in rounds.values() {
+        if let Some(both) = round.ends {
+            ends.extend(both.iter().enumerate().map(|(k, &vertices)| (round.face, k, vertices)));
+        }
+    }
+    let mut group: Vec<usize> = (0..ends.len()).collect();
+    for i in 0..ends.len() {
+        for j in 0..i {
+            if ends[i].2.iter().any(|v| ends[j].2.contains(v)) {
+                let (from, to) = (group[i], group[j]);
+                for g in &mut group {
+                    if *g == from {
+                        *g = to;
+                    }
+                }
+            }
+        }
+    }
+    let mut at: BTreeMap<usize, VertexId> = BTreeMap::new();
+    for (i, &(face, _, vertices)) in ends.iter().enumerate() {
+        let round = &rounds[&face];
+        let [s0, s1] = round.supports;
+        for (p, sides) in [(vertices[0], (s0, s1)), (vertices[1], (s1, s0))] {
+            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.radius)? {
+                match at.get(&group[i]) {
+                    Some(&known) if known != vertex => return None,
+                    _ => {
+                        at.insert(group[i], vertex);
+                    }
+                }
+            }
+        }
+    }
+    let mut result: BTreeMap<FaceId, [Option<VertexId>; 2]> = BTreeMap::new();
+    for (i, &(face, k, _)) in ends.iter().enumerate() {
+        result.entry(face).or_default()[k] = Some(*at.get(&group[i])?);
+    }
+    result
+        .into_iter()
+        .map(|(face, [a, b])| match (a, b) {
+            (Some(a), Some(b)) if a != b => Some((face, [a, b])),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A sharp edge with its curves on its two faces.
+#[derive(Clone, Debug)]
+struct SharpEdge {
+    edge: EdgeId,
+    on: [PCurve; 2],
+}
+
+/// The sharp edge under the round `round` between its sharp vertices `ends`, none for a ring: the branch of the
+/// intersection of the surfaces of its supports between those vertices nearest the round.
+fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> Option<SharpEdge> {
+    let [a, b] = round.supports.map(|s| world.face(s));
+    let reach = SHARP_EDGE_REACH * round.radius;
+    let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance());
+    let search = SearchRegion {
+        uv_a: a.surface().grown_range(a.uv_box(), reach),
+        uv_b: b.surface().grown_range(b.uv_box(), reach),
+        space: a.space_box().union(&b.space_box()).expanded(reach),
+    };
+    let through: Vec<Vec3> = ends.iter().flatten().map(|&v| world.vertex(v).point()).collect();
+    let hints = Hints {
+        through,
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    let x = a.surface().intersect(b.surface(), &search, &hints, tol).ok()?;
+    let middle = world.face(round.face).edges().next()?.middle();
+    let is_between = |branch: &pm_geometric_algorithms::IntersectionBranch| match (branch.ends, ends) {
+        (BranchEnds::Closed, None) => true,
+        (BranchEnds::Open(s, e), Some(_)) => {
+            let hint = |i: usize| x.points[i].hint;
+            matches!((hint(s), hint(e)), (Some(0), Some(1)) | (Some(1), Some(0)))
+        }
+        _ => false,
+    };
+    let distance = |branch: &pm_geometric_algorithms::IntersectionBranch| {
+        branch.curve.eval((branch.t0 + branch.t1) / 2.0).dist(middle)
+    };
+    let branch = x.branches.iter().filter(|b| is_between(b)).min_by(|p, q| {
+        compare_exact(
+            distance(p),
+            distance(q),
+            "the distances of the branches to the round: the nearest of a list is any exact order",
+        )
+    })?;
+    let vertices = match (branch.ends, ends) {
+        (BranchEnds::Open(s, _), Some([v0, v1])) => {
+            if x.points[s].hint == Some(0) {
+                (Some(v0), Some(v1))
+            } else {
+                (Some(v1), Some(v0))
+            }
+        }
+        _ => (None, None),
+    };
+    let edge = world.add_edge(
+        branch.curve.clone(),
+        branch.t0,
+        branch.t1,
+        vertices.0,
+        vertices.1,
+        Some(branch.tolerance()),
+        None,
+    );
+    Some(SharpEdge {
+        edge,
+        on: [branch.pcurve_a.clone(), branch.pcurve_b.clone()],
+    })
+}
+
+/// A planned rerouting of a run of lanes.
+struct Reroute {
+    face: FaceId,
+    from: LaneId,
+    to: LaneId,
+    lanes: Vec<PlannedLane>,
+}
+
+/// The lane on `edge` in the direction from the vertex `from` with the vertex it ends at; none if it has no end there.
+fn lane_from(
+    world: &World,
+    edge: EdgeId,
+    from: Option<VertexId>,
+    pcurve: PCurve,
+) -> Option<(PlannedLane, Option<VertexId>)> {
+    let e = world.edge(edge);
+    let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
+    let direction = if start == from {
+        Direction::Along
+    } else if end == from {
+        Direction::Against
+    } else {
+        return None;
+    };
+    let next = if direction == Direction::Along { end } else { start };
+    Some((
+        PlannedLane {
+            edge,
+            direction,
+            pcurve,
+        },
+        next,
+    ))
+}
+
+/// The runs of lanes of `face` on the rounds `out` as the path that replaces them: the growth of the edge before the run
+/// up to its sharp vertex, the sharp edge of each round the face supports, the growth of the edge after the run. None
+/// where the path does not close; a whole loop on rounds must have vertices: a ring round is not taken out.
+///
+/// # Cost
+/// O(lanes of `face`), one alignment per run.
+fn plan_reroutes(
+    world: &World,
+    out: &BTreeSet<FaceId>,
+    rounds: &BTreeMap<FaceId, Round>,
+    sharp: &BTreeMap<FaceId, SharpEdge>,
+    growths: &BTreeMap<(EdgeId, VertexId), Growth>,
+    face: FaceId,
+) -> Option<Vec<Reroute>> {
+    let mut plans = Vec::new();
+    for l in world.face(face).loops() {
+        let lanes: Vec<_> = l.lanes().collect();
+        let n = lanes.len();
+        let on_round: Vec<bool> = lanes
+            .iter()
+            .map(|x| x.partner().is_some_and(|p| out.contains(&p.face().id())))
+            .collect();
+        if !on_round.iter().any(|&x| x) {
+            continue;
+        }
+        let whole = on_round.iter().all(|&x| x);
+        let begins: Vec<usize> = if whole {
+            vec![0]
+        } else {
+            (0..n).filter(|&i| on_round[i] && !on_round[(i + n - 1) % n]).collect()
+        };
+        for begin in begins {
+            let mut last = begin;
+            while on_round[(last + 1) % n] && (last + 1) % n != begin {
+                last = (last + 1) % n;
+            }
+            let first = lanes[begin];
+            let mut at = first.start_vertex().map(|v| v.id());
+            if whole {
+                // A whole loop on rounds goes around the sharp edges of those rounds in the sense of the old loop: from
+                // the end of the first one nearer the start of its contact curve.
+                let round = first.partner()?.face().id();
+                let e = world.edge(sharp.get(&round)?.edge);
+                let from = first.start_vertex()?.data().point();
+                let (s, t) = (e.start()?, e.end()?);
+                let nearer = compare_exact(
+                    s.data().point().dist(from),
+                    t.data().point().dist(from),
+                    "two distances to the same point: the ends of the sharp edge lie apart by far more than any tolerance",
+                );
+                at = Some(if nearer == Ordering::Greater { t.id() } else { s.id() });
+            }
+            let start = at;
+            let mut path: Vec<PlannedLane> = Vec::new();
+            let mut step = |path: &mut Vec<PlannedLane>, edge: EdgeId, pcurve: PCurve| -> Option<()> {
+                let (lane, next) = lane_from(world, edge, at, pcurve)?;
+                at = next;
+                path.push(lane);
+                Some(())
+            };
+            if !whole {
+                let before = lanes[(begin + n - 1) % n].edge().id();
+                if let Some(g) = growths.get(&(before, first.start_vertex()?.id())) {
+                    step(&mut path, g.edge, g.pcurves.get(&face)?.clone())?;
+                }
+            }
+            let mut seen = BTreeSet::new();
+            let mut i = begin;
+            loop {
+                let round = lanes[i].partner()?.face().id();
+                if seen.insert(round) {
+                    let r = rounds.get(&round)?;
+                    if let Some(side) = r.supports.iter().position(|&s| s == face) {
+                        let edge = sharp.get(&round)?;
+                        step(&mut path, edge.edge, edge.on[side].clone())?;
+                    }
+                }
+                if i == last {
+                    break;
+                }
+                i = (i + 1) % n;
+            }
+            if !whole {
+                let after = lanes[(last + 1) % n].edge().id();
+                let p = lanes[last].end_vertex()?.id();
+                if let Some(g) = growths.get(&(after, p)) {
+                    step(&mut path, g.edge, g.pcurves.get(&face)?.clone())?;
+                }
+            }
+            let end = lanes[last].end_vertex().map(|v| v.id());
+            if path.is_empty() || (at != end && !whole) || (whole && at != start) {
+                return None;
+            }
+            let surface = world.face(face).surface().clone();
+            let anchor = first.pcurve().eval(match first.direction() {
+                Direction::Along => first.edge().t0(),
+                Direction::Against => first.edge().t1(),
+            });
+            let lanes_aligned = align(&surface, &path, world, Some(anchor), world.face(face).facing());
+            plans.push(Reroute {
+                face,
+                from: first.id(),
+                to: lanes[last].id(),
+                lanes: lanes_aligned,
+            });
+        }
+    }
+    Some(plans)
+}
+
+/// Takes the rounds `faces` out of the body and brings back the sharp edges under them: each support grows to its
+/// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a round grows to the
+/// sharp vertex at the end of that sharp edge. The edge keeps its ID, name and flags; the rest of the body is not
+/// touched. None if a round is no band between two supports, or its sharp edge or a sharp vertex cannot be found
+/// (an end of a round no edge reaches, such as a corner face); the world is a working copy then and its state is
+/// meaningless.
+///
+/// # Preconditions
+/// `faces` are faces of `world` with a blend of a constant circular section.
+///
+/// # Cost
+/// Per round its lanes, two intersections of an edge with a surface and one of two surfaces; per support its lanes.
+pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> {
+    let out: BTreeSet<FaceId> = faces.iter().copied().collect();
+    let mut rounds = BTreeMap::new();
+    for &f in faces {
+        rounds.insert(f, read_round(world, &out, f)?);
+    }
+    let mut work = Work {
+        sharp: Vec::new(),
+        growths: BTreeMap::new(),
+        stands_for: BTreeMap::new(),
+    };
+    let sharp_ends = sharp_ends(world, &mut work, &out, &rounds)?;
+    let mut sharp = BTreeMap::new();
+    for round in rounds.values() {
+        let ends = sharp_ends.get(&round.face).copied();
+        sharp.insert(round.face, sharp_edge(world, round, ends)?);
+    }
+    let neighbours: BTreeSet<FaceId> = faces
+        .iter()
+        .flat_map(|&f| {
+            world
+                .face(f)
+                .edges()
+                .flat_map(|e| e.faces().map(|g| g.id()).collect::<Vec<_>>())
+        })
+        .filter(|g| !out.contains(g))
+        .collect();
+    let mut plans = Vec::new();
+    for &n in &neighbours {
+        plans.extend(plan_reroutes(world, &out, &rounds, &sharp, &work.growths, n)?);
+    }
+    for plan in plans {
+        let path = plan.lanes.iter().map(PlannedLane::spec).collect();
+        world.reroute_loop(plan.face, plan.from, plan.to, path);
+    }
+    let mut spines: Vec<Spine> = faces
+        .iter()
+        .map(|f| Spine {
+            edge: sharp[f].edge,
+            section: rounds[f].section.clone(),
+            name: world.face_name(*f),
+        })
+        .collect();
+    spines.sort_by(|a, b| {
+        match compare_exact(
+            b.section.max_size(),
+            a.section.max_size(),
+            "the given sizes of two sections: an order of the rounds, the same one on every run",
+        ) {
+            Ordering::Equal => a.edge.cmp(&b.edge),
+            other => other,
+        }
+    });
+    for &f in faces {
+        world.remove_face(f);
+    }
+    for ((edge, _), growth) in &work.growths {
+        if merge_extension(world, *edge, &[], growth.edge, growth.range).is_err() {
+            return None;
+        }
+    }
+    Some(Unblended {
+        spines,
+        vertices: work.stands_for,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_analysis::prelude::*;
+    use pm_geometry::Law;
+    use pm_topology::BodyId;
+
+    use super::*;
+    use crate::blend::{BlendCell, BlendChainSpec, BlendOptions, blend, definition};
+    use crate::boolean_tests::{block, name_all};
+
+    /// The relative target of the volumes.
+    const VOLUME_TARGET: f64 = 1e-9;
+
+    /// The block from the origin to (40, 20, 10).
+    fn plate(world: &mut World) -> BodyId {
+        let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 20.0, 10.0));
+        name_all(world);
+        body
+    }
+
+    /// The edge of `body` between two points, by its vertices.
+    fn edge(world: &World, body: BodyId, a: Vec3, b: Vec3) -> EdgeId {
+        let at = |v: Option<pm_topology::VertexRef<'_>>, q: Vec3| v.is_some_and(|v| v.point().coincides(q, 1e-9));
+        world
+            .body(body)
+            .edges()
+            .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
+            .map(|e| e.id())
+            .expect("an edge between the two points")
+    }
+
+    /// Rounds `edges` of `body` with the radius `r`, as one call.
+    fn round(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) {
+        let specs: Vec<BlendChainSpec> = edges
+            .iter()
+            .map(|&e| BlendChainSpec {
+                edges: vec![e],
+                section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+                skip_unblendable: false,
+            })
+            .collect();
+        let name = |w: &World, cell: BlendCell| match cell {
+            BlendCell::Blend(e) => w.edge_name(e),
+            BlendCell::Corner(v) | BlendCell::End(_, v) => w.vertex_name(v),
+        };
+        blend(world, body, &specs, BlendOptions::default(), name).expect("the round");
+    }
+
+    /// The four edges of the top of the plate.
+    fn top_rim(world: &World, body: BodyId) -> [EdgeId; 4] {
+        let corner = |x: f64, y: f64| Vec3::new(x, y, 10.0);
+        [
+            edge(world, body, corner(0.0, 0.0), corner(40.0, 0.0)),
+            edge(world, body, corner(40.0, 0.0), corner(40.0, 20.0)),
+            edge(world, body, corner(40.0, 20.0), corner(0.0, 20.0)),
+            edge(world, body, corner(0.0, 20.0), corner(0.0, 0.0)),
+        ]
+    }
+
+    fn volume(world: &World, body: BodyId) -> f64 {
+        world
+            .body(body)
+            .mass_properties(8000.0 * VOLUME_TARGET)
+            .expect("the volume converges")
+            .volume
+    }
+
+    #[test]
+    fn taking_out_one_round_brings_back_the_sharp_edge() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let e = top_rim(&world, body)[0];
+        round(&mut world, body, &[e], 2.0);
+        let rounds: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| f.blend().is_some())
+            .map(|f| f.id())
+            .collect();
+        let unblended = unblend(&mut world, &rounds).expect("a band between two supports");
+        assert_eq!(unblended.spines.len(), 1);
+        assert!(world.check_topology(pm_topology::CheckScope::Operation).is_empty());
+        assert_eq!(world.body(body).faces().count(), 6);
+        assert_eq!(world.body(body).edges().count(), 12);
+        assert_eq!(world.body(body).vertices().count(), 8);
+        assert!((volume(&world, body) - 8000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn taking_out_a_rim_with_mitres_brings_back_all_its_corners() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let rim = top_rim(&world, body);
+        round(&mut world, body, &rim, 2.0);
+        let rounds: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| f.blend().is_some())
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(rounds.len(), 4);
+        let unblended = unblend(&mut world, &rounds).expect("bands between two supports");
+        assert_eq!(unblended.spines.len(), 4);
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        assert_eq!(world.body(body).faces().count(), 6);
+        assert_eq!(world.body(body).edges().count(), 12);
+        assert!((volume(&world, body) - 8000.0).abs() < 1e-6);
+        // The edges under the rim keep their identity: the vertical edges grew, as the chains of a new round ask.
+        edge(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn a_round_is_convex_where_its_surface_bends_away_from_its_outward_normal() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let e = top_rim(&world, body)[0];
+        round(&mut world, body, &[e], 2.0);
+        let f = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend().is_some())
+            .expect("the round")
+            .id();
+        assert_eq!(round_is_convex(&world, f), Some(true));
+    }
+
+    #[test]
+    fn the_rounds_in_the_way_are_those_at_the_chain_and_their_mitres() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let rim = top_rim(&world, body);
+        round(&mut world, body, &rim, 1.0);
+        let vertical = edge(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 9.0));
+        let spec = |r: f64| {
+            vec![BlendChainSpec {
+                edges: vec![vertical],
+                section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+                skip_unblendable: false,
+            }]
+        };
+        let chains = definition::chains(&world, body, &spec(3.0), |_| false).expect("the chain");
+        assert_eq!(
+            older_rounds(&world, &chains).len(),
+            4,
+            "the rim goes as a whole, around its mitres"
+        );
+        let chains = definition::chains(&world, body, &spec(0.5), |_| false).expect("the chain");
+        assert!(
+            older_rounds(&world, &chains).is_empty(),
+            "a smaller ball rolls onto the rim"
+        );
+    }
+}
