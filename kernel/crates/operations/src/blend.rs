@@ -48,7 +48,7 @@
 //!   its cross section at the vertex, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
 //!   face that lies flush with the cross section there, which grows over it.
 //! - **Full rounds** only for folded blends: two contact curves that lie on each other share one curve where their
-//!   parameters are related affinely; elsewhere, or where they lie on each other along a part only,
+//!   parameters are related affinely, also along a part of one of them that ends at corners of the other; elsewhere
 //!   [`BlendUnsupported::Strip`].
 //! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve are split
 //!   at corners around its period; a contact point at a pole outside its support, or a ball that rolls along a cliff

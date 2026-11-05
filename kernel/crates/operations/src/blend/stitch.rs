@@ -977,10 +977,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     let p = world.edge(i.edge).middle();
                     traced.pieces.iter().any(|piece| in_strip(world, piece, face, p))
                 };
-                if !list.iter().all(inside_a_strip) {
-                    return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
+                if list.iter().all(inside_a_strip) {
+                    vec![face]
+                } else {
+                    // Shared along a part only (the rim of a bore in an eye whose wall is twice the radius): the others
+                    // close around what stays of the support, and the shared curve lies inside the strip beside them.
+                    try_imprint_face(world, face, list)
+                        .map_err(|NoRing(_)| BlendError::Unsupported(BlendUnsupported::Strip(face)))?
                 }
-                vec![face]
             }
             // Contact curves that end apart from each other on the support bound nothing there: a chain of rounds whose
             // curves give up over the short stretches between them, as a radius larger than a concave corner does.
@@ -2497,7 +2501,12 @@ fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usi
 ///   already, and wherever else those contact curves cross ([`contact_crossings`]).
 /// - `Corner`: both end at great circles of the sphere of the corner face, which cross where it touches their common
 ///   faces, their only touch there, which [`touch_only_at_a_corner`] leaves to the corners.
-/// - `Section` and `Around`: the end face, or the piece itself; no other blend there.
+/// - `Section`: the end face; no other blend there.
+/// - `Around` against `Joint`: a ring has no joint of its own, but where its contact curve lies on that of a piece up to
+///   the joint of that piece (the rim of a bore in an eye whose wall is twice the radius, whose round is the round of
+///   the arc of the eye seen from the bore), the ring holds the ball of that joint and its cross section. The piece
+///   beyond the joint touches the ring along the circle as it touches its neighbour; the map of the parameters checks
+///   that here too, at the place on the ring of the centre of the ball.
 ///
 /// Rejected: the cross curve of a blend surface as the curve on it along the line u = const
 /// ([`pm_geometry::Blended::cross_curve`]), exactly on the surface but evaluated through it, whose projection in the
@@ -2521,12 +2530,33 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
             .map(|(_, u)| (u, (middle - PI, middle + PI)))
             .collect()
     };
+    // The cross sections of a ring are the ones through the centres of the balls at the joints of the other.
+    let around = |ring: &TracedPiece, other: &[(f64, (f64, f64))], piece: &TracedPiece| -> Vec<(f64, (f64, f64))> {
+        let (v0, v1) = ring.blended.contact_places();
+        let middle = (v0 + v1) / 2.0;
+        let (r0, r1) = ring.range;
+        other
+            .iter()
+            .filter_map(|&(u, _)| {
+                ring.blended
+                    .section_through(piece.blended.centre_at(u), (r0 + r1) / 2.0)
+                    .ok()
+            })
+            .map(|u| (u, (middle - PI, middle + PI)))
+            .collect()
+    };
+    let (mut of_a, mut of_b) = (sections(i, a), sections(j, b));
+    if a.is_ring() {
+        of_a = around(a, &of_b, b);
+    } else if b.is_ring() {
+        of_b = around(b, &of_a, a);
+    }
     let mut known = Vec::new();
-    for (ua, (t0, t1)) in sections(i, a) {
+    for (ua, (t0, t1)) in of_a {
         let Some(circle) = a.blended.cross_circle(ua).map(Curve::Circle) else {
             continue;
         };
-        for (ub, (s0, s1)) in sections(j, b) {
+        for &(ub, (s0, s1)) in &of_b {
             let Some((alpha, beta)) = b
                 .blended
                 .cross_circle(ub)
@@ -2648,7 +2678,7 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
 /// Decision: the barrier is the contact curves of the run, not of the chain or of all pieces. A contact curve of
 /// another piece may run through a strip (two rounds on a face narrower than both, two chains whose strips overlap),
 /// and the strip continues beyond it; the contact curves of joined pieces continue each other and bound their strips
-/// together. Rejected: the chain, which may hold pieces that are not joined.
+/// together, and so do those of pieces that share one. Rejected: the chain, which may hold pieces that are not joined.
 fn strips(
     world: &World,
     traced: &Traced,
@@ -2659,14 +2689,19 @@ fn strips(
 ) -> Vec<FaceId> {
     let sheet = &traced.sheet;
     let mut runs = DisjointSets::new(traced.pieces.len());
-    let mut cross_of: BTreeMap<usize, usize> = BTreeMap::new();
+    // Two pieces also share a contact curve (a full round, in whole or along a part): it is no edge of the support, so
+    // their strips are one region there, and only the contact curves of both beside it close that.
+    let mut shared_by: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate().take(traced.pieces.len()) {
         for u in piece.loops.iter().flatten() {
-            if matches!(sheet.curves[u.curve].kind, SheetCurveKind::Cross) {
-                match cross_of.get(&u.curve) {
+            if matches!(
+                sheet.curves[u.curve].kind,
+                SheetCurveKind::Cross | SheetCurveKind::Contact(..)
+            ) {
+                match shared_by.get(&u.curve) {
                     Some(&q) => runs.union(p, q),
                     None => {
-                        cross_of.insert(u.curve, p);
+                        shared_by.insert(u.curve, p);
                     }
                 }
             }

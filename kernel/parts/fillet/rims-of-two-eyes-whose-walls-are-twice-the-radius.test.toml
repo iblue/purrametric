@@ -1,0 +1,14 @@
+# Checked: a height field over the plan of the part (5 less the drop of the deepest round at each point, sampled every
+# 0.04 mm) gives volume 4621.49, centroid y 16.061 and z 2.3099.
+description = "Library part 00360488 up to its first fillet: two eyes of radii 20 and 12.5 around bores of 15 and 7.5, joined by two concave arcs, 5 high, with the edges of its top face rounded with r = 2.5, half the walls of the eyes. The closed contact curve of the rim of each bore lies on the contact curve of the arc of its eye as far as that arc goes, and leaves it at the joints: the rounds share that stretch, a full round, and the face stays only between the bores."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 24
+vertices = 12
+genus = 2
+volume = 4621.3618
+area = 3341.421
+centroid = [0.0, 16.062, 2.310]
