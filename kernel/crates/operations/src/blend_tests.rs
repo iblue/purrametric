@@ -980,27 +980,28 @@ fn a_contact_curve_through_a_vertex_of_smooth_edges_changes_its_support_there() 
 }
 
 #[test]
-fn a_chain_ending_where_the_next_edge_continues_it_tangentially_has_no_cap() {
-    // The same edge without propagation: at its ends the edge of the arc on the top face continues it tangentially,
-    // and the face of the arc beyond the smooth edge on the side would meet the sheet only at the angle 0 to it. No
-    // face caps the blend there; the edge of the arc belongs into the chain, which propagation chooses.
+fn a_chain_ending_where_the_next_edge_continues_it_tangentially_is_capped_by_the_round_of_the_corner() {
+    // The same edge without propagation: at its ends the edge of the arc on the top face continues it tangentially. The
+    // straight cylinder of the round runs on until the contact curve on the top crosses that arc, √(3² − 2²) beyond the
+    // end, and the face of the corner caps it there, as in the reference of library part 00513087. The spandrel over
+    // the edge of 14 goes whole; beyond each end it narrows to nothing within that reach.
     let mut world = World::new();
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
-    let spec = BlendChainSpec {
-        edges: vec![edge],
-        section: radius(1.0),
-        skip_unblendable: false,
-    };
+    let before = world.body(body).mass_properties(1e-3).expect("converges").volume;
     let options = BlendOptions {
         propagate: false,
         ..BlendOptions::default()
     };
-    let ends: Vec<pm_topology::VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
-    match world.blend(body, &[spec], options, |_, _| None) {
-        Err(BlendError::NoCap(v)) => assert!(ends.contains(&v), "at an end of the edge, got {v:?}"),
-        other => panic!("no face caps the blend, got {other:?}"),
-    }
+    fillet_with(&mut world, body, &[(vec![edge], 1.0)], options).expect("the corner caps the round");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let taken = before - world.body(body).mass_properties(1e-3).expect("converges").volume;
+    let reach = pm_numerics::sqrt(3.0 * 3.0 - 2.0 * 2.0);
+    assert!(
+        taken > 14.0 * spandrel(1.0) && taken < (14.0 + 2.0 * reach) * spandrel(1.0),
+        "taken {taken}"
+    );
 }
 
 /// A rectangle from (0, 0) to (20, 10) with only its corner at (20, 0) rounded by 3, extruded 10 up from z = 0: the
@@ -1037,13 +1038,12 @@ fn one_rounded_corner_block(world: &mut World) -> BodyId {
 const BELOW_TOLERANCE_ROUND: f64 = 0.005;
 
 #[test]
-fn a_chain_whose_continuation_fails_its_check_and_whose_end_nothing_caps_fails_with_that_failure() {
+fn a_chain_whose_continuation_fails_its_check_ends_there_capped_by_the_face_of_the_arc() {
     // The straight top edge of the front of `one_rounded_corner_block`, r = 0.005, with propagation. The arc of the
     // corner continues it tangentially at (17, 0, 10), but its far vertex holds the largest local tolerance, ten times
-    // which exceeds the radius: phase A refuses the arc as too small, and the chain ends there. The arc lies along the
-    // extension of the chain and caps nothing, and no other face caps the blend within its reach (the contact curve on
-    // the top meets the arc only √(2·3·r) beyond the end): the blend fails with the failure of the arc, the reason why
-    // the chain does not go on, not with NoCap at the vertex.
+    // which exceeds the radius: phase A refuses the arc as too small, and the chain ends there. The contact curve on
+    // the top crosses the arc √(2·3·r) beyond the end, within the reach the edge of the arc asks for, and the face of
+    // the corner caps the blend there.
     let mut world = World::new();
     let body = one_rounded_corner_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));

@@ -1062,7 +1062,9 @@ struct CapReach {
 /// `widest`, for a mitre): everything a sheet meets lies within one width of the strip from it, so the cut across the
 /// band lies inside the sheet and not on its rim. At least [`BLEND_EXTENSION_LIMIT`] widths, the reach of a cap
 /// across the edge. On a closed edge the piece bounds both by the rest of the period ([`Builder::piece`]). A smooth x
-/// counts as a sharp one: beyond the end of the chain the face beyond it caps the blend ([`caps_beyond_end`]).
+/// counts as a sharp one: beyond the end of the chain the face beyond it caps the blend ([`caps_beyond_end`]). An x that
+/// leaves along the chain but bends towards the contact curve (an arc tangent to the chain) asks for the place where it
+/// reaches that side ([`tangent_edge_reach`]).
 ///
 /// The estimate is that of planes; a support or an edge that curves away from the contact curve may never meet it
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
@@ -1149,6 +1151,14 @@ fn cap_reach<'w>(
         let on_edge = match classify(towards, CAP_MIN_SINE * Vec2::new(tangent.dot(d), towards).length()) {
             Comparison::Within => {
                 tangent_edges.push(x.edge().id());
+                if let Some(a) = tangent_edge_reach(world, x, forward, (blend.faces, origin, d), (c, w)) {
+                    need = larger_exact(
+                        need,
+                        a,
+                        "places along the chain where a face caps the blend, the farthest of which the sheet needs; \
+                         a tie changes nothing",
+                    );
+                }
                 continue;
             }
             Comparison::Greater => true,
@@ -1233,6 +1243,55 @@ fn cap_reach<'w>(
         ),
         tangent: tangent_edges,
     })
+}
+
+/// How far along the chain, from its end at `origin` in the direction `d`, the edge `x` of a support that leaves the end
+/// along the chain reaches the side of the contact curve, `w` from the chain in the direction `c`: where the contact
+/// curve leaves its support. None if `x` does not reach that side (a line that goes on along the chain) or the face
+/// beyond it is a support.
+///
+/// Decision: the place where the edge itself crosses that side, not its chord: an arc leaves along the chain and
+/// reaches the side late, 13.42 along the chain where its chord says 5 (a round of r = 5 at the foot of a wall that
+/// ends in an arc of radius 20.5, library part 00513087), and a sheet that stops short of the crossing never sees the
+/// contact curve leave its support. Rejected: the far vertex of the edge, which overshoots by the whole arc and makes
+/// the sheet meet what lies beyond; and walking on along the loop, which reaches for faces farther off than the cap of
+/// the edge at the vertex decides about (the straight continuation of an edge at a vertex of four).
+///
+/// # Cost
+/// One intersection of a curve with a plane.
+fn tangent_edge_reach(
+    world: &World,
+    x: LaneRef<'_>,
+    forward: bool,
+    (supports, origin, d): ([FaceId; 2], Vec3, Vec3),
+    (c, w): (Vec3, f64),
+) -> Option<f64> {
+    if is_on_a_support(world, &supports, x.partner()?.face().id()) {
+        return None;
+    }
+    let far = if forward { x.end_vertex() } else { x.start_vertex() }?;
+    match compare_with_tolerance((far.point() - origin).dot(c), w, far.tolerance()) {
+        Comparison::Less => None,
+        Comparison::Within => Some((far.point() - origin).dot(d)),
+        Comparison::Greater => {
+            let e = x.edge();
+            let size = (far.point() - origin).length() + w;
+            let region = Box2::new(Vec2::new(-size, -size), Vec2::new(size, size));
+            let side = Plane::new(Frame::new(origin + c * w, c, d)?);
+            let hits = e
+                .curve()
+                .intersect_surface(&Surface::Plane(side), e.t0(), e.t1(), region, far.tolerance())
+                .ok()?;
+            hits.points.iter().map(|p| (p.position - origin).dot(d)).reduce(|a, b| {
+                smaller_exact(
+                    a,
+                    b,
+                    "places along the chain where an edge crosses a side, the first of which is the crossing; a tie \
+                     changes nothing",
+                )
+            })
+        }
+    }
 }
 
 /// What lies at an end of a piece.
@@ -1995,10 +2054,8 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 };
                 // Decision: where an edge at that end lies almost along the chain, the end fails with `NoCap`, also
                 // where the search for a cap ran out of the blend surface first: the sheet reached on in search of a
-                // cap that the tangent edge cannot give, and the edge belongs into the chain (the straight top edge of
-                // a block with rounded corners without propagation rolls on around the arc of the corner beyond its
-                // end until its blend has no cross section). Rejected: `CannotExtend` there, which names the blend
-                // surface where the cause is the next edge. Where the chain ends there because the edge that
+                // cap that the tangent edge cannot give, and the edge belongs into the chain. Rejected: `CannotExtend`
+                // there, which names the blend surface where the cause is the next edge. Where the chain ends there because the edge that
                 // continues it failed its own check in phase A ([`Chain::refused`]), that failure names the reason.
                 if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
                     traced[i] = ring;
