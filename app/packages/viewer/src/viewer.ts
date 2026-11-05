@@ -49,7 +49,17 @@ import type { DebugGeometry } from './scene/debug-geometry';
 import type { TriangleSides, ViewGeometry } from './scene/view-geometry';
 
 /** Every kind of object the viewer can pick; all are pickable until the UI restricts them. */
-const ALL_PICK_KINDS: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane', 'debug'];
+const ALL_PICK_KINDS: readonly PickKind[] = [
+  'face',
+  'edge',
+  'vertex',
+  'region',
+  'sketchCurve',
+  'sketchPoint',
+  'origin',
+  'basePlane',
+  'debug',
+];
 
 /** What a view's GPU copy was last made from. */
 interface Uploaded {
@@ -497,6 +507,7 @@ class ViewerImpl implements Viewer {
           references.length === 0
             ? activeGeometry.vertices
             : [...activeGeometry.vertices, ...references.flatMap((layer) => layer.geometry.vertices)],
+        pickablePoints: this.pickable.has('sketchPoint') ? activeGeometry.sketchPoints : [],
         codeOf: (name) => this.scene.codeOfName(name),
         debug: this.scene.debug,
         pixel,

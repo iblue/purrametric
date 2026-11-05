@@ -3,6 +3,7 @@ import type { FrameView } from "./FrameView";
 import type { NameId } from "./NameId";
 import type { RegionView } from "./RegionView";
 import type { SketchCurveView } from "./SketchCurveView";
+import type { SketchDisplayPoint } from "./SketchDisplayPoint";
 
 /**
  * A solved sketch of the state, as the model view shows it.
@@ -23,4 +24,8 @@ curves: Array<SketchCurveView>,
 /**
  * The regions, in world coordinates.
  */
-regions: Array<RegionView>, };
+regions: Array<RegionView>, 
+/**
+ * The points, also of construction geometry, which other features may pass through.
+ */
+points: Array<SketchDisplayPoint>, };

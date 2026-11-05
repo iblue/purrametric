@@ -12,7 +12,7 @@ import { nearestOnScreen, segmentParameter } from '../math/screen';
 import { dot, lerp, pointAt, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
 import type { DebugGeometry } from '../scene/debug-geometry';
-import type { MeshShape, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
+import type { MeshShape, PickPoint, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
 /**
  * How near the pointer a point (a vertex, a point of a sketch) is taken, in CSS pixels. Points come first and are
@@ -236,9 +236,13 @@ export function pickDebug(
   return null;
 }
 
+/** The origin of the world as a point to pick; it has no name of its own, as a base plane has none. */
+const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
+
 /**
- * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a vertex, a
- * sketch curve, an edge (each within its radius, vertices and edges only where no face hides them if `facesHide`), then
+ * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a point of a
+ * sketch, the origin of the world, a vertex, a sketch curve, an edge (each within its radius, vertices and edges only
+ * where no face hides them if `facesHide`), then
  * the nearest of region, face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or
  * a construction plane, each pickable as its kind says) wins over a face only near its border, else only where nothing
  * else is hit. Without `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken.
@@ -269,6 +273,20 @@ export function pick(
   const tolerance = Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
   const visible = (point: Vec3): boolean =>
     !facesHide || faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance;
+
+  if (geometry !== null && kinds.has('sketchPoint')) {
+    // Points of sketches are drawn over the model, as their curves are.
+    const hit = nearestPoint(projection, at, geometry.sketchPoints, POINT_PICK_RADIUS, acceptAll);
+    if (hit !== null) {
+      return { kind: 'sketchPoint', name: hit.item.name, point: hit.point };
+    }
+  }
+  if (kinds.has('origin')) {
+    const origin = nearestPoint(projection, at, [WORLD_ORIGIN], POINT_PICK_RADIUS, acceptAll);
+    if (origin !== null) {
+      return { kind: 'origin', point: origin.point };
+    }
+  }
 
   if (geometry !== null) {
     if (kinds.has('vertex')) {

@@ -54,7 +54,7 @@ export interface ControllerDependencies {
   readonly viewer: Viewer;
 }
 
-/** The name of a hit for hover and selection, or none for a base plane or a debug shape, which have no names. */
+/** The name of a hit for hover and selection, or none for a base plane, the origin or a debug shape, which have no names. */
 export function hitName(hit: PickHit | null): number | null {
-  return hit && hit.kind !== 'basePlane' && hit.kind !== 'debug' ? hit.name : null;
+  return hit && hit.kind !== 'basePlane' && hit.kind !== 'origin' && hit.kind !== 'debug' ? hit.name : null;
 }

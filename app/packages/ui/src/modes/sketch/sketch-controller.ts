@@ -80,7 +80,13 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     (open: Revived<SketchView>): ModelPick =>
     (at: ScreenPoint) => {
       const hit = viewer.pick(at);
-      if (hit === null || hit.kind === 'basePlane' || hit.kind === 'debug' || hit.kind === 'region') {
+      if (
+        hit === null ||
+        hit.kind === 'basePlane' ||
+        hit.kind === 'origin' ||
+        hit.kind === 'debug' ||
+        hit.kind === 'region'
+      ) {
         return null;
       }
       const screen = viewer.project(hit.point);

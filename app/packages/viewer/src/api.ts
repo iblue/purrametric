@@ -36,13 +36,23 @@ export interface ArrowHeadShape {
  * The kinds of named objects of the model the viewer can pick. A construction plane (`plane`) is named by its plane
  * feature.
  */
-export type ModelPickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve' | 'plane';
+export type ModelPickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve' | 'sketchPoint' | 'plane';
 
-/** The kinds of objects the viewer can pick: objects of the model, the base planes, and the shapes of debug values. */
-export type PickKind = ModelPickKind | 'basePlane' | 'debug';
+/**
+ * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, and the
+ * shapes of debug values.
+ */
+export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug';
 
 /** What lies under the pointer. */
-export type PickHit = ModelHit | BasePlaneHit | DebugHit;
+export type PickHit = ModelHit | BasePlaneHit | OriginHit | DebugHit;
+
+/** The origin of the world under the pointer. */
+export interface OriginHit {
+  readonly kind: 'origin';
+  /** The point hit, in world coordinates: the origin. */
+  readonly point: Vec3;
+}
 
 /** A named object of the model under the pointer. */
 export interface ModelHit {

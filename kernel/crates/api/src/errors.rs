@@ -150,6 +150,15 @@ impl Coded for ParameterError {
             ParameterError::DistanceNegative { distance } => {
                 data.segment("DistanceNegative").number(*distance);
             }
+            ParameterError::PlaneUndetermined => {
+                data.segment("PlaneUndetermined");
+            }
+            ParameterError::NoAxis { object } => {
+                data.segment("NoAxis").objects([object]);
+            }
+            ParameterError::NoCurve { object } => {
+                data.segment("NoCurve").objects([object]);
+            }
             ParameterError::NotPlanarFace { face } => {
                 data.segment("NotPlanarFace").objects([face]);
             }

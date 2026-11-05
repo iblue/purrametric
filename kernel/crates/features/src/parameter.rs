@@ -27,6 +27,8 @@ pub enum FeatureParameter {
     Radius(usize),
     /// The distance of a construction plane from the plane it is offset from.
     Distance,
+    /// The angle of a construction plane about its line.
+    Angle,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that whoever

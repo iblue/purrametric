@@ -114,6 +114,21 @@ pub enum ParameterError {
         /// The distance, in mm.
         distance: f64,
     },
+    /// Construction plane: its references determine no plane, e.g. three points on one line, a point on the line a plane
+    /// passes through, a line along the normal of the plane an angle is measured from, or an angle that is not a
+    /// number.
+    PlaneUndetermined,
+    /// Construction plane perpendicular to a line or at an angle about it: the object is neither straight nor a circle
+    /// or an arc with an axis.
+    NoAxis {
+        /// The object.
+        object: Name,
+    },
+    /// Construction plane perpendicular to a curve: the object is no curve, e.g. a point of a sketch.
+    NoCurve {
+        /// The object.
+        object: Name,
+    },
     /// Sketch or construction plane on a face: the surface of the face is no plane.
     NotPlanarFace {
         /// The face.

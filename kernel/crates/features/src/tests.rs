@@ -113,7 +113,7 @@ pub(crate) struct Block {
     width: Name,
 }
 
-fn sketch_feature(part: &mut Part, edits: &[SketchEdit]) -> (Feature, Sketch, Vec<Vec<Name>>) {
+pub(crate) fn sketch_feature(part: &mut Part, edits: &[SketchEdit]) -> (Feature, Sketch, Vec<Vec<Name>>) {
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, names) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
         .edit(edits)

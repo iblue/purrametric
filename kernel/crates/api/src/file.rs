@@ -30,9 +30,9 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FilletFeature, FilletSet, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, RevolveExtent,
-    RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
+    AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
+    FilletFeature, FilletSet, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -358,6 +358,80 @@ enum PlaneDefinitionFile {
         distance: f64,
         reverse: bool,
     },
+    ThroughPoint {
+        base: PlaneChoiceFile,
+        point: PointChoiceFile,
+    },
+    ThreePoints {
+        points: [PointChoiceFile; 3],
+    },
+    NormalToLine {
+        line: ReferenceFile,
+        point: PointChoiceFile,
+    },
+    NormalToCurve {
+        curve: ReferenceFile,
+        point: PointChoiceFile,
+    },
+    Middle {
+        of: PlaneMiddleFile,
+    },
+    AtAngle {
+        line: ReferenceFile,
+        from: Option<AngleFromFile>,
+        angle: f64,
+        reverse: bool,
+    },
+}
+
+/// A point something passes through.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum PointChoiceFile {
+    Origin,
+    On { reference: ReferenceFile },
+}
+
+/// What a construction plane lies in the middle of.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum PlaneMiddleFile {
+    Planes {
+        first: PlaneChoiceFile,
+        second: PlaneChoiceFile,
+        other_bisector: bool,
+    },
+    Line {
+        line: ReferenceFile,
+    },
+    Points {
+        first: PointChoiceFile,
+        second: PointChoiceFile,
+    },
+}
+
+/// What the angle of a plane about a line is measured from.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum AngleFromFile {
+    Plane { plane: PlaneChoiceFile },
+    Point { point: PointChoiceFile },
+    Line { line: ReferenceFile },
 }
 
 /// A base plane.
@@ -956,18 +1030,93 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             hidden: f.is_hidden(),
-            definition: match f.definition() {
-                PlaneDefinition::Offset {
-                    base,
-                    distance,
-                    reverse,
-                } => PlaneDefinitionFile::Offset {
-                    base: choice_file(base, table),
-                    distance: *distance,
-                    reverse: *reverse,
+            definition: definition_file(f.definition(), table),
+            flip: f.flip(),
+        },
+    }
+}
+
+/// The file form of how a construction plane is made.
+fn definition_file(definition: &PlaneDefinition, table: &mut NameWriter) -> PlaneDefinitionFile {
+    match definition {
+        PlaneDefinition::Offset {
+            base,
+            distance,
+            reverse,
+        } => PlaneDefinitionFile::Offset {
+            base: choice_file(base, table),
+            distance: *distance,
+            reverse: *reverse,
+        },
+        PlaneDefinition::ThroughPoint { base, point } => PlaneDefinitionFile::ThroughPoint {
+            base: choice_file(base, table),
+            point: point_file(point, table),
+        },
+        PlaneDefinition::ThreePoints { points } => PlaneDefinitionFile::ThreePoints {
+            points: [
+                point_file(&points[0], table),
+                point_file(&points[1], table),
+                point_file(&points[2], table),
+            ],
+        },
+        PlaneDefinition::NormalToLine { line, point } => PlaneDefinitionFile::NormalToLine {
+            line: reference_file(line, table),
+            point: point_file(point, table),
+        },
+        PlaneDefinition::NormalToCurve { curve, point } => PlaneDefinitionFile::NormalToCurve {
+            curve: reference_file(curve, table),
+            point: point_file(point, table),
+        },
+        PlaneDefinition::Middle { of } => PlaneDefinitionFile::Middle {
+            of: match of {
+                PlaneMiddle::Planes {
+                    first,
+                    second,
+                    other_bisector,
+                } => PlaneMiddleFile::Planes {
+                    first: choice_file(first, table),
+                    second: choice_file(second, table),
+                    other_bisector: *other_bisector,
+                },
+                PlaneMiddle::Line { line } => PlaneMiddleFile::Line {
+                    line: reference_file(line, table),
+                },
+                PlaneMiddle::Points { first, second } => PlaneMiddleFile::Points {
+                    first: point_file(first, table),
+                    second: point_file(second, table),
                 },
             },
-            flip: f.flip(),
+        },
+        PlaneDefinition::AtAngle {
+            line,
+            from,
+            angle,
+            reverse,
+        } => PlaneDefinitionFile::AtAngle {
+            line: reference_file(line, table),
+            from: from.as_ref().map(|from| match from {
+                AngleFrom::Plane(plane) => AngleFromFile::Plane {
+                    plane: choice_file(plane, table),
+                },
+                AngleFrom::Point(point) => AngleFromFile::Point {
+                    point: point_file(point, table),
+                },
+                AngleFrom::Line(line) => AngleFromFile::Line {
+                    line: reference_file(line, table),
+                },
+            }),
+            angle: *angle,
+            reverse: *reverse,
+        },
+    }
+}
+
+/// The file form of the choice of a point.
+fn point_file(choice: &PointChoice, table: &mut NameWriter) -> PointChoiceFile {
+    match choice {
+        PointChoice::Origin => PointChoiceFile::Origin,
+        PointChoice::On(on) => PointChoiceFile::On {
+            reference: reference_file(on, table),
         },
     }
 }
@@ -1446,6 +1595,80 @@ impl NameReader<'_> {
         Ok(Reference::restore(kind, self.at(r.name)?))
     }
 
+    /// How a construction plane is made.
+    fn definition(&self, definition: &PlaneDefinitionFile) -> Result<PlaneDefinition, Refusal> {
+        Ok(match definition {
+            PlaneDefinitionFile::Offset {
+                base,
+                distance,
+                reverse,
+            } => PlaneDefinition::Offset {
+                base: self.choice(base)?,
+                distance: *distance,
+                reverse: *reverse,
+            },
+            PlaneDefinitionFile::ThroughPoint { base, point } => PlaneDefinition::ThroughPoint {
+                base: self.choice(base)?,
+                point: self.point(point)?,
+            },
+            PlaneDefinitionFile::ThreePoints { points: [a, b, c] } => PlaneDefinition::ThreePoints {
+                points: [self.point(a)?, self.point(b)?, self.point(c)?],
+            },
+            PlaneDefinitionFile::NormalToLine { line, point } => PlaneDefinition::NormalToLine {
+                line: self.reference(line)?,
+                point: self.point(point)?,
+            },
+            PlaneDefinitionFile::NormalToCurve { curve, point } => PlaneDefinition::NormalToCurve {
+                curve: self.reference(curve)?,
+                point: self.point(point)?,
+            },
+            PlaneDefinitionFile::Middle { of } => PlaneDefinition::Middle {
+                of: match of {
+                    PlaneMiddleFile::Planes {
+                        first,
+                        second,
+                        other_bisector,
+                    } => PlaneMiddle::Planes {
+                        first: self.choice(first)?,
+                        second: self.choice(second)?,
+                        other_bisector: *other_bisector,
+                    },
+                    PlaneMiddleFile::Line { line } => PlaneMiddle::Line {
+                        line: self.reference(line)?,
+                    },
+                    PlaneMiddleFile::Points { first, second } => PlaneMiddle::Points {
+                        first: self.point(first)?,
+                        second: self.point(second)?,
+                    },
+                },
+            },
+            PlaneDefinitionFile::AtAngle {
+                line,
+                from,
+                angle,
+                reverse,
+            } => PlaneDefinition::AtAngle {
+                line: self.reference(line)?,
+                from: match from {
+                    None => None,
+                    Some(AngleFromFile::Plane { plane }) => Some(AngleFrom::Plane(self.choice(plane)?)),
+                    Some(AngleFromFile::Point { point }) => Some(AngleFrom::Point(self.point(point)?)),
+                    Some(AngleFromFile::Line { line }) => Some(AngleFrom::Line(self.reference(line)?)),
+                },
+                angle: *angle,
+                reverse: *reverse,
+            },
+        })
+    }
+
+    /// The choice of a point.
+    fn point(&self, choice: &PointChoiceFile) -> Result<PointChoice, Refusal> {
+        Ok(match choice {
+            PointChoiceFile::Origin => PointChoice::Origin,
+            PointChoiceFile::On { reference } => PointChoice::On(self.reference(reference)?),
+        })
+    }
+
     /// The choice of a plane; the old form of a planar face as the reference to it.
     fn choice(&self, choice: &PlaneChoiceFile) -> Result<PlaneChoice, Refusal> {
         Ok(match choice {
@@ -1621,17 +1844,7 @@ impl NameReader<'_> {
                 flip,
                 ..
             } => {
-                let definition = match definition {
-                    PlaneDefinitionFile::Offset {
-                        base,
-                        distance,
-                        reverse,
-                    } => PlaneDefinition::Offset {
-                        base: self.choice(base)?,
-                        distance: *distance,
-                        reverse: *reverse,
-                    },
-                };
+                let definition = self.definition(definition)?;
                 let mut feature = PlaneFeature::new(self.at(*name)?, definition, *flip);
                 feature.set_hidden(*hidden);
                 Feature::Plane(feature)

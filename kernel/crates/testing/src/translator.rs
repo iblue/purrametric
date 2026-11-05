@@ -24,6 +24,10 @@
 //!   `COPY`, `MERGE`, `SPLIT` of a boolean:
 //!   the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
 //! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
+//! - `cPlane`: a construction plane of the kernel, from a face, a base plane or another construction plane
+//!   (`qCreatedBy(id + "F0.planeOp")`, also as the plane of a sketch), the points `sQuery(…, VERTEX, "E0.end")` of a
+//!   sketch, the `CAP_VERTEX` of an extrude, the world origin (`qCreatedBy(makeId("Origin.pointOp"))`), and the edges
+//!   and the entities of sketches that give it a line or a curve.
 //!
 //! Decisions for the frame of a sketch: the coordinates of the program are those of Onshape's frame, which the
 //! translation turns into the kernel's frame on the same plane ([`onshape_turn`]). Both frames have the projection
@@ -55,16 +59,17 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
-    FilletFeature, FilletSet, Located, Need, Overflow, ParameterError, Part, PlaneChoice, RevolveExtent,
-    RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
+    AngleFrom, BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
+    FilletFeature, FilletSet, Located, Need, Overflow, ParameterError, Part, PlaneChoice, PlaneDefinition,
+    PlaneFeature, PlaneMiddle, PointChoice, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State,
+    ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3,
-    atan2, classify, compare_exact, compare_with_tolerance, largest_exact, sin_cos,
+    atan2, classify, compare_exact, compare_with_tolerance, sin_cos,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
@@ -268,6 +273,7 @@ impl Builder<'_> {
             "extrude" => self.extrude(&call.args),
             "revolve" => self.revolve(&call.args),
             "fillet" => self.fillet(&call.args),
+            "cPlane" => self.construction_plane(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             _ if f.starts_with('q') => Ok(Ok(())),
             _ => Err(TranslationError::Unsupported(f.to_string())),
@@ -292,7 +298,10 @@ impl Builder<'_> {
         let (placement, turn) = match base_plane(plane) {
             Some(base) => (PlaneChoice::Base(base), PlaneTurn::NONE),
             None => {
-                let face = self.face(plane)?;
+                let face = match self.construction_plane_of(plane)? {
+                    Some(on) => on,
+                    None => self.face(plane)?,
+                };
                 // A face without a frame is no plane: the sketch fails as it regenerates.
                 let turn = match self.face_frame(&face) {
                     Some(frame) => onshape_turn(&frame),
@@ -451,6 +460,10 @@ impl Builder<'_> {
         let frame = self.face_frame(face)?;
         let state = self.state();
         let resolution = face.resolve(state, Need::One).ok()?;
+        // A construction plane has no edges to imprint: the regions of the sketch are its imprint faces.
+        if !matches!(resolution.hits[0], Located::Face(_)) {
+            return None;
+        }
         let derived = state.derived(DerivationKind::Convert, &resolution.hits, &frame).ok()?;
         let mut pieces = Vec::new();
         for hit in &resolution.hits {
@@ -917,6 +930,280 @@ impl Builder<'_> {
             return Err(unsupported("a revolve axis of an edge that is not straight"));
         }
         reference(self.state(), name)
+    }
+
+    /// Inserts the construction plane `cPlane` of the program as a plane feature and regenerates it. The objects of its
+    /// `entities` keep their order, which decides the side of the normal of a plane through three points and which of
+    /// two planes or lines counts first.
+    ///
+    /// By its `cplaneType`, with what each takes: `OFFSET` a plane and its `offset`, against the normal with
+    /// `oppositeDirection`; `PLANE_POINT` a plane and a point; `THREE_POINT` three points; `LINE_POINT` a line and a point;
+    /// `CURVE_POINT` a curve and a point; `MID_PLANE` two planes, with `flipAlignment` the other bisecting plane, or a line,
+    /// or two points; `LINE_ANGLE` a line, its `angle`, the other way with `oppositeDirection`, and possibly a plane, a
+    /// point or a second line. These other flags and `offset` mean nothing for the other types: the frames the library
+    /// stores for sketches on such planes do not depend on them. `width` and `height` are the size of its display.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for another parameter or another combination of objects; those of the queries
+    /// of its objects.
+    fn construction_plane(&mut self, args: &[Expr]) -> Step {
+        (self.started)(self.part.features().len());
+        let (id, _) = args
+            .get(1)
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| syntax("the id of a plane"))?;
+        let map = args.get(2).ok_or_else(|| syntax("the parameters of a plane"))?;
+        let Expr::Map(entries) = map else {
+            return Err(syntax("the parameters of a plane"));
+        };
+        for (key, value) in entries {
+            if !matches!(
+                key.as_str(),
+                "entities"
+                    | "cplaneType"
+                    | "offset"
+                    | "angle"
+                    | "oppositeDirection"
+                    | "flipAlignment"
+                    | "width"
+                    | "height"
+            ) {
+                return Err(TranslationError::Unsupported(format!(
+                    "cPlane {key} {}",
+                    describe(value)
+                )));
+            }
+        }
+        let flag = |key: &str| map.get(key) == Some(&Expr::Bool(true));
+        let Some(Expr::Call(union, list)) = map.get("entities") else {
+            return Err(syntax("the entities of a plane"));
+        };
+        let [Expr::List(queries)] = list.as_slice() else {
+            return Err(syntax("the entities of a plane"));
+        };
+        if union != "qUnion" {
+            return Err(syntax("the entities of a plane"));
+        }
+        let objects = queries
+            .iter()
+            .map(|q| self.plane_object(q))
+            .collect::<Result<Vec<PlaneObject>, TranslationError>>()?;
+        let kind = match map.get("cplaneType") {
+            Some(Expr::Name(kind)) => kind.rsplit('.').next().unwrap_or(kind),
+            _ => return Err(syntax("the type of a plane")),
+        };
+        let definition = plane_definition(
+            kind,
+            objects,
+            &|key| map.get(key).cloned(),
+            flag("oppositeDirection"),
+            flag("flipAlignment"),
+        )?;
+        let name = self.part.new_feature_name(Token::Plane);
+        self.features.insert(id.to_string(), name.clone());
+        let at = self
+            .part
+            .insert(Feature::Plane(PlaneFeature::new(name, definition, false)));
+        Ok(self.part.regenerate(at))
+    }
+
+    /// The object of an entity of a construction plane, by the type of entity its query names.
+    ///
+    /// # Errors
+    /// Those of the queries of faces, edges and vertices; [`TranslationError::Unsupported`] for another query.
+    fn plane_object(&self, query: &Expr) -> Result<PlaneObject, TranslationError> {
+        if let Some(base) = base_plane(query) {
+            return Ok(PlaneObject::Plane(PlaneChoice::Base(base)));
+        }
+        if is_world_origin(query) {
+            return Ok(PlaneObject::Point(PointChoice::Origin));
+        }
+        if let Some(plane) = self.construction_plane_of(query)? {
+            return Ok(PlaneObject::Plane(PlaneChoice::On(plane)));
+        }
+        let Expr::Call(f, args) = query else {
+            return Err(query_error("an entity of a plane", query));
+        };
+        let of_type = |name: &str| args.iter().any(|a| matches!(a, Expr::Name(n) if n == name));
+        if of_type("FACE") {
+            return Ok(PlaneObject::Plane(PlaneChoice::On(self.face(query)?)));
+        }
+        if of_type("VERTEX") {
+            let name = if f == "sQuery" {
+                self.sketch_point_name(query)?
+            } else {
+                self.vertex_name(query)?
+            };
+            return Ok(PlaneObject::Point(PointChoice::On(reference(self.state(), name)?)));
+        }
+        if of_type("EDGE") {
+            if let Some((sketch, entity)) = sketch_entity(query) {
+                let name = self
+                    .sketches
+                    .get(sketch)
+                    .and_then(|entities| entities.get(entity))
+                    .cloned()
+                    .ok_or_else(|| query_error("an entity a sketch has", query))?;
+                return Ok(PlaneObject::Line(reference(self.state(), name)?));
+            }
+            return match self.edge_names(query)?.as_slice() {
+                [one] => Ok(PlaneObject::Line(reference(self.state(), one.clone())?)),
+                [] => Err(query_error("a line named so", query)),
+                [_, _, ..] => Err(unsupported("a line of a plane named by several edges")),
+            };
+        }
+        Err(TranslationError::Unsupported(format!(
+            "plane entity {}",
+            describe(query)
+        )))
+    }
+
+    /// The reference to the construction plane a query names, `qCreatedBy(id + "F0.planeOp", FACE)`; empty for another
+    /// query.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if it names a feature the program has not made.
+    fn construction_plane_of(&self, query: &Expr) -> Result<Option<Reference>, TranslationError> {
+        let Expr::Call(f, args) = query else {
+            return Ok(None);
+        };
+        let Some((id, "planeOp")) = args.first().and_then(Expr::feature_id) else {
+            return Ok(None);
+        };
+        if f != "qCreatedBy" {
+            return Ok(None);
+        }
+        let name = self
+            .features
+            .get(id)
+            .cloned()
+            .ok_or_else(|| query_error("a plane the program has made", query))?;
+        reference(self.state(), name).map(Some)
+    }
+
+    /// The name of the point of a sketch `sQuery(id + "F0.wireOp", VERTEX, "E0.end")` names: the `start`, `end` or `center`
+    /// of an entity, or a point entity by its own id.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the sketch has no such point.
+    fn sketch_point_name(&self, query: &Expr) -> Result<Name, TranslationError> {
+        let missing = || query_error("a point a sketch has", query);
+        let (sketch, id) = sketch_entity(query).ok_or_else(missing)?;
+        let entities = self.sketches.get(sketch).ok_or_else(missing)?;
+        let (entity, part) = match id.rsplit_once('.') {
+            Some((entity, part @ ("start" | "end" | "center"))) => (entity, Some(part)),
+            _ => (id, None),
+        };
+        let name = entities.get(entity).ok_or_else(missing)?;
+        let solved = &self.sketch_entry(sketch)?.sketch;
+        let Ok(SketchObject::Entity(entity)) = solved.object(name) else {
+            return Err(missing());
+        };
+        let point = match (&solved.entity(entity).geometry, part) {
+            (EntityGeometry::Point(p), None) => p.point,
+            (EntityGeometry::Line(l), Some("start")) => l.start,
+            (EntityGeometry::Line(l), Some("end")) => l.end,
+            (EntityGeometry::Arc(a), Some("start")) => a.start,
+            (EntityGeometry::Arc(a), Some("end")) => a.end,
+            (EntityGeometry::Arc(a), Some("center")) => a.center,
+            (EntityGeometry::Circle(c), Some("center")) => c.center,
+            (EntityGeometry::Ellipse(e), Some("center")) => e.center,
+            _ => return Err(missing()),
+        };
+        Ok(solved.point(point).name.clone())
+    }
+
+    /// The name of the vertex a query of the model names:
+    ///
+    /// - The `CAP_VERTEX` of an extrude or a revolve from entities, `isStart`: the vertex in which the cap edges of these
+    ///   entities meet ([`Builder::edge_names`] of their `CAP_EDGE`s).
+    /// - `COPY`, `MERGE` of a boolean: the vertex the first query it derives from names.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for another query; [`TranslationError::Query`] if the cap edges do not meet in
+    /// one vertex.
+    fn vertex_name(&self, query: &Expr) -> Result<Name, TranslationError> {
+        let Expr::Call(f, args) = query else {
+            return Err(query_error("a vertex query", query));
+        };
+        if f != "makeQuery" {
+            return Err(TranslationError::Unsupported(format!(
+                "vertex query {}",
+                describe(query)
+            )));
+        }
+        let data = args.get(3);
+        let kind = kind_of(args);
+        let (_, op) = args
+            .first()
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| query_error("the feature of a vertex query", query))?;
+        if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE")) {
+            let derived = data
+                .and_then(|d| d.get("derivedFrom"))
+                .ok_or_else(|| query_error("what a boolean vertex derives from", query))?;
+            let first = match derived {
+                Expr::List(list) => list.first().ok_or_else(|| query_error("a derived vertex", query))?,
+                one => one,
+            };
+            return self.vertex_name(first);
+        }
+        if kind != Some("CAP_VERTEX") || !is_sweep(op) {
+            return Err(TranslationError::Unsupported(format!(
+                "vertex query {}",
+                describe(query)
+            )));
+        }
+        let entities = match data.and_then(|d| d.get("disambiguationData")) {
+            Some(Expr::List(sets)) => sets
+                .iter()
+                .filter_map(|set| match set {
+                    Expr::Call(_, inner) => match inner.as_slice() {
+                        [Expr::List(entities)] => Some(entities.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Vec<Expr>>(),
+            _ => return Err(query_error("the entities of a cap vertex", query)),
+        };
+        let world = self.state().world();
+        let mut common: Option<Vec<Name>> = None;
+        for entity in entities {
+            let mut map = vec![(
+                "disambiguationData".to_string(),
+                Expr::List(vec![Expr::Call("OSD".to_string(), vec![Expr::List(vec![entity])])]),
+            )];
+            if let Some(start) = data.and_then(|d| d.get("isStart")) {
+                map.push(("isStart".to_string(), start.clone()));
+            }
+            let edge = Expr::Call(
+                "makeQuery".to_string(),
+                vec![
+                    args[0].clone(),
+                    Expr::String("CAP_EDGE".to_string()),
+                    Expr::Name("EDGE".to_string()),
+                    Expr::Map(map),
+                ],
+            );
+            let mut vertices: Vec<Name> = Vec::new();
+            for name in self.edge_names(&edge)? {
+                if let Some(Located::Edge(e)) = self.state().locate(&name) {
+                    vertices.extend(world.edge(e).vertices().filter_map(|v| v.name().cloned()));
+                }
+            }
+            vertices.sort();
+            vertices.dedup();
+            common = Some(match common {
+                None => vertices,
+                Some(before) => before.into_iter().filter(|name| vertices.contains(name)).collect(),
+            });
+        }
+        match common.unwrap_or_default().as_slice() {
+            [one] => Ok(one.clone()),
+            _ => Err(query_error("cap edges that meet in one vertex", query)),
+        }
     }
 
     /// Inserts the tool features of the extrude or revolve `id` of the program with the parameters `map`, which sweep
@@ -2944,25 +3231,7 @@ impl PlaneTurn {
 /// does and serves the kernel's own sketches.
 fn onshape_turn(frame: &Frame) -> PlaneTurn {
     let normal = frame.z();
-    let planes: Vec<(f64, BasePlane)> = [BasePlane::Front, BasePlane::Right, BasePlane::Top]
-        .into_iter()
-        .map(|plane| (normal.dot(plane.normal()).abs(), plane))
-        .collect();
-    let nearest = largest_exact(
-        planes.iter().map(|p| p.0),
-        0.0,
-        "the cosines to the base planes, of which the largest is the nearest; a tie changes nothing",
-    );
-    // No cosine lies above the largest: Greater does not occur, and those within the angular resolution of it are
-    // equally near, of which the order of the rule takes the first.
-    let plane = planes
-        .iter()
-        .find(|p| match compare_with_tolerance(p.0, nearest, ANGULAR_RESOLUTION) {
-            Comparison::Less => false,
-            Comparison::Within | Comparison::Greater => true,
-        })
-        .expect("one is nearest")
-        .1;
+    let plane = BasePlane::nearest(normal);
     // The normal makes a cosine of at least 1/√3 with the nearest of three perpendicular axes: Within does not occur.
     let reversed = match classify(normal.dot(plane.normal()), ANGULAR_RESOLUTION) {
         Comparison::Less => true,
@@ -3086,6 +3355,135 @@ fn kind_of(args: &[Expr]) -> Option<&str> {
         Some(Expr::String(kind)) => Some(kind),
         _ => None,
     }
+}
+
+/// True for `qCreatedBy(makeId("Origin.pointOp"), VERTEX)`.
+fn is_world_origin(query: &Expr) -> bool {
+    let Expr::Call(f, args) = query else {
+        return false;
+    };
+    let Some(Expr::Call(make, made)) = args.first() else {
+        return false;
+    };
+    f == "qCreatedBy" && make == "makeId" && matches!(made.as_slice(), [Expr::String(s)] if s == "Origin.pointOp")
+}
+
+/// An object among the entities of a construction plane.
+enum PlaneObject {
+    /// A base plane, a planar face or a construction plane.
+    Plane(PlaneChoice),
+    /// The world origin, a vertex or a point of a sketch.
+    Point(PointChoice),
+    /// An edge or an entity of a sketch.
+    Line(Reference),
+}
+
+/// The definition of the plane the type `kind` of `cPlane` makes from `objects`, which keep their order; the numbers from
+/// `number`, the flags as given. See [`Builder::construction_plane`].
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] for another type or another combination of objects, or a number that is no value.
+fn plane_definition(
+    kind: &str,
+    objects: Vec<PlaneObject>,
+    number: &dyn Fn(&str) -> Option<Expr>,
+    opposite: bool,
+    flip_alignment: bool,
+) -> Result<PlaneDefinition, TranslationError> {
+    let mut planes = Vec::new();
+    let mut points = Vec::new();
+    let mut lines = Vec::new();
+    for object in objects {
+        match object {
+            PlaneObject::Plane(plane) => planes.push(plane),
+            PlaneObject::Point(point) => points.push(point),
+            PlaneObject::Line(line) => lines.push(line),
+        }
+    }
+    let shape = (planes.len(), points.len(), lines.len());
+    let no = || {
+        TranslationError::Unsupported(format!(
+            "cPlane {kind} of {} planes, {} points, {} lines",
+            shape.0, shape.1, shape.2
+        ))
+    };
+    let mut plane = planes.into_iter();
+    let mut point = points.into_iter();
+    let mut line = lines.into_iter();
+    Ok(match (kind, shape) {
+        ("OFFSET", (1, 0, 0)) => {
+            let value = number("offset")
+                .as_ref()
+                .and_then(Expr::number)
+                .ok_or_else(|| unsupported("a cPlane offset that is no number"))?;
+            PlaneDefinition::Offset {
+                base: plane.next().ok_or_else(no)?,
+                distance: value.abs(),
+                reverse: opposite
+                    != compare_exact(value, 0.0, "the sign of a number of the program, which says the side").is_lt(),
+            }
+        }
+        ("PLANE_POINT", (1, 1, 0)) => PlaneDefinition::ThroughPoint {
+            base: plane.next().ok_or_else(no)?,
+            point: point.next().ok_or_else(no)?,
+        },
+        ("THREE_POINT", (0, 3, 0)) => {
+            let (a, b, c) = (point.next(), point.next(), point.next());
+            PlaneDefinition::ThreePoints {
+                points: [a.ok_or_else(no)?, b.ok_or_else(no)?, c.ok_or_else(no)?],
+            }
+        }
+        ("LINE_POINT", (0, 1, 1)) => PlaneDefinition::NormalToLine {
+            line: line.next().ok_or_else(no)?,
+            point: point.next().ok_or_else(no)?,
+        },
+        ("CURVE_POINT", (0, 1, 1)) => PlaneDefinition::NormalToCurve {
+            curve: line.next().ok_or_else(no)?,
+            point: point.next().ok_or_else(no)?,
+        },
+        ("MID_PLANE", (2, 0, 0)) => {
+            let (first, second) = (plane.next().ok_or_else(no)?, plane.next().ok_or_else(no)?);
+            PlaneDefinition::Middle {
+                of: PlaneMiddle::Planes {
+                    first,
+                    second,
+                    other_bisector: flip_alignment,
+                },
+            }
+        }
+        ("MID_PLANE", (0, 0, 1)) => PlaneDefinition::Middle {
+            of: PlaneMiddle::Line {
+                line: line.next().ok_or_else(no)?,
+            },
+        },
+        ("MID_PLANE", (0, 2, 0)) => {
+            let (first, second) = (point.next().ok_or_else(no)?, point.next().ok_or_else(no)?);
+            PlaneDefinition::Middle {
+                of: PlaneMiddle::Points { first, second },
+            }
+        }
+        ("LINE_ANGLE", (_, _, _)) if shape.2 >= 1 && shape.0 + shape.1 + shape.2 <= 2 => {
+            let angle = number("angle")
+                .as_ref()
+                .and_then(Expr::angle)
+                .ok_or_else(|| unsupported("a cPlane angle that is no number"))?;
+            let axis = line.next().ok_or_else(no)?;
+            let from = match (plane.next(), point.next(), line.next()) {
+                (Some(on), None, None) => Some(AngleFrom::Plane(on)),
+                (None, Some(on), None) => Some(AngleFrom::Point(on)),
+                (None, None, Some(second)) => Some(AngleFrom::Line(second)),
+                (None, None, None) => None,
+                _ => return Err(no()),
+            };
+            PlaneDefinition::AtAngle {
+                line: axis,
+                from,
+                angle,
+                reverse: opposite,
+            }
+        }
+        _ => return Err(no()),
+    })
 }
 
 /// The sketch and the entity of `sQuery(id + "F0.wireOp", EDGE, "E1")`.
@@ -3469,6 +3867,149 @@ mod tests {
     }
 
     const ALL_REGIONS: &str = "qUnion([qSketchRegion(id + \"F0\", false)])";
+
+    /// The frame of the construction plane the program makes after [`rectangle`] and an extrude of its regions: a line
+    /// `E0` from (0, 0) to (20, 0), `E1` on to (20, 10), and so on, with `F2` the plane of the parameters `plane`.
+    fn plane_frame(plane: &str) -> Frame {
+        let statements = format!(
+            "{}\n{}\ncPlane(context, id + \"F2\", {plane});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let translation = translate(&statements).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let at = translation.part.features().len() - 1;
+        let state = translation.part.state_after(at).expect("computed");
+        state.planes().last().expect("the plane").frame
+    }
+
+    fn assert_plane(frame: &Frame, normal: (f64, f64, f64), point: (f64, f64, f64)) {
+        let normal = Vec3::new(normal.0, normal.1, normal.2).normalized().expect("not zero");
+        let point = Vec3::new(point.0, point.1, point.2);
+        assert!(frame.z().dist(normal) < 1e-9, "the normal of {frame:?}, not {normal:?}");
+        assert!(
+            (point - frame.origin()).dot(frame.z()).abs() < 1e-9,
+            "{point:?} off {frame:?}"
+        );
+    }
+
+    const TOP: &str = "qCreatedBy(makeId(\"Top.planeOp\"), FACE)";
+    const FRONT: &str = "qCreatedBy(makeId(\"Front.planeOp\"), FACE)";
+    const ORIGIN: &str = "qCreatedBy(makeId(\"Origin.pointOp\"), VERTEX)";
+    const LINE: &str = "sQuery(id + \"F0.wireOp\", EDGE, \"E0\")";
+    const OTHER_LINE: &str = "sQuery(id + \"F0.wireOp\", EDGE, \"E2\")";
+    const START: &str = "sQuery(id + \"F0.wireOp\", VERTEX, \"E0.start\")";
+    const END: &str = "sQuery(id + \"F0.wireOp\", VERTEX, \"E0.end\")";
+    const FAR: &str = "sQuery(id + \"F0.wireOp\", VERTEX, \"E1.end\")";
+
+    /// The parameters of a plane of the type `kind` on `entities`, with `more`.
+    fn plane_of(kind: &str, entities: &[&str], more: &str) -> String {
+        format!(
+            "{{\"entities\" : qUnion([{}]), \"cplaneType\" : CPlaneType.{kind}, \"offset\" : 25.4 * mm, \
+             \"width\" : 150 * mm, \"height\" : 150 * mm{more}}}",
+            entities.join(", ")
+        )
+    }
+
+    /// A construction plane in a program: its entities, its type, more parameters, its normal and a point on it.
+    type PlaneCase<'a> = (&'a [&'a str], &'a str, &'a str, (f64, f64, f64), (f64, f64, f64));
+
+    #[test]
+    fn every_type_of_a_construction_plane_gives_its_plane() {
+        let cases: [PlaneCase; 12] = [
+            (&[TOP], "OFFSET", "", (0.0, 0.0, 1.0), (0.0, 0.0, 25.4)),
+            (
+                &[TOP],
+                "OFFSET",
+                ", \"oppositeDirection\" : true",
+                (0.0, 0.0, 1.0),
+                (0.0, 0.0, -25.4),
+            ),
+            (&[FRONT, FAR], "PLANE_POINT", "", (0.0, -1.0, 0.0), (0.0, 10.0, 0.0)),
+            (&[START, END, FAR], "THREE_POINT", "", (0.0, 0.0, -1.0), (0.0, 0.0, 0.0)),
+            (&[END, START, FAR], "THREE_POINT", "", (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)),
+            (&[LINE, FAR], "LINE_POINT", "", (1.0, 0.0, 0.0), (20.0, 0.0, 0.0)),
+            (&[FAR, LINE], "CURVE_POINT", "", (1.0, 0.0, 0.0), (20.0, 0.0, 0.0)),
+            (&[LINE], "MID_PLANE", "", (1.0, 0.0, 0.0), (10.0, 0.0, 0.0)),
+            (&[ORIGIN, END], "MID_PLANE", "", (1.0, 0.0, 0.0), (10.0, 0.0, 0.0)),
+            (
+                &[TOP, FRONT],
+                "MID_PLANE",
+                ", \"flipAlignment\" : true",
+                (0.0, -1.0, 1.0),
+                (5.0, 0.0, 0.0),
+            ),
+            (
+                &[LINE],
+                "LINE_ANGLE",
+                ", \"angle\" : 90 * degree",
+                (0.0, 0.0, 1.0),
+                (5.0, 0.0, 0.0),
+            ),
+            (
+                &[LINE, OTHER_LINE],
+                "LINE_ANGLE",
+                ", \"angle\" : 0 * degree",
+                (0.0, 0.0, 1.0),
+                (5.0, 10.0, 0.0),
+            ),
+        ];
+        for (entities, kind, more, normal, point) in cases {
+            let frame = plane_frame(&plane_of(kind, entities, more));
+            assert_plane(&frame, normal, point);
+        }
+    }
+
+    #[test]
+    fn a_plane_on_a_vertex_of_a_cap_takes_the_vertex_the_edges_of_its_entities_meet_in() {
+        let cap = "makeQuery(id + \"F1.opExtrude\", \"CAP_VERTEX\", VERTEX, {\"disambiguationData\" : \
+                   [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\"), sQuery(id + \"F0.wireOp\", EDGE, \"E1\")])], \
+                   \"isStart\" : true})";
+        let frame = plane_frame(&plane_of("PLANE_POINT", &[TOP, cap], ""));
+        assert_plane(&frame, (0.0, 0.0, 1.0), (20.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_sketch_on_a_construction_plane_extrudes_from_it() {
+        let statements = format!(
+            "{}\n{}\ncPlane(context, id + \"F2\", {});\n\
+             var sketch = newSketch(context, id + \"F3\", {{\"sketchPlane\" : qUnion([qCreatedBy(id + \"F2.planeOp\", \
+             FACE)])}});\nskCircle(sketch, \"E4\", {{\"center\": v(5, 5) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0),
+            plane_of("OFFSET", &[TOP], ""),
+        );
+        let translation = translate(&statements).expect("translated");
+        assert!(translation.result.is_ok());
+        let at = translation.part.features().len() - 1;
+        let state = translation.part.state_after(at).expect("computed");
+        let frame = state.sketches().last().expect("the sketch").sketch.frame();
+        assert_eq!(frame.origin(), Vec3::new(0.0, 0.0, 25.4));
+    }
+
+    #[test]
+    fn a_construction_plane_of_other_objects_or_parameters_is_unsupported() {
+        let run = |plane: &str| {
+            translate(&format!(
+                "{}\n{}\ncPlane(context, id + \"F2\", {plane});",
+                rectangle(""),
+                extrude("F1", ALL_REGIONS, 5.0)
+            ))
+            .err()
+        };
+        assert!(matches!(
+            run(&plane_of("OFFSET", &[TOP, FRONT], "")),
+            Some(TranslationError::Unsupported(_))
+        ));
+        assert!(matches!(
+            run(&plane_of("OTHER", &[TOP], "")),
+            Some(TranslationError::Unsupported(_))
+        ));
+        assert!(matches!(
+            run(&plane_of("OFFSET", &[TOP], ", \"flipNormal\" : true")),
+            Some(TranslationError::Unsupported(_))
+        ));
+    }
 
     #[test]
     fn a_rectangle_on_top_extruded_by_its_region_is_a_box() {

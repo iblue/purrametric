@@ -385,10 +385,31 @@ export interface SelectionBoxProps<S> {
 }
 
 /** The text of an item: the short label of an object, the name of a base plane. */
+/** The key of an item among the items of a field, which holds an object once. */
+function itemKey(item: PickedItem): string | number {
+  switch (item.kind) {
+    case 'name':
+      return item.name;
+    case 'basePlane':
+      return item.plane;
+    case 'origin':
+      return item.kind;
+  }
+}
+
 function useItemText(): (item: PickedItem) => string {
   const t = useTranslate();
   const nameLabel = useNameLabel();
-  return (item) => (item.kind === 'name' ? nameLabel(item.name) : t(`plane.${item.plane}`));
+  return (item) => {
+    switch (item.kind) {
+      case 'name':
+        return nameLabel(item.name);
+      case 'basePlane':
+        return t(`plane.${item.plane}`);
+      case 'origin':
+        return t('plane.origin');
+    }
+  };
 }
 
 /**
@@ -424,7 +445,7 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
           const name = itemName(item);
           return (
             <div
-              key={item.kind === 'name' ? item.name : item.plane}
+              key={itemKey(item)}
               className={`pm-selitem${(name !== null && name === hover) || (item.kind === 'basePlane' && item.plane === hoverPlane) ? ' hover' : ''}`}
               role="option"
               aria-selected="true"

@@ -333,6 +333,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
       {
         feature: 20,
         frame,
+        points: [],
         curves: [
           { entity: 7, curve: 'line', polyline: empty },
           { entity: 8, curve: 'circle', polyline: empty },
@@ -552,6 +553,14 @@ describe('newSketch', () => {
   });
 });
 
+/** The base of a new plane, which is one at a distance from it. */
+function baseOf(spec: ReturnType<typeof newPlane>) {
+  if (spec.definition.type !== 'offset') {
+    throw new Error('a new plane lies at a distance from its base');
+  }
+  return spec.definition.base;
+}
+
 describe('newPlane', () => {
   it('lies at the default distance from the plane or face it is opened on, before the selection', () => {
     expect(newPlane(stateWithFaces([1]), { kind: 'plane', name: PLANE })).toEqual({
@@ -564,16 +573,16 @@ describe('newPlane', () => {
       },
       flip: false,
     });
-    expect(newPlane(stateWithFaces([]), { kind: 'basePlane', plane: 'Right' }).definition.base).toEqual({
+    expect(baseOf(newPlane(stateWithFaces([]), { kind: 'basePlane', plane: 'Right' }))).toEqual({
       type: 'base',
       plane: 'Right',
     });
   });
 
   it('lies on the one selected face or plane, else on the default plane', () => {
-    expect(newPlane(stateWithFaces([1])).definition.base).toEqual({ type: 'on', reference: 1 });
-    expect(newPlane(stateWithFaces([1, PLANE])).definition.base).toEqual(DEFAULT_PLANE_CHOICE);
-    expect(newPlane(stateWithFaces([]), { kind: 'edge', name: 5 }).definition.base).toEqual(DEFAULT_PLANE_CHOICE);
+    expect(baseOf(newPlane(stateWithFaces([1])))).toEqual({ type: 'on', reference: 1 });
+    expect(baseOf(newPlane(stateWithFaces([1, PLANE])))).toEqual(DEFAULT_PLANE_CHOICE);
+    expect(baseOf(newPlane(stateWithFaces([]), { kind: 'edge', name: 5 }))).toEqual(DEFAULT_PLANE_CHOICE);
   });
 
   it('takes a base plane, a face or a plane into its field and falls back to the default plane', () => {
@@ -582,20 +591,21 @@ describe('newPlane', () => {
     const spec = newPlane(state);
     expect(field?.kinds).toEqual(['basePlane', 'face', 'plane']);
     const onPlane = field?.pick(spec, { kind: 'plane', name: PLANE }, state);
-    expect(onPlane?.definition.base).toEqual({ type: 'on', reference: PLANE });
+    expect(onPlane && baseOf(onPlane)).toEqual({ type: 'on', reference: PLANE });
     expect(field?.items(onPlane ?? spec)).toEqual([{ kind: 'name', name: PLANE }]);
     expect(field?.pick(spec, { kind: 'edge', name: 5 }, state)).toBeNull();
-    expect(onPlane && field?.remove(onPlane, { kind: 'name', name: PLANE }).definition.base).toEqual(
-      DEFAULT_PLANE_CHOICE,
-    );
+    const removed = onPlane && field?.remove(onPlane, { kind: 'name', name: PLANE });
+    expect(removed && baseOf(removed)).toEqual(DEFAULT_PLANE_CHOICE);
     expect(FEATURES.plane.complete(spec) && FEATURES.plane.previewable(spec)).toBe(true);
   });
 
-  it('measures its distance and nothing else', () => {
+  it('measures its distance in lengths and nothing else', () => {
+    expect(PLANE_MEASURES.unit({ type: 'distance' })).toBe('length');
     const spec = newPlane(stateWithFaces([]));
     expect(PLANE_MEASURES.value(spec, { type: 'distance' })).toBe(DEFAULT_PLANE_DISTANCE);
     expect(PLANE_MEASURES.value(spec, { type: 'extent' })).toBeNull();
-    expect(PLANE_MEASURES.withValue(spec, { type: 'distance' }, 4).definition.distance).toBe(4);
+    expect(baseOf(PLANE_MEASURES.withValue(spec, { type: 'distance' }, 4))).toEqual(baseOf(spec));
+    expect(PLANE_MEASURES.withValue(spec, { type: 'distance' }, 4).definition).toMatchObject({ distance: 4 });
     expect(PLANE_MEASURES.withValue(spec, { type: 'first' }, 4)).toBe(spec);
   });
 });

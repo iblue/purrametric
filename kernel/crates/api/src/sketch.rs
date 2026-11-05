@@ -16,7 +16,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
-use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay};
+use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
 use pm_protocol::sketch::{
     ConstraintSpec, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView, EntitySpec,
     FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp,
@@ -1010,6 +1010,16 @@ pub fn sketch_display(
             .regions
             .iter()
             .map(|r| region_view(r, Some(frame), quality, names, writer))
+            .collect(),
+        points: sketch
+            .points()
+            .map(|(_, p)| {
+                let at = frame.global(p.position);
+                SketchDisplayPoint {
+                    point: names.id(&p.name),
+                    position: [at.x, at.y, at.z],
+                }
+            })
             .collect(),
     }
 }

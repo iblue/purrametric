@@ -3,18 +3,19 @@
 
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet,
-    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, ReferenceError, RevolveExtent as KernelRevolveExtent,
-    RevolveFeature, SketchFeature, State, SweepFeature, ToolOperation as KernelOperation,
+    AngleFrom as KernelAngleFrom, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd,
+    ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter,
+    FilletFeature, FilletSet, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
+    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
+    PointChoice as KernelPoint, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature,
+    State, SweepFeature, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec,
+    AngleFrom, BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec,
     FilletSet as WireFilletSet, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition,
-    RevolveExtent, ToolOperation,
+    PlaneMiddle, PointChoice, RevolveExtent, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -187,23 +188,136 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             overflow: wire_overflow(f.overflow()),
         },
         Feature::Plane(f) => FeatureSpec::Plane {
-            definition: match f.definition() {
-                KernelDefinition::Offset {
-                    base,
-                    distance,
-                    reverse,
-                } => PlaneDefinition::Offset {
-                    base: choice_view(base, names),
-                    distance: *distance,
-                    reverse: *reverse,
-                },
-            },
+            definition: definition_view(f.definition(), names),
             flip: f.flip(),
         },
     }
 }
 
 /// The wire form of the choice of a plane.
+fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> PlaneDefinition {
+    match definition {
+        KernelDefinition::Offset {
+            base,
+            distance,
+            reverse,
+        } => PlaneDefinition::Offset {
+            base: choice_view(base, names),
+            distance: *distance,
+            reverse: *reverse,
+        },
+        KernelDefinition::ThroughPoint { base, point } => PlaneDefinition::ThroughPoint {
+            base: choice_view(base, names),
+            point: point_view(point, names),
+        },
+        KernelDefinition::ThreePoints { points } => PlaneDefinition::ThreePoints {
+            points: [
+                point_view(&points[0], names),
+                point_view(&points[1], names),
+                point_view(&points[2], names),
+            ],
+        },
+        KernelDefinition::NormalToLine { line, point } => PlaneDefinition::NormalToLine {
+            line: Some(names.id(line.name())),
+            point: point_view(point, names),
+        },
+        KernelDefinition::NormalToCurve { curve, point } => PlaneDefinition::NormalToCurve {
+            curve: Some(names.id(curve.name())),
+            point: point_view(point, names),
+        },
+        KernelDefinition::Middle { of } => PlaneDefinition::Middle {
+            of: match of {
+                KernelMiddle::Planes {
+                    first,
+                    second,
+                    other_bisector,
+                } => PlaneMiddle::Planes {
+                    first: choice_view(first, names),
+                    second: choice_view(second, names),
+                    other_bisector: *other_bisector,
+                },
+                KernelMiddle::Line { line } => PlaneMiddle::Line {
+                    line: Some(names.id(line.name())),
+                },
+                KernelMiddle::Points { first, second } => PlaneMiddle::Points {
+                    first: point_view(first, names),
+                    second: point_view(second, names),
+                },
+            },
+        },
+        KernelDefinition::AtAngle {
+            line,
+            from,
+            angle,
+            reverse,
+        } => PlaneDefinition::AtAngle {
+            line: Some(names.id(line.name())),
+            from: from.as_ref().map(|from| match from {
+                KernelAngleFrom::Plane(plane) => AngleFrom::Plane {
+                    plane: choice_view(plane, names),
+                },
+                KernelAngleFrom::Point(point) => AngleFrom::Point {
+                    point: point_view(point, names),
+                },
+                KernelAngleFrom::Line(line) => AngleFrom::Line {
+                    line: names.id(line.name()),
+                },
+            }),
+            angle: *angle,
+            reverse: *reverse,
+        },
+    }
+}
+
+/// The names a definition of a construction plane refers to.
+fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
+    let plane = |choice: &PlaneChoice| match choice {
+        PlaneChoice::Base { .. } => None,
+        PlaneChoice::On { reference } => Some(*reference),
+    };
+    let point = |choice: &PointChoice| match choice {
+        PointChoice::Origin => None,
+        PointChoice::On { reference } => Some(*reference),
+    };
+    match definition {
+        PlaneDefinition::Offset { base, .. } => plane(base).into_iter().collect(),
+        PlaneDefinition::ThroughPoint { base, point: through } => {
+            plane(base).into_iter().chain(point(through)).collect()
+        }
+        PlaneDefinition::ThreePoints { points } => points.iter().filter_map(point).collect(),
+        PlaneDefinition::NormalToLine { line, point: through }
+        | PlaneDefinition::NormalToCurve {
+            curve: line,
+            point: through,
+        } => line.iter().copied().chain(point(through)).collect(),
+        PlaneDefinition::Middle { of } => match of {
+            PlaneMiddle::Planes { first, second, .. } => plane(first).into_iter().chain(plane(second)).collect(),
+            PlaneMiddle::Line { line } => line.iter().copied().collect(),
+            PlaneMiddle::Points { first, second } => point(first).into_iter().chain(point(second)).collect(),
+        },
+        PlaneDefinition::AtAngle { line, from, .. } => {
+            let other = match from {
+                None => None,
+                Some(AngleFrom::Plane { plane: on }) => plane(on),
+                Some(AngleFrom::Point { point: on }) => point(on),
+                Some(AngleFrom::Line { line: second }) => Some(*second),
+            };
+            line.iter().copied().chain(other).collect()
+        }
+    }
+}
+
+/// The wire form of a choice of a point.
+fn point_view(choice: &KernelPoint, names: &mut NameTable) -> PointChoice {
+    match choice {
+        KernelPoint::Origin => PointChoice::Origin,
+        KernelPoint::On(reference) => PointChoice::On {
+            reference: names.id(reference.name()),
+        },
+    }
+}
+
+/// The wire form of a choice of a plane.
 fn choice_view(choice: &KernelChoice, names: &mut NameTable) -> PlaneChoice {
     match choice {
         KernelChoice::Base(plane) => PlaneChoice::Base {
@@ -375,20 +489,107 @@ pub fn build_feature(
             ))
         }
         FeatureSpec::Plane { definition, flip } => {
-            let definition = match definition {
-                PlaneDefinition::Offset {
-                    base,
-                    distance,
-                    reverse,
-                } => KernelDefinition::Offset {
-                    base: kernel_choice(base, input, names)?,
-                    distance: *distance,
-                    reverse: *reverse,
-                },
-            };
+            let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
         }
     }
+}
+
+/// The kernel's definition of a construction plane, its references made in `input`.
+///
+/// # Errors
+/// Those of [`reference`].
+fn kernel_definition(
+    definition: &PlaneDefinition,
+    input: &mut Input<'_>,
+    names: &NameTable,
+) -> Result<KernelDefinition, Refusal> {
+    Ok(match definition {
+        PlaneDefinition::Offset {
+            base,
+            distance,
+            reverse,
+        } => KernelDefinition::Offset {
+            base: kernel_choice(base, input, names)?,
+            distance: *distance,
+            reverse: *reverse,
+        },
+        PlaneDefinition::ThroughPoint { base, point } => KernelDefinition::ThroughPoint {
+            base: kernel_choice(base, input, names)?,
+            point: kernel_point(point, input, names)?,
+        },
+        PlaneDefinition::ThreePoints { points: [a, b, c] } => KernelDefinition::ThreePoints {
+            points: [
+                kernel_point(a, input, names)?,
+                kernel_point(b, input, names)?,
+                kernel_point(c, input, names)?,
+            ],
+        },
+        PlaneDefinition::NormalToLine { line, point } => KernelDefinition::NormalToLine {
+            line: awaited(*line, input, names)?,
+            point: kernel_point(point, input, names)?,
+        },
+        PlaneDefinition::NormalToCurve { curve, point } => KernelDefinition::NormalToCurve {
+            curve: awaited(*curve, input, names)?,
+            point: kernel_point(point, input, names)?,
+        },
+        PlaneDefinition::Middle { of } => KernelDefinition::Middle {
+            of: match of {
+                PlaneMiddle::Planes {
+                    first,
+                    second,
+                    other_bisector,
+                } => KernelMiddle::Planes {
+                    first: kernel_choice(first, input, names)?,
+                    second: kernel_choice(second, input, names)?,
+                    other_bisector: *other_bisector,
+                },
+                PlaneMiddle::Line { line } => KernelMiddle::Line {
+                    line: awaited(*line, input, names)?,
+                },
+                PlaneMiddle::Points { first, second } => KernelMiddle::Points {
+                    first: kernel_point(first, input, names)?,
+                    second: kernel_point(second, input, names)?,
+                },
+            },
+        },
+        PlaneDefinition::AtAngle {
+            line,
+            from,
+            angle,
+            reverse,
+        } => KernelDefinition::AtAngle {
+            line: awaited(*line, input, names)?,
+            from: match from {
+                None => None,
+                Some(AngleFrom::Plane { plane }) => Some(KernelAngleFrom::Plane(kernel_choice(plane, input, names)?)),
+                Some(AngleFrom::Point { point }) => Some(KernelAngleFrom::Point(kernel_point(point, input, names)?)),
+                Some(AngleFrom::Line { line }) => Some(KernelAngleFrom::Line(reference(*line, input, names)?)),
+            },
+            angle: *angle,
+            reverse: *reverse,
+        },
+    })
+}
+
+/// The reference to the line or the curve of a construction plane, made in `input`.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] without one; those of [`reference`].
+fn awaited(line: Option<NameId>, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
+    let line = line.ok_or_else(|| Refusal::BadRequest("a construction plane needs its line or curve".to_string()))?;
+    reference(line, input, names)
+}
+
+/// The kernel's choice of a point, its reference made in `input`.
+///
+/// # Errors
+/// Those of [`reference`].
+fn kernel_point(choice: &PointChoice, input: &mut Input<'_>, names: &NameTable) -> Result<KernelPoint, Refusal> {
+    Ok(match choice {
+        PointChoice::Origin => KernelPoint::Origin,
+        PointChoice::On { reference: on } => KernelPoint::On(reference(*on, input, names)?),
+    })
 }
 
 /// The kernel's choice of a plane, its reference made in `input`.
@@ -474,16 +675,9 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Sketch {
             placement: PlaneChoice::On { reference },
             ..
-        })
-        | Some(FeatureSpec::Plane {
-            definition:
-                PlaneDefinition::Offset {
-                    base: PlaneChoice::On { reference },
-                    ..
-                },
-            ..
         }) => found.push(*reference),
-        Some(FeatureSpec::Sketch { .. } | FeatureSpec::Plane { .. }) => {}
+        Some(FeatureSpec::Sketch { .. }) => {}
+        Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Extrude {
             regions,
             extent,
@@ -579,6 +773,7 @@ fn parameter_view(location: &ParameterLocation) -> ParameterView {
             set: u32::try_from(set).expect("the sets of a fillet are numbered on the wire"),
         },
         KernelParameter::Distance => FeatureParameter::Distance,
+        KernelParameter::Angle => FeatureParameter::Angle,
     };
     let geometry = match location.geometry {
         ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {

@@ -1,22 +1,56 @@
-// The plane feature: a construction plane parallel to a base plane, a planar face or another construction plane, at a
-// distance along its normal (or against it), with the normal reversed if the user wants. Its commands (a new plane, hide or show it),
-// its distance as a mark to drag in the 3D view, and how it is placed on a plane from the context menu.
+// The plane feature: a construction plane, made in one of seven ways: parallel to a plane at a distance or through a
+// point, through three points, perpendicular to a line or a curve through a point, in the middle of planes, a line or
+// two points, or through a line at an angle. With the normal reversed if the user wants. Its commands (a new plane, hide
+// or show it), its distance or angle as a mark to drag in the 3D view, and how it is placed on a plane from the context
+// menu.
+import type { Revived, PlaneDefinition, PlaneMiddle } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
-import { CheckField, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
+import { useUiContext } from '../context';
+import {
+  CheckField,
+  ChoiceField,
+  type ChoiceOption,
+  DirectionToggle,
+  MeasureField,
+  Section,
+  SelectionBox,
+} from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
   openPage,
+  type PickedItem,
   type PickedObject,
+  type SelectionField,
   type SpecOf,
 } from './feature-module';
 import { hideCommands } from './hiding';
-import { canStandOn, type Choice, planeChoiceField, startingChoice } from './plane-choice';
+import {
+  canStandOn,
+  type Choice,
+  DEFAULT_PLANE_CHOICE,
+  DEFAULT_POINT_CHOICE,
+  pickedChoice,
+  pickedPoint,
+  planeChoiceField,
+  pointChoiceField,
+  type PointPick,
+  startingChoice,
+} from './plane-choice';
 
 type PlaneSpec = SpecOf<'plane'>;
+type Definition = Revived<PlaneDefinition>;
+type Middle = Revived<PlaneMiddle>;
+type From = Extract<Definition, { type: 'atAngle' }>['from'];
+
+/** How a construction plane is made, as its parameters have it. */
+export type PlaneKind = Definition['type'];
+
+/** Of what a plane in the middle is made, as its parameters have it. */
+export type MiddleKind = Middle['type'];
 
 /**
  * The distance of a new plane from its base in millimetres: apart from the base far enough to be told from it on a part
@@ -24,24 +58,517 @@ type PlaneSpec = SpecOf<'plane'>;
  */
 export const DEFAULT_PLANE_DISTANCE = 10;
 
-/** The parameters with the base of the offset replaced. */
-function withBase(spec: PlaneSpec, base: Choice): PlaneSpec {
-  return { ...spec, definition: { ...spec.definition, base } };
+/** The angle of a new plane about its line in radians: a right angle, the most usual angle above 0 of such a plane. */
+export const DEFAULT_PLANE_ANGLE = Math.PI / 2;
+
+const KIND_OPTIONS: readonly ChoiceOption<PlaneKind>[] = [
+  { value: 'offset', label: 'plane.kind.offset' },
+  { value: 'throughPoint', label: 'plane.kind.throughPoint' },
+  { value: 'threePoints', label: 'plane.kind.threePoints' },
+  { value: 'normalToLine', label: 'plane.kind.normalToLine' },
+  { value: 'normalToCurve', label: 'plane.kind.normalToCurve' },
+  { value: 'middle', label: 'plane.kind.middle' },
+  { value: 'atAngle', label: 'plane.kind.atAngle' },
+];
+
+const MIDDLE_OPTIONS: readonly ChoiceOption<MiddleKind>[] = [
+  { value: 'planes', label: 'plane.middle.planes' },
+  { value: 'line', label: 'plane.middle.line' },
+  { value: 'points', label: 'plane.middle.points' },
+];
+
+/** The parameters with the definition `definition`. */
+function withDefinition(spec: PlaneSpec, definition: Definition): PlaneSpec {
+  return { ...spec, definition };
 }
 
-/** The parameters with the distance of the offset replaced. */
-function withDistance(spec: PlaneSpec, distance: number): PlaneSpec {
-  return { ...spec, definition: { ...spec.definition, distance } };
+/**
+ * A part of a definition of the type `type` as a page field reads and writes it: `get` of the definition, `set` to a new
+ * one. On parameters of another definition `get` gives `missing` and `set` changes nothing; the fields of a page are
+ * those of its definition, so that does not occur on the page.
+ */
+function partOf<K extends PlaneKind, V>(
+  type: K,
+  missing: V,
+  get: (definition: Extract<Definition, { type: K }>) => V,
+  set: (definition: Extract<Definition, { type: K }>, value: V) => Extract<Definition, { type: K }>,
+): { readonly get: (spec: PlaneSpec) => V; readonly set: (spec: PlaneSpec, value: V) => PlaneSpec } {
+  const isOf = (definition: Definition): definition is Extract<Definition, { type: K }> => definition.type === type;
+  return {
+    get: ({ definition }) => (isOf(definition) ? get(definition) : missing),
+    set: (spec, value) => (isOf(spec.definition) ? withDefinition(spec, set(spec.definition, value)) : spec),
+  };
 }
 
-/** The field of the base: one base plane, planar face or construction plane. */
-const BASE = planeChoiceField<PlaneSpec>({ id: 'base', label: 'plane.base' }, (spec) => spec.definition.base, withBase);
+/** A part of the definition of a plane in the middle, of the kind `type`, as [`partOf`]. */
+function partOfMiddle<K extends MiddleKind, V>(
+  type: K,
+  missing: V,
+  get: (of: Extract<Middle, { type: K }>) => V,
+  set: (of: Extract<Middle, { type: K }>, value: V) => Extract<Middle, { type: K }>,
+): { readonly get: (spec: PlaneSpec) => V; readonly set: (spec: PlaneSpec, value: V) => PlaneSpec } {
+  const isOf = (of: Middle): of is Extract<Middle, { type: K }> => of.type === type;
+  return partOf(
+    'middle',
+    missing,
+    ({ of }) => (isOf(of) ? get(of) : missing),
+    (definition, value) => (isOf(definition.of) ? { ...definition, of: set(definition.of, value) } : definition),
+  );
+}
 
-/** The distance of a plane from its base, the one length the 3D view shows as a mark. */
+/**
+ * The selection field of a line or a curve, none until picked, on the parameters where `part` holds it: one item, which a
+ * new pick replaces. The kernel decides whether it has an axis or a tangent.
+ */
+function lineField(
+  id: string,
+  label: SelectionField<'plane'>['label'],
+  hint: SelectionField<'plane'>['hint'],
+  part: {
+    readonly get: (spec: PlaneSpec) => number | null;
+    readonly set: (spec: PlaneSpec, value: number | null) => PlaneSpec;
+  },
+): SelectionField<'plane'> {
+  return {
+    id,
+    label,
+    hint,
+    kinds: ['sketchCurve', 'edge'],
+    items(spec): readonly PickedItem[] {
+      const line = part.get(spec);
+      return line === null ? [] : [{ kind: 'name', name: line }];
+    },
+    pick: (spec, hit) => (hit.kind === 'sketchCurve' || hit.kind === 'edge' ? part.set(spec, hit.name) : null),
+    remove: (spec) => part.set(spec, null),
+    renamed(spec, rename) {
+      const line = part.get(spec);
+      return line === null ? spec : part.set(spec, rename(line));
+    },
+  };
+}
+
+/** A selection field of a point of a definition, where `part` holds it. */
+function pointField(
+  id: string,
+  label: SelectionField<'plane'>['label'],
+  part: {
+    readonly get: (spec: PlaneSpec) => PointPick;
+    readonly set: (spec: PlaneSpec, value: PointPick) => PlaneSpec;
+  },
+): SelectionField<'plane'> {
+  return pointChoiceField<PlaneSpec>({ id, label }, part.get, part.set);
+}
+
+/** A selection field of a plane of a definition, where `part` holds it. */
+function planeField(
+  id: string,
+  label: SelectionField<'plane'>['label'],
+  part: { readonly get: (spec: PlaneSpec) => Choice; readonly set: (spec: PlaneSpec, value: Choice) => PlaneSpec },
+): SelectionField<'plane'> {
+  return planeChoiceField<PlaneSpec>({ id, label }, part.get, part.set);
+}
+
+const BASE = planeField(
+  'base',
+  'plane.base',
+  partOf(
+    'offset',
+    DEFAULT_PLANE_CHOICE,
+    (d) => d.base,
+    (d, base) => ({ ...d, base }),
+  ),
+);
+
+const THROUGH_BASE = planeField(
+  'throughBase',
+  'plane.base',
+  partOf(
+    'throughPoint',
+    DEFAULT_PLANE_CHOICE,
+    (d) => d.base,
+    (d, base) => ({ ...d, base }),
+  ),
+);
+
+const THROUGH_POINT = pointField(
+  'throughPoint',
+  'plane.point',
+  partOf(
+    'throughPoint',
+    DEFAULT_POINT_CHOICE,
+    (d) => d.point,
+    (d, point) => ({ ...d, point }),
+  ),
+);
+
+/** The field of the point number `index` of a plane through three points. */
+function threePointsField(index: 0 | 1 | 2): SelectionField<'plane'> {
+  return pointField(
+    `point${index}`,
+    (['plane.firstPoint', 'plane.secondPoint', 'plane.thirdPoint'] as const)[index],
+    partOf(
+      'threePoints',
+      DEFAULT_POINT_CHOICE,
+      (d) => d.points[index],
+      (d, point) => {
+        const [a, b, c] = d.points;
+        return {
+          ...d,
+          points: [index === 0 ? point : a, index === 1 ? point : b, index === 2 ? point : c],
+        };
+      },
+    ),
+  );
+}
+
+const THREE_POINTS = [threePointsField(0), threePointsField(1), threePointsField(2)];
+
+const NORMAL_LINE = lineField(
+  'normalLine',
+  'plane.line',
+  'plane.lineHint',
+  partOf(
+    'normalToLine',
+    null,
+    (d) => d.line,
+    (d, line) => ({ ...d, line }),
+  ),
+);
+
+const NORMAL_LINE_POINT = pointField(
+  'normalLinePoint',
+  'plane.point',
+  partOf(
+    'normalToLine',
+    DEFAULT_POINT_CHOICE,
+    (d) => d.point,
+    (d, point) => ({ ...d, point }),
+  ),
+);
+
+const NORMAL_CURVE = lineField(
+  'normalCurve',
+  'plane.curve',
+  'plane.curveHint',
+  partOf(
+    'normalToCurve',
+    null,
+    (d) => d.curve,
+    (d, curve) => ({ ...d, curve }),
+  ),
+);
+
+const NORMAL_CURVE_POINT = pointField(
+  'normalCurvePoint',
+  'plane.point',
+  partOf(
+    'normalToCurve',
+    DEFAULT_POINT_CHOICE,
+    (d) => d.point,
+    (d, point) => ({ ...d, point }),
+  ),
+);
+
+const MIDDLE_FIRST_PLANE = planeField(
+  'middleFirstPlane',
+  'plane.firstPlane',
+  partOfMiddle(
+    'planes',
+    DEFAULT_PLANE_CHOICE,
+    (of) => of.first,
+    (of, first) => ({ ...of, first }),
+  ),
+);
+
+const MIDDLE_SECOND_PLANE = planeField(
+  'middleSecondPlane',
+  'plane.secondPlane',
+  partOfMiddle(
+    'planes',
+    DEFAULT_PLANE_CHOICE,
+    (of) => of.second,
+    (of, second) => ({ ...of, second }),
+  ),
+);
+
+/** Whether a plane in the middle of crossing planes is the other of the two planes that halve their angle. */
+const OTHER_BISECTOR = partOfMiddle(
+  'planes',
+  false,
+  (of) => of.otherBisector,
+  (of, otherBisector) => ({ ...of, otherBisector }),
+);
+
+const MIDDLE_LINE = lineField(
+  'middleLine',
+  'plane.line',
+  'plane.lineHint',
+  partOfMiddle(
+    'line',
+    null,
+    (of) => of.line,
+    (of, line) => ({ ...of, line }),
+  ),
+);
+
+const MIDDLE_FIRST_POINT = pointField(
+  'middleFirstPoint',
+  'plane.firstPoint',
+  partOfMiddle(
+    'points',
+    DEFAULT_POINT_CHOICE,
+    (of) => of.first,
+    (of, first) => ({ ...of, first }),
+  ),
+);
+
+const MIDDLE_SECOND_POINT = pointField(
+  'middleSecondPoint',
+  'plane.secondPoint',
+  partOfMiddle(
+    'points',
+    DEFAULT_POINT_CHOICE,
+    (of) => of.second,
+    (of, second) => ({ ...of, second }),
+  ),
+);
+
+const ANGLE_LINE = lineField(
+  'angleLine',
+  'plane.line',
+  'plane.lineHint',
+  partOf(
+    'atAngle',
+    null,
+    (d) => d.line,
+    (d, line) => ({ ...d, line }),
+  ),
+);
+
+/** What a picked object means as what an angle is measured from; none if it can mean nothing. */
+function pickedFrom(hit: PickedObject): From {
+  const plane = pickedChoice(hit);
+  if (plane !== null) {
+    return { type: 'plane', plane };
+  }
+  const point = pickedPoint(hit);
+  if (point !== null) {
+    return { type: 'point', point };
+  }
+  return hit.kind === 'sketchCurve' || hit.kind === 'edge' ? { type: 'line', line: hit.name } : null;
+}
+
+/** What an angle is measured from, where the definition holds it. */
+const ANGLE_FROM = partOf<'atAngle', From>(
+  'atAngle',
+  null,
+  (d) => d.from,
+  (d, from) => ({ ...d, from }),
+);
+
+/**
+ * The field of what an angle is measured from: a plane, a point or a line, or empty for a plane that depends on its line
+ * alone. One item, which a new pick replaces.
+ */
+const ANGLE_FROM_FIELD: SelectionField<'plane'> = {
+  id: 'angleFrom',
+  label: 'plane.from',
+  hint: 'plane.fromHint',
+  kinds: ['basePlane', 'face', 'plane', 'vertex', 'sketchPoint', 'origin', 'edge', 'sketchCurve'],
+  items(spec): readonly PickedItem[] {
+    const from = ANGLE_FROM.get(spec);
+    switch (from?.type) {
+      case undefined:
+        return [];
+      case 'line':
+        return [{ kind: 'name', name: from.line }];
+      case 'point':
+        return from.point.type === 'origin' ? [{ kind: 'origin' }] : [{ kind: 'name', name: from.point.reference }];
+      case 'plane':
+        return from.plane.type === 'base'
+          ? [{ kind: 'basePlane', plane: from.plane.plane }]
+          : [{ kind: 'name', name: from.plane.reference }];
+    }
+  },
+  pick(spec, hit) {
+    const from = pickedFrom(hit);
+    return from === null ? null : ANGLE_FROM.set(spec, from);
+  },
+  remove: (spec) => ANGLE_FROM.set(spec, null),
+  renamed(spec, rename) {
+    const from = ANGLE_FROM.get(spec);
+    switch (from?.type) {
+      case undefined:
+        return spec;
+      case 'line':
+        return ANGLE_FROM.set(spec, { type: 'line', line: rename(from.line) });
+      case 'point':
+        return from.point.type === 'origin'
+          ? spec
+          : ANGLE_FROM.set(spec, { type: 'point', point: { type: 'on', reference: rename(from.point.reference) } });
+      case 'plane':
+        return from.plane.type === 'base'
+          ? spec
+          : ANGLE_FROM.set(spec, { type: 'plane', plane: { type: 'on', reference: rename(from.plane.reference) } });
+    }
+  },
+};
+
+/** The fields of the parameters, in the order the page shows them. */
+function fieldsOf({ definition }: PlaneSpec): readonly SelectionField<'plane'>[] {
+  switch (definition.type) {
+    case 'offset':
+      return [BASE];
+    case 'throughPoint':
+      return [THROUGH_BASE, THROUGH_POINT];
+    case 'threePoints':
+      return THREE_POINTS;
+    case 'normalToLine':
+      return [NORMAL_LINE, NORMAL_LINE_POINT];
+    case 'normalToCurve':
+      return [NORMAL_CURVE, NORMAL_CURVE_POINT];
+    case 'atAngle':
+      return [ANGLE_LINE, ANGLE_FROM_FIELD];
+    case 'middle':
+      switch (definition.of.type) {
+        case 'planes':
+          return [MIDDLE_FIRST_PLANE, MIDDLE_SECOND_PLANE];
+        case 'line':
+          return [MIDDLE_LINE];
+        case 'points':
+          return [MIDDLE_FIRST_POINT, MIDDLE_SECOND_POINT];
+      }
+  }
+}
+
+/** What tells a choice of a point from another one: its reference, or its type for the origin. */
+const pointKey = (point: PointPick): number | string => (point.type === 'on' ? point.reference : point.type);
+
+/** Whether the same point stands in two places of `points`, which make no plane. */
+function hasEqualPoints(points: readonly PointPick[]): boolean {
+  return new Set(points.map(pointKey)).size < points.length;
+}
+
+/**
+ * Whether the parameters can make a plane as far as the page sees: its line or curve is picked, and its points differ.
+ * Whether its objects do make one is the kernel's decision (e.g. three different points on one line).
+ *
+ * # Preconditions
+ * None.
+ */
+export function planeComplete({ definition }: PlaneSpec): boolean {
+  switch (definition.type) {
+    case 'offset':
+    case 'throughPoint':
+      return true;
+    case 'threePoints':
+      return !hasEqualPoints(definition.points);
+    case 'normalToLine':
+    case 'atAngle':
+      return definition.line !== null;
+    case 'normalToCurve':
+      return definition.curve !== null;
+    case 'middle':
+      switch (definition.of.type) {
+        case 'planes':
+          return true;
+        case 'line':
+          return definition.of.line !== null;
+        case 'points':
+          return !hasEqualPoints([definition.of.first, definition.of.second]);
+      }
+  }
+}
+
+/** The plane something of `definition` is parallel to, if it has one, for the definition that replaces it. */
+function basePlaneOf(definition: Definition): Choice {
+  return definition.type === 'offset' || definition.type === 'throughPoint' ? definition.base : DEFAULT_PLANE_CHOICE;
+}
+
+/** The line of `definition`, if it has one, for the definition that replaces it. */
+function lineOf(definition: Definition): number | null {
+  switch (definition.type) {
+    case 'normalToLine':
+    case 'atAngle':
+      return definition.line;
+    case 'normalToCurve':
+      return definition.curve;
+    case 'offset':
+    case 'throughPoint':
+    case 'threePoints':
+    case 'middle':
+      return null;
+  }
+}
+
+/**
+ * The definition after the user chose another way to make the plane, with what both have in common: the plane it is
+ * parallel to, its line.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withPlaneKind(definition: Definition, kind: PlaneKind): Definition {
+  switch (kind) {
+    case 'offset':
+      return { type: 'offset', base: basePlaneOf(definition), distance: DEFAULT_PLANE_DISTANCE, reverse: false };
+    case 'throughPoint':
+      return { type: 'throughPoint', base: basePlaneOf(definition), point: DEFAULT_POINT_CHOICE };
+    case 'threePoints':
+      return { type: 'threePoints', points: [DEFAULT_POINT_CHOICE, DEFAULT_POINT_CHOICE, DEFAULT_POINT_CHOICE] };
+    case 'normalToLine':
+      return { type: 'normalToLine', line: lineOf(definition), point: DEFAULT_POINT_CHOICE };
+    case 'normalToCurve':
+      return { type: 'normalToCurve', curve: lineOf(definition), point: DEFAULT_POINT_CHOICE };
+    case 'middle':
+      return { type: 'middle', of: withMiddleKind('planes') };
+    case 'atAngle':
+      return { type: 'atAngle', line: lineOf(definition), from: null, angle: DEFAULT_PLANE_ANGLE, reverse: false };
+  }
+}
+
+/**
+ * What a plane in the middle starts with after the user chose what it lies in the middle of: of planes, two different
+ * base planes, which make a plane at once.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withMiddleKind(kind: MiddleKind): Middle {
+  switch (kind) {
+    case 'planes':
+      return {
+        type: 'planes',
+        first: { type: 'base', plane: 'Top' },
+        second: { type: 'base', plane: 'Front' },
+        otherBisector: false,
+      };
+    case 'line':
+      return { type: 'line', line: null };
+    case 'points':
+      return { type: 'points', first: DEFAULT_POINT_CHOICE, second: DEFAULT_POINT_CHOICE };
+  }
+}
+
+/** The distance of a plane from its base, or the angle of a plane about its line: the numbers the 3D view shows as marks. */
 export const PLANE_MEASURES: FeatureMeasures<PlaneSpec> = {
-  unit: 'length',
-  value: (spec, parameter) => (parameter.type === 'distance' ? spec.definition.distance : null),
-  withValue: (spec, parameter, distance) => (parameter.type === 'distance' ? withDistance(spec, distance) : spec),
+  unit: (parameter) => (parameter.type === 'angle' ? 'angle' : 'length'),
+  value({ definition }, parameter) {
+    if (parameter.type === 'distance' && definition.type === 'offset') {
+      return definition.distance;
+    }
+    return parameter.type === 'angle' && definition.type === 'atAngle' ? definition.angle : null;
+  },
+  withValue(spec, parameter, value) {
+    const { definition } = spec;
+    if (parameter.type === 'distance' && definition.type === 'offset') {
+      return withDefinition(spec, { ...definition, distance: value });
+    }
+    if (parameter.type === 'angle' && definition.type === 'atAngle') {
+      return withDefinition(spec, { ...definition, angle: value });
+    }
+    return spec;
+  },
 };
 
 /**
@@ -63,24 +590,70 @@ export function newPlane(state: AppState, on: PickedObject | null = null): Plane
 }
 
 function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
+  const { ui } = useUiContext();
   const { definition } = spec;
-  // The button that reverses the offset stands in front of the distance, as the direction of an extrusion does.
-  const direction = (
-    <DirectionToggle
-      pressed={definition.reverse}
-      change={(reverse) => change({ ...spec, definition: { ...definition, reverse } })}
-    />
-  );
+  // Another way to make the plane has other fields: the first of them takes the next pick.
+  const changeTo = (next: Definition) => {
+    const changed = withDefinition(spec, next);
+    ui.setState({ activeField: fieldsOf(changed)[0]?.id ?? null });
+    change(changed);
+  };
+  const boxes = fieldsOf(spec).map((field) => (
+    <SelectionBox key={field.id} field={field} spec={spec} change={change} />
+  ));
   return (
-    <Section title="plane.offsetSection" icon="plane">
-      <SelectionBox field={BASE} spec={spec} change={change} />
-      <MeasureField
-        label="plane.distance"
-        unit="length"
-        value={definition.distance}
-        change={(distance) => change(withDistance(spec, distance))}
-        leading={direction}
+    <Section title="plane.definitionSection" icon="plane">
+      <ChoiceField
+        label="plane.kind"
+        value={definition.type}
+        options={KIND_OPTIONS}
+        change={(kind) => changeTo(withPlaneKind(definition, kind))}
       />
+      {definition.type === 'middle' && (
+        <ChoiceField
+          label="plane.middleOf"
+          value={definition.of.type}
+          options={MIDDLE_OPTIONS}
+          change={(kind) => changeTo({ type: 'middle', of: withMiddleKind(kind) })}
+        />
+      )}
+      {boxes}
+      {definition.type === 'offset' && (
+        <MeasureField
+          label="plane.distance"
+          unit="length"
+          value={definition.distance}
+          change={(distance) => change(withDefinition(spec, { ...definition, distance }))}
+          leading={
+            // The button that reverses the offset stands in front of the distance, as the direction of an extrusion does.
+            <DirectionToggle
+              pressed={definition.reverse}
+              change={(reverse) => change(withDefinition(spec, { ...definition, reverse }))}
+            />
+          }
+        />
+      )}
+      {definition.type === 'atAngle' && (
+        <MeasureField
+          label="plane.angle"
+          unit="angle"
+          value={definition.angle}
+          change={(angle) => change(withDefinition(spec, { ...definition, angle }))}
+          leading={
+            <DirectionToggle
+              pressed={definition.reverse}
+              change={(reverse) => change(withDefinition(spec, { ...definition, reverse }))}
+            />
+          }
+        />
+      )}
+      {definition.type === 'middle' && definition.of.type === 'planes' && (
+        <CheckField
+          label="plane.otherBisector"
+          checked={definition.of.otherBisector}
+          change={(otherBisector) => change(OTHER_BISECTOR.set(spec, otherBisector))}
+        />
+      )}
       <CheckField label="plane.flip" checked={spec.flip} change={(flip) => change({ ...spec, flip })} />
     </Section>
   );
@@ -91,11 +664,11 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
   kind: 'plane',
   icon: 'plane',
   label: 'token.Plane',
-  fields: () => [BASE],
-  previewable: () => true,
-  // The base falls back to the default plane and the page passes only valid distances: the parameters are complete.
+  fields: fieldsOf,
+  previewable: planeComplete,
+  // Every way to make a plane has a plane to show, once its objects are picked.
   previewModes: true,
-  complete: () => true,
+  complete: planeComplete,
   Page: PlanePage,
   measures: PLANE_MEASURES,
   commands: [

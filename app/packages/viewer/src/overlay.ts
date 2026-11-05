@@ -30,6 +30,8 @@ import type { PickPoint } from './scene/view-geometry';
 /** What the overlay of a frame shows besides the painters. */
 export interface OverlayScene {
   readonly vertices: readonly PickPoint[];
+  /** The points to pick, which show as dots whether emphasized or not; none if no field takes them. */
+  readonly pickablePoints: readonly PickPoint[];
   /** The emphasis code of a name. */
   readonly codeOf: (name: NameId) => number;
   /** The debug values, or none. */
@@ -168,7 +170,7 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 }
 
 /**
- * Clears the overlay and draws a frame of it: dots on the emphasized vertices, the triad of the axes, the origin of the
+ * Clears the overlay and draws a frame of it: dots on the emphasized vertices and the points to pick, the triad of the axes, the origin of the
  * world if shown, the markers of the debug values, then the painters in the order they were added, each with its own
  * state of the 2D context. Everything is drawn in CSS pixels, each `pixelRatio` device pixels of the canvas.
  *
@@ -177,7 +179,7 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
  * size of one CSS pixel in it.
  *
  * # Cost
- * O(v) for v vertices, plus the markers of the debug values and the painters.
+ * O(v) for v vertices and points to pick, plus the markers of the debug values and the painters.
  */
 export function paintOverlay(
   overlay: OverlayContext,
@@ -197,6 +199,13 @@ export function paintOverlay(
     }
     const s = projection.point(vertex.point);
     context.fillStyle = cssColor(entryFor(SKETCH_STROKE, code));
+    context.beginPath();
+    context.arc(s.x, s.y, VERTEX_DOT_RADIUS, 0, 2 * Math.PI);
+    context.fill();
+  }
+  for (const point of scene.pickablePoints) {
+    const s = projection.point(point.point);
+    context.fillStyle = cssColor(entryFor(SKETCH_STROKE, scene.codeOf(point.name)));
     context.beginPath();
     context.arc(s.x, s.y, VERTEX_DOT_RADIUS, 0, 2 * Math.PI);
     context.fill();

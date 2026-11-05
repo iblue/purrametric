@@ -46,7 +46,8 @@ const PATH: SelectionField<'sweep'> = nameListField(
   { id: 'path', label: 'sweep.path', hint: 'sweep.pathHint', kinds: ['sketchCurve'] },
   (spec) => spec.path,
   (spec, path) => ({ ...spec, path }),
-  (hit, _, state) => (hit.kind !== 'basePlane' && isPathCurve(state, hit.name) ? hit.name : null),
+  (hit, _, state) =>
+    hit.kind !== 'basePlane' && hit.kind !== 'origin' && isPathCurve(state, hit.name) ? hit.name : null,
 );
 
 /** Whether the parameters describe a sweep the kernel can build. */

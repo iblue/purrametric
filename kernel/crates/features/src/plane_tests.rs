@@ -7,16 +7,17 @@ use std::sync::Arc;
 use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-use pm_sketch::Sketch;
+use pm_sketch::{CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
 
 use crate::prelude::*;
 use crate::tests::{
-    Collect, block, circle, extrude, extrude_with, face_reference, failure, locations_at, rectangle, sketch_on,
-    slanted_prism,
+    Collect, block, circle, extrude, extrude_with, face_reference, failure, locations_at, rectangle, sketch_feature,
+    sketch_on, slanted_prism,
 };
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, Located, Need, ParameterError,
-    ParameterGeometry, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError, SketchFeature,
+    AngleFrom, BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, Located, Need,
+    ParameterError, ParameterGeometry, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    ReferenceError, SketchFeature,
 };
 
 /// Inserts a plane offset by `distance` from `base` along its normal at the marker and regenerates from it; returns
@@ -411,5 +412,409 @@ fn the_frame_of_a_sketch_on_a_plane_is_the_one_its_regeneration_places_it_in() {
         );
         let input = part.state_after(at).expect("computed");
         assert_eq!(sketch.frame(input).expect("the plane resolves"), regenerated);
+    }
+}
+
+/// A part with a sketch on Top: the points (0, 0), (10, 0), (10, 5), (0, 5), a line from (0, 0) to (10, 0), a line from
+/// (0, 5) to (10, 5), and a circle of radius 2 about (20, 0). Returns the part and the references to the four points, the
+/// two lines and the circle.
+fn sketch_of_objects() -> (Part, Vec<Reference>, [Reference; 3]) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0), (20.0, 0.0)];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    let created = |edit| SketchRef::Created { edit, index: 0 };
+    for (start, end) in [(0, 1), (3, 2)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(start),
+                end: created(end),
+            }),
+            construction: true,
+        });
+    }
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(CircleEntity {
+            center: created(4),
+            radius: 2.0,
+        }),
+        construction: true,
+    });
+    let (feature, _, names) = sketch_feature(&mut part, &edits);
+    let at = part.insert(feature);
+    part.regenerate(at).expect("the sketch regenerates");
+    let state = part.state_after(at).expect("computed");
+    let of = |name: &Name| Reference::new(state, name.clone()).expect("the object exists");
+    let points = (0..4).map(|edit| of(&names[edit][0])).collect();
+    let objects = [of(&names[5][0]), of(&names[6][0]), of(&names[7][0])];
+    (part, points, objects)
+}
+
+/// The plane `definition` in `part`: its frame, or the failure of its feature.
+fn made(part: &mut Part, definition: PlaneDefinition) -> Result<Frame, FeatureError> {
+    let name = part.new_feature_name(Token::Plane);
+    let at = part.insert(Feature::Plane(PlaneFeature::new(name, definition, false)));
+    if let Err(failure) = part.regenerate(at) {
+        part.remove(at);
+        return Err(failure.error);
+    }
+    Ok(plane_frame(part, at))
+}
+
+/// Asserts that `frame` has the unit normal `normal` and passes through `point`.
+fn assert_plane(frame: &Frame, normal: Vec3, point: Vec3) {
+    assert!(
+        frame.z().dist(normal) < 1e-12,
+        "the normal {:?}, not {normal:?}",
+        frame.z()
+    );
+    assert!(
+        (point - frame.origin()).dot(frame.z()).abs() < 1e-12,
+        "{point:?} off the plane {frame:?}"
+    );
+    assert!(
+        frame.origin().dist(frame.z() * frame.origin().dot(frame.z())) < 1e-12,
+        "the origin is the projection of the origin of the world: {frame:?}"
+    );
+}
+
+#[test]
+fn a_plane_through_a_point_keeps_the_normal_of_its_plane_and_passes_the_point() {
+    let (mut part, points, _) = sketch_of_objects();
+    let frame = made(
+        &mut part,
+        PlaneDefinition::ThroughPoint {
+            base: PlaneChoice::Base(BasePlane::Front),
+            point: PointChoice::On(points[2].clone()),
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, -Vec3::Y, Vec3::new(10.0, 5.0, 0.0));
+    let frame = made(
+        &mut part,
+        PlaneDefinition::ThroughPoint {
+            base: PlaneChoice::Base(BasePlane::Top),
+            point: PointChoice::Origin,
+        },
+    )
+    .expect("a plane");
+    assert_eq!(
+        frame,
+        BasePlane::Top.frame(false),
+        "the special case is the plane itself"
+    );
+}
+
+#[test]
+fn a_plane_through_three_points_has_the_side_of_their_order_and_refuses_a_line() {
+    let (mut part, points, _) = sketch_of_objects();
+    let on = |i: usize| PointChoice::On(points[i].clone());
+    let frame = made(
+        &mut part,
+        PlaneDefinition::ThreePoints {
+            points: [on(0), on(1), on(2)],
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, -Vec3::Z, Vec3::new(10.0, 0.0, 0.0));
+    let frame = made(
+        &mut part,
+        PlaneDefinition::ThreePoints {
+            points: [on(0), on(2), on(1)],
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, Vec3::Z, Vec3::new(10.0, 0.0, 0.0));
+    let error = made(
+        &mut part,
+        PlaneDefinition::ThreePoints {
+            points: [PointChoice::Origin, on(0), on(1)],
+        },
+    )
+    .expect_err("the origin and the first point coincide");
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::PlaneUndetermined)
+    ));
+}
+
+#[test]
+fn a_plane_normal_to_a_line_runs_along_it_also_for_the_axis_of_a_circle() {
+    let (mut part, points, [line, _, ring]) = sketch_of_objects();
+    let frame = made(
+        &mut part,
+        PlaneDefinition::NormalToLine {
+            line: line.clone(),
+            point: PointChoice::On(points[2].clone()),
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, Vec3::X, Vec3::new(10.0, 5.0, 0.0));
+    let frame = made(
+        &mut part,
+        PlaneDefinition::NormalToLine {
+            line: ring,
+            point: PointChoice::Origin,
+        },
+    )
+    .expect("a plane");
+    assert!(frame.z().is_parallel_within(Vec3::Z, 1.0, 1e-12), "{frame:?}");
+    let point = points[0].clone();
+    let error = made(
+        &mut part,
+        PlaneDefinition::NormalToLine {
+            line: point,
+            point: PointChoice::Origin,
+        },
+    )
+    .expect_err("a point is no line");
+    assert!(matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)));
+}
+
+#[test]
+fn a_plane_normal_to_a_curve_takes_its_tangent_at_the_nearest_place() {
+    let (mut part, points, [line, _, ring]) = sketch_of_objects();
+    // The special case of a straight curve gives what the plane normal to the line gives.
+    let along = made(
+        &mut part,
+        PlaneDefinition::NormalToCurve {
+            curve: line.clone(),
+            point: PointChoice::On(points[1].clone()),
+        },
+    )
+    .expect("a plane");
+    let normal = made(
+        &mut part,
+        PlaneDefinition::NormalToLine {
+            line,
+            point: PointChoice::On(points[1].clone()),
+        },
+    )
+    .expect("a plane");
+    assert_eq!(along, normal);
+    // On the circle about (20, 0) the place nearest to (10, 0) is (18, 0), with a tangent along Y.
+    let frame = made(
+        &mut part,
+        PlaneDefinition::NormalToCurve {
+            curve: ring,
+            point: PointChoice::On(points[1].clone()),
+        },
+    )
+    .expect("a plane");
+    assert!(frame.z().is_parallel_within(Vec3::Y, 1.0, 1e-9), "{frame:?}");
+    assert!((Vec3::new(10.0, 0.0, 0.0) - frame.origin()).dot(frame.z()).abs() < 1e-9);
+}
+
+#[test]
+fn a_plane_in_the_middle_of_a_line_points_or_planes() {
+    let (mut part, points, [line, _, ring]) = sketch_of_objects();
+    let frame = made(
+        &mut part,
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Line { line },
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, Vec3::X, Vec3::new(5.0, 3.0, 1.0));
+    let frame = made(
+        &mut part,
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Points {
+                first: PointChoice::On(points[1].clone()),
+                second: PointChoice::Origin,
+            },
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, -Vec3::X, Vec3::new(5.0, 0.0, 0.0));
+    let error = made(
+        &mut part,
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Points {
+                first: PointChoice::On(points[0].clone()),
+                second: PointChoice::Origin,
+            },
+        },
+    )
+    .expect_err("the point is the origin");
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::PlaneUndetermined)
+    ));
+    let error = made(
+        &mut part,
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Line { line: ring },
+        },
+    )
+    .expect_err("a circle has no middle");
+    assert!(matches!(error, FeatureError::Parameter(ParameterError::NoAxis { .. })));
+    for (other_bisector, normal) in [(false, Vec3::new(0.0, 1.0, 1.0)), (true, Vec3::new(0.0, -1.0, 1.0))] {
+        let frame = made(
+            &mut part,
+            PlaneDefinition::Middle {
+                of: PlaneMiddle::Planes {
+                    first: PlaneChoice::Base(BasePlane::Top),
+                    second: PlaneChoice::Base(BasePlane::Front),
+                    other_bisector,
+                },
+            },
+        )
+        .expect("a plane");
+        assert_plane(&frame, normal.normalized().expect("not zero"), Vec3::new(7.0, 0.0, 0.0));
+    }
+}
+
+#[test]
+fn a_plane_at_an_angle_turns_about_its_line_from_what_it_is_measured_from() {
+    let (mut part, points, [line, second, _]) = sketch_of_objects();
+    let at = |from: Option<AngleFrom>, angle: f64, reverse: bool| PlaneDefinition::AtAngle {
+        line: line.clone(),
+        from,
+        angle,
+        reverse,
+    };
+    // A line along X lies nearest to the normal of Right: Z × X at the angle 0.
+    let frame = made(&mut part, at(None, 0.0, false)).expect("a plane");
+    assert_plane(&frame, Vec3::Y, Vec3::new(5.0, 0.0, 0.0));
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let frame = made(&mut part, at(None, quarter, false)).expect("a plane");
+    assert_plane(&frame, Vec3::Z, Vec3::new(5.0, 0.0, 0.0));
+    let frame = made(&mut part, at(None, quarter, true)).expect("a plane");
+    assert_plane(&frame, -Vec3::Z, Vec3::new(5.0, 0.0, 0.0));
+    // From a plane: its normal reversed.
+    let from_top = Some(AngleFrom::Plane(PlaneChoice::Base(BasePlane::Top)));
+    let frame = made(&mut part, at(from_top, 0.0, false)).expect("a plane");
+    assert_plane(&frame, -Vec3::Z, Vec3::new(5.0, 0.0, 0.0));
+    // From a point: the plane through the line and the point; d × (p − l) = X × Y.
+    let from_point = Some(AngleFrom::Point(PointChoice::On(points[2].clone())));
+    let frame = made(&mut part, at(from_point, 0.0, false)).expect("a plane");
+    assert_plane(&frame, Vec3::Z, Vec3::new(10.0, 5.0, 0.0));
+    // From a parallel line: the plane through both.
+    let frame = made(&mut part, at(Some(AngleFrom::Line(second)), 0.0, false)).expect("a plane");
+    assert_plane(&frame, Vec3::Z, Vec3::new(10.0, 5.0, 0.0));
+    for (from, angle) in [
+        (Some(AngleFrom::Plane(PlaneChoice::Base(BasePlane::Right))), 0.0),
+        (Some(AngleFrom::Point(PointChoice::Origin)), 0.0),
+        (None, f64::NAN),
+    ] {
+        let error = made(&mut part, at(from, angle, false)).expect_err("determines no plane");
+        assert!(matches!(
+            error,
+            FeatureError::Parameter(ParameterError::PlaneUndetermined)
+        ));
+    }
+}
+
+#[test]
+fn the_angle_of_a_plane_lies_in_the_plane_on_a_circle_about_its_line() {
+    let (mut part, _, [line, _, _]) = sketch_of_objects();
+    let name = part.new_feature_name(Token::Plane);
+    let angle = 0.7;
+    for reverse in [false, true] {
+        let definition = PlaneDefinition::AtAngle {
+            line: line.clone(),
+            from: None,
+            angle,
+            reverse,
+        };
+        let at = part.insert(Feature::Plane(PlaneFeature::new(name.clone(), definition, false)));
+        part.regenerate(at).expect("a plane");
+        let frame = plane_frame(&part, at);
+        let locations = locations_at(&part, at);
+        let [location] = locations.as_slice() else {
+            panic!("one number: {locations:?}");
+        };
+        assert_eq!(location.parameter, FeatureParameter::Angle);
+        let point = location.geometry.point(angle);
+        assert!(
+            (point - frame.origin()).dot(frame.z()).abs() < 1e-12,
+            "{point:?} {frame:?}"
+        );
+        part.remove(at);
+    }
+}
+
+#[test]
+fn every_reference_of_a_definition_can_be_refreshed_and_keeps_its_place() {
+    let (_, points, [line, second, _]) = sketch_of_objects();
+    let name = Name::numbered(None, Token::Plane, 1);
+    let on = |i: usize| PointChoice::On(points[i].clone());
+    let plane = PlaneChoice::On(points[3].clone());
+    let definitions = [
+        (
+            PlaneDefinition::ThroughPoint {
+                base: plane.clone(),
+                point: on(0),
+            },
+            2,
+        ),
+        (
+            PlaneDefinition::ThreePoints {
+                points: [on(0), PointChoice::Origin, on(1)],
+            },
+            2,
+        ),
+        (
+            PlaneDefinition::NormalToLine {
+                line: line.clone(),
+                point: on(0),
+            },
+            2,
+        ),
+        (
+            PlaneDefinition::NormalToCurve {
+                curve: line.clone(),
+                point: PointChoice::Origin,
+            },
+            1,
+        ),
+        (
+            PlaneDefinition::Middle {
+                of: PlaneMiddle::Planes {
+                    first: plane.clone(),
+                    second: PlaneChoice::Base(BasePlane::Top),
+                    other_bisector: false,
+                },
+            },
+            1,
+        ),
+        (
+            PlaneDefinition::Middle {
+                of: PlaneMiddle::Line { line: line.clone() },
+            },
+            1,
+        ),
+        (
+            PlaneDefinition::Middle {
+                of: PlaneMiddle::Points {
+                    first: on(0),
+                    second: on(1),
+                },
+            },
+            2,
+        ),
+        (
+            PlaneDefinition::AtAngle {
+                line: line.clone(),
+                from: Some(AngleFrom::Line(second.clone())),
+                angle: 0.0,
+                reverse: false,
+            },
+            2,
+        ),
+    ];
+    for (definition, count) in definitions {
+        let mut feature = PlaneFeature::new(name.clone(), definition, false);
+        assert_eq!(feature.references().len(), count);
+        let fresh = points[2].clone();
+        for index in 0..count {
+            feature.set_reference(index, fresh.clone());
+            assert_eq!(feature.references()[index], &fresh);
+        }
     }
 }

@@ -97,6 +97,20 @@ pub enum PlaneChoice {
     },
 }
 
+/// A point something passes through.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PointChoice {
+    /// The origin of the world.
+    Origin,
+    /// A vertex or a point of a sketch.
+    On {
+        /// The vertex or the point.
+        reference: NameId,
+    },
+}
+
 /// How a construction plane is made.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -110,6 +124,98 @@ pub enum PlaneDefinition {
         distance: f64,
         /// Move against the normal of `base` instead of along it; the distance has no sign.
         reverse: bool,
+    },
+    /// Parallel to a plane, through a point.
+    ThroughPoint {
+        /// The plane it is parallel to.
+        base: PlaneChoice,
+        /// The point it passes through.
+        point: PointChoice,
+    },
+    /// Through three points; their order decides the side of the normal.
+    ThreePoints {
+        /// The points.
+        points: [PointChoice; 3],
+    },
+    /// Perpendicular to a line, through a point.
+    NormalToLine {
+        /// A straight edge or line of a sketch, or a circle or an arc for its axis. None while a draft awaits it.
+        line: Option<NameId>,
+        /// The point it passes through.
+        point: PointChoice,
+    },
+    /// Perpendicular to a curve at the place nearest to a point, through that point.
+    NormalToCurve {
+        /// An edge or an entity of a sketch. None while a draft awaits it.
+        curve: Option<NameId>,
+        /// The point it passes through.
+        point: PointChoice,
+    },
+    /// In the middle of objects.
+    Middle {
+        /// Of what.
+        of: PlaneMiddle,
+    },
+    /// Through a line, at an angle about it.
+    AtAngle {
+        /// A straight edge or line of a sketch, or a circle or an arc for its axis. None while a draft awaits it.
+        line: Option<NameId>,
+        /// What the angle is measured from; without it a plane that depends on the line alone.
+        from: Option<AngleFrom>,
+        /// The angle in radians, about the line as its direction says.
+        angle: f64,
+        /// Turn the other way.
+        reverse: bool,
+    },
+}
+
+/// What a construction plane lies in the middle of.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PlaneMiddle {
+    /// Between two planes.
+    Planes {
+        /// The plane whose normal counts.
+        first: PlaneChoice,
+        /// The other plane.
+        second: PlaneChoice,
+        /// Of crossing planes the other of their two bisecting planes.
+        other_bisector: bool,
+    },
+    /// Perpendicular to a line through its middle.
+    Line {
+        /// A straight edge or line of a sketch. None while a draft awaits it.
+        line: Option<NameId>,
+    },
+    /// Perpendicular to the way between two points through its middle.
+    Points {
+        /// The point it comes from.
+        first: PointChoice,
+        /// The point it goes to.
+        second: PointChoice,
+    },
+}
+
+/// What the angle of a plane about a line is measured from.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum AngleFrom {
+    /// From a plane.
+    Plane {
+        /// The plane.
+        plane: PlaneChoice,
+    },
+    /// From a point.
+    Point {
+        /// The point.
+        point: PointChoice,
+    },
+    /// From a second line.
+    Line {
+        /// A straight edge or line of a sketch, or a circle or an arc for its axis.
+        line: NameId,
     },
 }
 
@@ -341,6 +447,47 @@ mod tests {
     }
 
     #[test]
+    fn the_other_constructions_of_a_plane_keep_their_tags_on_the_wire() {
+        let origin = PointChoice::Origin;
+        let top = PlaneChoice::Base { plane: BasePlane::Top };
+        let cases = [
+            (
+                PlaneDefinition::ThroughPoint {
+                    base: top,
+                    point: origin,
+                },
+                r#"{"type":"throughPoint","base":{"type":"base","plane":"Top"},"point":{"type":"origin"}}"#,
+            ),
+            (
+                PlaneDefinition::Middle {
+                    of: PlaneMiddle::Planes {
+                        first: top,
+                        second: top,
+                        other_bisector: true,
+                    },
+                },
+                r#"{"type":"middle","of":{"type":"planes","first":{"type":"base","plane":"Top"},"second":{"type":"base","plane":"Top"},"otherBisector":true}}"#,
+            ),
+            (
+                PlaneDefinition::AtAngle {
+                    line: Some(NameId(3)),
+                    from: Some(AngleFrom::Point { point: origin }),
+                    angle: 0.5,
+                    reverse: false,
+                },
+                r#"{"type":"atAngle","line":3,"from":{"type":"point","point":{"type":"origin"}},"angle":0.5,"reverse":false}"#,
+            ),
+        ];
+        for (definition, wire) in cases {
+            assert_eq!(serde_json::to_string(&definition).expect("serializes"), wire);
+            assert_eq!(
+                serde_json::from_str::<PlaneDefinition>(wire).expect("parses"),
+                definition
+            );
+        }
+    }
+
+    #[test]
     fn a_plane_on_a_reference_carries_its_offset_on_the_wire() {
         let spec = FeatureSpec::Plane {
             definition: PlaneDefinition::Offset {
@@ -381,6 +528,8 @@ pub enum FeatureParameter {
     },
     /// The distance of a construction plane from the plane it is offset from.
     Distance,
+    /// The angle of a construction plane about its line, in radians.
+    Angle,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI

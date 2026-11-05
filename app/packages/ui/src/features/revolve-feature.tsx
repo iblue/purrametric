@@ -76,13 +76,14 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
       return extent.type === 'twoSides' ? { ...extent, [parameter.type]: angle } : null;
     case 'radius':
     case 'distance':
+    case 'angle':
       return null;
   }
 }
 
 /** The angles of a revolution: of one side, the total of a symmetric extent, or each of two sides. */
 export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
-  unit: 'angle',
+  unit: () => 'angle',
   value({ extent }, parameter) {
     switch (parameter.type) {
       case 'extent':
@@ -92,6 +93,7 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
         return extent.type === 'twoSides' ? extent[parameter.type] : null;
       case 'radius':
       case 'distance':
+      case 'angle':
         return null;
     }
   },
@@ -129,7 +131,7 @@ const AXIS: SelectionField<'revolve'> = {
   kinds: ['sketchCurve', 'edge'],
   items: (spec) => (spec.axis === null ? [] : [{ kind: 'name', name: spec.axis }]),
   pick(spec, hit, state) {
-    if (hit.kind === 'basePlane' || !isAxis(state, hit.name)) {
+    if (hit.kind === 'basePlane' || hit.kind === 'origin' || !isAxis(state, hit.name)) {
       return null;
     }
     return { ...spec, axis: spec.axis === hit.name ? null : hit.name };

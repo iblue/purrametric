@@ -45,7 +45,7 @@ function withSet(spec: FilletSpec, index: number, set: RoundSet): FilletSpec {
 
 /** The radii of a fillet, one per set. */
 export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
-  unit: 'length',
+  unit: () => 'length',
   value: (spec, parameter) => (parameter.type === 'radius' ? (spec.sets[parameter.set]?.radius ?? null) : null),
   withValue(spec, parameter, radius) {
     const set = parameter.type === 'radius' ? spec.sets[parameter.set] : undefined;

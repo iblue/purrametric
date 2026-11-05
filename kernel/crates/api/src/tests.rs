@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, Overflow,
-    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, RevolveExtent, ToolOperation,
+    AngleFrom, BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
+    Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    RevolveExtent, ToolOperation,
 };
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -3166,6 +3167,140 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
     let (shown, views) = part(ui.send(hide(false)));
     assert!(!shown.features[0].hidden);
     assert_eq!(views[0].planes.len(), 1);
+}
+
+#[test]
+fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let top = PlaneChoice::Base { plane: BasePlane::Top };
+    let front = PlaneChoice::Base {
+        plane: BasePlane::Front,
+    };
+    let (with_sketch, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: top,
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_sketch.features[0].name,
+        quality: None,
+    }));
+    ui.send(RequestBody::EditSketch {
+        ops: rectangle(4.0, 2.0),
+    });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let shown = &views[0].sketches[0];
+    assert!(shown.points.len() >= 3, "the view names the points of the sketch");
+    let line = Some(shown.curves[0].entity);
+    let other_line = Some(shown.curves[1].entity);
+    // The first point of a sketch is its origin; the corners follow.
+    let [a, b, c] = [1, 2, 3].map(|i| PointChoice::On {
+        reference: shown.points[i].point,
+    });
+
+    let definitions = [
+        PlaneDefinition::ThroughPoint { base: front, point: a },
+        PlaneDefinition::ThreePoints { points: [a, b, c] },
+        PlaneDefinition::NormalToLine {
+            line,
+            point: PointChoice::Origin,
+        },
+        PlaneDefinition::NormalToCurve { curve: line, point: a },
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Planes {
+                first: top,
+                second: front,
+                other_bisector: true,
+            },
+        },
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Line { line },
+        },
+        PlaneDefinition::Middle {
+            of: PlaneMiddle::Points { first: a, second: b },
+        },
+        PlaneDefinition::AtAngle {
+            line,
+            from: None,
+            angle: 0.5,
+            reverse: false,
+        },
+        PlaneDefinition::AtAngle {
+            line,
+            from: Some(AngleFrom::Plane { plane: front }),
+            angle: 0.5,
+            reverse: true,
+        },
+        PlaneDefinition::AtAngle {
+            line,
+            from: Some(AngleFrom::Point { point: c }),
+            angle: 0.5,
+            reverse: false,
+        },
+        PlaneDefinition::AtAngle {
+            line,
+            from: other_line.map(|line| AngleFrom::Line { line }),
+            angle: 0.5,
+            reverse: false,
+        },
+    ];
+    for (at, definition) in definitions.into_iter().enumerate() {
+        let spec = FeatureSpec::Plane {
+            definition,
+            flip: false,
+        };
+        let (inserted, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec: spec.clone() },
+            quality: None,
+        }));
+        let feature = &inserted.features[at + 1];
+        assert_eq!(feature.spec, spec);
+        assert_eq!(feature.status, FeatureStatus::Ok, "the plane {definition:?} is built");
+    }
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn a_plane_awaiting_its_line_is_refused_with_no_name() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let refusal = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::NormalToLine {
+                    line: None,
+                    point: PointChoice::Origin,
+                },
+                flip: false,
+            },
+        },
+        quality: None,
+    });
+    assert!(matches!(refusal, RequestError::BadRequest { .. }), "got {refusal:?}");
 }
 
 #[test]

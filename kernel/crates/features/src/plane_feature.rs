@@ -1,27 +1,27 @@
-//! The plane feature: a construction plane, an object of its own with a name (e.g. Plane 1), made from planes of the
-//! model. Sketches lie on it and further planes are offset from it as from a base plane or a planar face; it puts
-//! the plane into the state and leaves the world unchanged.
+//! The plane feature: a construction plane, an object of its own with a name (e.g. Plane 1), made from objects of the
+//! model. Sketches lie on it and further planes are made from it as from a base plane or a planar face; it puts the
+//! plane into the state and leaves the world unchanged.
 
 use std::cmp::Ordering;
 
-use pm_naming::{Name, Reference};
-use pm_numerics::compare_exact;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Curve, CurveEval, Line};
+use pm_naming::{EntityKind, Name, Reference};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, cos, sin};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
-use crate::plane_choice::{ChosenPlane, PlaneChoice};
-use crate::reference::Need;
+use crate::plane_choice::{BasePlane, ChosenPlane, PLANE_EXTENT, PlaneChoice, PointChoice};
+use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::state::PlaneEntry;
+use crate::state::{PlaneEntry, RangedCurve};
 
-/// How a construction plane is made.
+/// How a construction plane is made. Each construction brings its own references and parameters; the same object (a
+/// plane with a name) results from all of them.
 ///
-/// An enum with one variant, so that the place where further constructions join is visible: a plane through three
-/// vertices, perpendicular to an edge, at an angle to a plane about an edge. Each brings its own references and
-/// parameters. Rejected: the offset as fields of the feature, which a second construction would have to turn into an
-/// enum later, and a feature per construction, which would make the same object (a plane with a name) several kinds
-/// of features.
+/// Rejected: the offset as fields of the feature with the others beside it, and a feature per construction, which would
+/// make the same object several kinds of features.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaneDefinition {
     /// Parallel to a plane, moved along its normal.
@@ -31,10 +31,257 @@ pub enum PlaneDefinition {
         /// How far along the normal of `base`, in mm, at least 0.
         distance: f64,
         /// Move against the normal of `base` instead of along it. Like the direction of an extrusion: the distance
-        /// has no sign, the switch turns the side, so that a plane on the material side of a face needs no flipped
+        /// has no sign, the switch turns the side, so that a plane on the material side of a face needs no
         /// plane in between.
         reverse: bool,
     },
+    /// Parallel to a plane, through a point.
+    ThroughPoint {
+        /// The plane it is parallel to.
+        base: PlaneChoice,
+        /// The point it passes through.
+        point: PointChoice,
+    },
+    /// Through three points. Their order decides the side of the normal, (third − first) × (second − first).
+    ThreePoints {
+        /// The points.
+        points: [PointChoice; 3],
+    },
+    /// Perpendicular to a line, through a point. The normal runs along the line.
+    NormalToLine {
+        /// The line: a straight edge or line of a sketch, or a circle or an arc for its axis.
+        line: Reference,
+        /// The point it passes through.
+        point: PointChoice,
+    },
+    /// Perpendicular to a curve at the place nearest to a point, through that point. The normal is the tangent of the
+    /// curve there, in the direction of the curve.
+    NormalToCurve {
+        /// The curve: an edge or an entity of a sketch.
+        curve: Reference,
+        /// The point it passes through.
+        point: PointChoice,
+    },
+    /// In the middle of objects.
+    Middle {
+        /// Of what.
+        of: PlaneMiddle,
+    },
+    /// Through a line, at an angle about it.
+    AtAngle {
+        /// The line, as for [`PlaneDefinition::NormalToLine`].
+        line: Reference,
+        /// What the angle is measured from; without it the plane of the rule of [`zero_normal`].
+        from: Option<AngleFrom>,
+        /// The angle in rad, about the line as its direction says; any number.
+        angle: f64,
+        /// Turn the other way, as for an offset.
+        reverse: bool,
+    },
+}
+
+/// What a construction plane lies in the middle of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlaneMiddle {
+    /// Between two planes ([`ChosenPlane::between`]).
+    Planes {
+        /// The plane whose normal counts.
+        first: PlaneChoice,
+        /// The other plane.
+        second: PlaneChoice,
+        /// Of crossing planes the other of their two bisecting planes; parallel planes have one plane between them.
+        other_bisector: bool,
+    },
+    /// Perpendicular to a line through its middle, the normal along the line.
+    Line {
+        /// A straight edge or line of a sketch.
+        line: Reference,
+    },
+    /// Perpendicular to the way between two points through its middle, the normal from `first` to `second`.
+    Points {
+        /// The point it comes from.
+        first: PointChoice,
+        /// The point it goes to.
+        second: PointChoice,
+    },
+}
+
+/// What the angle of a plane about a line is measured from, which gives the plane at the angle 0.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AngleFrom {
+    /// From a plane: at the angle 0 the plane through the line that the plane is parallel to as far as the line allows,
+    /// its normal against that of the plane.
+    Plane(PlaneChoice),
+    /// From a point: at the angle 0 the plane through the line and the point.
+    Point(PointChoice),
+    /// From a second line: at the angle 0 the plane through the line, parallel to the second one; through both lines if
+    /// they are parallel, its normal as for a point of the second.
+    Line(Reference),
+}
+
+/// A line in space with where it lies: the place the construction takes on it, its unit direction, and how far it
+/// reaches about that place, by which a mark of an angle gets its size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlaneAxis {
+    /// The middle of a line, the centre of a circle.
+    place: Vec3,
+    /// From the start of a line to its end; the axis of a circle.
+    direction: Vec3,
+    /// The length of a line, the radius of a circle.
+    reach: f64,
+}
+
+impl PlaneAxis {
+    /// The axis of the part of `line` between the parameters `t0` and `t1`, which measure length along it.
+    fn of_line(line: &Line, t0: f64, t1: f64) -> PlaneAxis {
+        PlaneAxis {
+            place: line.eval((t0 + t1) / 2.0),
+            direction: line.direction(),
+            reach: t1 - t0,
+        }
+    }
+}
+
+/// The unit normal of the plane through a line with the unit direction `direction` at the angle 0, where nothing tells
+/// what the angle is measured from: of the three axes the one the base plane nearest to the line gives, X for Front, Z
+/// for Right, Y for Top, crossed with the direction. It depends on the line alone, so that the plane does not change
+/// with where a sketch of the line lies.
+///
+/// # Preconditions
+/// `direction` has length 1.
+///
+/// # Cost
+/// O(1).
+fn zero_normal(direction: Vec3) -> Vec3 {
+    let axis = match BasePlane::nearest(direction) {
+        BasePlane::Front => Vec3::X,
+        BasePlane::Right => Vec3::Z,
+        BasePlane::Top => Vec3::Y,
+    };
+    axis.cross(direction)
+        .normalized()
+        .expect("the axis lies nearer to the base plane of the line than to its normal")
+}
+
+/// The plane through the place `place` on a line with the unit direction `direction` whose normal is `zero`, a unit
+/// vector perpendicular to the line, turned by `angle` about the direction.
+///
+/// # Preconditions
+/// `direction` and `zero` have length 1 and are perpendicular.
+///
+/// # Cost
+/// O(1).
+fn turned_about(place: Vec3, direction: Vec3, zero: Vec3, angle: f64) -> ChosenPlane {
+    let normal = zero * cos(angle) + direction.cross(zero) * sin(angle);
+    ChosenPlane::free(place, normal)
+}
+
+/// The normal, not of unit length, of the plane through the axis `axis` and the point `point`, as d × (point − axis);
+/// none if the point lies on the line within the linear resolution.
+///
+/// # Cost
+/// O(1).
+fn through_point(axis: &PlaneAxis, point: Vec3) -> Option<Vec3> {
+    let across = (point - axis.place).perpendicular_to(axis.direction);
+    match classify(across.length(), LINEAR_RESOLUTION) {
+        Comparison::Greater => Some(axis.direction.cross(across)),
+        Comparison::Less | Comparison::Within => None,
+    }
+}
+
+/// The objects of a plane feature in the order of its references, resolved in its input.
+struct PlaneInputs<'c, 'r> {
+    ctx: &'c mut Regeneration<'r>,
+    next: usize,
+}
+
+impl PlaneInputs<'_, '_> {
+    /// Takes the number of the next reference.
+    fn index(&mut self) -> usize {
+        self.next += 1;
+        self.next - 1
+    }
+
+    /// The plane of a choice.
+    ///
+    /// # Errors
+    /// Those of [`PlaneChoice`].
+    fn plane(&mut self, choice: &PlaneChoice) -> Result<ChosenPlane, FeatureError> {
+        let index = if choice.reference().is_some() { self.index() } else { 0 };
+        let input = self.ctx.input();
+        let ctx = &mut *self.ctx;
+        choice.chosen(input, |_| ctx.resolve_among(index, &PlaneChoice::KINDS, Need::One))
+    }
+
+    /// The point of a choice.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] if it does not resolve to one vertex or point of a sketch.
+    fn point(&mut self, choice: &PointChoice) -> Result<Vec3, FeatureError> {
+        if choice.reference().is_none() {
+            return Ok(Vec3::ZERO);
+        }
+        let index = self.index();
+        let hit = self.ctx.resolve_among(index, &PointChoice::KINDS, Need::One)?.hits[0];
+        Ok(self
+            .ctx
+            .input()
+            .point_of(hit)
+            .expect("a reference to a vertex or a point of a sketch resolves to one"))
+    }
+
+    /// The curve of a reference to an edge or an entity of a sketch, with its range and the object.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`]; [`FeatureError::Sketch`] if the entity gives no curve. An object without a curve,
+    /// a point entity, is `None`.
+    fn curve(&mut self) -> Result<(Option<RangedCurve>, Located), FeatureError> {
+        let index = self.index();
+        let kinds = [EntityKind::Edge, EntityKind::SketchEntity];
+        let hit = self.ctx.resolve_among(index, &kinds, Need::One)?.hits[0];
+        Ok((self.ctx.input().curve_of(hit)?, hit))
+    }
+
+    /// The axis of a line, a circle or an arc.
+    ///
+    /// # Errors
+    /// Those of [`PlaneInputs::curve`]; [`ParameterError::NoAxis`] for another curve.
+    fn axis(&mut self) -> Result<PlaneAxis, FeatureError> {
+        let (curve, hit) = self.curve()?;
+        match curve {
+            Some((Curve::Line(line), t0, t1)) => Ok(PlaneAxis::of_line(&line, t0, t1)),
+            Some((Curve::Circle(circle), ..)) => Ok(PlaneAxis {
+                place: circle.frame().origin(),
+                direction: circle.frame().z(),
+                reach: circle.radius(),
+            }),
+            _ => Err(self.no_axis(hit)),
+        }
+    }
+
+    /// The straight line of a reference.
+    ///
+    /// # Errors
+    /// Those of [`PlaneInputs::curve`]; [`ParameterError::NoAxis`] for another curve.
+    fn line(&mut self) -> Result<PlaneAxis, FeatureError> {
+        let (curve, hit) = self.curve()?;
+        match curve {
+            Some((Curve::Line(line), t0, t1)) => Ok(PlaneAxis::of_line(&line, t0, t1)),
+            _ => Err(self.no_axis(hit)),
+        }
+    }
+
+    /// The error of an object without an axis.
+    fn no_axis(&self, object: Located) -> FeatureError {
+        FeatureError::Parameter(ParameterError::NoAxis {
+            object: self.ctx.input().name_of(object),
+        })
+    }
+}
+
+/// The error of references that determine no plane.
+fn undetermined() -> FeatureError {
+    FeatureError::Parameter(ParameterError::PlaneUndetermined)
 }
 
 /// A construction plane.
@@ -43,7 +290,7 @@ pub enum PlaneDefinition {
 /// a failure of the feature the user can repair.
 ///
 /// # Cost
-/// About 50 bytes: the header, the definition with a reference and a number, two flags.
+/// About 100 bytes: the header, the definition with up to three references and numbers, two flags.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaneFeature {
     header: FeatureHeader,
@@ -96,10 +343,35 @@ impl PlaneFeature {
         self.flip
     }
 
-    /// The references: that of the plane of an offset if it is a face or a construction plane, none for a base plane.
+    /// The references, in the order the fields of the definition name them; a base plane and the origin have none.
     pub fn references(&self) -> Vec<&Reference> {
-        let PlaneDefinition::Offset { base, .. } = &self.definition;
-        base.reference().into_iter().collect()
+        match &self.definition {
+            PlaneDefinition::Offset { base, .. } => base.reference().into_iter().collect(),
+            PlaneDefinition::ThroughPoint { base, point } => {
+                base.reference().into_iter().chain(point.reference()).collect()
+            }
+            PlaneDefinition::ThreePoints { points } => points.iter().filter_map(PointChoice::reference).collect(),
+            PlaneDefinition::NormalToLine { line, point } => [line].into_iter().chain(point.reference()).collect(),
+            PlaneDefinition::NormalToCurve { curve, point } => [curve].into_iter().chain(point.reference()).collect(),
+            PlaneDefinition::Middle { of } => match of {
+                PlaneMiddle::Planes { first, second, .. } => {
+                    first.reference().into_iter().chain(second.reference()).collect()
+                }
+                PlaneMiddle::Line { line } => vec![line],
+                PlaneMiddle::Points { first, second } => {
+                    first.reference().into_iter().chain(second.reference()).collect()
+                }
+            },
+            PlaneDefinition::AtAngle { line, from, .. } => {
+                let other = match from {
+                    None => None,
+                    Some(AngleFrom::Plane(plane)) => plane.reference(),
+                    Some(AngleFrom::Point(point)) => point.reference(),
+                    Some(AngleFrom::Line(second)) => Some(second),
+                };
+                [line].into_iter().chain(other).collect()
+            }
+        }
     }
 
     /// Replaces reference number `index` in the order of [`PlaneFeature::references`], when it is refreshed.
@@ -107,58 +379,201 @@ impl PlaneFeature {
     /// # Preconditions
     /// `index` is below the number of references.
     pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let PlaneDefinition::Offset { base, .. } = &mut self.definition;
-        match base.reference_mut() {
-            Some(old) if index == 0 => *old = reference,
-            _ => panic!("a plane feature has no reference {index}"),
+        let references: Vec<&mut Reference> = match &mut self.definition {
+            PlaneDefinition::Offset { base, .. } => base.reference_mut().into_iter().collect(),
+            PlaneDefinition::ThroughPoint { base, point } => {
+                base.reference_mut().into_iter().chain(point.reference_mut()).collect()
+            }
+            PlaneDefinition::ThreePoints { points } => {
+                points.iter_mut().filter_map(PointChoice::reference_mut).collect()
+            }
+            PlaneDefinition::NormalToLine { line, point } => [line].into_iter().chain(point.reference_mut()).collect(),
+            PlaneDefinition::NormalToCurve { curve, point } => {
+                [curve].into_iter().chain(point.reference_mut()).collect()
+            }
+            PlaneDefinition::Middle { of } => match of {
+                PlaneMiddle::Planes { first, second, .. } => first
+                    .reference_mut()
+                    .into_iter()
+                    .chain(second.reference_mut())
+                    .collect(),
+                PlaneMiddle::Line { line } => vec![line],
+                PlaneMiddle::Points { first, second } => first
+                    .reference_mut()
+                    .into_iter()
+                    .chain(second.reference_mut())
+                    .collect(),
+            },
+            PlaneDefinition::AtAngle { line, from, .. } => {
+                let other = match from {
+                    None => None,
+                    Some(AngleFrom::Plane(plane)) => plane.reference_mut(),
+                    Some(AngleFrom::Point(point)) => point.reference_mut(),
+                    Some(AngleFrom::Line(second)) => Some(second),
+                };
+                [line].into_iter().chain(other).collect()
+            }
+        };
+        *references
+            .into_iter()
+            .nth(index)
+            .unwrap_or_else(|| panic!("a plane feature has no reference {index}")) = reference;
+    }
+
+    /// The plane of the definition in the input, before `flip`.
+    ///
+    /// # Errors
+    /// See [`PlaneFeature::regenerate`].
+    ///
+    /// # Cost
+    /// The resolution of the references and, for a face, a box of it; for a curve a projection onto it.
+    fn plane(&self, ctx: &mut Regeneration<'_>) -> Result<ChosenPlane, FeatureError> {
+        let mut inputs = PlaneInputs { ctx, next: 0 };
+        match &self.definition {
+            PlaneDefinition::Offset {
+                base,
+                distance,
+                reverse,
+            } => {
+                let negative = distance.is_nan()
+                    || compare_exact(
+                        *distance,
+                        0.0,
+                        "a distance as the user gave it, checked against the rule of the parameter: 0 lies on the source",
+                    ) == Ordering::Less;
+                if negative {
+                    return Err(FeatureError::Parameter(ParameterError::DistanceNegative {
+                        distance: *distance,
+                    }));
+                }
+                let source = inputs.plane(base)?;
+                Ok(source.offset(if *reverse { -distance } else { *distance }))
+            }
+            PlaneDefinition::ThroughPoint { base, point } => {
+                let source = inputs.plane(base)?;
+                let through = inputs.point(point)?;
+                Ok(source.offset((through - source.origin).dot(source.normal)))
+            }
+            PlaneDefinition::ThreePoints { points } => {
+                let [a, b, c] = points;
+                let (a, b, c) = (inputs.point(a)?, inputs.point(b)?, inputs.point(c)?);
+                ChosenPlane::through_points(a, b, c).ok_or_else(undetermined)
+            }
+            PlaneDefinition::NormalToLine { point, .. } => {
+                let axis = inputs.axis()?;
+                let through = inputs.point(point)?;
+                Ok(ChosenPlane::free(through, axis.direction))
+            }
+            PlaneDefinition::NormalToCurve { point, .. } => {
+                let (curve, hit) = inputs.curve()?;
+                let Some((curve, t0, t1)) = curve else {
+                    return Err(FeatureError::Parameter(ParameterError::NoCurve {
+                        object: inputs.ctx.input().name_of(hit),
+                    }));
+                };
+                let through = inputs.point(point)?;
+                let (t, _) = curve.project(through, t0, t1);
+                let tangent = curve.derivative(t).normalized().ok_or_else(undetermined)?;
+                Ok(ChosenPlane::free(through, tangent))
+            }
+            PlaneDefinition::Middle { of } => match of {
+                PlaneMiddle::Planes {
+                    first,
+                    second,
+                    other_bisector,
+                } => {
+                    let (first, second) = (inputs.plane(first)?, inputs.plane(second)?);
+                    Ok(first.between(&second, *other_bisector))
+                }
+                PlaneMiddle::Line { .. } => {
+                    let line = inputs.line()?;
+                    Ok(ChosenPlane::free(line.place, line.direction))
+                }
+                PlaneMiddle::Points { first, second } => {
+                    let (a, b) = (inputs.point(first)?, inputs.point(second)?);
+                    let normal = (b - a).normalized().filter(|_| !a.coincides(b, LINEAR_RESOLUTION));
+                    let normal = normal.ok_or_else(undetermined)?;
+                    Ok(ChosenPlane::free((a + b) * 0.5, normal))
+                }
+            },
+            PlaneDefinition::AtAngle { angle, reverse, .. } => {
+                if !angle.is_finite() {
+                    return Err(undetermined());
+                }
+                let (axis, zero) = self.angle_zero(&mut inputs)?;
+                Ok(turned_about(
+                    axis.place,
+                    axis.direction,
+                    zero,
+                    if *reverse { -angle } else { *angle },
+                ))
+            }
         }
     }
 
-    /// The plane of the source in the input, before the offset; resolves the reference through `ctx`.
+    /// The axis of a plane at an angle, and the unit normal at the angle 0.
     ///
     /// # Errors
-    /// Those of [`PlaneChoice`]: [`FeatureError::Reference`] with index 0, [`ParameterError::NotPlanarFace`].
-    fn source(&self, ctx: &mut Regeneration<'_>) -> Result<ChosenPlane, FeatureError> {
-        let PlaneDefinition::Offset { base, .. } = &self.definition;
-        let input = ctx.input();
-        base.chosen(input, |_| ctx.resolve_among(0, &PlaneChoice::KINDS, Need::One))
+    /// See [`PlaneFeature::regenerate`].
+    fn angle_zero(&self, inputs: &mut PlaneInputs<'_, '_>) -> Result<(PlaneAxis, Vec3), FeatureError> {
+        let PlaneDefinition::AtAngle { from, .. } = &self.definition else {
+            panic!("only a plane at an angle has an angle");
+        };
+        let axis = inputs.axis()?;
+        let d = axis.direction;
+        let zero = match from {
+            None => Some(zero_normal(d)),
+            Some(AngleFrom::Plane(plane)) => {
+                let normal = inputs.plane(plane)?.normal;
+                (!d.is_parallel_within(normal, PLANE_EXTENT, LINEAR_RESOLUTION)).then(|| -normal.perpendicular_to(d))
+            }
+            Some(AngleFrom::Point(point)) => {
+                let through = inputs.point(point)?;
+                through_point(&axis, through)
+            }
+            Some(AngleFrom::Line(_)) => {
+                let second = inputs.axis()?;
+                if d.is_parallel_within(second.direction, PLANE_EXTENT, LINEAR_RESOLUTION) {
+                    through_point(&axis, second.place)
+                } else {
+                    Some(d.cross(second.direction))
+                }
+            }
+        };
+        let zero = zero.and_then(Vec3::normalized).ok_or_else(undetermined)?;
+        Ok((axis, zero))
     }
 
     /// Regenerates the plane:
     ///
-    /// 1. **Distance:** below 0 or not a number is [`ParameterError::DistanceNegative`]; 0 is allowed and gives the
-    ///    plane of the source.
-    /// 2. **Source:** the plane of `base` in the input ([`PlaneChoice`]): a base plane, a planar face (resolved with
-    ///    [`Need::One`]; a face whose surface is no plane is [`ParameterError::NotPlanarFace`]) or a construction
-    ///    plane.
-    /// 3. **Offset:** the plane of the source moved by the distance along its normal as the source has it, against
-    ///    it with `reverse`; before `flip`, which turns only the result.
-    /// 4. **Frame** by the rule of the frame of a sketch ([`ChosenPlane::frame`]): the origin the projection of the
-    ///    origin of the world onto the moved plane, the normal reversed with `flip`, parallel to Z as decided for the
-    ///    source. Fills a gap: the documentation knows planes from references only as an open question; the frame of
-    ///    a construction plane is the one a sketch on it gets, so that a sketch on a plane at distance 0 lies exactly
-    ///    as on its source.
-    /// 5. **State:** the plane joins the planes of the state; the world does not change.
+    /// 1. **Plane** by the definition, in the input:
+    ///    - [`PlaneDefinition::Offset`]: a distance below 0 or not a number is [`ParameterError::DistanceNegative`], 0
+    ///      gives the plane of the source; the source moved along its normal as the source has it, against it with
+    ///      `reverse`.
+    ///    - [`PlaneDefinition::ThroughPoint`]: the plane moved to the point, keeping its normal.
+    ///    - [`PlaneDefinition::ThreePoints`]: the plane through them, as [`ChosenPlane::through_points`] has it.
+    ///    - [`PlaneDefinition::NormalToLine`], [`PlaneDefinition::NormalToCurve`]: the direction of the line or the
+    ///      tangent of the curve at the place nearest to the point as the normal, through the point.
+    ///    - [`PlaneDefinition::Middle`]: see [`PlaneMiddle`].
+    ///    - [`PlaneDefinition::AtAngle`]: the plane at the angle 0 ([`AngleFrom`], [`zero_normal`]) turned about the line,
+    ///      against its direction with `reverse`.
+    /// 2. **Frame** by the rule of the frame of a sketch ([`ChosenPlane::frame`]): the origin the projection of the
+    ///    origin of the world onto the plane, the normal reversed with `flip`. Fills a gap: the documentation knows planes
+    ///    from references only as an open question; the frame of a construction plane is the one a sketch on it gets, so
+    ///    that a sketch on a plane at distance 0 lies exactly as on its source.
+    /// 3. **State:** the plane joins the planes of the state; the world does not change.
     ///
     /// # Errors
-    /// [`ParameterError::DistanceNegative`]; [`FeatureError::Reference`] with index 0 for the source, with
-    /// [`crate::ReferenceError::WrongKind`] if it is neither a face nor a construction plane;
-    /// [`ParameterError::NotPlanarFace`].
+    /// [`ParameterError::DistanceNegative`]; [`FeatureError::Reference`] with the index of the reference, with
+    /// [`crate::ReferenceError::WrongKind`] if it is not of a kind its place takes; [`ParameterError::NotPlanarFace`];
+    /// [`ParameterError::NoAxis`]; [`ParameterError::NoCurve`]; [`FeatureError::Sketch`] if an entity gives no curve;
+    /// [`ParameterError::PlaneUndetermined`].
     ///
     /// # Cost
-    /// The resolution of the source and, for a face, a box of it, O(lanes of the face); O(1) otherwise.
+    /// The resolution of the references and, for a face, a box of it, O(lanes of the face); for a curve a projection
+    /// onto it; O(1) otherwise.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let PlaneDefinition::Offset { distance, reverse, .. } = self.definition;
-        let negative = distance.is_nan()
-            || compare_exact(
-                distance,
-                0.0,
-                "a distance as the user gave it, checked against the rule of the parameter: 0 lies on the source",
-            ) == Ordering::Less;
-        if negative {
-            return Err(FeatureError::Parameter(ParameterError::DistanceNegative { distance }));
-        }
-        let plane = self.source(ctx)?.offset(if reverse { -distance } else { distance });
+        let plane = self.plane(ctx)?;
         ctx.state_mut().push_plane(PlaneEntry {
             name: self.header.name().clone(),
             frame: plane.frame(self.flip),
@@ -167,23 +582,49 @@ impl PlaneFeature {
         Ok(())
     }
 
-    /// Where the distance lies in `ctx`'s input ([`crate::Feature::parameter_locations`]): as
-    /// [`FeatureParameter::Distance`] on the line from the origin of the source (the projection of the origin of the
-    /// world onto it) along its normal, against it with `reverse`, so that the point at the distance is the origin of
-    /// the plane.
+    /// Where the numbers of the plane lie in `ctx`'s input ([`crate::Feature::parameter_locations`]):
+    ///
+    /// - An offset: the distance as [`FeatureParameter::Distance`] on the line from the origin of the source (the
+    ///   projection of the origin of the world onto it) along its normal, against it with `reverse`, so that the point at
+    ///   the distance is the origin of the plane.
+    /// - A plane at an angle: the angle as [`FeatureParameter::Angle`] on the circle about the line through the place
+    ///   on the line, with the reach of the line as its radius, against the direction with `reverse`, so that the point
+    ///   at the angle lies in the plane.
+    /// - The others have no number.
     ///
     /// # Errors
-    /// Those of resolving the source, as for [`PlaneFeature::regenerate`].
+    /// Those of resolving the references, as for [`PlaneFeature::regenerate`].
     ///
     /// # Cost
-    /// That of resolving the source.
+    /// That of resolving the references.
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
-        let PlaneDefinition::Offset { reverse, .. } = self.definition;
-        let source = self.source(ctx)?;
-        let direction = if reverse { -source.normal } else { source.normal };
-        Ok(vec![ParameterLocation {
-            parameter: FeatureParameter::Distance,
-            geometry: ParameterGeometry::linear(source.origin, direction, 1.0),
-        }])
+        let mut inputs = PlaneInputs { ctx, next: 0 };
+        match &self.definition {
+            PlaneDefinition::Offset { base, reverse, .. } => {
+                let source = inputs.plane(base)?;
+                let direction = if *reverse { -source.normal } else { source.normal };
+                Ok(vec![ParameterLocation {
+                    parameter: FeatureParameter::Distance,
+                    geometry: ParameterGeometry::linear(source.origin, direction, 1.0),
+                }])
+            }
+            PlaneDefinition::AtAngle { reverse, .. } => {
+                let (axis, zero) = self.angle_zero(&mut inputs)?;
+                let about = if *reverse { -axis.direction } else { axis.direction };
+                let from = axis.direction.cross(zero) * axis.reach;
+                Ok(ParameterGeometry::angular(axis.place, about, from, 1.0)
+                    .map(|geometry| ParameterLocation {
+                        parameter: FeatureParameter::Angle,
+                        geometry,
+                    })
+                    .into_iter()
+                    .collect())
+            }
+            PlaneDefinition::ThroughPoint { .. }
+            | PlaneDefinition::ThreePoints { .. }
+            | PlaneDefinition::NormalToLine { .. }
+            | PlaneDefinition::NormalToCurve { .. }
+            | PlaneDefinition::Middle { .. } => Ok(Vec::new()),
+        }
     }
 }

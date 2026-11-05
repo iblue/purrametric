@@ -21,6 +21,7 @@ describe('the questions about a view', () => {
             feature: 20,
             frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
             curves: [],
+            points: [],
             regions: [{ name: 21, positions: empty, triangles: new Uint32Array(0) }],
           },
         ],
@@ -57,7 +58,13 @@ describe('viewObjects', () => {
       vertices: [{ vertex: 40, index: 0 }],
     };
     const frame = { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const };
-    const sketch = { feature: 5, frame, curves: [{ entity: 50, curve: null, polyline: empty }], regions: [] };
+    const sketch = {
+      feature: 5,
+      frame,
+      curves: [{ entity: 50, curve: null, polyline: empty }],
+      points: [],
+      regions: [],
+    };
     const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] })));
     expect(objects.get(1)).toEqual({ kind: 'face', bodies: new Set([9]) });
     expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });

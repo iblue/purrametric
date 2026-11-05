@@ -5,7 +5,10 @@
 use pm_analysis::prelude::*;
 use pm_geometry::{Frame, Surface};
 use pm_naming::{EntityKind, Reference};
-use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3, equal_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify, compare_with_tolerance,
+    equal_exact, larger_exact, largest_exact,
+};
 use pm_oriented_geometry::prelude::*;
 
 use crate::error::{FeatureError, ParameterError};
@@ -56,7 +59,42 @@ impl BasePlane {
     pub fn frame(self, flip: bool) -> Frame {
         self.chosen().frame(flip)
     }
+
+    /// The base plane whose normal lies nearest to `direction`, either way. Where several lie equally near, within the
+    /// angular resolution, Front goes before Right and Right before Top: a fixed order, so that the choice does not
+    /// follow the rounding of the direction.
+    ///
+    /// # Preconditions
+    /// `direction` has length 1.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn nearest(direction: Vec3) -> BasePlane {
+        let planes: [(f64, BasePlane); 3] = [BasePlane::Front, BasePlane::Right, BasePlane::Top]
+            .map(|plane| (direction.dot(plane.normal()).abs(), plane));
+        let nearest = largest_exact(
+            planes.iter().map(|p| p.0),
+            0.0,
+            "the cosines to the base planes, of which the largest is the nearest; a tie changes nothing",
+        );
+        // No cosine lies above the largest: Greater does not occur, and those within the angular resolution of it are
+        // equally near, of which the fixed order takes the first.
+        planes
+            .iter()
+            .find(|p| match compare_with_tolerance(p.0, nearest, ANGULAR_RESOLUTION) {
+                Comparison::Less => false,
+                Comparison::Within | Comparison::Greater => true,
+            })
+            .expect("one is nearest")
+            .1
+    }
 }
+
+/// The extent over which a construction plane decides whether its normal is parallel to Z, in mm: the extent at which
+/// the linear resolution is the angular resolution, so that the decision comes down to an angle. A plane without a face
+/// has no extent of its own, and one taken from the objects that define it would make the same plane decide differently
+/// by how it was made. Depends on the linear and the angular resolution.
+pub(crate) const PLANE_EXTENT: f64 = LINEAR_RESOLUTION / ANGULAR_RESOLUTION;
 
 /// A plane as the rule for the frame of a sketch needs it: its unit normal as the chosen object has it, its origin
 /// (the projection of the origin of the world onto it) and whether the normal counts as parallel to Z.
@@ -101,6 +139,69 @@ impl ChosenPlane {
         }
     }
 
+    /// The plane with the unit normal `normal` through the point `point`, made from no face: "parallel to Z" is decided
+    /// over [`PLANE_EXTENT`].
+    ///
+    /// # Preconditions
+    /// `normal` has length 1.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn free(point: Vec3, normal: Vec3) -> ChosenPlane {
+        let parallel_to_z = normal.is_parallel_within(Vec3::Z, PLANE_EXTENT, LINEAR_RESOLUTION);
+        ChosenPlane::through(point, normal, parallel_to_z)
+    }
+
+    /// The plane through the points `a`, `b`, `c`, its normal (c − a) × (b − a); none if they lie on one line within the
+    /// linear resolution.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn through_points(a: Vec3, b: Vec3, c: Vec3) -> Option<ChosenPlane> {
+        let (ab, ac) = (b - a, c - a);
+        let longest = larger_exact(
+            ab.length(),
+            ac.length(),
+            "the longer of two sides, the lever of the test below; a tie changes nothing",
+        );
+        let normal = ac.cross(ab);
+        // The area of the parallelogram over the longer side is the distance of the other point from its line.
+        let on_one_line = match classify(normal.length(), LINEAR_RESOLUTION * longest) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if on_one_line {
+            return None;
+        }
+        Some(ChosenPlane::free(a, normal.normalized()?))
+    }
+
+    /// The plane between this plane and `other`:
+    ///
+    /// - **Parallel**, within the angular resolution, either way: halfway between them, with the normal of this plane.
+    /// - **Crossing:** through their line of intersection, bisecting them: the normal is that of this plane less that of
+    ///   `other`, with `other_bisector` their sum, the two planes that do so.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn between(&self, other: &ChosenPlane, other_bisector: bool) -> ChosenPlane {
+        let (n, m) = (self.normal, other.normal);
+        if n.is_parallel_within(m, PLANE_EXTENT, LINEAR_RESOLUTION) {
+            let gap = (other.origin - self.origin).dot(n);
+            return ChosenPlane {
+                origin: self.origin + n * (gap / 2.0),
+                ..*self
+            };
+        }
+        let across = n.cross(m);
+        let (d, e) = (self.origin.dot(n), other.origin.dot(m));
+        let point = (m.cross(across) * d + across.cross(n) * e) * (1.0 / across.dot(across));
+        let normal = (if other_bisector { n + m } else { n - m })
+            .normalized()
+            .expect("the normals of crossing planes are neither equal nor opposite");
+        ChosenPlane::free(point, normal)
+    }
+
     /// The same plane moved by `distance` along its normal; the origin moves along the normal and stays the
     /// projection of the origin of the world, parallel to Z as before, because the normal stays.
     ///
@@ -140,6 +241,38 @@ impl ChosenPlane {
             Vec3::Z.cross(normal)
         };
         Frame::new(self.origin, normal, x).expect("the x axis of a sketch is not parallel to its normal")
+    }
+}
+
+/// A point something passes through: the origin of the world, or a vertex or a point of a sketch.
+///
+/// The origin is a value, not an object, as a base plane is: it never changes and needs neither a reference nor a name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PointChoice {
+    /// The origin of the world.
+    Origin,
+    /// A vertex or a point of a sketch, resolved with [`crate::Need::One`].
+    On(Reference),
+}
+
+impl PointChoice {
+    /// The kinds of objects [`PointChoice::On`] takes.
+    pub const KINDS: [EntityKind; 2] = [EntityKind::Vertex, EntityKind::SketchPoint];
+
+    /// The reference of [`PointChoice::On`]; none for the origin.
+    pub fn reference(&self) -> Option<&Reference> {
+        match self {
+            PointChoice::Origin => None,
+            PointChoice::On(reference) => Some(reference),
+        }
+    }
+
+    /// The reference of [`PointChoice::On`] to write, when it is refreshed; none for the origin.
+    pub(crate) fn reference_mut(&mut self) -> Option<&mut Reference> {
+        match self {
+            PointChoice::Origin => None,
+            PointChoice::On(reference) => Some(reference),
+        }
     }
 }
 
@@ -309,6 +442,77 @@ mod tests {
         let base = front.frame(false);
         assert_eq!(axes(&frame), axes(&base));
         assert_eq!(frame.origin(), base.origin() + front.normal * 7.0);
+    }
+
+    #[test]
+    fn the_nearest_base_plane_follows_the_largest_cosine_and_a_fixed_order_at_ties() {
+        assert_eq!(BasePlane::nearest(-Vec3::Z), BasePlane::Top);
+        assert_eq!(BasePlane::nearest(-Vec3::X), BasePlane::Right);
+        assert_eq!(BasePlane::nearest(Vec3::Y), BasePlane::Front);
+        let unit = |x, y, z| Vec3::new(x, y, z).normalized().expect("not zero");
+        assert_eq!(BasePlane::nearest(unit(1.0, 0.0, 2.0)), BasePlane::Top);
+        assert_eq!(BasePlane::nearest(unit(1.0, 1.0, 0.0)), BasePlane::Front);
+        assert_eq!(BasePlane::nearest(unit(1.0, 0.0, 1.0)), BasePlane::Right);
+        assert_eq!(BasePlane::nearest(unit(0.0, 1.0, 1.0)), BasePlane::Front);
+        assert_eq!(BasePlane::nearest(unit(1.0, 1.0, 1.0)), BasePlane::Front);
+    }
+
+    #[test]
+    fn three_points_give_a_plane_unless_they_lie_on_one_line() {
+        let plane = ChosenPlane::through_points(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a plane");
+        assert_eq!(plane.normal, -Vec3::Z, "the normal is (c - a) x (b - a)");
+        assert!(plane.parallel_to_z);
+        let flipped = ChosenPlane::through_points(Vec3::ZERO, Vec3::Y, Vec3::X).expect("a plane");
+        assert_eq!(flipped.normal, Vec3::Z, "the order of the points turns it");
+        let shifted = Vec3::new(1.0, 2.0, 3.0);
+        let high = ChosenPlane::through_points(shifted, shifted + Vec3::X, shifted + Vec3::Y).expect("a plane");
+        assert_eq!(high.origin, Vec3::new(0.0, 0.0, 3.0));
+        assert_eq!(ChosenPlane::through_points(Vec3::ZERO, Vec3::X, Vec3::X * 2.0), None);
+        assert_eq!(
+            ChosenPlane::through_points(Vec3::ZERO, Vec3::X * 100.0, Vec3::X * 50.0 + Vec3::Y * 1e-9),
+            None,
+            "a point off the line by less than the resolution is on it"
+        );
+        assert_eq!(ChosenPlane::through_points(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO), None);
+    }
+
+    #[test]
+    fn a_plane_between_parallel_planes_lies_halfway_with_the_normal_of_the_first() {
+        let low = BasePlane::Top.chosen();
+        let high = low.offset(10.0);
+        let middle = low.between(&high, false);
+        assert_eq!(middle.origin, Vec3::new(0.0, 0.0, 5.0));
+        assert_eq!(middle.normal, Vec3::Z);
+        let opposite = ChosenPlane::through(Vec3::new(0.0, 0.0, 10.0), -Vec3::Z, true);
+        let other_way = opposite.between(&low, false);
+        assert_eq!(
+            (other_way.origin, other_way.normal),
+            (Vec3::new(0.0, 0.0, 5.0), -Vec3::Z)
+        );
+    }
+
+    #[test]
+    fn a_plane_between_crossing_planes_bisects_them_through_their_line() {
+        let top = ChosenPlane::through(Vec3::new(0.0, 0.0, 2.0), Vec3::Z, true);
+        let right = ChosenPlane::through(Vec3::new(3.0, 0.0, 0.0), Vec3::X, false);
+        let on_line = Vec3::new(3.0, 7.0, 2.0);
+        for (other, expected) in [(false, Vec3::new(-1.0, 0.0, 1.0)), (true, Vec3::new(1.0, 0.0, 1.0))] {
+            let middle = top.between(&right, other);
+            let normal = expected.normalized().expect("not zero");
+            assert!(middle.normal.dist(normal) < 1e-12, "{middle:?}");
+            assert!((on_line - middle.origin).dot(middle.normal).abs() < 1e-12, "{middle:?}");
+            assert!(!middle.parallel_to_z);
+        }
+    }
+
+    #[test]
+    fn the_point_of_a_choice_has_a_reference_only_on_an_object() {
+        assert_eq!(PointChoice::Origin.reference(), None);
+        let vertex = Reference::restore(
+            EntityKind::Vertex,
+            pm_naming::Name::numbered(None, pm_naming::Token::Sketch, 1),
+        );
+        assert_eq!(PointChoice::On(vertex.clone()).reference(), Some(&vertex));
     }
 
     #[test]

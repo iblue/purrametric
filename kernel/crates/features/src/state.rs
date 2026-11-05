@@ -4,15 +4,18 @@
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::{Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
-use pm_numerics::{Box3, Transform, equal_exact};
+use pm_numerics::{Box3, Transform, Vec3, equal_exact};
 use pm_sketch::{Region, Sketch, SketchObject};
 use pm_topology::{BodyId, World};
 
-use crate::error::FeatureWarning;
+use crate::error::{FeatureError, FeatureWarning};
 use crate::index::NameIndex;
 use crate::reference::Located;
+
+/// A curve in space with the range of its parameter that is meant, from its start to its end.
+pub(crate) type RangedCurve = (Curve, f64, f64);
 
 /// A solved sketch in a state, with its regions.
 ///
@@ -393,6 +396,44 @@ impl State {
                     b.union(&segment.curve.transformed(&into).bounding_box(segment.t0, segment.t1))
                 }))
             }
+        }
+    }
+
+    /// The point of a vertex or a point of a sketch in space; none for another object.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn point_of(&self, object: Located) -> Option<Vec3> {
+        match object {
+            Located::Vertex(v) => Some(self.world.vertex(v).point()),
+            Located::SketchPoint(s, p) => {
+                let sketch = &self.sketch_at(s).sketch;
+                Some(sketch.frame().to_world().apply_point(sketch.point(p).position))
+            }
+            _ => None,
+        }
+    }
+
+    /// The curve of an edge or of an entity of a sketch in space, with its range, from the start of a line of a sketch to
+    /// its end; none for another object and for a point entity.
+    ///
+    /// # Errors
+    /// [`FeatureError::Sketch`] if the entity gives no curve at its solved position.
+    ///
+    /// # Cost
+    /// O(1), a clone of a shared curve.
+    pub(crate) fn curve_of(&self, object: Located) -> Result<Option<RangedCurve>, FeatureError> {
+        match object {
+            Located::SketchEntity(s, e) => {
+                let sketch = &self.sketch_at(s).sketch;
+                let curve = sketch.entity_curve(e).map_err(FeatureError::Sketch)?;
+                Ok(curve.map(|c| (c.curve.transformed(&sketch.frame().to_world()), c.t0, c.t1)))
+            }
+            Located::Edge(e) => {
+                let edge = self.world.edge(e);
+                Ok(Some((edge.curve().clone(), edge.t0(), edge.t1())))
+            }
+            _ => Ok(None),
         }
     }
 

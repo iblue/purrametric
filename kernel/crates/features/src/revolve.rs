@@ -15,7 +15,7 @@ use pm_numerics::{
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
-use crate::reference::{Located, Need};
+use crate::reference::Need;
 use crate::regeneration::Regeneration;
 use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
 
@@ -238,16 +238,7 @@ impl RevolveFeature {
         }
         let resolution = ctx.resolve(index, kind, Need::One)?;
         let hit = resolution.hits[0];
-        let curve = match hit {
-            Located::SketchEntity(sketch, entity) => {
-                let entry = ctx.input().sketch_at(sketch);
-                let curve = entry.sketch.entity_curve(entity).map_err(FeatureError::Sketch)?;
-                curve.map(|c| c.curve.transformed(&entry.sketch.frame().to_world()))
-            }
-            Located::Edge(edge) => Some(ctx.input().world().edge(edge).curve().clone()),
-            _ => panic!("a reference to an entity or an edge resolves to one"),
-        };
-        let Some(Curve::Line(line)) = curve else {
+        let Some((Curve::Line(line), ..)) = ctx.input().curve_of(hit)? else {
             return Err(FeatureError::Parameter(ParameterError::AxisNotStraight {
                 axis: ctx.input().name_of(hit),
             }));

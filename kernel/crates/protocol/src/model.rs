@@ -170,6 +170,19 @@ pub struct SketchDisplay {
     pub curves: Vec<SketchCurveView>,
     /// The regions, in world coordinates.
     pub regions: Vec<RegionView>,
+    /// The points, also of construction geometry, which other features may pass through.
+    pub points: Vec<SketchDisplayPoint>,
+}
+
+/// A point of a solved sketch, as the model view shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchDisplayPoint {
+    /// The point.
+    pub point: NameId,
+    /// Where it lies, in world coordinates.
+    pub position: [f64; 3],
 }
 
 /// A construction plane of the state, as the model view shows it.

@@ -120,6 +120,8 @@ export interface ViewGeometry {
   readonly vertices: readonly PickPoint[];
   readonly regions: readonly PickMesh[];
   readonly curves: readonly PickPolyline[];
+  /** The points of the sketches, also of construction geometry, which other features may pass through. */
+  readonly sketchPoints: readonly PickPoint[];
   readonly slots: SlotTable;
   /** The construction planes, drawn and picked with the base planes (see `PlaneShape`). */
   readonly planes: readonly Revived<PlaneDisplay>[];
@@ -269,6 +271,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   }
   const regions: PickMesh[] = [];
   const curves: PickPolyline[] = [];
+  const sketchPoints: PickPoint[] = [];
   let regionCorners = 0;
   for (const sketch of view.sketches) {
     for (const region of sketch.regions) {
@@ -291,6 +294,11 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       }
       curves.push({ name: curve.entity, points: curve.polyline });
       bounds.addPoints(curve.polyline);
+    }
+    if (selected === undefined || selected.has(sketch.feature)) {
+      for (const { point, position } of sketch.points) {
+        sketchPoints.push({ name: point, point: position });
+      }
     }
   }
   const regionVertices = new Float32Array(regionCorners * SLOT_VERTEX_STRIDE);
@@ -325,6 +333,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     vertices,
     regions,
     curves,
+    sketchPoints,
     slots: new SlotTable(names, Uint8Array.from(materials)),
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     faceBounds: faceBounds.build(),

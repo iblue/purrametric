@@ -168,13 +168,14 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
       return parameter.type;
     case 'radius':
     case 'distance':
+    case 'angle':
       return null;
   }
 }
 
 /** The lengths of an extrusion: of each blind end, or the total of a symmetric extent. */
 export const EXTRUDE_MEASURES: FeatureMeasures<ExtrudeSpec> = {
-  unit: 'length',
+  unit: () => 'length',
   value({ extent }, parameter) {
     if (parameter.type === 'extent' && extent.type === 'symmetric') {
       return extent.length;

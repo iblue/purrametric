@@ -20,16 +20,20 @@ export type FeatureKind = Spec['type'];
 /** The parameters of one kind of feature. */
 export type SpecOf<K extends FeatureKind> = Extract<Spec, { readonly type: K }>;
 
-/** An item of a selection field: a named object of the model, or a base plane. */
+/** An item of a selection field: a named object of the model, a base plane, or the origin of the world. */
 export type PickedItem =
-  { readonly kind: 'name'; readonly name: NameId } | { readonly kind: 'basePlane'; readonly plane: BasePlane };
+  | { readonly kind: 'name'; readonly name: NameId }
+  | { readonly kind: 'basePlane'; readonly plane: BasePlane }
+  | { readonly kind: 'origin' };
 
 /**
  * An object picked for a selection field, in the 3D view or in the feature tree: a named object of the model with its
- * kind, or a base plane. Where it was hit does not count; a hit of the viewer is one.
+ * kind, a base plane or the origin of the world. Where it was hit does not count; a hit of the viewer is one.
  */
 export type PickedObject =
-  { readonly kind: ModelPickKind; readonly name: NameId } | { readonly kind: 'basePlane'; readonly plane: BasePlane };
+  | { readonly kind: ModelPickKind; readonly name: NameId }
+  | { readonly kind: 'basePlane'; readonly plane: BasePlane }
+  | { readonly kind: 'origin' };
 
 /**
  * A field of a page that takes objects picked in the 3D view, on parameters of type `S`. Generic in the parameters
@@ -67,8 +71,8 @@ export interface SpecField<S> {
  * gives them when it tells where they lie (`FeatureParameter`, with the preview).
  */
 export interface FeatureMeasures<S> {
-  /** Whether they are lengths or angles; every number of a kind is of one unit. */
-  readonly unit: ExpressionUnit;
+  /** Whether a number on the wire is a length or an angle. */
+  unit(parameter: Revived<FeatureParameter>): ExpressionUnit;
   /** The value of a number on the wire, or none if the parameters do not have it now (e.g. an end up to a vertex). */
   value(spec: S, parameter: Revived<FeatureParameter>): number | null;
   /**
@@ -164,14 +168,14 @@ export function nameItems(names: readonly NameId[]): readonly PickedItem[] {
   return names.map((name) => ({ kind: 'name', name }));
 }
 
-/** The name an item stands for, or none for a base plane. */
+/** The name an item stands for, or none for a base plane and the origin. */
 export function itemName(item: PickedItem): NameId | null {
   return item.kind === 'name' ? item.name : null;
 }
 
-/** The name of a picked object of one of `kinds`, or none for any other object and for a base plane. */
+/** The name of a picked object of one of `kinds`, or none for any other object, a base plane and the origin. */
 function namedOfKinds(kinds: readonly PickKind[]): (hit: PickedObject) => NameId | null {
-  return (hit) => (hit.kind !== 'basePlane' && kinds.includes(hit.kind) ? hit.name : null);
+  return (hit) => (hit.kind !== 'basePlane' && hit.kind !== 'origin' && kinds.includes(hit.kind) ? hit.name : null);
 }
 
 /**

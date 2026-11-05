@@ -51,6 +51,9 @@ function picked(hit: PickHit | null): string {
   if (hit.kind === 'basePlane') {
     return `basePlane ${hit.plane}`;
   }
+  if (hit.kind === 'origin') {
+    return 'origin';
+  }
   if (hit.kind === 'debug') {
     const object = hit.object === null ? '' : ` ${hit.object.kind} ${hit.object.index}`;
     return `debug ${hit.value}.${hit.shape}${object}`;
@@ -77,6 +80,17 @@ describe('pick', () => {
     expect(hit?.point[1]).toBeCloseTo(10, 4);
     const farther = screen(TOP, [0, 10 - (EDGE_PICK_RADIUS + 1) * 0.1, 20]);
     expect(picked(pick(geometry, [], null, ALL, camera(TOP), farther, true))).toBe('face 11');
+  });
+
+  it('takes a point of a sketch and the origin only if asked for, before a vertex', () => {
+    const sketch = { ...squareSketch(100, 101, [], 5, 20), points: [{ point: 106, position: [10, 10, 20] as Vec3 }] };
+    const withPoint = geometryOf({ bodies: [body], faces, sketches: [sketch] });
+    const points: ReadonlySet<PickKind> = new Set([...ALL, 'sketchPoint', 'origin']);
+    const at = screen(TOP, [10, 10, 20]);
+    expect(picked(pick(withPoint, [], null, points, camera(TOP), at, true))).toBe('sketchPoint 106');
+    expect(pick(withPoint, [], null, ALL, camera(TOP), at, true)?.kind).toBe('vertex');
+    expect(picked(pick(geometry, [], null, points, camera(TOP), screen(TOP, [0, 0, 20]), true))).toBe('origin');
+    expect(picked(pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [0, 0, 20]), true))).toBe('face 11');
   });
 
   it('prefers a vertex near the pointer to its edges', () => {

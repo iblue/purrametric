@@ -109,7 +109,7 @@ export function pageMarks(state: Pick<AppState, 'mode'>): readonly ParameterMark
     }
     return answer.parameters.flatMap(({ parameter, geometry }) => {
       const value = measures.value(spec, parameter);
-      return value === null ? [] : [{ parameter, geometry, unit: measures.unit, value }];
+      return value === null ? [] : [{ parameter, geometry, unit: measures.unit(parameter), value }];
     });
   });
 }

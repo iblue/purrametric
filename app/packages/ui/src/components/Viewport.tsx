@@ -456,7 +456,7 @@ function useContextMenu(viewer: Viewer | null) {
       }
       const state = app.store.getState();
       const hit = state.mode.kind === 'model' ? (viewer?.pick(pointerInput(event).screen) ?? null) : null;
-      const on = hit === null || hit.kind === 'debug' ? null : hit;
+      const on = hit === null || hit.kind === 'debug' || hit.kind === 'origin' ? null : hit;
       const offered = on === null ? [] : placementCommands(state, on);
       const target = offered.length > 0 ? on : null;
       if (target !== null && target.kind !== 'basePlane') {

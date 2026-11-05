@@ -62,6 +62,7 @@ export class ViewState {
       for (const sketch of this.view.sketches) {
         names.add(sketch.feature);
         for (const curve of sketch.curves) names.add(curve.entity);
+        for (const point of sketch.points) names.add(point.point);
         for (const region of sketch.regions) names.add(region.name);
       }
       for (const plane of this.view.planes) names.add(plane.name);

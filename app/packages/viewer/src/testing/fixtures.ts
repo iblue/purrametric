@@ -121,6 +121,7 @@ export function squareSketch(
   return {
     feature,
     frame: { ...WORLD_FRAME, origin: [0, 0, z] },
+    points: [],
     curves: curves.map((entity, i) => ({
       entity,
       curve: 'line',
