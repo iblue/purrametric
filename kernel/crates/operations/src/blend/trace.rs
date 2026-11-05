@@ -2764,11 +2764,20 @@ fn change_supports(
         let piece = &traced[i];
         if piece.contacts[1 - change.side].is_none() {
             // The walk beyond starts its balls from both contact points on curves of their supports; a band trimmed at
-            // its apex has none there, and its trim would have to go on with the new support.
-            return Err(BlendError::Unsupported(match piece.apex {
+            // its apex has none there, and its trim would have to go on with the new support. A ball at a pole stands on
+            // the axis and has nowhere to roll along an edge the table sends it along, not named by the caller: the sphere
+            // goes on and the face beyond grows or shrinks up to it, as the reference of library part 00009641 has it
+            // for a peg of r = 1 rounded with r = 1 whose wall the cylinder around it leaves shorter than the radius.
+            let failure = BlendError::Unsupported(match piece.apex {
                 Some(_) => BlendUnsupported::Fold(piece.edge),
                 None => BlendUnsupported::Surface(piece.edge),
-            }));
+            });
+            return match change.rolls_on {
+                Some(edge) if options.overflow.notch && !options.cliff_edges.contains(&edge) => {
+                    Ok(Some((edge, failure)))
+                }
+                Some(_) | None => Err(failure),
+            };
         }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
@@ -4479,8 +4488,7 @@ impl<'w> Builder<'w> {
     /// Rejected: telling the double cuts apart in C2, which would answer the question on both layers and pick one.
     ///
     /// # Errors
-    /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range;
-    /// [`BlendUnsupported::Surface`] for a pole on a piece with an end that is no joint.
+    /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range.
     #[allow(
         clippy::too_many_arguments,
         reason = "what phase B knows about the ends of the piece before it exists"
@@ -4547,23 +4555,18 @@ impl<'w> Builder<'w> {
                 self.bounded.insert((edge, k), limit);
             }
         }
-        // A pole closes a ring piece, and between two joints it is the corner where the cross curves of both meet. At
-        // any other end the sheet would reach beyond the pole, or close at it, in a way no cap decides yet.
-        let closes_at_pole = ends
-            .iter()
-            .all(|end| matches!(end, PieceEnd::Around | PieceEnd::Joint(..)));
         let contact = |side: SupportSide, (u0, u1): (f64, f64)| {
             // Beyond the apex the band is trimmed: the side has no contact curve, its rim is the apex, where the cross
             // curves at both joints meet ([`trimmed_folds`]).
             if blend.apex.is_some_and(|a| a.side == side) {
                 return Ok(None);
             }
+            // A pole closes a ring piece, and elsewhere it is the corner where the cross curves at both ends of the piece
+            // meet, also at an end that reaches on beyond a vertex: the faces that cap the blend there cut the sphere as any
+            // other surface (the round of the rim of a bar of width 2 r whose end a wall absorbs up to the pole, library
+            // part 00690153).
             if blend.blended.pole(side).is_some() {
-                return if closes_at_pole {
-                    Ok(None)
-                } else {
-                    Err(BlendError::Unsupported(BlendUnsupported::Surface(edge)))
-                };
+                return Ok(None);
             }
             blend
                 .blended
@@ -7708,6 +7711,12 @@ impl<'w> Builder<'w> {
                 // side. At a pole the ball touches the support in that point alone, which has to lie on it; an apex
                 // touches nothing.
                 if piece.apex_on(side).is_none() && !on_support(self.world, piece.contact_at_end(side, 0)) {
+                    eprintln!(
+                        "SITE loop_of side {side} at {:?} contact_at_end {:?} support {:?}",
+                        piece.contact_at_end(side, 0),
+                        piece.supports,
+                        piece.range
+                    );
                     return Err(BlendError::Unsupported(BlendUnsupported::Surface(piece.edge)));
                 }
                 continue;

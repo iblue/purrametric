@@ -1,19 +1,17 @@
-description = "A thick ring of radii 20 and 72.5, its rims rounded with r = 15, with a slot-shaped boss added on the round; its foot rounded with r = 2. There a piece with a pole has an end that is no joint. Up to r = 1 it builds."
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.Surface"
+description = "A thick ring of radii 20 and 72.5, its rims rounded with r = 15, with a slot-shaped boss added on the round; its foot rounded with r = 2. There a piece with a pole has an end that is no joint: the sphere of the arc of the slot has its pole on the wall of the ring, which cuts it. Library part 00690153, the audit of which holds the result against the reference."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 14
-edges = 25
-vertices = 12
+faces = 16
+edges = 29
+vertices = 14
 genus = 1
-volume = 1013042.178019192
-area = 64349.38851205298
-centroid = [0.000000000004742479548595356, -0.08790001120075941, 0.03518164764420284]
+# Checked against the reference by the audit of the library (part 00690153): volume, area and centroid within its
+# tolerances. Before this round failed these were the figures of the state before Fillet 2.
+volume = 1013033.5750153516
+area = 64340.33302036142
+centroid = [0.0000000000008388301052277931, -0.0872745274627954, 0.035177924784593806]
 
 [budget.time_ms]
 "Fillet 1" = 30

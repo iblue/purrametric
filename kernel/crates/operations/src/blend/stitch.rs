@@ -3210,6 +3210,28 @@ fn reroute(
                         _ => return Err(BlendError::Unclosed(c)),
                     }
                 }
+                // Several holes of the face lie in strips, each closed by a ring of its own (pegs on one wall, each
+                // rounded around its rim, the sphere of each cutting the wall in a ring about the peg): that of this hole
+                // is the ring nearest to it.
+                ref several if several.iter().all(|&k| k < n) => {
+                    let rim = world.lane(from).edge();
+                    let on_rim = rim.curve().eval((rim.t0() + rim.t1()) / 2.0);
+                    let nearest = several.iter().copied().min_by(|&p, &q| {
+                        let distance = |k: usize| cuts[k].curve.project(on_rim, cuts[k].t0, cuts[k].t1).1;
+                        compare_exact(
+                            distance(p),
+                            distance(q),
+                            "distances of rings from a hole, the nearest of which closes it; a tie keeps the first",
+                        )
+                    });
+                    let Some(k) = nearest else {
+                        return Err(BlendError::Unclosed(c));
+                    };
+                    vec![(
+                        k,
+                        keeps_left(world, traced, c, &cuts[k]).ok_or(BlendError::Unclosed(c))? != grows(k),
+                    )]
+                }
                 _ => return Err(BlendError::Unclosed(c)),
             }
         } else if kind == Gap::Unanchored {
