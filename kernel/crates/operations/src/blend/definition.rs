@@ -10,7 +10,7 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval, Surface};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
+    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, largest_exact,
     part_bounds,
 };
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
@@ -248,6 +248,12 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
 /// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
 fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
+    continues_within(world, e, f, v, radius, None)
+}
+
+/// [`continues`], with a kink of up to `within` at `v` taken as tangent: between the tangents of `e` and `f`, and at
+/// every other edge at `v` that would have to be smooth.
+fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, within: Option<f64>) -> bool {
     let (ea, fa) = (world.edge(e), world.edge(f));
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
@@ -260,10 +266,15 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
         _ => return false,
     };
     let lever = radius / cos(phi / 2.0);
-    let allowed = larger_exact(
-        world.vertex(v).tolerance() / lever,
-        ANGULAR_RESOLUTION,
-        "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
+    let allowed = largest_exact(
+        [
+            world.vertex(v).tolerance() / lever,
+            ANGULAR_RESOLUTION,
+            within.unwrap_or(0.0),
+        ],
+        0.0,
+        "an angle of the tolerance, the angular resolution and the kink admitted, the largest of which holds; a tie \
+         changes nothing",
     );
     match classify(de.angle(-df), allowed) {
         // Within the angle the tolerance allows, the tangents continue each other. An angle is not negative.
@@ -276,7 +287,15 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
     let smooth_at_joint = |edge: EdgeRef<'_>| {
         edge.is_smooth() || {
             let (t, _) = edge.leaving(v);
-            edge.lanes().count() == 2 && !edge.is_slit() && edge.convexity(t) == Convexity::Smooth
+            edge.lanes().count() == 2
+                && !edge.is_slit()
+                && match edge.convexity(t) {
+                    Convexity::Smooth => true,
+                    // At exactly the angle the kink is admitted, as it is for the tangents of the chain above.
+                    Convexity::Convex(a) | Convexity::Concave(a) => within.is_some_and(|within| {
+                        compare_with_tolerance(a, within, ANGULAR_RESOLUTION) != Comparison::Greater
+                    }),
+                }
         }
     };
     let smooth_neighbours = |face: FaceId| {
@@ -307,6 +326,39 @@ fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> b
         .vertex(v)
         .edges()
         .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
+}
+
+/// The largest kink at a vertex over which a blend with propagation goes on along the next edge, in radians: 5 degrees,
+/// between the tangents of both edges and across the edge between their side faces.
+///
+/// Decision: propagation asks a wider question than whether two edges form one chain. The rounds of edges that meet at
+/// such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the second edge is
+/// rounded although it was not named, as the library shows. Library parts 00735595 (2.2 degrees) and 00480438 (3.0 and
+/// 3.6 degrees) were built with these edges rounded, their volumes and areas then agreeing with the reference to the
+/// tolerance of its figures; library part 00326008 (16.2 degrees) was built with the next edge sharp. So the true
+/// limit lies between 3.6 and 16.2 degrees and no part tells where: this is a round value just above the lower bound,
+/// which rounds no more than the evidence asks for. Rejected: naming the unnamed edges in the translation of the
+/// programs, which would hide a rule of the operation from every other caller; raising the exact tolerance of a
+/// tangent, which would fuse the rounds at the kink into one chain, and the mitre the reference shows would be lost.
+const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
+
+/// Whether propagation goes on from `e` along `f` at their common vertex `v`: `f` continues the chain ([`continues`]),
+/// or their tangents really kink at `v` by no more than [`PROPAGATION_ANGLE`]. A tangent join with a side edge that is
+/// not smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
+///
+/// # Cost
+/// O(edges at `v`) measures of an opening.
+fn propagates(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
+    if continues(world, e, f, v, radius) {
+        return true;
+    }
+    let (_, de) = world.edge(e).leaving(v);
+    let (_, df) = world.edge(f).leaving(v);
+    match classify(de.angle(-df), world.vertex(v).tolerance() / radius) {
+        // An angle is not negative. Within the tolerance the tangents continue each other, and `continues` has decided.
+        Comparison::Less | Comparison::Within => false,
+        Comparison::Greater => continues_within(world, e, f, v, radius, Some(PROPAGATION_ANGLE)),
+    }
 }
 
 /// Whether two surfaces are one support of a blend of the radius `radius`: equal, or planes that coincide within `tol`
@@ -353,7 +405,7 @@ fn grow(
                 .vertex(v)
                 .edges()
                 .map(|f| f.id())
-                .filter(|&f| f != e && !edges.contains_key(&f) && continues(world, e, f, v, blended.radius))
+                .filter(|&f| f != e && !edges.contains_key(&f) && propagates(world, e, f, v, blended.radius))
                 .collect();
             let [f] = candidates[..] else {
                 continue;

@@ -1,0 +1,12 @@
+description = "Library parts 00735595 and 00480438 in small: a prism 10 high whose upper side kinks by 3 degrees in the middle, the upper rim of its left half rounded with r = 2 and propagation. The rim of the right half is rounded as well, the rounds meeting in a mitre. By hand the wedge of area (1 - pi/4) r^2 runs along each half of length L = 50 / cos(1.5 degrees): the mitre shortens it inside by as much as the slanted end at the side lengthens it, so the volume is 10 (100 * 30 + 50 h) - 2 (1 - pi/4) r^2 L = 30568.7779, h = 50 tan(1.5 degrees)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 30568.777879029396
+area = 8643.68483693253
+centroid = [50.0, 15.287860289665469, 4.987209514192983]
