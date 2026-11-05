@@ -1,19 +1,18 @@
-description = "A link of two eyes, of radii 30 and 15 around bores of half that, joined by two tangent lines, 20 high, with the edges of its end face rounded with r = 5. From r = 4.25 the closed contact curve of a rim of a bore meets another one. Up to r = 3.5 it builds."
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Ring"
+# Checked: a height field over the plan of the link (20 less the drop of the deepest round at each point, sampled every
+# 0.03 mm) gives volume 68016.65, centroid x 17.1975 and z 9.7155. The difference is the small mitre at the reflex corner
+# where a line leaves the large eye, which the height field rounds.
+description = "A link of two eyes, of radii 30 and 15 around bores of half that, joined by two lines, 20 high, with the edges of its end face rounded with r = 5. The wall around the small bore is 7.5 wide, less than twice the radius: the closed contact curve of the rim of that bore crosses those of the outer rounds, is split at the crossings, and the two rounds meet in a ridge."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 8
-edges = 16
-vertices = 8
+faces = 14
+edges = 28
+vertices = 14
 genus = 2
-volume = 70193.90847213345
-area = 15019.337119570477
-centroid = [17.23898786787775, 0.000000000000002014800593197892, 10.000000000000002]
+volume = 68015.03070280212
+area = 14171.083648953023
+centroid = [17.197552872917743, 0.0, 9.715244765818873]
 
 [budget.time_ms]
 "Fillet 1" = 30

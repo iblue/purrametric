@@ -21,12 +21,12 @@ blend.C1 | 12 corners became vertices, 6 edges of the body split at them, 14 cur
 ssi.no-closed-form | torus R=1 r=1 x cylinder r=72.5: no closed form applies to this position
 ssi.region | a = torus R=1 r=1, b = cylinder r=72.5, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -2.356194490192345 }, max: Vec2 { x: 3.704909106531441, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 2 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 0 split, 3 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 0 away, 0 split, 2 leaf, 0 suspicious
 ssi.rim | circle r=1.7071067811865475 along u over [0.9262, 1.8525] at v = 0.7854, f = d ∘ C by closed form, zeros at t = [1.617059]
-ssi.rim | circle r=1.7071067811865475 along u over [0.9262, 2.7787] at v = -0.7854, f = d ∘ C by closed form, zeros at t = [1.617059]
-ssi.rim | circle r=0.29289321881345254 along u over [0.9262, 2.7787] at v = -2.3562, f = d ∘ C by closed form, zeros at t = [1.607306]
+ssi.rim | circle r=1.7071067811865475 along u over [0.9262, 1.8525] at v = -0.7854, f = d ∘ C by closed form, zeros at t = [1.617059]
+ssi.rim | circle r=0.29289321881345254 along u over [0.9262, 1.8525] at v = -2.3562, f = d ∘ C by closed form, zeros at t = [1.607306]
 ssi.rim | circle r=1 along v over [-2.3562, 0.7854] at u = 0.9262, f = d ∘ C by Lipschitz, L = 1.0000 (bound of |C′|), leaf width 1.00e-4
 num.isolate | depth 0: 1 parts of reach h = 1.57080, L·h + ε = 1.57080: 0 excluded, 1 halved, 0 leaves (width 1.00e-4)
 num.isolate | depth 1: 2 parts of reach h = 0.78540, L·h + ε = 0.78540: 1 excluded, 1 halved, 0 leaves (width 1.00e-4)
@@ -43,11 +43,7 @@ num.isolate | depth 4: 4 parts of reach h = 0.09817, L·h + ε = 0.09817: 3 excl
 num.isolate | depth 5: 2 parts of reach h = 0.04909, L·h + ε = 0.04909: 2 excluded, 0 halved, 0 leaves (width 1.00e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim | circle r=1 along v over [-2.3562, -0.7854] at u = 2.7787, f = d ∘ C by Lipschitz, L = 1.0000 (bound of |C′|), leaf width 1.00e-4
-num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 0.78540: 1 excluded, 0 halved, 0 leaves (width 1.00e-4)
-num.places | no place: every part excluded
-ssi.rim-done | zeros at t = []
-ssi.roots | 12 rims of leaves, 3 zeros of the distance along them
+ssi.roots | 8 rims of leaves, 3 zeros of the distance along them
 ssi.clean | 5 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 0.000e0
@@ -122,16 +118,12 @@ ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=1.0000000000000142 r=1 x cylinder r=72.5: no closed form applies to this position
 ssi.region | a = torus R=1.0000000000000142 r=1, b = cylinder r=72.5, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.5633164529416121, y: -2.356194490192345 }, max: Vec2 { x: 3.141592653589786, y: 0.7853981633974482 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 2 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 0 split, 3 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 0 away, 0 split, 2 leaf, 0 suspicious
 ssi.rim | circle r=1.707106781186562 along u over [1.2891, 2.2154] at v = 0.7854, f = d ∘ C by closed form, zeros at t = [1.524533]
-ssi.rim | circle r=1.7071067811865617 along u over [0.3629, 2.2154] at v = -0.7854, f = d ∘ C by closed form, zeros at t = [1.524533]
-ssi.rim | circle r=0.29289321881346675 along u over [0.3629, 2.2154] at v = -2.3562, f = d ∘ C by closed form, zeros at t = [1.534287]
-ssi.rim | circle r=1 along v over [-2.3562, -0.7854] at u = 0.3629, f = d ∘ C by Lipschitz, L = 1.0000 (bound of |C′|), leaf width 1.00e-4
-num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 0.78540: 1 excluded, 0 halved, 0 leaves (width 1.00e-4)
-num.places | no place: every part excluded
-ssi.rim-done | zeros at t = []
+ssi.rim | circle r=1.7071067811865617 along u over [1.2891, 2.2154] at v = -0.7854, f = d ∘ C by closed form, zeros at t = [1.524533]
+ssi.rim | circle r=0.29289321881346675 along u over [1.2891, 2.2154] at v = -2.3562, f = d ∘ C by closed form, zeros at t = [1.534287]
 ssi.rim | circle r=1 along v over [-2.3562, 0.7854] at u = 1.2891, f = d ∘ C by Lipschitz, L = 1.0000 (bound of |C′|), leaf width 1.00e-4
 num.isolate | depth 0: 1 parts of reach h = 1.57080, L·h + ε = 1.57080: 0 excluded, 1 halved, 0 leaves (width 1.00e-4)
 num.isolate | depth 1: 2 parts of reach h = 0.78540, L·h + ε = 0.78540: 0 excluded, 2 halved, 0 leaves (width 1.00e-4)
@@ -148,7 +140,7 @@ num.isolate | depth 2: 2 parts of reach h = 0.39270, L·h + ε = 0.39270: 1 excl
 num.isolate | depth 3: 2 parts of reach h = 0.19635, L·h + ε = 0.19635: 2 excluded, 0 halved, 0 leaves (width 1.00e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.roots | 12 rims of leaves, 3 zeros of the distance along them
+ssi.roots | 8 rims of leaves, 3 zeros of the distance along them
 ssi.clean | 5 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 0.000e0

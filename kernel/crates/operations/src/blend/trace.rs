@@ -23,8 +23,7 @@
 //! chain for the faces there to cut it ([`Builder::cliff_segments`]).
 //!
 //! Deviation: a corner where no sphere fits (the setback patch), a cliff edge at the end of a piece and a ring edge whose contact curve
-//! runs along the boundary of its support or meets the contact curve of another piece fail here with
-//! [`BlendError::Unsupported`]. A ring piece whose support changes along it (its contact curve crosses a smooth edge, or
+//! runs along the boundary of its support fail here with [`BlendError::Unsupported`]. A ring piece whose support changes along it (its contact curve crosses a smooth edge, or
 //! a cliff edge: the round of the foot of a boss near the rim of a block, which rolls along the rim) is opened at a
 //! change ([`open_ring`]) and split as an open piece whose ends are joined to each other. A touch of the boundary of a
 //! support is no overflow: the contact curve stays on the support, with a corner on the edge it touches. A contact
@@ -5345,14 +5344,16 @@ impl<'w> Builder<'w> {
 
     /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support, `Off` beyond it (an
     /// overflow, checked as for an open piece), `OnEdge` on a ring edge of the support ([`on_ring_edge`]), or split
-    /// where it crosses the boundary of its support ([`Builder::ring_segments`]), as a loop of its own, none at a pole
+    /// where it crosses the boundary of its support or meets the contact curve of another piece
+    /// ([`Builder::ring_segments`]), as a loop of its own, none at a pole
     /// inside the support; the two loops run as the sides of an open piece do, the left one along the edge and the right
     /// one against it, both reversed for a concave blend. A loop that a crossing splits comes first: a cut across the
     /// band ends on it, and the piece is split along the first loop of a region.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`]; [`BlendError::Overflow`]; [`BlendUnsupported::Ring`] where a contact curve
-    /// meets the boundary of its support in any other way or meets the contact curve of another piece.
+    /// meets the boundary of its support in any other way, or where a ball rolling along a cliff edge meets the contact
+    /// curve of another piece.
     fn ring_loops(&mut self, (index, piece): (usize, &TracedPiece), meets: &Meets) -> Result<SheetPiece, BlendError> {
         let (a, b) = piece.range;
         let chain = &self.chains[piece.chain];
@@ -5374,18 +5375,19 @@ impl<'w> Builder<'w> {
                 }
                 continue;
             };
-            if meets.contains_key(&(index, side)) {
-                return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
-            }
+            let met = meets.get(&(index, side)).map_or(&[][..], Vec::as_slice);
             // A ball on a cliff edge: its contact curve is that edge, which crosses nothing of the loop it belongs to
             // (as for an open piece, see `changes`). Decision: no crossings asked for it. They lay on the edge along
             // the whole period, and the general intersection of the two coincident curves took 199 ms of the 200 ms of
             // phase B of the rim of a disc rounded beyond its height, to find a touch nobody used.
             let used = if let Some(edge) = piece.rolls_on[side] {
+                if !met.is_empty() {
+                    return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
+                }
                 vec![self.ring_cliff_use(piece, side, edge)?]
             } else {
                 let crossings = self.contact_crossings((index, piece), side)?;
-                if crossings.is_empty() {
+                if crossings.is_empty() && met.is_empty() {
                     let kind = match face.classify(contact.on_support.eval((a + b) / 2.0)) {
                         Containment::Outside => {
                             if let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
@@ -5398,12 +5400,13 @@ impl<'w> Builder<'w> {
                         }
                     };
                     vec![self.contact_or_shared(contact, kind, (a, b), [None, None])]
-                } else if let Some(on_edge) = on_ring_edge(face, piece, contact, &crossings) {
+                } else if let Some(on_edge) = on_ring_edge(face, piece, contact, &crossings).filter(|_| met.is_empty())
+                {
                     let e = self.world.edge(on_edge.0);
                     let range = (e.t0(), e.t1());
                     vec![self.edge_use(&piece.blended.surface, contact, on_edge, range, [None, None])]
                 } else {
-                    self.ring_segments(piece, side, &crossings)?
+                    self.ring_segments(piece, side, &crossings, met)?
                 }
             };
             let split = used.len() > 1;
@@ -5437,9 +5440,11 @@ impl<'w> Builder<'w> {
     }
 
     /// The closed contact curve `side` of a ring piece split at its `crossings` with the boundary of its support, in a
-    /// point each: from the first crossing around the period to it again, each stretch `Contact` inside the support and
-    /// `Off` beyond it, the crossings its corners. Each crossing an overflow, at the end of the chain where its edge
-    /// meets a vertex where the chain ends, as on an open piece.
+    /// point each, and at the places `met` where the contact curve of another piece meets it (B6): from the first place
+    /// around the period to it again, each stretch `Contact` inside the support and `Off` beyond it, the places its
+    /// corners. Each crossing an overflow, at the end of the chain where its edge meets a vertex where the chain ends, as
+    /// on an open piece. Where the rounds of a hole and of a wall nearer than twice the radius overlap, the contact curve
+    /// on their common face is split where it crosses that of the wall, and phase C cuts the band between those corners.
     ///
     /// # Errors
     /// [`BlendError::Overflow`]; [`BlendUnsupported::Overflow`] for a cliff edge; [`BlendUnsupported::Ring`] where a
@@ -5449,6 +5454,7 @@ impl<'w> Builder<'w> {
         piece: &TracedPiece,
         side: usize,
         crossings: &[Crossing],
+        met: &[Meeting],
     ) -> Result<Vec<SheetUse>, BlendError> {
         let (a, b) = piece.range;
         let support = piece.supports[side];
@@ -5456,7 +5462,7 @@ impl<'w> Builder<'w> {
         let contact = piece.contact(side);
         let chain = &self.chains[piece.chain];
         let chain_ends = chain.end_vertices(self.world);
-        let mut places: Vec<(f64, usize)> = Vec::with_capacity(crossings.len());
+        let mut places: Vec<(f64, usize)> = met.iter().map(|m| (m.t, m.corner)).collect();
         for crossing in crossings {
             let crossed = self.crossed_edge(support, contact, crossing, piece.width);
             if !in_a_point(crossing) || crossed.is_smooth() {
@@ -5477,6 +5483,11 @@ impl<'w> Builder<'w> {
                 "parameters along one contact curve, sorted exactly: a tolerance would not be transitive",
             )
         });
+        // A meeting and a crossing at one corner are one place, also across the seam of the period.
+        places.dedup_by_key(|p| p.1);
+        if places.len() > 1 && places[0].1 == places[places.len() - 1].1 {
+            places.pop();
+        }
         let period = b - a;
         let (first, last) = (places[0], places[places.len() - 1]);
         let stretches: Vec<((f64, usize), (f64, usize))> = places

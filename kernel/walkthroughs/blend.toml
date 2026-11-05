@@ -252,12 +252,12 @@ part = "fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it
 stops = [[3.5, "Built"], [5.0, "Operation.Blend.Breakthrough"]]
 
 [[case]]
-id = "unsupported-ring"
+id = "ring-meeting-another-contact-curve"
 title = "Closed contact curve meets another"
-group = "error"
-why = "The closed contact curve of a ring edge meets the contact curve of the edges around it, a case the ring pieces do not resolve yet."
+group = "ladder"
+why = "From r = 4.25 the closed contact curve of the rim of the small bore crosses those of the edges around it. It is split at the crossings, the band loses the disc inside the other rounds, and the two rounds meet in a ridge."
 part = "fillet/rim-of-a-link-with-two-eyes"
-stops = [[3.5, "Built"], [5.0, "Operation.Blend.Unsupported.Ring"]]
+stops = [[3.5, "Built"], [5.0, "Built"]]
 
 [[case]]
 id = "unsupported-surface"
@@ -271,9 +271,13 @@ stops = [[1.0, "Built"], [2.0, "Operation.Blend.Unsupported.Surface"]]
 id = "unsupported-strip"
 title = "Contact curves share a stretch"
 group = "error"
-why = "Two contact curves lie on each other along a part of a support, not along all of it: the support would have to be split by one and lost whole beside the other."
-part = "fillet/rounds-of-a-plate-of-four-lobes-sharing-a-contact-curve-in-part"
-stops = [[2.0, "Operation.Blend.Unsupported.Strip"]]
+why = "A contact curve lies along an edge of its support, the smooth rim of an earlier round, and ends beside it: what lies between them has no width, and the sewing does not join a round that ends where the support does."
+part = "fillet/library-part-00229964-whose-contact-curve-lies-along-the-rim-of-an-earlier-round"
+stops = [[0.1, "Operation.Blend.Unsupported.Strip"]]
+
+[[uncovered]]
+error = "Operation.Blend.Unsupported.Ring"
+reason = "Needs a closed contact curve that runs along the boundary of its support for a stretch, crosses a smooth edge, or whose ball rolls along a cliff edge where another contact curve meets it. No model in the parts and the radius scans reached it since the closed curves are split at their meetings."
 
 [[uncovered]]
 error = "Operation.Blend.Unsupported.Fold"

@@ -56,7 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach,
+    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -4028,7 +4028,8 @@ fn choose(
 /// Per other piece the cross section through the point and its centre and contact points.
 fn in_another_wedge(world: &World, traced: &Traced, region: &Region, edge_ranges: &[(f64, f64)]) -> bool {
     let me = &traced.pieces[region.piece];
-    let Some(uv) = probe(world, &me.blended.surface, region) else {
+    let facing = traced.sheet.pieces[region.piece].facing;
+    let Some(uv) = probe(world, &me.blended.surface, facing, region) else {
         return false;
     };
     let x = me.blended.surface.eval(uv.x, uv.y);
@@ -4210,8 +4211,13 @@ const PROBE_SAMPLES: usize = WINDING_SAMPLES;
 
 /// A point inside the region of a blend: the centroid of the polygon of its outer loop in the parameter plane of its
 /// surface ([`PROBE_SAMPLES`] points per lane), if the loop holds it; empty for a region whose polygon has no area or
-/// whose centroid lies outside it (a crescent).
-fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
+/// whose centroid lies outside it (a crescent). An outer loop around the surface closes no polygon there: the region is
+/// a band, whose point comes from [`band_probe`].
+fn probe(world: &World, surface: &Surface, facing: Facing, region: &Region) -> Option<Vec2> {
+    let drift = loop_drift(world, &region.loops[0]);
+    if is_around(surface, drift) {
+        return band_probe(world, surface, facing, region, drift);
+    }
     let mut polygon = Vec::new();
     for l in &region.loops[0] {
         let e = world.edge(l.edge);
@@ -4242,6 +4248,65 @@ fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
     }
     let centroid = sum * (1.0 / (3.0 * area));
     holds(world, surface, &region.loops[0], centroid).then_some(centroid)
+}
+
+/// A point inside a region whose outer loop runs around `surface` with the net `drift`: halfway across the band from
+/// the middle of a lane of that loop to the nearest place, around the surface, on its other loops, the first such point
+/// of the lanes in order that the region holds. Empty for a band without another loop (a pole on its other side).
+///
+/// Example: the round of the rim of a hole near the wall of a boss, where the strips of the two rounds overlap, loses a
+/// disc beyond its cut with the round of the wall; the band that stays has a cut in its outer rim and the rim of the
+/// hole as its inner one, and the centroid of the open polygon of the outer rim says nothing about it.
+///
+/// # Cost
+/// [`PROBE_SAMPLES`] points per lane of the other loops; per lane tried one search among them and, on a band that cuts
+/// have split, one classification.
+fn band_probe(world: &World, surface: &Surface, facing: Facing, region: &Region, drift: Vec2) -> Option<Vec2> {
+    let (period_u, period_v) = surface.periods();
+    let around_u = drifts_a_period(drift.x, period_u);
+    let period = if around_u { period_u } else { period_v }?;
+    let around = |p: Vec2| if around_u { p.x } else { p.y };
+    let across = |p: Vec2| if around_u { p.y } else { p.x };
+    let others: Vec<Vec2> = region.loops[1..]
+        .iter()
+        .flatten()
+        .flat_map(|l| {
+            let e = world.edge(l.edge);
+            (0..PROBE_SAMPLES).map(move |n| l.pcurve.eval(part_bound(e.t0(), e.t1(), PROBE_SAMPLES, n)))
+        })
+        .collect();
+    // Two closed rims and nothing else: a place halfway across lies between them by construction.
+    let uncut = region.loops.iter().all(|l| l.len() == 1);
+    let loops = region.loop_specs();
+    let plan = PlannedFace::new(world, surface, facing, &loops);
+    region.loops[0].iter().find_map(|l| {
+        let e = world.edge(l.edge);
+        let middle = l.pcurve.eval((e.t0() + e.t1()) / 2.0);
+        let apart = |p: Vec2| {
+            let d = (around(p) - around(middle)).rem_euclid(period);
+            smaller_exact(
+                d,
+                period - d,
+                "the two ways around a period, the shorter of which is the distance; a tie \
+                                          is either",
+            )
+        };
+        let nearest = others.iter().copied().min_by(|&p, &q| {
+            compare_exact(
+                apart(p),
+                apart(q),
+                "distances around the surface of samples of a rim, the nearest of which stands across the band; a tie \
+                 keeps the first",
+            )
+        })?;
+        let halfway = (across(middle) + across(nearest)) / 2.0;
+        let inside_band = if around_u {
+            Vec2::new(middle.x, halfway)
+        } else {
+            Vec2::new(halfway, middle.y)
+        };
+        (uncut || plan.try_classify(inside_band) == Some(Containment::Inside)).then_some(inside_band)
+    })
 }
 
 /// The normal of the face a piece becomes at the point p of its surface: the normal of the surface, against it for
