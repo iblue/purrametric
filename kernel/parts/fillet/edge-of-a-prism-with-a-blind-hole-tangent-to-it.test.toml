@@ -1,0 +1,19 @@
+description = "A prism with a blind hole in its top whose rim touches an edge of the top in one point, which splits the edge; the edge rounded with r = 2 by propagation, as one chain over both parts. The rim only touches the chain: it ends nothing, and the wall of the hole grows down to the round."
+
+# Checked by numeric integration of the volume: the prism of area 162.5 over 14 holds 2275, the hole pi * 2.5^2 * 3 =
+# 58.90486, and the spandrel of the round over the 14 outside the chord of the hole 0.43498: 2215.66016 on a grid of 2000
+# by 2000, against the 2215.66009 of the kernel.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 2215.6600858005836
+area = 1329.3923135192133
+centroid = [-2.5367308832695517, 2.980380849656972, -0.000000000000001425058107752151]
+
+[budget.time_ms]
+"Fillet 1" = 30

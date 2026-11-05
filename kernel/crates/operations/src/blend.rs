@@ -134,6 +134,9 @@ pub struct BlendOptions {
     pub overflow: OverflowPolicy,
     /// Edges that stay as cliff edges when a blend overflows them, whatever the policy.
     pub cliff_edges: Vec<EdgeId>,
+    /// Edges along which no ball rolls although the table of overflows asks for it, so that the blend notches over them
+    /// where a notch is allowed: empty on the way in, filled by phase B where it finds such an edge and runs again.
+    pub no_roll_edges: Vec<EdgeId>,
 }
 
 impl Default for BlendOptions {
@@ -146,6 +149,7 @@ impl Default for BlendOptions {
             order: MixedOrder::MinorityFirst,
             overflow: OverflowPolicy::default(),
             cliff_edges: Vec::new(),
+            no_roll_edges: Vec::new(),
         }
     }
 }
@@ -543,7 +547,9 @@ fn phase_b(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tr
 
 /// Phase C of a round.
 fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
-    Trace::span(Span::BlendSew, Module::Operations, || stitch::sew(world, traced, names))
+    Trace::span(Span::BlendSew, Module::Operations, || {
+        stitch::sew(world, traced, names).map_err(|failure| traced.reached_farther.clone().unwrap_or(failure))
+    })
 }
 
 /// The traced sheet of a round whose chains have one convexity, where no strips of different convexity can overlap.

@@ -1,0 +1,35 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00736335: a folded plate 2 thick, a rim rounded with r = 3, wider than the plate. Keeping the edges is a wish: the ball rolls along one rim at most and notches over the other, as the reference holds. A ball on both rims touches neither support and removes too little."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 14
+genus = 1
+volume = 1037.7699232420491
+area = 1294.1637212157684
+centroid = [10.0, 15.707922506596345, 0.9967879842548145]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 13
+edges = 32
+vertices = 20
+genus = 1
+volume = 1002.0619599741001
+area = 1279.1769983530755
+centroid = [9.680658469454048, 31.0, 16.5029423800034]
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 50.00413536109684
+area = 139.73829774834545
+centroid = [10.0, 30.729265348240283, 1.2284567188353752]

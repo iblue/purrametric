@@ -205,11 +205,11 @@ stops = []
 
 [[case]]
 id = "unsupported-overflow"
-title = "Cliff edge"
+title = "Hips and ridges of a lid"
 group = "error"
-why = "The contact curve leaves its support over a sharp edge beside the end of a piece, where the ball rolls along no part of the edge: the table asks for a cliff edge the sheet does not build yet."
-part = "fillet/inner-edge-of-an-angle"
-stops = [[6.0, "Built"], [10.0, "Operation.Blend.Unsupported.Overflow"]]
+why = "A lid as wide as the radius, rounded on all rims: the contact curves lie along edges that are rounded themselves on every side, so that only hips and ridges are left, whose points where three blends meet the sheet does not resolve."
+part = "bugs/lid-of-a-block-rounded-with-its-width"
+stops = [[9.0, "Built"], [10.0, "Operation.Blend.Unsupported.Overflow"]]
 
 [[case]]
 id = "unsupported-support"

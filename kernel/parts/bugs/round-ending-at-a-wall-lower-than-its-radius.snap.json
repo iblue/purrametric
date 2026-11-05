@@ -108,10 +108,14 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 14,
-        "CurveEvaluations": 158,
-        "Projections": 14,
-        "SurfaceEvaluations": 14
+        "Classifications": 37,
+        "CurveEvaluations": 831,
+        "CurveSurfaceIntersections": 40,
+        "LeafCopies": 13,
+        "Projections": 102,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 363,
+        "SurfaceIntersections": 6
       }
     }
   ]

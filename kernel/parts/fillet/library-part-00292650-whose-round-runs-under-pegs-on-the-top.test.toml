@@ -1,0 +1,35 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+description = "Library part 00292650: a block with pegs on the top, an edge of the top rounded with r = 3.81, the contact curve running through the feet of two pegs. The table of overflows sends the ball along the feet, where it does not get on: the blend notches, and the walls of the pegs grow down to it."
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Circle 6), Extrude 1 · Side(Sketch 1 / Circle 7), Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 1 · Side(Sketch 1 / Arc 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Circle 7 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 6 Right, Sketch 1 / Circle 7 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Circle 7 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 6 Right, Sketch 1 / Circle 7 Left)›))›"
+shells = 1
+faces = 7
+edges = 14
+vertices = 8
+genus = 1
+volume = 326.0359114417917
+area = 458.02238448220794
+centroid = [-26.386800076695362, 0.0000000000000002844412744796, 1.27]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 5), Extrude 1 · Side(Sketch 1 / Circle 8), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 5 Right, Sketch 1 / Circle 8 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 5 Right, Sketch 1 / Circle 8 Left)›))›"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 106.18055224488074
+area = 195.08237945253666
+centroid = [30.875, -0.0000000000000005354540797653909, 1.27]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 20
+edges = 46
+vertices = 28
+genus = 1
+volume = 8925.97537792404
+area = 4706.325086703964
+centroid = [0.000000000021807201801187047, 0.000000000042782445033133413, 3.746059010789534]

@@ -1,4 +1,4 @@
-description = "A block 100 x 100 x 100 with a notch 10 deep over 50 of its top and a row of pockets in one side, an edge of the top rounded with r = 12 up to the wall of the notch. The wall is lower than the radius, so that it does not cap the round, and the contact curve stays on the side below it. The end at the cross section laid an end face on the wall, and the topology of the result failed its check: a bug. It fails now as at r = 10, no cap ends the round; up to 9.9 the wall caps it."
+description = "A block 100 x 100 x 100 with a notch 10 deep over 50 of its top and a row of pockets in one side, an edge of the top rounded with r = 12 up to the wall of the notch. The wall is lower than the radius, so that it does not cap the round, and the contact curve stays on the side below it. The end at the cross section laid an end face on the wall, and the topology of the result failed its check: a bug. It fails now as no cap ends the round (up to r = 10 the wall caps it): the sheet reaching on along the side and over the notch to the far end of the block does not close either."
 
 [fails]
 feature = "Fillet 1"

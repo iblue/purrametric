@@ -1,0 +1,22 @@
+description = "A plate 100 by 100, 3 thick, with a slot with corners of radius 6 from one side; the rim of the slot on one face rounded by propagation with r = 3. The contact curve on the wall of the slot runs along the far edge of the wall over the whole chain, from joint to joint; the walls vanish, and beyond the open ends of the chain the contact curve lies off the wall."
+
+# Checked by hand, with A = (1 - pi/4) * 9 = 1.93141 the spandrel and d = 0.67011 the distance of its centroid from the
+# wall, the slot having 188 of lines and two quarter circles of radius 6. Volume: plate area 10000 - 4034.54867 = 5965.45133
+# times 3 = 17896.35400, less A * (188 + pi * 6.67011) = 403.57866: 17492.77534. Area: 2 * 5965.45133 + 3 * 556.84956 =
+# 13601.45134, less the walls 3 * 206.84956 = 620.54868, less the strip on the face 3 * 188 + 45 * pi / 2 = 634.68583, plus
+# the cylinders 188 * 3 * pi / 2 = 885.92913 and the torus patches 3 * pi * (9 * pi / 2 - 3) = 104.96263, less the spandrels
+# on the two end faces 2 * A = 3.86283: 13333.24845. The centroid lies on the plane of symmetry x = 0.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 17492.775340297085
+area = 13333.248450550867
+centroid = [-0.0000000000000012407158416901628, -1.480788760748272, -6.683443530592675]
+
+[budget.time_ms]
+"Fillet 1" = 30

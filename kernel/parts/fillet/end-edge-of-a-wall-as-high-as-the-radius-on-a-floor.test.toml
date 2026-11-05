@@ -1,0 +1,20 @@
+description = "The rim of the end of a wall on a floor (an L of 40 by 30 with a wall 10 wide and 10 high, 50 long) rounded with r = 10 over the 10 wide top: its contact curve on the end face runs on along the edge of the floor beyond the wall, as the wall is as high as the radius. It leaves the support at the end of the chain, and the side of the wall caps the blend."
+
+# Checked by hand: the prism of the profile (area 900) over 50 holds 45000, less the spandrel (1 - pi/4) * 100 over the 10
+# of the edge: 44785.39816. Area: 2 * 900 + 140 * 50 = 8800, less two squares of 10 by 10 and two spandrels on the side
+# faces, plus the quarter cylinder: 8800 - 200 - 42.92037 + 157.07963 = 8714.15927. Centroid from the moment of the prism
+# about (18.33333, -25, 11.66667) and of the spandrel prism about (5, -47.7663, 27.7663): (18.39722, -24.89091, 11.58952).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 44785.39816339743
+area = 8714.159265358983
+centroid = [18.397223751610465, -24.890908769017088, 11.589520644822315]
+
+[budget.time_ms]
+"Fillet 1" = 30
