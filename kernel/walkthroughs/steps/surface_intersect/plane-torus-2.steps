@@ -6,26 +6,26 @@ ssi.subdivide | level 2: 0 away, 4 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 2 away, 6 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 4: 4 away, 8 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 5: 0 away, 14 split, 2 leaf, 0 suspicious
-ssi.subdivide | level 6: 6 away, 12 split, 10 leaf, 0 suspicious
-ssi.subdivide | level 7: 6 away, 10 split, 8 leaf, 0 suspicious
-ssi.subdivide | level 8: 6 away, 8 split, 6 leaf, 0 suspicious
-ssi.subdivide | level 9: 4 away, 6 split, 6 leaf, 0 suspicious
-ssi.subdivide | level 10: 0 away, 8 split, 4 leaf, 0 suspicious
-ssi.subdivide | level 11: 0 away, 6 split, 10 leaf, 0 suspicious
-ssi.subdivide | level 12: 0 away, 8 split, 4 leaf, 0 suspicious
-ssi.subdivide | level 13: 0 away, 4 split, 12 leaf, 0 suspicious
-ssi.subdivide | level 14: 0 away, 8 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 15: 0 away, 4 split, 12 leaf, 0 suspicious
-ssi.subdivide | level 16: 0 away, 8 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 17: 0 away, 4 split, 12 leaf, 0 suspicious
-ssi.subdivide | level 18: 0 away, 8 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 19: 0 away, 4 split, 12 leaf, 0 suspicious
-ssi.subdivide | level 20: 0 away, 8 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 21: 0 away, 4 split, 12 leaf, 0 suspicious
-ssi.subdivide | level 22: 0 away, 8 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 23: 0 away, 4 split, 12 leaf, 0 suspicious
+ssi.subdivide | level 6: 8 away, 10 split, 10 leaf, 0 suspicious
+ssi.subdivide | level 7: 4 away, 8 split, 8 leaf, 0 suspicious
+ssi.subdivide | level 8: 4 away, 6 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 9: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 10: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 11: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 12: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 13: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 14: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 15: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 16: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 17: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 18: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 19: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 20: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 21: 2 away, 4 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 22: 2 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 23: 2 away, 4 split, 6 leaf, 0 suspicious
 ssi.subdivide | level 24: 0 away, 8 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 25: 0 away, 4 split, 12 leaf, 0 suspicious
+ssi.subdivide | level 25: 2 away, 4 split, 10 leaf, 0 suspicious
 ssi.subdivide | level 26: 0 away, 8 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 27: 0 away, 4 split, 12 leaf, 0 suspicious
 ssi.subdivide | level 28: 0 away, 8 split, 0 leaf, 0 suspicious
@@ -53,49 +53,47 @@ ssi.rim | circle r=14 along u over [0.0000, 1.5708] at v = 3.1416, f = d ∘ C b
 ssi.rim | circle r=14 along u over [4.7124, 6.2832] at v = 3.1416, f = d ∘ C by closed form, zeros at t = [5.320635]
 ssi.rim | circle r=15.757359312880714 along u over [0.0000, 1.1781] at v = 3.9270, f = d ∘ C by closed form, zeros at t = [0.228308]
 ssi.rim | circle r=15.757359312880714 along u over [5.1051, 6.2832] at v = 3.9270, f = d ∘ C by closed form, zeros at t = [6.054878]
-ssi.rim | circle r=16.666578601882385 along u over [0.0000, 0.3927] at v = 4.1233, f = d ∘ C by closed form, zeros at t = [0.055533]
-ssi.rim | circle r=16.666578601882385 along u over [5.8905, 6.2832] at v = 4.1233, f = d ∘ C by closed form, zeros at t = [6.227652]
-ssi.rim | circle r=16.915383534840668 along u over [0.0000, 0.0982] at v = 4.1724, f = d ∘ C by closed form, zeros at t = [0.013782]
-ssi.rim | circle r=16.915383534840668 along u over [6.1850, 6.2832] at v = 4.1724, f = d ∘ C by closed form, zeros at t = [6.269404]
-ssi.rim | circle r=16.978769697645692 along u over [0.0000, 0.0245] at v = 4.1847, f = d ∘ C by closed form, zeros at t = [0.003439]
-ssi.rim | circle r=16.978769697645692 along u over [6.2586, 6.2832] at v = 4.1847, f = d ∘ C by closed form, zeros at t = [6.279746]
-ssi.rim | circle r=16.994687704332556 along u over [0.0000, 0.0061] at v = 4.1878, f = d ∘ C by Lipschitz, L = 16.9947 (bound of |C′|), leaf width 5.88e-6
-num.find-in | 0: t = 0.00085687, f = 1.796e-8
-1: t = 0.00086137, f = -1.485e-8
-2: t = 0.00086137, f = -1.485e-8
-3: t = 0.00085934, f = -1.748e-11
-num.isolate | depth 0: 1 parts of reach h = 0.00307, L·h + ε = 0.05214: 0 excluded, 1 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 1: 2 parts of reach h = 0.00153, L·h + ε = 0.02607: 0 excluded, 2 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 2: 4 parts of reach h = 0.00077, L·h + ε = 0.01303: 0 excluded, 4 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 3: 8 parts of reach h = 0.00038, L·h + ε = 0.00652: 0 excluded, 8 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 4: 16 parts of reach h = 0.00019, L·h + ε = 0.00326: 0 excluded, 16 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 5: 32 parts of reach h = 0.00010, L·h + ε = 0.00163: 0 excluded, 32 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 6: 64 parts of reach h = 0.00005, L·h + ε = 0.00081: 0 excluded, 64 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 7: 128 parts of reach h = 0.00002, L·h + ε = 0.00041: 0 excluded, 128 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 8: 256 parts of reach h = 0.00001, L·h + ε = 0.00020: 0 excluded, 256 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 9: 512 parts of reach h = 0.00001, L·h + ε = 0.00010: 97 excluded, 415 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 10: 830 parts of reach h = 0.00000, L·h + ε = 0.00005: 235 excluded, 595 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 11: 1190 parts of reach h = 0.00000, L·h + ε = 0.00003: 324 excluded, 0 halved, 866 leaves (width 5.88e-6)
-num.places | Root t = 0.000859 in [0.000857, 0.000861]
+ssi.rim | circle r=16.666578601882385 along u over [0.0000, 0.2945] at v = 4.1233, f = d ∘ C by closed form, zeros at t = [0.055533]
+ssi.rim | circle r=16.666578601882385 along u over [5.9887, 6.2832] at v = 4.1233, f = d ∘ C by closed form, zeros at t = [6.227652]
+ssi.rim | circle r=16.915383534840668 along u over [0.0000, 0.0736] at v = 4.1724, f = d ∘ C by closed form, zeros at t = [0.013782]
+ssi.rim | circle r=16.915383534840668 along u over [6.2096, 6.2832] at v = 4.1724, f = d ∘ C by closed form, zeros at t = [6.269404]
+ssi.rim | circle r=16.978769697645692 along u over [0.0000, 0.0184] at v = 4.1847, f = d ∘ C by closed form, zeros at t = [0.003439]
+ssi.rim | circle r=16.978769697645692 along u over [6.2648, 6.2832] at v = 4.1847, f = d ∘ C by closed form, zeros at t = [6.279746]
+ssi.rim | circle r=16.994687704332556 along u over [0.0000, 0.0046] at v = 4.1878, f = d ∘ C by Lipschitz, L = 16.9947 (bound of |C′|), leaf width 5.88e-6
+num.find-in | 0: t = 0.00085612, f = 2.341e-8
+1: t = 0.00086286, f = -2.582e-8
+2: t = 0.00085612, f = 2.341e-8
+3: t = 0.00085934, f = -4.401e-11
+num.isolate | depth 0: 1 parts of reach h = 0.00230, L·h + ε = 0.03910: 0 excluded, 1 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.00115, L·h + ε = 0.01955: 0 excluded, 2 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 2: 4 parts of reach h = 0.00058, L·h + ε = 0.00978: 0 excluded, 4 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 3: 8 parts of reach h = 0.00029, L·h + ε = 0.00489: 0 excluded, 8 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 4: 16 parts of reach h = 0.00014, L·h + ε = 0.00244: 0 excluded, 16 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 5: 32 parts of reach h = 0.00007, L·h + ε = 0.00122: 0 excluded, 32 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 6: 64 parts of reach h = 0.00004, L·h + ε = 0.00061: 0 excluded, 64 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 7: 128 parts of reach h = 0.00002, L·h + ε = 0.00031: 0 excluded, 128 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 8: 256 parts of reach h = 0.00001, L·h + ε = 0.00015: 0 excluded, 256 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 9: 512 parts of reach h = 0.00000, L·h + ε = 0.00008: 31 excluded, 481 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 10: 962 parts of reach h = 0.00000, L·h + ε = 0.00004: 268 excluded, 0 halved, 694 leaves (width 5.88e-6)
+num.places | Root t = 0.000859 in [0.000856, 0.000863]
 ssi.rim-done | zeros at t = [0.000859]
-ssi.rim | circle r=16.994687704332556 along u over [6.2770, 6.2832] at v = 4.1878, f = d ∘ C by Lipschitz, L = 16.9947 (bound of |C′|), leaf width 5.88e-6
-num.find-in | 0: t = 6.28232394, f = -1.485e-8
-1: t = 6.28232844, f = 1.796e-8
-2: t = 6.28232394, f = -1.485e-8
-3: t = 6.28232597, f = -1.748e-11
-num.isolate | depth 0: 1 parts of reach h = 0.00307, L·h + ε = 0.05214: 0 excluded, 1 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 1: 2 parts of reach h = 0.00153, L·h + ε = 0.02607: 0 excluded, 2 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 2: 4 parts of reach h = 0.00077, L·h + ε = 0.01303: 0 excluded, 4 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 3: 8 parts of reach h = 0.00038, L·h + ε = 0.00652: 0 excluded, 8 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 4: 16 parts of reach h = 0.00019, L·h + ε = 0.00326: 0 excluded, 16 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 5: 32 parts of reach h = 0.00010, L·h + ε = 0.00163: 0 excluded, 32 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 6: 64 parts of reach h = 0.00005, L·h + ε = 0.00081: 0 excluded, 64 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 7: 128 parts of reach h = 0.00002, L·h + ε = 0.00041: 0 excluded, 128 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 8: 256 parts of reach h = 0.00001, L·h + ε = 0.00020: 0 excluded, 256 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 9: 512 parts of reach h = 0.00001, L·h + ε = 0.00010: 97 excluded, 415 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 10: 830 parts of reach h = 0.00000, L·h + ε = 0.00005: 235 excluded, 595 halved, 0 leaves (width 5.88e-6)
-num.isolate | depth 11: 1190 parts of reach h = 0.00000, L·h + ε = 0.00003: 324 excluded, 0 halved, 866 leaves (width 5.88e-6)
-num.places | Root t = 6.282326 in [6.282324, 6.282328]
+ssi.rim | circle r=16.994687704332556 along u over [6.2786, 6.2832] at v = 4.1878, f = d ∘ C by Lipschitz, L = 16.9947 (bound of |C′|), leaf width 5.88e-6
+num.find-in | 0: t = 6.28232244, f = -2.582e-8
+1: t = 6.28232918, f = 2.341e-8
+2: t = 6.28232918, f = 2.341e-8
+3: t = 6.28232597, f = -4.401e-11
+num.isolate | depth 0: 1 parts of reach h = 0.00230, L·h + ε = 0.03910: 0 excluded, 1 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.00115, L·h + ε = 0.01955: 0 excluded, 2 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 2: 4 parts of reach h = 0.00058, L·h + ε = 0.00978: 0 excluded, 4 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 3: 8 parts of reach h = 0.00029, L·h + ε = 0.00489: 0 excluded, 8 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 4: 16 parts of reach h = 0.00014, L·h + ε = 0.00244: 0 excluded, 16 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 5: 32 parts of reach h = 0.00007, L·h + ε = 0.00122: 0 excluded, 32 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 6: 64 parts of reach h = 0.00004, L·h + ε = 0.00061: 0 excluded, 64 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 7: 128 parts of reach h = 0.00002, L·h + ε = 0.00031: 0 excluded, 128 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 8: 256 parts of reach h = 0.00001, L·h + ε = 0.00015: 0 excluded, 256 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 9: 512 parts of reach h = 0.00000, L·h + ε = 0.00008: 31 excluded, 481 halved, 0 leaves (width 5.88e-6)
+num.isolate | depth 10: 962 parts of reach h = 0.00000, L·h + ε = 0.00004: 268 excluded, 0 halved, 694 leaves (width 5.88e-6)
+num.places | Root t = 6.282326 in [6.282322, 6.282329]
 ssi.rim-done | zeros at t = [6.282326]
 ssi.rim | circle r=16.998671631728957 along u over [0.0000, 0.0015] at v = 4.1885, f = d ∘ C by Lipschitz, L = 16.9987 (bound of |C′|), leaf width 5.88e-6
 num.find-in | 0: t = 0.00020823, f = 1.183e-8
@@ -305,12 +303,12 @@ num.isolate | depth 9: 512 parts of reach h = 0.00000, L·h + ε = 0.00005: 0 ex
 num.isolate | depth 10: 1024 parts of reach h = 0.00000, L·h + ε = 0.00003: 194 excluded, 0 halved, 830 leaves (width 5.88e-6)
 num.places | Root t = 6.282756 in [6.282752, 6.282760]
 ssi.rim-done | zeros at t = [6.282756]
-ssi.rim | circle r=17.01063399816331 along u over [0.0000, 0.0123] at v = 4.1908, f = d ∘ C by closed form, zeros at t = [0.001718]
-ssi.rim | circle r=17.01063399816331 along u over [6.2709, 6.2832] at v = 4.1908, f = d ∘ C by closed form, zeros at t = [6.281467]
-ssi.rim | circle r=17.042610846621294 along u over [0.0000, 0.0491] at v = 4.1970, f = d ∘ C by closed form, zeros at t = [0.006865]
-ssi.rim | circle r=17.042610846621294 along u over [6.2341, 6.2832] at v = 4.1970, f = d ∘ C by closed form, zeros at t = [6.276320]
-ssi.rim | circle r=17.171619579044012 along u over [0.0000, 0.1963] at v = 4.2215, f = d ∘ C by closed form, zeros at t = [0.027356]
-ssi.rim | circle r=17.171619579044012 along u over [6.0868, 6.2832] at v = 4.2215, f = d ∘ C by closed form, zeros at t = [6.255829]
+ssi.rim | circle r=17.01063399816331 along u over [0.0000, 0.0092] at v = 4.1908, f = d ∘ C by closed form, zeros at t = [0.001718]
+ssi.rim | circle r=17.01063399816331 along u over [6.2740, 6.2832] at v = 4.1908, f = d ∘ C by closed form, zeros at t = [6.281467]
+ssi.rim | circle r=17.042610846621294 along u over [0.0000, 0.0368] at v = 4.1970, f = d ∘ C by closed form, zeros at t = [0.006865]
+ssi.rim | circle r=17.042610846621294 along u over [6.2464, 6.2832] at v = 4.1970, f = d ∘ C by closed form, zeros at t = [6.276320]
+ssi.rim | circle r=17.171619579044012 along u over [0.0000, 0.1473] at v = 4.2215, f = d ∘ C by closed form, zeros at t = [0.027356]
+ssi.rim | circle r=17.171619579044012 along u over [6.1359, 6.2832] at v = 4.2215, f = d ∘ C by closed form, zeros at t = [6.255829]
 ssi.rim | circle r=17.70389940580946 along u over [0.0000, 0.5890] at v = 4.3197, f = d ∘ C by closed form, zeros at t = [0.107744]
 ssi.rim | circle r=17.70389940580946 along u over [5.6941, 6.2832] at v = 4.3197, f = d ∘ C by closed form, zeros at t = [6.175441]
 ssi.rim | circle r=20 along u over [0.0000, 1.5708] at v = 4.7124, f = d ∘ C by closed form, zeros at t = [0.403696]
@@ -651,24 +649,30 @@ ssi.touch | touch over [4.187768, 4.189302], f -2.486e-6 .. -4.842e-6: 0 crossin
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [4.1847, 4.1908] at u = 0.0015, f = d ∘ C by closed form, zeros at t = [4.186965, 4.190617]
 ssi.rim | circle r=6 along v over [4.1878, 4.1908] at u = 0.0023, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1847, 4.1970] at u = 0.0031, f = d ∘ C by closed form, zeros at t = [4.185141, 4.192444]
-ssi.rim | circle r=6 along v over [4.1847, 4.1908] at u = 0.0046, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1724, 4.1970] at u = 0.0061, f = d ∘ C by closed form, zeros at t = [4.181495, 4.196102]
-ssi.rim | circle r=6 along v over [4.1847, 4.1970] at u = 0.0092, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1724, 4.2215] at u = 0.0123, f = d ∘ C by closed form, zeros at t = [4.174216, 4.203429]
-ssi.rim | circle r=6 along v over [4.1724, 4.1970] at u = 0.0184, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1233, 4.2215] at u = 0.0245, f = d ∘ C by closed form, zeros at t = [4.159706, 4.218135]
-ssi.rim | circle r=6 along v over [4.1724, 4.2215] at u = 0.0368, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1233, 4.3197] at u = 0.0491, f = d ∘ C by closed form, zeros at t = [4.130873, 4.247751]
-ssi.rim | circle r=6 along v over [4.1233, 4.2215] at u = 0.0736, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.3197] at u = 0.0982, f = d ∘ C by closed form, zeros at t = [4.073918, 4.307838]
-ssi.rim | circle r=6 along v over [4.1233, 4.3197] at u = 0.1473, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.7124] at u = 0.1963, f = d ∘ C by closed form, zeros at t = [3.962578, 4.431723]
-ssi.rim | circle r=6 along v over [4.1233, 4.3197] at u = 0.2454, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.3197] at u = 0.2945, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.1416, 4.7124] at u = 0.3927, f = d ∘ C by closed form, zeros at t = [3.747982, 4.696774]
-ssi.rim | circle r=6 along v over [3.9270, 4.3197] at u = 0.4909, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.7124] at u = 0.5890, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1847, 4.1878] at u = 0.0031, f = d ∘ C by closed form, zeros at t = [4.185141]
+ssi.rim | circle r=6 along v over [4.1893, 4.1970] at u = 0.0031, f = d ∘ C by closed form, zeros at t = [4.192444]
+ssi.rim | circle r=6 along v over [4.1847, 4.1878] at u = 0.0046, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 0.0061, f = d ∘ C by closed form, zeros at t = [4.181495]
+ssi.rim | circle r=6 along v over [4.1908, 4.1970] at u = 0.0061, f = d ∘ C by closed form, zeros at t = [4.196102]
+ssi.rim | circle r=6 along v over [4.1908, 4.1970] at u = 0.0092, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 0.0123, f = d ∘ C by closed form, zeros at t = [4.174216]
+ssi.rim | circle r=6 along v over [4.1970, 4.2215] at u = 0.0123, f = d ∘ C by closed form, zeros at t = [4.203429]
+ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 0.0184, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1233, 4.1724] at u = 0.0245, f = d ∘ C by closed form, zeros at t = [4.159706]
+ssi.rim | circle r=6 along v over [4.1970, 4.2215] at u = 0.0245, f = d ∘ C by closed form, zeros at t = [4.218135]
+ssi.rim | circle r=6 along v over [4.1970, 4.2215] at u = 0.0368, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1233, 4.1724] at u = 0.0491, f = d ∘ C by closed form, zeros at t = [4.130873]
+ssi.rim | circle r=6 along v over [4.2215, 4.3197] at u = 0.0491, f = d ∘ C by closed form, zeros at t = [4.247751]
+ssi.rim | circle r=6 along v over [4.1233, 4.1724] at u = 0.0736, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [3.9270, 4.1233] at u = 0.0982, f = d ∘ C by closed form, zeros at t = [4.073918]
+ssi.rim | circle r=6 along v over [4.2215, 4.3197] at u = 0.0982, f = d ∘ C by closed form, zeros at t = [4.307838]
+ssi.rim | circle r=6 along v over [4.2215, 4.3197] at u = 0.1473, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [3.9270, 4.1233] at u = 0.1963, f = d ∘ C by closed form, zeros at t = [3.962578]
+ssi.rim | circle r=6 along v over [4.3197, 4.7124] at u = 0.1963, f = d ∘ C by closed form, zeros at t = [4.431723]
+ssi.rim | circle r=6 along v over [3.9270, 4.1233] at u = 0.2945, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [3.1416, 3.9270] at u = 0.3927, f = d ∘ C by closed form, zeros at t = [3.747982]
+ssi.rim | circle r=6 along v over [4.3197, 4.7124] at u = 0.3927, f = d ∘ C by closed form, zeros at t = [4.696774]
+ssi.rim | circle r=6 along v over [4.3197, 4.7124] at u = 0.5890, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 0.7854, f = d ∘ C by closed form, zeros at t = [3.332993]
 ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 0.7854, f = d ∘ C by closed form, zeros at t = [5.316591]
 ssi.rim | circle r=6 along v over [0.0000, 0.7854] at u = 1.1781, f = d ∘ C by closed form, zeros at t = []
@@ -687,24 +691,30 @@ ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 5.1051, f = d ∘ C by
 ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 5.1051, f = d ∘ C by closed form, zeros at t = [6.098283]
 ssi.rim | circle r=6 along v over [1.5708, 3.9270] at u = 5.4978, f = d ∘ C by closed form, zeros at t = [3.332993]
 ssi.rim | circle r=6 along v over [4.7124, 6.2832] at u = 5.4978, f = d ∘ C by closed form, zeros at t = [5.316591]
-ssi.rim | circle r=6 along v over [3.9270, 4.7124] at u = 5.6941, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.3197] at u = 5.7923, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.1416, 4.7124] at u = 5.8905, f = d ∘ C by closed form, zeros at t = [3.747982, 4.696774]
-ssi.rim | circle r=6 along v over [3.9270, 4.3197] at u = 5.9887, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1233, 4.3197] at u = 6.0377, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.7124] at u = 6.0868, f = d ∘ C by closed form, zeros at t = [3.962578, 4.431723]
-ssi.rim | circle r=6 along v over [4.1233, 4.3197] at u = 6.1359, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [3.9270, 4.3197] at u = 6.1850, f = d ∘ C by closed form, zeros at t = [4.073918, 4.307838]
-ssi.rim | circle r=6 along v over [4.1233, 4.2215] at u = 6.2096, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1233, 4.3197] at u = 6.2341, f = d ∘ C by closed form, zeros at t = [4.130873, 4.247751]
-ssi.rim | circle r=6 along v over [4.1724, 4.2215] at u = 6.2464, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1233, 4.2215] at u = 6.2586, f = d ∘ C by closed form, zeros at t = [4.159706, 4.218135]
-ssi.rim | circle r=6 along v over [4.1724, 4.1970] at u = 6.2648, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1724, 4.2215] at u = 6.2709, f = d ∘ C by closed form, zeros at t = [4.174216, 4.203429]
-ssi.rim | circle r=6 along v over [4.1847, 4.1970] at u = 6.2740, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1724, 4.1970] at u = 6.2770, f = d ∘ C by closed form, zeros at t = [4.181495, 4.196102]
-ssi.rim | circle r=6 along v over [4.1847, 4.1908] at u = 6.2786, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=6 along v over [4.1847, 4.1970] at u = 6.2801, f = d ∘ C by closed form, zeros at t = [4.185141, 4.192444]
+ssi.rim | circle r=6 along v over [4.3197, 4.7124] at u = 5.6941, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [3.1416, 3.9270] at u = 5.8905, f = d ∘ C by closed form, zeros at t = [3.747982]
+ssi.rim | circle r=6 along v over [4.3197, 4.7124] at u = 5.8905, f = d ∘ C by closed form, zeros at t = [4.696774]
+ssi.rim | circle r=6 along v over [3.9270, 4.1233] at u = 5.9887, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [3.9270, 4.1233] at u = 6.0868, f = d ∘ C by closed form, zeros at t = [3.962578]
+ssi.rim | circle r=6 along v over [4.3197, 4.7124] at u = 6.0868, f = d ∘ C by closed form, zeros at t = [4.431723]
+ssi.rim | circle r=6 along v over [4.2215, 4.3197] at u = 6.1359, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [3.9270, 4.1233] at u = 6.1850, f = d ∘ C by closed form, zeros at t = [4.073918]
+ssi.rim | circle r=6 along v over [4.2215, 4.3197] at u = 6.1850, f = d ∘ C by closed form, zeros at t = [4.307838]
+ssi.rim | circle r=6 along v over [4.1233, 4.1724] at u = 6.2096, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1233, 4.1724] at u = 6.2341, f = d ∘ C by closed form, zeros at t = [4.130873]
+ssi.rim | circle r=6 along v over [4.2215, 4.3197] at u = 6.2341, f = d ∘ C by closed form, zeros at t = [4.247751]
+ssi.rim | circle r=6 along v over [4.1970, 4.2215] at u = 6.2464, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1233, 4.1724] at u = 6.2586, f = d ∘ C by closed form, zeros at t = [4.159706]
+ssi.rim | circle r=6 along v over [4.1970, 4.2215] at u = 6.2586, f = d ∘ C by closed form, zeros at t = [4.218135]
+ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 6.2648, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 6.2709, f = d ∘ C by closed form, zeros at t = [4.174216]
+ssi.rim | circle r=6 along v over [4.1970, 4.2215] at u = 6.2709, f = d ∘ C by closed form, zeros at t = [4.203429]
+ssi.rim | circle r=6 along v over [4.1908, 4.1970] at u = 6.2740, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 6.2770, f = d ∘ C by closed form, zeros at t = [4.181495]
+ssi.rim | circle r=6 along v over [4.1908, 4.1970] at u = 6.2770, f = d ∘ C by closed form, zeros at t = [4.196102]
+ssi.rim | circle r=6 along v over [4.1847, 4.1878] at u = 6.2786, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=6 along v over [4.1847, 4.1878] at u = 6.2801, f = d ∘ C by closed form, zeros at t = [4.185141]
+ssi.rim | circle r=6 along v over [4.1893, 4.1970] at u = 6.2801, f = d ∘ C by closed form, zeros at t = [4.192444]
 ssi.rim | circle r=6 along v over [4.1878, 4.1908] at u = 6.2809, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [4.1847, 4.1908] at u = 6.2817, f = d ∘ C by closed form, zeros at t = [4.186965, 4.190617]
 ssi.rim | circle r=6 along v over [4.1878, 4.1893] at u = 6.2820, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -1039,7 +1049,7 @@ ssi.touch | touch over [4.188774, 4.188786], f 6.134e-10 .. -1.047e-10: 1 crossi
 ssi.rim-done | zeros at t = [4.188786]
 ssi.rim | circle r=6 along v over [3.1416, 4.1888] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [4.1888, 6.2832] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 872 rims of leaves, 118 zeros of the distance along them
+ssi.roots | 672 rims of leaves, 118 zeros of the distance along them
 ssi.clean | 118 start points, 112 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
@@ -1286,8 +1296,8 @@ ssi.skip | start at [16.99940206119179, 0.001629797265456818, -5.19580720181936]
 ssi.skip | start at [16.99940206119179, -0.001629797265458322, -5.19580720181936] lies on a branch already traced
 ssi.skip | start at [16.998671239166086, 0.003653230686540516, -5.195385262500894] lies on a branch already traced
 ssi.skip | start at [16.998671239166086, -0.003653230686531255, -5.195385262500894] lies on a branch already traced
-ssi.skip | start at [16.994681429372655, 0.014604175030691283, -5.193081744543414] lies on a branch already traced
-ssi.skip | start at [16.994681429372655, -0.014604175030695382, -5.193081744543414] lies on a branch already traced
+ssi.skip | start at [16.994681429319606, 0.014604236766039594, -5.193081744543414] lies on a branch already traced
+ssi.skip | start at [16.994681429319606, -0.014604236766058137, -5.193081744543414] lies on a branch already traced
 ssi.skip | start at [16.990500510497718, 0.026063121802686287, -5.190667889885321] lies on a branch already traced
 ssi.skip | start at [16.990500510497718, -0.026063121802693195, -5.190667889885321] lies on a branch already traced
 ssi.skip | start at [16.980976382308732, 0.052097146512961615, -5.185169131911614] lies on a branch already traced

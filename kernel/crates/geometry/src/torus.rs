@@ -186,6 +186,34 @@ impl SurfaceEval for Torus {
         box3(plus3(arcs, sweep3(f.z(), height.lo(), height.hi())))
     }
 
+    /// Exact up to rounding: d · S = d · o + (R + r·cos v)·a(u) + r·sin v·(d · z), with a(u) = (d · r(u)) over the range of
+    /// u ([`Wave::range`]). It is linear in a for every v, so its extremes lie at the two ends of that range, and for each
+    /// of them it is a wave in v. The box would say little: the extent of a small piece along a direction near its normal
+    /// is second order in its size, that of its box first order, and the search for the cut of two tori that meet at a
+    /// small angle lost every piece near the cut to that (16,384 pieces at 0.5°). A region with a radius below 0, beyond
+    /// the domain of a spindle, where the arc has shrunk to the axis, takes the box.
+    ///
+    /// # Cost
+    /// Four scalar products and three ranges of a wave, O(1).
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let beyond_the_domain = compare_exact(
+            Wave::new(self.major, self.minor, 0.0).range(v0, v1).lo(),
+            0.0,
+            "a radius of the domain of a spindle against the axis, where the formula ends; a tie is on the axis",
+        ) == Ordering::Less;
+        if beyond_the_domain {
+            return self.bounding_box(region).extent_along(d);
+        }
+        let f = &self.frame;
+        let radial = Wave::new(0.0, d.dot(f.x()), d.dot(f.y())).range(u0, u1);
+        let height = self.minor * d.dot(f.z());
+        let at = |a: f64| Wave::new(self.major * a, self.minor * a, height).range(v0, v1);
+        let range = at(radial.lo()).union(at(radial.hi()));
+        let base = d.dot(f.origin());
+        (base + range.lo(), base + range.hi())
+    }
+
     /// The normal at the middle of `region`, half angle (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|, as for the sphere.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         latitude_cone(&self.frame, region)
@@ -404,6 +432,48 @@ mod tests {
 
     fn frame() -> Frame {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
+    }
+
+    #[test]
+    fn the_extent_along_a_direction_is_that_of_the_points_and_within_that_of_the_box() {
+        const SAMPLES: usize = 64;
+        let torus = Torus::new(frame(), 5.0, 2.0);
+        let regions = [
+            Box2::new(Vec2::new(0.3, -2.0), Vec2::new(0.35, -1.95)),
+            Box2::new(Vec2::new(-1.0, 0.5), Vec2::new(2.5, 3.0)),
+            Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, TAU)),
+        ];
+        let directions = [Vec3::X, Vec3::new(0.6, -0.48, 0.64), Vec3::new(-0.36, 0.48, 0.8)];
+        for region in regions {
+            for d in directions {
+                let (lo, hi) = torus.extent_along(region, d);
+                let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+                for i in 0..=SAMPLES {
+                    for j in 0..=SAMPLES {
+                        let u = region.min.x + (region.max.x - region.min.x) * i as f64 / SAMPLES as f64;
+                        let v = region.min.y + (region.max.y - region.min.y) * j as f64 / SAMPLES as f64;
+                        let x = d.dot(torus.eval(u, v));
+                        low = low.min(x);
+                        high = high.max(x);
+                    }
+                }
+                let slack = 1e-2 * (hi - lo) + 1e-12;
+                assert!(lo <= low + 1e-12 && low - lo <= slack, "{lo} against {low}");
+                assert!(hi >= high - 1e-12 && hi - high <= slack, "{hi} against {high}");
+                let (box_lo, box_hi) = torus.bounding_box(region).extent_along(d);
+                assert!(box_lo <= lo + 1e-12 && hi <= box_hi + 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn the_extent_of_a_small_piece_along_its_normal_is_second_order_in_its_size() {
+        let torus = Torus::new(frame(), 5.0, 2.0);
+        let side = 0.01;
+        let region = Box2::new(Vec2::new(0.3, 0.7), Vec2::new(0.3 + side, 0.7 + side));
+        let normal = torus.normal(0.3 + side / 2.0, 0.7 + side / 2.0);
+        let (lo, hi) = torus.extent_along(region, normal);
+        assert!(hi - lo < side * side, "{}", hi - lo);
     }
 
     fn tori() -> [Torus; 4] {
