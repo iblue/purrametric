@@ -2357,16 +2357,33 @@ struct SeamSide {
 /// in either order) in the direction `o`: their points of the seam are numbered from `first`, in the order of the
 /// chains.
 fn cut_runs(chains: &[Chain], o: usize, across: (f64, f64), first: usize) -> Vec<SeamRun> {
-    let reason = "coordinates of the polylines as built, which the triangulation takes exactly";
     let (lo, hi) = (
-        smaller_exact(across.0, across.1, reason),
-        larger_exact(across.0, across.1, reason),
+        smaller_exact(
+            across.0,
+            across.1,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ),
+        larger_exact(
+            across.0,
+            across.1,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ),
     );
     let mut runs = Vec::new();
     let mut number = first;
     for (k, c) in chains.iter().enumerate().filter(|(_, c)| !c.pieces.is_empty()) {
         let at = c.points[c.pieces[0].0].uv.component(o);
-        if compare_exact(at, lo, reason) == Ordering::Less || compare_exact(at, hi, reason) == Ordering::Greater {
+        if compare_exact(
+            at,
+            lo,
+            "coordinates of the polylines as built, which the triangulation takes exactly",
+        ) == Ordering::Less
+            || compare_exact(
+                at,
+                hi,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            ) == Ordering::Greater
+        {
             continue;
         }
         let n = c.pieces.len();
@@ -2408,7 +2425,6 @@ fn sew_runs(
     twins: &mut PolygonTwins,
 ) -> Result<(), TriangulationError> {
     let o = 1 - d;
-    let reason = "coordinates of the polylines as built, which the triangulation takes exactly";
     let on_start = |q: Vec2| ((q.component(d) - a) / p).round() as i64 == 0;
     // Per line (the seam at a, then its copy) the arrivals and departures in the order of travel along it.
     let line = |at_start: bool| -> Vec<(f64, bool, usize)> {
@@ -2423,7 +2439,11 @@ fn sew_runs(
             }
         }
         along.sort_by(|x, y| {
-            let by = compare_exact(x.0, y.0, reason);
+            let by = compare_exact(
+                x.0,
+                y.0,
+                "coordinates of the polylines as built, which the triangulation takes exactly",
+            );
             (if at_start { by.reverse() } else { by }).then(x.1.cmp(&y.1))
         });
         along
