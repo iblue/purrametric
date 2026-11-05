@@ -1,0 +1,14 @@
+description = "Library part 00779807 up to its first fillet: a plate 2 thick with 29 teeth 2 wide, 15 long and 1.5 apart along one side, the edges of its outline and of its teeth rounded with r = 1. Each tooth becomes a round bar with a hemisphere at its tip: the sides and the tip vanish, and the corner spheres at the tip are one. The rounds of the roofs of the gaps reach into the root of each tooth, lying on each other only beyond where the sheet ends them, and the side of the plate keeps its part above their contact curves."
+
+# Checked by hand: every slice at the height h from the middle of the plate is the outline moved inward by d = 1 − √(1 −
+# h²), with ρ = 1 − d: the rectangle (100 − 2d) × (20 − 2d) less its two top corners rounded with 10 − d, and per tooth
+# a stadium of width 2ρ from z = −10 + d down to the half disc of radius ρ about z = −24. Integrated over h (midpoint
+# rule over the angle): volume 5165.51630, area of the rounds 3402.25977 plus the two sides 2 × 1729.23450.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 91
+genus = 0
+volume = 5166.08857
+area = 6862.44558

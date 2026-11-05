@@ -2191,7 +2191,26 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 .filter(|&c| matches!(builder.curves[c].kind, SheetCurveKind::Contact(f, _) if f == face))
                 .collect()
         };
-        if on_face(i).is_disjoint(&on_face(j)) {
+        let (of_i, of_j) = (on_face(i), on_face(j));
+        // The contact curves of the sheet are what has to agree: the curves as traced, extended beyond their edges, may
+        // lie on each other only beyond where the sheet ends them, end to end at a corner of both (the extensions of
+        // the roofs of two gaps across the tooth between them, each up to the full round of the tooth).
+        let end_to_end = || {
+            of_i.iter().any(|&a| {
+                of_j.iter().any(|&b| {
+                    let (a, b) = (&builder.curves[a], &builder.curves[b]);
+                    let joined = [a.start, a.end]
+                        .iter()
+                        .flatten()
+                        .any(|c| [b.start, b.end].contains(&Some(*c)));
+                    joined
+                        && a.curve
+                            .intersect_curve(&b.curve, a.t0, a.t1, b.t0, b.t1, larger_tolerance(a.tol, b.tol))
+                            .is_ok_and(|x| x.overlaps.is_empty())
+                })
+            })
+        };
+        if of_i.is_disjoint(&of_j) && !end_to_end() {
             return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
         }
     }

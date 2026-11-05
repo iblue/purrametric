@@ -969,17 +969,18 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut support_pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     for &face in &sheet.supports {
         let pieces = match imprints.get(&face) {
-            // Beside a shared contact curve the support would have to be split by the others and lost whole. Where those
-            // lie in the strip of another blend, nothing of them bounds it (a lid as wide as twice the radius, whose
-            // short rounds end on the full round of the long ones).
-            Some(list) if whole.contains(&face) => {
-                let inside_a_strip = |i: &ImprintEdge| {
-                    let p = world.edge(i.edge).middle();
-                    traced.pieces.iter().any(|piece| in_strip(world, piece, face, p))
-                };
-                if !list.iter().all(inside_a_strip) {
-                    return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
-                }
+            // Beside a shared contact curve, the others split the support where they bound a part of it the strips do
+            // not cover: the side of a comb, whose teeth are full rounds below the contact curves of the rounds between
+            // them, keeps its part above those curves. Where they lie in the strip of another blend, nothing of them
+            // bounds it and it goes whole (a lid as wide as twice the radius, whose short rounds end on the full round
+            // of the long ones).
+            Some(list)
+                if whole.contains(&face)
+                    && list.iter().all(|i| {
+                        let p = world.edge(i.edge).middle();
+                        traced.pieces.iter().any(|piece| in_strip(world, piece, face, p))
+                    }) =>
+            {
                 vec![face]
             }
             // Contact curves that end apart from each other on the support bound nothing there: a chain of rounds whose
