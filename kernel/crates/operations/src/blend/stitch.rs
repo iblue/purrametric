@@ -3212,8 +3212,14 @@ fn reroute(
                 }
                 // Several holes of the face lie in strips, each closed by a ring of its own (pegs on one wall, each
                 // rounded around its rim, the sphere of each cutting the wall in a ring about the peg): that of this hole
-                // is the ring nearest to it.
-                ref several if several.iter().all(|&k| k < n) => {
+                // is the ring nearest to it. That holds where the ball stays on its side of the face: beyond it the ball
+                // leaves the material over the rim and would have to roll along the rim, which no cut of the surface of the
+                // blend closes (a thin ring whose ends are rounded with a radius beyond its wall).
+                ref several
+                    if several
+                        .iter()
+                        .all(|&k| k < n && centre_behind_face(world, traced, c, &cuts[k])) =>
+                {
                     let rim = world.lane(from).edge();
                     let on_rim = rim.curve().eval((rim.t0() + rim.t1()) / 2.0);
                     let nearest = several.iter().copied().min_by(|&p, &q| {
@@ -3391,6 +3397,28 @@ fn keeps_left(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> Option
         Comparison::Less => Some(true),
         Comparison::Greater => Some(false),
         Comparison::Within => None,
+    }
+}
+
+/// True if at the middle of `cut` of a blend with the face `c` the centre of the ball lies on the side of the face the
+/// ball belongs to: behind it (in the material) for a convex blend, before it (in the air) for a concave one. False also
+/// where the measurement does not tell the sides apart.
+///
+/// # Cost
+/// One projection and two normals.
+fn centre_behind_face(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> bool {
+    let piece = &traced.pieces[cut.piece];
+    let t = (cut.t0 + cut.t1) / 2.0;
+    let to_centre = -side_of_edge(traced, cut.piece, cut.curve.eval(t));
+    let side = to_centre.side_within(
+        world.face(c).normal(cut.on_other.eval(t)),
+        piece.radius,
+        LINEAR_RESOLUTION,
+    );
+    side == if piece.convex {
+        Comparison::Less
+    } else {
+        Comparison::Greater
     }
 }
 

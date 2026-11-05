@@ -402,12 +402,12 @@ fn grow(
             }
             match check(world, f, blended.radius, blended.section.min_size()) {
                 // A continuation that runs out goes into the chain only where its ball fits (a mitre of two rounds of the
-                // radius of the blend runs out, but the offsets of its supports are their axes): otherwise the chain ends
-                // before it, as for any failed check.
+                // radius of the blend runs out, but the offsets of its supports are their axes) and its band does not
+                // fold: otherwise the chain ends before it, as for any failed check.
                 Ok(opening)
                     if opening.run_outs != [false, false]
                         && edge_blend(world, f, &blended.section, blended.opening.convex, opening.run_outs)
-                            .is_err() =>
+                            .map_or(true, |b| b.band_folds(world.edge(f).t0(), world.edge(f).t1()).is_some()) =>
                 {
                     let at_end = world.edge(e).end().is_some_and(|x| x.id() == v);
                     refused.insert((e, at_end), BlendError::Unsupported(BlendUnsupported::RunOut(f)));
