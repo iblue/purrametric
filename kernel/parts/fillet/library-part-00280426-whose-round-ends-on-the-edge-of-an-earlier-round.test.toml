@@ -1,0 +1,14 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00280426: the contact curve of a round runs along an edge of its support past the end of its chain. The continuation of the edge at the end of the chain ends it on that edge, and the side of the plate below it stays."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 18
+vertices = 10
+genus = 1
+volume = 10367.672548970942
+area = 4296.308655938739
+centroid = [18.643710041805438, 0.3136487960186167, 7.609105390207167]

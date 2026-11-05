@@ -5349,6 +5349,9 @@ impl<'w> Builder<'w> {
         // the cap and leaves it at its far edge): what lies beyond is beyond the cap, and its crossings make no
         // corners. Where nothing lies farther out the continuation is sought on the last segment below.
         let mut capped: [Option<(f64, usize)>; 2] = [None, None];
+        // Per end whether the cap lies on a stretch of the contact curve along an edge of its support, or at the start of
+        // such a stretch: the segment beyond is free.
+        let mut capped_along = [false; 2];
         for k in 0..2 {
             let PieceEnd::Open(v) = piece_ends[k] else {
                 continue;
@@ -5357,6 +5360,65 @@ impl<'w> Builder<'w> {
                 continue;
             }
             let end = if k == 0 { t0 } else { t1 };
+            // Where the contact curve runs along an edge of its support past the end of the chain, the continuation of
+            // the edge at the vertex ends it on that edge: the side of a block flush with the side of the plate below
+            // it, the round of the block's corner as wide as what an earlier round of the same radius leaves of that
+            // side. The contact curve lies on the edge of the earlier round from the top of the block down to the
+            // bottom of the plate, and the plate keeps its side below the continuation of its top edge. Without an end
+            // there, the whole side counted as the strip and took the plate with it.
+            //
+            // Where the run begins inside the chain, the continuation meets the contact curve right where the run
+            // begins, through the vertex there: the wall of a window on one cylinder with the wall of the outer rim
+            // beyond a neck, the round of a rib beside the window as wide as the rib. The contact curve runs along the
+            // rim up to that vertex, and the continuation of the edge of the window crosses the neck to it.
+            let chain_range = Range::new(t0, t1);
+            let run = crossings.iter().find(|c| {
+                !in_a_point(c)
+                    && (chain_range.holds(if k == 0 { c.t0 } else { c.t1 }) == Placement::Within
+                        || (compare_parameters(c.t0, end) == Comparison::Less
+                            && compare_parameters(c.t1, end) == Comparison::Greater))
+            });
+            if let Some(run) = run {
+                // Up to the place before the run on the side of the end of the chain.
+                let before = crossings
+                    .iter()
+                    .filter(|c| !std::ptr::eq(*c, run))
+                    .map(|c| if k == 0 { c.t1 } else { c.t0 })
+                    .filter(|&t| {
+                        compare_parameters(t, if k == 0 { run.t0 } else { run.t1 })
+                            == if k == 0 { Comparison::Less } else { Comparison::Greater }
+                    });
+                let (from, to) = if k == 0 {
+                    let lo = before.fold(a, |lo, t| {
+                        larger_exact(lo, t, "parameters on one contact curve, the last of which before the run bounds the search; a tie changes nothing")
+                    });
+                    (
+                        smaller_exact(
+                            lo,
+                            run.t0,
+                            "the start of the search and of the run; a tie changes nothing",
+                        ),
+                        run.t1,
+                    )
+                } else {
+                    let hi = before.fold(b, |hi, t| {
+                        smaller_exact(hi, t, "parameters on one contact curve, the first of which beyond the run bounds the search; a tie changes nothing")
+                    });
+                    (
+                        run.t0,
+                        larger_exact(
+                            hi,
+                            run.t1,
+                            "the end of the search and of the run; a tie changes nothing",
+                        ),
+                    )
+                };
+                if let Some(found) = self.continuation_along((index, piece), side, v, k, run, (from, to))? {
+                    capped[k] = Some(found);
+                    capped_along[k] = true;
+                    continue;
+                }
+            }
             // Beyond the end of the chain by more than the parameter resolution; within it, at the end.
             let outwards = if k == 0 { Comparison::Less } else { Comparison::Greater };
             let outward = |t: f64| compare_parameters(t, end) == outwards;
@@ -5580,9 +5642,24 @@ impl<'w> Builder<'w> {
         // Per place: its range on the contact curve, its corners, and the crossing it comes from (none for a meeting
         // with the contact curve of another blend, B6). A meeting beyond an end cut back to its cross section lies
         // off the piece.
+        // A contact curve of another blend on one circle meets this one on the run along the edge: an end of its range
+        // beyond its chain, which bounds nothing on the edge.
+        let on_a_capped_run = |t: f64| {
+            (0..2).any(|k| {
+                capped_along[k]
+                    && crossings.iter().any(|c| {
+                        !in_a_point(c)
+                            && inside(c.t0, c.t1, t)
+                            && capped[k].is_some_and(|(cap, _)| {
+                                compare_parameters(cap, c.t0) != Comparison::Less
+                                    && compare_parameters(cap, c.t1) != Comparison::Greater
+                            })
+                    })
+            })
+        };
         let mut places: Vec<(f64, f64, usize, usize, Option<&Crossing>)> = meets
             .iter()
-            .filter(|m| inside(a, b, m.t) && !beyond(m.t, m.t))
+            .filter(|m| inside(a, b, m.t) && !beyond(m.t, m.t) && !on_a_capped_run(m.t))
             .map(|m| (m.t, m.t, m.corner, m.corner, None))
             .collect();
         for crossing in &crossings {
@@ -5593,7 +5670,13 @@ impl<'w> Builder<'w> {
                 && [(crossing.t0, a, 0), (crossing.t1, b, 1)]
                     .iter()
                     .any(|&(t, end, k)| same_parameter(t, end) && matches!(piece_ends[k], PieceEnd::Joint(..)));
-            if (!crosses_within(crossing, (a, b)) && !to_joint) || beyond(crossing.t0, crossing.t1) {
+            // The stretch along an edge that a cap ends: it may run on to the end of the range beyond the cap.
+            let held = |k: usize| {
+                capped[k]
+                    .filter(|&(t, _)| capped_along[k] && !in_a_point(crossing) && inside(crossing.t0, crossing.t1, t))
+            };
+            let capped_run = held(0).is_some() || held(1).is_some();
+            if (!crosses_within(crossing, (a, b)) && !to_joint && !capped_run) || beyond(crossing.t0, crossing.t1) {
                 continue;
             }
             let crossed = self.crossed_edge(support, contact, crossing, piece.width);
@@ -5635,13 +5718,16 @@ impl<'w> Builder<'w> {
                     notched_at.push(crossing.t0);
                 }
             }
-            let first = self.crossing_corner(support, contact, crossing, false);
-            let last = if along {
-                self.crossing_corner(support, contact, crossing, true)
-            } else {
-                first
+            let (c0, first) = match held(0) {
+                Some(place) => place,
+                None => (crossing.t0, self.crossing_corner(support, contact, crossing, false)),
             };
-            places.push((crossing.t0, crossing.t1, first, last, Some(crossing)));
+            let (c1, last) = match held(1) {
+                Some(place) => place,
+                None if along => (crossing.t1, self.crossing_corner(support, contact, crossing, true)),
+                None => (crossing.t1, first),
+            };
+            places.push((c0, c1, first, last, Some(crossing)));
         }
         places.sort_by(|p, q| {
             compare_exact(
@@ -5743,6 +5829,20 @@ impl<'w> Builder<'w> {
                 // Beyond the mitre: the segment from the meeting to the end of the range is free.
                 out[at].kind = SheetCurveKind::Free;
                 self.free_mitres.insert([index.min(m.partner), index.max(m.partner)]);
+                continue;
+            }
+            if capped_along[k] {
+                // Beyond the cap on the edge the contact curve touches nothing of the piece that stays. The run itself
+                // begins or ends at the end of the range where nothing lies beyond it.
+                let (t, _) = capped[k].expect("a cap along an edge is a cap");
+                let beyond_cap = if k == 0 {
+                    compare_parameters(out[at].t0, t) == Comparison::Less
+                } else {
+                    compare_parameters(out[at].t1, t) == Comparison::Greater
+                };
+                if beyond_cap {
+                    out[at].kind = SheetCurveKind::Free;
+                }
                 continue;
             }
             let end = if k == 0 { out.first() } else { out.last() };
@@ -6381,6 +6481,67 @@ impl<'w> Builder<'w> {
             end: Some(end),
             tol: cut.tolerance(),
             kind: SheetCurveKind::ExtensionAcross(c.edge, [(across.onto, cut.pcurve_b), (across.grows, cut.pcurve_a)]),
+        });
+        Ok(Some((c.t, corner)))
+    }
+
+    /// [`Builder::continuation`] within `within`, on the stretch `run` of the contact curve along an edge of its support:
+    /// the corner where the continuation meets the contact curve lies on that edge, which is split there, or at the
+    /// vertex at the end of the run. None where the run lies along no single edge or the continuation misses it, or
+    /// meets the curve off the run.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if the intersection of the curves fails.
+    fn continuation_along(
+        &mut self,
+        (index, piece): (usize, &TracedPiece),
+        side: usize,
+        v: VertexId,
+        k: usize,
+        run: &Crossing,
+        within: (f64, f64),
+    ) -> Result<Option<(f64, usize)>, BlendError> {
+        let support = self.world.face(piece.supports[side]);
+        let mut along = run.lanes.iter().filter(|l| {
+            compare_exact(
+                l.t1,
+                l.t0,
+                "the ends of the span of a lane, equal by construction for a hit in a point",
+            ) == Ordering::Greater
+        });
+        let (Some(span), None) = (along.next(), along.next()) else {
+            return Ok(None);
+        };
+        let edge = support.lane_at(span.lane).edge();
+        let (edge_id, t0, t1) = (edge.id(), edge.t0(), edge.t1());
+        let Some(c) = self.continued((index, piece), side, v, k, within)? else {
+            return Ok(None);
+        };
+        if c.across.is_some()
+            || compare_parameters(c.t, run.t0) == Comparison::Less
+            || compare_parameters(c.t, run.t1) == Comparison::Greater
+        {
+            return Ok(None);
+        }
+        let on = if same_parameter(c.t, run.t0) || same_parameter(c.t, run.t1) {
+            let place = self.crossing_corner(
+                piece.supports[side],
+                piece.contact(side),
+                run,
+                same_parameter(c.t, run.t1),
+            );
+            self.corners.corners[place].on
+        } else {
+            let (r, _) = self.world.edge(edge_id).curve().project(c.position, t0, t1);
+            CornerOn::Edge(edge_id, r)
+        };
+        let corner = self.add_extension(Pierced {
+            edge: c.edge,
+            s_v: c.s_v,
+            s: c.s,
+            position: c.position,
+            tol: c.tol,
+            on,
         });
         Ok(Some((c.t, corner)))
     }
@@ -7851,10 +8012,11 @@ impl<'w> Builder<'w> {
         let at: [f64; ON_EDGE_INTERVALS + 1] = std::array::from_fn(|k| part_bound(t0, t1, ON_EDGE_INTERVALS, k));
         let (off, _) = e.curve().worst_on_surface(surface, &pcurve, &at);
         let tol = larger_tolerance(floored_tolerance(e.tolerance()), off);
+        // Between other corners it is another curve: two rounds ending apart along one edge, each with its stretch.
         let known = self
             .curves
             .iter()
-            .position(|c| matches!(c.kind, SheetCurveKind::OnEdge(x) if x == edge));
+            .position(|c| matches!(c.kind, SheetCurveKind::OnEdge(x) if x == edge) && c.start == start && c.end == end);
         let curve = match known {
             Some(i) => {
                 self.curves[i].tol = larger_tolerance(self.curves[i].tol, tol);

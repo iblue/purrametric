@@ -2853,11 +2853,19 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
     if Range::new(edge_range.0, edge_range.1).holds(u) == Placement::Within {
         return false;
     }
+    let piece = &traced.pieces[i];
     !traced.sheet.pieces[i].loops.iter().flatten().any(|l| {
         let c = &traced.sheet.curves[l.curve];
         match c.kind {
             SheetCurveKind::Contact(..) => Range::new(c.t0, c.t1).holds(u) == Placement::Within,
-            SheetCurveKind::OnEdge(_) | SheetCurveKind::EndOn(..) | SheetCurveKind::Section => true,
+            // In the parameter of the edge, which a contact curve lying on it may run at another rate: its contact point
+            // at u lies on the stretch or beyond it, where another round on the same circle takes over.
+            SheetCurveKind::OnEdge(_) => piece.contacts.iter().flatten().any(|contact| {
+                let at = contact.curve.eval(u);
+                let (s, _) = c.curve.project(at, c.t0, c.t1);
+                classify(at.dist(c.curve.eval(s)), c.tol + contact.tolerance()) != Comparison::Greater
+            }),
+            SheetCurveKind::EndOn(..) | SheetCurveKind::Section => true,
             SheetCurveKind::Cross
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
