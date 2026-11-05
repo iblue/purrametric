@@ -70,7 +70,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
     Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
-use pm_topology::BodyRef;
+use pm_topology::{BodyRef, EdgeRef};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -1067,15 +1067,28 @@ impl Builder<'_> {
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
     /// its criteria.
     fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
-        let criteria = self.edge_criteria(query)?;
+        self.edges_meeting(&self.edge_criteria(query)?)
+    }
+
+    /// The names of the edges of the current state that meet one of `criteria`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for such an edge without a name.
+    ///
+    /// # Cost
+    /// One pass over the edges of the world.
+    fn edges_meeting(&self, criteria: &[EdgeCriterion]) -> Result<Vec<Name>, TranslationError> {
         let world = self.state().world();
         let mut names = Vec::new();
-        for (_, edge) in world.edges().iter() {
+        for (id, edge) in world.edges().iter() {
             let faces: Vec<Name> = edge.lanes().map(|l| world.lane(l).face().name().clone()).collect();
             let [a, b] = faces.as_slice() else {
                 continue;
             };
-            if criteria.iter().any(|c| c.matches(a, b) || c.matches(b, a)) {
+            if criteria
+                .iter()
+                .any(|c| (c.matches(a, b) || c.matches(b, a)) && c.touches(world.edge(id)))
+            {
                 names.push(edge.name().cloned().ok_or_else(|| syntax("a named edge"))?);
             }
         }
@@ -1108,7 +1121,7 @@ impl Builder<'_> {
             for d in derived()? {
                 pairs.extend(self.edge_criteria(d)?);
             }
-            return Ok(pairs);
+            return self.told_pieces(pairs, data);
         }
         if op.ends_with("opBoolean") && kind == Some("INTERSECT") {
             let [a, b] = derived()?[..] else {
@@ -1171,6 +1184,69 @@ impl Builder<'_> {
     }
 
     /// The entities from which one of `creators` made a face `Side` in the current state, also as a part of a face
+    /// `pairs`, the criteria of the edges a boolean derives from what it split, with the face queries of the data
+    /// `data` of the query that tell the pieces: `topologyDisambiguationEdgeConnected` names the face a piece bounds,
+    /// which takes the place of the swept face beside the piece where the boolean replaced it; `TD` names a face a piece
+    /// touches, at least at a vertex. Data of another kind (vertices with their senses) tells nothing here, and neither
+    /// does a face the state does not have or one no piece lies at: as a vertex a sketch does not have, it only
+    /// disambiguates and takes no piece away (measured on the library: 00521602, 00651692 build right with all pieces).
+    ///
+    /// Decision: without these the query named every piece of the derived edge. Library part 00180610 rounded the
+    /// piece that lies on the old side instead of the one on the face that was added, 30 mm³ off per side; 00565789
+    /// rounded the piece of an edge beyond a slot too, a face more than the reference. Rejected: a choice by position
+    /// along the edge, which the query does not name.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] if a piece the data keeps has no name.
+    ///
+    /// # Cost
+    /// Per disambiguation a pass over the edges of the world.
+    fn told_pieces(
+        &self,
+        mut pairs: Vec<EdgeCriterion>,
+        data: Option<&Expr>,
+    ) -> Result<Vec<EdgeCriterion>, TranslationError> {
+        let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+            return Ok(pairs);
+        };
+        for item in items {
+            let Expr::Call(kind, args) = item else {
+                continue;
+            };
+            let [Expr::List(queries)] = args.as_slice() else {
+                continue;
+            };
+            let mut faces = Vec::new();
+            for query in queries.iter().filter(|q| matches!(q, Expr::Call(..))) {
+                faces.extend(self.face_criteria(query).unwrap_or_default());
+            }
+            if faces.is_empty() {
+                continue;
+            }
+            let told: Vec<EdgeCriterion> = match kind.as_str() {
+                "topologyDisambiguationEdgeConnected" => pairs
+                    .iter()
+                    .map(|pair| match pair {
+                        EdgeCriterion::Between(_, other) => EdgeCriterion::Between(faces.clone(), other.clone()),
+                        other => other.clone(),
+                    })
+                    .collect(),
+                "TD" => pairs
+                    .iter()
+                    .map(|pair| EdgeCriterion::Touching {
+                        edges: Box::new(pair.clone()),
+                        faces: faces.clone(),
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            if !self.edges_meeting(&told)?.is_empty() {
+                pairs = told;
+            }
+        }
+        Ok(pairs)
+    }
+
     /// a boolean merged; sorted, each once.
     ///
     /// # Cost
@@ -2363,6 +2439,7 @@ impl ImprintEdge {
 /// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of `roles`, whose
 /// sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
 struct FaceCriterion {
+#[derive(Clone)]
     /// The features that may have created the face ([`Builder::creators`]).
     creators: Vec<Name>,
     /// The roles of the face.
@@ -2373,18 +2450,41 @@ struct FaceCriterion {
 
 /// What an edge query names, by the faces on both sides of its edges.
 enum EdgeCriterion {
+#[derive(Clone)]
     /// One face meets one of the first criteria, the other one of the second.
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
     /// Both faces are faces `Side` (or merged from such faces), the first of one of `creators`, each from some of
     /// `entities` and both together from all.
     Sides { creators: Vec<Name>, entities: Vec<Name> },
 }
+    /// An edge of `edges` that touches a face of `faces`, at least at a vertex.
+    Touching {
+        edges: Box<EdgeCriterion>,
+        faces: Vec<FaceCriterion>,
+    },
 
 impl EdgeCriterion {
     /// True if an edge with the face `a` on one side and `b` on the other meets the criterion in this order.
+    /// True if `edge`, which has the faces of [`EdgeCriterion::matches`], touches what the criterion asks it to touch.
+    ///
+    /// # Cost
+    /// The faces at the ends of the edge, each against the faces of the criterion.
+    fn touches(&self, edge: EdgeRef<'_>) -> bool {
+        match self {
+            EdgeCriterion::Touching { edges, faces } => {
+                edges.touches(edge)
+                    && edge
+                        .vertices()
+                        .any(|v| v.faces().any(|f| faces.iter().any(|c| c.matches(f.name()))))
+            }
+            EdgeCriterion::Between(..) | EdgeCriterion::Sides { .. } => true,
+        }
+    }
+
     fn matches(&self, a: &Name, b: &Name) -> bool {
         match self {
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
+            EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
             EdgeCriterion::Sides { creators, entities } => {
                 // The sources of the parts of a face (all of them of the entities) that are faces `Side`, of one of
                 // the creators where `own`: a face a boolean merged from the sides of entities in a row, e.g. two
@@ -4258,6 +4358,86 @@ mod tests {
             (left, Overflow::ByConvexity),
         ] {
             let translation = translate(&program).expect("translated");
+    #[test]
+    fn a_face_a_split_edge_touches_names_the_piece_at_that_face() {
+        // The block 20 × 10 × 5 with a notch across E0 from x = 8 to 12: the top edge along E0 falls into two pieces of
+        // 8, of which only the one at x = 20 touches the side from E1. It loses (1 − π/4)·1 over its length.
+        let notch = "var sketch = newSketch(context, id + \"F2\", \
+             {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
+             skLineSegment(sketch, \"E4\", {\"start\": v(8, -2) * mm, \"end\": v(12, -2) * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(12, -2) * mm, \"end\": v(12, 2) * mm});\n\
+             skLineSegment(sketch, \"E6\", {\"start\": v(12, 2) * mm, \"end\": v(8, 2) * mm});\n\
+             skLineSegment(sketch, \"E7\", {\"start\": v(8, 2) * mm, \"end\": v(8, -2) * mm});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {\"entities\" : qUnion([qSketchRegion(id + \"F2\", true)]), \
+             \"operationType\" : NewBodyOperationType.REMOVE, \"depth\" : 10 * mm});";
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let side = extrude_query("SWEPT_FACE", "FACE", &["E1"], "");
+        let piece = format!(
+            "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", EDGE, {{\"disambiguationData\" : [TD([{side}])], \
+             \"derivedFrom\" : {cap}}})"
+        );
+        let round = format!(
+            "fillet(context, id + \"F9\", {{\"entities\" : qUnion([{piece}]), \"radius\" : 1 * mm, \
+             \"tangentPropagation\" : true, \"allowEdgeOverflow\" : false}});"
+        );
+        let program = format!(
+            "{}\n{}\n{notch}\n{round}",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let translation = translate(&program).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[1000.0 - 4.0 * 2.0 * 5.0 - spandrel * 8.0]);
+    }
+
+    #[test]
+    fn a_face_a_split_edge_bounds_names_the_piece_beside_that_face() {
+        // A bar 5 × 35 by 10 and, added along the upper 5 of its side from E5, a bar 25 × 5 by 20. The edge of the top of
+        // the first along E5 falls into a piece on its own side and one at the foot of the side of the second, which
+        // the query names by that side: the round fills (1 − π/4)·1 over its length 5.
+        let lines = [
+            ("E4", (-5, -35), (0, -35)),
+            ("E5", (0, -35), (0, 0)),
+            ("E6", (25, 0), (-5, 0)),
+            ("E7", (-5, 0), (-5, -35)),
+            ("E8", (0, -5), (25, -5)),
+            ("E9", (25, -5), (25, 0)),
+        ]
+        .map(|(name, (a, b), (c, d))| {
+            format!("skLineSegment(sketch, \"{name}\", {{\"start\": v({a}, {b}) * mm, \"end\": v({c}, {d}) * mm}});\n")
+        })
+        .concat();
+        let sketch = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{lines}skSolve(sketch);"
+        );
+        let second = format!(
+            "extrude(context, id + \"F3\", {{\"entities\" : {}, \"operationType\" : NewBodyOperationType.ADD, \
+             \"depth\" : 20 * mm}});",
+            imprint("E9", 1.0)
+        );
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E5"], ", \"isStart\" : false");
+        let side = extrude_query("SWEPT_FACE", "FACE", &["E5"], "").replace("F1.opExtrude", "F3.opExtrude");
+        let piece = format!(
+            "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", EDGE, {{\"disambiguationData\" : \
+             [topologyDisambiguationEdgeConnected([{side}])], \"derivedFrom\" : {cap}}})"
+        );
+        let round = format!(
+            "fillet(context, id + \"F9\", {{\"entities\" : qUnion([{piece}]), \"radius\" : 1 * mm, \
+             \"tangentPropagation\" : true, \"allowEdgeOverflow\" : false}});"
+        );
+        let program = format!(
+            "{sketch}\n{}\n{second}\n{round}",
+            extrude("F1", &imprint("E7", 1.0), 10.0)
+        );
+        let translation = translate(&program).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[5.0 * 35.0 * 10.0 + 25.0 * 5.0 * 20.0 + spandrel * 5.0]);
+    }
+
             assert!(translation.result.is_ok(), "{:?}", translation.result.err());
             let Feature::Fillet(fillet) = &translation.part.features()[2] else {
                 panic!("the third feature is the fillet");

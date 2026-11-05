@@ -1,0 +1,12 @@
+description = "A bar with a taller bar added along part of its side: the query names the piece of the top edge of the first at the foot of the side of the second, which the round fills by R1 (library part 00180610). 1750 + 2500 + (1 - pi/4) * 5 = 4251.0730."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 4251.073009183013
+area = 2498.2831853071793
+centroid = [6.321876915803722, -8.674911591331336, 7.941752516306023]
